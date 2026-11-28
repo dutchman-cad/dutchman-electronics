@@ -12,6 +12,7 @@ pub mod module;
 pub mod overlay;
 pub mod package;
 pub mod standard;
+mod variant;
 use board_model::{Detection, InputFormat};
 
 #[cfg(feature = "altium")]

@@ -30,7 +30,7 @@
 //! Everything else in the file (output settings, printer settings) is not read.
 //! Like a board, the bytes are handed in; this never opens a file.
 
-use board_model::{Board, Note, ReadError, Severity, Variant, VariantValue, MAX_INPUT_BYTES};
+use board_model::{Note, ReadError, Severity, Variant, VariantValue, MAX_INPUT_BYTES};
 
 /// The most sections read before the file is treated as hostile.
 const MAX_SECTIONS: usize = 100_000;
@@ -53,37 +53,6 @@ pub struct Project {
     /// What the variants hold that is not read (alternate parts, parameters other than the
     /// Comment, kinds of variation not known).
     pub notes: Vec<Note>,
-}
-
-/// Puts a project's variants on a board read with that project, and gives the project's notes
-/// on them, plus a warning for each designator a variant names that the board does not have.
-pub fn add_variants(board: &mut Board, project: &Project) -> Vec<Note> {
-    let mut notes = project.notes.clone();
-    for variant in &project.variants {
-        let named = variant
-            .not_fitted
-            .iter()
-            .chain(variant.values.iter().map(|v| &v.designator));
-        let mut missing: Vec<&str> = Vec::new();
-        for designator in named {
-            let on_board = board.components.iter().any(|c| &c.designator == designator);
-            if !on_board && !missing.contains(&designator.as_str()) {
-                missing.push(designator);
-            }
-        }
-        if !missing.is_empty() {
-            notes.push(Note {
-                severity: Severity::Warning,
-                message: format!(
-                    "variant \"{}\" names {} that the board does not have",
-                    variant.name,
-                    missing.join(", ")
-                ),
-            });
-        }
-    }
-    board.variants = project.variants.clone();
-    notes
 }
 
 /// Reads a `.PrjPcb` file.
@@ -408,19 +377,6 @@ mod tests {
                  applied",
                 "variant \"Swap\" has a variation of Q1 of kind 7, not read",
             ]
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn variants_name_parts_the_board_may_not_have() -> Result<(), ReadError> {
-        let p = read(VARIANTS.as_bytes())?;
-        let mut board = Board::default();
-        let notes = add_variants(&mut board, &p);
-        assert_eq!(board.variants, p.variants);
-        assert_eq!(
-            notes.last().map(|n| n.message.as_str()),
-            Some("variant \"Swap\" names C1 that the board does not have")
         );
         Ok(())
     }
