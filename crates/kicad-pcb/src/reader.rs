@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use board_model::{
     Board, Contour, CopperItem, EmbeddedFont, Graphic, HorizontalAnchor, Layer, LayerKind,
-    ModelRef, ModelSource, Note, PadShape, Placement, Point, ReadOutcome, Segment, Severity, Side,
-    StackPosition, Text, TextAnchor, TextFont, Variant, VariantValue, VerticalAnchor,
-    KICAD_LINE_PITCH,
+    MaskOpening, ModelRef, ModelSource, Note, PadShape, Placement, Point, ReadOutcome, Segment,
+    Severity, Side, StackPosition, Text, TextAnchor, TextFont, Variant, VariantValue,
+    VerticalAnchor, KICAD_LINE_PITCH,
 };
 
 use crate::geom::{arc_through, circle_segment, place, pts_contour, split_fill, Frame};
@@ -138,6 +138,8 @@ struct Reader {
     /// For each text in `texts`: its stored string, the footprint it belongs to (an index into
     /// `fields`) and the name KiCad shows for its layer.
     sources: Vec<(String, Option<usize>, String)>,
+    /// Openings drawn on F.Mask and B.Mask.
+    mask_openings: Vec<MaskOpening>,
     /// Canonical layer name -> the name KiCad shows for it (the layer table's user name).
     shown_layer_names: HashMap<String, String>,
     /// Each footprint's `(variant ...)` entries, in the file's order.
@@ -339,6 +341,15 @@ impl Reader {
                 }
             }
             Some(LayerKind::Copper) => self.copper_shape(layer, shape, width, filled),
+            Some(LayerKind::SolderMask) => {
+                match self.layers.get(layer).and_then(|l| l.side) {
+                    Some(side) => self.mask_shape(side, shape, width, filled),
+                    None => self.tally.add(
+                        Severity::Dropped,
+                        format!("drawing item(s) on layer {layer_name} (a mask layer of no side)"),
+                    ),
+                }
+            }
             _ => self.tally.add(
                 Severity::Dropped,
                 format!("drawing item(s) on layer {layer_name} (only silkscreen, copper and the outline are read)"),
@@ -473,6 +484,88 @@ impl Reader {
                     });
                 }
             }
+        }
+    }
+
+    /// A shape drawn on a solder mask layer: an opening in that side's mask. A filled circle or
+    /// polygon opens its area; its stroke, and the stroke of any other shape, opens the band the
+    /// stroke covers (with round ends, as KiCad draws a stroke). The pieces overlap and are
+    /// joined where the mask is cut.
+    fn mask_shape(&mut self, side: Side, shape: Shape, width: f64, filled: bool) {
+        let h = width / 2.0;
+        let mut pieces: Vec<(Contour, Vec<Contour>)> = Vec::new();
+        let mut too_thick = 0usize;
+        match shape {
+            Shape::Line(a, b) => {
+                if h > 0.0 {
+                    pieces.push((stadium(a, b, h), Vec::new()));
+                }
+            }
+            Shape::Arc(a) => {
+                if h > 0.0 {
+                    let (start, end) = a.ccw_angles();
+                    match arc_band(a.center, a.radius, start, end, h) {
+                        Some(c) => pieces.push((c, Vec::new())),
+                        None => too_thick += 1,
+                    }
+                }
+            }
+            Shape::Circle(center, radius) => {
+                if filled {
+                    pieces.push((circle_contour(center, radius + h), Vec::new()));
+                } else if h > 0.0 {
+                    let holes = if radius > h {
+                        vec![circle_contour(center, radius - h)]
+                    } else {
+                        Vec::new()
+                    };
+                    pieces.push((circle_contour(center, radius + h), holes));
+                }
+            }
+            Shape::Poly(c) => {
+                if h > 0.0 {
+                    for seg in &c.segments {
+                        match *seg {
+                            Segment::Line { from, to } => {
+                                pieces.push((stadium(from, to, h), Vec::new()))
+                            }
+                            Segment::Arc {
+                                center,
+                                radius,
+                                start_deg,
+                                end_deg,
+                                clockwise,
+                            } => {
+                                let (start, end) = if clockwise {
+                                    (end_deg, start_deg)
+                                } else {
+                                    (start_deg, end_deg)
+                                };
+                                match arc_band(center, radius, start, end, h) {
+                                    Some(band) => pieces.push((band, Vec::new())),
+                                    None => too_thick += 1,
+                                }
+                            }
+                        }
+                    }
+                }
+                if filled {
+                    pieces.push((c, Vec::new()));
+                }
+            }
+        }
+        for (contour, holes) in pieces {
+            self.mask_openings.push(MaskOpening {
+                side,
+                contour,
+                holes,
+            });
+        }
+        for _ in 0..too_thick {
+            self.tally.add(
+                Severity::Dropped,
+                "arc(s) on a mask layer whose stroke is wider than their diameter (not read)",
+            );
         }
     }
 
@@ -1481,6 +1574,113 @@ fn title_block_variables(root: &Node) -> Vec<(String, String)> {
     vars
 }
 
+/// A whole circle as a contour.
+fn circle_contour(center: Point, radius: f64) -> Contour {
+    Contour {
+        segments: vec![circle_segment(center, radius)],
+    }
+}
+
+/// The band a stroke of half-width `h` covers along the line `a`-`b`: two straight sides and a
+/// half circle round each end. A line of no length is a disc.
+fn stadium(a: Point, b: Point, h: f64) -> Contour {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let len = dx.hypot(dy);
+    if len < 1e-9 {
+        return circle_contour(a, h);
+    }
+    let n = Point {
+        x: -dy / len * h,
+        y: dx / len * h,
+    };
+    let left = n.y.atan2(n.x).to_degrees();
+    let at = |p: Point, s: f64| Point {
+        x: p.x + s * n.x,
+        y: p.y + s * n.y,
+    };
+    // Along the left side, round the far end (clockwise, through the line's direction), back
+    // along the right side and round the near end.
+    Contour {
+        segments: vec![
+            Segment::Line {
+                from: at(a, 1.0),
+                to: at(b, 1.0),
+            },
+            Segment::Arc {
+                center: b,
+                radius: h,
+                start_deg: left.rem_euclid(360.0),
+                end_deg: (left - 180.0).rem_euclid(360.0),
+                clockwise: true,
+            },
+            Segment::Line {
+                from: at(b, -1.0),
+                to: at(a, -1.0),
+            },
+            Segment::Arc {
+                center: a,
+                radius: h,
+                start_deg: (left - 180.0).rem_euclid(360.0),
+                end_deg: left.rem_euclid(360.0),
+                clockwise: true,
+            },
+        ],
+    }
+}
+
+/// The band a stroke of half-width `h` covers along an arc of `radius` about `center`, running
+/// counter-clockwise from `start` to `end` (degrees), with a half circle round each end. `None`
+/// when the stroke is wider than the arc's diameter.
+fn arc_band(center: Point, radius: f64, start: f64, end: f64, h: f64) -> Option<Contour> {
+    if radius <= h {
+        return None;
+    }
+    let on = |deg: f64, r: f64| {
+        let (sin, cos) = deg.to_radians().sin_cos();
+        Point {
+            x: center.x + r * cos,
+            y: center.y + r * sin,
+        }
+    };
+    let (start, end) = (start.rem_euclid(360.0), end.rem_euclid(360.0));
+    Some(Contour {
+        segments: vec![
+            // The outer edge, counter-clockwise from the start to the end.
+            Segment::Arc {
+                center,
+                radius: radius + h,
+                start_deg: start,
+                end_deg: end,
+                clockwise: false,
+            },
+            // Round the end, outward past it.
+            Segment::Arc {
+                center: on(end, radius),
+                radius: h,
+                start_deg: end,
+                end_deg: (end + 180.0).rem_euclid(360.0),
+                clockwise: false,
+            },
+            // The inner edge, back to the start.
+            Segment::Arc {
+                center,
+                radius: radius - h,
+                start_deg: end,
+                end_deg: start,
+                clockwise: true,
+            },
+            // Round the start.
+            Segment::Arc {
+                center: on(start, radius),
+                radius: h,
+                start_deg: (start + 180.0).rem_euclid(360.0),
+                end_deg: start,
+                clockwise: false,
+            },
+        ],
+    })
+}
+
 /// Reads the layer table: canonical names in stack order, with kind and side.
 fn read_layers(root: &Node) -> Vec<Layer> {
     let mut found: Vec<(usize, usize, Layer)> = Vec::new();
@@ -1780,6 +1980,7 @@ pub fn read(mut root: Node, variables: &Variables) -> ReadOutcome {
         embedded: Vec::new(),
         fields: Vec::new(),
         sources: Vec::new(),
+        mask_openings: Vec::new(),
         shown_layer_names: shown_layer_names(root),
         variant_entries: Vec::new(),
     };
@@ -1897,7 +2098,7 @@ pub fn read(mut root: Node, variables: &Variables) -> ReadOutcome {
             layers: r.layers,
             outline: joined.outline,
             copper: r.copper,
-            mask_openings: Vec::new(),
+            mask_openings: r.mask_openings,
             graphics: r.graphics,
             texts: r.texts,
             components: r.components,

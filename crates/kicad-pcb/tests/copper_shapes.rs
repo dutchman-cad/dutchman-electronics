@@ -10,7 +10,8 @@
 )]
 
 use board_model::{
-    Contour, CopperItem, Graphic, InputFormat, Point, ReadOutcome, Segment, Severity,
+    Contour, CopperItem, Graphic, InputFormat, MaskOpening, Point, ReadOutcome, Segment, Severity,
+    Side,
 };
 use kicad_pcb::KiCad;
 
@@ -364,4 +365,133 @@ fn filled_silkscreen_shapes_are_areas_and_their_strokes_lines() {
         .graphics
         .iter()
         .any(|g| matches!(g, Graphic::Arc { .. })));
+}
+
+/// The area of a contour (Green's theorem, arcs sampled finely).
+fn area(c: &Contour) -> f64 {
+    let mut ring: Vec<Point> = Vec::new();
+    for s in &c.segments {
+        match *s {
+            Segment::Line { from, .. } => ring.push(from),
+            Segment::Arc {
+                center,
+                radius,
+                start_deg,
+                ..
+            } => {
+                let sweep = s.sweep_deg().unwrap();
+                for k in 0..2000 {
+                    let a = (start_deg + sweep * f64::from(k) / 2000.0).to_radians();
+                    ring.push(Point {
+                        x: center.x + radius * a.cos(),
+                        y: center.y + radius * a.sin(),
+                    });
+                }
+            }
+        }
+    }
+    let n = ring.len();
+    ((0..n)
+        .map(|i| {
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            a.x * b.y - b.x * a.y
+        })
+        .sum::<f64>()
+        / 2.0)
+        .abs()
+}
+
+#[test]
+fn shapes_on_the_mask_layers_open_the_mask() {
+    use std::f64::consts::PI;
+    let o = board("k10-mask-shapes");
+    assert!(
+        o.notes.iter().all(|n| n.severity == Severity::Info),
+        "{:?}",
+        o.notes
+    );
+    let side = |s: Side| {
+        o.board
+            .mask_openings
+            .iter()
+            .filter(|m| m.side == s)
+            .collect::<Vec<_>>()
+    };
+    let top = side(Side::Top);
+    let bottom = side(Side::Bottom);
+    // Top: the L; the rectangle's fill and the four bands of its 0.2 stroke; the filled circle
+    // (its fill and stroke, one disc); the line; the arc; the open circle (a ring). Bottom: the
+    // triangle and U1's rectangle.
+    assert_eq!(top.len(), 10);
+    assert_eq!(bottom.len(), 2);
+    let polygon = |list: &[&MaskOpening], wanted: &[(f64, f64)]| {
+        assert!(
+            list.iter().any(|m| m.holes.is_empty()
+                && m.contour
+                    .segments
+                    .iter()
+                    .all(|s| matches!(s, Segment::Line { .. }))
+                && has_corners(&m.contour, wanted)),
+            "{wanted:?}"
+        );
+    };
+    polygon(
+        &top,
+        &[
+            (5.0, 5.0),
+            (15.0, 5.0),
+            (15.0, 8.0),
+            (8.0, 8.0),
+            (8.0, 12.0),
+            (5.0, 12.0),
+        ],
+    );
+    polygon(
+        &top,
+        &[(20.0, 5.0), (28.0, 5.0), (28.0, 12.0), (20.0, 12.0)],
+    );
+    polygon(&bottom, &[(42.0, 4.0), (47.0, 4.0), (44.5, 10.0)]);
+    // U1's rectangle, turned 150 by its footprint (30, then the flip), as KiCad gives it.
+    polygon(
+        &bottom,
+        &[
+            (42.4821, 21.701),
+            (39.0179, 19.701),
+            (37.5179, 22.299),
+            (40.9821, 24.299),
+        ],
+    );
+    // The filled circle with its 0.2 stroke: one disc of radius 3.1 about (36, 8.5).
+    assert!(top.iter().any(|m| matches!(
+        m.contour.segments.as_slice(),
+        [Segment::Arc { center, radius, start_deg, end_deg, .. }]
+            if at(*center, 36.0, 8.5) && near(*radius, 3.1) && start_deg == end_deg
+    ) && m.holes.is_empty()));
+    // The open circle: a ring of 2 +- 0.15 about (30, 20), pi * (2.15^2 - 1.85^2) = 3.770 mm2
+    // (KiCad's polygon, with its facets: 3.764).
+    let ring = top.iter().find(|m| m.holes.len() == 1).unwrap();
+    let ring_area = area(&ring.contour) - area(&ring.holes[0]);
+    assert!((ring_area - PI * 1.2).abs() < 0.001, "{ring_area}");
+    // The band of a stroke has round ends. The line (5,16) to (15,16), width 0.5:
+    // 10 * 0.5 + pi * 0.25^2 = 5.196 mm2 (KiCad: 5.196). The arc, a half circle of radius 2,
+    // width 0.4: pi * 2 * 0.4 + pi * 0.2^2 = 2.639 mm2 (KiCad: 2.635).
+    let areas: Vec<f64> = top
+        .iter()
+        .filter(|m| m.holes.is_empty())
+        .map(|m| area(&m.contour))
+        .collect();
+    for want in [5.0 + PI * 0.0625, PI * 0.8 + PI * 0.04] {
+        assert!(
+            areas.iter().any(|a| (a - want).abs() < 0.001),
+            "{want}: {areas:?}"
+        );
+    }
+    // The rectangle's stroke: four bands 0.2 wide along its sides, each side's length * 0.2 plus
+    // pi * 0.1^2 for the two half circles. With the fill they open (8.2 x 7.2 less the four
+    // corners' (1 - pi/4) * 0.1^2): 59.031 mm2, as KiCad gives.
+    for len in [8.0, 7.0] {
+        let want = len * 0.2 + PI * 0.01;
+        let n = areas.iter().filter(|a| (*a - want).abs() < 0.001).count();
+        assert_eq!(n, 2, "{len}: {areas:?}");
+    }
 }

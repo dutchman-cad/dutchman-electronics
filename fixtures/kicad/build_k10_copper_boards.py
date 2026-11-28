@@ -117,6 +117,47 @@ shapes_board("k10-copper-shapes", pcbnew.F_Cu, pcbnew.B_Cu)
 # B.SilkS instead of F.Cu and B.Cu (U2's triangle is on its F.SilkS, so B.SilkS once flipped).
 shapes_board("k10-silk-filled", pcbnew.F_SilkS, pcbnew.B_SilkS)
 
+# k10-mask-shapes: shapes drawn on the solder mask layers, which open the mask, on the 50 x 30 mm
+# rectangle (two layers, 1.6 mm). Filled: an L polygon on F.Mask (5,5) (15,5) (15,8) (8,8) (8,12)
+# (5,12), no stroke; a rectangle on F.Mask (20,5) to (28,12) with a 0.2 stroke; a circle on
+# F.Mask about (36,8.5), radius 3, with a 0.2 stroke; a triangle on B.Mask (42,4) (47,4)
+# (44.5,10), no stroke. Strokes only: a line on F.Mask (5,16) to (15,16), width 0.5; an arc on
+# F.Mask from (20,20) through (22,18) to (24,20) (radius 2 about (22,20)), width 0.4; a circle
+# on F.Mask about (30,20), radius 2, not filled, width 0.3. In a footprint: U1 flipped to the
+# bottom at (40,22), turned 30, with a filled rectangle (-2,-1.5) to (2,1.5) on its F.Mask
+# (B.Mask once flipped), no stroke.
+b = new_board()
+outline(b)
+FM, BM = pcbnew.F_Mask, pcbnew.B_Mask
+s = shape(b, pcbnew.SHAPE_T_POLY, FM, 0, True)
+s.SetPolyPoints([p(5, 5), p(15, 5), p(15, 8), p(8, 8), p(8, 12), p(5, 12)])
+s = shape(b, pcbnew.SHAPE_T_RECT, FM, 0.2, True)
+s.SetStart(p(20, 5))
+s.SetEnd(p(28, 12))
+s = shape(b, pcbnew.SHAPE_T_CIRCLE, FM, 0.2, True)
+s.SetCenter(p(36, 8.5))
+s.SetEnd(p(39, 8.5))
+s = shape(b, pcbnew.SHAPE_T_POLY, BM, 0, True)
+s.SetPolyPoints([p(42, 4), p(47, 4), p(44.5, 10)])
+s = shape(b, pcbnew.SHAPE_T_SEGMENT, FM, 0.5)
+s.SetStart(p(5, 16))
+s.SetEnd(p(15, 16))
+s = shape(b, pcbnew.SHAPE_T_ARC, FM, 0.4)
+s.SetArcGeometry(p(20, 20), p(22, 18), p(24, 20))
+s = shape(b, pcbnew.SHAPE_T_CIRCLE, FM, 0.3, False)
+s.SetCenter(p(30, 20))
+s.SetEnd(p(32, 20))
+
+
+def mask_part(fp):
+    r = shape(fp, pcbnew.SHAPE_T_RECT, FM, 0, True)
+    r.SetStart(mm(-2, -1.5))
+    r.SetEnd(mm(2, 1.5))
+
+
+footprint(b, "U1", (40, 22), 30.0, True, mask_part)
+save(b, "k10-mask-shapes")
+
 
 def fp_zone(fp, corners, layer=pcbnew.F_Cu, rule_area=False):
     z = pcbnew.ZONE(fp)

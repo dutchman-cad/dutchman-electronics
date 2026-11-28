@@ -1,0 +1,35 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-mask-shapes: shapes drawn on the solder mask layers (F.Mask and B.Mask), which open the mask there: filled shapes, strokes alone, and a shape in a footprint flipped to the bottom.
+
+Made with KiCad 10.0.8 (file version 20260206) by fixtures/kicad/build_k10_copper_boards.py. Every number below was read back with KiCad's own scripting. The areas are those of KiCad's own polygon of each shape (TransformShapeToPolygon, error 0.0005, then merged): KiCad lays facets inside arcs, so they are a little smaller than the exact areas given beside them. KiCad shows coordinates in millimeters with Y pointing down; the board's top-left corner is at page position (100, 100), and every number below is relative to that corner (so add 100 to x and y for the page position). The reader gives Y up: model x = 100 + X, model y = -(100 + Y).
+
+- Outline: rectangle (0,0) to (50,30) on Edge.Cuts, line width 0.1; two copper layers, 1.6 mm. No copper is drawn; the mask is open wherever a shape is.
+- KiCad opens a filled shape's fill and its stroke, centered on the edge. A stroke alone opens the band it covers, with round ends.
+
+Filled shapes:
+- L polygon on F.Mask, stroke 0: corners (5,5), (15,5), (15,8), (8,8), (8,12), (5,12). Opening 42 mm2.
+- Rectangle on F.Mask, stroke 0.2: corners (20,5), (28,5), (28,12), (20,12). Opening 59.0312 mm2: 8.2 x 7.2 less the rounded outer corners, 59.0314 exact.
+- Circle on F.Mask, stroke 0.2: center (36,8.5), radius 3. Opening a disc of radius 3.1, 30.1843 mm2 (pi * 3.1^2 = 30.1907 exact).
+- Triangle on B.Mask, stroke 0: corners (42,4), (47,4), (44.5,10). Opening 15 mm2.
+
+Strokes alone, on F.Mask:
+- Line (5,16) to (15,16), width 0.5. Opening 5.1959 mm2 (10 * 0.5 + pi * 0.25^2 = 5.1963 exact).
+- Arc from (20,20) through (22,18) to (24,20): radius 2 about (22,20), the half above it, width 0.4. Opening 2.6354 mm2 (pi * 2 * 0.4 + pi * 0.2^2 = 2.6389 exact).
+- Circle about (30,20), radius 2, not filled, width 0.3. Opening a ring from radius 1.85 to 2.15, 3.7639 mm2 (pi * (2.15^2 - 1.85^2) = 3.7699 exact).
+
+In a footprint:
+- U1 (test:Shapes) flipped to the bottom at (40,22), turned 150 (30, then the flip). It holds a filled rectangle, stroke 0, (-2,-1.5) to (2,1.5) in the footprint, on its F.Mask, which is B.Mask once flipped.
+- KiCad gives the rectangle's corners as (42.4821,21.701), (39.0179,19.701), (37.5179,22.299), (40.9821,24.299). Opening 12 mm2.
+
+What the reader gives (it used to drop these shapes, with a note):
+- On the top side, 10 openings:
+  - the L;
+  - the rectangle's fill and one band, with round ends, for each of its four 0.2 stroked sides;
+  - the filled circle as one disc of radius 3.1;
+  - the line's band;
+  - the arc's band;
+  - the ring, a disc of radius 2.15 with a hole of radius 1.85.
+- On the bottom side, 2 openings: the triangle and U1's rectangle.
+- Circles and arcs are exact. The overlapping pieces are joined where the mask is cut.
+- No note above Info.
