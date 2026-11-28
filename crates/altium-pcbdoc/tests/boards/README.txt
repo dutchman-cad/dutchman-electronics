@@ -1513,6 +1513,80 @@ Kind=0 with ParamVariation1=ParameterName=Comment|VariantValue=22k). The variati
 the board component's SOURCEUNIQUEID. The board file is byte for byte the same before and after
 adding the variants. Details, every number and the privacy steps: variants-project/README.txt.
 
+Tilted cylinder bodies
+----------------------
+Made on 2026-11-28 in Altium Designer 26.12.2, each from a file copy of one-resistor.PcbDoc (R1
+at (25, 15), rotation 0, top side; the bottom one from one-bottom-resistor.PcbDoc). R1's body
+selected by my own script, then changed by hand in the Properties panel: 3D Model Type
+Cylinder, Height, Radius, Rotation X/Y/Z and Standoff Height. Read back by my own script (box,
+heights) and from the ComponentBodies6 record. In every record MODEL.2D.X=984.252mil and
+MODEL.2D.Y=590.5512mil (25, 15), MODEL.2D.ROTATION=0.000, unless given otherwise below.
+
+What Altium does:
+- The cylinder's model origin is the centre of its base disc, at MODEL.2D in x and y and at the
+  board surface plus MODEL.3D.DZ in z. Upright (no rotation) its axis points up (+z).
+- The panel's Standoff Height of a cylinder or sphere is stored as MODEL.3D.DZ, not in
+  STANDOFFHEIGHT. STANDOFFHEIGHT and OVERALLHEIGHT hold the lowest and highest z the turned
+  body reaches, measured from the board surface.
+- The rotations turn the body about that origin. A turn of 90 about X points the axis to -y;
+  90 about Y points it to +x. With X and Z together, X is applied first and Z then turns the
+  result counter-clockwise seen from above (body-cylinder-tilt-turn); no board here combines Y
+  with another rotation.
+- The Location the panel shows, and Altium's box of the body, is the middle of the turned body,
+  not MODEL.2D.
+- Altium accepts any angle (45 below).
+
+body-cylinder-rotx.PcbDoc
+    Cylinder radius 0.5, height 2, Rotation X 90, Y 0, Z 0, Standoff Height 0.5: it lies along
+    -y on the board like an axial resistor. Panel Location (25, 14). Box (24.5, 13) to (25.5, 15),
+    z 0 to 1.
+    MODEL.MODELTYPE=2 MODEL.CYLINDER.RADIUS=19.685mil MODEL.CYLINDER.HEIGHT=78.7402mil
+    MODEL.3D.ROTX=90.000 ROTY=0.000 ROTZ=0.000 MODEL.3D.DZ=19.685mil STANDOFFHEIGHT=0mil
+    OVERALLHEIGHT=39.37mil MODEL.CHECKSUM=999432660 BODYPROJECTION=0 (Mechanical 2)
+body-cylinder-roty.PcbDoc
+    The same with Rotation X 0, Y 90: it lies along +x. Panel Location (26, 15). Box (25, 14.5)
+    to (27, 15.5), z 0 to 1. MODEL.3D.ROTX=0.000 ROTY=90.000 ROTZ=0.000, DZ=19.685mil,
+    STANDOFFHEIGHT=0mil, OVERALLHEIGHT=39.37mil, radius and height as above.
+body-cylinder-tilt-turn.PcbDoc
+    Rotation X 90, Y 0, Z 30, Standoff Height 0.5: lying, its axis turned 30 degrees
+    counter-clockwise from -y, so the far end of the axis is at (25 + 2 sin 30, 15 - 2 cos 30) =
+    (26, 13.268). Panel Location (25.5, 14.134). Box (24.567, 13.018) to (26.433, 15.250), z 0 to
+    1. MODEL.3D.ROTX=90.000 ROTY=0.000 ROTZ=30.000, DZ=19.685mil, STANDOFFHEIGHT=0mil,
+    OVERALLHEIGHT=39.37mil.
+body-cylinder-bottom-tilt-turn.PcbDoc  (from one-bottom-resistor: R1 at (25, 15), rotation 180,
+bottom side)
+    The same panel values, the body on Bottom 3D Body (Mechanical 3, BODYPROJECTION=1). Panel
+    Location (25.5, 15.866). Box (24.567, 14.750) to (26.433, 16.982): the top board's box
+    mirrored in y about y 15; it hangs 0 to 1 below the bottom surface. The record holds the same
+    numbers as on the top: MODEL.2D.X=984.2518mil, MODEL.2D.Y=590.5512mil, MODEL.3D.ROTX=90.000
+    ROTY=0.000 ROTZ=30.000, DZ=19.685mil, STANDOFFHEIGHT=0mil, OVERALLHEIGHT=39.37mil.
+body-led-lying.PcbDoc
+    An LED lying on its side, four bodies of R1, all on Mechanical 2. Three were added by my own
+    script as small extruded squares centred where they go, then each changed by hand:
+        lens   R1's own body as in body-cylinder-rotx (radius 0.5, height 2, X 90, Standoff
+               0.5): box (24.5, 13) to (25.5, 15), z 0 to 1
+        dome   Sphere radius 0.5, Standoff Height 0.5, at (25, 13), the lens's far end: box
+               (24.5, 12.5) to (25.5, 13.5), z 0 to 1. MODEL.MODELTYPE=3
+               MODEL.SPHERE.RADIUS=19.685mil MODEL.2D.X=984.252mil MODEL.2D.Y=511.811mil
+               MODEL.3D.DZ=19.685mil STANDOFFHEIGHT=0mil OVERALLHEIGHT=39.37mil
+               MODEL.CHECKSUM=556445122 (the sphere's centre is at DZ above the board)
+        legs   two upright cylinders, radius 0.15, height 1, no rotation, standoff 0, at
+               (24.7, 15.3) and (25.3, 15.3), just behind the lens's base: boxes (24.55, 15.15)
+               to (24.85, 15.45) and (25.15, 15.15) to (25.45, 15.45), z 0 to 1.
+               MODEL.CYLINDER.RADIUS=5.9055mil MODEL.CYLINDER.HEIGHT=39.3701mil
+               MODEL.2D.X=972.4409mil and 996.063mil, MODEL.2D.Y=602.3622mil, ROTX/ROTY/ROTZ
+               0.000, DZ=0mil, STANDOFFHEIGHT=0mil, OVERALLHEIGHT=39.3701mil,
+               MODEL.CHECKSUM=1001808892
+body-cylinder-tilt-45.PcbDoc
+    Rotation X 45, Y 0, Z 0, Standoff Height 0: the cylinder leans 45 degrees towards -y about
+    the centre of its base disc, which stays at (25, 15) on the board surface. Panel Location
+    (25, 14.293). Box (24.5, 13.232) to (25.5, 15.354): y from 15 - 2 sin 45 - 0.5 cos 45 to
+    15 + 0.5 cos 45. Its base disc's lower edge goes 0.354 below the surface: STANDOFFHEIGHT
+    -13.9194mil (-0.354 = -0.5 cos 45) and OVERALLHEIGHT 69.5971mil (1.768 = 2 sin 45 +
+    0.5 cos 45). MODEL.3D.ROTX=45.000 ROTY=0.000 ROTZ=0.000 MODEL.3D.DZ=0mil.
+
+Every board above went through the same privacy steps as the others (no font was embedded).
+
 Paths inside the files
 ----------------------
 Altium writes a few paths from the PC that saved a board into the file. After the last save, I
