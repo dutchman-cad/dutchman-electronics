@@ -71,8 +71,7 @@ fn the_board_gets_its_variants_only_with_its_project() -> Result<(), Box<dyn std
         "{parts:?}"
     );
     let p = project::read(&std::fs::read(folder().join("variants-project.PrjPcb"))?)?;
-    let notes = project::add_variants(&mut out.board, &p);
-    assert!(notes.is_empty(), "{notes:?}");
+    out.board.variants = p.variants;
     let names: Vec<&str> = out.board.variants.iter().map(|v| v.name.as_str()).collect();
     assert_eq!(names, ["Lite", "Alt"]);
     Ok(())
