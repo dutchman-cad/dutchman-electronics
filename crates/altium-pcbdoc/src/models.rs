@@ -68,12 +68,22 @@
 //!   `MODEL.CYLINDER.HEIGHT` (39.3701 mil), standing on `STANDOFFHEIGHT` (0) with its axis at
 //!   `MODEL.2D.X`/`MODEL.2D.Y` (R1's center); `OVERALLHEIGHT` is standoff plus height. Its outline
 //!   after the text is only its square box, (24.5, 14.5) to (25.5, 15.5). The reader writes it as
-//!   an extruded circle, which is the same solid. One tilted by `MODEL.3D.ROTX` or `ROTY` is not
-//!   read yet (no test board has one), and the body is left out with a note.
+//!   an extruded circle, which is the same solid.
+//! - A cylinder tilted by `MODEL.3D.ROTX` or `ROTY` ("Tilted cylinder bodies" in the boards'
+//!   README.txt) turns about the center of its base disc, which is at `MODEL.2D.X`/`Y` and
+//!   `MODEL.3D.DZ` above the face: the panel's standoff goes into DZ, and `STANDOFFHEIGHT` and
+//!   `OVERALLHEIGHT` are the lowest and highest point of the tilted body. ROTX 90 lays it along
+//!   -y (`body-cylinder-rotx`), ROTY 90 along +x (`body-cylinder-roty`), the tilt comes before
+//!   ROTZ (`body-cylinder-tilt-turn`), any angle is allowed (`body-cylinder-tilt-45`), and a
+//!   bottom-side part holds the top-side numbers (`body-cylinder-bottom-tilt-turn`), as for a
+//!   STEP model. It is read as a circle about the origin extruded from 0 to its height, with the
+//!   tilt, ROTZ less the part's rotation, and its base center as the model's offset.
 //! - `MODEL.MODELTYPE=3` is a sphere (`body-sphere`, `MODEL.SPHERE.RADIUS` 19.685 mil, 0.5, its
 //!   center at `MODEL.2D.X`/`MODEL.2D.Y`, R1's center, and on the top face: `STANDOFFHEIGHT` is
 //!   minus and `OVERALLHEIGHT` plus the radius). It is read as a sphere whose center lies
-//!   `STANDOFFHEIGHT` plus the radius above the part's seating plane.
+//!   `STANDOFFHEIGHT` plus the radius above the part's seating plane. That is `MODEL.3D.DZ`, the
+//!   panel's standoff: on `body-led-lying` the dome has DZ 0.5 and `STANDOFFHEIGHT` 0, its center
+//!   0.5 above the board.
 //! - A part may have several bodies (`body-two-extruded`: R1's 1.600 x 0.800 box, standoff 0 and
 //!   height 0.450, gray, and a 0.800 x 0.400 box on top of it, standoff 0.450 and height 0.750,
 //!   (0, 160, 224)). Every body is kept. `/ComponentBodies6/Data` lists the added box first, so
@@ -161,6 +171,32 @@ fn board_frame() -> Placement {
 /// How high a body starts above its seating plane, to put a part's bodies in order.
 fn seat(m: &ModelRef) -> f64 {
     match &m.source {
+        // A tilted cylinder (`tilted_cylinder`): the lowest point of its two end discs.
+        ModelSource::Extruded {
+            outline,
+            standoff,
+            height,
+        } if m.rotation_deg[0] != 0.0 || m.rotation_deg[1] != 0.0 => {
+            let (sx, cx) = m.rotation_deg[0].to_radians().sin_cos();
+            let (sy, cy) = m.rotation_deg[1].to_radians().sin_cos();
+            // How far up the extrusion direction (+z) and a point (x, y) of the outline go after
+            // the tilt about X and then Y; a turn about Z keeps heights.
+            let up = cx * cy;
+            let lift = |p: Point| -p.x * sy + p.y * sx * cy;
+            let low = match outline.segments.as_slice() {
+                [Segment::Arc { center, radius, .. }] => {
+                    lift(*center) - radius * (1.0 - up * up).max(0.0).sqrt()
+                }
+                segments => segments
+                    .iter()
+                    .map(|s| match s {
+                        Segment::Line { from, .. } => lift(*from),
+                        Segment::Arc { center, .. } => lift(*center),
+                    })
+                    .fold(f64::INFINITY, f64::min),
+            };
+            m.offset[2] + low + (standoff * up).min(height * up)
+        }
         ModelSource::Extruded { standoff, .. } => *standoff,
         ModelSource::Sphere { z, radius, .. } => z - radius,
         _ => m.offset[2],
@@ -510,8 +546,12 @@ fn model(
             Ok((model, true))
         }
         Some("2") => {
-            if angle(&props, "MODEL.3D.ROTX")? != 0.0 || angle(&props, "MODEL.3D.ROTY")? != 0.0 {
-                return Err("a tilted cylinder not read yet".into());
+            let (rotx, roty) = (
+                angle(&props, "MODEL.3D.ROTX")?,
+                angle(&props, "MODEL.3D.ROTY")?,
+            );
+            if rotx != 0.0 || roty != 0.0 {
+                return tilted_cylinder(&props, placement, rotx, roty);
             }
             let radius = props
                 .length_mm("MODEL.CYLINDER.RADIUS")?
@@ -577,6 +617,63 @@ fn model(
         }
         other => Err(format!("model type {} not read yet", other.unwrap_or("?"))),
     }
+}
+
+/// A cylinder body tilted by `MODEL.3D.ROTX` or `ROTY` (`body-cylinder-rotx`, `-roty`,
+/// `-tilt-turn`, `-bottom-tilt-turn`, `-tilt-45`, `body-led-lying`): a circle of its radius about
+/// the origin, extruded from 0 to its height, then tilted, turned and moved like a STEP model.
+/// Its origin, the center of its base disc, is at `MODEL.2D.X`/`Y` and `MODEL.3D.DZ` above the
+/// face (the panel's standoff; `STANDOFFHEIGHT` is the lowest point of the tilted body). The
+/// turn is `ROTZ` less the part's rotation as for a STEP model, and a bottom-side part keeps the
+/// top-side numbers (`body-cylinder-bottom-tilt-turn`).
+fn tilted_cylinder(
+    props: &Properties,
+    placement: &Placement,
+    rotx: f64,
+    roty: f64,
+) -> Result<(ModelRef, bool), String> {
+    let radius = props
+        .length_mm("MODEL.CYLINDER.RADIUS")?
+        .filter(|r| *r > 0.0)
+        .ok_or("a cylinder with no radius")?;
+    let tall = props
+        .length_mm("MODEL.CYLINDER.HEIGHT")?
+        .filter(|h| *h > 0.0)
+        .ok_or("a cylinder with no height")?;
+    let base = Point {
+        x: props.length_mm("MODEL.2D.X")?.ok_or("no MODEL.2D.X")?,
+        y: props.length_mm("MODEL.2D.Y")?.ok_or("no MODEL.2D.Y")?,
+    };
+    let local = on_part(to_component(base, placement), placement.side);
+    let dz = props.length_mm("MODEL.3D.DZ")?.unwrap_or(0.0);
+    let rotz = angle(props, "MODEL.3D.ROTZ")?;
+    let turn = normalize(match placement.side {
+        Side::Top => rotz - placement.rotation_deg,
+        Side::Bottom => rotz + placement.rotation_deg,
+    });
+    let color = body_color(props);
+    let color_read = color.is_some() || props.get("BODYCOLOR3D").is_none();
+    let model = ModelRef {
+        name: String::new(),
+        source: ModelSource::Extruded {
+            // A whole circle: equal start and end angles.
+            outline: Contour {
+                segments: vec![Segment::Arc {
+                    center: Point { x: 0.0, y: 0.0 },
+                    radius,
+                    start_deg: 0.0,
+                    end_deg: 0.0,
+                    clockwise: false,
+                }],
+            },
+            standoff: 0.0,
+            height: tall,
+        },
+        offset: [local.x, local.y, dz],
+        rotation_deg: [rotx, roty, turn],
+        color,
+    };
+    Ok((model, color_read))
 }
 
 /// Altium's checksum of a model file, as `MODEL.CHECKSUM` and `/Models/Data`'s `CHECKSUM` give
