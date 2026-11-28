@@ -108,6 +108,34 @@ fn stack_rank(name: &str, file_order: usize) -> usize {
     }
 }
 
+/// One face's shape of a pad: its plain shape and size, and its own outline when it is not a
+/// plain shape (contours in the pad's frame, Y up).
+struct PadBack {
+    shape: PadShape,
+    size_x: f64,
+    size_y: f64,
+    polygon: Option<Vec<Contour>>,
+}
+
+impl PadBack {
+    /// The shape as contours in the pad's frame: its own outline, or the plain shape's.
+    fn contours(&self) -> Vec<Contour> {
+        if let Some(p) = &self.polygon {
+            return p.clone();
+        }
+        let (w, h) = (self.size_x, self.size_y);
+        let none = padshape::Corners::default();
+        vec![match self.shape {
+            PadShape::Round => padshape::circle(Point { x: 0.0, y: 0.0 }, w / 2.0),
+            PadShape::Oval => padshape::rounded_chamfered_rect(w, h, w.min(h) / 2.0, 0.0, none),
+            PadShape::RoundedRectangle { radius_ratio } => {
+                padshape::rounded_chamfered_rect(w, h, radius_ratio * w.min(h), 0.0, none)
+            }
+            _ => padshape::rounded_chamfered_rect(w, h, 0.0, 0.0, none),
+        }]
+    }
+}
+
 /// A piece of text's position in the file's terms.
 struct TextSpot {
     x: f64,
@@ -1331,28 +1359,16 @@ impl Reader {
         out
     }
 
-    fn pad(&mut self, pad: &Node, f: &Frame, owner: Option<&str>, footprint_margin: Option<f64>) {
-        let kind = pad.str_at(1).unwrap_or("");
-        let shape_name = pad.str_at(2).unwrap_or("");
-        let at = pad.child("at");
-        let size = pad.child("size").and_then(Node::pair);
-        let (Some(ax), Some(ay), Some((sx, sy))) =
-            (at.and_then(|a| a.num(0)), at.and_then(|a| a.num(1)), size)
-        else {
-            self.tally
-                .add(Severity::Dropped, "pad(s) with unreadable numbers");
-            return;
-        };
-        if !(sx.is_finite() && sy.is_finite() && sx > 0.0 && sy > 0.0) {
-            self.tally.add(
-                Severity::Dropped,
-                "pad(s) whose size is not a positive number",
-            );
-            return;
-        }
-        let rotation_deg = at.and_then(|a| a.num(2)).unwrap_or(0.0);
-        let center = f.point(ax, ay);
-        // The pad's own outline when it is not a plain shape: contours in its frame (Y up).
+    /// A pad's shape from `node` (the pad, or one layer of its pad stack): the plain shape, and its
+    /// own outline when it is not a plain shape (contours in the pad's frame, Y up).
+    fn pad_outline(
+        &mut self,
+        node: &Node,
+        shape_name: &str,
+        sx: f64,
+        sy: f64,
+    ) -> (PadShape, Option<Vec<Contour>>) {
+        let pad = node;
         let mut polygon: Option<Vec<Contour>> = None;
         let min_side = sx.min(sy);
         let shape = match shape_name {
@@ -1428,6 +1444,81 @@ impl Reader {
                 PadShape::Rectangle
             }
         };
+        (shape, polygon)
+    }
+
+    /// The back copper's shape of a pad whose KiCad 10 pad stack (`(padstack (mode
+    /// front_inner_back) ...)` or `(mode custom)`) gives it one that differs from the front's, with
+    /// its size; inner layers of their own are counted in a note and drawn with the front shape.
+    fn pad_stack(&mut self, pad: &Node, shape_name: &str, sx: f64, sy: f64) -> Option<PadBack> {
+        let stack = pad.child("padstack")?;
+        let mode = stack.child("mode").and_then(|m| m.str_at(0));
+        if !matches!(mode, Some("front_inner_back") | Some("custom")) {
+            return None;
+        }
+        let mut back = None;
+        let mut inner_own = false;
+        for entry in stack.children("layer") {
+            let Some(name) = entry.str_at(0) else {
+                continue;
+            };
+            let entry_shape = entry
+                .child("shape")
+                .and_then(|n| n.str_at(0))
+                .unwrap_or(shape_name)
+                .to_string();
+            let (esx, esy) = entry.child("size").and_then(Node::pair).unwrap_or((sx, sy));
+            let own = entry_shape != shape_name
+                || (esx - sx).abs() > 1e-9
+                || (esy - sy).abs() > 1e-9
+                || entry.child("primitives").is_some();
+            if name == "B.Cu" {
+                if own && esx > 0.0 && esy > 0.0 && esx.is_finite() && esy.is_finite() {
+                    let (shape, polygon) = self.pad_outline(entry, &entry_shape, esx, esy);
+                    back = Some(PadBack {
+                        shape,
+                        size_x: esx,
+                        size_y: esy,
+                        polygon,
+                    });
+                }
+            } else if own {
+                inner_own = true;
+            }
+        }
+        if inner_own {
+            self.tally.add(
+                Severity::Info,
+                "pad(s) have a shape of their own on inner layers (KiCad pad stack); inner layers are drawn with the front shape",
+            );
+        }
+        back
+    }
+
+    fn pad(&mut self, pad: &Node, f: &Frame, owner: Option<&str>, footprint_margin: Option<f64>) {
+        let kind = pad.str_at(1).unwrap_or("");
+        let shape_name = pad.str_at(2).unwrap_or("");
+        let at = pad.child("at");
+        let size = pad.child("size").and_then(Node::pair);
+        let (Some(ax), Some(ay), Some((sx, sy))) =
+            (at.and_then(|a| a.num(0)), at.and_then(|a| a.num(1)), size)
+        else {
+            self.tally
+                .add(Severity::Dropped, "pad(s) with unreadable numbers");
+            return;
+        };
+        if !(sx.is_finite() && sy.is_finite() && sx > 0.0 && sy > 0.0) {
+            self.tally.add(
+                Severity::Dropped,
+                "pad(s) whose size is not a positive number",
+            );
+            return;
+        }
+        let rotation_deg = at.and_then(|a| a.num(2)).unwrap_or(0.0);
+        let center = f.point(ax, ay);
+        let (shape, polygon) = self.pad_outline(pad, shape_name, sx, sy);
+        // KiCad 10's pad stack: a shape of the pad's own on the back copper, and on inner layers.
+        let stack = self.pad_stack(pad, shape_name, sx, sy);
         let drill_node = pad.child("drill");
         let drill = drill_node.and_then(|d| match d.args().first() {
             Some(Node::Atom(w)) if w == "oval" => {
@@ -1488,16 +1579,35 @@ impl Reader {
             .and_then(|m| m.num(0))
             .filter(|m| m.is_finite())
             .or(footprint_margin);
+        let front = PadBack {
+            shape,
+            size_x: sx,
+            size_y: sy,
+            polygon,
+        };
+        let all = self.layer_index(ALL_COPPER);
+        let back_copper = self.layer_index("B.Cu");
         for layer in targets {
-            if let Some(shapes) = &polygon {
-                self.copper.push(CopperItem::PolygonPad {
-                    bottom: None,
-                    layer,
-                    at: center,
-                    shapes: shapes
+            // A pad on both faces (`*.Cu`) carries its back shape as its bottom; one listed on
+            // B.Cu alone is the back shape.
+            let (main, bottom) = match &stack {
+                Some(back) if Some(layer) == all => (&front, Some(back)),
+                Some(back) if Some(layer) == back_copper => (back, None),
+                _ => (&front, None),
+            };
+            let as_polygons = main.polygon.is_some() || bottom.is_some_and(|b| b.polygon.is_some());
+            if as_polygons {
+                let place = |p: &PadBack| -> Vec<Contour> {
+                    p.contours()
                         .iter()
                         .map(|c| padshape::placed(c, center, rotation_deg))
-                        .collect(),
+                        .collect()
+                };
+                self.copper.push(CopperItem::PolygonPad {
+                    bottom: bottom.map(place),
+                    layer,
+                    at: center,
+                    shapes: place(main),
                     drill,
                     plated,
                     owner: owner.map(str::to_string),
@@ -1507,12 +1617,12 @@ impl Reader {
                 continue;
             }
             self.copper.push(CopperItem::Pad {
-                bottom: None,
+                bottom: bottom.map(|b| (b.shape, b.size_x, b.size_y)),
                 layer,
                 at: center,
-                shape,
-                size_x: sx,
-                size_y: sy,
+                shape: main.shape,
+                size_x: main.size_x,
+                size_y: main.size_y,
                 rotation_deg,
                 drill,
                 plated,

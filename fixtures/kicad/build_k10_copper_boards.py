@@ -159,6 +159,73 @@ footprint(b, "U1", (40, 22), 30.0, True, mask_part)
 save(b, "k10-mask-shapes")
 
 
+def stack_pad(fp, number, x, front, back, inner=None, rot=0.0):
+    """A plated pad (drill 0.8) whose pad stack (front/inner/back) gives each part its own shape:
+    `front`, `back` and `inner` are (shape, (w, h), extra) with extra a dict of `ratio`
+    (rounded-rectangle radius ratio) or `delta` (trapezoid delta); `inner` None keeps the front."""
+    d = pcbnew.PAD(fp)
+    d.SetNumber(number)
+    d.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
+    d.SetLayerSet(d.PTHMask())
+    d.SetDrillSize(mm(0.8, 0.8))
+    d.SetPosition(mm(x, 0))
+    if rot:
+        d.SetOrientationDegrees(rot)
+    ps = d.Padstack()
+    ps.SetMode(pcbnew.PADSTACK.MODE_FRONT_INNER_BACK)
+    parts = [(pcbnew.F_Cu, front), (pcbnew.PADSTACK.INNER_LAYERS, inner or front), (pcbnew.B_Cu, back)]
+    for layer, (kind, size, extra) in parts:
+        ps.SetShape(kind, layer)
+        ps.SetSize(mm(*size), layer)
+        if "ratio" in extra:
+            ps.SetRoundRectRadiusRatio(extra["ratio"], layer)
+        if "delta" in extra:
+            ps.TrapezoidDeltaSize(layer).x = FromMM(extra["delta"][0])
+            ps.TrapezoidDeltaSize(layer).y = FromMM(extra["delta"][1])
+    fp.Add(d)
+    return d
+
+
+# k10-padstack: plated pads whose KiCad 10 pad stack (mode front/inner/back) gives the back
+# copper, and the inner layers, shapes of their own. Four copper layers, 1.6 mm, on the 50 x 30 mm
+# rectangle. U1 on the top at (25,12), not turned, four pads on a row at y = 0, drill 0.8:
+#   1 at (-15,0): front circle 2.0, inner circle 1.2, back rectangle 3 x 1.5;
+#   2 at (-5,0): front rectangle 2 x 2, inner the same, back oval 3 x 1.6;
+#   3 at (5,0): front circle 1.8, inner the same, back rounded rectangle 2.4 x 1.6, ratio 0.25;
+#   4 at (15,0), turned 30: front rounded rectangle 2 x 1.6, ratio 0.25, inner the same, back
+#     trapezoid 2 x 1.6 with delta (0.4, 0).
+# U2 flipped to the bottom at (25,22), not turned, one pad like U1's 1 at (0,0) of the
+# footprint (front circle 2.0 and back rectangle 3 x 1.5, before the flip).
+b = new_board()
+b.SetCopperLayerCount(4)
+outline(b)
+C, R, O, RR, T = (
+    pcbnew.PAD_SHAPE_CIRCLE,
+    pcbnew.PAD_SHAPE_RECT,
+    pcbnew.PAD_SHAPE_OVAL,
+    pcbnew.PAD_SHAPE_ROUNDRECT,
+    pcbnew.PAD_SHAPE_TRAPEZOID,
+)
+
+
+def stack_u1(fp):
+    stack_pad(fp, "1", -15, (C, (2.0, 2.0), {}), (R, (3.0, 1.5), {}), (C, (1.2, 1.2), {}))
+    stack_pad(fp, "2", -5, (R, (2.0, 2.0), {}), (O, (3.0, 1.6), {}))
+    stack_pad(fp, "3", 5, (C, (1.8, 1.8), {}), (RR, (2.4, 1.6), {"ratio": 0.25}))
+    stack_pad(
+        fp, "4", 15, (RR, (2.0, 1.6), {"ratio": 0.25}), (T, (2.0, 1.6), {"delta": (0.4, 0)}), rot=30.0
+    )
+
+
+def stack_u2(fp):
+    stack_pad(fp, "1", 0, (C, (2.0, 2.0), {}), (R, (3.0, 1.5), {}))
+
+
+footprint(b, "U1", (25, 12), 0.0, False, stack_u1)
+footprint(b, "U2", (25, 22), 0.0, True, stack_u2)
+save(b, "k10-padstack")
+
+
 def fp_zone(fp, corners, layer=pcbnew.F_Cu, rule_area=False):
     z = pcbnew.ZONE(fp)
     z.SetLayer(layer)
