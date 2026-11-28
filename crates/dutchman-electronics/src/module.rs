@@ -62,6 +62,17 @@ pub fn info() -> Value {
         "interface": INTERFACE,
         "extensions": extensions,
         "formats": formats,
+        "read_options": {
+            "bodies": {
+                "values": crate::package::Bodies::OPTIONS.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+                "default": crate::package::Bodies::default().name(),
+            },
+            "copper": {
+                "values": crate::overlay::Copper::OPTIONS.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+                "default": crate::overlay::Copper::default().name(),
+            },
+            "accept_overlay": { "values": crate::package::Accept::KINDS },
+        },
     })
 }
 

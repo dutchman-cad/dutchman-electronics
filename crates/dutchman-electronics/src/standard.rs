@@ -27,11 +27,34 @@ use board_step::{Axis, Solid};
 pub enum Bodies {
     /// The board's own models; a part with none at all (no embedded model, no linked model
     /// found, no extruded body) gets a standard body when its package is recognized.
-    #[default]
     File,
     /// As `File`, and a plain extruded body of a recognized package is replaced by the standard
-    /// body too. An embedded or linked STEP model is always kept.
+    /// body too (the default). An embedded or linked STEP model is always kept.
+    #[default]
     Standard,
+}
+
+impl Bodies {
+    /// Accepted command-line values and their policies.
+    pub const OPTIONS: &'static [(&'static str, Self)] =
+        &[("standard", Self::Standard), ("file", Self::File)];
+
+    /// Parses an advertised command-line value.
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::OPTIONS
+            .iter()
+            .find(|(name, _)| *name == value)
+            .map(|(_, policy)| *policy)
+    }
+
+    /// The advertised command-line name of this policy.
+    pub fn name(self) -> &'static str {
+        Self::OPTIONS
+            .iter()
+            .find(|(_, policy)| *policy == self)
+            .map(|(name, _)| *name)
+            .unwrap_or_default()
+    }
 }
 
 /// How a body or its leads look: a color and how rough the surface is.

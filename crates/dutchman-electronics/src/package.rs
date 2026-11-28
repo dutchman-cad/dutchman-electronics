@@ -595,12 +595,14 @@ pub struct Accept {
 
 impl Accept {
     /// The overlay kinds that can be negotiated.
-    pub const KINDS: &'static [&'static str] = &["laminate"];
+    pub const LAMINATE: &'static str = "laminate";
+    /// The overlay kinds that can be negotiated.
+    pub const KINDS: &'static [&'static str] = &[Self::LAMINATE];
 
     /// Adds the kind named `kind`, or says which kinds there are.
     pub fn accept(&mut self, kind: &str) -> Result<(), String> {
         match kind {
-            "laminate" => self.laminate = true,
+            Self::LAMINATE => self.laminate = true,
             other => {
                 return Err(format!(
                     "--accept-overlay {other}: not a kind we can negotiate; accepted: {}",
@@ -1928,7 +1930,7 @@ mod tests {
             &[],
             &[],
             copper,
-            Bodies::default(),
+            Bodies::File,
             Accept { laminate: true },
         )
         .unwrap()
@@ -3366,12 +3368,13 @@ mod tests {
     #[test]
     fn the_one_resistor_board_gives_r1_as_a_part() {
         let bytes = include_bytes!("../../altium-pcbdoc/tests/boards/one-resistor.PcbDoc");
-        let package = build(
+        let package = build_with_bodies(
             Path::new("one-resistor.PcbDoc"),
             bytes,
             &[],
             &[],
             crate::overlay::Copper::Outer,
+            Bodies::File,
         )
         .unwrap();
         let m = &package.manifest;

@@ -8,7 +8,7 @@
 //! `--models <dir>` (repeatable) for folders that hold linked model files, and `--copper all` to
 //! draw inner copper layers too (the default, `--copper outer`, draws the top and bottom only),
 //! and `--bodies standard` to give recognized packages a standard body in place of a plain
-//! extruded one (the default, `--bodies file`, only gives one to a part with no model at all).
+//! extruded one (the default); `--bodies file` keeps the board's own extruded bodies.
 //! `--accept-overlay <kind>` (repeatable; only `laminate` today) to say which newer overlay kinds
 //! the loader draws: without `laminate` there is no laminate overlay and the mask is opaque.
 //! For people: `formats`, `streams <file>` and
@@ -219,18 +219,16 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
                 args.project = Some(rest.next().ok_or("--project needs a file")?.to_string());
             }
             "--copper" => {
-                args.copper = match rest.next().copied() {
-                    Some("outer") => dutchman_electronics::overlay::Copper::Outer,
-                    Some("all") => dutchman_electronics::overlay::Copper::All,
-                    _ => return Err("--copper needs outer or all".into()),
-                };
+                args.copper = rest
+                    .next()
+                    .and_then(|value| dutchman_electronics::overlay::Copper::parse(value))
+                    .ok_or("--copper needs outer or all")?;
             }
             "--bodies" => {
-                args.bodies = match rest.next().copied() {
-                    Some("file") => dutchman_electronics::package::Bodies::File,
-                    Some("standard") => dutchman_electronics::package::Bodies::Standard,
-                    _ => return Err("--bodies needs file or standard".into()),
-                };
+                args.bodies = rest
+                    .next()
+                    .and_then(|value| dutchman_electronics::package::Bodies::parse(value))
+                    .ok_or("--bodies needs file or standard")?;
             }
             "--accept-overlay" => {
                 let kind = rest.next().ok_or_else(|| {
@@ -377,6 +375,28 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_uses_advertised_choices_and_defaults() -> Result<(), String> {
+        use dutchman_electronics::{overlay::Copper, package::Bodies};
+        let args = read_args(&["b.PcbDoc", "--out", "d"])?;
+        assert_eq!(args.bodies, Bodies::Standard);
+        assert_eq!(args.copper, Copper::Outer);
+        for (name, policy) in Bodies::OPTIONS {
+            let args = read_args(&["b.PcbDoc", "--out", "d", "--bodies", name])?;
+            assert_eq!(args.bodies, *policy);
+            assert_eq!(policy.name(), *name);
+        }
+        for (name, policy) in Copper::OPTIONS {
+            let args = read_args(&["b.PcbDoc", "--out", "d", "--copper", name])?;
+            assert_eq!(args.copper, *policy);
+            assert_eq!(policy.name(), *name);
+        }
+        for kind in dutchman_electronics::package::Accept::KINDS {
+            assert!(read_args(&["b.PcbDoc", "--out", "d", "--accept-overlay", kind]).is_ok());
+        }
+        Ok(())
+    }
 
     #[test]
     fn read_takes_its_options_in_any_order() -> Result<(), String> {
