@@ -77,6 +77,39 @@ impl Copper {
     }
 }
 
+/// Whether the mask follows copper relief or forms one flat coat.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mask {
+    /// Follow copper relief with separate coats over copper and laminate.
+    #[default]
+    Conformal,
+    /// Cover laminate and copper with one continuous coat.
+    Flat,
+}
+
+impl Mask {
+    /// Accepted command-line values and their policies.
+    pub const OPTIONS: &'static [(&'static str, Self)] =
+        &[("conformal", Self::Conformal), ("flat", Self::Flat)];
+
+    /// Parses an advertised command-line value.
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::OPTIONS
+            .iter()
+            .find(|(name, _)| *name == value)
+            .map(|(_, policy)| *policy)
+    }
+
+    /// The advertised command-line name of this policy.
+    pub fn name(self) -> &'static str {
+        Self::OPTIONS
+            .iter()
+            .find(|(_, policy)| *policy == self)
+            .map(|(name, _)| *name)
+            .unwrap_or_default()
+    }
+}
+
 /// The most an arc's polyline strays from the true arc, in mm.
 pub const CHORD: f64 = 0.02;
 /// How thick copper is, in mm (35 um, 1 oz): bare pads and copper under the mask are each
@@ -949,21 +982,32 @@ pub fn overlays(
     board_part: &str,
     copper: Copper,
 ) -> (Vec<Value>, Vec<Value>) {
-    overlays_within(
+    overlays_with_mask(board, fonts, thickness, board_part, copper, Mask::Conformal)
+}
+
+/// [`overlays`] with a choice of mask geometry.
+pub fn overlays_with_mask(
+    board: &Board,
+    fonts: &[EmbeddedFont],
+    thickness: f64,
+    board_part: &str,
+    copper: Copper,
+    mask: Mask,
+) -> (Vec<Value>, Vec<Value>) {
+    overlays_within_mask(
         board,
         fonts,
         thickness,
         board_part,
         copper,
+        mask,
         MAX_TEXT_SEGMENTS,
         MAX_HOLE_VERTICES,
         MAX_SOLID_FACES,
     )
 }
 
-/// [`overlays`] with `text_budget` as the most text segments and outline points drawn (a
-/// parameter so a test can use a small one), `hole_budget` as the most hole vertices cut from
-/// copper regions and `face_budget` as the most faces the overlays' solids have together.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn overlays_within(
     board: &Board,
@@ -971,6 +1015,34 @@ fn overlays_within(
     thickness: f64,
     board_part: &str,
     copper: Copper,
+    text_budget: usize,
+    hole_budget: usize,
+    face_budget: usize,
+) -> (Vec<Value>, Vec<Value>) {
+    overlays_within_mask(
+        board,
+        fonts,
+        thickness,
+        board_part,
+        copper,
+        Mask::Conformal,
+        text_budget,
+        hole_budget,
+        face_budget,
+    )
+}
+
+/// [`overlays`] with `text_budget` as the most text segments and outline points drawn (a
+/// parameter so a test can use a small one), `hole_budget` as the most hole vertices cut from
+/// copper regions and `face_budget` as the most faces the overlays' solids have together.
+#[allow(clippy::too_many_arguments)]
+fn overlays_within_mask(
+    board: &Board,
+    fonts: &[EmbeddedFont],
+    thickness: f64,
+    board_part: &str,
+    copper: Copper,
+    mask_mode: Mask,
     text_budget: usize,
     hole_budget: usize,
     face_budget: usize,
@@ -1663,11 +1735,18 @@ fn overlays_within(
             // "Over copper" means over the copper and the skirt of coat round it.
             // We include copper explicitly: a buffer must never leave a hole over a thin
             // track. Mask and silk use the same region and its exact complement.
-            let skirt = mask_skirt(&copper_all);
-            let (silk_over_copper, n) = split_pieces(silk.intersection_fast(&skirt), &copper_all);
-            silk_slivers = silk_slivers.saturating_add(n);
-            let (silk_over_laminate, n) = split_pieces(silk.difference_fast(&skirt), &copper_all);
-            silk_slivers = silk_slivers.saturating_add(n);
+            let skirt = (mask_mode == Mask::Conformal).then(|| mask_skirt(&copper_all));
+            let (silk_over_laminate, silk_over_copper) = if let Some(skirt) = &skirt {
+                let (silk_over_copper, n) =
+                    split_pieces(silk.intersection_fast(skirt), &copper_all);
+                silk_slivers = silk_slivers.saturating_add(n);
+                let (silk_over_laminate, n) =
+                    split_pieces(silk.difference_fast(skirt), &copper_all);
+                silk_slivers = silk_slivers.saturating_add(n);
+                (silk_over_laminate, Some(silk_over_copper))
+            } else {
+                (silk, None)
+            };
             if silk_slivers > 0 {
                 slivers.push((format!("Silkscreen {side}"), silk_slivers));
             }
@@ -1705,10 +1784,15 @@ fn overlays_within(
                 mask_slivers = mask_slivers.saturating_add(n);
                 shape
             };
-            let mask_over_copper = mask
-                .as_ref()
-                .map(|m| mask_piece(m.intersection_fast(&skirt)));
-            let mask_over_laminate = mask.as_ref().map(|m| mask_piece(m.difference_fast(&skirt)));
+            let (mask_over_laminate, mask_over_copper) = if let Some(skirt) = &skirt {
+                let over_copper = mask
+                    .as_ref()
+                    .map(|m| mask_piece(m.intersection_fast(skirt)));
+                let over_laminate = mask.as_ref().map(|m| mask_piece(m.difference_fast(skirt)));
+                (over_laminate, over_copper)
+            } else {
+                (mask.map(&mut mask_piece), None)
+            };
             if mask_slivers > 0 {
                 slivers.push((format!("Solder mask {side}"), mask_slivers));
             }
@@ -1750,9 +1834,13 @@ fn overlays_within(
             for (name, lift, flat_lift, shape) in [
                 (
                     format!("Silkscreen {side}"),
-                    SILK_LIFT_LAMINATE,
+                    if mask_mode == Mask::Flat {
+                        SILK_LIFT_COPPER
+                    } else {
+                        SILK_LIFT_LAMINATE
+                    },
                     FLAT_SILK_LIFT,
-                    silk_over_laminate,
+                    Some(silk_over_laminate),
                 ),
                 (
                     format!("Silkscreen {side} over copper"),
@@ -1761,6 +1849,7 @@ fn overlays_within(
                     silk_over_copper,
                 ),
             ] {
+                let Some(shape) = shape else { continue };
                 built.push(Built {
                     text: f.silk.outlined_union(),
                     ..plain(
@@ -1778,8 +1867,16 @@ fn overlays_within(
             for (name, lift, height, shape) in [
                 (
                     format!("Solder mask {side}"),
-                    MASK_LIFT_LAMINATE,
-                    MASK_COAT,
+                    if mask_mode == Mask::Flat {
+                        0.0
+                    } else {
+                        MASK_LIFT_LAMINATE
+                    },
+                    if mask_mode == Mask::Flat {
+                        COPPER_THICKNESS + MASK_COAT
+                    } else {
+                        MASK_COAT
+                    },
                     mask_over_laminate,
                 ),
                 (
