@@ -54,6 +54,29 @@ pub enum Copper {
     All,
 }
 
+impl Copper {
+    /// Accepted command-line values and their policies.
+    pub const OPTIONS: &'static [(&'static str, Self)] =
+        &[("outer", Self::Outer), ("all", Self::All)];
+
+    /// Parses an advertised command-line value.
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::OPTIONS
+            .iter()
+            .find(|(name, _)| *name == value)
+            .map(|(_, policy)| *policy)
+    }
+
+    /// The advertised command-line name of this policy.
+    pub fn name(self) -> &'static str {
+        Self::OPTIONS
+            .iter()
+            .find(|(_, policy)| *policy == self)
+            .map(|(name, _)| *name)
+            .unwrap_or_default()
+    }
+}
+
 /// The most an arc's polyline strays from the true arc, in mm.
 pub const CHORD: f64 = 0.02;
 /// How thick copper is, in mm (35 um, 1 oz): bare pads and copper under the mask are each

@@ -679,7 +679,7 @@ fn the_open_hardware_board_packages_are_named_after_their_boards_and_keep_their_
     let _ = std::fs::remove_dir_all(&out);
     assert_eq!(v["name"], "GB-CARTPP-XC");
     // The board's 3D models are not found, so its parts get standard bodies where their pads
-    // are a known package (default `--bodies file`); the board is first and the plating last.
+    // are a known package (with either bodies policy); the board is first and the plating last.
     let names: Vec<&str> = v["parts"]
         .as_array()
         .map(|a| a.iter().filter_map(|p| p["name"].as_str()).collect())
@@ -1228,6 +1228,8 @@ fn read_writes_an_extruded_body_with_arcs_as_exact_cylinders(
         "--out",
         &out.to_string_lossy(),
         "--json",
+        "--bodies",
+        "file",
     ]);
     let step = std::fs::read_to_string(out.join("model-1.step"));
     std::fs::remove_dir_all(&out).ok();
@@ -1550,6 +1552,8 @@ fn package_of(name: &str) -> Result<(serde_json::Value, ModelFiles), Box<dyn std
         "--out",
         &out.to_string_lossy(),
         "--json",
+        "--bodies",
+        "file",
     ]);
     let mut files = Vec::new();
     if let Ok((_, v)) = &result {
@@ -1625,5 +1629,81 @@ fn read_writes_spheres_further_bodies_and_free_bodies() -> Result<(), Box<dyn st
     let radii = surface_radii(&step, "CYLINDRICAL_SURFACE(");
     assert_eq!(radii.len(), 2, "{radii:?}");
     assert!(radii.iter().all(|r| (r - 2.0).abs() < 0.001), "{radii:?}");
+    Ok(())
+}
+
+#[test]
+fn info_advertises_supported_read_options() -> Result<(), Box<dyn std::error::Error>> {
+    let (ok, v) = run(&["info", "--json"])?;
+    assert!(ok);
+    assert_eq!(
+        v["read_options"],
+        serde_json::json!({
+            "bodies": {"values": ["standard", "file"], "default": "standard"},
+            "copper": {"values": ["outer", "all"], "default": "outer"},
+            "accept_overlay": {"values": ["laminate"]},
+        })
+    );
+    Ok(())
+}
+
+#[cfg(feature = "altium")]
+#[test]
+fn read_defaults_to_standard_bodies_and_file_keeps_extrusions(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let board = test_board("all-features.PcbDoc");
+    let (ok, standard, _) = read_into("default-standard", &board, &[])?;
+    assert!(ok, "{standard}");
+    let (ok, explicit, _) = read_into("explicit-standard", &board, &["--bodies", "standard"])?;
+    assert!(ok, "{explicit}");
+    assert_eq!(standard, explicit);
+    let (ok, file, _) = read_into("explicit-file", &board, &["--bodies", "file"])?;
+    assert!(ok, "{file}");
+    let leads: Vec<&str> = standard["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p["name"].as_str())
+        .filter(|name| name.ends_with(" leads"))
+        .collect();
+    assert!(!leads.is_empty(), "{standard}");
+    for name in leads {
+        assert!(!file["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == name));
+        let body = name.trim_end_matches(" leads");
+        let part = standard["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == body)
+            .unwrap();
+        assert!(file["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == body));
+        assert!(
+            part["notes"].as_array().unwrap().iter().any(|n| {
+                n["severity"] == "Info"
+                    && n["message"].as_str().is_some_and(|m| {
+                        m.starts_with("standard body of a ")
+                            && m.contains("replacing the board's plain extruded body")
+                    })
+            }),
+            "{part}"
+        );
+    }
+    assert!(
+        standard["notes"].as_array().unwrap().iter().any(|n| {
+            n["severity"] == "Info"
+                && n["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("standard"))
+        }),
+        "{standard}"
+    );
     Ok(())
 }
