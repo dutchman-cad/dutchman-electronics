@@ -71,6 +71,10 @@ pub fn info() -> Value {
                 "values": crate::overlay::Copper::OPTIONS.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
                 "default": crate::overlay::Copper::default().name(),
             },
+            "mask": {
+                "values": crate::overlay::Mask::OPTIONS.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+                "default": crate::overlay::Mask::default().name(),
+            },
             "accept_overlay": { "values": crate::package::Accept::KINDS },
         },
     })

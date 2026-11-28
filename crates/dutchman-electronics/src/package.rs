@@ -679,6 +679,8 @@ pub fn build_accepting(
 pub struct Selection<'a> {
     pub copper: crate::overlay::Copper,
     pub bodies: Bodies,
+    /// Whether solder mask follows copper relief.
+    pub mask: crate::overlay::Mask,
     pub accept: Accept,
     pub variant: Option<&'a str>,
     pub variants: &'a [board_model::Variant],
@@ -733,14 +735,7 @@ pub fn build_selected(
         .flat_map(|v| &v.values)
         .cloned()
         .collect();
-    let mut package = build_outcome(
-        outcome,
-        format.as_ref(),
-        &name,
-        selection.copper,
-        selection.bodies,
-        selection.accept,
-    )?;
+    let mut package = build_outcome_selected(outcome, format.as_ref(), &name, selection)?;
     if let (Some(variant), Some(manifest)) = (selection.variant, package.manifest.as_object_mut()) {
         manifest.insert("variant".into(), json!(variant));
         if let Some(parts) = manifest.get_mut("parts").and_then(Value::as_array_mut) {
@@ -770,6 +765,33 @@ pub fn build_outcome(
     bodies: Bodies,
     accept: Accept,
 ) -> Result<Package, String> {
+    build_outcome_selected(
+        outcome,
+        format,
+        name,
+        &Selection {
+            copper,
+            bodies,
+            accept,
+            ..Selection::default()
+        },
+    )
+}
+
+/// Builds the already read board using the selected rendering policies.
+fn build_outcome_selected(
+    outcome: board_model::ReadOutcome,
+    format: &dyn board_model::InputFormat,
+    name: &str,
+    selection: &Selection<'_>,
+) -> Result<Package, String> {
+    let Selection {
+        copper,
+        bodies,
+        accept,
+        mask,
+        ..
+    } = *selection;
     let board = outcome.board;
     // When there is no outline to make a board from, the reader's own words say why (an older
     // KiCad file, an outline that does not close), so the first Dropped note comes with the
@@ -798,7 +820,7 @@ pub fn build_outcome(
     std::thread::scope(|scope| {
         let render = || {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                crate::overlay::overlays(board_ref, fonts, overlay_thickness, BOARD_PART, copper)
+                crate::overlay::overlays_with_mask(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
             })).unwrap_or_else(|_| (Vec::new(), vec![json!({
                 "severity": "Dropped",
                 "message": "the laminate, copper, finish, silkscreen and solder mask overlays could not be drawn",
@@ -871,7 +893,7 @@ pub fn build_outcome(
             None => render(),
         };
         if !accept.laminate {
-            negotiate_down(&mut overlays);
+            negotiate_down(&mut overlays, mask);
         }
         notes.extend(overlay_notes);
         let mut manifest = json!({
@@ -897,11 +919,13 @@ pub fn build_outcome(
 /// Makes the overlays what a loader that knows only `copper`, `silkscreen` and `mask` can draw:
 /// no `laminate` overlay, and an opaque mask. With no laminate sheet the mask and the silkscreen
 /// over bare laminate lie on the board face, so they drop by the sheet's thickness; those over
-/// copper stay on the copper. A flat overlay (no `thickness`) is left where it is.
-fn negotiate_down(list: &mut Vec<Value>) {
+/// copper stay on the copper. Flat mask mode keeps its heights, starting at the board face.
+/// A flat overlay (no `thickness`) is left where it is.
+fn negotiate_down(list: &mut Vec<Value>, mask: crate::overlay::Mask) {
     list.retain(|o| o["kind"] != "laminate");
     for o in list.iter_mut() {
-        let over_laminate = matches!(o["kind"].as_str(), Some("mask" | "silkscreen"))
+        let over_laminate = mask == crate::overlay::Mask::Conformal
+            && matches!(o["kind"].as_str(), Some("mask" | "silkscreen"))
             && !o["name"]
                 .as_str()
                 .is_some_and(|n| n.ends_with(" over copper"))

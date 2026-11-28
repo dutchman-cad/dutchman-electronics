@@ -3414,3 +3414,88 @@ fn repeated_rounded_mask_holes_keep_coordinates_and_report_invalid_rings() {
         MultiPolygon::new(vec![Polygon::new(exterior, valid_holes)])
     );
 }
+
+#[test]
+fn flat_mask_covers_copper_with_one_coat_and_one_ink_height() {
+    use geo::Contains;
+    for (side, copper, silk_layer, face, sign) in
+        [("top", 0, 3, 1.6, 1.0), ("bottom", 1, 6, 0.0, -1.0)]
+    {
+        let mut b = stacked_board(copper, silk_layer);
+        b.graphics = vec![Graphic::Line {
+            layer: silk_layer,
+            from: p(2.0, 8.0),
+            to: p(12.0, 8.0),
+            width: 0.2,
+            owner: None,
+        }];
+        // A 2 x 2 explicit opening, independent of the pad opening.
+        b.mask_openings.push(board_model::MaskOpening {
+            side: if side == "top" {
+                Side::Top
+            } else {
+                Side::Bottom
+            },
+            contour: square(9.0, 4.0, 11.0, 6.0),
+            holes: vec![],
+        });
+        for mode in [Mask::Conformal, Mask::Flat] {
+            let (list, notes) =
+                super::overlays_with_mask(&b, &[], 1.6, "Board", Copper::Outer, mode);
+            assert!(notes.is_empty(), "{notes:?}");
+            let mask = named(&list, &format!("Solder mask {side}"));
+            let ink = named(&list, &format!("Silkscreen {side}"));
+            if mode == Mask::Flat {
+                assert!(!list
+                    .iter()
+                    .any(|o| o["name"].as_str().unwrap().ends_with(" over copper")));
+                assert_eq!(mask["z"], face);
+                assert_eq!(mask["thickness"], 0.045);
+                assert!((ink["z"].as_f64().unwrap() - (face + sign * 0.045)).abs() < 0.001);
+                assert_eq!(ink["thickness"], 0.015);
+                let shape = exported_shape(mask);
+                assert!(
+                    shape.contains(&geo::Point::new(5.0, 8.0)),
+                    "mask covers the track"
+                );
+                assert!(!shape.contains(&geo::Point::new(15.0, 5.0)), "pad opening");
+                assert!(
+                    !shape.contains(&geo::Point::new(10.0, 5.0)),
+                    "explicit opening"
+                );
+                // 200 mm2 minus a 2.2 x 2.2 pad opening and a 2 x 2 explicit opening.
+                assert!((area(mask) - (200.0 - 2.2 * 2.2 - 4.0)).abs() < 0.001);
+                assert_eq!(mask["areas"][0]["holes"].as_array().unwrap().len(), 2);
+            } else {
+                assert!((mask["z"].as_f64().unwrap() - (face + sign * 0.005)).abs() < 0.001);
+                assert_eq!(mask["thickness"], 0.010);
+                assert_eq!(
+                    named(&list, &format!("Solder mask {side} over copper"))["thickness"],
+                    0.040
+                );
+                assert_eq!(
+                    named(&list, &format!("Silkscreen {side} over copper"))["thickness"],
+                    0.015
+                );
+                assert_eq!(list, overlays(&b, 1.6, "Board").0);
+            }
+        }
+        let (flat, notes) = super::overlays_within_mask(
+            &b,
+            &[],
+            1.6,
+            "Board",
+            Copper::Outer,
+            Mask::Flat,
+            MAX_TEXT_SEGMENTS,
+            MAX_HOLE_VERTICES,
+            0,
+        );
+        assert!(!notes.is_empty());
+        for (name, lift) in [("Solder mask", 0.007), ("Silkscreen", 0.01)] {
+            let o = named(&flat, &format!("{name} {side}"));
+            assert!(o.get("thickness").is_none());
+            assert!((o["z"].as_f64().unwrap() - (face + sign * lift)).abs() < 0.001);
+        }
+    }
+}

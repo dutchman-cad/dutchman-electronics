@@ -1641,6 +1641,7 @@ fn info_advertises_supported_read_options() -> Result<(), Box<dyn std::error::Er
         serde_json::json!({
             "bodies": {"values": ["standard", "file"], "default": "standard"},
             "copper": {"values": ["outer", "all"], "default": "outer"},
+            "mask": {"values": ["conformal", "flat"], "default": "conformal"},
             "accept_overlay": {"values": ["laminate"]},
         })
     );
@@ -1822,4 +1823,114 @@ fn kicad_default_omits_dnp_and_variant_can_fit_it() {
     }
     assert!(!has_part(&lite, "R1"));
     assert!(has_info(&lite, "Not fitted in variant \"LITE\": R1"));
+}
+
+#[cfg(feature = "altium")]
+#[test]
+fn read_flat_mask_keeps_one_overlay_per_side_with_either_loader(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let board = test_board("all-features.PcbDoc");
+    let out = std::env::temp_dir().join(format!("de-mask-flat-{}", std::process::id()));
+    for laminate in [false, true] {
+        let mut args = vec![
+            "read",
+            board.to_str().ok_or("board path")?,
+            "--out",
+            out.to_str().ok_or("output path")?,
+            "--json",
+            "--mask",
+            "flat",
+        ];
+        if laminate {
+            args.extend(["--accept-overlay", "laminate"]);
+        }
+        let (ok, v) = run(&args)?;
+        assert!(ok, "{v}");
+        let overlays = v["overlays"].as_array().ok_or("overlays")?;
+        let coatings: Vec<_> = overlays
+            .iter()
+            .filter(|o| o["kind"] == "mask" || o["kind"] == "silkscreen")
+            .collect();
+        let names: Vec<_> = coatings
+            .iter()
+            .map(|o| o["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Silkscreen top",
+                "Solder mask top",
+                "Silkscreen bottom",
+                "Solder mask bottom"
+            ]
+        );
+        for side in ["top", "bottom"] {
+            let mask = coatings
+                .iter()
+                .find(|o| o["name"] == format!("Solder mask {side}"))
+                .ok_or("mask")?;
+            let silk = coatings
+                .iter()
+                .find(|o| o["name"] == format!("Silkscreen {side}"))
+                .ok_or("silk")?;
+            assert_eq!(mask["thickness"], 0.045);
+            assert_eq!(silk["thickness"], 0.015);
+            assert_eq!(mask["opacity"], if laminate { 0.75 } else { 1.0 });
+            let face = if side == "top" {
+                v["overlays"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|o| o["name"] == "Copper top")
+                    .unwrap()["z"]
+                    .as_f64()
+                    .unwrap()
+            } else {
+                0.0
+            };
+            let sign = if side == "top" { 1.0 } else { -1.0 };
+            assert!((mask["z"].as_f64().unwrap() - face).abs() < 0.001);
+            assert!((silk["z"].as_f64().unwrap() - face - sign * 0.045).abs() < 0.001);
+        }
+    }
+    for laminate in [false, true] {
+        let mut args = vec![
+            "read",
+            board.to_str().ok_or("board path")?,
+            "--out",
+            out.to_str().ok_or("output path")?,
+            "--json",
+        ];
+        if laminate {
+            args.extend(["--accept-overlay", "laminate"]);
+        }
+        let default = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+            .args(&args)
+            .output()?;
+        args.extend(["--mask", "conformal"]);
+        let explicit = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+            .args(&args)
+            .output()?;
+        assert!(default.status.success());
+        assert!(explicit.status.success());
+        assert_eq!(default.stdout, explicit.stdout);
+    }
+    std::fs::remove_dir_all(out)?;
+    Ok(())
+}
+
+#[test]
+fn read_rejects_unknown_or_missing_mask_mode() -> Result<(), Box<dyn std::error::Error>> {
+    for value in [Some("smooth"), None] {
+        let mut args = vec!["read", "unused.PcbDoc", "--out", "unused", "--mask"];
+        if let Some(value) = value {
+            args.push(value);
+        }
+        let out = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+            .args(args)
+            .output()?;
+        assert_eq!(out.status.code(), Some(2));
+        assert!(String::from_utf8(out.stderr)?.contains("--mask needs conformal or flat"));
+    }
+    Ok(())
 }

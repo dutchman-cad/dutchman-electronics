@@ -9,6 +9,7 @@
 //! draw inner copper layers too (the default, `--copper outer`, draws the top and bottom only),
 //! and `--bodies standard` to give recognized packages a standard body in place of a plain
 //! extruded one (the default); `--bodies file` keeps the board's own extruded bodies.
+//! `--mask conformal|flat` chooses copper relief (the default) or a flat coat.
 //! `--variant NAME` applies an assembly variant; without it we use the base design and omit DNP parts.
 //! `--accept-overlay <kind>` (repeatable; only `laminate` today) to say which newer overlay kinds
 //! the loader draws: without `laminate` there is no laminate overlay and the mask is opaque.
@@ -37,7 +38,7 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
        dutchman-electronics read <board.PcbDoc|board.kicad_pcb|project.PrjPcb> --out <dir> [--json]
                                 [--param NAME=VALUE]... [--board NAME] [--project FILE]
                                 [--models <dir>]... [--copper outer|all]
-                                [--bodies file|standard] [--variant NAME]
+                                [--bodies file|standard] [--mask conformal|flat] [--variant NAME]
                                 [--accept-overlay laminate]...
        dutchman-electronics --version
        dutchman-electronics formats
@@ -201,6 +202,8 @@ struct ReadArgs {
     copper: dutchman_electronics::overlay::Copper,
     /// Which bodies parts get.
     bodies: dutchman_electronics::package::Bodies,
+    /// Whether solder mask follows copper relief.
+    mask: dutchman_electronics::overlay::Mask,
     /// Overlay kinds the loader accepts.
     accept: dutchman_electronics::package::Accept,
 }
@@ -228,6 +231,12 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
                     .next()
                     .and_then(|value| dutchman_electronics::overlay::Copper::parse(value))
                     .ok_or("--copper needs outer or all")?;
+            }
+            "--mask" => {
+                args.mask = rest
+                    .next()
+                    .and_then(|value| dutchman_electronics::overlay::Mask::parse(value))
+                    .ok_or("--mask needs conformal or flat")?;
             }
             "--bodies" => {
                 args.bodies = rest
@@ -294,6 +303,7 @@ fn read(args: &ReadArgs) -> ExitCode {
             &input.parameters,
             &args.models,
             &package::Selection {
+                mask: args.mask,
                 copper: args.copper,
                 bodies: args.bodies,
                 accept: args.accept,
@@ -387,10 +397,19 @@ mod tests {
 
     #[test]
     fn read_uses_advertised_choices_and_defaults() -> Result<(), String> {
-        use dutchman_electronics::{overlay::Copper, package::Bodies};
+        use dutchman_electronics::{
+            overlay::{Copper, Mask},
+            package::Bodies,
+        };
         let args = read_args(&["b.PcbDoc", "--out", "d"])?;
         assert_eq!(args.bodies, Bodies::Standard);
         assert_eq!(args.copper, Copper::Outer);
+        assert_eq!(args.mask, Mask::Conformal);
+        for (name, policy) in Mask::OPTIONS {
+            let args = read_args(&["b.PcbDoc", "--out", "d", "--mask", name])?;
+            assert_eq!(args.mask, *policy);
+            assert_eq!(policy.name(), *name);
+        }
         for (name, policy) in Bodies::OPTIONS {
             let args = read_args(&["b.PcbDoc", "--out", "d", "--bodies", name])?;
             assert_eq!(args.bodies, *policy);
@@ -453,6 +472,7 @@ mod tests {
                 models: vec!["lib".into(), "more".into()],
                 copper: dutchman_electronics::overlay::Copper::All,
                 bodies: dutchman_electronics::package::Bodies::Standard,
+                mask: dutchman_electronics::overlay::Mask::Conformal,
                 accept: dutchman_electronics::package::Accept { laminate: true },
             }
         );
