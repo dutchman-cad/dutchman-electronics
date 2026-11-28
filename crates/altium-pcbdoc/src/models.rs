@@ -224,7 +224,8 @@ pub(crate) fn attach(
         None => BTreeMap::new(),
     };
     let mut free_bottom = 0usize;
-    let mut unread: BTreeMap<String, usize> = BTreeMap::new();
+    // Why a body was left out, and whose it was: a designator, or "" for a body of no component.
+    let mut unread: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut no_color = 0usize;
     for (n, body) in records(bodies6, notes)?.into_iter().enumerate() {
         let arcs = arcs.get(n).and_then(Option::as_ref);
@@ -240,14 +241,15 @@ pub(crate) fn attach(
                     }
                     components.free_models.push(m);
                 }
-                Err(why) => *unread.entry(why).or_default() += 1,
+                Err(why) => unread.entry(why).or_default().push(String::new()),
             }
             continue;
         };
         let Some(&Some(index)) = components.placement_of.get(usize::from(component)) else {
-            *unread
+            unread
                 .entry("bodies of components that were not read".into())
-                .or_default() += 1;
+                .or_default()
+                .push(String::new());
             continue;
         };
         let Some(placement) = components.placements.get_mut(index) else {
@@ -260,7 +262,10 @@ pub(crate) fn attach(
                 }
                 placement.models.push(m);
             }
-            Err(why) => *unread.entry(why).or_default() += 1,
+            Err(why) => unread
+                .entry(why)
+                .or_default()
+                .push(placement.designator.clone()),
         }
     }
     for p in &mut components.placements {
@@ -279,17 +284,56 @@ pub(crate) fn attach(
         notes.push(Note {
             severity: Severity::Warning,
             message: format!(
-                "{no_color} extruded 3D bod(ies) have a color or opacity that could not be read;                  left without a color"
+                "{no_color} extruded 3D bod(ies) have a color or opacity that could not be read; \
+                 left without a color"
             ),
         });
     }
-    for (why, n) in unread {
-        notes.push(Note {
-            severity: Severity::Dropped,
-            message: format!("{n} component 3D bod(ies) not read: {why}"),
-        });
-    }
+    notes.extend(unread.iter().map(|(why, owners)| unread_note(why, owners)));
     Ok(models)
+}
+
+/// The most parts a "not read" body note names; the rest are counted.
+const MAX_NAMED_PARTS: usize = 20;
+
+/// A note on the bodies left out for one reason, naming whose they were in the order met: each
+/// designator once, with how many of its bodies when more than one (`D2 (3)`), and "no
+/// component" for a body of none.
+fn unread_note(why: &str, owners: &[String]) -> Note {
+    let mut named: Vec<(&str, usize)> = Vec::new();
+    for owner in owners {
+        let owner = if owner.is_empty() {
+            "no component"
+        } else {
+            owner.as_str()
+        };
+        match named.iter_mut().find(|(o, _)| *o == owner) {
+            Some((_, n)) => *n += 1,
+            None => named.push((owner, 1)),
+        }
+    }
+    let mut parts: Vec<String> = named
+        .iter()
+        .take(MAX_NAMED_PARTS)
+        .map(|&(o, n)| {
+            if n > 1 {
+                format!("{o} ({n})")
+            } else {
+                o.to_string()
+            }
+        })
+        .collect();
+    if named.len() > MAX_NAMED_PARTS {
+        parts.push(format!("and {} more", named.len() - MAX_NAMED_PARTS));
+    }
+    Note {
+        severity: Severity::Dropped,
+        message: format!(
+            "{} component 3D bod(ies) not read: {why}; of {}",
+            owners.len(),
+            parts.join(", ")
+        ),
+    }
 }
 
 /// The stream and name of each embedded model, by its ID: the n-th record (from 0) is stored in
@@ -954,6 +998,24 @@ mod tests {
         assert!(attach(&data, &[], None, None, &mut components, &mut notes).is_ok());
         assert!(notes.iter().any(|n| n.severity == Severity::Dropped));
         assert!(attach(&[0x42], &[], None, None, &mut components, &mut notes).is_ok());
+    }
+
+    #[test]
+    fn a_note_on_bodies_left_out_names_their_parts() {
+        let owners: Vec<String> = ["D2", "D2", "D3", "", "D2"].map(String::from).to_vec();
+        let note = unread_note("a reason", &owners);
+        assert_eq!(note.severity, Severity::Dropped);
+        assert_eq!(
+            note.message,
+            "5 component 3D bod(ies) not read: a reason; of D2 (3), D3, no component"
+        );
+        let many: Vec<String> = (1..=25).map(|n| format!("R{n}")).collect();
+        let note = unread_note("a reason", &many);
+        assert!(
+            note.message.ends_with("R19, R20, and 5 more"),
+            "{}",
+            note.message
+        );
     }
 
     fn part(designator: &str, id: &str) -> Placement {
