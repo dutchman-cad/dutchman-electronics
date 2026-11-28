@@ -76,41 +76,46 @@ def save(b, name):
 # turned, with a filled circle of radius 1.5 about its origin and a filled rectangle (2,-1.5) to
 # (5,1.5), both on F.Cu, no stroke; U2 flipped to the bottom at (38,22), turned 30, with a filled
 # triangle (0,-2) (3,1) (-3,1) on its copper (B.Cu once flipped), no stroke.
-b = new_board()
-outline(b)
-F, B = pcbnew.F_Cu, pcbnew.B_Cu
-s = shape(b, pcbnew.SHAPE_T_POLY, F, 0, True)
-s.SetPolyPoints([p(5, 5), p(15, 5), p(15, 8), p(8, 8), p(8, 12), p(5, 12)])
-s = shape(b, pcbnew.SHAPE_T_RECT, F, 0.2, True)
-s.SetStart(p(20, 5))
-s.SetEnd(p(28, 12))
-s = shape(b, pcbnew.SHAPE_T_CIRCLE, F, 0, True)
-s.SetCenter(p(36, 8.5))
-s.SetEnd(p(39, 8.5))
-s = shape(b, pcbnew.SHAPE_T_POLY, B, 0.3, True)
-s.SetPolyPoints([p(42, 4), p(47, 4), p(44.5, 10)])
-s = shape(b, pcbnew.SHAPE_T_RECT, F, 0.25, False)
-s.SetStart(p(5, 16))
-s.SetEnd(p(12, 22))
+def shapes_board(name, F, B):
+    """The shapes of k10-copper-shapes on the layers F (top) and B (bottom)."""
+    b = new_board()
+    outline(b)
+    s = shape(b, pcbnew.SHAPE_T_POLY, F, 0, True)
+    s.SetPolyPoints([p(5, 5), p(15, 5), p(15, 8), p(8, 8), p(8, 12), p(5, 12)])
+    s = shape(b, pcbnew.SHAPE_T_RECT, F, 0.2, True)
+    s.SetStart(p(20, 5))
+    s.SetEnd(p(28, 12))
+    s = shape(b, pcbnew.SHAPE_T_CIRCLE, F, 0, True)
+    s.SetCenter(p(36, 8.5))
+    s.SetEnd(p(39, 8.5))
+    s = shape(b, pcbnew.SHAPE_T_POLY, B, 0.3, True)
+    s.SetPolyPoints([p(42, 4), p(47, 4), p(44.5, 10)])
+    s = shape(b, pcbnew.SHAPE_T_RECT, F, 0.25, False)
+    s.SetStart(p(5, 16))
+    s.SetEnd(p(12, 22))
+
+    def u1(fp):
+        c = shape(fp, pcbnew.SHAPE_T_CIRCLE, F, 0, True)
+        c.SetCenter(mm(0, 0))
+        c.SetEnd(mm(1.5, 0))
+        r = shape(fp, pcbnew.SHAPE_T_RECT, F, 0, True)
+        r.SetStart(mm(2, -1.5))
+        r.SetEnd(mm(5, 1.5))
+
+    def u2(fp):
+        t = shape(fp, pcbnew.SHAPE_T_POLY, F, 0, True)
+        t.SetPolyPoints([mm(0, -2), mm(3, 1), mm(-3, 1)])
+
+    footprint(b, "U1", (20, 22), 0.0, False, u1)
+    footprint(b, "U2", (38, 22), 30.0, True, u2)
+    save(b, name)
 
 
-def u1(fp):
-    c = shape(fp, pcbnew.SHAPE_T_CIRCLE, F, 0, True)
-    c.SetCenter(mm(0, 0))
-    c.SetEnd(mm(1.5, 0))
-    r = shape(fp, pcbnew.SHAPE_T_RECT, F, 0, True)
-    r.SetStart(mm(2, -1.5))
-    r.SetEnd(mm(5, 1.5))
+shapes_board("k10-copper-shapes", pcbnew.F_Cu, pcbnew.B_Cu)
 
-
-def u2(fp):
-    t = shape(fp, pcbnew.SHAPE_T_POLY, F, 0, True)
-    t.SetPolyPoints([mm(0, -2), mm(3, 1), mm(-3, 1)])
-
-
-footprint(b, "U1", (20, 22), 0.0, False, u1)
-footprint(b, "U2", (38, 22), 30.0, True, u2)
-save(b, "k10-copper-shapes")
+# k10-silk-filled: the same shapes as k10-copper-shapes, at the same numbers, on F.SilkS and
+# B.SilkS instead of F.Cu and B.Cu (U2's triangle is on its F.SilkS, so B.SilkS once flipped).
+shapes_board("k10-silk-filled", pcbnew.F_SilkS, pcbnew.B_SilkS)
 
 
 def fp_zone(fp, corners, layer=pcbnew.F_Cu, rule_area=False):

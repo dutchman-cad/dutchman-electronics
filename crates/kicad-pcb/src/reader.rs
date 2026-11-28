@@ -314,14 +314,29 @@ impl Reader {
             || n.is_yes("fill");
         match kind_of {
             Some(LayerKind::Silkscreen) => {
-                if filled {
-                    self.tally.add(
-                        Severity::Warning,
-                        "filled silkscreen shape(s) were drawn as outlines only",
-                    );
-                }
                 let owner = owner.map(str::to_string);
-                self.silk_shape(layer, shape, width, owner);
+                // A filled circle or polygon (rectangles are polygons) is an area, with its
+                // stroke drawn round its edge when it has one, as on copper; any other shape is
+                // its stroke alone.
+                let area = match (&shape, filled) {
+                    (Shape::Circle(center, radius), true) => Some(Contour {
+                        segments: vec![circle_segment(*center, *radius)],
+                    }),
+                    (Shape::Poly(c), true) => Some(c.clone()),
+                    _ => None,
+                };
+                let stroke = area.is_none() || width > 0.0;
+                if let Some(contour) = area {
+                    self.graphics.push(Graphic::Area {
+                        layer,
+                        contour,
+                        holes: Vec::new(),
+                        owner: owner.clone(),
+                    });
+                }
+                if stroke {
+                    self.silk_shape(layer, shape, width, owner);
+                }
             }
             Some(LayerKind::Copper) => self.copper_shape(layer, shape, width, filled),
             _ => self.tally.add(

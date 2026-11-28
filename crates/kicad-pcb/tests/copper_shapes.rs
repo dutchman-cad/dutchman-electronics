@@ -9,7 +9,9 @@
     clippy::indexing_slicing
 )]
 
-use board_model::{Contour, CopperItem, InputFormat, Point, ReadOutcome, Segment, Severity};
+use board_model::{
+    Contour, CopperItem, Graphic, InputFormat, Point, ReadOutcome, Segment, Severity,
+};
 use kicad_pcb::KiCad;
 
 fn board(name: &str) -> ReadOutcome {
@@ -250,4 +252,116 @@ fn a_footprints_zones_are_copper_in_board_coordinates() {
         .map(|n| n.message.as_str())
         .collect();
     assert_eq!(other, ["1 keep-out zone(s) (they hold no copper)"]);
+}
+
+#[test]
+fn filled_silkscreen_shapes_are_areas_and_their_strokes_lines() {
+    // k10-silk-filled: k10-copper-shapes's shapes on F.SilkS and B.SilkS.
+    let o = board("k10-silk-filled");
+    assert!(
+        o.notes.iter().all(|n| n.severity == Severity::Info),
+        "{:?}",
+        o.notes
+    );
+    let areas = |name: &str| {
+        let l = layer(&o, name);
+        o.board
+            .graphics
+            .iter()
+            .filter_map(|g| match g {
+                Graphic::Area {
+                    layer,
+                    contour,
+                    holes,
+                    owner,
+                } if *layer == l => Some((contour, holes, owner.as_deref())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let top = areas("F.SilkS");
+    let bottom = areas("B.SilkS");
+    assert_eq!(top.len(), 5);
+    assert_eq!(bottom.len(), 2);
+    assert!(top
+        .iter()
+        .chain(&bottom)
+        .all(|(_, holes, _)| holes.is_empty()));
+    let polygon = |list: &[(&Contour, &Vec<Contour>, Option<&str>)],
+                   wanted: &[(f64, f64)],
+                   owner: Option<&str>| {
+        assert!(
+            list.iter().any(|(c, _, o)| *o == owner
+                && c.segments.iter().all(|s| matches!(s, Segment::Line { .. }))
+                && has_corners(c, wanted)),
+            "{wanted:?}"
+        );
+    };
+    polygon(
+        &top,
+        &[
+            (5.0, 5.0),
+            (15.0, 5.0),
+            (15.0, 8.0),
+            (8.0, 8.0),
+            (8.0, 12.0),
+            (5.0, 12.0),
+        ],
+        None,
+    );
+    polygon(
+        &top,
+        &[(20.0, 5.0), (28.0, 5.0), (28.0, 12.0), (20.0, 12.0)],
+        None,
+    );
+    polygon(
+        &top,
+        &[(22.0, 20.5), (25.0, 20.5), (25.0, 23.5), (22.0, 23.5)],
+        Some("U1"),
+    );
+    polygon(&bottom, &[(42.0, 4.0), (47.0, 4.0), (44.5, 10.0)], None);
+    polygon(
+        &bottom,
+        &[(39.0, 20.2679), (34.9019, 21.366), (40.0981, 24.366)],
+        Some("U2"),
+    );
+    for (x, y, r, owner) in [(36.0, 8.5, 3.0, None), (20.0, 22.0, 1.5, Some("U1"))] {
+        assert!(
+            top.iter().any(|(c, _, o)| *o == owner
+                && matches!(
+                    c.segments.as_slice(),
+                    [Segment::Arc { center, radius, start_deg, end_deg, .. }]
+                        if at(*center, x, y) && near(*radius, r) && start_deg == end_deg
+                )),
+            "circle about ({x}, {y})"
+        );
+    }
+    // The strokes, as lines on the shapes' edges: 4 of 0.2 (the filled rectangle), 3 of 0.3 (the
+    // triangle) and 4 of 0.25 (the rectangle that is not filled); no arcs (the circles have none).
+    let lines: Vec<(usize, Point, f64)> = o
+        .board
+        .graphics
+        .iter()
+        .filter_map(|g| match g {
+            Graphic::Line {
+                layer, from, width, ..
+            } => Some((*layer, *from, *width)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines.len(), 11);
+    let count = |l: &str, w: f64| {
+        lines
+            .iter()
+            .filter(|(layer_, _, width)| *layer_ == layer(&o, l) && near(*width, w))
+            .count()
+    };
+    assert_eq!(count("F.SilkS", 0.2), 4);
+    assert_eq!(count("B.SilkS", 0.3), 3);
+    assert_eq!(count("F.SilkS", 0.25), 4);
+    assert!(!o
+        .board
+        .graphics
+        .iter()
+        .any(|g| matches!(g, Graphic::Arc { .. })));
 }
