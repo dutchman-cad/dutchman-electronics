@@ -5,8 +5,8 @@
 
 use altium_pcbdoc::Altium;
 use board_model::{
-    Contour, CopperItem, InputFormat, LayerKind, PadShape, Point, ReadOutcome, Segment, Severity,
-    StrokeFont, TextFont,
+    Contour, CopperItem, Graphic, HorizontalAnchor, InputFormat, LayerKind, ModelSource, PadShape,
+    Point, ReadOutcome, Segment, Severity, Side, StrokeFont, TextFont, VerticalAnchor,
 };
 
 const TOLERANCE: f64 = 0.001;
@@ -75,6 +75,8 @@ fn only_the_known_gaps_are_warned_about() -> Result<(), Box<dyn std::error::Erro
         "1 region(s) of KIND 0 on Mechanical 13 not read yet",
         "1 text(s) on Mechanical 2 (not a copper or overlay layer) not read yet",
         "2 copper item(s) on inner layers are left out",
+        // Step 13: INV's letters are not cut from a filled box yet.
+        "the inverted text \"INV\" at (22.600, 28.450), margin 0.150 is drawn as plain letters",
     ];
     let unexpected: Vec<&str> = out
         .notes
@@ -604,5 +606,362 @@ fn the_empty_text_is_left_out() -> Result<(), Box<dyn std::error::Error>> {
         .texts
         .iter()
         .any(|t| near(t.at.x, 9.0) && near(t.at.y, 10.6)));
+    Ok(())
+}
+
+/// The box of a contour: (smallest x, smallest y, largest x, largest y), as `want` is given.
+fn has_bounds(c: &Contour, want: (f64, f64, f64, f64)) -> bool {
+    let b = bounds(c);
+    near(b.0, want.0) && near(b.1, want.1) && near(b.2, want.2) && near(b.3, want.3)
+}
+
+/// Whether two boxes of six (x, y, z lows, then highs) agree.
+fn same_box(got: [f64; 6], want: [f64; 6]) -> bool {
+    got.iter().zip(want).all(|(g, w)| near(*g, w))
+}
+
+/// The corners of a contour of straight lines, in order.
+fn corners(c: &Contour) -> Vec<(f64, f64)> {
+    c.segments
+        .iter()
+        .filter_map(|s| match *s {
+            Segment::Line { from, .. } => Some((from.x, from.y)),
+            Segment::Arc { .. } => None,
+        })
+        .collect()
+}
+
+/// Whether `got` holds exactly the corners `want`, in any order.
+fn same_corners(got: &[(f64, f64)], want: &[(f64, f64)]) -> bool {
+    got.len() == want.len()
+        && want
+            .iter()
+            .all(|w| got.iter().any(|g| near(g.0, w.0) && near(g.1, w.1)))
+}
+
+/// Step 13 (README.txt): two bodies of D1 (the LED at (33, 25.5), top side, not turned). A
+/// cylinder of radius 0.4 and height 2, turned 90 degrees about X, its base disc's center at
+/// (31.2, 28.2) and 0.4 up (its DZ), so it lies on the board along -y: Altium's box x 30.8 to
+/// 31.6, y 26.2 to 28.2, z 0 to 0.8. A sphere of radius 0.4 at (31.2, 25.7) whose center is 0.4
+/// up: x 30.8 to 31.6, y 25.3 to 26.1, z 0 to 0.8.
+#[test]
+fn d1_has_a_tilted_cylinder_and_a_sphere() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read()?;
+    let d1 = out
+        .board
+        .components
+        .iter()
+        .find(|p| p.designator == "D1")
+        .ok_or("no D1")?;
+    assert!(d1.side == Side::Top && d1.rotation_deg == 0.0, "{d1:?}");
+    let cylinder = d1
+        .models
+        .iter()
+        .find(|m| m.rotation_deg != [0.0; 3])
+        .ok_or("no tilted body on D1")?;
+    let ModelSource::Extruded {
+        outline,
+        standoff,
+        height,
+    } = &cylinder.source
+    else {
+        return Err(format!("{:?}", cylinder.source).into());
+    };
+    let [Segment::Arc { center, radius, .. }] = outline.segments.as_slice() else {
+        return Err(format!("not a circle: {outline:?}").into());
+    };
+    assert_eq!(cylinder.rotation_deg, [90.0, 0.0, 0.0]);
+    assert!(near(center.x, 0.0) && near(center.y, 0.0) && near(*standoff, 0.0));
+    // Turned 90 about X, the circle's axis points along -y: the base disc stands at the offset,
+    // the far end `height` towards -y.
+    let [dx, dy, dz] = cylinder.offset;
+    let (x, y) = (d1.at.x + dx, d1.at.y + dy);
+    let got = [
+        x - radius,
+        y - height,
+        dz - radius,
+        x + radius,
+        y,
+        dz + radius,
+    ];
+    let want = [30.8, 26.2, 0.0, 31.6, 28.2, 0.8];
+    assert!(same_box(got, want), "cylinder {got:?}, want {want:?}");
+    let (center, z, radius) = d1
+        .models
+        .iter()
+        .find_map(|m| match m.source {
+            ModelSource::Sphere { center, z, radius } => Some((center, z, radius)),
+            _ => None,
+        })
+        .ok_or("no sphere on D1")?;
+    let (x, y) = (d1.at.x + center.x, d1.at.y + center.y);
+    let got = [
+        x - radius,
+        y - radius,
+        z - radius,
+        x + radius,
+        y + radius,
+        z + radius,
+    ];
+    let want = [30.8, 25.3, 0.0, 31.6, 26.1, 0.8];
+    assert!(same_box(got, want), "sphere {got:?}, want {want:?}");
+    Ok(())
+}
+
+/// Step 13: a solid region on Top Overlay, (11.4, 28.3), (13.4, 28.3), (13, 29.1), (11.8, 29.1),
+/// and a fill (15.4, 28.5) to (16.6, 28.9) turned 30 degrees about its center, whose box Altium
+/// gives as x 15.380 to 16.620, y 28.227 to 29.173. Both are drawn as silkscreen areas.
+#[test]
+fn the_overlay_holds_a_region_and_a_turned_fill() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read()?;
+    let overlay = layer_index(&out, "Top Overlay")?;
+    let areas: Vec<&Contour> = out
+        .board
+        .graphics
+        .iter()
+        .filter_map(|g| match g {
+            Graphic::Area { layer, contour, .. } if *layer == overlay => Some(contour),
+            _ => None,
+        })
+        .collect();
+    let region = [(11.4, 28.3), (13.4, 28.3), (13.0, 29.1), (11.8, 29.1)];
+    assert!(
+        areas.iter().any(|c| same_corners(&corners(c), &region)),
+        "no overlay region: {areas:?}"
+    );
+    let turned: Vec<_> = areas
+        .iter()
+        .filter(|c| has_bounds(c, (15.380, 28.227, 16.620, 29.173)))
+        .collect();
+    let [fill] = turned.as_slice() else {
+        return Err(format!("no turned fill: {areas:?}").into());
+    };
+    assert_eq!(corners(fill).len(), 4, "{fill:?}");
+    Ok(())
+}
+
+/// Step 13: pad TMB at (12, 21), plated hole 0.6, a Top-Middle-Bottom stack: top round 1.4,
+/// bottom a rectangle 2.0 x 1.2. The middle (round 1.0) is drawn with the top size, as an Info
+/// note says.
+#[test]
+fn the_top_middle_bottom_pad_has_its_bottom_shape() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read()?;
+    let tmb = out
+        .board
+        .copper
+        .iter()
+        .find_map(|c| match c {
+            CopperItem::Pad {
+                at,
+                shape,
+                size_x,
+                size_y,
+                bottom,
+                drill,
+                plated,
+                ..
+            } if near(at.x, 12.0) && near(at.y, 21.0) => {
+                Some((*shape, *size_x, *size_y, *bottom, *drill, *plated))
+            }
+            _ => None,
+        })
+        .ok_or("no pad TMB")?;
+    let (shape, w, h, bottom, drill, plated) = tmb;
+    assert!(
+        shape == PadShape::Round && near(w, 1.4) && near(h, 1.4),
+        "{tmb:?}"
+    );
+    let (bottom_shape, bw, bh) = bottom.ok_or("TMB has no bottom of its own")?;
+    assert!(
+        bottom_shape == PadShape::Rectangle && near(bw, 2.0) && near(bh, 1.2),
+        "{tmb:?}"
+    );
+    assert!(plated && drill.is_some_and(|d| near(d, 0.6)), "{tmb:?}");
+    assert!(out.notes.iter().any(|n| n.severity == Severity::Info
+        && n.message
+            .starts_with("1 pad(s) have a middle size or shape of their own")));
+    Ok(())
+}
+
+/// Step 13: a mask opening drawn by hand on Top Solder, (45, 1.3) to (47, 2.3), over the Top
+/// Layer GND pour.
+#[test]
+fn a_hand_drawn_opening_in_the_top_solder_mask() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read()?;
+    let rectangle = [(45.0, 1.3), (47.0, 1.3), (47.0, 2.3), (45.0, 2.3)];
+    let found: Vec<_> = out
+        .board
+        .mask_openings
+        .iter()
+        .filter(|m| same_corners(&corners(&m.contour), &rectangle))
+        .collect();
+    let [opening] = found.as_slice() else {
+        return Err(format!("{:?}", out.board.mask_openings).into());
+    };
+    assert_eq!(opening.side, Side::Top);
+    assert!(opening.holes.is_empty(), "{opening:?}");
+    Ok(())
+}
+
+/// Step 13: pad CUS (35.4, 4.4), a custom pad made from the L (35, 4), (36.6, 4), (36.6, 4.8),
+/// (35.8, 4.8), (35.8, 5.6), (35, 5.6); pad CHF (28.1, 5.2), a 1.6 x 1.0 rectangle with its two
+/// upper corners chamfered 0.25. Both are Top Layer pads with no hole whose copper is that
+/// outline, with no mask setting of their own: the board's 0.1 opens the mask around the
+/// outline itself.
+#[test]
+fn custom_and_chamfered_pads_keep_their_outline() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read()?;
+    let top = layer_index(&out, "Top Layer")?;
+    let outline = |x: f64, y: f64| -> Result<Vec<(f64, f64)>, String> {
+        let found: Vec<_> = out
+            .board
+            .copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::PolygonPad { at, .. } if near(at.x, x) && near(at.y, y)))
+            .collect();
+        let [CopperItem::PolygonPad {
+            layer,
+            shapes,
+            bottom,
+            drill,
+            tented,
+            mask_expansion,
+            ..
+        }] = found.as_slice()
+        else {
+            return Err(format!("no one pad at ({x}, {y}): {found:?}"));
+        };
+        assert_eq!(*layer, top, "{found:?}");
+        assert!(bottom.is_none() && drill.is_none(), "{found:?}");
+        assert_eq!(*tented, [None, None], "{found:?}");
+        assert_eq!(*mask_expansion, [None, None], "{found:?}");
+        let [shape] = shapes.as_slice() else {
+            return Err(format!("not one outline: {shapes:?}"));
+        };
+        Ok(corners(shape))
+    };
+    let l = [
+        (35.0, 4.0),
+        (36.6, 4.0),
+        (36.6, 4.8),
+        (35.8, 4.8),
+        (35.8, 5.6),
+        (35.0, 5.6),
+    ];
+    let cus = outline(35.4, 4.4)?;
+    assert!(same_corners(&cus, &l), "CUS: {cus:?}");
+    let chamfered = [
+        (27.3, 4.7),
+        (28.9, 4.7),
+        (28.9, 5.45),
+        (28.65, 5.7),
+        (27.55, 5.7),
+        (27.3, 5.45),
+    ];
+    let chf = outline(28.1, 5.2)?;
+    assert!(same_corners(&chf, &chamfered), "CHF: {chf:?}");
+    let e = out.board.solder_mask_expansion.ok_or("no mask expansion")?;
+    assert!(near(e, 0.1), "{e}");
+    Ok(())
+}
+
+/// Step 13: net TD13's two teardrops, each a Top Layer region: below pad TDP x 2.246 to 2.754,
+/// y 25.949 to 26.203, and above the via x 2.290 to 2.710, y 24.014 to 24.252.
+#[test]
+fn the_teardrops_of_td13_are_copper() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read()?;
+    let top = layer_index(&out, "Top Layer")?;
+    for want in [
+        (2.246, 25.949, 2.754, 26.203),
+        (2.290, 24.014, 2.710, 24.252),
+    ] {
+        let n = out
+            .board
+            .copper
+            .iter()
+            .filter(|c| {
+                matches!(c, CopperItem::Region { layer, contour, holes }
+                    if *layer == top && holes.is_empty() && has_bounds(contour, want))
+            })
+            .count();
+        assert_eq!(n, 1, "teardrop {want:?}");
+    }
+    Ok(())
+}
+
+/// Step 13: pad DIR (3, 8.4, plated hole 0.7, net GND) has a PlaneConnect rule of its own,
+/// Direct, ahead of the board's Relief. Altium's own Gerber of Layer 1 clears it like every
+/// other hole: a round clearance of the hole plus 0.508 on each side (radius 0.35 + 0.508 =
+/// 0.858), the same on Layer 2, and no relief. The reader cuts the same: one round hole about
+/// DIR in each plane, no relief gaps.
+#[test]
+fn the_direct_pad_is_cleared_from_both_planes() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read()?;
+    for plane in ["Layer 1", "Layer 2"] {
+        let i = layer_index(&out, plane)?;
+        let around: Vec<&Contour> = out
+            .board
+            .copper
+            .iter()
+            .filter_map(|c| match c {
+                CopperItem::Region { layer, holes, .. } if *layer == i => Some(holes),
+                _ => None,
+            })
+            .flatten()
+            .filter(|h| {
+                points(h)
+                    .iter()
+                    .all(|p| (p.x - 3.0).abs() < 1.5 && (p.y - 8.4).abs() < 1.5)
+            })
+            .collect();
+        let [hole] = around.as_slice() else {
+            return Err(format!("{plane}: {around:?}").into());
+        };
+        assert!(
+            hole.segments.iter().all(|s| matches!(*s,
+                Segment::Arc { center, radius, .. }
+                    if near(center.x, 3.0) && near(center.y, 8.4) && near(radius, 0.858))),
+            "{plane}: {hole:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Step 13: two TrueType texts in DejaVu Sans Mono on Top Overlay. "INV" (height 0.7 at
+/// (22.6, 28.45)) is inverted, which is not drawn yet (one of the known gaps): it is kept as
+/// plain letters at its place. "FRM" (height 0.5) is set in a frame 3 x 0.8 from (26.6, 28.3),
+/// justified centre and middle, so it is anchored by its center at the frame's center
+/// (28.1, 28.7), the point Altium's panel shows.
+#[test]
+fn inverted_and_framed_texts() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read()?;
+    let overlay = layer_index(&out, "Top Overlay")?;
+    let text = |s: &str| {
+        let found: Vec<_> = out.board.texts.iter().filter(|t| t.content == s).collect();
+        match found.as_slice() {
+            [t] => Ok(*t),
+            _ => Err(format!("{s}: {found:?}")),
+        }
+    };
+    for t in [text("INV")?, text("FRM")?] {
+        assert_eq!(t.layer, overlay, "{t:?}");
+        assert!(
+            matches!(&t.font, TextFont::TrueType { name, .. } if name == "DejaVu Sans Mono"),
+            "{t:?}"
+        );
+        assert!(t.rotation_deg == 0.0 && !t.mirrored, "{t:?}");
+    }
+    let inv = text("INV")?;
+    assert!(near(inv.at.x, 22.6) && near(inv.at.y, 28.45) && near(inv.height, 0.7));
+    assert_eq!(
+        (inv.anchor.horizontal, inv.anchor.vertical),
+        (HorizontalAnchor::Left, VerticalAnchor::Baseline)
+    );
+    let frm = text("FRM")?;
+    assert!(near(frm.at.x, 28.1) && near(frm.at.y, 28.7) && near(frm.height, 0.5));
+    assert_eq!(
+        (frm.anchor.horizontal, frm.anchor.vertical),
+        (HorizontalAnchor::Center, VerticalAnchor::Center)
+    );
     Ok(())
 }
