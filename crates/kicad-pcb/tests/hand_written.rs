@@ -854,3 +854,103 @@ fn kicad_10_knockout_layer_flag_and_child_are_equivalent() {
         assert!(!o.board.texts[1].knockout);
     }
 }
+
+#[test]
+fn hidden_models_are_counted_once_and_the_first_shown_model_survives() {
+    for hidden in ["(hide yes)", "hide"] {
+        for shown in ["", "(model \"shown.step\" (hide no))"] {
+            let text = format!(
+                "{HEAD}(footprint \"test:R_0603\" (layer \"F.Cu\") (at 5 5)
+                 (property \"Reference\" \"R1\")
+                 (model \"hidden.step\" {hidden})
+                 (model \"also-hidden.step\" {hidden}) {shown}))"
+            );
+            let o = read(&text).unwrap();
+            let p = &o.board.components[0];
+            assert_eq!(p.models_hidden, shown.is_empty());
+            assert_eq!(p.models.len(), usize::from(!shown.is_empty()));
+            if !shown.is_empty() {
+                assert_eq!(p.models[0].name, "shown.step");
+            }
+            let notes: Vec<_> = o
+                .notes
+                .iter()
+                .filter(|n| n.message.contains("hidden 3D model"))
+                .collect();
+            assert_eq!(notes.len(), 1);
+            assert_eq!(notes[0].severity, Severity::Info);
+            assert_eq!(
+                notes[0].message,
+                "2 hidden 3D model(s) were left out, as KiCad hides them"
+            );
+            assert!(!o.notes.iter().any(|n| n.message.contains("extra 3D")));
+        }
+    }
+}
+
+#[test]
+fn model_opacity_is_optional_clamped_and_finite() {
+    for (setting, expected, noted) in [
+        ("", None, false),
+        ("(opacity 0.5)", Some(0.5), false),
+        ("(opacity 1.7)", Some(1.0), true),
+        ("(opacity -0.2)", Some(0.0), true),
+        ("(opacity 0)", Some(0.0), false),
+        ("(opacity NaN)", None, true),
+        ("(opacity inf)", None, true),
+        ("(opacity -inf)", None, true),
+        ("(opacity 1e400)", None, true),
+    ] {
+        let o = read(&format!(
+            "{HEAD}(footprint \"test:U\" (layer \"F.Cu\") (at 5 5)
+             (model \"shown.step\" {setting})))"
+        ))
+        .unwrap();
+        assert_eq!(
+            o.board.components[0].models[0].opacity, expected,
+            "{setting}"
+        );
+        assert_eq!(
+            o.notes.iter().any(|n| n.message.contains("opacity")),
+            noted,
+            "{setting}"
+        );
+    }
+}
+
+#[test]
+fn several_model_references_keep_their_own_transforms_and_limit() {
+    let visible = "(model \"a.step\" (offset (xyz 1 2 3)) (rotate (xyz 10 20 30)) (opacity 0.4) (scale (xyz 1.5 1.5 1.5)))";
+    let text = format!("{HEAD}(footprint \"test\" (layer \"F.Cu\") (at 0 0) (property \"Reference\" \"R1\") {visible} (model \"hidden.step\" hide) (model \"b.step\" (offset (xyz 4 5 6)))))");
+    let text = text.replacen(HEAD, &format!("{HEAD}(gr_rect (start 0 0) (end 20 10) (stroke (width 0.1)) (fill no) (layer \"Edge.Cuts\"))"), 1);
+    let o = read(&text).unwrap();
+    let m = &o.board.components[0].models;
+    assert_eq!(m.len(), 2);
+    assert_eq!(m[0].offset, [1., 2., 3.]);
+    assert_eq!(m[1].offset, [4., 5., 6.]);
+    assert_eq!(m[0].rotation_deg, [-10., -20., -30.]);
+    assert_eq!(m[0].opacity, Some(0.4));
+    assert_eq!(m[0].scale, [1.5; 3]);
+    assert!(!o
+        .notes
+        .iter()
+        .any(|n| n.severity == Severity::Warning || n.severity == Severity::Dropped));
+    assert!(o
+        .notes
+        .iter()
+        .any(|n| n.message.starts_with("3 3D model file(s)")));
+    let text = format!(
+        "{HEAD}(footprint \"test\" (layer \"F.Cu\") (at 0 0) {}))",
+        "(model \"a.step\")".repeat(67)
+    );
+    let o = read(&text).unwrap();
+    assert_eq!(o.board.components[0].models.len(), 64);
+    assert!(o
+        .notes
+        .iter()
+        .any(|n| n.message.starts_with("3 3D model reference(s) past the 64")));
+    assert!(o
+        .notes
+        .iter()
+        .any(|n| n.message.starts_with("67 3D model file(s)")));
+}

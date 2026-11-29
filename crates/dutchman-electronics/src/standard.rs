@@ -1980,6 +1980,7 @@ mod tests {
         // A part with 20000 pads is refused before anything is compared.
         let board = Board {
             components: vec![Placement {
+                models_hidden: false,
                 designator: "U1".into(),
                 footprint: String::new(),
                 at: Point { x: 0.0, y: 0.0 },

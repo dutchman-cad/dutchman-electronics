@@ -1944,3 +1944,181 @@ fn read_rejects_unknown_or_missing_mask_mode() -> Result<(), Box<dyn std::error:
     }
     Ok(())
 }
+
+/// We write this original snippet for the model visibility and opacity cases (CC0-1.0).
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_hidden_models_and_opacity_reach_the_manifest() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::{EmbeddedModel, InputFormat, ModelSource};
+    use dutchman_electronics::package::{build_outcome, Accept, Bodies};
+    let text = r#"(kicad_pcb (version 20241229) (general (thickness 1.6))
+      (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+      (gr_rect (start 0 0) (end 20 10) (stroke (width 0.1)) (fill no) (layer "Edge.Cuts"))
+      (footprint "test:R_0603" (layer "F.Cu") (at 5 5) (property "Reference" "R1")
+        (pad "1" smd rect (at -0.8 0) (size 0.8 0.8) (layers "F.Cu"))
+        (pad "2" smd rect (at 0.8 0) (size 0.8 0.8) (layers "F.Cu"))
+        (model "hidden.step" (hide yes)))
+      (footprint "test:U" (layer "F.Cu") (at 10 5) (property "Reference" "U1")
+        (model "hidden.step" hide) (model "shown.step" (opacity 0.5))))"#;
+    for (setting, expected) in [
+        ("(opacity 0.5)", Some(0.5)),
+        ("(opacity 1.7)", Some(1.0)),
+        ("", None),
+    ] {
+        let mut outcome =
+            kicad_pcb::KiCad.read(text.replace("(opacity 0.5)", setting).as_bytes())?;
+        // We supply the visible STEP model in memory, without any filesystem lookup.
+        for p in &mut outcome.board.components {
+            for m in &mut p.models {
+                m.source = ModelSource::Embedded { id: "shown".into() };
+            }
+        }
+        outcome.models.push(EmbeddedModel {
+            id: "shown".into(),
+            name: "shown.step".into(),
+            step: b"ISO-10303-21;".to_vec(),
+        });
+        for bodies in [Bodies::File, Bodies::Standard] {
+            let package = build_outcome(
+                outcome.clone(),
+                &kicad_pcb::KiCad,
+                "test",
+                Default::default(),
+                bodies,
+                Accept::default(),
+            )?;
+            let parts = package.manifest["parts"]
+                .as_array()
+                .ok_or("parts missing")?;
+            assert!(!parts.iter().any(|p| p["name"] == "R1"));
+            let shown = parts
+                .iter()
+                .find(|p| p["name"] == "U1")
+                .ok_or("shown model missing")?;
+            assert_eq!(
+                shown.get("opacity").and_then(serde_json::Value::as_f64),
+                expected
+            );
+            assert_eq!(shown.get("opacity").is_some(), expected.is_some());
+            let notes = package.manifest["notes"]
+                .as_array()
+                .ok_or("notes missing")?;
+            let hidden: Vec<_> = notes
+                .iter()
+                .filter(|n| {
+                    n["message"]
+                        .as_str()
+                        .is_some_and(|m| m.contains("hidden 3D model"))
+                })
+                .collect();
+            assert_eq!(hidden.len(), 1);
+            assert_eq!(hidden[0]["severity"], "Info");
+            assert_eq!(
+                hidden[0]["message"],
+                "2 hidden 3D model(s) were left out, as KiCad hides them"
+            );
+            assert!(!notes
+                .iter()
+                .any(|n| n["message"].as_str().is_some_and(|m| m.contains("R1"))));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn multiple_models_and_scaled_linked_files_reach_the_package(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use dutchman_electronics::package::build;
+    let dir = std::env::temp_dir().join(format!("de-scale-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let original = b"ISO-10303-21;DATA;#1=CARTESIAN_POINT('',(2.,4.,6.));#2=CIRCLE('',#1,2.);#3=CYLINDRICAL_SURFACE('',#1,4.);#4=VECTOR('',#5,8.);#5=DIRECTION('',(0.,0.,1.));ENDSEC;END-ISO-10303-21;";
+    std::fs::write(dir.join("cylinder.step"), original)?;
+    let head = r#"(kicad_pcb (version 20241229) (general (thickness 1.6))
+      (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+      (gr_rect (start 0 0) (end 20 10) (stroke (width 0.1)) (fill no) (layer "Edge.Cuts"))"#;
+    let text = format!(
+        r#"{head}
+      (footprint "test" (layer "F.Cu") (at 5 5) (property "Reference" "R1")
+        (model "cylinder.step" (offset (xyz 1 2 3)) (scale (xyz 1.5 1.5 1.5)))
+        (model "hidden.step" hide)
+        (model "cylinder.step" (offset (xyz 4 5 6)) (opacity 0.4)))
+      (footprint "test" (layer "F.Cu") (at 0 0) (property "Reference" "R2") (model "cylinder.step"))
+      (footprint "test" (layer "F.Cu") (at 0 0) (property "Reference" "R3") (model "cylinder.step" (scale (xyz 1.5 1.5 1.5)))))"#
+    );
+    let package = build(
+        &dir.join("board.kicad_pcb"),
+        text.as_bytes(),
+        &[],
+        &[],
+        Default::default(),
+    )?;
+    let parts = package.manifest["parts"].as_array().ok_or("parts")?;
+    let part = |name: &str| parts.iter().find(|p| p["name"] == name).unwrap();
+    assert_eq!(part("R1")["model"], part("R3")["model"]);
+    assert_eq!(part("R1 body 2")["model"], part("R2")["model"]);
+    assert_ne!(part("R1")["model"], part("R2")["model"]);
+    assert_eq!(part("R1 body 2")["opacity"], 0.4);
+    assert_eq!(part("R1")["transform"][0][3], 6.0);
+    assert_eq!(part("R1 body 2")["transform"][0][3], 9.0);
+    let scaled = package
+        .files
+        .iter()
+        .find(|(name, _)| name.contains("@x1.5.step"))
+        .ok_or("scaled file")?;
+    let scaled = std::str::from_utf8(&scaled.1)?;
+    for value in [
+        "(3.,6.,9.)",
+        "CIRCLE('',#1,3.)",
+        "CYLINDRICAL_SURFACE('',#1,6.)",
+        "VECTOR('',#5,12.)",
+    ] {
+        assert!(scaled.contains(value), "{scaled}");
+    }
+    assert_eq!(
+        package
+            .files
+            .iter()
+            .filter(|(_, bytes)| bytes == original)
+            .count(),
+        1
+    );
+    assert_eq!(std::fs::read(dir.join("cylinder.step"))?, original);
+    assert!(!package.manifest["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n["message"]
+            .as_str()
+            .is_some_and(|s| s.contains("scale") && s.contains("not applied"))));
+    for (scale, unknown, warning) in [
+        ("1 2 1", false, "non-uniform"),
+        ("1.5 1.5 1.5", true, "UNKNOWN_LENGTH_ENTITY"),
+    ] {
+        let bytes = if unknown {
+            b"ISO-10303-21;#1=UNKNOWN_LENGTH_ENTITY('',2.);".as_slice()
+        } else {
+            original.as_slice()
+        };
+        std::fs::write(dir.join("cylinder.step"), bytes)?;
+        let text = format!(
+            r#"{head}(footprint "test" (layer "F.Cu") (at 0 0) (property "Reference" "R1") (model "cylinder.step" (scale (xyz {scale})))))"#
+        );
+        let package = build(
+            &dir.join("board.kicad_pcb"),
+            text.as_bytes(),
+            &[],
+            &[],
+            Default::default(),
+        )?;
+        assert!(package.files.iter().any(|(_, contents)| contents == bytes));
+        assert!(package.manifest["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["severity"] == "Degraded"
+                && n["message"].as_str().is_some_and(|s| s.contains(warning))));
+    }
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}

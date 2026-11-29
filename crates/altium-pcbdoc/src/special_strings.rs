@@ -286,6 +286,7 @@ mod tests {
                 layer("Top Overlay", LayerKind::Silkscreen),
             ],
             components: vec![Placement {
+                models_hidden: false,
                 designator: "R1".into(),
                 footprint: "R0603".into(),
                 at: Point { x: 25.0, y: 15.0 },

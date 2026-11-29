@@ -1111,24 +1111,34 @@ impl Reader {
             }
         }
 
-        let mut models = fp.children("model");
-        let model = models.next().and_then(|m| self.model(m));
-        let extra = models.count();
-        if extra > 0 {
-            self.tally.add(
-                Severity::Dropped,
-                "extra 3D model reference(s) on a footprint (only the first is read)",
-            );
-        }
-        if let Some(ModelRef {
-            source: ModelSource::External { file, .. },
-            ..
-        }) = &model
-        {
-            self.tally.add(
-                Severity::Info,
-                format!("3D model file(s) named by the board, not stored in it: first {file}"),
-            );
+        let hidden = |m: &Node| m.has_flag("hide") || m.is_yes("hide");
+        let models_hidden =
+            fp.children("model").next().is_some() && fp.children("model").all(hidden);
+        let first_model_file = fp
+            .children("model")
+            .next()
+            .and_then(|first| first.args().first())
+            .and_then(|a| a.text());
+        let mut models = Vec::new();
+        for m in fp.children("model") {
+            if let Some(file) = first_model_file {
+                self.tally.add(
+                    Severity::Info,
+                    format!("3D model file(s) named by the board, not stored in it: first {file}"),
+                );
+            }
+            if hidden(m) {
+                let _ = self.model(m);
+            } else if models.len() < 64 {
+                if let Some(model) = self.model(m) {
+                    models.push(model);
+                }
+            } else {
+                self.tally.add(
+                    Severity::Dropped,
+                    "3D model reference(s) past the 64 read for each footprint",
+                );
+            }
         }
         // KiCad's do-not-populate flag: `dnp` among the footprint's `attr` keywords
         // (`(attr smd dnp)`, `k10-dnp`'s R2). `exclude_from_pos_files`, `exclude_from_bom` and
@@ -1144,7 +1154,8 @@ impl Reader {
             at: pos,
             rotation_deg: angle,
             side: if bottom { Side::Bottom } else { Side::Top },
-            models: model.into_iter().collect(),
+            models,
+            models_hidden,
             comment,
             fitted,
         });
@@ -1206,6 +1217,31 @@ impl Reader {
     }
 
     fn model(&mut self, m: &Node) -> Option<ModelRef> {
+        if m.has_flag("hide") || m.is_yes("hide") {
+            self.tally.add(
+                Severity::Info,
+                "hidden 3D model(s) were left out, as KiCad hides them",
+            );
+            return None;
+        }
+        let opacity = m.child("opacity").and_then(|n| match n.num(0) {
+            Some(value) => {
+                if !(0.0..=1.0).contains(&value) {
+                    self.tally.add(
+                        Severity::Info,
+                        "3D model opacity value(s) outside 0..=1 were clamped",
+                    );
+                }
+                Some(value.clamp(0.0, 1.0))
+            }
+            None => {
+                self.tally.add(
+                    Severity::Warning,
+                    "3D model opacity value(s) that are not finite numbers were ignored",
+                );
+                None
+            }
+        });
         let file = m.args().first()?.text()?.to_string();
         let name = file.rsplit(['/', '\\']).next().unwrap_or(&file).to_string();
         let offset = m
@@ -1221,15 +1257,16 @@ impl Reader {
             .and_then(Node::triple)
             .unwrap_or([0.0; 3])
             .map(|d| if d == 0.0 { 0.0 } else { -d });
-        if let Some(scale) = m.child("scale").and_then(Node::triple) {
-            if scale.iter().any(|s| (s - 1.0).abs() > 1e-9) {
-                self.tally.add(
-                    Severity::Warning,
-                    "3D model scale(s) other than 1 were not applied (the model has no scale)",
-                );
-            }
+        let scale = m.child("scale").and_then(Node::triple).unwrap_or([1.0; 3]);
+        if scale.iter().any(|s| (s - scale[0]).abs() > 1e-9) {
+            self.tally.add(
+                Severity::Warning,
+                "non-uniform 3D model scale(s) were not applied (placements must stay rigid)",
+            );
         }
         Some(ModelRef {
+            scale,
+            opacity,
             name,
             source: ModelSource::External {
                 file,

@@ -761,6 +761,69 @@ pub fn resolve_with(
     notes
 }
 
+/// Bake uniform scales into separate embedded files; never stretch a placement matrix.
+/// Failed rewrites are cached too, and the original file remains untouched.
+pub(crate) fn embed_scales(outcome: &mut ReadOutcome) {
+    let mut cache: BTreeMap<(String, String), Result<String, String>> = BTreeMap::new();
+    let mut budget = MAX_INPUT_BYTES;
+    let models = &mut outcome.models;
+    for model in outcome
+        .board
+        .components
+        .iter_mut()
+        .flat_map(|p| &mut p.models)
+        .chain(outcome.board.free_models.iter_mut())
+    {
+        let scale = model.scale;
+        if scale
+            .iter()
+            .any(|s| !s.is_finite() || (*s - scale[0]).abs() > 1e-9)
+            || (scale[0] - 1.0).abs() <= 1e-9
+        {
+            continue;
+        }
+        let ModelSource::Embedded { id } = &model.source else {
+            continue;
+        };
+        let key = (id.clone(), scale[0].to_string());
+        let result = cache.entry(key.clone()).or_insert_with(|| {
+            let original = models
+                .iter()
+                .find(|m| m.id == *id)
+                .ok_or("missing STEP model")?;
+            let step = crate::step_scale::rewrite(&original.step, scale[0])?;
+            if step.len() > budget {
+                return Err("scaled STEP files exceed size limit".into());
+            }
+            budget -= step.len();
+            let new_id = format!("scaled:{id}@x{}", key.1);
+            let stem = original
+                .name
+                .rsplit_once('.')
+                .map(|(s, _)| s)
+                .unwrap_or(&original.name);
+            models.push(EmbeddedModel {
+                id: new_id.clone(),
+                name: format!("{stem}@x{}.step", key.1),
+                step,
+            });
+            Ok(new_id)
+        });
+        match result {
+            Ok(id) => {
+                model.source = ModelSource::Embedded { id: id.clone() };
+                model.scale = [1.0; 3];
+            }
+            Err(why) => {
+                outcome.notes.push(Note {
+                    severity: Severity::Warning,
+                    message: format!("{} kept unscaled: {why}", model.name),
+                });
+            }
+        }
+    }
+}
+
 enum Found {
     File(Vec<u8>, usize),
     Differs,
@@ -2199,12 +2262,15 @@ mod tests {
 
     fn part(designator: &str, file: &str, checksum: Option<u32>) -> Placement {
         Placement {
+            models_hidden: false,
             designator: designator.into(),
             footprint: String::new(),
             at: Point::default(),
             rotation_deg: 0.0,
             side: Side::Top,
             models: vec![ModelRef {
+                scale: [1.0; 3],
+                opacity: None,
                 name: file.into(),
                 source: ModelSource::External {
                     file: file.into(),
