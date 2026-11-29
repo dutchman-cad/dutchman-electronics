@@ -247,3 +247,41 @@ expansion remains enabled. Our command fixture tests use this setting;
 programmatic package builds take explicit `SystemPaths` through `Selection`.
 
 See [KiCad model lookup](docs/kicad-models.md) for the lookup rules and manifest fields.
+
+### tscircuit boards
+
+Read a `.circuit.json` directly, or link a `.tsx` entry file with the `tscircuit`
+feature enabled (included in the default build). Source compilation uses
+`tsci export <entry> -f circuit-json` with a 300-second limit. Install the CLI on
+PATH or set `DUTCHMAN_TSCI` to its executable. You can also run `tsci build <entry>`
+yourself and link the resulting `.circuit.json`.
+
+For `.tsx`, the reader reuses `dist/<entry without .tsx and trailing .circuit or
+.board>/circuit.json` when it is newer than every tracked input. Otherwise it
+exports once and writes that output to dist only if no file exists there. Existing
+outputs, including stale outputs, are preserved; a skipped or failed write gets
+an Info note. `tsci dev` is not used.
+
+The manifest's `source_inputs` lists SHA-256 fingerprints and roles for the entry,
+transitive local imports, local package sources, package manifests, TypeScript
+configuration, and lockfiles. Paths use `/` and are relative to the nearest
+ancestor with `package.json` (the entry's folder if none). An outside import uses
+`../` and `outside_project: true`. A linked `.circuit.json` lists only itself.
+Local resolution is bounded to 10,000 inputs and 64 import/configuration levels;
+unresolved local imports, computed import expressions, and exceeded limits are errors. Registry package source
+is represented by its package manifest and lockfile, without walking node_modules.
+
+`circuit_json_source` is `circuit-json`, `tsci-build-output`, or `built`.
+Build output includes its project-relative `circuit_json_path`; `built` also
+includes `circuit_json_written_to_dist`. The command passes this metadata from opening the
+source to the manifest, without compiling twice.
+
+Circuit JSON uses the shared model search, missing-model report, standard bodies,
+colors, stack positions, and stroke-text drawing path. Model URLs never trigger a
+network request: local STEP files are used, and unavailable or mesh-only models
+fall back to supported standard bodies. Supported footprinter names can select
+nominal chip, SOIC, and 2.54 mm pin-row bodies when pads alone do not match. Other
+packages, including DIP bodies, await a matching standard body. Notes identify
+assumed dimensions and appearance defaults; tscircuit-specific color and font
+measurements remain future work. The public PcbBoard type gives no copper-weight
+field or units, so a `copper_weight` extension is reported rather than interpreted.

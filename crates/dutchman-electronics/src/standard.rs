@@ -115,6 +115,7 @@ const MAX_PADS: usize = 512;
 
 /// Finds each part's pads on the board, by the designator they are owned by.
 pub struct Recognizer<'a> {
+    footprinters: bool,
     pads: BTreeMap<&'a str, Vec<&'a CopperItem>>,
     /// Designators that more than one part has: their pads cannot be told apart.
     shared: BTreeSet<&'a str>,
@@ -140,7 +141,16 @@ impl<'a> Recognizer<'a> {
                 shared.insert(d);
             }
         }
-        Self { pads, shared }
+        Self {
+            pads,
+            shared,
+            footprinters: false,
+        }
+    }
+
+    pub fn with_footprinters(mut self, enabled: bool) -> Self {
+        self.footprinters = enabled;
+        self
     }
 
     /// The standard body of a part, when its pads are a package we know.
@@ -149,7 +159,7 @@ impl<'a> Recognizer<'a> {
         if designator.trim().is_empty() || self.shared.contains(designator) {
             return None;
         }
-        let items = self.pads.get(designator)?;
+        let items = self.pads.get(designator).cloned().unwrap_or_default();
         // No package here has this many pads; a part with more is not one.
         if items.len() > MAX_PADS {
             return None;
@@ -167,7 +177,11 @@ impl<'a> Recognizer<'a> {
                 pads.push(pad);
             }
         }
-        recognize(&part.designator, &part.footprint, &pads)
+        recognize(&part.designator, &part.footprint, &pads).or_else(|| {
+            self.footprinters
+                .then(|| from_footprinter(&part.designator, &part.footprint))
+                .flatten()
+        })
     }
 }
 
@@ -523,6 +537,74 @@ fn split_exposed(pads: &[StdPad]) -> (Vec<StdPad>, Option<StdPad>) {
         }
     }
     (pads.to_vec(), None)
+}
+
+/// Circuit JSON footprinter names select existing nominal standard bodies when the pads
+/// alone do not match. No new package dimensions are inferred from the source format.
+fn from_footprinter(designator: &str, footprint: &str) -> Option<Standard> {
+    let name = footprint.to_ascii_lowercase();
+    let base = name.split('_').next()?;
+    let mut pads = Vec::new();
+    let smd = |x, y, w, h| StdPad {
+        x,
+        y,
+        w,
+        h,
+        through: false,
+        drill: 0.0,
+    };
+    let code = base
+        .strip_prefix("res")
+        .or_else(|| base.strip_prefix("cap"))
+        .or_else(|| base.strip_prefix("diode"))
+        .unwrap_or(base);
+    if let Some((_, pitch, along, across)) = [
+        ("0201", 0.66, 0.35, 0.35),
+        ("0402", 1.0, 0.5, 0.6),
+        ("0603", 1.6, 0.9, 1.0),
+        ("0805", 2.1, 1.2, 1.4),
+        ("1206", 3.2, 1.2, 1.8),
+    ]
+    .into_iter()
+    .find(|(name, _, _, _)| *name == code)
+    {
+        pads.push(smd(-pitch / 2.0, 0.0, along, across));
+        pads.push(smd(pitch / 2.0, 0.0, along, across));
+    } else if let Some(n) = base
+        .strip_prefix("soic")
+        .and_then(|n| n.parse::<usize>().ok())
+        .filter(|n| matches!(n, 8 | 14 | 16))
+    {
+        for i in 0..n / 2 {
+            let x = (i as f64 - (n / 2 - 1) as f64 / 2.0) * 1.27;
+            pads.extend([smd(2.65, x, 1.5, 0.6), smd(-2.65, x, 1.5, 0.6)]);
+        }
+    } else {
+        let n = base
+            .strip_prefix("pinrow")
+            .and_then(|n| n.parse::<usize>().ok())
+            .filter(|n| (1..=40).contains(n))?;
+        if name
+            .split('_')
+            .skip(1)
+            .any(|s| s.starts_with('p') && s != "p2.54")
+        {
+            return None;
+        }
+        for i in 0..n {
+            pads.push(StdPad {
+                x: (i as f64 - (n - 1) as f64 / 2.0) * 2.54,
+                y: 0.0,
+                w: 1.7,
+                h: 1.7,
+                through: true,
+                drill: 1.0,
+            });
+        }
+    }
+    let mut standard = recognize(designator, base, &pads)?;
+    standard.notes.push(format!("nominal standard dimensions selected by Circuit JSON footprinter {footprint}; actual pad dimensions did not select a standard body"));
+    Some(standard)
 }
 
 // --- Chips -----------------------------------------------------------------------------------
@@ -2074,5 +2156,29 @@ mod tests {
             p.drill = 0.3;
         }
         assert!(recognize("J1", "", &small).is_none());
+    }
+}
+
+#[cfg(test)]
+mod footprinter_tests {
+    use super::*;
+    #[test]
+    fn footprinter_names_select_supported_nominal_bodies_only() {
+        for (designator, name, expected) in [
+            ("R1", "0402", "0402 chip resistor"),
+            ("C1", "cap0805_nonpolarized", "0805 chip capacitor"),
+            ("U1", "soic8", "SOIC-8"),
+            ("J1", "pinrow4", "1x4 pin header, 2.54 mm"),
+        ] {
+            let body = from_footprinter(designator, name).unwrap();
+            assert_eq!(body.package, expected);
+            assert!(body
+                .notes
+                .iter()
+                .any(|n| n.contains("nominal standard dimensions")));
+        }
+        assert!(from_footprinter("U1", "dip8").is_none());
+        assert!(from_footprinter("J1", "pinrow4_p2").is_none());
+        assert!(from_footprinter("U1", "soic999999").is_none());
     }
 }

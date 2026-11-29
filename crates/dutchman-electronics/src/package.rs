@@ -94,8 +94,17 @@ fn note(n: &Note) -> Value {
     json!({ "severity": severity, "message": n.message })
 }
 
-/// Reads a board file, refusing one bigger than the model's limit before loading it.
+/// Reads a board file's bytes. A tscircuit `.tsx` source is compiled to Circuit JSON first.
 pub fn read_input(path: &Path) -> Result<Vec<u8>, String> {
+    #[cfg(feature = "tscircuit")]
+    if crate::extension_of(path).as_deref() == Some("tsx") {
+        return crate::tsx::load(path).map(|(bytes, _, _)| bytes);
+    }
+    read_file(path)
+}
+
+/// Reads a file, refusing one bigger than the model's limit before loading it.
+pub fn read_file(path: &Path) -> Result<Vec<u8>, String> {
     let shown = path.display();
     let file = std::fs::File::open(path).map_err(|e| format!("cannot read {shown}: {e}"))?;
     let limit = u64::try_from(MAX_INPUT_BYTES).unwrap_or(u64::MAX);
@@ -112,6 +121,7 @@ pub fn read_input(path: &Path) -> Result<Vec<u8>, String> {
 /// A board file to read, with the parameters its texts may refer to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Input {
+    pub circuit_json_source: Option<Value>,
     /// The board file itself (inside the project's folder when it came from a project).
     pub path: PathBuf,
     pub bytes: Vec<u8>,
@@ -140,7 +150,16 @@ pub struct Open<'a> {
 /// leaves that folder is refused, and such a board can be read by passing it as the file with
 /// the project as `with.project`.
 pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
-    let bytes = read_input(path)?;
+    #[cfg(feature = "tscircuit")]
+    let (bytes, source, source_notes) = if crate::extension_of(path).as_deref() == Some("tsx") {
+        let (bytes, source, notes) = crate::tsx::load(path)?;
+        (bytes, Some(source), notes)
+    } else {
+        (read_input(path)?, None, Vec::new())
+    };
+    #[cfg(not(feature = "tscircuit"))]
+    let (bytes, source, source_notes): (_, Option<Value>, Vec<Value>) =
+        (read_input(path)?, None, Vec::new());
     let mut input = if is_project(path) {
         if with.project.is_some() {
             return Err("--project goes with a board file, not with a project".into());
@@ -164,6 +183,7 @@ pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
             None => parameters_next_to(path),
         };
         Input {
+            circuit_json_source: None,
             path: path.to_path_buf(),
             bytes,
             parameters,
@@ -186,6 +206,8 @@ pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
             None => input.parameters.push((name.clone(), value.clone())),
         }
     }
+    input.circuit_json_source = source;
+    input.notes.extend(source_notes);
     Ok(input)
 }
 
@@ -545,6 +567,7 @@ fn project_board(path: &Path, bytes: &[u8], choice: Option<&str>) -> Result<Inpu
     }
     let bytes = read_input(&real_board).map_err(|e| cannot(&e))?;
     Ok(Input {
+        circuit_json_source: None,
         path: board_path,
         bytes,
         parameters: project.parameters,
@@ -696,9 +719,10 @@ pub fn build_selected(
     model_folders: &[PathBuf],
     selection: &Selection<'_>,
 ) -> Result<Package, String> {
-    let extension = path.extension().and_then(|e| e.to_str());
+    let extension =
+        crate::extension_of(path).map(|e| if e == "tsx" { "circuit.json".into() } else { e });
     let head = bytes.get(..bytes.len().min(4096)).unwrap_or_default();
-    let format = crate::detect(head, extension)
+    let format = crate::detect(head, extension.as_deref())
         .ok_or_else(|| "not a board file this module reads".to_string())?;
     let mut outcome = read_board(format.as_ref(), path, bytes, parameters)?;
     if !selection.variants.is_empty() {
@@ -726,14 +750,14 @@ pub fn build_selected(
         &mut outcome,
         format.as_ref(),
         &crate::linked::folders(path, model_folders),
-        kicad.then_some(&search),
+        (kicad || format.id() == "tscircuit_circuit_json").then_some(&search),
     );
     outcome.notes.extend(linked_notes);
     let name = if outcome.board.name.trim().is_empty() {
-        path.file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("board")
-            .to_string()
+        {
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("board");
+            stem.strip_suffix(".circuit").unwrap_or(stem).to_string()
+        }
     } else {
         outcome.board.name.clone()
     };
@@ -747,6 +771,15 @@ pub fn build_selected(
         .cloned()
         .collect();
     let mut package = build_outcome_selected(outcome, format.as_ref(), &name, selection)?;
+    if format.id() == "tscircuit_circuit_json" {
+        let inputs = crate::source_inputs::collect(path)?;
+        if let Some(map) = package.manifest.as_object_mut() {
+            map.insert("source_inputs".into(), json!(inputs));
+            if crate::extension_of(path).as_deref() == Some("circuit.json") {
+                map.insert("circuit_json_source".into(), json!("circuit-json"));
+            }
+        }
+    }
     if kicad {
         if let Some(map) = package.manifest.as_object_mut() {
             map.insert("kicad_install_found".into(), json!(search.install_found));
@@ -866,7 +899,8 @@ fn build_outcome_selected(
         })];
         let plated = plating(&board, &step);
         let mut files = vec![(BOARD_FILE.to_string(), step.text.into_bytes())];
-        let recognizer = Recognizer::new(&board);
+        let recognizer =
+            Recognizer::new(&board).with_footprinters(format.id() == "tscircuit_circuit_json");
         let placed = components_with(
             &board.components,
             &outcome.models,
@@ -2256,6 +2290,7 @@ mod tests {
     }
 
     /// The box a model's box spans on the board once placed: (min, max).
+    #[cfg(feature = "altium")]
     fn placed_box(t: &Value, lo: [f64; 3], hi: [f64; 3]) -> ([f64; 3], [f64; 3]) {
         let mut min = [f64::INFINITY; 3];
         let mut max = [f64::NEG_INFINITY; 3];
@@ -3334,6 +3369,7 @@ mod tests {
         assert_eq!(others(&outer.manifest), others(m));
     }
 
+    #[cfg(feature = "altium")]
     #[test]
     fn planes_are_drawn_with_their_clearances_and_reliefs_but_no_via_pads() {
         // four-layer-planes: Layer 1 (GND) is one region, Layer 2 is split at x = 25 into a VCC
@@ -4729,6 +4765,80 @@ mod model_resolution_tests {
         let manifest = render("${MISSING}/box-1608.wrl", None)?;
         assert_eq!(manifest["model_sources"]["project"], 1);
         assert_eq!(manifest["missing_models"], json!([]));
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "tscircuit"))]
+mod tscircuit_fidelity_tests {
+    use super::*;
+    #[test]
+    fn linked_step_mesh_and_remote_missing_use_the_shared_fidelity_path(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let root = std::env::temp_dir().join(format!("de-tsc-fidelity-{}", std::process::id()));
+        std::fs::create_dir_all(&root)?;
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tscircuit-json/tests/boards");
+        let mut elements: Value =
+            serde_json::from_slice(&std::fs::read(fixtures.join("components.circuit.json"))?)?;
+        let step = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../altium-pcbdoc/tests/boards/linked-model/box-1608.step");
+        std::fs::copy(step, root.join("resistor.step"))?;
+        for element in elements.as_array_mut().unwrap() {
+            if element["type"] == "cad_component" {
+                match element["source_component_id"].as_str() {
+                    Some("source_component_0") => {
+                        element["model_step_url"] =
+                            json!(format!("file://{}", root.join("resistor.step").display()))
+                    }
+                    Some("source_component_1") => element["model_obj_url"] = json!("only-mesh.obj"),
+                    Some("source_component_2") => {
+                        element["model_glb_url"] = json!("https://example.invalid/absent.glb")
+                    }
+                    _ => {}
+                }
+            }
+            if element["type"] == "pcb_board" {
+                element["solder_mask_color"] = json!("#123456");
+                element["silkscreen_color"] = json!("white");
+            }
+        }
+        std::fs::write(root.join("only-mesh.obj"), "v 0 0 0")?;
+        let bytes = serde_json::to_vec(&elements)?;
+        let path = root.join("fidelity.circuit.json");
+        std::fs::write(&path, &bytes)?;
+        let package = build(&path, &bytes, &[], &[], crate::overlay::Copper::default())?;
+        assert_eq!(package.manifest["name"], "fidelity");
+        let parts = package.manifest["parts"].as_array().unwrap();
+        assert_eq!(
+            parts.iter().find(|p| p["name"] == "R1").unwrap()["model_source"],
+            "file"
+        );
+        assert!(
+            parts
+                .iter()
+                .any(|p| p["name"] == "C1" && p["model_source"] == "standard"),
+            "{}",
+            package.manifest
+        );
+        assert!(parts
+            .iter()
+            .any(|p| p["name"] == "U1" && p["model_source"] == "standard"));
+        assert!(package.manifest["missing_models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["designator"] == "U1"));
+        assert_eq!(
+            package.manifest["source_inputs"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(package.manifest["circuit_json_source"], "circuit-json");
+        assert!(package.manifest["overlays"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["kind"] == "mask" && o["color"] == "#123456"));
         std::fs::remove_dir_all(root)?;
         Ok(())
     }

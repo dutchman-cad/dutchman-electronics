@@ -1525,6 +1525,7 @@ fn the_largest_overlays_are_drawn_flat_past_the_face_budget() {
 
 // ---- TrueType outlines ----
 
+#[cfg(feature = "altium")]
 type Fonts = Vec<board_model::EmbeddedFont>;
 
 /// A test board read through the Altium reader: its board and the font files it embeds.
@@ -1543,6 +1544,7 @@ fn read_board(name: &str) -> (Board, Fonts) {
 }
 
 /// The box (x0, y0, x1, y1) around every outer ring of an overlay.
+#[cfg(feature = "altium")]
 fn bounds(o: &Value) -> (f64, f64, f64, f64) {
     let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     for a in o["areas"].as_array().unwrap() {

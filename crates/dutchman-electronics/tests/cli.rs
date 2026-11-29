@@ -58,6 +58,7 @@ fn detect_json_reports_a_missing_file() -> Result<(), Box<dyn std::error::Error>
 }
 
 /// A test board from the Altium reader's own folder (CC0, numbers in its README.txt).
+#[cfg(feature = "altium")]
 fn test_board(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../altium-pcbdoc/tests/boards")
@@ -115,6 +116,7 @@ fn read_writes_a_parts_package() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// The numbers inside the parentheses after `prefix`, for every line that has it.
+#[cfg(feature = "altium")]
 fn numbers_of(text: &str, prefix: &str) -> Vec<Vec<f64>> {
     text.lines()
         .filter_map(|l| l.split_once(prefix))
@@ -2120,5 +2122,53 @@ fn multiple_models_and_scaled_linked_files_reach_the_package(
                 && n["message"].as_str().is_some_and(|s| s.contains(warning))));
     }
     std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[cfg(feature = "tscircuit")]
+#[test]
+fn fresh_tsci_build_output_reaches_the_manifest_without_running_tsci(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!("de-tsx-cli-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("dist/components"))?;
+    std::fs::write(root.join("package.json"), "{}")?;
+    let entry = root.join("components.tsx");
+    std::fs::write(
+        &entry,
+        "export default () => <board width={50} height={30} />",
+    )?;
+    let dist = root.join("dist/components/circuit.json");
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tscircuit-json/tests/boards/outline-only.circuit.json"),
+        &dist,
+    )?;
+    std::fs::File::options()
+        .write(true)
+        .open(&dist)?
+        .set_times(
+            std::fs::FileTimes::new()
+                .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)),
+        )?;
+    let output = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+        // This executable rejects tsci's `export` command, so the test fails if it runs.
+        .env("DUTCHMAN_TSCI", env!("CARGO_BIN_EXE_dutchman-electronics"))
+        .args([
+            "read",
+            entry.to_str().ok_or("entry path")?,
+            "--out",
+            root.join("out").to_str().ok_or("output path")?,
+            "--json",
+        ])
+        .output()?;
+    let manifest: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert!(output.status.success(), "{manifest}");
+    assert_eq!(manifest["circuit_json_source"], "tsci-build-output");
+    assert_eq!(
+        manifest["circuit_json_path"],
+        "dist/components/circuit.json"
+    );
+    assert_eq!(manifest["source_inputs"].as_array().unwrap().len(), 2);
+    std::fs::remove_dir_all(root)?;
     Ok(())
 }

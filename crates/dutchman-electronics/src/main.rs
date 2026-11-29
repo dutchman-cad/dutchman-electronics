@@ -172,10 +172,8 @@ fn detect(path: &str, json: bool) -> ExitCode {
         }
         return ExitCode::FAILURE;
     }
-    let extension = std::path::Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str());
-    let reply = module::detect(&head, extension);
+    let extension = dutchman_electronics::extension_of(std::path::Path::new(path));
+    let reply = module::detect(&head, extension.as_deref());
     if json {
         print_json(&reply);
     } else {
@@ -313,6 +311,19 @@ fn read(args: &ReadArgs) -> ExitCode {
                 system_paths: system.as_ref(),
             },
         )?;
+        if let (Some(source), Some(map)) =
+            (input.circuit_json_source, built.manifest.as_object_mut())
+        {
+            if let Some(kind) = source.get("kind") {
+                map.insert("circuit_json_source".into(), kind.clone());
+            }
+            if let Some(path) = source.get("path") {
+                map.insert("circuit_json_path".into(), path.clone());
+            }
+            if let Some(written) = source.get("written_to_dist") {
+                map.insert("circuit_json_written_to_dist".into(), written.clone());
+            }
+        }
         built.add_notes(opened);
         Ok(built)
     });
