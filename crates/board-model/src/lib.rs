@@ -669,6 +669,8 @@ pub enum ModelSource {
 /// moved by `offset`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelRef {
+    /// Model file scale; defaults to one on each axis. Placements remain rigid.
+    pub scale: [f64; 3],
     pub name: String,
     pub source: ModelSource,
     /// Model offset from the component origin, millimeters.
@@ -678,6 +680,8 @@ pub struct ModelRef {
     /// What an [`ModelSource::Extruded`] body is drawn in, when the file says. `None` for a model
     /// file, which brings its own colors.
     pub color: Option<Color>,
+    /// Body opacity in 0..=1, independent of its colors; `None` leaves it unspecified.
+    pub opacity: Option<f64>,
 }
 
 /// A component placed on the board.
@@ -703,6 +707,9 @@ pub struct Placement {
     /// rest are further bodies of the same part (each with its own color). Empty when the file
     /// gives none.
     pub models: Vec<ModelRef>,
+    /// All model references were explicitly hidden. When the model list is empty, leave the
+    /// part out without a substitute body or a missing-model warning.
+    pub models_hidden: bool,
     /// The component's comment, often its value ("10k"); empty when the file gives none.
     pub comment: String,
     /// Whether the board file itself says the part is fitted: `false` for a part marked not to

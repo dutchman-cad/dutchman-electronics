@@ -796,7 +796,7 @@ pub fn build_outcome(
 
 /// Builds the already read board using the selected rendering policies.
 fn build_outcome_selected(
-    outcome: board_model::ReadOutcome,
+    mut outcome: board_model::ReadOutcome,
     format: &dyn board_model::InputFormat,
     name: &str,
     selection: &Selection<'_>,
@@ -808,6 +808,7 @@ fn build_outcome_selected(
         mask,
         ..
     } = *selection;
+    crate::linked::embed_scales(&mut outcome);
     let board = outcome.board;
     // When there is no outline to make a board from, the reader's own words say why (an older
     // KiCad file, an outline that does not close), so the first Dropped note comes with the
@@ -1251,7 +1252,16 @@ fn body_model(
             match embedded.iter().find(|m| &m.id == id) {
                 Some(m) if crate::linked::is_step(&m.step) => {
                     let model_id = format!("model-{}", placed.models.len().saturating_add(1));
-                    let file = format!("{model_id}.step");
+                    let file = match m
+                        .id
+                        .strip_prefix("scaled:")
+                        .and_then(|id| id.rsplit_once("@x"))
+                        .and_then(|(_, scale)| scale.parse::<f64>().ok())
+                        .filter(|scale| scale.is_finite() && *scale > 0.0)
+                    {
+                        Some(scale) => format!("{model_id}@x{scale}.step"),
+                        None => format!("{model_id}.step"),
+                    };
                     placed.models.push((model_id.clone(), file, m.step.clone()));
                     ctx.unpacked.insert(m.id.clone(), model_id.clone());
                     Ok(model_id)
@@ -1373,6 +1383,16 @@ fn body_part(
         map.insert("metallic".into(), json!(BODY_FINISH.metallic));
         map.insert("roughness".into(), json!(BODY_FINISH.roughness));
     }
+    if let (Some(opacity), Some(map)) = (model.opacity, part.as_object_mut()) {
+        if opacity.is_finite() {
+            map.insert("opacity".into(), json!(opacity.clamp(0.0, 1.0)));
+        } else {
+            notes.push(json!({
+                "severity": "Info",
+                "message": format!("{name}'s non-finite 3D model opacity was ignored"),
+            }));
+        }
+    }
     Ok(part)
 }
 
@@ -1487,6 +1507,9 @@ fn components_with_limit(
     let mut over_part = Vec::new();
     let mut total_over = 0usize;
     for (index, p) in list.iter().enumerate() {
+        if p.models_hidden && p.models.is_empty() {
+            continue;
+        }
         let base = match p.designator.trim() {
             "" => format!("Part {}", index.saturating_add(1)),
             d => d.to_string(),
@@ -1958,12 +1981,15 @@ mod tests {
 
     fn part(designator: &str, x: f64, y: f64, rotation_deg: f64, side: Side) -> Placement {
         Placement {
+            models_hidden: false,
             designator: designator.into(),
             footprint: "0603".into(),
             at: Point { x, y },
             rotation_deg,
             side,
             models: vec![ModelRef {
+                scale: [1.0; 3],
+                opacity: None,
                 name: String::new(),
                 source: ModelSource::Extruded {
                     outline: rect(-0.8, -0.4, 0.8, 0.4),
@@ -4046,6 +4072,8 @@ mod tests {
         // told apart by their pads, so neither gets a body.
         let mut embedded = part("R1", 0.0, 0.0, 0.0, Side::Top);
         embedded.models = vec![ModelRef {
+            scale: [1.0; 3],
+            opacity: None,
             name: "m".into(),
             source: ModelSource::Embedded { id: "m".into() },
             offset: [0.0; 3],
@@ -4086,6 +4114,8 @@ mod tests {
 
     fn ball(cx: f64, cy: f64, z: f64, radius: f64) -> ModelRef {
         ModelRef {
+            scale: [1.0; 3],
+            opacity: None,
             name: String::new(),
             source: ModelSource::Sphere {
                 center: Point { x: cx, y: cy },

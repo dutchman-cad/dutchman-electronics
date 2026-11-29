@@ -157,6 +157,7 @@ static NOT_LISTED: Linked = Linked {
 /// the board's origin, not turned, on top.
 fn board_frame() -> Placement {
     Placement {
+        models_hidden: false,
         designator: String::new(),
         footprint: String::new(),
         at: Point::default(),
@@ -520,6 +521,7 @@ fn model(
             let color = body_color(&props);
             let color_read = color.is_some() || props.get("BODYCOLOR3D").is_none();
             let model = ModelRef {
+                scale: [1.0; 3],
                 name: String::new(),
                 source: ModelSource::Extruded {
                     outline,
@@ -529,6 +531,7 @@ fn model(
                 offset: [0.0; 3],
                 rotation_deg: [0.0; 3],
                 color,
+                opacity: None,
             };
             Ok((model, color_read))
         }
@@ -577,6 +580,8 @@ fn model(
                 Side::Bottom => rotz + placement.rotation_deg,
             });
             let model = ModelRef {
+                scale: [1.0; 3],
+                opacity: None,
                 name,
                 source,
                 offset: [local.x, local.y, dz],
@@ -613,6 +618,7 @@ fn model(
             let color = body_color(&props);
             let color_read = color.is_some() || props.get("BODYCOLOR3D").is_none();
             let model = ModelRef {
+                scale: [1.0; 3],
                 name: String::new(),
                 source: ModelSource::Extruded {
                     // A whole circle: equal start and end angles.
@@ -631,6 +637,7 @@ fn model(
                 offset: [0.0; 3],
                 rotation_deg: [0.0; 3],
                 color,
+                opacity: None,
             };
             Ok((model, color_read))
         }
@@ -647,6 +654,7 @@ fn model(
             let color = body_color(&props);
             let color_read = color.is_some() || props.get("BODYCOLOR3D").is_none();
             let model = ModelRef {
+                scale: [1.0; 3],
                 name: String::new(),
                 source: ModelSource::Sphere {
                     center: on_part(to_component(center), placement.side),
@@ -656,6 +664,7 @@ fn model(
                 offset: [0.0; 3],
                 rotation_deg: [0.0; 3],
                 color,
+                opacity: None,
             };
             Ok((model, color_read))
         }
@@ -698,6 +707,7 @@ fn tilted_cylinder(
     let color = body_color(props);
     let color_read = color.is_some() || props.get("BODYCOLOR3D").is_none();
     let model = ModelRef {
+        scale: [1.0; 3],
         name: String::new(),
         source: ModelSource::Extruded {
             // A whole circle: equal start and end angles.
@@ -716,6 +726,7 @@ fn tilted_cylinder(
         offset: [local.x, local.y, dz],
         rotation_deg: [rotx, roty, turn],
         color,
+        opacity: None,
     };
     Ok((model, color_read))
 }
@@ -1020,12 +1031,15 @@ mod tests {
 
     fn part(designator: &str, id: &str) -> Placement {
         Placement {
+            models_hidden: false,
             designator: designator.into(),
             footprint: String::new(),
             at: Point::default(),
             rotation_deg: 0.0,
             side: Side::Top,
             models: vec![ModelRef {
+                scale: [1.0; 3],
+                opacity: None,
                 name: String::new(),
                 source: ModelSource::Embedded { id: id.into() },
                 offset: [0.0; 3],

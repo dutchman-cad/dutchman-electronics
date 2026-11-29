@@ -156,6 +156,7 @@ fn placement(record: &Properties, designator: String) -> Result<Placement, Strin
         None => return Err("it has no LAYER".into()),
     };
     Ok(Placement {
+        models_hidden: false,
         designator,
         footprint: record.get("PATTERN").unwrap_or_default().to_string(),
         at: Point { x, y },
