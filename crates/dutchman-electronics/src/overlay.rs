@@ -27,8 +27,8 @@ use std::f64::consts::PI;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use board_model::{
-    Board, Contour, CopperItem, EmbeddedFont, Graphic, LayerKind, PadShape, Point, Segment, Side,
-    TextFont, DEFAULT_SOLDER_MASK_EXPANSION,
+    Board, Contour, CopperItem, EmbeddedFont, Graphic, Hole, LayerKind, PadShape, Point, Segment,
+    Side, TextFont, DEFAULT_SOLDER_MASK_EXPANSION,
 };
 use geo::buffer::Buffer;
 use geo::orient::{Direction, Orient};
@@ -261,6 +261,42 @@ fn polygon(mut ring: Vec<Coord>) -> Option<Polygon> {
         ring.reverse();
     }
     Some(Polygon::new(LineString::from(ring), vec![]))
+}
+
+/// A pad's hole as it is cut from the overlays: a round hole as a circle, a square or a slot by
+/// its own outline (the slot's half circles within [`CHORD`]), turned by its own and the pad's
+/// turn. `None` when it cannot be drawn.
+fn hole_polygon(at: Point, pad_rotation_deg: f64, hole: Hole) -> Option<Polygon> {
+    match hole {
+        Hole::Round { diameter } => circle(at, diameter / 2.0),
+        _ => contour(&hole.outline(at, pad_rotation_deg)),
+    }
+}
+
+/// How far a pad's hole reaches along the pad's own x and y, end to end (its turn in the pad
+/// counted, the pad's own not): a round hole's diameter both ways.
+fn hole_reach(hole: Hole) -> (f64, f64) {
+    let (mut lo, mut hi) = ((0.0f64, 0.0f64), (0.0f64, 0.0f64));
+    for segment in &hole.outline(Point { x: 0.0, y: 0.0 }, 0.0).segments {
+        let (a, b) = match *segment {
+            Segment::Line { from, to } => (from, to),
+            Segment::Arc { center, radius, .. } => (
+                Point {
+                    x: center.x - radius,
+                    y: center.y - radius,
+                },
+                Point {
+                    x: center.x + radius,
+                    y: center.y + radius,
+                },
+            ),
+        };
+        for q in [a, b] {
+            lo = (lo.0.min(q.x), lo.1.min(q.y));
+            hi = (hi.0.max(q.x), hi.1.max(q.y));
+        }
+    }
+    (hi.0 - lo.0, hi.1 - lo.1)
 }
 
 fn circle(center: Point, radius: f64) -> Option<Polygon> {
@@ -1166,7 +1202,8 @@ fn overlays_within_mask(
         // an empty list when the opening cannot be drawn (the pad itself is opened instead).
         let mut bottom_shapes = None;
         let mut opened: [Option<Vec<Polygon>>; 2] = [Some(Vec::new()), Some(Vec::new())];
-        let (layer, shapes, bare, drill): (usize, Vec<Polygon>, bool, Option<(Point, f64)>) =
+        // A drilled pad's hole: `Some(None)` when it cannot be drawn.
+        let (layer, shapes, bare, drill): (usize, Vec<Polygon>, bool, Option<Option<Polygon>>) =
             match item {
                 CopperItem::Track {
                     layer,
@@ -1311,7 +1348,7 @@ fn overlays_within_mask(
                         *layer,
                         outlines.iter().filter_map(contour).collect(),
                         true,
-                        hole.map(|h| (*at, h.width())),
+                        hole.map(|h| hole_polygon(*at, 0.0, h)),
                     )
                 }
                 CopperItem::Pad {
@@ -1344,9 +1381,9 @@ fn overlays_within_mask(
                         // The opening is the pad grown by `by` on every side (shrunk when it is
                         // negative), but never smaller than the drill, and never below zero
                         // size: a pad shrunk away has no opening.
-                        let hole = hole.map_or(0.0, |h| h.width()).max(0.0);
-                        let w = (size_x + 2.0 * by).max(hole);
-                        let h = (size_y + 2.0 * by).max(hole);
+                        let (reach_x, reach_y) = hole.map_or((0.0, 0.0), hole_reach);
+                        let w = (size_x + 2.0 * by).max(reach_x.max(0.0));
+                        let h = (size_y + 2.0 * by).max(reach_y.max(0.0));
                         *open = if *side_tented == Some(true) || w <= 0.0 || h <= 0.0 {
                             None
                         } else {
@@ -1381,7 +1418,7 @@ fn overlays_within_mask(
                             .into_iter()
                             .collect(),
                         true,
-                        hole.map(|h| (*at, h.width())),
+                        hole.map(|h| hole_polygon(*at, *rotation_deg, h)),
                     )
                 }
             };
@@ -1456,8 +1493,7 @@ fn overlays_within_mask(
                 f.opening.polygons.extend(opening.iter().cloned());
             }
         }
-        let bad_drill = drill.is_some_and(|(at, d)| {
-            let hole = circle(at, d / 2.0);
+        let bad_drill = drill.is_some_and(|hole| {
             let bad = hole.is_none();
             holes.polygons.extend(hole);
             bad

@@ -3499,3 +3499,86 @@ fn flat_mask_covers_copper_with_one_coat_and_one_ink_height() {
         }
     }
 }
+
+/// A plated 3 x 2 rectangle on Multi-Layer at (5, 5), turned 90, with a slot 0.8 x 2.2 along the
+/// pad's x: on the board the slot runs along y, from y 3.9 to 6.1. And a 2 x 2 pad at (15, 5)
+/// with a square hole of side 1 turned 45: a diamond reaching 0.7071 from its center.
+#[test]
+fn slot_and_square_holes_are_cut_from_the_copper_by_their_outline() {
+    let pad = |x: f64, w: f64, h: f64, turn: f64, hole: board_model::Hole| CopperItem::Pad {
+        bottom: None,
+        layer: 2,
+        at: p(x, 5.0),
+        shape: PadShape::Rectangle,
+        size_x: w,
+        size_y: h,
+        rotation_deg: turn,
+        hole: Some(hole),
+        plated: true,
+        owner: None,
+        tented: [None, None],
+        mask_expansion: [None, None],
+    };
+    let slot = board_model::Hole::Slot {
+        width: 0.8,
+        length: 2.2,
+        rotation_deg: 0.0,
+    };
+    let square = board_model::Hole::Square {
+        side: 1.0,
+        rotation_deg: 45.0,
+    };
+    let b = board(
+        vec![
+            pad(5.0, 3.0, 2.0, 90.0, slot),
+            pad(15.0, 2.0, 2.0, 0.0, square),
+        ],
+        vec![],
+    );
+    let (list, notes) = overlays(&b, 1.6, "Board");
+    assert!(notes.is_empty(), "{notes:?}");
+    let copper = named(&list, "Copper top");
+    // Inside the slot, off its side, beyond its end but on the pad.
+    assert!(!covers(copper, 5.0, 5.9) && !covers(copper, 5.0, 4.1));
+    assert!(covers(copper, 5.5, 5.0) && covers(copper, 5.0, 6.3));
+    // Inside the diamond, past its corner, and between corners.
+    assert!(!covers(copper, 15.6, 5.0) && !covers(copper, 15.0, 5.6));
+    assert!(covers(copper, 15.75, 5.0) && covers(copper, 15.4, 5.4));
+    // 6 - (pi 0.16 + 0.8 x 1.4) and 4 - 1, the slot's half circles within a chord of their arc.
+    let want = 6.0 - (PI * 0.16 + 1.12) + 4.0 - 1.0;
+    let got = area(copper);
+    assert!((got - want).abs() < 0.01, "{got}, want {want}");
+    // The finish is the same copper, holes and all.
+    assert!((area(named(&list, "Finish top")) - got).abs() < 1e-6);
+}
+
+/// A pad's mask opening never shrinks below its hole: a 1 x 1 pad with a slot 0.8 x 2.2 along x
+/// and an expansion of -0.3 opens 2.2 x 0.8 (the slot's reach), not 0.4 x 0.4.
+#[test]
+fn a_shrunk_opening_covers_a_slot_hole() {
+    let mut b = board(
+        vec![CopperItem::Pad {
+            bottom: None,
+            layer: 2,
+            at: p(5.0, 5.0),
+            shape: PadShape::Rectangle,
+            size_x: 1.0,
+            size_y: 1.0,
+            rotation_deg: 0.0,
+            hole: Some(board_model::Hole::Slot {
+                width: 0.8,
+                length: 2.2,
+                rotation_deg: 0.0,
+            }),
+            plated: true,
+            owner: None,
+            tented: [None, None],
+            mask_expansion: [Some(-0.3), Some(-0.3)],
+        }],
+        vec![],
+    );
+    b.outline.outer = square(0.0, 0.0, 20.0, 10.0);
+    let (list, _) = overlays(&b, 1.6, "Board");
+    let mask = area(&whole(&list, "Solder mask top"));
+    assert!((mask - (200.0 - 2.2 * 0.8)).abs() < 0.01, "{mask}");
+}
