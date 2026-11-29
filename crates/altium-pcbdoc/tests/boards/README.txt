@@ -1036,6 +1036,45 @@ scripts, every scripted change read back and logged:
    /PadViaLibraryCache/Data) and the file (FileHeaderSix) random GUIDs; those nine were set to
    {00000000-0000-0000-0000-000000000000}. The board's older GUIDs stay. Arial was removed
    again as before; DejaVu Sans Mono stays, byte for byte the same.
+14. Later on 2026-11-29, from the board as described so far (opened through a copy of
+   all-features.PrjPcb). Until now neither plane had a net: step 2 set PLANE1NETNAME=GND and
+   PLANE2NETNAME=+3V3 in /Board6/Data, but the split-plane regions Altium made from them
+   (/Polygons6/Data, POLYGONTYPE=Split Plane, LAYER=PLANE1 and LAYER=PLANE2) had no NET key,
+   and Altium's Split Plane dialog showed Connect to Net "No Net" on both. So Altium cleared
+   every hole on both planes alike, and step 13's DIR showed nothing of its Direct rule. By
+   hand: Layer 1 in single layer mode, a double-click on the plane, Connect to Net GND, OK; the
+   same on Layer 2 with +3V3; then in the 2D view Tools > Split Planes > Rebuild Split Planes
+   on All Layers, the board saved and closed and the project copy closed (not saved). Nothing
+   else was changed. The records now read NET=14 on PLANE1 and NET=18 on PLANE2, the indexes of
+   GND and +3V3 in /Nets6/Data (19 nets, counted from 0).
+   Altium's own Gerber files of the two planes, made from the board before it was closed, are
+   kept in ../gerber (all-features.GP1 and .GP2, see the README there). Both are negative: a
+   flash is a hole in the plane copper; a thermal (primitive 7) is a ring cleared round the hole
+   with four copper spokes 0.254 wide at 45, 135, 225 and 315 degrees. Every clearance and the
+   inner diameter of every thermal is the hole plus twice 0.508 (the board's plane clearance and
+   relief expansion, 20mil):
+        Layer 1 (GND)
+        DIR (3, 8.4), GND, Direct      no flash: the plane runs into the hole
+        21 GND vias (hole 0.300)       thermal 1.824 / 1.316, gap 0.254
+        J1 and J2 pin 4 (GND, hole     thermal 2.524 / 2.016, at (3.5, 11.19) and
+        1.000)                         (46.5, 11.19)
+        the other 6 header pins        round clearance 2.016
+        24 vias of other nets or none  round clearance 1.316 (the 8 +3V3 vias, the 4 vias of
+                                       step 11, TD13's via at (2.5, 23.8) and the others)
+        TMB (12, 21), no net           round clearance 1.616
+        M3, M4 (no net)                round clearance 1.816
+        the two mounting holes         round clearance 4.216
+        Layer 2 (+3V3)
+        8 +3V3 vias                    thermal 1.824 / 1.316
+        DIR (3, 8.4), GND              round clearance 1.716 (0.700 + 2 x 0.508)
+        the 21 GND vias and 16 others  round clearance 1.316 (37 flashes)
+        all 8 header pins              round clearance 2.016 (no +3V3 pin)
+        TMB, M3, M4, mounting holes    as on Layer 1
+   Both files also hold the pull-back along the board edge and round the cutout (1.016 wide
+   tracks and the cutout's region), as before. Altium gave the file a new FileHeaderSix GUID
+   and wrote the two body MODELIDs of step 13 back (the same random values as before the
+   zeroing); all three were set to zero again. Arial was removed again as before; DejaVu Sans
+   Mono stays, byte for byte the same.
 A first try put the TrueType text and the free copper over "DUTCHMAN NODE 1"; a second script
 removed them and placed them as above before the board was first saved with the cutout.
 
