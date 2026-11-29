@@ -265,11 +265,15 @@ fn polygon(mut ring: Vec<Coord>) -> Option<Polygon> {
 
 /// A pad's hole as it is cut from the overlays: a round hole as a circle, a square or a slot by
 /// its own outline (the slot's half circles within [`CHORD`]), turned by its own and the pad's
-/// turn. `None` when it cannot be drawn.
+/// turn. Drawn as [`pad`] draws a round, rectangular or oval pad, so a pad exactly the hole's
+/// shape (a bare slot or square hole) is cut away whole, with no sliver left. `None` when it
+/// cannot be drawn.
 fn hole_polygon(at: Point, pad_rotation_deg: f64, hole: Hole) -> Option<Polygon> {
+    let turn = pad_rotation_deg + hole.rotation_deg();
     match hole {
         Hole::Round { diameter } => circle(at, diameter / 2.0),
-        _ => contour(&hole.outline(at, pad_rotation_deg)),
+        Hole::Square { side, .. } => pad(at, PadShape::Rectangle, side, side, turn),
+        Hole::Slot { width, length, .. } => pad(at, PadShape::Oval, length, width, turn),
     }
 }
 
