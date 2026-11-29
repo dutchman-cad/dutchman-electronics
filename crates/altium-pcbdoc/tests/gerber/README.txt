@@ -27,3 +27,17 @@ plane-polygon-connect.GP1
     along the board edge, the GND vias' reliefs D19 (1.824 / 1.316, at (10, 10)), the GND pad's
     relief D17 (2.424 / 1.916, at (40, 10)) and clearances D18 (0.900) around the VCC via at
     (10, 20) and the free via at (35, 20).
+
+all-features.GP1, all-features.GP2
+    Layer 1 (GND) and Layer 2 (+3V3) of tests/boards/all-features.PcbDoc, exported on 2026-11-29
+    from the work copy right after its two split planes were given their nets (step 14 in
+    ../boards/README.txt), with Altium's default layer choice; the other files were not kept.
+    Both negative. Only the random TF.SameCoordinates GUID was changed (zeroed, the same length);
+    a privacy scan found nothing else. What they show:
+        Layer 1   no flash at the free pad DIR (3, 8.4), whose rule PlaneConnect_DIR is Direct;
+                  thermals 1.824 / 1.316 (gap 0.254, rotation 45) at the 21 GND vias and
+                  2.524 / 2.016 at the GND header pins (3.5, 11.19) and (46.5, 11.19); round
+                  clearances (hole + 2 x 0.508) at every other hole
+        Layer 2   thermals 1.824 / 1.316 at the 8 +3V3 vias; round clearances at every other
+                  hole, DIR's 1.716 and the GND vias' 1.316 among them
+    Both also hold the 1.016 wide pull-back tracks along the board edge and round the cutout.
