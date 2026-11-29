@@ -10,8 +10,10 @@
 //! its cutouts; the thickness from the stack-up; the layer list in stack order; footprints with
 //! placement, side, rotation and 3D model references; tracks, arcs, vias, pads and filled zones;
 //! silkscreen lines, arcs, circles, polygons and texts, with their text variables filled in
-//! ([`read_with`]). Anything else becomes a note.
+//! ([`read_with`]); per-side stack-up mask and silk colors and copper finish. Anything else
+//! becomes a note.
 
+mod appearance;
 mod fonts;
 mod geom;
 mod outline;

@@ -842,7 +842,7 @@ fn build_outcome_selected(
             "name": BOARD_PART,
             "model": BOARD_MODEL,
             "transform": IDENTITY,
-            "color": BOARD_COLOR,
+            "color": if format.id() == "kicad_pcb" { "#adb393" } else { BOARD_COLOR },
             "metallic": BOARD_FINISH.metallic,
             "roughness": BOARD_FINISH.roughness,
             "notes": board_notes,

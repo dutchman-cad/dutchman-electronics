@@ -2237,7 +2237,7 @@ pub fn read(mut root: Node, variables: &Variables) -> ReadOutcome {
     }
     r.tally.add(
         Severity::Info,
-        "board(s) whose stack-up colors, materials, copper weights and finish were not read",
+        "board(s) whose stack-up materials and copper weights were not read",
     );
     let scope = Scope {
         title_block: title_block_variables(root),
@@ -2253,7 +2253,10 @@ pub fn read(mut root: Node, variables: &Variables) -> ReadOutcome {
         text.content = resolver.resolve(raw, *owner, layer);
     }
     let variants = board_variants(root, &r.variant_entries, &mut r.tally);
+    let mut appearance_notes = Vec::new();
+    let appearance = crate::appearance::read(root, &mut appearance_notes);
     let mut notes = r.tally.into_notes();
+    notes.extend(appearance_notes);
     notes.extend(resolver.notes());
     notes.sort_by_key(|n| match n.severity {
         Severity::Dropped => 0,
@@ -2271,7 +2274,7 @@ pub fn read(mut root: Node, variables: &Variables) -> ReadOutcome {
             graphics: r.graphics,
             texts: r.texts,
             components: r.components,
-            appearance: Default::default(),
+            appearance,
             free_models: Vec::new(),
             variants,
             solder_mask_expansion: mask_expansion,
