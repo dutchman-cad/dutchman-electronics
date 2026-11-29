@@ -94,7 +94,7 @@ fn area(c: &Contour) -> f64 {
 fn only_the_known_gaps_are_warned_about() {
     let o = read();
     let known = [
-        "4 text(s) on layer F.Fab (only silkscreen and copper texts are read)",
+        "6 text(s) on layer F.Fab (only silkscreen and copper texts are read)",
         "1 text(s) on layer B.Fab (only silkscreen and copper texts are read)",
     ];
     let unexpected: Vec<&str> = o
@@ -535,7 +535,7 @@ fn r1_and_r2_on_both_sides_with_models_and_shown_fields() {
     let r2 = part("R2");
     assert!(at(r1.at, 15.0, 58.0) && near(r1.rotation_deg, 0.0) && r1.side == Side::Top);
     assert!(at(r2.at, 35.0, 58.0) && near(r2.rotation_deg, 90.0) && r2.side == Side::Bottom);
-    assert_eq!(o.board.components.len(), 5, "U1, J1, R1, R2, U3");
+    assert_eq!(o.board.components.len(), 7, "U1, J1, R1, R2, U3, U4, R3");
     for r in [r1, r2] {
         let m = r.models.first().unwrap();
         assert!(matches!(&m.source, ModelSource::External { file, .. } if file == "R_0603.step"));
@@ -662,4 +662,117 @@ fn a_zone_inside_a_footprint_is_copper() {
         .components
         .iter()
         .any(|c| c.designator == "U3" && at(c.at, 80.0, 50.0)));
+}
+
+#[test]
+fn a_filled_silkscreen_circle_is_an_area() {
+    // About (65,48), radius 2, on F.SilkS, filled, stroke 0: one exact circle, no stroke.
+    let o = read();
+    let silk = layer(&o, "F.SilkS");
+    let circles: Vec<_> = o
+        .board
+        .graphics
+        .iter()
+        .filter_map(|g| match g {
+            Graphic::Area {
+                layer,
+                contour,
+                holes,
+                owner: None,
+            } if *layer == silk => Some((contour, holes)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(circles.len(), 1);
+    let (contour, holes) = circles[0];
+    assert!(holes.is_empty());
+    assert!(matches!(
+        contour.segments.as_slice(),
+        [Segment::Arc { center, radius, start_deg, end_deg, .. }]
+            if at(*center, 65.0, 48.0) && near(*radius, 2.0) && start_deg == end_deg
+    ));
+}
+
+#[test]
+fn a_rectangle_on_f_mask_opens_the_top_mask() {
+    // (60,56) to (66,60) on F.Mask, filled, stroke 0.
+    let o = read();
+    assert_eq!(o.board.mask_openings.len(), 1);
+    let m = &o.board.mask_openings[0];
+    assert_eq!(m.side, Side::Top);
+    assert!(m.holes.is_empty());
+    assert!((area(&m.contour) - 24.0).abs() < TOLERANCE);
+    for s in &m.contour.segments {
+        let Segment::Line { from, .. } = *s else {
+            panic!("a rectangle has straight sides")
+        };
+        assert!(
+            [(60.0, 56.0), (66.0, 56.0), (66.0, 60.0), (60.0, 60.0)]
+                .iter()
+                .any(|(x, y)| at(from, *x, *y)),
+            "{from:?}"
+        );
+    }
+}
+
+#[test]
+fn u4s_pad_stack_gives_its_pad_a_bottom() {
+    // U4's plated pad at (55,64): front circle 1.8, back rectangle 2.4 x 1.6, inner the front's.
+    let o = read();
+    let pad = o
+        .board
+        .copper
+        .iter()
+        .find(|c| matches!(c, CopperItem::Pad { owner: Some(n), .. } if n == "U4"))
+        .unwrap();
+    let CopperItem::Pad {
+        at: p,
+        shape,
+        size_x,
+        bottom,
+        drill,
+        ..
+    } = pad
+    else {
+        panic!("a plain pad")
+    };
+    assert!(at(*p, 55.0, 64.0) && *shape == PadShape::Round && near(*size_x, 1.8));
+    assert!(drill.is_some_and(|d| near(d, 0.8)));
+    let (b, w, h) = bottom.unwrap();
+    assert!(b == PadShape::Rectangle && near(w, 2.4) && near(h, 1.6));
+    // Its inner layers are the front's: no note about them.
+    assert!(!o.notes.iter().any(|n| n.message.contains("pad stack")));
+}
+
+#[test]
+fn r3_is_not_placed_and_the_variant_lite_changes_r1_and_r3() {
+    let o = read();
+    let fitted = |name: &str| {
+        o.board
+            .components
+            .iter()
+            .find(|c| c.designator == name)
+            .unwrap_or_else(|| panic!("no {name}"))
+            .fitted
+    };
+    assert!(!fitted("R3"), "R3 is marked Do not populate");
+    for name in ["U1", "J1", "R1", "R2", "U3", "U4"] {
+        assert!(fitted(name), "{name}");
+    }
+    let r3 = o
+        .board
+        .components
+        .iter()
+        .find(|c| c.designator == "R3")
+        .unwrap();
+    assert!(at(r3.at, 70.0, 64.0) && r3.models.is_empty());
+    // LITE: R1 not placed and its value 1k; R3 placed.
+    assert_eq!(o.board.variants.len(), 1);
+    let v = &o.board.variants[0];
+    assert_eq!(v.name, "LITE");
+    assert_eq!(v.not_fitted, ["R1"]);
+    assert_eq!(v.fitted, ["R3"]);
+    assert_eq!(v.values.len(), 1);
+    assert_eq!(v.values[0].designator, "R1");
+    assert_eq!(v.values[0].comment, "1k");
 }

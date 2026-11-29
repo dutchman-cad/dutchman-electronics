@@ -76,41 +76,154 @@ def save(b, name):
 # turned, with a filled circle of radius 1.5 about its origin and a filled rectangle (2,-1.5) to
 # (5,1.5), both on F.Cu, no stroke; U2 flipped to the bottom at (38,22), turned 30, with a filled
 # triangle (0,-2) (3,1) (-3,1) on its copper (B.Cu once flipped), no stroke.
+def shapes_board(name, F, B):
+    """The shapes of k10-copper-shapes on the layers F (top) and B (bottom)."""
+    b = new_board()
+    outline(b)
+    s = shape(b, pcbnew.SHAPE_T_POLY, F, 0, True)
+    s.SetPolyPoints([p(5, 5), p(15, 5), p(15, 8), p(8, 8), p(8, 12), p(5, 12)])
+    s = shape(b, pcbnew.SHAPE_T_RECT, F, 0.2, True)
+    s.SetStart(p(20, 5))
+    s.SetEnd(p(28, 12))
+    s = shape(b, pcbnew.SHAPE_T_CIRCLE, F, 0, True)
+    s.SetCenter(p(36, 8.5))
+    s.SetEnd(p(39, 8.5))
+    s = shape(b, pcbnew.SHAPE_T_POLY, B, 0.3, True)
+    s.SetPolyPoints([p(42, 4), p(47, 4), p(44.5, 10)])
+    s = shape(b, pcbnew.SHAPE_T_RECT, F, 0.25, False)
+    s.SetStart(p(5, 16))
+    s.SetEnd(p(12, 22))
+
+    def u1(fp):
+        c = shape(fp, pcbnew.SHAPE_T_CIRCLE, F, 0, True)
+        c.SetCenter(mm(0, 0))
+        c.SetEnd(mm(1.5, 0))
+        r = shape(fp, pcbnew.SHAPE_T_RECT, F, 0, True)
+        r.SetStart(mm(2, -1.5))
+        r.SetEnd(mm(5, 1.5))
+
+    def u2(fp):
+        t = shape(fp, pcbnew.SHAPE_T_POLY, F, 0, True)
+        t.SetPolyPoints([mm(0, -2), mm(3, 1), mm(-3, 1)])
+
+    footprint(b, "U1", (20, 22), 0.0, False, u1)
+    footprint(b, "U2", (38, 22), 30.0, True, u2)
+    save(b, name)
+
+
+shapes_board("k10-copper-shapes", pcbnew.F_Cu, pcbnew.B_Cu)
+
+# k10-silk-filled: the same shapes as k10-copper-shapes, at the same numbers, on F.SilkS and
+# B.SilkS instead of F.Cu and B.Cu (U2's triangle is on its F.SilkS, so B.SilkS once flipped).
+shapes_board("k10-silk-filled", pcbnew.F_SilkS, pcbnew.B_SilkS)
+
+# k10-mask-shapes: shapes drawn on the solder mask layers, which open the mask, on the 50 x 30 mm
+# rectangle (two layers, 1.6 mm). Filled: an L polygon on F.Mask (5,5) (15,5) (15,8) (8,8) (8,12)
+# (5,12), no stroke; a rectangle on F.Mask (20,5) to (28,12) with a 0.2 stroke; a circle on
+# F.Mask about (36,8.5), radius 3, with a 0.2 stroke; a triangle on B.Mask (42,4) (47,4)
+# (44.5,10), no stroke. Strokes only: a line on F.Mask (5,16) to (15,16), width 0.5; an arc on
+# F.Mask from (20,20) through (22,18) to (24,20) (radius 2 about (22,20)), width 0.4; a circle
+# on F.Mask about (30,20), radius 2, not filled, width 0.3. In a footprint: U1 flipped to the
+# bottom at (40,22), turned 30, with a filled rectangle (-2,-1.5) to (2,1.5) on its F.Mask
+# (B.Mask once flipped), no stroke.
 b = new_board()
 outline(b)
-F, B = pcbnew.F_Cu, pcbnew.B_Cu
-s = shape(b, pcbnew.SHAPE_T_POLY, F, 0, True)
+FM, BM = pcbnew.F_Mask, pcbnew.B_Mask
+s = shape(b, pcbnew.SHAPE_T_POLY, FM, 0, True)
 s.SetPolyPoints([p(5, 5), p(15, 5), p(15, 8), p(8, 8), p(8, 12), p(5, 12)])
-s = shape(b, pcbnew.SHAPE_T_RECT, F, 0.2, True)
+s = shape(b, pcbnew.SHAPE_T_RECT, FM, 0.2, True)
 s.SetStart(p(20, 5))
 s.SetEnd(p(28, 12))
-s = shape(b, pcbnew.SHAPE_T_CIRCLE, F, 0, True)
+s = shape(b, pcbnew.SHAPE_T_CIRCLE, FM, 0.2, True)
 s.SetCenter(p(36, 8.5))
 s.SetEnd(p(39, 8.5))
-s = shape(b, pcbnew.SHAPE_T_POLY, B, 0.3, True)
+s = shape(b, pcbnew.SHAPE_T_POLY, BM, 0, True)
 s.SetPolyPoints([p(42, 4), p(47, 4), p(44.5, 10)])
-s = shape(b, pcbnew.SHAPE_T_RECT, F, 0.25, False)
+s = shape(b, pcbnew.SHAPE_T_SEGMENT, FM, 0.5)
 s.SetStart(p(5, 16))
-s.SetEnd(p(12, 22))
+s.SetEnd(p(15, 16))
+s = shape(b, pcbnew.SHAPE_T_ARC, FM, 0.4)
+s.SetArcGeometry(p(20, 20), p(22, 18), p(24, 20))
+s = shape(b, pcbnew.SHAPE_T_CIRCLE, FM, 0.3, False)
+s.SetCenter(p(30, 20))
+s.SetEnd(p(32, 20))
 
 
-def u1(fp):
-    c = shape(fp, pcbnew.SHAPE_T_CIRCLE, F, 0, True)
-    c.SetCenter(mm(0, 0))
-    c.SetEnd(mm(1.5, 0))
-    r = shape(fp, pcbnew.SHAPE_T_RECT, F, 0, True)
-    r.SetStart(mm(2, -1.5))
-    r.SetEnd(mm(5, 1.5))
+def mask_part(fp):
+    r = shape(fp, pcbnew.SHAPE_T_RECT, FM, 0, True)
+    r.SetStart(mm(-2, -1.5))
+    r.SetEnd(mm(2, 1.5))
 
 
-def u2(fp):
-    t = shape(fp, pcbnew.SHAPE_T_POLY, F, 0, True)
-    t.SetPolyPoints([mm(0, -2), mm(3, 1), mm(-3, 1)])
+footprint(b, "U1", (40, 22), 30.0, True, mask_part)
+save(b, "k10-mask-shapes")
 
 
-footprint(b, "U1", (20, 22), 0.0, False, u1)
-footprint(b, "U2", (38, 22), 30.0, True, u2)
-save(b, "k10-copper-shapes")
+def stack_pad(fp, number, x, front, back, inner=None, rot=0.0):
+    """A plated pad (drill 0.8) whose pad stack (front/inner/back) gives each part its own shape:
+    `front`, `back` and `inner` are (shape, (w, h), extra) with extra a dict of `ratio`
+    (rounded-rectangle radius ratio) or `delta` (trapezoid delta); `inner` None keeps the front."""
+    d = pcbnew.PAD(fp)
+    d.SetNumber(number)
+    d.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
+    d.SetLayerSet(d.PTHMask())
+    d.SetDrillSize(mm(0.8, 0.8))
+    d.SetPosition(mm(x, 0))
+    if rot:
+        d.SetOrientationDegrees(rot)
+    ps = d.Padstack()
+    ps.SetMode(pcbnew.PADSTACK.MODE_FRONT_INNER_BACK)
+    parts = [(pcbnew.F_Cu, front), (pcbnew.PADSTACK.INNER_LAYERS, inner or front), (pcbnew.B_Cu, back)]
+    for layer, (kind, size, extra) in parts:
+        ps.SetShape(kind, layer)
+        ps.SetSize(mm(*size), layer)
+        if "ratio" in extra:
+            ps.SetRoundRectRadiusRatio(extra["ratio"], layer)
+        if "delta" in extra:
+            ps.TrapezoidDeltaSize(layer).x = FromMM(extra["delta"][0])
+            ps.TrapezoidDeltaSize(layer).y = FromMM(extra["delta"][1])
+    fp.Add(d)
+    return d
+
+
+# k10-padstack: plated pads whose KiCad 10 pad stack (mode front/inner/back) gives the back
+# copper, and the inner layers, shapes of their own. Four copper layers, 1.6 mm, on the 50 x 30 mm
+# rectangle. U1 on the top at (25,12), not turned, four pads on a row at y = 0, drill 0.8:
+#   1 at (-15,0): front circle 2.0, inner circle 1.2, back rectangle 3 x 1.5;
+#   2 at (-5,0): front rectangle 2 x 2, inner the same, back oval 3 x 1.6;
+#   3 at (5,0): front circle 1.8, inner the same, back rounded rectangle 2.4 x 1.6, ratio 0.25;
+#   4 at (15,0), turned 30: front rounded rectangle 2 x 1.6, ratio 0.25, inner the same, back
+#     trapezoid 2 x 1.6 with delta (0.4, 0).
+# U2 flipped to the bottom at (25,22), not turned, one pad like U1's 1 at (0,0) of the
+# footprint (front circle 2.0 and back rectangle 3 x 1.5, before the flip).
+b = new_board()
+b.SetCopperLayerCount(4)
+outline(b)
+C, R, O, RR, T = (
+    pcbnew.PAD_SHAPE_CIRCLE,
+    pcbnew.PAD_SHAPE_RECT,
+    pcbnew.PAD_SHAPE_OVAL,
+    pcbnew.PAD_SHAPE_ROUNDRECT,
+    pcbnew.PAD_SHAPE_TRAPEZOID,
+)
+
+
+def stack_u1(fp):
+    stack_pad(fp, "1", -15, (C, (2.0, 2.0), {}), (R, (3.0, 1.5), {}), (C, (1.2, 1.2), {}))
+    stack_pad(fp, "2", -5, (R, (2.0, 2.0), {}), (O, (3.0, 1.6), {}))
+    stack_pad(fp, "3", 5, (C, (1.8, 1.8), {}), (RR, (2.4, 1.6), {"ratio": 0.25}))
+    stack_pad(
+        fp, "4", 15, (RR, (2.0, 1.6), {"ratio": 0.25}), (T, (2.0, 1.6), {"delta": (0.4, 0)}), rot=30.0
+    )
+
+
+def stack_u2(fp):
+    stack_pad(fp, "1", 0, (C, (2.0, 2.0), {}), (R, (3.0, 1.5), {}))
+
+
+footprint(b, "U1", (25, 12), 0.0, False, stack_u1)
+footprint(b, "U2", (25, 22), 0.0, True, stack_u2)
+save(b, "k10-padstack")
 
 
 def fp_zone(fp, corners, layer=pcbnew.F_Cu, rule_area=False):
