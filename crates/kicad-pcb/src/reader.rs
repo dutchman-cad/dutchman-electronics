@@ -1643,18 +1643,7 @@ impl Reader {
                 };
                 // A polygon pad has no turn of its own: its hole's turn is the pad's plus the
                 // hole's own.
-                let hole = hole.map(|h| match h {
-                    Hole::Slot {
-                        width,
-                        length,
-                        rotation_deg: r,
-                    } => Hole::Slot {
-                        width,
-                        length,
-                        rotation_deg: (r + rotation_deg).rem_euclid(360.0),
-                    },
-                    other => other,
-                });
+                let hole = hole.map(|h| h.turned(rotation_deg));
                 self.copper.push(CopperItem::PolygonPad {
                     bottom: bottom.map(place),
                     layer,

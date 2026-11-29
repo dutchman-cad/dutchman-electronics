@@ -612,7 +612,7 @@ fn drills(board: &Board, thickness: f64, notes: &mut Vec<Note>) -> Result<Vec<Dr
                 rotation_deg,
                 plated,
                 ..
-            } => Some((at, on_board(hole, rotation_deg), plated)),
+            } => Some((at, hole.turned(rotation_deg), plated)),
             CopperItem::PolygonPad {
                 at,
                 hole: Some(hole),
@@ -656,26 +656,6 @@ fn drills(board: &Board, thickness: f64, notes: &mut Vec<Note>) -> Result<Vec<Dr
         });
     }
     Ok(out)
-}
-
-/// A pad's hole turned by the pad's own turn, so its turn is the one on the board.
-fn on_board(hole: Hole, pad_rotation_deg: f64) -> Hole {
-    match hole {
-        Hole::Round { .. } => hole,
-        Hole::Square { side, rotation_deg } => Hole::Square {
-            side,
-            rotation_deg: rotation_deg + pad_rotation_deg,
-        },
-        Hole::Slot {
-            width,
-            length,
-            rotation_deg,
-        } => Hole::Slot {
-            width,
-            length,
-            rotation_deg: rotation_deg + pad_rotation_deg,
-        },
-    }
 }
 
 // ---------------------------------------------------------------------------------------------

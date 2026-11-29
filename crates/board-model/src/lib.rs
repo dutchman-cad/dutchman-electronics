@@ -258,6 +258,28 @@ impl Hole {
         }
     }
 
+    /// The same hole turned a further `by_deg` counter-clockwise (a round hole stays as it is):
+    /// for a [`CopperItem::PolygonPad`], whose hole turn is the one on the board, a reader passes
+    /// the pad's own turn here.
+    pub fn turned(self, by_deg: f64) -> Hole {
+        match self {
+            Hole::Round { .. } => self,
+            Hole::Square { side, rotation_deg } => Hole::Square {
+                side,
+                rotation_deg: rotation_deg + by_deg,
+            },
+            Hole::Slot {
+                width,
+                length,
+                rotation_deg,
+            } => Hole::Slot {
+                width,
+                length,
+                rotation_deg: rotation_deg + by_deg,
+            },
+        }
+    }
+
     /// The hole's own turn, 0 for a round hole.
     pub fn rotation_deg(&self) -> f64 {
         match *self {
