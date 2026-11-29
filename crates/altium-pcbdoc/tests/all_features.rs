@@ -890,12 +890,15 @@ fn the_teardrops_of_td13_are_copper() -> Result<(), Box<dyn std::error::Error>> 
 }
 
 /// Step 13: pad DIR (3, 8.4, plated hole 0.7, net GND) has a PlaneConnect rule of its own,
-/// Direct, ahead of the board's Relief. Altium's own Gerber of Layer 1 clears it like every
-/// other hole: a round clearance of the hole plus 0.508 on each side (radius 0.35 + 0.508 =
-/// 0.858), the same on Layer 2, and no relief. The reader cuts the same: one round hole about
-/// DIR in each plane, no relief gaps.
+/// Direct, ahead of the board's Relief. But neither split-plane region of this board has a net
+/// (their `/Polygons6/Data` records have no `NET` key; the layers' plane nets did not reach
+/// them), so no hole is the plane's own and Altium's Gerber of Layer 1 clears every hole alike,
+/// DIR and the GND vias included: a round clearance of the hole plus 0.508 on each side (radius
+/// 0.35 + 0.508 = 0.858), the same on Layer 2, and no relief. The reader cuts the same. This does
+/// not test Direct (plane-polygon-connect does); it pins what a plane of no net does.
 #[test]
-fn the_direct_pad_is_cleared_from_both_planes() -> Result<(), Box<dyn std::error::Error>> {
+fn a_plane_of_no_net_clears_every_hole_the_direct_pad_too() -> Result<(), Box<dyn std::error::Error>>
+{
     let out = read()?;
     for plane in ["Layer 1", "Layer 2"] {
         let i = layer_index(&out, plane)?;
