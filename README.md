@@ -191,7 +191,7 @@ For reproducible runs and testing, set
 
 ### Finding linked 3D models
 
-We look for KiCad component models in this order, stopping at the first file:
+We look for KiCad component models in this order, stopping at the first usable STEP file:
 
 1. The link as written, absolute or relative to the board's folder. We expand
    `${VAR}` and `$(VAR)` using process environment variables first, then the
@@ -202,21 +202,27 @@ We look for KiCad component models in this order, stopping at the first file:
 2. Project models. Put your models in `3dmodels` at the project root, with
    `*.3dshapes` folders inside, as in KiCad's library. We also read `packages3d`
    at the project root and `Models` beside the board, followed by `*.3dshapes`
-   folders directly in the project root, in that order. Folder names match
+   folders directly in the project root, then the board folder itself
+   (non-recursive), in that order. Folder names match
    without case sensitivity. We drop the link's variable or absolute prefix,
    try its longest trailing path first, then shorter suffixes down to the
    bare name. Finally we search up to eight folders deep (at most 100000
-   entries, without following symlinked directories). Duplicate names prefer
+   entries per root, 800000 overall, without following symlinked directories).
+   Each root is walked once per read and cached; notes report cut-short walks
+   and skipped symlinked folders. Duplicate names prefer
    matching trailing folders, then the shortest path, then sorted path order;
    a note reports how many files were considered. Mesh links prefer STEP.
-3. KiCad libraries installed on this computer, including user paths from
-   `kicad_common.json`. We prefer the version that saved the board, then newer
+3. KiCad stock libraries installed on this computer, using the same suffix
+   and bounded recursive name matching. Direct hits through variables from
+   `kicad_common.json` are still `file` sources. We prefer the version that saved the board, then newer
    versions before older ones. We check native Windows, macOS and Linux layouts
    and the system and per-user Flatpak library locations.
-4. Folders given with `--models`, in their given order, with subfolder matching.
+4. Folders given with `--models`, in their given order, with the same suffix and bounded recursive name matching.
 
-At every step, `.wrl` and `.wrz` links use a same-name `.step` or `.stp` file;
-we prefer STEP and never use the mesh. File-size limits still apply. The 10-times
+At every step, `.wrl`, `.wrz` and `.stl` links use a same-name `.step` or `.stp` file;
+we prefer STEP and never use the mesh. Candidates must begin with
+`ISO-10303-21` after an optional UTF-8 BOM and whitespace. An Info note names
+each rejected file, and lookup continues. File-size limits still apply. The 10-times
 pad-size check applies only to bare-name matches without folder agreement.
 Exact paths, installed KiCad libraries, and trailing matches of at least two
 path parts (folder and filename) are trusted. We then use the standard body when applicable
@@ -226,15 +232,18 @@ links retain their checksum requirement.
 Each component body part has `model_source`: `embedded`, `file`, `project`,
 `kicad`, `user`, `standard`, or `board`. Every manifest has `model_sources`,
 counted once per component, with all seven keys plus `missing`, including zeros.
-`missing_models` lists components with unresolved links as `designator`,
+`missing_models` lists components with unresolved or unreadable bodies as `designator`,
 `footprint`, `link`, and `fallback` (`standard`, `board`, or null). We list at
-most 1000 entries and report the remaining count in a note. KiCad manifests also
+most 1000 entries; `partial: true` means only some bodies are missing. We report the remaining count in a note. KiCad manifests also
 have `kicad_install_found`; when an installed library supplies a model,
 `kicad_version_used` identifies the first library version used. We report
-`unknown` when a stock folder has no versioned configuration or installation path.
+`unknown` when the stock folder's version cannot be identified from its installation.
+Only step-3 stock hits use `kicad` and `kicad_version_used`; direct hits use `file`.
+Free bodies have no `model_source` and are excluded from component counts.
 
 For testing and reproducible runs, set `DUTCHMAN_ELECTRONICS_KICAD=none` to
-skip installed KiCad libraries. Our command fixture tests use this setting;
+skip installed KiCad libraries and `kicad_common.json`; process environment
+expansion remains enabled. Our command fixture tests use this setting;
 programmatic package builds take explicit `SystemPaths` through `Selection`.
 
 See [KiCad model lookup](docs/kicad-models.md) for the lookup rules and manifest fields.

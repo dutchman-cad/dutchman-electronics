@@ -12,6 +12,7 @@
 //!
 //! The reader crates never touch the file system; this is the command's step after reading.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -60,10 +61,21 @@ impl SystemPaths {
         let env: BTreeMap<String, String> = std::env::vars_os()
             .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
             .collect();
+        Self::from_env(env)
+    }
+
+    fn from_env(env: BTreeMap<String, String>) -> Self {
         let mut paths = Self {
             env,
             ..Self::default()
         };
+        if paths
+            .env
+            .get("DUTCHMAN_ELECTRONICS_KICAD")
+            .is_some_and(|v| v == "none")
+        {
+            return paths;
+        }
         let home = paths
             .env
             .get("HOME")
@@ -119,6 +131,26 @@ impl SystemPaths {
                 paths
                     .stock_roots
                     .push((version, dir.join("share").join("kicad").join("3dmodels")));
+            }
+        }
+        for base in [
+            PathBuf::from("/").join("Applications").join("KiCad"),
+            paths
+                .env
+                .get("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_default()
+                .join("Applications")
+                .join("KiCad"),
+        ] {
+            for (version, dir) in version_dirs(&base) {
+                paths.stock_roots.push((
+                    version,
+                    dir.join("KiCad.app")
+                        .join("Contents")
+                        .join("SharedSupport")
+                        .join("3dmodels"),
+                ));
             }
         }
         paths.stock_roots.extend([
@@ -225,6 +257,9 @@ pub struct Search {
     env: BTreeMap<String, String>,
     installs: Vec<Install>,
     pub install_found: bool,
+    cache: RefCell<BTreeMap<PathBuf, Vec<Listed>>>,
+    diagnostics: RefCell<Vec<Note>>,
+    entries_left: RefCell<usize>,
 }
 
 impl Search {
@@ -268,15 +303,11 @@ impl Search {
                 if !root.is_dir() {
                     continue;
                 }
-                let versions = if version.is_empty() {
-                    if installs.is_empty() {
-                        vec!["unknown".to_string()]
-                    } else {
-                        installs.keys().cloned().collect()
-                    }
+                let versions = vec![if version.is_empty() {
+                    "unknown".into()
                 } else {
-                    vec![version.clone()]
-                };
+                    version.clone()
+                }];
                 for version in versions {
                     installs
                         .entry(version.clone())
@@ -304,6 +335,7 @@ impl Search {
         let board_folder = board_folder
             .canonicalize()
             .unwrap_or_else(|_| board_folder.to_path_buf());
+        let board_folder = PathBuf::from(strip_verbatim(&board_folder.to_string_lossy()));
         let project = project_root(board, &board_folder);
         Self {
             board: board_folder,
@@ -312,6 +344,9 @@ impl Search {
             env: system.map(|s| s.env.clone()).unwrap_or_default(),
             install_found: !installs.is_empty(),
             installs,
+            cache: RefCell::new(BTreeMap::new()),
+            diagnostics: RefCell::new(Vec::new()),
+            entries_left: RefCell::new(MAX_ENTRIES * 8),
         }
     }
 
@@ -377,7 +412,7 @@ impl Search {
         else {
             return Named::NotPlain;
         };
-        by_name(name, &[folder_case(parent)], budget)
+        self.cached_model(name, &folder_case(parent), budget, false)
     }
 
     fn lookup(&self, file: &str, budget: &mut usize) -> (Named, String) {
@@ -385,17 +420,10 @@ impl Search {
             return (Named::NotPlain, "file".into());
         }
         let first = self.installs.first();
-        let from_install = self.expand(file, None).is_none();
         let direct = self.direct(file, first, budget);
+        let mut mesh = matches!(direct, Named::Mesh);
         if matches!(direct, Named::File(..) | Named::OverBudget) {
-            let source = if from_install {
-                first
-                    .map(|i| format!("kicad/{}", i.version))
-                    .unwrap_or_else(|| "file".into())
-            } else {
-                "file".into()
-            };
-            return (direct, source);
+            return (direct, "file".into());
         }
         if link_parts(file).is_none() {
             return (Named::NotPlain, "file".into());
@@ -425,24 +453,78 @@ impl Search {
                 })
                 .cloned(),
         );
-        let mut entries_left = MAX_ENTRIES;
+        roots.push(self.board.clone());
         for dir in &roots {
-            let result = project_model(file, dir, budget, &mut entries_left);
+            let result = self.cached_model(file, dir, budget, dir != &self.board);
+            mesh |= matches!(result, Named::Mesh);
             if matches!(result, Named::File(..) | Named::OverBudget) {
                 return (result, "project".into());
             }
         }
         for install in &self.installs {
+            // Config variables are direct locations, not stock-library provenance.
             let result = self.direct(file, Some(install), budget);
+            mesh |= matches!(result, Named::Mesh);
             if matches!(result, Named::File(..) | Named::OverBudget) {
-                return (result, format!("kicad/{}", install.version));
+                return (result, "file".into());
             }
-            let result = by_name(file, &install.stocks, budget);
-            if matches!(result, Named::File(..) | Named::OverBudget) {
-                return (result, format!("kicad/{}", install.version));
+            for root in &install.stocks {
+                let result = self.cached_model(file, root, budget, true);
+                mesh |= matches!(result, Named::Mesh);
+                if matches!(result, Named::File(..) | Named::OverBudget) {
+                    return (result, format!("kicad/{}", install.version));
+                }
             }
         }
-        (by_name(file, &self.extra, budget), "user".into())
+        for root in &self.extra {
+            let result = self.cached_model(file, root, budget, true);
+            mesh |= matches!(result, Named::Mesh);
+            if matches!(result, Named::File(..) | Named::OverBudget) {
+                return (result, "user".into());
+            }
+        }
+        (
+            if mesh { Named::Mesh } else { Named::Nothing },
+            "user".into(),
+        )
+    }
+
+    fn cached_model(&self, file: &str, root: &Path, budget: &mut usize, recursive: bool) -> Named {
+        let mut cache = self.cache.borrow_mut();
+        let files = cache.entry(root.to_path_buf()).or_insert_with(|| {
+            walk(
+                root,
+                &mut self.entries_left.borrow_mut(),
+                if root == self.board { 0 } else { 8 },
+                &mut self.diagnostics.borrow_mut(),
+            )
+        });
+        let direct_files: Vec<_>;
+        let files = if recursive {
+            files.as_slice()
+        } else {
+            direct_files = files
+                .iter()
+                .filter(|f| f.relative.len() == 1)
+                .cloned()
+                .collect();
+            &direct_files
+        };
+        listed_model(
+            file,
+            root,
+            budget,
+            files,
+            &mut self.diagnostics.borrow_mut(),
+        )
+    }
+}
+
+fn strip_verbatim(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else {
+        path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
     }
 }
 
@@ -481,7 +563,7 @@ enum Lookup {
     Located(String, String, usize),
     /// Files of that name were found, but none has the board's checksum.
     Differs,
-    NotFound,
+    NotFound(String),
     /// The board gives no checksum while its format keeps one, so a file could not be told from
     /// another of the same name.
     Unchecked,
@@ -570,7 +652,7 @@ pub fn resolve_with(
                     Lookup::Used
                 }
                 Found::Differs => Lookup::Differs,
-                Found::Nothing => Lookup::NotFound,
+                Found::Nothing => Lookup::NotFound(format!("board/Models/--models folders: {}", folders.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "))),
                 Found::OverBudget => Lookup::OverBudget,
             },
             (None, false) => match context
@@ -591,7 +673,9 @@ pub fn resolve_with(
                     Lookup::UsedByName(name)
                 }
                 (Named::Mesh, _) => Lookup::MeshOnly,
-                (Named::Nothing, _) => Lookup::NotFound,
+                (Named::Nothing, _) => Lookup::NotFound(context.map(|c| {
+                    format!("linked location; project folders (3dmodels, packages3d, Models, *.3dshapes) and board folder; KiCad libraries found; --models folders; searched roots: {}", c.cache.borrow().keys().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "))
+                }).unwrap_or_else(|| folders.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "))),
                 (Named::NotPlain, _) => Lookup::NotPlain,
                 (Named::OverBudget, _) => Lookup::OverBudget,
             },
@@ -651,15 +735,8 @@ pub fn resolve_with(
         }
     }
     let mut notes = notes(&results);
-    // We retain the existing checksum explanation alongside the source location.
-    for (file, parts, lookup) in results.iter().take(MAX_NAMED) {
-        if let Lookup::Located(name, _, _) = lookup {
-            if *parts > 0 {
-                notes.push(Note { severity: Severity::Info, message: format!(
-                    "{parts} part(s) link to the model file {file}; {name} was found by its name only (the board keeps no checksum to check it by) and is used"
-                ) });
-            }
-        }
+    if let Some(context) = context {
+        notes.extend(context.diagnostics.borrow_mut().drain(..));
     }
     for (designator, file, size, pad) in too_large.iter().take(MAX_NAMED) {
         notes.push(Note {
@@ -759,13 +836,38 @@ fn folder_agreement(file: &str, path: &Path) -> bool {
     matches!((wanted, parent), (Some(a), Some(b)) if a.eq_ignore_ascii_case(b))
 }
 
-/// List regular files to depth eight, sharing one entry budget across project roots.
-/// Symlinked directories (including a symlinked root) are never followed.
-fn project_files(root: &Path, entries_left: &mut usize) -> Vec<PathBuf> {
+#[derive(Clone)]
+struct Listed {
+    path: PathBuf,
+    relative: Vec<String>,
+}
+
+fn info(notes: &mut Vec<Note>, message: String) {
+    notes.push(Note {
+        severity: Severity::Info,
+        message,
+    });
+}
+
+fn walk(root: &Path, global: &mut usize, max_depth: usize, notes: &mut Vec<Note>) -> Vec<Listed> {
+    walk_limited(root, global, max_depth, MAX_ENTRIES, notes)
+}
+
+fn walk_limited(
+    root: &Path,
+    global: &mut usize,
+    max_depth: usize,
+    mut local: usize,
+    notes: &mut Vec<Note>,
+) -> Vec<Listed> {
     let mut files = Vec::new();
     let mut pending = vec![(root.to_path_buf(), 0usize)];
     while let Some((dir, depth)) = pending.pop() {
-        if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir()) {
+        if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) {
+            info(
+                notes,
+                format!("symlinked folder skipped: {}", dir.display()),
+            );
             continue;
         }
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -773,10 +875,24 @@ fn project_files(root: &Path, entries_left: &mut usize) -> Vec<PathBuf> {
         };
         let mut children = Vec::new();
         for entry in entries {
-            if *entries_left == 0 {
-                return Vec::new();
+            if local == 0 || *global == 0 {
+                info(
+                    notes,
+                    format!(
+                        "model walk entry budget cut short at {} ({})",
+                        root.display(),
+                        if *global == 0 {
+                            "global cap"
+                        } else {
+                            "per-root limit"
+                        }
+                    ),
+                );
+                files.sort_by(|a: &Listed, b: &Listed| a.path.cmp(&b.path));
+                return files;
             }
-            *entries_left = entries_left.saturating_sub(1);
+            local = local.saturating_sub(1);
+            *global = global.saturating_sub(1);
             if let Ok(entry) = entry {
                 children.push(entry);
             }
@@ -786,18 +902,52 @@ fn project_files(root: &Path, entries_left: &mut usize) -> Vec<PathBuf> {
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
-            if kind.is_dir() && depth < 8 {
-                pending.push((entry.path(), depth.saturating_add(1)));
+            if kind.is_symlink() && entry.path().is_dir() {
+                info(
+                    notes,
+                    format!("symlinked folder skipped: {}", entry.path().display()),
+                );
+            } else if kind.is_dir() {
+                if depth < max_depth {
+                    pending.push((entry.path(), depth.saturating_add(1)));
+                } else if max_depth > 0 {
+                    info(
+                        notes,
+                        format!(
+                            "model walk depth limit cut short at {}",
+                            entry.path().display()
+                        ),
+                    );
+                }
             } else if kind.is_file() {
-                files.push(entry.path());
+                let path = entry.path();
+                let relative = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .components()
+                    .map(|p| p.as_os_str().to_string_lossy().to_ascii_lowercase())
+                    .collect();
+                files.push(Listed { path, relative });
             }
         }
     }
-    files.sort();
+    files.sort_by(|a, b| a.path.cmp(&b.path));
     files
 }
 
+#[cfg(test)]
 fn project_model(file: &str, root: &Path, budget: &mut usize, entries_left: &mut usize) -> Named {
+    let files = walk(root, entries_left, 8, &mut Vec::new());
+    listed_model(file, root, budget, &files, &mut Vec::new())
+}
+
+fn listed_model(
+    file: &str,
+    root: &Path,
+    budget: &mut usize,
+    listing: &[Listed],
+    notes: &mut Vec<Note>,
+) -> Named {
     let Some(parts) = project_parts(file) else {
         return Named::NotPlain;
     };
@@ -809,22 +959,23 @@ fn project_model(file: &str, root: &Path, budget: &mut usize, entries_left: &mut
         Some(stem) => vec![format!("{stem}.step"), format!("{stem}.stp")],
         None => vec![name.to_string()],
     };
-    let files = project_files(root, entries_left);
+    let files: Vec<_> = listing.iter().map(|f| f.path.clone()).collect();
     // A candidate's relative folders and filename, with platform-independent comparisons.
     let relative = |path: &Path| -> Vec<String> {
-        path.strip_prefix(root)
-            .unwrap_or(path)
-            .components()
-            .map(|p| p.as_os_str().to_string_lossy().into_owned())
-            .collect()
+        listing
+            .binary_search_by(|f| f.path.as_path().cmp(path))
+            .ok()
+            .and_then(|i| listing.get(i))
+            .map(|f| f.relative.clone())
+            .unwrap_or_default()
     };
     let matches_name = |path: &Path, want: &str| {
         path.file_name()
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.eq_ignore_ascii_case(want))
     };
-    let read = |path: &Path, choices: usize, weak: bool, budget: &mut usize| match read_within(
-        path, budget,
+    let mut read = |path: &Path, choices: usize, weak: bool, budget: &mut usize| match read_step(
+        path, budget, notes,
     ) {
         Read::Bytes(bytes) => Some(Named::File(
             path.strip_prefix(root)
@@ -906,6 +1057,14 @@ fn project_model(file: &str, root: &Path, budget: &mut usize, entries_left: &mut
 /// The first file a KiCad-style link names, by name alone. A `.wrl` link takes a `.step` or
 /// `.stp` file of the same name first, since a mesh cannot be used.
 fn by_name(file: &str, folders: &[PathBuf], budget: &mut usize) -> Named {
+    by_name_with(file, folders, budget, &mut Vec::new())
+}
+fn by_name_with(
+    file: &str,
+    folders: &[PathBuf],
+    budget: &mut usize,
+    notes: &mut Vec<Note>,
+) -> Named {
     let Some((dirs, name)) = link_parts(file) else {
         return Named::NotPlain;
     };
@@ -917,7 +1076,7 @@ fn by_name(file: &str, folders: &[PathBuf], budget: &mut usize) -> Named {
     for folder in folders {
         for want in &wanted {
             for path in candidates(folder, &dirs, want) {
-                match read_within(&path, budget) {
+                match read_step(&path, budget, notes) {
                     Read::Bytes(bytes) => {
                         let found = path
                             .file_name()
@@ -953,8 +1112,8 @@ fn link_parts(file: &str) -> Option<(Vec<&str>, &str)> {
     let mut keep_dirs = true;
     if let Some(after) = rest.strip_prefix("${").or_else(|| rest.strip_prefix("$(")) {
         let end = after.find(['}', ')'])?;
-        keep_dirs = is_known_variable(&after[..end]);
-        rest = &after[end + 1..];
+        keep_dirs = is_known_variable(after.get(..end)?);
+        rest = after.get(end.saturating_add(1)..)?;
     } else if rest.starts_with(['/', '\\']) || rest.get(1..2) == Some(":") {
         keep_dirs = false;
     }
@@ -986,7 +1145,10 @@ fn is_known_variable(name: &str) -> bool {
 /// The stem of a mesh file name (`.wrl` or `.wrz`, any case), or `None`.
 fn stem_of_mesh(name: &str) -> Option<&str> {
     let (stem, ext) = name.rsplit_once('.')?;
-    (ext.eq_ignore_ascii_case("wrl") || ext.eq_ignore_ascii_case("wrz")).then_some(stem)
+    (ext.eq_ignore_ascii_case("wrl")
+        || ext.eq_ignore_ascii_case("wrz")
+        || ext.eq_ignore_ascii_case("stl"))
+    .then_some(stem)
 }
 
 /// The files `name` may be under `folder`: below the link's own folders first, then in `folder`.
@@ -1051,6 +1213,13 @@ fn named(folder: &Path, file: &str) -> Vec<PathBuf> {
             found.push(path);
         }
     }
+    found.sort_by_key(|p| {
+        (
+            p != &exact,
+            p.to_string_lossy().to_ascii_lowercase(),
+            p.clone(),
+        )
+    });
     found
 }
 
@@ -1069,6 +1238,32 @@ enum Read {
     TooBig,
     /// The file could not be opened or read.
     Unreadable,
+}
+
+pub(crate) fn is_step(bytes: &[u8]) -> bool {
+    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
+    let start = bytes
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(bytes.len());
+    bytes
+        .get(start..)
+        .unwrap_or_default()
+        .starts_with(b"ISO-10303-21")
+}
+
+fn read_step(path: &Path, budget: &mut usize, notes: &mut Vec<Note>) -> Read {
+    let read = read_within(path, budget);
+    if let Read::Bytes(bytes) = &read {
+        if !is_step(bytes) {
+            info(
+                notes,
+                format!("skipped non-STEP model file {}", path.display()),
+            );
+            return Read::Unreadable;
+        }
+    }
+    read
 }
 
 /// Reads a file if it fits in what is left of `budget`, and takes its size from it.
@@ -1334,6 +1529,13 @@ fn notes(results: &[(String, usize, Lookup)]) -> Vec<Note> {
                         _ => "a folder given with --models".into(),
                     }
                 };
+                let folders = project_parts(file).unwrap_or_default();
+                let found = project_parts(name).unwrap_or_default();
+                let n = folders.iter().rev().skip(1).zip(found.iter().rev().skip(1))
+                    .take_while(|(a,b)| a.eq_ignore_ascii_case(b)).count();
+                let matching = if source == "file" { "exact path".into() } else if n > 0 {
+                    format!("trailing folders {n}")
+                } else { "name only".into() };
                 let choice = if *choices > 1 {
                     format!(
                         "; chosen among {choices} files by trailing folders, shortest path, then sorted path"
@@ -1344,7 +1546,7 @@ fn notes(results: &[(String, usize, Lookup)]) -> Vec<Note> {
                 (
                     Severity::Info,
                     format!(
-                        "{parts} part(s) link to the model file {file}; {name} was found in {place} by its name only and is used{choice}"
+                        "{parts} part(s) link to the model file {file}; {name} was found in {place} ({matching}) and is used{choice}"
                     ),
                 )
             }
@@ -1370,11 +1572,10 @@ fn notes(results: &[(String, usize, Lookup)]) -> Vec<Note> {
                      linked to and is not used"
                 ),
             ),
-            Lookup::NotFound => (
+            Lookup::NotFound(searched) => (
                 Severity::Warning,
                 format!(
-                    "{parts} part(s) link to the model file {file}, which is not in the board's \
-                     folder, its Models folder or a folder given with --models"
+                    "{parts} part(s) link to the model file {file}, which was not found; searched {searched}"
                 ),
             ),
             Lookup::Unchecked => (
@@ -1429,6 +1630,174 @@ mod tests {
     use super::*;
     use board_model::{Board, Detection, ModelRef, Placement, Point, ReadError, Side};
 
+    #[test]
+    fn disabling_discovery_keeps_process_variables() {
+        let system = SystemPaths::from_env(BTreeMap::from([
+            ("DUTCHMAN_ELECTRONICS_KICAD".into(), "none".into()),
+            ("MY_MODELS".into(), "/my/models".into()),
+        ]));
+        assert!(system.config_roots.is_empty());
+        assert!(system.stock_roots.is_empty());
+        let search = Search::new(Path::new("board.kicad_pcb"), &[], None, Some(&system));
+        assert_eq!(
+            search.expand("${MY_MODELS}/part.step", None).as_deref(),
+            Some("/my/models/part.step")
+        );
+    }
+
+    #[test]
+    fn windows_roots_expand_without_verbatim_prefixes() {
+        assert_eq!(strip_verbatim(r"\\?\C:\work\board"), r"C:\work\board");
+        assert_eq!(strip_verbatim(r"\\?\UNC\server\share"), r"\\server\share");
+        assert_eq!(strip_verbatim("/work"), "/work");
+        let mut search = Search::new(Path::new("board.kicad_pcb"), &[], None, None);
+        search.project = PathBuf::from(strip_verbatim(r"\\?\C:\work"));
+        assert_eq!(
+            search.expand("${KIPRJMOD}/part.step", None).as_deref(),
+            Some(r"C:\work/part.step")
+        );
+        assert!(link_parts("${é}/part.step").is_some());
+    }
+
+    #[test]
+    fn junk_falls_through_board_folder_stock_suffixes_and_meshes_are_reported(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let root = temp("review-fallbacks")?;
+        let stock = root.join("stock");
+        let shapes = stock.join("Connector_JST.3dshapes");
+        std::fs::create_dir_all(&shapes)?;
+        std::fs::write(root.join("part.step"), b"junk")?;
+        std::fs::write(
+            shapes.join("part.step"),
+            b"\xef\xbb\xbf \nISO-10303-21;stock",
+        )?;
+        std::fs::write(root.join("local.step"), b"ISO-10303-21;local")?;
+        std::fs::write(root.join("mesh.stl"), b"mesh")?;
+        let config = root.join("config");
+        for version in ["9.0", "10.0"] {
+            std::fs::create_dir_all(config.join(version))?;
+        }
+        let system = SystemPaths {
+            config_roots: vec![config],
+            stock_roots: vec![(String::new(), stock.clone())],
+            ..SystemPaths::default()
+        };
+        let search = Search::new(
+            &root.join("board.kicad_pcb"),
+            &[],
+            Some("9.0"),
+            Some(&system),
+        );
+        assert_eq!(
+            search
+                .installs
+                .iter()
+                .filter(|i| !i.stocks.is_empty())
+                .map(|i| i.version.as_str())
+                .collect::<Vec<_>>(),
+            ["unknown"]
+        );
+        for link in [
+            "/old/Connector_JST.3dshapes/part.step",
+            "${UNKNOWN}/Connector_JST.3dshapes/part.step",
+            "part.step",
+        ] {
+            let (found, source) = search.lookup(link, &mut { MAX_INPUT_BYTES });
+            assert!(matches!(found, Named::File(..)), "{link}");
+            assert_eq!(source, "kicad/unknown");
+        }
+        let (found, source) = search.lookup("${UNKNOWN}/local.step", &mut { MAX_INPUT_BYTES });
+        assert!(matches!(found, Named::File(..)));
+        assert_eq!(source, "project");
+        assert!(matches!(
+            search.lookup("mesh.stl", &mut { MAX_INPUT_BYTES }).0,
+            Named::Mesh
+        ));
+        assert!(search
+            .diagnostics
+            .borrow()
+            .iter()
+            .any(|n| n.message.contains("skipped non-STEP") && n.message.contains("part.step")));
+        let count = search.cache.borrow().len();
+        std::fs::write(shapes.join("later.step"), b"ISO-10303-21;")?;
+        assert!(matches!(
+            search
+                .lookup("${UNKNOWN}/later.step", &mut { MAX_INPUT_BYTES })
+                .0,
+            Named::Nothing
+        ));
+        assert_eq!(search.cache.borrow().len(), count);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn walks_report_limits_and_case_ties_are_stable() -> Result<(), Box<dyn std::error::Error>> {
+        let root = temp("review-walk")?;
+        let mut deep = root.clone();
+        for _ in 0..10 {
+            deep = deep.join("nested");
+        }
+        std::fs::create_dir_all(&deep)?;
+        std::fs::write(root.join("X.STEP"), b"ISO-10303-21;upper")?;
+        std::fs::write(root.join("x.Step"), b"ISO-10303-21;mixed")?;
+        let mut notes = Vec::new();
+        walk(&root, &mut 1, 8, &mut notes);
+        assert!(notes.iter().any(|n| n.message.contains("global cap")));
+        notes.clear();
+        let mut global = MAX_ENTRIES;
+        walk_limited(&root, &mut global, 8, 1, &mut notes);
+        assert!(notes.iter().any(|n| n.message.contains("per-root limit")));
+        let other = root.join("other");
+        std::fs::create_dir_all(&other)?;
+        std::fs::write(other.join("other.step"), b"ISO-10303-21;")?;
+        assert_eq!(walk(&other, &mut global, 8, &mut notes).len(), 1);
+        notes.clear();
+        let listing = walk(&root, &mut { MAX_ENTRIES }, 8, &mut notes);
+        assert!(notes.iter().any(|n| n.message.contains("depth limit")));
+        let found = listed_model(
+            "x.step",
+            &root,
+            &mut { MAX_INPUT_BYTES },
+            &listing,
+            &mut notes,
+        );
+        assert!(matches!(found, Named::File(_, _, _, true)));
+        if tells_case_apart(&root)? {
+            assert_eq!(
+                named(&root, "x.step"),
+                vec![root.join("X.STEP"), root.join("x.Step")]
+            );
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&deep, root.join("linked"))?;
+            notes.clear();
+            walk(&root, &mut { MAX_ENTRIES }, 8, &mut notes);
+            assert!(notes
+                .iter()
+                .any(|n| n.message.contains("symlinked folder skipped")));
+        }
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn located_notes_are_single_and_describe_the_match() {
+        for (name, source, expected) in [
+            ("part.step", "file", "exact path"),
+            ("JST.3dshapes/part.step", "project", "trailing folders 1"),
+            ("part.step", "user", "name only"),
+        ] {
+            let notes = notes(&[(
+                "${UNKNOWN}/JST.3dshapes/part.step".into(),
+                1,
+                Lookup::Located(name.into(), source.into(), 1),
+            )]);
+            assert_eq!(notes.len(), 1);
+            assert!(notes[0].message.contains(expected));
+        }
+    }
     #[test]
     fn fake_host_layouts_resolve_both_versions_and_custom_variables(
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -1496,10 +1865,13 @@ mod tests {
                         .join("3dmodels"),
                 };
                 std::fs::create_dir_all(stock.join("Test.3dshapes"))?;
-                std::fs::write(stock.join("Test.3dshapes").join("part.step"), b"solid")?;
+                std::fs::write(
+                    stock.join("Test.3dshapes").join("part.step"),
+                    b"ISO-10303-21;solid",
+                )?;
                 let custom = root.join(format!("custom-{version}"));
                 std::fs::create_dir_all(&custom)?;
-                std::fs::write(custom.join("custom.stp"), version)?;
+                std::fs::write(custom.join("custom.stp"), format!("ISO-10303-21;{version}"))?;
                 std::fs::create_dir_all(config.join(version))?;
                 std::fs::write(
                     config.join(version).join("kicad_common.json"),
@@ -1526,7 +1898,7 @@ mod tests {
                 ] {
                     let (result, source) = search.lookup(&link, &mut { MAX_INPUT_BYTES });
                     assert!(matches!(result, Named::File(..)), "{layout}: {link}");
-                    assert_eq!(source, format!("kicad/{saved}"));
+                    assert_eq!(source, "file");
                 }
             }
             std::fs::remove_dir_all(root)?;
@@ -1547,7 +1919,7 @@ mod tests {
         for (i, path) in paths.iter().enumerate() {
             let path = packages.join(path);
             std::fs::create_dir_all(path.parent().ok_or("parent")?)?;
-            std::fs::write(path, format!("body {i}"))?;
+            std::fs::write(path, format!("ISO-10303-21;body {i}"))?;
         }
         let lookup = |link: &str| {
             project_model(link, &packages, &mut { MAX_INPUT_BYTES }, &mut {
@@ -1562,7 +1934,7 @@ mod tests {
             let Named::File(name, bytes, choices, _) = lookup(link) else {
                 panic!("model missing: {link}");
             };
-            assert_eq!(bytes, b"body 2");
+            assert_eq!(bytes, b"ISO-10303-21;body 2");
             assert_eq!(choices, 3);
             let notes = notes(&[(
                 link.into(),
@@ -1576,18 +1948,18 @@ mod tests {
         // An exact suffix beats the recursive candidates, then the flat filename does.
         let exact = packages.join("Connector_JST.3dshapes");
         std::fs::create_dir_all(&exact)?;
-        std::fs::write(exact.join("part.stp"), b"suffix")?;
-        std::fs::write(packages.join("part.step"), b"flat")?;
+        std::fs::write(exact.join("part.stp"), b"ISO-10303-21;suffix")?;
+        std::fs::write(packages.join("part.step"), b"ISO-10303-21;flat")?;
         assert!(
-            matches!(lookup("${VAR}/old/Connector_JST.3dshapes/part.wrl"), Named::File(_, bytes, 1, _) if bytes == b"suffix")
+            matches!(lookup("${VAR}/old/Connector_JST.3dshapes/part.wrl"), Named::File(_, bytes, 1, _) if bytes == b"ISO-10303-21;suffix")
         );
-        std::fs::write(exact.join("part.STEP"), b"step preferred")?;
+        std::fs::write(exact.join("part.STEP"), b"ISO-10303-21;step preferred")?;
         assert!(
-            matches!(lookup("${VAR}/Connector_JST.3dshapes/part.wrz"), Named::File(_, bytes, 1, _) if bytes == b"step preferred")
+            matches!(lookup("${VAR}/Connector_JST.3dshapes/part.wrz"), Named::File(_, bytes, 1, _) if bytes == b"ISO-10303-21;step preferred")
         );
         std::fs::remove_dir_all(exact)?;
         assert!(
-            matches!(lookup("${VAR}/Connector_JST.3dshapes/part.wrl"), Named::File(_, bytes, 1, _) if bytes == b"flat")
+            matches!(lookup("${VAR}/Connector_JST.3dshapes/part.wrl"), Named::File(_, bytes, 1, _) if bytes == b"ISO-10303-21;flat")
         );
         std::fs::remove_file(packages.join("part.step"))?;
         // No matching trailing folder: shortest path, then sorted path, regardless of creation order.
@@ -1600,10 +1972,10 @@ mod tests {
                 .join("a")
                 .join("Connector_JST.3dshapes")
                 .join("part.step"),
-            b"sorted",
+            b"ISO-10303-21;sorted",
         )?;
         assert!(
-            matches!(lookup("${VAR}/Connector_JST.3dshapes/part.wrl"), Named::File(_, bytes, 4, _) if bytes == b"sorted")
+            matches!(lookup("${VAR}/Connector_JST.3dshapes/part.wrl"), Named::File(_, bytes, 4, _) if bytes == b"ISO-10303-21;sorted")
         );
         assert!(matches!(
             project_model("part.step", &packages, &mut { MAX_INPUT_BYTES }, &mut 1),
@@ -1645,7 +2017,7 @@ mod tests {
             nested.push("nested");
         }
         std::fs::create_dir_all(nested.join("ninth"))?;
-        std::fs::write(nested.join("inside.STEP"), b"inside")?;
+        std::fs::write(nested.join("inside.STEP"), b"ISO-10303-21;inside")?;
         std::fs::write(nested.join("ninth").join("outside.step"), b"outside")?;
         assert!(matches!(
             project_model("inside.step", &root, &mut { MAX_INPUT_BYTES }, &mut {
@@ -1701,7 +2073,7 @@ mod tests {
         ];
         for (i, dir) in dirs.iter().enumerate() {
             std::fs::create_dir_all(dir)?;
-            std::fs::write(dir.join("part.step"), format!("model {i}"))?;
+            std::fs::write(dir.join("part.step"), format!("ISO-10303-21;model {i}"))?;
         }
         let mut system = SystemPaths::default();
         system
@@ -1714,13 +2086,13 @@ mod tests {
                 MAX_INPUT_BYTES
             });
         assert_eq!(source, "file");
-        assert!(matches!(direct, Named::File(_, bytes, _, _) if bytes == b"model 0"));
+        assert!(matches!(direct, Named::File(_, bytes, _, _) if bytes == b"ISO-10303-21;model 0"));
         for (i, dir) in dirs.iter().enumerate() {
             let (result, source) =
                 search.lookup("${UNSET}/parts.3dshapes/part.wrl", &mut { MAX_INPUT_BYTES });
             assert_eq!(source, "project");
             assert!(
-                matches!(result, Named::File(_, bytes, _, _) if bytes == format!("model {i}").as_bytes())
+                matches!(result, Named::File(_, bytes, _, _) if bytes == format!("ISO-10303-21;model {i}").as_bytes())
             );
             std::fs::remove_dir_all(dir)?;
         }
@@ -1758,7 +2130,7 @@ mod tests {
         std::fs::remove_dir_all(project)?;
         assert_eq!(lookup("${MISSING}/part.wrl", Some(&system)), "kicad/9.0");
         assert_eq!(lookup("${MISSING}/part.wrl", None), "user");
-        std::fs::write(root.join("part.step"), b"solid")?;
+        std::fs::write(root.join("part.step"), b"ISO-10303-21;solid")?;
         assert_eq!(lookup("${KIPRJMOD}/part.wrl", Some(&system)), "file");
         assert_eq!(
             lookup(root.join("part.wrl").to_str().ok_or("path")?, Some(&system)),
@@ -1951,7 +2323,7 @@ mod tests {
         assert_eq!(text.len(), 4, "{text:?}");
         assert!(text
             .iter()
-            .any(|t| t.contains("gone.step, which is not in the board's folder")));
+            .any(|t| t.contains("gone.step, which was not found")));
         assert!(text
             .iter()
             .any(|t| t.contains("loose.step, but the board gives no checksum")));
@@ -2065,10 +2437,13 @@ mod tests {
         let dir = temp("kicad")?;
         let lib = temp("kicad-lib")?;
         std::fs::create_dir_all(lib.join("Resistor_SMD.3dshapes"))?;
-        std::fs::write(lib.join("Resistor_SMD.3dshapes").join("R.step"), b"res")?;
+        std::fs::write(
+            lib.join("Resistor_SMD.3dshapes").join("R.step"),
+            b"ISO-10303-21;res",
+        )?;
         std::fs::create_dir_all(dir.join("models"))?;
-        std::fs::write(dir.join("models").join("own.step"), b"own")?;
-        std::fs::write(dir.join("loose.step"), b"loose")?;
+        std::fs::write(dir.join("models").join("own.step"), b"ISO-10303-21;own")?;
+        std::fs::write(dir.join("loose.step"), b"ISO-10303-21;loose")?;
         let mut out = outcome(vec![
             part(
                 "R1",
@@ -2092,7 +2467,12 @@ mod tests {
         // In the order of the links' text: ${KICAD9..., ${KIPRJMOD}/models..., ${MYLIB}..., /usr...
         assert_eq!(
             steps,
-            [&b"res"[..], b"own", b"loose", b"loose"],
+            [
+                &b"ISO-10303-21;res"[..],
+                b"ISO-10303-21;own",
+                b"ISO-10303-21;loose",
+                b"ISO-10303-21;loose"
+            ],
             "{notes:?}"
         );
         for i in 0..4 {
@@ -2123,7 +2503,7 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let dir = temp("mesh")?;
         std::fs::write(dir.join("C.wrl"), b"mesh")?;
-        std::fs::write(dir.join("C.step"), b"solid")?;
+        std::fs::write(dir.join("C.step"), b"ISO-10303-21;solid")?;
         std::fs::write(dir.join("L.wrl"), b"mesh")?;
         let mut out = outcome(vec![
             part("C1", "${KISYS3DMOD}/C.wrl", None),
@@ -2136,7 +2516,7 @@ mod tests {
         };
         assert_eq!(
             (m.name.as_str(), m.step.as_slice()),
-            ("C.step", &b"solid"[..])
+            ("C.step", &b"ISO-10303-21;solid"[..])
         );
         assert!(matches!(
             source(&out, 1),

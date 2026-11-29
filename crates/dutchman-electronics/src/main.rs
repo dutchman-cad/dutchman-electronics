@@ -295,8 +295,7 @@ fn read(args: &ReadArgs) -> ExitCode {
         project: args.project.as_deref().map(std::path::Path::new),
         parameters: &args.parameters,
     };
-    let system = (std::env::var("DUTCHMAN_ELECTRONICS_KICAD").as_deref() != Ok("none"))
-        .then(dutchman_electronics::linked::SystemPaths::from_system);
+    let system = Some(dutchman_electronics::linked::SystemPaths::from_system());
     let built = package::open(path, &with).and_then(|input| {
         let opened = input.notes.clone();
         let mut built = package::build_selected(

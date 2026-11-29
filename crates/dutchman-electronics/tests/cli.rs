@@ -818,10 +818,9 @@ fn a_linked_model_is_found_in_a_models_folder_given() -> Result<(), Box<dyn std:
     };
     assert!(named(&v, "R1") && named(&v, "R1 leads"), "{v}");
     assert!(
-        messages(&v).iter().any(|m| m.contains(
-            "box-1608.step, which is not in the board's folder, its Models folder or a folder \
-             given with --models"
-        )),
+        messages(&v)
+            .iter()
+            .any(|m| m.contains("box-1608.step, which was not found; searched")),
         "{v}"
     );
     let (ok, v, _) = read_into(
@@ -918,10 +917,13 @@ fn a_kicad_boards_linked_model_is_used_by_its_name() -> Result<(), Box<dyn std::
         .ok_or("R1's model is not listed")?;
     assert!(files.iter().any(|f| f == file), "{files:?}");
     let notes = messages(&v);
-    assert!(
-        notes.iter().any(|m| m
-            == "1 part(s) link to the model file box-1608.step; box-1608.step was found by its \
-                name only (the board keeps no checksum to check it by) and is used"),
+    assert_eq!(r1["model_source"], "file");
+    assert_eq!(
+        notes
+            .iter()
+            .filter(|m| m.contains("box-1608.step") && m.contains("exact path"))
+            .count(),
+        1,
         "{notes:?}"
     );
     Ok(())
