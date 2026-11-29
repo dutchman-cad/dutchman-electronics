@@ -954,6 +954,127 @@ scripts, every scripted change read back and logged:
    0.1, M3 0.2 (the top value), M4 0.1. Then, in the 2D view, Tools > Polygon Pours > Repour
    All and Tools > Split Planes > Rebuild Split Planes on All Layers, the board saved and closed
    and the project copy closed. Arial was removed again as before.
+13. On 2026-11-29, from the board as described so far, opened through a copy of
+   all-features.PrjPcb, one of each feature the reader learned since step 12, in free spots
+   found as for step 12 (every object's box as Altium reports it, tracks and vias by their exact
+   shape, and the outline's rounded corners). By my own script, read back and logged:
+        what                     at / outline                                    note
+        pad TMB                  12.000, 21.000, Multi-Layer, plated hole 0.600   no net; pad
+                                 stack Top-Middle-Bottom (mode 1): top round 1.400, middle
+                                 round 1.000, bottom rectangle 2.000 x 1.200
+        pad DIR                  3.000, 8.400, Multi-Layer, round 1.400, plated   net GND
+                                 hole 0.700, simple stack
+        rule PlaneConnect_DIR    PlaneConnect, scope IsPad And (Name = 'Free-DIR'), Direct,
+                                 priority 1 (the board's own PlaneConnect, All, Relief, is 2)
+        pad CUS                  35.400, 4.400, Top Layer, rectangle 0.800 x 0.800, no net
+        region (for CUS)         Top Layer, KIND 0: (35, 4), (36.6, 4), (36.6, 4.8),
+                                 (35.8, 4.8), (35.8, 5.6), (35, 5.6), an L of 1.600 x 1.600
+        pad CHF                  28.100, 5.200, Top Layer, rectangle 1.600 x 1.000, no net
+        net TD13 with            pad TDP 2.500, 26.600, Top Layer, rectangle 1.000 x 0.800;
+                                 via 2.500, 23.800, diameter 0.600, hole 0.300, Top Layer to
+                                 Bottom Layer; track Top Layer 2.500, 26.600 to 2.500, 23.800,
+                                 width 0.254
+        Top Overlay region       KIND 0: (11.4, 28.3), (13.4, 28.3), (13, 29.1), (11.8, 29.1)
+        Top Overlay fill         (15.4, 28.5) to (16.6, 28.9), rotation 30 (about its center
+                                 (16, 28.7)); Altium's box x 15.380 to 16.620, y 28.227 to
+                                 29.173
+        Top Solder region        KIND 0: (45, 1.3), (47, 1.3), (47, 2.3), (45, 2.3): a mask
+                                 opening drawn by hand, over the Top Layer GND pour
+        text "INV"               TrueType DejaVu Sans Mono, height 0.700, at 22.600, 28.450
+        text "FRM"               TrueType DejaVu Sans Mono, height 0.500, at 26.600, 28.300
+        two 3D bodies on D1      Mechanical 1, owned by D1 (the LED at 33.000, 25.500), made as
+                                 small extruded squares centred on 31.200, 28.200 and 31.200,
+                                 25.700, changed by hand below
+   Every scripted outline was given each corner once (no closing point repeated) and read back
+   with that many points. Then by hand, in the Properties panel unless noted:
+        CHF    Shape Chamfered Rectangle, corner 50% (0.25mm); Lower Left and Lower Right
+               unticked, so only the two upper corners are cut
+        CUS    with the L region selected too: Tools > Convert > Add Selected Region to Custom
+               Pad; the panel then shows Shape Custom Shape and a size of 1.6mm x 1.6mm
+        TD13   pad TDP, the track and the via selected, Tools > Teardrops: Add, Selected only,
+               style Curved, Force teardrops ticked, Altium's sizes (as for teardrops). The
+               first runs made none, though the report said none failed; after the board was
+               saved, closed and opened again the same run made two, each a region on Top
+               Layer, net TD13: below the pad x 2.246 to 2.754, y 25.949 to 26.203, and above
+               the via x 2.290 to 2.710, y 24.014 to 24.252. Nothing else got a teardrop.
+        bodies the one at 31.200, 28.200: 3D Model Type Cylinder, height 2mm, radius 0.4mm,
+               rotation X 90, standoff 0.4mm (lying on the board, its axis from y 28.200
+               towards -y, as on body-cylinder-rotx); the panel Location then reads 31.2mm,
+               27.2mm. The one at 31.200, 25.700: Sphere, radius 0.4mm, standoff 0.4mm (its
+               center 0.400 above the board, so it sits on it). Read back: cylinder box
+               x 30.800 to 31.600, y 26.200 to 28.200, sphere box x 30.800 to 31.600,
+               y 25.300 to 26.100; both standoff 0 and overall height 0.800.
+        INV    Inverted ticked, Border Mode Margin, Margin Border 0.15mm. Read back: box
+               x 22.450 to 23.760, y 28.300 to 29.038
+        FRM    Frame, Width 3mm, Height 0.8mm, justification centre and middle. Read back: box
+               x 26.600 to 29.600, y 28.300 to 29.100 (the frame); the panel shows the point the
+               justification refers to, 28.1mm, 28.7mm
+   Then, in the 2D view, Tools > Polygon Pours > Repour All and Tools > Split Planes > Rebuild
+   Split Planes on All Layers, the board saved and closed and the project copy closed. The two
+   GND pours keep their outlines of 8 points, the last the same as the first (0.600, 3.000).
+   What the file stores for them:
+        bodies   ComponentBodies6 (and the shape-based copy): the cylinder MODEL.MODELTYPE=2,
+                 MODEL.CYLINDER.RADIUS=15.748mil, MODEL.CYLINDER.HEIGHT=78.7402mil,
+                 MODEL.3D.ROTX=90.000, MODEL.3D.DZ=15.748mil, MODEL.2D.X=1228.3464mil,
+                 MODEL.2D.Y=1110.2362mil (31.200, 28.200); the sphere MODEL.MODELTYPE=3,
+                 MODEL.SPHERE.RADIUS=15.748mil, MODEL.3D.DZ=15.748mil,
+                 MODEL.2D.Y=1011.811mil (25.700); both STANDOFFHEIGHT=0mil,
+                 OVERALLHEIGHT=31.496mil, BODYPROJECTION=0
+        regions  /Regions6/Data has 25 records (19 before): the two teardrops with byte 1 28
+                 (0x1C), the copper of CHF and CUS (PADINDEX=16 and 17), the overlay region and
+                 the mask opening (byte 1 12); a new stream /CustomShapes/Data (188 bytes)
+        rule     /Rules6/Data: RULEKIND=PlaneConnect, NAME=PlaneConnect_DIR,
+                 SCOPE1EXPRESSION=IsPad And (Name = 'Free-DIR'), PLANECONNECTSTYLE=Direct,
+                 PRIORITY=1; the board's own rule PRIORITY=2, PLANECONNECTSTYLE=Relief
+        teardrops /Board6/Data: TEARDROPPARAM_* as on teardrops, TEARDROPPARAM_FLAGSEX=1003
+   On the plane: Altium's rule test (Test Queries) matches DIR alone and names PlaneConnect_DIR
+   as its rule. Altium's own Gerber of Layer 1 (made for checking only, not kept) clears every
+   hole alike, DIR and the board's GND vias and pads included: a round clearance of the hole
+   plus 0.508 on each side, the same on Layer 2. So on this board Altium's output connects no
+   hole to either plane, and shows no difference between DIR's Direct and the board's Relief.
+   Altium gave the new bodies (MODELID), the new pad stacks (TEMPLATE.TEMPLATEID in
+   /PadViaLibraryCache/Data) and the file (FileHeaderSix) random GUIDs; those nine were set to
+   {00000000-0000-0000-0000-000000000000}. The board's older GUIDs stay. Arial was removed
+   again as before; DejaVu Sans Mono stays, byte for byte the same.
+14. Later on 2026-11-29, from the board as described so far (opened through a copy of
+   all-features.PrjPcb). Until now neither plane had a net: step 2 set PLANE1NETNAME=GND and
+   PLANE2NETNAME=+3V3 in /Board6/Data, but the split-plane regions Altium made from them
+   (/Polygons6/Data, POLYGONTYPE=Split Plane, LAYER=PLANE1 and LAYER=PLANE2) had no NET key,
+   and Altium's Split Plane dialog showed Connect to Net "No Net" on both. So Altium cleared
+   every hole on both planes alike, and step 13's DIR showed nothing of its Direct rule. By
+   hand: Layer 1 in single layer mode, a double-click on the plane, Connect to Net GND, OK; the
+   same on Layer 2 with +3V3; then in the 2D view Tools > Split Planes > Rebuild Split Planes
+   on All Layers, the board saved and closed and the project copy closed (not saved). Nothing
+   else was changed. The records now read NET=14 on PLANE1 and NET=18 on PLANE2, the indexes of
+   GND and +3V3 in /Nets6/Data (19 nets, counted from 0).
+   Altium's own Gerber files of the two planes, made from the board before it was closed, are
+   kept in ../gerber (all-features.GP1 and .GP2, see the README there). Both are negative: a
+   flash is a hole in the plane copper; a thermal (primitive 7) is a ring cleared round the hole
+   with four copper spokes 0.254 wide at 45, 135, 225 and 315 degrees. Every clearance and the
+   inner diameter of every thermal is the hole plus twice 0.508 (the board's plane clearance and
+   relief expansion, 20mil):
+        Layer 1 (GND)
+        DIR (3, 8.4), GND, Direct      no flash: the plane runs into the hole
+        21 GND vias (hole 0.300)       thermal 1.824 / 1.316, gap 0.254
+        J1 and J2 pin 4 (GND, hole     thermal 2.524 / 2.016, at (3.5, 11.19) and
+        1.000)                         (46.5, 11.19)
+        the other 6 header pins        round clearance 2.016
+        24 vias of other nets or none  round clearance 1.316 (the 8 +3V3 vias, the 4 vias of
+                                       step 11, TD13's via at (2.5, 23.8) and the others)
+        TMB (12, 21), no net           round clearance 1.616
+        M3, M4 (no net)                round clearance 1.816
+        the two mounting holes         round clearance 4.216
+        Layer 2 (+3V3)
+        8 +3V3 vias                    thermal 1.824 / 1.316
+        DIR (3, 8.4), GND              round clearance 1.716 (0.700 + 2 x 0.508)
+        the 21 GND vias and 16 others  round clearance 1.316 (37 flashes)
+        all 8 header pins              round clearance 2.016 (no +3V3 pin)
+        TMB, M3, M4, mounting holes    as on Layer 1
+   Both files also hold the pull-back along the board edge and round the cutout (1.016 wide
+   tracks and the cutout's region), as before. Altium gave the file a new FileHeaderSix GUID
+   and wrote the two body MODELIDs of step 13 back (the same random values as before the
+   zeroing); all three were set to zero again. Arial was removed again as before; DejaVu Sans
+   Mono stays, byte for byte the same.
 A first try put the TrueType text and the free copper over "DUTCHMAN NODE 1"; a second script
 removed them and placed them as above before the board was first saved with the cutout.
 
