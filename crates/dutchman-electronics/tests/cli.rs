@@ -4,6 +4,7 @@ use std::process::Command;
 
 fn run(args: &[&str]) -> Result<(bool, serde_json::Value), Box<dyn std::error::Error>> {
     let out = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+        .env("DUTCHMAN_ELECTRONICS_KICAD", "none")
         .args(args)
         .output()?;
     let value = serde_json::from_slice(&out.stdout)?;
@@ -13,6 +14,7 @@ fn run(args: &[&str]) -> Result<(bool, serde_json::Value), Box<dyn std::error::E
 #[test]
 fn version_is_one_line_for_the_launcher() -> Result<(), Box<dyn std::error::Error>> {
     let out = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+        .env("DUTCHMAN_ELECTRONICS_KICAD", "none")
         .arg("--version")
         .output()?;
     assert!(out.status.success());
@@ -610,6 +612,7 @@ fn a_project_link_out_of_its_folder_is_not_followed() -> Result<(), Box<dyn std:
 #[test]
 fn privacy_check_reads_a_project_file() -> Result<(), Box<dyn std::error::Error>> {
     let out = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+        .env("DUTCHMAN_ELECTRONICS_KICAD", "none")
         .args(["privacy-check", &test_project().to_string_lossy()])
         .output()?;
     let text = String::from_utf8_lossy(&out.stdout);
@@ -815,10 +818,9 @@ fn a_linked_model_is_found_in_a_models_folder_given() -> Result<(), Box<dyn std:
     };
     assert!(named(&v, "R1") && named(&v, "R1 leads"), "{v}");
     assert!(
-        messages(&v).iter().any(|m| m.contains(
-            "box-1608.step, which is not in the board's folder, its Models folder or a folder \
-             given with --models"
-        )),
+        messages(&v)
+            .iter()
+            .any(|m| m.contains("box-1608.step, which was not found; searched")),
         "{v}"
     );
     let (ok, v, _) = read_into(
@@ -870,10 +872,12 @@ fn a_linked_model_of_the_same_name_but_another_checksum_is_not_used(
 #[test]
 fn read_refuses_an_option_it_does_not_know() -> Result<(), Box<dyn std::error::Error>> {
     let out = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+        .env("DUTCHMAN_ELECTRONICS_KICAD", "none")
         .args(["read", "x.PcbDoc", "--out", "o", "--model", "lib"])
         .output()?;
     assert_eq!(out.status.code(), Some(2));
     let out = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+        .env("DUTCHMAN_ELECTRONICS_KICAD", "none")
         .args(["read", "x.PcbDoc", "--json"])
         .output()?;
     assert_eq!(out.status.code(), Some(2));
@@ -913,10 +917,13 @@ fn a_kicad_boards_linked_model_is_used_by_its_name() -> Result<(), Box<dyn std::
         .ok_or("R1's model is not listed")?;
     assert!(files.iter().any(|f| f == file), "{files:?}");
     let notes = messages(&v);
-    assert!(
-        notes.iter().any(|m| m
-            == "1 part(s) link to the model file box-1608.step; box-1608.step was found by its \
-                name only (the board keeps no checksum to check it by) and is used"),
+    assert_eq!(r1["model_source"], "file");
+    assert_eq!(
+        notes
+            .iter()
+            .filter(|m| m.contains("box-1608.step") && m.contains("exact path"))
+            .count(),
+        1,
         "{notes:?}"
     );
     Ok(())
@@ -1905,10 +1912,12 @@ fn read_flat_mask_keeps_one_overlay_per_side_with_either_loader(
             args.extend(["--accept-overlay", "laminate"]);
         }
         let default = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+            .env("DUTCHMAN_ELECTRONICS_KICAD", "none")
             .args(&args)
             .output()?;
         args.extend(["--mask", "conformal"]);
         let explicit = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+            .env("DUTCHMAN_ELECTRONICS_KICAD", "none")
             .args(&args)
             .output()?;
         assert!(default.status.success());
@@ -1927,6 +1936,7 @@ fn read_rejects_unknown_or_missing_mask_mode() -> Result<(), Box<dyn std::error:
             args.push(value);
         }
         let out = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+            .env("DUTCHMAN_ELECTRONICS_KICAD", "none")
             .args(args)
             .output()?;
         assert_eq!(out.status.code(), Some(2));

@@ -677,6 +677,8 @@ pub fn build_accepting(
 /// Package choices, including the project's variants when opening an Altium input.
 #[derive(Default)]
 pub struct Selection<'a> {
+    /// Host discovery is explicit so fixture builds remain reproducible.
+    pub system_paths: Option<&'a crate::linked::SystemPaths>,
     pub copper: crate::overlay::Copper,
     pub bodies: Bodies,
     /// Whether solder mask follows copper relief.
@@ -712,10 +714,19 @@ pub fn build_selected(
     #[cfg(not(feature = "altium"))]
     let _ = parameters;
 
-    let linked_notes = crate::linked::resolve(
+    let saved = saved_version(head);
+    let search = crate::linked::Search::new(
+        path,
+        model_folders,
+        saved.as_deref(),
+        selection.system_paths,
+    );
+    let kicad = format.id() == "kicad_pcb";
+    let linked_notes = crate::linked::resolve_with(
         &mut outcome,
         format.as_ref(),
         &crate::linked::folders(path, model_folders),
+        kicad.then_some(&search),
     );
     outcome.notes.extend(linked_notes);
     let name = if outcome.board.name.trim().is_empty() {
@@ -736,6 +747,11 @@ pub fn build_selected(
         .cloned()
         .collect();
     let mut package = build_outcome_selected(outcome, format.as_ref(), &name, selection)?;
+    if kicad {
+        if let Some(map) = package.manifest.as_object_mut() {
+            map.insert("kicad_install_found".into(), json!(search.install_found));
+        }
+    }
     if let (Some(variant), Some(manifest)) = (selection.variant, package.manifest.as_object_mut()) {
         manifest.insert("variant".into(), json!(variant));
         if let Some(parts) = manifest.get_mut("parts").and_then(Value::as_array_mut) {
@@ -869,6 +885,17 @@ fn build_outcome_selected(
                 .into_iter()
                 .map(|(_, file, bytes)| (file, bytes)),
         );
+        let model_sources: std::collections::BTreeMap<_, _> = [
+            "embedded", "file", "project", "kicad", "user", "standard", "board", "missing",
+        ]
+        .into_iter()
+        .map(|key| (key, placed.sources.get(key).copied().unwrap_or(0)))
+        .collect();
+        if placed.missing_more > 0 {
+            notes.push(json!({"severity": "Degraded", "message": format!("{} more missing models are not listed (limit 1000)", placed.missing_more)}));
+        }
+        let missing_models = placed.missing_models;
+        let kicad_version = placed.kicad_version;
         parts.extend(placed.parts);
         notes.extend(placed.notes);
         notes.extend(plated.notes);
@@ -897,6 +924,8 @@ fn build_outcome_selected(
         }
         notes.extend(overlay_notes);
         let mut manifest = json!({
+            "model_sources": model_sources,
+            "missing_models": missing_models,
             "schema": PARTS_SCHEMA,
             "ok": true,
             "name": name,
@@ -904,6 +933,16 @@ fn build_outcome_selected(
             "variants": board.variants.iter().map(|v| &v.name).collect::<Vec<_>>(),
             "source": { "format": format.id(), "format_name": format.name() },
         });
+        if format.id() == "kicad_pcb" {
+            if let Some(map) = manifest.as_object_mut() {
+                map.insert("kicad_install_found".into(), json!(false));
+            }
+            if let Some(version) = kicad_version {
+                if let Some(map) = manifest.as_object_mut() {
+                    map.insert("kicad_version_used".into(), json!(version));
+                }
+            }
+        }
         if let Some(map) = manifest.as_object_mut() {
             // These arrays already contain JSON values, including every overlay coordinate.
             // Moving them avoids a second complete serialization and allocation pass.
@@ -1210,7 +1249,7 @@ fn body_model(
                 return Ok(model_id.clone());
             }
             match embedded.iter().find(|m| &m.id == id) {
-                Some(m) if m.step.starts_with(b"ISO-10303-21") => {
+                Some(m) if crate::linked::is_step(&m.step) => {
                     let model_id = format!("model-{}", placed.models.len().saturating_add(1));
                     let file = format!("{model_id}.step");
                     placed.models.push((model_id.clone(), file, m.step.clone()));
@@ -1343,6 +1382,53 @@ struct Placed {
     models: Vec<(String, String, Vec<u8>)>,
     parts: Vec<Value>,
     notes: Vec<Value>,
+    sources: std::collections::BTreeMap<String, usize>,
+    missing_models: Vec<Value>,
+    missing_more: usize,
+    kicad_version: Option<String>,
+}
+
+fn saved_version(head: &[u8]) -> Option<String> {
+    String::from_utf8_lossy(head)
+        .split_once("(generator_version")
+        .and_then(|(_, s)| s.split(')').next())
+        .map(|s| s.trim().trim_matches('"').to_string())
+}
+
+fn record_component(placed: &mut Placed, p: &Placement, source: Option<&str>) {
+    record_component_status(placed, p, source, false, false);
+}
+
+fn record_component_status(
+    placed: &mut Placed,
+    p: &Placement,
+    source: Option<&str>,
+    partial: bool,
+    unresolved: bool,
+) {
+    let source = source.unwrap_or("missing");
+    if let Some(version) = source.strip_prefix("kicad/") {
+        placed.kicad_version.get_or_insert_with(|| version.into());
+    }
+    let label = source.split('/').next().unwrap_or(source);
+    *placed.sources.entry(label.into()).or_default() += 1;
+    let links: Vec<_> = p
+        .models
+        .iter()
+        .filter_map(|m| match &m.source {
+            ModelSource::External { file, .. } => Some(file.as_str()),
+            _ => None,
+        })
+        .collect();
+    if !links.is_empty() || label == "missing" || partial || unresolved {
+        if placed.missing_models.len() < 1000 {
+            placed.missing_models.push(json!({"designator": p.designator, "footprint": p.footprint,
+                "link": links.first().copied().unwrap_or_default(), "partial": partial,
+                "fallback": if label == "standard" || label == "board" { Some(label) } else { None }}));
+        } else {
+            placed.missing_more = placed.missing_more.saturating_add(1);
+        }
+    }
 }
 
 /// "R1, R2 and 3 more"
@@ -1408,10 +1494,13 @@ fn components_with_limit(
         let name = unique_name(&mut used, &base);
         // A part has no usable model at all when it names none, or only links to files that
         // were not found; a plain extruded body is replaced when `--bodies standard` asks.
-        let all_external = p
-            .models
-            .iter()
-            .all(|m| matches!(m.source, ModelSource::External { .. }));
+        let all_external = p.models.iter().all(|m| match &m.source {
+            ModelSource::External { .. } => true,
+            ModelSource::Embedded { id } => !embedded
+                .iter()
+                .any(|e| &e.id == id && crate::linked::is_step(&e.step)),
+            _ => false,
+        });
         let extruded_body = !p.models.is_empty()
             && p.models
                 .iter()
@@ -1437,6 +1526,13 @@ fn components_with_limit(
                             &mut recognized
                         };
                         list.entry(found.package.clone()).or_default().push(name);
+                        record_component_status(
+                            &mut placed,
+                            p,
+                            Some("standard"),
+                            false,
+                            all_external && !p.models.is_empty(),
+                        );
                         continue;
                     }
                     // The file's own extruded body is better than none.
@@ -1450,6 +1546,7 @@ fn components_with_limit(
                     })),
                     Err(why) => {
                         failed.push(format!("{name}: {why}"));
+                        record_component(&mut placed, p, None);
                         continue;
                     }
                 }
@@ -1457,6 +1554,7 @@ fn components_with_limit(
         }
         if p.models.is_empty() {
             no_model.push(name);
+            record_component(&mut placed, p, None);
             continue;
         }
         let group = match p.side {
@@ -1467,6 +1565,8 @@ fn components_with_limit(
         if p.models.len() > MAX_BODIES_PER_PART {
             over_part.push(format!("{name} ({})", p.models.len()));
         }
+        let mut component_source = None;
+        let mut successful = 0usize;
         for (k, model) in p.models.iter().take(MAX_BODIES_PER_PART).enumerate() {
             if bodies_placed >= max_bodies {
                 total_over = total_over
@@ -1488,12 +1588,30 @@ fn components_with_limit(
             let outcome = body_model(&mut ctx, model, embedded, &mut placed)
                 .and_then(|id| body_part(model, &body_name, &id, &frame, group, &mut placed.notes));
             match outcome {
-                Ok(part) => placed.parts.push(part),
+                Ok(mut part) => {
+                    let source = crate::linked::model_source(model);
+                    component_source.get_or_insert(source);
+                    if let Some(map) = part.as_object_mut() {
+                        map.insert(
+                            "model_source".into(),
+                            json!(source.split('/').next().unwrap_or(source)),
+                        );
+                    }
+                    successful = successful.saturating_add(1);
+                    placed.parts.push(part);
+                }
                 Err(Lost::Missing) => missing.push(body_name),
                 Err(Lost::External(file)) => external.push(format!("{body_name} ({file})")),
                 Err(Lost::Failed(why)) => failed.push(format!("{body_name}: {why}")),
             }
         }
+        record_component_status(
+            &mut placed,
+            p,
+            component_source,
+            successful > 0 && successful < p.models.len(),
+            successful < p.models.len(),
+        );
     }
     if !over_part.is_empty() {
         placed.notes.push(json!({
@@ -1688,6 +1806,7 @@ fn standard_parts(
         }
         placed.parts.push(json!({
             "name": part,
+            "model_source": "standard",
             "model": model,
             "transform": transform,
             "group": group,
@@ -1734,6 +1853,41 @@ pub fn error(message: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_version_survives_a_cut_utf8_character() {
+        assert_eq!(
+            saved_version(b"(generator_version \"9.0\") \xc3").as_deref(),
+            Some("9.0")
+        );
+    }
+
+    #[test]
+    fn missing_and_partial_embedded_bodies_have_rows() {
+        let mut p = part("R1", 0.0, 0.0, 0.0, Side::Top);
+        let mut broken = p.models[0].clone();
+        broken.source = ModelSource::Embedded {
+            id: "absent".into(),
+        };
+        p.models.push(broken.clone());
+        let placed = components(&[p.clone()], &[], 1.6);
+        assert_eq!(placed.missing_models[0]["partial"], true);
+        p.models = vec![broken];
+        let placed = components(&[p], &[], 1.6);
+        assert_eq!(placed.sources.get("missing"), Some(&1));
+        assert_eq!(placed.missing_models.len(), 1);
+        assert_eq!(placed.missing_models[0]["partial"], false);
+    }
+
+    #[test]
+    fn free_bodies_have_no_source_or_component_count() {
+        let p = part("R1", 0.0, 0.0, 0.0, Side::Top);
+        let placed = components_with(&[], &[], 1.6, &p.models, None);
+        assert!(!placed.parts.is_empty());
+        assert!(placed.parts.iter().all(|p| p.get("model_source").is_none()));
+        assert!(placed.sources.is_empty());
+        assert!(placed.missing_models.is_empty());
+    }
 
     #[test]
     fn write_refuses_file_names_with_folders() {
@@ -1823,6 +1977,81 @@ mod tests {
             comment: String::new(),
             fitted: true,
         }
+    }
+
+    #[test]
+    fn source_metadata_counts_components_and_bounds_missing_links() {
+        let mut p = part("R1", 0.0, 0.0, 0.0, Side::Top);
+        p.models.push(p.models[0].clone());
+        let placed = components(&[p.clone()], &[], 1.6);
+        assert_eq!(placed.parts.len(), 2);
+        assert!(placed.parts.iter().all(|p| p["model_source"] == "board"));
+        assert_eq!(placed.sources.get("board"), Some(&1));
+        p.models[0].source = ModelSource::External {
+            file: "absent.step".into(),
+            checksum: None,
+        };
+        let placed = components(&[p.clone()], &[], 1.6);
+        assert_eq!(placed.sources.get("board"), Some(&1));
+        assert_eq!(placed.missing_models[0]["fallback"], "board");
+        p.models.truncate(1);
+        let placed = components(&[p.clone()], &[], 1.6);
+        assert_eq!(placed.sources.get("missing"), Some(&1));
+        assert!(placed.missing_models[0]["fallback"].is_null());
+        let mut report = Placed::default();
+        for _ in 0..1003 {
+            record_component(&mut report, &p, None);
+        }
+        assert_eq!(report.missing_models.len(), 1000);
+        assert_eq!(report.missing_more, 3);
+        let board = Board {
+            components: vec![p],
+            copper: vec![smd_pad("R1", -0.8, 0.0), smd_pad("R1", 0.8, 0.0)],
+            ..Board::default()
+        };
+        let recognizer = Recognizer::new(&board);
+        let placed = components_with(
+            &board.components,
+            &[],
+            1.6,
+            &[],
+            Some((&recognizer, Bodies::Standard)),
+        );
+        assert_eq!(placed.sources.get("standard"), Some(&1));
+        assert_eq!(placed.missing_models[0]["fallback"], "standard");
+        assert!(placed.parts.iter().all(|p| p["model_source"] == "standard"));
+    }
+
+    #[test]
+    fn unreadable_embedded_models_receive_standard_fallback_and_a_missing_row() {
+        let mut p = part("R1", 0.0, 0.0, 0.0, Side::Top);
+        p.models[0].source = ModelSource::Embedded {
+            id: "broken".into(),
+        };
+        let embedded = [EmbeddedModel {
+            id: "broken".into(),
+            name: "broken.step".into(),
+            step: b"junk".to_vec(),
+        }];
+        let board = Board {
+            components: vec![p],
+            copper: vec![smd_pad("R1", -0.8, 0.0), smd_pad("R1", 0.8, 0.0)],
+            ..Board::default()
+        };
+        let recognizer = Recognizer::new(&board);
+        let placed = components_with(
+            &board.components,
+            &embedded,
+            1.6,
+            &[],
+            Some((&recognizer, Bodies::Standard)),
+        );
+        assert_eq!(placed.sources.get("standard"), Some(&1));
+        assert_eq!(placed.missing_models[0]["fallback"], "standard");
+        assert_eq!(placed.missing_models[0]["partial"], false);
+        let missing = components(&board.components, &embedded, 1.6);
+        assert_eq!(missing.sources.get("missing"), Some(&1));
+        assert_eq!(missing.missing_models.len(), 1);
     }
 
     /// Where a point of the model lands on the board.
@@ -4292,5 +4521,185 @@ mod base_manifest_regression {
         assert_eq!(current["variants"], json!([]));
         current.as_object_mut().unwrap().remove("variants");
         assert_eq!(current, main);
+    }
+}
+
+#[cfg(all(test, feature = "altium", feature = "kicad"))]
+mod model_resolution_tests {
+    use super::*;
+
+    #[test]
+    fn windows_11_kicad_10_0_4_installer_resolves_jst_and_older_variable_names(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let bytes = std::fs::read_to_string(
+            fixtures.join("kicad-pcb/tests/boards/one-resistor.kicad_pcb"),
+        )?
+        .replace(
+            "(generator_version \"9.0\")",
+            "(generator_version \"10.0\")",
+        );
+        // We use our CC0 box as the model bytes; only the observed library path is under test.
+        let model =
+            std::fs::read(fixtures.join("altium-pcbdoc/tests/boards/linked-model/box-1608.step"))?;
+        let root =
+            std::env::temp_dir().join(format!("de-windows-11-kicad-10-0-4-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let programs = root.join("ProgramFiles");
+        let appdata = root.join("APPDATA");
+        let stock = programs
+            .join("KiCad")
+            .join("10.0")
+            .join("share")
+            .join("kicad")
+            .join("3dmodels");
+        let shapes = stock.join("Connector_JST.3dshapes");
+        let stem = "JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical";
+        std::fs::create_dir_all(&shapes)?;
+        std::fs::write(shapes.join(format!("{stem}.step")), &model)?;
+        std::fs::write(
+            shapes.join(format!("{stem}.wrl")),
+            b"mesh must never be used",
+        )?;
+        let config = appdata.join("kicad");
+        std::fs::create_dir_all(config.join("10.0"))?;
+        std::fs::write(
+            config.join("10.0").join("kicad_common.json"),
+            br#"{"environment":{"vars":{}}}"#,
+        )?;
+        let system = crate::linked::SystemPaths {
+            env: [
+                (
+                    "ProgramFiles".into(),
+                    programs.to_string_lossy().into_owned(),
+                ),
+                ("APPDATA".into(), appdata.to_string_lossy().into_owned()),
+            ]
+            .into_iter()
+            .collect(),
+            config_roots: vec![config],
+            stock_roots: vec![("10.0".into(), stock)],
+        };
+        for variable in [
+            "KICAD7_3DMODEL_DIR",
+            "KICAD8_3DMODEL_DIR",
+            "KICAD9_3DMODEL_DIR",
+            "KICAD10_3DMODEL_DIR",
+            "KISYS3DMOD",
+        ] {
+            let link = format!("${{{variable}}}/Connector_JST.3dshapes/{stem}.wrl");
+            let bytes = bytes.replace("\"box-1608.step\"", &format!("\"{link}\""));
+            let package = build_selected(
+                &root.join("board.kicad_pcb"),
+                bytes.as_bytes(),
+                &[],
+                &[],
+                &Selection {
+                    system_paths: Some(&system),
+                    ..Selection::default()
+                },
+            )?;
+            let manifest = &package.manifest;
+            assert_eq!(manifest["kicad_install_found"], true);
+            assert!(manifest.get("kicad_version_used").is_none());
+            assert_eq!(manifest["model_sources"]["file"], 1);
+            let part = manifest["parts"]
+                .as_array()
+                .ok_or("parts")?
+                .iter()
+                .find(|p| p["name"] == "R1")
+                .ok_or("R1")?;
+            assert_eq!(part["model_source"], "file");
+            let file = manifest["models"]
+                .as_array()
+                .ok_or("models")?
+                .iter()
+                .find(|m| m["id"] == part["model"])
+                .and_then(|m| m["file"].as_str())
+                .ok_or("model file")?;
+            assert!(package
+                .files
+                .iter()
+                .any(|(name, bytes)| name == file && bytes == &model));
+        }
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_copied_board_reports_installed_project_and_missing_models(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let bytes = std::fs::read_to_string(
+            fixtures.join("kicad-pcb/tests/boards/one-resistor.kicad_pcb"),
+        )?;
+        let model =
+            std::fs::read(fixtures.join("altium-pcbdoc/tests/boards/linked-model/box-1608.step"))?;
+        let root = std::env::temp_dir().join(format!("de-source-manifest-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root)?;
+        let board = root.join("copy.kicad_pcb");
+        let mut system = crate::linked::SystemPaths::default();
+        for version in ["9.0", "10.0"] {
+            let stock = root.join(version).join("3dmodels");
+            std::fs::create_dir_all(stock.join("Test.3dshapes"))?;
+            std::fs::write(stock.join("Test.3dshapes").join("box-1608.step"), &model)?;
+            let config = root.join(".config").join("kicad");
+            std::fs::create_dir_all(config.join(version))?;
+            std::fs::write(
+                config.join(version).join("kicad_common.json"),
+                serde_json::to_vec(&json!({"environment": {"vars": {"MYLIB": stock}}}))?,
+            )?;
+            if system.config_roots.is_empty() {
+                system.config_roots.push(config);
+            }
+            system.stock_roots.push((version.into(), stock));
+        }
+        let render = |link: &str, system_paths| {
+            let bytes = bytes.replace("\"box-1608.step\"", &format!("\"{link}\""));
+            build_selected(
+                &board,
+                bytes.as_bytes(),
+                &[],
+                &[],
+                &Selection {
+                    system_paths,
+                    ..Selection::default()
+                },
+            )
+            .map(|p| p.manifest)
+        };
+        for link in [
+            "${KICAD9_3DMODEL_DIR}/Test.3dshapes/box-1608.wrl",
+            "${MYLIB}/Test.3dshapes/box-1608.wrz",
+        ] {
+            let manifest = render(link, Some(&system))?;
+            assert_eq!(manifest["kicad_install_found"], true);
+            assert!(manifest.get("kicad_version_used").is_none());
+            assert_eq!(manifest["model_sources"]["file"], 1);
+            assert_eq!(manifest["missing_models"], json!([]));
+            assert!(manifest["parts"]
+                .as_array()
+                .ok_or("parts")?
+                .iter()
+                .any(|p| p["name"] == "R1" && p["model_source"] == "file"));
+        }
+        let missing = render("box-1608.step", None)?;
+        assert_eq!(missing["kicad_install_found"], false);
+        assert_eq!(missing["model_sources"]["standard"], 1);
+        assert_eq!(
+            missing["model_sources"].as_object().ok_or("sources")?.len(),
+            8
+        );
+        assert_eq!(missing["missing_models"][0]["designator"], "R1");
+        assert_eq!(missing["missing_models"][0]["fallback"], "standard");
+        let project = root.join("packages3D");
+        std::fs::create_dir_all(&project)?;
+        std::fs::write(project.join("box-1608.step"), &model)?;
+        let manifest = render("${MISSING}/box-1608.wrl", None)?;
+        assert_eq!(manifest["model_sources"]["project"], 1);
+        assert_eq!(manifest["missing_models"], json!([]));
+        std::fs::remove_dir_all(root)?;
+        Ok(())
     }
 }
