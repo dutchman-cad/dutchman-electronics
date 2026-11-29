@@ -62,7 +62,7 @@ fn the_hole_is_an_unplated_3_mm_pad_on_all_layers() -> Result<(), Box<dyn std::e
         size_x,
         size_y,
         rotation_deg,
-        drill,
+        hole: drill,
         ..
     } = &out.board.copper[0]
     else {
@@ -73,7 +73,12 @@ fn the_hole_is_an_unplated_3_mm_pad_on_all_layers() -> Result<(), Box<dyn std::e
     assert_eq!(*shape, PadShape::Round);
     assert!(near(*size_x, 3.0) && near(*size_y, 3.0));
     assert_eq!(*rotation_deg, 0.0);
-    assert!(drill.is_some_and(|d| near(d, 3.0)), "{drill:?}");
+    assert!(
+        drill
+            .and_then(|h| h.round_diameter())
+            .is_some_and(|d| near(d, 3.0)),
+        "{drill:?}"
+    );
     Ok(())
 }
 
@@ -88,7 +93,7 @@ fn the_resistor_has_two_0_8_by_1_0_smd_pads() -> Result<(), Box<dyn std::error::
             shape,
             size_x,
             size_y,
-            drill,
+            hole: drill,
             ..
         } = item
         else {
@@ -100,7 +105,7 @@ fn the_resistor_has_two_0_8_by_1_0_smd_pads() -> Result<(), Box<dyn std::error::
             near(*size_x, 0.8) && near(*size_y, 1.0),
             "{size_x} x {size_y}"
         );
-        assert_eq!(*drill, None);
+        assert_eq!(drill.and_then(|h| h.round_diameter()), None);
         centers.push((at.x, at.y));
     }
     centers.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -161,7 +166,7 @@ fn one_plated_pad_is_plated_and_the_hole_is_not() -> Result<(), Box<dyn std::err
         size_x,
         size_y,
         rotation_deg,
-        drill,
+        hole: drill,
         plated,
         ..
     }) = only_pad(&out)
@@ -173,7 +178,12 @@ fn one_plated_pad_is_plated_and_the_hole_is_not() -> Result<(), Box<dyn std::err
     assert_eq!(*shape, PadShape::Round);
     assert!(near(*size_x, 2.0) && near(*size_y, 2.0));
     assert_eq!(*rotation_deg, 0.0);
-    assert!(drill.is_some_and(|d| near(d, 1.0)), "{drill:?}");
+    assert!(
+        drill
+            .and_then(|h| h.round_diameter())
+            .is_some_and(|d| near(d, 1.0)),
+        "{drill:?}"
+    );
     assert!(*plated);
     assert!(out.notes.is_empty(), "{:?}", out.notes);
 
@@ -195,7 +205,7 @@ fn one_rotated_pad_is_2_by_1_at_30_degrees() -> Result<(), Box<dyn std::error::E
         size_x,
         size_y,
         rotation_deg,
-        drill,
+        hole: drill,
         plated,
         ..
     }) = only_pad(&out)
@@ -211,7 +221,10 @@ fn one_rotated_pad_is_2_by_1_at_30_degrees() -> Result<(), Box<dyn std::error::E
         "{size_x} x {size_y}"
     );
     assert!(near(*rotation_deg, 30.0), "{rotation_deg}");
-    assert_eq!((*drill, *plated), (None, false));
+    assert_eq!(
+        (drill.and_then(|h| h.round_diameter()), *plated),
+        (None, false)
+    );
     assert!(out.notes.is_empty(), "{:?}", out.notes);
     Ok(())
 }
@@ -226,7 +239,7 @@ fn one_oval_pad_is_an_oval_2_by_1() -> Result<(), Box<dyn std::error::Error>> {
         size_x,
         size_y,
         rotation_deg,
-        drill,
+        hole: drill,
         ..
     }) = only_pad(&out)
     else {
@@ -240,7 +253,7 @@ fn one_oval_pad_is_an_oval_2_by_1() -> Result<(), Box<dyn std::error::Error>> {
         "{size_x} x {size_y}"
     );
     assert_eq!(*rotation_deg, 0.0);
-    assert_eq!(*drill, None);
+    assert_eq!(drill.and_then(|h| h.round_diameter()), None);
     Ok(())
 }
 
@@ -568,12 +581,17 @@ fn pad_shapes_has_rounded_rectangles_and_octagons() -> Result<(), Box<dyn std::e
                 size_x,
                 size_y,
                 rotation_deg,
-                drill,
+                hole: drill,
                 plated,
                 ..
-            } if near(at.x, x) && near(at.y, y) => {
-                Some((*shape, *size_x, *size_y, *rotation_deg, *drill, *plated))
-            }
+            } if near(at.x, x) && near(at.y, y) => Some((
+                *shape,
+                *size_x,
+                *size_y,
+                *rotation_deg,
+                drill.and_then(|h| h.round_diameter()),
+                *plated,
+            )),
             _ => None,
         });
         let (shape, size_x, size_y, rotation, drill, plated) =
@@ -597,9 +615,7 @@ fn pad_shapes_has_rounded_rectangles_and_octagons() -> Result<(), Box<dyn std::e
         .iter()
         .filter_map(|c| match c {
             CopperItem::PolygonPad {
-                shapes,
-                drill: None,
-                ..
+                shapes, hole: None, ..
             } => shapes.first().map(|s| {
                 s.segments
                     .iter()

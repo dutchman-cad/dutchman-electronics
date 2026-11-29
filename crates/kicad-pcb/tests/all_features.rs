@@ -226,10 +226,17 @@ fn u1_has_a_pad_of_every_shape() {
             shape,
             size_x,
             size_y,
-            drill,
+            hole: drill,
             plated,
             ..
-        } => (*layer, *shape, *size_x, *size_y, *drill, *plated),
+        } => (
+            *layer,
+            *shape,
+            *size_x,
+            *size_y,
+            drill.and_then(|h| h.round_diameter()),
+            *plated,
+        ),
         other => panic!("x = {x}: {other:?}"),
     };
     let (l, s, w, h, d, _) = plain(12.0);
@@ -324,7 +331,7 @@ fn the_zone_fill_keeps_clear_of_the_via_and_relieves_the_pad() {
         .find(|c| matches!(c, CopperItem::Pad { owner: Some(n), .. } if n == "J1"))
         .unwrap();
     assert!(
-        matches!(j1, CopperItem::Pad { at: p, drill: Some(d), plated: true, .. } if at(*p, 15.0, 28.0) && near(*d, 0.8))
+        matches!(j1, CopperItem::Pad { at: p, hole: Some(board_model::Hole::Round { diameter: d }), plated: true, .. } if at(*p, 15.0, 28.0) && near(*d, 0.8))
     );
 }
 
@@ -730,14 +737,16 @@ fn u4s_pad_stack_gives_its_pad_a_bottom() {
         shape,
         size_x,
         bottom,
-        drill,
+        hole: drill,
         ..
     } = pad
     else {
         panic!("a plain pad")
     };
     assert!(at(*p, 55.0, 64.0) && *shape == PadShape::Round && near(*size_x, 1.8));
-    assert!(drill.is_some_and(|d| near(d, 0.8)));
+    assert!(drill
+        .and_then(|h| h.round_diameter())
+        .is_some_and(|d| near(d, 0.8)));
     let (b, w, h) = bottom.unwrap();
     assert!(b == PadShape::Rectangle && near(w, 2.4) && near(h, 1.6));
     // Its inner layers are the front's: no note about them.

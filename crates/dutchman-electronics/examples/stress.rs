@@ -98,7 +98,7 @@ fn board(vias: usize) -> Board {
             size_y: 0.6,
             rotation_deg: 0.0,
             bottom: None,
-            drill: None,
+            hole: None,
             plated: false,
             owner: None,
             tented: [None; 2],

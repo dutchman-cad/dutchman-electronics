@@ -503,7 +503,7 @@ fn a_top_middle_bottom_pad_has_its_bottom_shape() -> Result<(), Box<dyn std::err
                 size_x,
                 size_y,
                 bottom,
-                drill,
+                hole: drill,
                 plated,
                 ..
             } => Some((at, shape, size_x, size_y, bottom, drill, plated)),
@@ -521,7 +521,12 @@ fn a_top_middle_bottom_pad_has_its_bottom_shape() -> Result<(), Box<dyn std::err
     };
     assert_eq!(*bottom_shape, PadShape::Rectangle);
     assert!((bx - 2.4).abs() <= TOLERANCE && (by - 1.6).abs() <= TOLERANCE);
-    assert!(drill.is_some_and(|d| (d - 0.8).abs() <= TOLERANCE) && **plated);
+    assert!(
+        drill
+            .and_then(|h| h.round_diameter())
+            .is_some_and(|d| (d - 0.8).abs() <= TOLERANCE)
+            && **plated
+    );
     let pad_notes: Vec<&str> = out
         .notes
         .iter()
@@ -591,7 +596,7 @@ fn overlapping_holes_are_both_read() -> Result<(), Box<dyn std::error::Error>> {
         .filter_map(|c| match c {
             CopperItem::Pad {
                 at,
-                drill: Some(d),
+                hole: Some(board_model::Hole::Round { diameter: d }),
                 plated: true,
                 ..
             } => Some((at.x, at.y, *d)),

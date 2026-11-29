@@ -1,0 +1,42 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-oval-drills: through-hole pads with oval (slotted) drills: a horizontal slot, a vertical one, one in a turned pad, three whose pad copper is set off from the hole (one of them turned, one on a flipped footprint), an unplated slot, and three in a footprint flipped to the bottom and turned (issue #160, item 9).
+
+Made with KiCad 10.0.8 (file version 20260206) by fixtures/kicad/build_k10_drill_boards.py. Every number below was read back with KiCad's own scripting (pcbnew LoadBoard; PAD GetDrillShape, GetDrillSize, GetOffset, GetOrientation and GetEffectiveHoleShape). KiCad gives each slot as a segment, the line between the centers of its two end circles, and a width. KiCad shows coordinates in millimeters with Y pointing down; the board's top-left corner is at page position (100, 100), and every number below is relative to that corner (so add 100 to x and y for the page position). The reader gives Y up: model x = 100 + X, model y = -(100 + Y).
+
+- Outline: rectangle (0,0) to (50,30) on Edge.Cuts, line width 0.1; two copper layers, 1.6 mm.
+- How the file writes an oval drill: `(drill oval W H)`, W along the pad's own x axis and H along its y axis, before the pad is turned. KiCad's drill shape is then oblong (PAD_DRILL_SHAPE_OBLONG). The slot's overall length is the larger of W and H, its width the smaller. The pad's `(at x y angle)` turns the slot with the pad.
+- A drill offset is written inside the drill: `(drill oval 1.6 0.8 (offset 0.4 0))`. KiCad keeps the hole at the pad's position and moves the pad's copper by the offset, in the pad's frame.
+
+U1 (test:Slots) on the top at (25,10), not turned:
+
+| pad | kind | at | turned | pad shape | drill in the file | KiCad's slot (segment, width) |
+|---|---|---|---|---|---|---|
+| 1 | plated | (10,10) | 0 | oval 3 x 1.6 | `(drill oval 2 0.8)` | (9.4,10) to (10.6,10), width 0.8 |
+| 2 | plated | (18,10) | 0 | oval 1.6 x 3 | `(drill oval 0.8 2)` | (18,9.4) to (18,10.6), width 0.8 |
+| 3 | plated | (26,10) | 30 | oval 3 x 1.6 | `(drill oval 2 0.8)` | (25.4804,10.3) to (26.5196,9.7), width 0.8 |
+| 4 | plated | (34,10) | 0 | rectangle 3 x 2 | `(drill oval 1.6 0.8 (offset 0.4 0))` | (33.6,10) to (34.4,10), width 0.8 |
+| (none) | unplated | (41,10) | 0 | oval 2.4 x 1.0 | `(drill oval 2.4 1)` | (40.3,10) to (41.7,10), width 1.0 |
+| 6 | plated | (10,18) | 90 | rectangle 3 x 2 | `(drill oval 1.6 0.8 (offset 0.4 0))` | (10,18.4) to (10,17.6), width 0.8 |
+
+- Pads 1, 3 and the unplated hole have slots 2 long (2.4 for the unplated one) along the pad's x axis; pad 2's runs along its y axis.
+- Pad 3's slot is turned 30 with the pad: counter-clockwise on the screen, so its right end is the upper one at Y = 9.7.
+- Pad 4: KiCad gives its offset as (0.4, 0). Its hole is at the pad's position (34,10), a slot 1.6 long. Its copper, the 3 x 2 rectangle, is centered 0.4 to the right: KiCad's box of it is (32.9,9) to (35.9,11).
+- Pad 6 is pad 4 turned 90, at (10,18) (in U1, (-15,8)). Its slot is turned with it (vertical), and so is the offset. KiCad's box of its copper is (9,16.1) to (11,19.1): the copper is centered 0.4 up, at (10,17.6).
+
+U2 (test:Slots) is flipped to the bottom at (25,22) and turned 30, which KiCad gives as 150 once flipped. In the footprint its pads are 1 at (-4,0) (oval 3 x 1.6, drill oval 2 x 0.8), 2 at (4,0) (oval 1.6 x 3, drill oval 0.8 x 2) and 3 at (0,5) (as U1's pad 4: rectangle 3 x 2, drill oval 1.6 x 0.8, offset (0.4, 0)). KiCad gives:
+- pad 1 at (28.4641,24), turned 150, slot (28.9837,24.3) to (27.9445,23.7), width 0.8;
+- pad 2 at (21.5359,20), turned 150, slot (21.2359,20.5196) to (21.8359,19.4804), width 0.8;
+- pad 3 at (22.5,26.3301), turned 150, offset (0.4, 0), slot (22.8464,26.5301) to (22.1536,26.1301), width 0.8: the hole is at the pad's position. Its copper (KiCad's outline on B.Cu) has the corners (22.9526,27.7462), (20.3546,26.2462), (21.3546,24.5141) and (23.9526,26.0141), its box (20.3546,24.5141) to (23.9526,27.7462): the copper is centered at (22.1536,26.1301), the offset 0.4 along the pad's own x axis turned 150 (left and up on the screen).
+The file writes all three with `(at x y 150)` in the footprint's frame (pad 3 as `(at 0 -5 150)`) and their drills as in the footprint, pad 3's as `(drill oval 1.6 0.8 (offset 0.4 0))`. So on the flipped footprint the offset needs no mirroring of its own: turned by the pad's 150, as on the top, it lands where KiCad draws the copper.
+
+What the reader gives:
+- Each oval drill is a slot (Hole::Slot), as KiCad's file-format documentation gives the drill ("Pad Drill Definition": `(drill [oval] DIAMETER [WIDTH] [(offset X Y)])`). DIAMETER is the size along the pad's x axis and WIDTH along its y axis, as this board shows:
+  - the width is the smaller of the two, the length the larger;
+  - a drill longer along y (`(drill oval 0.8 2)`) is a slot along x turned 90 in the pad, with the note "2 oval drill(s) longer along the pad's y axis than its x axis were read as slots turned 90 degrees in the pad" (Info).
+- Every slot's two end circles are where KiCad's segment puts them, to 0.001 (crates/kicad-pcb/tests/drills.rs). That includes the turned pad and the three pads of the flipped and turned U2.
+- U1's pads 4 and 6 and U2's pad 3, whose drills have an offset:
+  - drawn as their outline where KiCad draws the copper, the offset turned with the pad;
+  - their hole stays at the pad's position;
+  - the note "3 pad(s) whose copper is set off from the hole (a drill offset) were drawn as outlines where the copper lies; the hole stays at the pad's position" (Info).
+- Before, every slot was a round hole as wide as the slot's narrow side, and the offset was not read.

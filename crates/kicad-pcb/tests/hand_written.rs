@@ -182,23 +182,51 @@ fn absurdly_big_numbers_drop_their_items_with_a_note() {
 }
 
 #[test]
-fn a_slotted_hole_is_as_wide_as_its_narrow_side_and_an_offset_is_noted() {
+fn an_oval_drill_is_a_slot_and_its_offset_moves_the_copper() {
+    // A 3 x 2 oval pad at (10, 10) with `(drill oval 1.2 0.8 (offset 0.3 0))`: a slot 1.2 long
+    // and 0.8 wide along the pad's x, at the pad's position, and the copper 0.3 to the right.
     let text = format!(
-        "{HEAD}(footprint \"lib:J\" (layer \"F.Cu\") (at 10 10)\n\
-           (property \"Reference\" \"J1\" (at 0 0 0) (layer \"F.SilkS\") (effects (font (size 1 1))))\n\
-           (pad \"1\" thru_hole oval (at 0 0) (size 3 2) (drill oval 1.2 0.8 (offset 0.3 0)) (layers \"*.Cu\")))\n)"
+        "{HEAD}(footprint \"lib:J\" (layer \"F.Cu\") (at 10 10)
+           (property \"Reference\" \"J1\" (at 0 0 0) (layer \"F.SilkS\") (effects (font (size 1 1))))
+           (pad \"1\" thru_hole oval (at 0 0) (size 3 2) (drill oval 1.2 0.8 (offset 0.3 0)) (layers \"*.Cu\")))
+)"
     );
     let o = read(&text).unwrap();
-    let drill = o.board.copper.iter().find_map(|c| match c {
-        board_model::CopperItem::Pad { drill, .. } => *drill,
-        _ => None,
-    });
-    assert_eq!(drill, Some(0.8));
-    assert!(o.notes.iter().any(|n| n.message.contains("narrow side")));
-    assert!(o
-        .notes
+    let (at, hole, box_x) = o
+        .board
+        .copper
         .iter()
-        .any(|n| n.severity == Severity::Warning && n.message.contains("off-center")));
+        .find_map(|c| match c {
+            board_model::CopperItem::PolygonPad {
+                at, hole, shapes, ..
+            } => {
+                let xs: Vec<f64> = shapes
+                    .iter()
+                    .flat_map(|s| s.segments.iter())
+                    .map(|s| match s {
+                        board_model::Segment::Line { from, .. } => from.x,
+                        board_model::Segment::Arc { center, radius, .. } => center.x + radius,
+                    })
+                    .collect();
+                let right = xs.iter().copied().fold(f64::MIN, f64::max);
+                Some((*at, *hole, right))
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!((at.x - 10.0).abs() < 1e-9 && (at.y + 10.0).abs() < 1e-9);
+    assert_eq!(
+        hole,
+        Some(board_model::Hole::Slot {
+            width: 0.8,
+            length: 1.2,
+            rotation_deg: 0.0
+        })
+    );
+    // The copper's right edge: 10 + 0.3 + 1.5.
+    assert!((box_x - 11.8).abs() < 1e-9, "{box_x}");
+    assert!(o.notes.iter().any(|n| n.message.contains("drill offset")));
+    assert!(!o.notes.iter().any(|n| n.message.contains("narrow side")));
 }
 
 #[test]
@@ -710,4 +738,100 @@ fn a_part_is_never_both_fitted_and_left_out_in_one_variant() {
     assert!(v.not_fitted.is_empty());
     assert!(o.notes.iter().any(|n| n.severity == Severity::Warning
         && n.message.contains("both fit and leave out a part in V")));
+}
+
+/// A pad with both a back shape of its own (KiCad's pad stack, `(mode front_inner_back)` with a
+/// `B.Cu` layer, as on k10-padstack) and an oval drill (`(drill oval 2 0.8)`, as on
+/// k10-oval-drills), and one that also has a drill offset. The first stays a plain pad: oval
+/// 3 x 1.6 on the front, a 3.2 x 2 rectangle on the back, a slot 2 long and 0.8 wide along x.
+/// The second, rect 3 x 2 with a round 2.4 back and `(offset 0.4 0)`, is drawn as outlines on
+/// both faces, each moved 0.4 along x off its 1.6 x 0.8 slot, which stays on the pad's position.
+#[test]
+fn a_pad_with_a_back_shape_and_an_oval_drill_keeps_both() {
+    let text = "(kicad_pcb (version 20260206) (generator \"pcbnew\") (generator_version \"10.0\")\n\
+      (general (thickness 1.6))\n\
+      (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user))\n\
+      (footprint \"test:Both\" (layer \"F.Cu\") (at 100 100)\n\
+        (pad \"1\" thru_hole oval (at 10 10) (size 3 1.6) (drill oval 2 0.8) (layers \"*.Cu\")\n\
+          (padstack (mode front_inner_back) (layer \"B.Cu\" (shape rect) (size 3.2 2))))\n\
+        (pad \"2\" thru_hole rect (at 20 10) (size 3 2) (drill oval 1.6 0.8 (offset 0.4 0)) (layers \"*.Cu\")\n\
+          (padstack (mode front_inner_back) (layer \"B.Cu\" (shape circle) (size 2.4 2.4)))))\n\
+      (gr_rect (start 100 100) (end 150 130) (stroke (width 0.1) (type default)) (fill no) (layer \"Edge.Cuts\")))";
+    let o = read(text).unwrap();
+    let near = |a: f64, b: f64| (a - b).abs() <= 0.001;
+    let slot = |h: &Option<board_model::Hole>, w: f64, l: f64| {
+        matches!(*h, Some(board_model::Hole::Slot { width, length, rotation_deg })
+            if near(width, w) && near(length, l) && near(rotation_deg, 0.0))
+    };
+    let bounds = |c: &[board_model::Contour]| {
+        let mut b = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for s in c.iter().flat_map(|c| &c.segments) {
+            let (lo, hi) = match *s {
+                board_model::Segment::Line { from, to } => (from, to),
+                board_model::Segment::Arc { center, radius, .. } => (
+                    board_model::Point {
+                        x: center.x - radius,
+                        y: center.y - radius,
+                    },
+                    board_model::Point {
+                        x: center.x + radius,
+                        y: center.y + radius,
+                    },
+                ),
+            };
+            for p in [lo, hi] {
+                b = (b.0.min(p.x), b.1.min(p.y), b.2.max(p.x), b.3.max(p.y));
+            }
+        }
+        b
+    };
+    let at = |p: &board_model::Point, x: f64, y: f64| near(p.x, x) && near(p.y, y);
+    let first = o
+        .board
+        .copper
+        .iter()
+        .find(|c| matches!(c, board_model::CopperItem::Pad { at: p, .. } if at(p, 110.0, -110.0)))
+        .unwrap();
+    let board_model::CopperItem::Pad {
+        shape,
+        size_x,
+        size_y,
+        bottom,
+        hole,
+        plated,
+        ..
+    } = first
+    else {
+        unreachable!()
+    };
+    assert!(*shape == board_model::PadShape::Oval && near(*size_x, 3.0) && near(*size_y, 1.6));
+    let (bs, bw, bh) = bottom.unwrap();
+    assert!(bs == board_model::PadShape::Rectangle && near(bw, 3.2) && near(bh, 2.0));
+    assert!(slot(hole, 0.8, 2.0) && *plated, "{hole:?}");
+    let second = o
+        .board
+        .copper
+        .iter()
+        .find(|c| matches!(c, board_model::CopperItem::PolygonPad { at: p, .. } if at(p, 120.0, -110.0)))
+        .unwrap();
+    let board_model::CopperItem::PolygonPad {
+        shapes,
+        bottom,
+        hole,
+        ..
+    } = second
+    else {
+        unreachable!()
+    };
+    assert!(slot(hole, 0.8, 1.6), "{hole:?}");
+    let f = bounds(shapes);
+    assert!(
+        near(f.0, 118.9) && near(f.1, -111.0) && near(f.2, 121.9) && near(f.3, -109.0),
+        "{f:?}"
+    );
+    let b = bounds(bottom.as_deref().unwrap());
+    assert!(
+        near(b.0, 119.2) && near(b.1, -111.2) && near(b.2, 121.6) && near(b.3, -108.8),
+        "{b:?}"
+    );
 }

@@ -178,6 +178,191 @@ pub enum PadShape {
     },
 }
 
+/// A pad's hole through the board, centered on the pad's `at` (a reader whose file moves a pad's
+/// copper off its hole draws the copper there and keeps the hole on `at`). Vias are always round.
+///
+/// `rotation_deg` turns the hole counter-clockwise in the pad's own frame: on a
+/// [`CopperItem::Pad`] it is added to the pad's `rotation_deg`, on a [`CopperItem::PolygonPad`]
+/// (which has no turn of its own) it is the turn on the board. A reader mirrors it for a pad on a
+/// bottom-side part the way it mirrors the pad's own turn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hole {
+    /// A round hole: what a drill makes.
+    Round { diameter: f64 },
+    /// A square hole with sharp corners, `side` across.
+    Square { side: f64, rotation_deg: f64 },
+    /// A slot: two half circles of diameter `width` joined by straight sides, `length` end to
+    /// end along the hole's own x axis (before `rotation_deg`). `length` is greater than
+    /// `width`; [`Hole::slot`] keeps it so. One built with a `length` below its `width` has no
+    /// straight sides: it is a round hole of its `width`.
+    Slot {
+        width: f64,
+        length: f64,
+        rotation_deg: f64,
+    },
+}
+
+/// A slot whose length and width are this close (mm) is a round hole: its straight sides would
+/// be shorter than the 1e-6 mm below which board-step drops a line as no line at all, which would
+/// leave its two half circles with gaps between them.
+pub const SLOT_ROUND_WITHIN: f64 = 1e-6;
+
+impl Hole {
+    /// A slot `width` across and `length` end to end along x, turned `rotation_deg`. A slot whose
+    /// `length` is less than its `width` is the same slot turned a quarter: the two are swapped
+    /// and 90 degrees added, and the `bool` is true so the reader can say so in a note. Sizes
+    /// within [`SLOT_ROUND_WITHIN`] of each other make a round hole.
+    pub fn slot(width: f64, length: f64, rotation_deg: f64) -> (Hole, bool) {
+        if (length - width).abs() <= SLOT_ROUND_WITHIN {
+            return (Hole::Round { diameter: width }, false);
+        }
+        if length < width {
+            let slot = Hole::Slot {
+                width: length,
+                length: width,
+                rotation_deg: (rotation_deg + 90.0).rem_euclid(360.0),
+            };
+            return (slot, true);
+        }
+        let slot = Hole::Slot {
+            width,
+            length,
+            rotation_deg,
+        };
+        (slot, false)
+    }
+
+    /// Whether the hole is round.
+    pub fn is_round(&self) -> bool {
+        matches!(self, Hole::Round { .. })
+    }
+
+    /// The diameter of the smallest circle about the hole's center that holds it: the diameter,
+    /// a square's diagonal, a slot's length.
+    pub fn bounding_diameter(&self) -> f64 {
+        match *self {
+            Hole::Round { diameter } => diameter,
+            Hole::Square { side, .. } => side * std::f64::consts::SQRT_2,
+            Hole::Slot { width, length, .. } => width.max(length),
+        }
+    }
+
+    /// A round hole's diameter; `None` for a square or a slot.
+    pub fn round_diameter(&self) -> Option<f64> {
+        match *self {
+            Hole::Round { diameter } => Some(diameter),
+            _ => None,
+        }
+    }
+
+    /// The narrowest size across the hole: the diameter, a square's side, a slot's width.
+    pub fn width(&self) -> f64 {
+        match *self {
+            Hole::Round { diameter } => diameter,
+            Hole::Square { side, .. } => side,
+            Hole::Slot { width, .. } => width,
+        }
+    }
+
+    /// The same hole turned a further `by_deg` counter-clockwise (a round hole stays as it is):
+    /// for a [`CopperItem::PolygonPad`], whose hole turn is the one on the board, a reader passes
+    /// the pad's own turn here.
+    pub fn turned(self, by_deg: f64) -> Hole {
+        match self {
+            Hole::Round { .. } => self,
+            Hole::Square { side, rotation_deg } => Hole::Square {
+                side,
+                rotation_deg: rotation_deg + by_deg,
+            },
+            Hole::Slot {
+                width,
+                length,
+                rotation_deg,
+            } => Hole::Slot {
+                width,
+                length,
+                rotation_deg: rotation_deg + by_deg,
+            },
+        }
+    }
+
+    /// The hole's own turn, 0 for a round hole.
+    pub fn rotation_deg(&self) -> f64 {
+        match *self {
+            Hole::Round { .. } => 0.0,
+            Hole::Square { rotation_deg, .. } | Hole::Slot { rotation_deg, .. } => rotation_deg,
+        }
+    }
+
+    /// The same outline moved inwards by `by` on every side (a plated hole's bore, `by` the
+    /// plating), or `None` when nothing is left.
+    pub fn inset(&self, by: f64) -> Option<Hole> {
+        let hole = match *self {
+            Hole::Round { diameter } => Hole::Round {
+                diameter: diameter - 2.0 * by,
+            },
+            Hole::Square { side, rotation_deg } => Hole::Square {
+                side: side - 2.0 * by,
+                rotation_deg,
+            },
+            Hole::Slot {
+                width,
+                length,
+                rotation_deg,
+            } => Hole::Slot {
+                width: width - 2.0 * by,
+                length: length - 2.0 * by,
+                rotation_deg,
+            },
+        };
+        (hole.width() > 0.0).then_some(hole)
+    }
+
+    /// The hole's outline in board coordinates, counter-clockwise, for a hole centered on `at` of
+    /// a pad turned `pad_rotation_deg` (0 for a polygon pad): a round hole as two half-circle
+    /// arcs, a square as four lines, a slot as a line, a half circle, a line and a half circle.
+    pub fn outline(&self, at: Point, pad_rotation_deg: f64) -> Contour {
+        let turn = pad_rotation_deg + self.rotation_deg();
+        let (s, c) = turn.to_radians().sin_cos();
+        let place = |x: f64, y: f64| Point {
+            x: at.x + x * c - y * s,
+            y: at.y + x * s + y * c,
+        };
+        let half = |center: Point, radius: f64, start_deg: f64| Segment::Arc {
+            center,
+            radius,
+            start_deg: start_deg.rem_euclid(360.0),
+            end_deg: (start_deg + 180.0).rem_euclid(360.0),
+            clockwise: false,
+        };
+        let line = |from: Point, to: Point| Segment::Line { from, to };
+        let segments = match *self {
+            Hole::Round { diameter } => {
+                vec![
+                    half(at, diameter / 2.0, 0.0),
+                    half(at, diameter / 2.0, 180.0),
+                ]
+            }
+            Hole::Square { side, .. } => {
+                let h = side / 2.0;
+                let [a, b, c, d] = [place(-h, -h), place(h, -h), place(h, h), place(-h, h)];
+                vec![line(a, b), line(b, c), line(c, d), line(d, a)]
+            }
+            Hole::Slot { width, length, .. } => {
+                // A slot shorter than it is wide has no straight run: a round hole of its width.
+                let (r, d) = (width / 2.0, ((length - width) / 2.0).max(0.0));
+                vec![
+                    line(place(-d, -r), place(d, -r)),
+                    half(place(d, 0.0), r, turn - 90.0),
+                    line(place(d, r), place(-d, r)),
+                    half(place(-d, 0.0), r, turn + 90.0),
+                ]
+            }
+        };
+        Contour { segments }
+    }
+}
+
 /// A piece of copper. `layer` is an index into [`Board::layers`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum CopperItem {
@@ -226,8 +411,9 @@ pub enum CopperItem {
         /// single-face pads, whose existing shape applies on their own face.
         bottom: Option<(PadShape, f64, f64)>,
         rotation_deg: f64,
-        /// A through-hole pad has a drill diameter.
-        drill: Option<f64>,
+        /// A through-hole pad's hole, centered on `at`; its own turn is added to
+        /// `rotation_deg` (see [`Hole`]).
+        hole: Option<Hole>,
         /// The hole is plated (lined with copper). Always false for a pad without a hole.
         plated: bool,
         /// The designator of the component this pad belongs to, if any.
@@ -253,8 +439,9 @@ pub enum CopperItem {
         /// Used only for pads on both copper faces; ignored with an Info note for
         /// single-face pads, whose `shapes` apply on their own face.
         bottom: Option<Vec<Contour>>,
-        /// A through-hole pad has a drill diameter.
-        drill: Option<f64>,
+        /// A through-hole pad's hole, centered on `at`. The pad has no turn of its own, so the
+        /// hole's turn is in board coordinates (see [`Hole`]).
+        hole: Option<Hole>,
         /// The hole is plated. Always false for a pad without a hole.
         plated: bool,
         /// The designator of the component this pad belongs to, if any.
@@ -807,5 +994,183 @@ mod sweep_tests {
             to: Point { x: 1.0, y: 0.0 },
         };
         assert_eq!(line.sweep_deg(), None);
+    }
+}
+
+#[cfg(test)]
+mod hole_tests {
+    use super::*;
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    fn close(p: Point, x: f64, y: f64) -> bool {
+        near(p.x, x) && near(p.y, y)
+    }
+
+    #[test]
+    fn a_short_slot_is_swapped_and_turned_and_an_even_one_is_round() {
+        assert_eq!(
+            Hole::slot(0.8, 2.2, 10.0),
+            (
+                Hole::Slot {
+                    width: 0.8,
+                    length: 2.2,
+                    rotation_deg: 10.0
+                },
+                false
+            )
+        );
+        assert_eq!(
+            Hole::slot(2.2, 0.8, 10.0),
+            (
+                Hole::Slot {
+                    width: 0.8,
+                    length: 2.2,
+                    rotation_deg: 100.0
+                },
+                true
+            )
+        );
+        assert_eq!(
+            Hole::slot(1.0, 1.0, 45.0),
+            (Hole::Round { diameter: 1.0 }, false)
+        );
+    }
+
+    #[test]
+    fn a_slot_within_a_nanometer_of_round_is_round() {
+        // 0.5 nm longer than wide (a size KiCad's 1e-6 mm can come near): round.
+        assert_eq!(
+            Hole::slot(0.8, 0.800_000_5, 0.0),
+            (Hole::Round { diameter: 0.8 }, false)
+        );
+        assert_eq!(
+            Hole::slot(0.800_000_5, 0.8, 0.0),
+            (
+                Hole::Round {
+                    diameter: 0.800_000_5
+                },
+                false
+            )
+        );
+        // 2 nm longer: a slot, whose straight sides board-step keeps.
+        assert!(matches!(
+            Hole::slot(0.8, 0.800_002, 0.0),
+            (Hole::Slot { .. }, false)
+        ));
+    }
+
+    #[test]
+    fn sizes_of_each_hole() {
+        let slot = Hole::Slot {
+            width: 0.8,
+            length: 2.2,
+            rotation_deg: 0.0,
+        };
+        let square = Hole::Square {
+            side: 1.0,
+            rotation_deg: 0.0,
+        };
+        let round = Hole::Round { diameter: 1.0 };
+        assert!(round.is_round() && !slot.is_round() && !square.is_round());
+        assert!(near(slot.bounding_diameter(), 2.2) && near(slot.width(), 0.8));
+        assert!(near(square.bounding_diameter(), std::f64::consts::SQRT_2));
+        assert_eq!(round.round_diameter(), Some(1.0));
+        assert_eq!(slot.round_diameter(), None);
+        let Some(Hole::Slot {
+            width,
+            length,
+            rotation_deg,
+        }) = slot.inset(0.025)
+        else {
+            panic!("{:?}", slot.inset(0.025));
+        };
+        assert!(near(width, 0.75) && near(length, 2.15) && rotation_deg == 0.0);
+        assert_eq!(round.inset(0.5), None);
+    }
+
+    #[test]
+    fn a_slot_outline_turns_with_its_pad_and_its_own_turn() {
+        // A 0.8 x 2.2 slot turned 30 on a pad turned 60: its long axis along y.
+        let slot = Hole::Slot {
+            width: 0.8,
+            length: 2.2,
+            rotation_deg: 30.0,
+        };
+        let at = Point { x: 10.0, y: 5.0 };
+        let o = slot.outline(at, 60.0);
+        let [Segment::Line { from: a, to: b }, Segment::Arc {
+            center: c1,
+            radius: r1,
+            start_deg: s1,
+            end_deg: e1,
+            clockwise: false,
+        }, Segment::Line { from: c, to: d }, Segment::Arc {
+            center: c2,
+            radius: r2,
+            start_deg: s2,
+            end_deg: e2,
+            clockwise: false,
+        }] = o.segments.as_slice()
+        else {
+            panic!("{o:?}");
+        };
+        // The straight sides 1.4 long at x 10.4 (going up) and x 9.6 (going down).
+        assert!(close(*a, 10.4, 4.3) && close(*b, 10.4, 5.7), "{o:?}");
+        assert!(close(*c, 9.6, 5.7) && close(*d, 9.6, 4.3), "{o:?}");
+        // The half circles about the ends of the axis, (10, 5.7) from 0 to 180 and (10, 4.3)
+        // from 180 to 360 (0).
+        assert!(close(*c1, 10.0, 5.7) && near(*r1, 0.4) && near(*s1, 0.0) && near(*e1, 180.0));
+        assert!(close(*c2, 10.0, 4.3) && near(*r2, 0.4) && near(*s2, 180.0) && near(*e2, 0.0));
+    }
+
+    #[test]
+    fn a_slot_built_shorter_than_wide_is_a_round_hole_of_its_width() {
+        let short = Hole::Slot {
+            width: 2.0,
+            length: 1.0,
+            rotation_deg: 30.0,
+        };
+        assert!(near(short.bounding_diameter(), 2.0));
+        let o = short.outline(Point { x: 5.0, y: 5.0 }, 0.0);
+        // No straight run: both lines have no length, and both half circles share the center.
+        for s in &o.segments {
+            match *s {
+                Segment::Line { from, to } => assert!(close(from, to.x, to.y), "{o:?}"),
+                Segment::Arc { center, radius, .. } => {
+                    assert!(close(center, 5.0, 5.0) && near(radius, 1.0), "{o:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_square_and_a_round_outline() {
+        let square = Hole::Square {
+            side: 1.0,
+            rotation_deg: 45.0,
+        };
+        let o = square.outline(Point { x: 0.0, y: 0.0 }, 0.0);
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let corners: Vec<Point> = o
+            .segments
+            .iter()
+            .filter_map(|s| match *s {
+                Segment::Line { from, .. } => Some(from),
+                Segment::Arc { .. } => None,
+            })
+            .collect();
+        assert_eq!(corners.len(), 4);
+        assert!(close(corners[0], 0.0, -h) && close(corners[1], h, 0.0));
+        assert!(close(corners[2], 0.0, h) && close(corners[3], -h, 0.0));
+        let round = Hole::Round { diameter: 2.0 }.outline(Point { x: 1.0, y: 1.0 }, 30.0);
+        assert_eq!(round.segments.len(), 2);
+        assert!(round
+            .segments
+            .iter()
+            .all(|s| matches!(*s, Segment::Arc { center, radius, .. }
+                if close(center, 1.0, 1.0) && near(radius, 1.0))));
     }
 }

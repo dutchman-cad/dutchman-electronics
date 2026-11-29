@@ -87,9 +87,14 @@
 //!   slot's width (0.800) or a square's side (1.000), and block 5 has its 651 bytes, with the
 //!   hole type at byte 262 (1 square, 2 slot; a round hole has an empty block 5), the slot's
 //!   length at bytes 263..267 (2.200) and the hole's turn at bytes 267..275 as an `f64` in degrees
-//!   (45.0 on the turned slot, 0.0 on the others). Byte 60 is the plating as on a round hole. The
-//!   board model holds a round drill only, so such a pad is read with a round hole of that width
-//!   or side, and a note names it.
+//!   (45.0 on the turned slot, 0.0 on the others). Byte 60 is the plating as on a round hole. Such
+//!   a pad is read with its square or slot hole, the turn as the hole's own, added to the pad's turn
+//!   as on every pad: a plain pad keeps it in its `rotation_deg`, and a polygon pad (an octagon, a
+//!   chamfered or custom pad) carries it in the hole, as the board model asks (the pads there are
+//!   not turned, and no board has such a hole on a turned or bottom-side pad yet). A slot stored
+//!   shorter than it is wide is read as the same slot turned 90 degrees, with a note. A plane
+//!   keeps clear of such a hole as of a round hole of its bounding diameter (no board has one
+//!   through a plane yet), and an Info note names each pad it does that for.
 //! - Chamfered and custom pads (`pad-shapes-custom`): pad 2 (a rectangle with its two upper
 //!   corners cut) and pad 3 (an L, 3 x 3) have a size of only 0.025 x 0.025 (1 mil) in block 4;
 //!   their copper is a region on their layer in `/Regions6/Data` whose text ends in
@@ -144,8 +149,8 @@
 //!   layer are not drawn. Bytes 39 to 54 are taken to be the 16 planes Altium offers.
 
 use board_model::{
-    Contour, CopperItem, Graphic, Layer, LayerKind, Note, PadShape, Point, Segment, Severity, Side,
-    StackPosition,
+    Contour, CopperItem, Graphic, Hole, Layer, LayerKind, Note, PadShape, Point, Segment, Severity,
+    Side, StackPosition,
 };
 
 use crate::board::{OtherRegion, Properties};
@@ -221,8 +226,12 @@ const INTERNAL_PLANES: std::ops::RangeInclusive<u8> = 39..=54;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Drill {
     pub at: Point,
-    /// The hole diameter.
+    /// The hole diameter: for a slot or square hole, its bounding diameter, which a plane keeps
+    /// clear of as of a round hole.
     pub hole: f64,
+    /// "slot" or "square hole" for a hole that is not round, so a plane that clears it as a round
+    /// one can say so; `None` for a round hole.
+    pub shape: Option<&'static str>,
     pub net: Option<String>,
     /// What the hole is, for the plane rules' scopes.
     pub of: DrillOf,
@@ -759,7 +768,8 @@ pub(crate) fn pads(
     let mut skipped = Skipped::default();
     let mut middle_own = 0usize;
     let mut bottom_unread = 0usize;
-    let mut shaped_holes: Vec<String> = Vec::new();
+    let mut swapped_slots: Vec<String> = Vec::new();
+    let mut unread_slots = 0usize;
     let mut own_masks = OwnMasks::default();
     let mut at = 0usize;
     let mut count = 0usize;
@@ -820,10 +830,23 @@ pub(crate) fn pads(
             (length(g, 37)?, length(g, 41)?),
         ];
         let hole = length(g, 45)?;
-        if hole > 0.0 {
+        let pad_hole = (hole > 0.0).then(|| {
+            let (shaped, swapped, unread) = hole_of(layer_table, hole);
+            if swapped {
+                swapped_slots.push(format!("({:.3}, {:.3})", at_point.x, at_point.y));
+            }
+            unread_slots += usize::from(unread);
+            shaped
+        });
+        if let Some(shaped) = pad_hole {
             drills.push(Drill {
                 at: at_point,
-                hole,
+                hole: shaped.bounding_diameter(),
+                shape: match shaped {
+                    Hole::Round { .. } => None,
+                    Hole::Square { .. } => Some("square hole"),
+                    Hole::Slot { .. } => Some("slot"),
+                },
                 net: layers.net(g).ok().flatten(),
                 of: match read_u16(g, COMPONENT_INDEX_AT) {
                     Some(c) if c != NO_COMPONENT_INDEX => DrillOf::ComponentPad,
@@ -836,6 +859,9 @@ pub(crate) fn pads(
             skipped.bad_angle += 1;
             continue;
         };
+        // One rule for every pad: the hole turns with the pad, then by its own turn. A plain pad
+        // carries the pad's turn in `rotation_deg`; a polygon pad has none, so its hole carries it.
+        let polygon_hole = pad_hole.map(|h| h.turned(rotation));
         let plated = hole > 0.0 && g.get(60) == Some(&1);
         let own = pad_mask(g);
         own_masks.count(&own);
@@ -855,14 +881,6 @@ pub(crate) fn pads(
         if middle != top || middle_code != top_code {
             middle_own += 1;
         }
-        if hole > 0.0 {
-            if let Some(what) = hole_shape(layer_table, hole) {
-                shaped_holes.push(format!(
-                    "the pad at ({:.3}, {:.3}) has {what}",
-                    at_point.x, at_point.y
-                ));
-            }
-        }
         // A chamfered or custom pad: its copper is the regions that name this pad.
         let own_regions: Vec<(usize, &OtherRegion)> = pad_regions
             .iter()
@@ -878,7 +896,7 @@ pub(crate) fn pads(
                 layer,
                 at: at_point,
                 shapes: own_regions.iter().map(|(_, r)| r.contour.clone()).collect(),
-                drill: (hole > 0.0).then_some(hole),
+                hole: polygon_hole,
                 plated,
                 owner: components.owner(g),
                 tented,
@@ -930,7 +948,7 @@ pub(crate) fn pads(
                     layer,
                     at: at_point,
                     shapes: vec![octagon(at_point, size_x, size_y, rotation)],
-                    drill: (hole > 0.0).then_some(hole),
+                    hole: polygon_hole,
                     plated,
                     owner: components.owner(g),
                     tented,
@@ -958,7 +976,7 @@ pub(crate) fn pads(
             size_x,
             size_y,
             rotation_deg: rotation,
-            drill: (hole > 0.0).then_some(hole),
+            hole: pad_hole,
             plated,
             owner: components.owner(g),
             tented,
@@ -983,22 +1001,32 @@ pub(crate) fn pads(
             ),
         });
     }
-    let more = shaped_holes.len().saturating_sub(MAX_NAMED_HOLES);
-    for what in shaped_holes.iter().take(MAX_NAMED_HOLES) {
+    if !swapped_slots.is_empty() {
+        let more = swapped_slots.len().saturating_sub(MAX_NAMED_HOLES);
+        let mut at = swapped_slots
+            .iter()
+            .take(MAX_NAMED_HOLES)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if more > 0 {
+            at.push_str(&format!(" and {more} more"));
+        }
         notes.push(Note {
-            severity: Severity::Warning,
+            severity: Severity::Info,
             message: format!(
-                "{what}; the board model holds round holes only, so it is read as a round hole \
-                 of that width"
+                "{} pad(s) have a slot hole stored shorter than it is wide, read as the same slot \
+                 turned 90 degrees: at {at}",
+                swapped_slots.len()
             ),
         });
     }
-    if more > 0 {
+    if unread_slots > 0 {
         notes.push(Note {
             severity: Severity::Warning,
             message: format!(
-                "and {more} more pad(s) with a slot or square hole, read as round holes of their \
-                 width"
+                "{unread_slots} pad(s) have a slot hole whose length could not be read; each is \
+                 read as a round hole of the slot's width"
             ),
         });
     }
@@ -1007,22 +1035,32 @@ pub(crate) fn pads(
     Ok(items)
 }
 
-/// What a pad's hole is when it is not round, from its block 5 (see the module notes), e.g.
-/// "a slot hole 0.800 wide and 2.200 long, turned 45 degrees"; `None` for a round hole.
-fn hole_shape(layer_table: &[u8], width: f64) -> Option<String> {
+/// A pad's hole from its hole size (byte 45 of block 4: a round hole's diameter, a square's side
+/// or a slot's width) and its block 5 (see the module notes). Also whether a slot was stored
+/// shorter than wide (and so swapped), and whether a slot's length could not be read (it is then
+/// read as round).
+fn hole_of(layer_table: &[u8], width: f64) -> (Hole, bool, bool) {
     let turn = read_f64(layer_table, LAYER_TABLE_HOLE_ROTATION)
-        .filter(|a| a.is_finite() && *a != 0.0)
-        .map(|a| format!(", turned {a} degrees"))
-        .unwrap_or_default();
-    match *layer_table.get(LAYER_TABLE_HOLE_TYPE)? {
-        SQUARE_HOLE => Some(format!("a square hole of side {width:.3}{turn}")),
-        SLOT_HOLE => {
-            let long = length(layer_table, LAYER_TABLE_SLOT_LENGTH).ok()?;
-            Some(format!(
-                "a slot hole {width:.3} wide and {long:.3} long{turn}"
-            ))
-        }
-        _ => None,
+        .filter(|a| a.is_finite())
+        .unwrap_or(0.0);
+    let round = Hole::Round { diameter: width };
+    match layer_table.get(LAYER_TABLE_HOLE_TYPE) {
+        Some(&SQUARE_HOLE) => (
+            Hole::Square {
+                side: width,
+                rotation_deg: turn,
+            },
+            false,
+            false,
+        ),
+        Some(&SLOT_HOLE) => match length(layer_table, LAYER_TABLE_SLOT_LENGTH) {
+            Ok(long) if long.is_finite() && long > 0.0 => {
+                let (slot, swapped) = Hole::slot(width, long, turn);
+                (slot, swapped, false)
+            }
+            _ => (round, false, true),
+        },
+        _ => (round, false, false),
     }
 }
 
@@ -1241,6 +1279,7 @@ pub(crate) fn vias(
         drills.push(Drill {
             at,
             hole: drill,
+            shape: None,
             net: layers.net(body).ok().flatten(),
             of: DrillOf::Via,
         });
@@ -1574,6 +1613,42 @@ fn point(data: &[u8], at: usize) -> Result<Point, String> {
 mod tests {
     use super::*;
 
+    /// A pad's block 5 with a hole of `kind`, a slot length of `long` mm and a turn.
+    fn hole_block(kind: u8, long: f64, turn: f64) -> Vec<u8> {
+        let mut b = vec![0u8; 651];
+        b[LAYER_TABLE_HOLE_TYPE] = kind;
+        let units = (long / MM_PER_UNIT).round() as i32;
+        b[LAYER_TABLE_SLOT_LENGTH..LAYER_TABLE_SLOT_LENGTH + 4]
+            .copy_from_slice(&units.to_le_bytes());
+        b[LAYER_TABLE_HOLE_ROTATION..LAYER_TABLE_HOLE_ROTATION + 8]
+            .copy_from_slice(&turn.to_le_bytes());
+        b
+    }
+
+    #[test]
+    fn a_slot_stored_shorter_than_wide_is_turned_a_quarter() {
+        let (hole, swapped, unread) = hole_of(&hole_block(SLOT_HOLE, 0.8, 30.0), 2.2);
+        assert!(swapped && !unread);
+        let Hole::Slot {
+            width,
+            length,
+            rotation_deg,
+        } = hole
+        else {
+            panic!("{hole:?}");
+        };
+        assert!((width - 0.8).abs() < 1e-6 && (length - 2.2).abs() < 1e-6);
+        assert!((rotation_deg - 120.0).abs() < 1e-9);
+        // No length: read as round, and counted.
+        let (hole, swapped, unread) = hole_of(&hole_block(SLOT_HOLE, 0.0, 0.0), 0.8);
+        assert!(!swapped && unread && hole == Hole::Round { diameter: 0.8 });
+        // An empty block 5 is a round hole.
+        assert_eq!(
+            hole_of(&[], 1.0),
+            (Hole::Round { diameter: 1.0 }, false, false)
+        );
+    }
+
     fn board(text: &str) -> Properties {
         Properties::parse(text.as_bytes())
     }
@@ -1585,6 +1660,84 @@ mod tests {
              |LAYER1NAME=Top Layer|LAYER74NAME=Multi-Layer|LAYER33NAME=Top Overlay\
              |LAYER57NAME=Mechanical 1",
         ))
+    }
+
+    /// A pad record of `/Pads6/Data` written by hand as the module notes describe it: a free
+    /// Multi-Layer pad at (x, 15) with no net, top, middle and bottom 2.000 x 2.000 of shape
+    /// `code` (1 round, 3 octagon), turned `turn`, with a plated slot 0.800 by 2.200 turned
+    /// `hole_turn` in its block 5.
+    fn turned_slot_pad(x: f64, code: u8, turn: f64, hole_turn: f64) -> Vec<u8> {
+        let units = |mm: f64| ((mm / MM_PER_UNIT).round() as i32).to_le_bytes();
+        let mut g = vec![0u8; 130];
+        g[0] = 74;
+        g[3..5].copy_from_slice(&NO_NET.to_le_bytes());
+        g[7..9].copy_from_slice(&NO_COMPONENT_INDEX.to_le_bytes());
+        g[13..17].copy_from_slice(&units(x));
+        g[17..21].copy_from_slice(&units(15.0));
+        for at in (21..45).step_by(4) {
+            g[at..at + 4].copy_from_slice(&units(2.0));
+        }
+        g[45..49].copy_from_slice(&units(0.8));
+        g[49..52].copy_from_slice(&[code; 3]);
+        g[52..60].copy_from_slice(&turn.to_le_bytes());
+        g[60] = 1;
+        let mut table = vec![0u8; 651];
+        table[LAYER_TABLE_HOLE_TYPE] = SLOT_HOLE;
+        table[LAYER_TABLE_SLOT_LENGTH..LAYER_TABLE_SLOT_LENGTH + 4].copy_from_slice(&units(2.2));
+        table[LAYER_TABLE_HOLE_ROTATION..LAYER_TABLE_HOLE_ROTATION + 8]
+            .copy_from_slice(&hole_turn.to_le_bytes());
+        let mut record = vec![PAD_RECORD];
+        for block in 0..PAD_BLOCKS {
+            let body: &[u8] = match block {
+                PAD_GEOMETRY_BLOCK => &g,
+                PAD_LAYER_TABLE_BLOCK => &table,
+                _ => &[],
+            };
+            record.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+            record.extend_from_slice(body);
+        }
+        record
+    }
+
+    /// A slot turned 15 degrees in a pad turned 30 lies at 45 on the board, whether the pad is a
+    /// plain pad (its `rotation_deg` 30 plus the hole's own 15) or a polygon pad, the octagon
+    /// (which has no turn of its own, so its hole carries both: 45).
+    #[test]
+    fn a_turned_hole_turns_with_its_pad_on_every_kind_of_pad() {
+        let mut data = turned_slot_pad(10.0, 1, 30.0, 15.0);
+        data.extend(turned_slot_pad(20.0, 3, 30.0, 15.0));
+        let mut notes = Vec::new();
+        let items = pads(
+            &data,
+            &top_only(),
+            &Components::default(),
+            &[],
+            &mut Default::default(),
+            &mut Vec::new(),
+            &mut notes,
+        )
+        .unwrap();
+        let on_board = |item: &CopperItem| match item {
+            CopperItem::Pad {
+                rotation_deg, hole, ..
+            } => hole.map(|h| rotation_deg + h.rotation_deg()),
+            CopperItem::PolygonPad { hole, .. } => hole.map(|h| h.rotation_deg()),
+            _ => None,
+        };
+        let [plain @ CopperItem::Pad { .. }, octagon @ CopperItem::PolygonPad { .. }] =
+            items.as_slice()
+        else {
+            panic!("{items:?}");
+        };
+        for item in [plain, octagon] {
+            let turn = on_board(item).unwrap();
+            assert!((turn - 45.0).abs() < 1e-9, "{item:?}");
+        }
+        let CopperItem::PolygonPad { hole, .. } = octagon else {
+            panic!("{octagon:?}")
+        };
+        assert!(matches!(hole, Some(Hole::Slot { width, length, .. })
+            if (width - 0.8).abs() < 1e-6 && (length - 2.2).abs() < 1e-6));
     }
 
     /// mech-layer-kinds: each typed mechanical layer's kind, side and pair, and the labels the

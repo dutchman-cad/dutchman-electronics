@@ -199,7 +199,7 @@ fn in_part_frame_exact(item: &CopperItem, part: &Placement) -> StdPad {
             size_x,
             size_y,
             rotation_deg,
-            drill,
+            hole,
             ..
         } => {
             let (x, y) = frame(*at);
@@ -209,12 +209,12 @@ fn in_part_frame_exact(item: &CopperItem, part: &Placement) -> StdPad {
                 y,
                 w: (size_x * c).abs() + (size_y * s).abs(),
                 h: (size_x * s).abs() + (size_y * c).abs(),
-                through: drill.is_some(),
-                drill: drill.unwrap_or(0.0),
+                through: hole.is_some(),
+                drill: hole.map_or(0.0, |h| h.width()),
             }
         }
         CopperItem::PolygonPad {
-            at, shapes, drill, ..
+            at, shapes, hole, ..
         } => {
             let (x, y) = frame(*at);
             let (mut lo, mut hi) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
@@ -253,8 +253,8 @@ fn in_part_frame_exact(item: &CopperItem, part: &Placement) -> StdPad {
                 y,
                 w,
                 h,
-                through: drill.is_some(),
-                drill: drill.unwrap_or(0.0),
+                through: hole.is_some(),
+                drill: hole.map_or(0.0, |h| h.width()),
             }
         }
         _ => StdPad {
@@ -1882,7 +1882,7 @@ mod tests {
                     size_x: 0.3,
                     size_y: 0.3,
                     rotation_deg: 0.0,
-                    drill: None,
+                    hole: None,
                     plated: false,
                     owner: Some("U1".into()),
                     tented: [None, None],

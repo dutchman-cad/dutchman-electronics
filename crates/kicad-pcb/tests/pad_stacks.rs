@@ -125,7 +125,7 @@ fn the_back_shape_of_a_pad_stack_is_the_pads_bottom() {
             size_y,
             bottom,
             rotation_deg,
-            drill,
+            hole: drill,
             plated,
             ..
         } = pad_at(&o, x, y)
@@ -133,7 +133,13 @@ fn the_back_shape_of_a_pad_stack_is_the_pads_bottom() {
             panic!("({x}, {y}) is a plain pad")
         };
         assert_eq!(*layer, all, "({x}, {y})");
-        assert!(*plated && drill.is_some_and(|d| near(d, 0.8)), "({x}, {y})");
+        assert!(
+            *plated
+                && drill
+                    .and_then(|h| h.round_diameter())
+                    .is_some_and(|d| near(d, 0.8)),
+            "({x}, {y})"
+        );
         assert_eq!(*shape, front.0, "({x}, {y})");
         assert!(
             near(*size_x, front.1) && near(*size_y, front.2),

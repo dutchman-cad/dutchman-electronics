@@ -234,7 +234,7 @@ fn pads_come_in_every_shape() -> Result<(), Box<dyn std::error::Error>> {
         .copper
         .iter()
         .filter(
-            |c| matches!(c, CopperItem::PolygonPad { at, drill: Some(_), .. } if near(at.x, 3.5)),
+            |c| matches!(c, CopperItem::PolygonPad { at, hole: Some(_), .. } if near(at.x, 3.5)),
         )
         .count();
     assert_eq!(octagons, 3);
@@ -522,11 +522,16 @@ fn four_pads_have_their_own_solder_mask() -> Result<(), Box<dyn std::error::Erro
                 at,
                 size_x,
                 size_y,
-                drill,
+                hole: drill,
                 plated,
                 owner: None,
                 ..
-            } if near(at.x, x) && near(at.y, y) => Some((*size_x, *size_y, *drill, *plated)),
+            } if near(at.x, x) && near(at.y, y) => Some((
+                *size_x,
+                *size_y,
+                drill.and_then(|h| h.round_diameter()),
+                *plated,
+            )),
             _ => None,
         })
     };
@@ -757,16 +762,16 @@ fn the_top_middle_bottom_pad_has_its_bottom_shape() -> Result<(), Box<dyn std::e
                 size_x,
                 size_y,
                 bottom,
-                drill,
+                hole,
                 plated,
                 ..
             } if near(at.x, 12.0) && near(at.y, 21.0) => {
-                Some((*shape, *size_x, *size_y, *bottom, *drill, *plated))
+                Some((*shape, *size_x, *size_y, *bottom, *hole, *plated))
             }
             _ => None,
         })
         .ok_or("no pad TMB")?;
-    let (shape, w, h, bottom, drill, plated) = tmb;
+    let (shape, w, h, bottom, hole, plated) = tmb;
     assert!(
         shape == PadShape::Round && near(w, 1.4) && near(h, 1.4),
         "{tmb:?}"
@@ -776,7 +781,13 @@ fn the_top_middle_bottom_pad_has_its_bottom_shape() -> Result<(), Box<dyn std::e
         bottom_shape == PadShape::Rectangle && near(bw, 2.0) && near(bh, 1.2),
         "{tmb:?}"
     );
-    assert!(plated && drill.is_some_and(|d| near(d, 0.6)), "{tmb:?}");
+    assert!(
+        plated
+            && hole
+                .and_then(|h| h.round_diameter())
+                .is_some_and(|d| near(d, 0.6)),
+        "{tmb:?}"
+    );
     assert!(out.notes.iter().any(|n| n.severity == Severity::Info
         && n.message
             .starts_with("1 pad(s) have a middle size or shape of their own")));
@@ -823,7 +834,7 @@ fn custom_and_chamfered_pads_keep_their_outline() -> Result<(), Box<dyn std::err
             layer,
             shapes,
             bottom,
-            drill,
+            hole,
             tented,
             mask_expansion,
             ..
@@ -832,7 +843,7 @@ fn custom_and_chamfered_pads_keep_their_outline() -> Result<(), Box<dyn std::err
             return Err(format!("no one pad at ({x}, {y}): {found:?}"));
         };
         assert_eq!(*layer, top, "{found:?}");
-        assert!(bottom.is_none() && drill.is_none(), "{found:?}");
+        assert!(bottom.is_none() && hole.is_none(), "{found:?}");
         assert_eq!(*tented, [None, None], "{found:?}");
         assert_eq!(*mask_expansion, [None, None], "{found:?}");
         let [shape] = shapes.as_slice() else {

@@ -46,7 +46,7 @@ fn hole(x: f64, y: f64, drill: f64) -> CopperItem {
         size_x: drill,
         size_y: drill,
         rotation_deg: 0.0,
-        drill: Some(drill),
+        hole: Some(board_model::Hole::Round { diameter: drill }),
         plated: false,
         owner: None,
         tented: [None, None],
@@ -635,6 +635,7 @@ fn tube(x: f64, y: f64, outer: f64, inner: f64) -> Tube {
         outer_radius: outer,
         inner_radius: inner,
         span: None,
+        shape: None,
     }
 }
 
@@ -1148,7 +1149,7 @@ fn plated_hole(x: f64, y: f64, drill: f64) -> CopperItem {
             size_x,
             size_y,
             rotation_deg,
-            drill,
+            hole,
             owner,
             tented,
             mask_expansion,
@@ -1161,7 +1162,7 @@ fn plated_hole(x: f64, y: f64, drill: f64) -> CopperItem {
             size_x,
             size_y,
             rotation_deg,
-            drill,
+            hole,
             plated: true,
             owner,
             tented,
@@ -1421,6 +1422,7 @@ fn overlapping_holes_of_another_kind_stay_separate_and_say_so() {
     let drill = |plated, span| Drill {
         at: p(0.0, 0.0),
         radius: 0.5,
+        shape: None,
         plated,
         span,
         unplaced: false,
@@ -1730,4 +1732,273 @@ fn spatial_filter_keeps_the_original_crowded_column_limit() {
         step.notes[0].message,
         "35 drilled hole(s) exceed the bounded neighboring-hole comparison limit and were not cut"
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Square and slot holes
+// ---------------------------------------------------------------------------------------------
+
+/// A plated pad at (x, y) turned `turn`, with the given hole.
+fn shaped(x: f64, y: f64, turn: f64, hole: board_model::Hole) -> CopperItem {
+    CopperItem::Pad {
+        bottom: None,
+        layer: 0,
+        at: p(x, y),
+        shape: PadShape::Round,
+        size_x: 3.0,
+        size_y: 3.0,
+        rotation_deg: turn,
+        hole: Some(hole),
+        plated: true,
+        owner: None,
+        tented: [None, None],
+        mask_expansion: [None, None],
+    }
+}
+
+/// A slot 0.8 wide and 2.2 long, along the hole's own x axis, turned `turn`.
+fn slot(turn: f64) -> board_model::Hole {
+    board_model::Hole::Slot {
+        width: 0.8,
+        length: 2.2,
+        rotation_deg: turn,
+    }
+}
+
+fn square(turn: f64) -> board_model::Hole {
+    board_model::Hole::Square {
+        side: 1.0,
+        rotation_deg: turn,
+    }
+}
+
+/// Every vertex of a STEP file, (x, y, z).
+fn vertices(text: &str) -> Vec<[f64; 3]> {
+    let all = entities(text);
+    all.values()
+        .filter(|(n, _)| n == "VERTEX_POINT")
+        .map(|(_, args)| {
+            let point = refs(args)[0];
+            let c: Vec<f64> = all[&point]
+                .1
+                .split(['(', ')', ','])
+                .filter_map(|s| s.parse().ok())
+                .collect();
+            [c[0], c[1], c[2]]
+        })
+        .collect()
+}
+
+fn has_vertex(text: &str, x: f64, y: f64) -> bool {
+    vertices(text)
+        .iter()
+        .any(|v| (v[0] - x).abs() < 1e-6 && (v[1] - y).abs() < 1e-6)
+}
+
+#[test]
+fn a_slot_and_a_square_hole_are_cut_with_their_own_outline() {
+    // The slot lies along the hole's x, turned 30 in a pad turned 60: along y on the board, its
+    // straight sides at x 9.6 and 10.4 from y 14.3 to 15.7 and its half circles about (10, 15.7)
+    // and (10, 14.3). The square has side 1, turned 45 by its pad: corners 0.7071 from (20, 15)
+    // on the axes.
+    let b = board(
+        rect(0.0, 0.0, 50.0, 30.0),
+        vec![],
+        vec![
+            shaped(10.0, 15.0, 60.0, slot(30.0)),
+            shaped(20.0, 15.0, 45.0, square(0.0)),
+        ],
+    );
+    let out = write(&b, "shaped-holes").unwrap();
+    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert_eq!(out.stats.openings, 2);
+    assert_eq!(out.holes.len(), 2);
+    let slot_cut = out.holes.iter().find(|h| h.at.x < 15.0).unwrap();
+    let Some(board_model::Hole::Slot {
+        width,
+        length,
+        rotation_deg,
+    }) = slot_cut.shape
+    else {
+        panic!("{slot_cut:?}");
+    };
+    assert!((width - 0.8).abs() < 1e-9 && (length - 2.2).abs() < 1e-9);
+    assert!((rotation_deg - 90.0).abs() < 1e-9 && (slot_cut.radius - 1.1).abs() < 1e-9);
+    assert!(slot_cut.plated);
+    // The slot's two half circles are the only cylinders; its sides and the square's are planes,
+    // with the box's six.
+    assert_eq!(out.text.matches("CYLINDRICAL_SURFACE(").count(), 2);
+    assert_eq!(out.text.matches("PLANE(").count(), 6 + 2 + 4);
+    for (x, y) in [(10.4, 14.3), (10.4, 15.7), (9.6, 15.7), (9.6, 14.3)] {
+        assert!(has_vertex(&out.text, x, y), "no slot corner ({x}, {y})");
+    }
+    let h = std::f64::consts::FRAC_1_SQRT_2;
+    for (x, y) in [
+        (20.0, 15.0 - h),
+        (20.0 + h, 15.0),
+        (20.0, 15.0 + h),
+        (20.0 - h, 15.0),
+    ] {
+        assert!(has_vertex(&out.text, x, y), "no square corner ({x}, {y})");
+    }
+    check_topology(&out.text);
+    // A polygon pad's hole turns by its own turn only.
+    let polygon = CopperItem::PolygonPad {
+        layer: 0,
+        at: p(10.0, 15.0),
+        shapes: vec![rect(8.0, 13.0, 12.0, 17.0)],
+        bottom: None,
+        hole: Some(slot(90.0)),
+        plated: false,
+        owner: None,
+        tented: [None, None],
+        mask_expansion: [None, None],
+    };
+    let out = write(
+        &board(rect(0.0, 0.0, 50.0, 30.0), vec![], vec![polygon]),
+        "p",
+    )
+    .unwrap();
+    assert!(has_vertex(&out.text, 10.4, 14.3) && has_vertex(&out.text, 9.6, 15.7));
+    assert!(!out.holes[0].plated);
+}
+
+#[test]
+fn a_slot_is_kept_clear_of_the_edge_and_cutouts_by_its_own_outline() {
+    // Along x at y 1: its bounding circle (radius 1.1) crosses the edge y = 0, but its sides are
+    // 0.6 from it, so it is cut. At y 0.3 it crosses the edge and is not. The same for a square
+    // cutout (38, 10) to (44, 14): a slot at (40, 15.0) along x is 0.6 above it and cut, one at
+    // (42.5, 13.9) reaches into it.
+    let b = board(
+        rect(0.0, 0.0, 50.0, 30.0),
+        vec![rect(38.0, 10.0, 44.0, 14.0)],
+        vec![
+            shaped(5.0, 1.0, 0.0, slot(0.0)),
+            shaped(15.0, 0.3, 0.0, slot(0.0)),
+            shaped(40.0, 15.0, 0.0, slot(0.0)),
+            shaped(42.5, 13.9, 0.0, slot(0.0)),
+        ],
+    );
+    let out = write(&b, "slot-edges").unwrap();
+    let cut: Vec<(f64, f64)> = out.holes.iter().map(|h| (h.at.x, h.at.y)).collect();
+    assert_eq!(cut.len(), 2, "{cut:?}");
+    for want in [(5.0, 1.0), (40.0, 15.0)] {
+        assert!(cut.contains(&want), "{cut:?}");
+    }
+    let messages: Vec<&str> = out.notes.iter().map(|n| n.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "1 drilled hole(s) touch or cross the board edge and were not cut",
+            "1 drilled hole(s) touch or fall inside a cutout and were not cut",
+        ]
+    );
+    check_topology(&out.text);
+}
+
+#[test]
+fn a_slot_or_square_that_meets_another_hole_is_left_out() {
+    // A round hole of 0.6 at (11, 15) overlaps the end of the slot along x at (10, 15) (which
+    // reaches x 11.1): the slot is left out, the round hole cut. A round hole at (20, 15.8), 0.4
+    // from the side of the slot at (20, 15) and 0.3 in radius, is inside its bounding circle but
+    // clear of it: both are cut. Two squares that overlap are both left out, and two round holes
+    // that overlap are still merged.
+    let round = |x: f64, y: f64, d: f64| {
+        let mut h = hole(x, y, d);
+        if let CopperItem::Pad { plated, .. } = &mut h {
+            *plated = true;
+        }
+        h
+    };
+    let b = board(
+        rect(0.0, 0.0, 50.0, 30.0),
+        vec![],
+        vec![
+            shaped(10.0, 15.0, 0.0, slot(0.0)),
+            round(11.0, 15.0, 0.6),
+            shaped(20.0, 15.0, 0.0, slot(0.0)),
+            round(20.0, 15.8, 0.6),
+            shaped(30.0, 15.0, 0.0, square(0.0)),
+            shaped(30.8, 15.0, 0.0, square(0.0)),
+            round(40.0, 15.0, 1.0),
+            round(40.8, 15.0, 1.0),
+        ],
+    );
+    let out = write(&b, "slot-overlaps").unwrap();
+    let cut: Vec<(f64, f64, bool)> = out
+        .holes
+        .iter()
+        .map(|h| (h.at.x, h.at.y, h.shape.is_some()))
+        .collect();
+    assert_eq!(cut.len(), 3, "{cut:?}");
+    for want in [(11.0, 15.0, false), (20.0, 15.0, true), (20.0, 15.8, false)] {
+        assert!(cut.contains(&want), "{cut:?}");
+    }
+    assert_eq!(out.merged.len(), 1);
+    let dropped: Vec<&str> = out
+        .notes
+        .iter()
+        .filter(|n| n.severity == Severity::Dropped)
+        .map(|n| n.message.as_str())
+        .collect();
+    assert_eq!(
+        dropped,
+        [
+            "3 slot or square hole(s) overlap or touch another hole and were not cut (only round \
+          holes are cut as one opening): the slot at (10.000, 15.000), the square hole at \
+          (30.000, 15.000), the square hole at (30.800, 15.000)"
+        ]
+    );
+    // All three still count as plated holes wanted, so the plating says three were not cut.
+    assert_eq!(out.plated_holes_cut(), 3 + 2);
+    check_topology(&out.text);
+}
+
+/// The slot's lining: 0.8 x 2.2 outside and 0.75 x 2.15 inside (0.025 of plating), 1.6 high. Its
+/// volume by hand: the two straight walls, 2 x 1.4 long, 0.025 thick, and the two half-circle
+/// walls, one ring of radii 0.4 and 0.375: (2 * 1.4 * 0.025 + pi (0.4^2 - 0.375^2)) * 1.6 =
+/// (0.07 + 0.0608684) * 1.6 = 0.2093894 mm3. The square's: (1 - 0.95^2) * 1.6 = 0.156 mm3.
+#[test]
+fn the_lining_of_a_slot_or_square_follows_its_outline() {
+    let wall = 0.025;
+    let lining = |at: Point, shape: board_model::Hole| Tube {
+        at,
+        outer_radius: shape.bounding_diameter() / 2.0,
+        inner_radius: shape.bounding_diameter() / 2.0 - wall,
+        span: None,
+        shape: Some(shape),
+    };
+    let volume = |t: &Tube| {
+        let (outer, inner) = tube_walls(t).unwrap();
+        (exact_area(&outer) - exact_area(&inner)) * 1.6
+    };
+    let s = lining(p(10.0, 15.0), slot(30.0));
+    let want = (2.0 * 1.4 * 0.025 + PI * (0.4f64.powi(2) - 0.375f64.powi(2))) * 1.6;
+    assert!((want - 0.209_389_4).abs() < 1e-7, "{want}");
+    assert!((volume(&s) - want).abs() < 1e-9, "{}", volume(&s));
+    let q = lining(p(20.0, 15.0), square(45.0));
+    assert!((volume(&q) - 0.156).abs() < 1e-9, "{}", volume(&q));
+    // Every point of the inner wall is the plating's thickness in from the outer one.
+    let (outer, inner) = tube_walls(&s).unwrap();
+    for e in &inner {
+        let near = outer
+            .iter()
+            .map(|o| distance_to_edge(o, e.start))
+            .fold(f64::MAX, f64::min);
+        assert!((near - wall).abs() < 1e-9, "{near}");
+    }
+    let out = tubes(&[s, q, tube(30.0, 15.0, 0.5, 0.475)], 0.0, 1.6, "plating").unwrap();
+    assert_eq!(out.text.matches("MANIFOLD_SOLID_BREP(").count(), 3);
+    // Two half circles outside and two inside for the slot, two of each for the round tube.
+    assert_eq!(out.text.matches("CYLINDRICAL_SURFACE(").count(), 4 + 4);
+    check_topology(&out.text);
+    // A lining as thick as the slot is wide leaves nothing inside.
+    let thick = Tube {
+        inner_radius: 1.1 - 0.4,
+        ..s
+    };
+    assert!(matches!(
+        tubes(&[thick], 0.0, 1.6, "t"),
+        Err(StepError::Size(_))
+    ));
 }

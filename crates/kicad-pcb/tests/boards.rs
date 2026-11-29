@@ -310,7 +310,7 @@ fn a_top_resistor_with_a_model_reference() {
             size_x,
             size_y,
             rotation_deg,
-            drill,
+            hole: drill,
             owner,
             ..
         } = p
@@ -388,7 +388,7 @@ fn through_hole_pads_have_their_holes_and_plating() {
             shape,
             size_x,
             size_y,
-            drill,
+            hole: drill,
             plated,
             ..
         } = item
@@ -401,7 +401,7 @@ fn through_hole_pads_have_their_holes_and_plating() {
             *shape,
             *size_x,
             *size_y,
-            *drill,
+            drill.and_then(|h| h.round_diameter()),
             *plated,
         ));
     }
@@ -726,11 +726,17 @@ fn pads_that_are_not_plain_come_with_their_real_shapes() {
                 CopperItem::PolygonPad {
                     at,
                     shapes,
-                    drill,
+                    hole: drill,
                     plated,
                     owner,
                     ..
-                } => Some((*at, shapes, *drill, *plated, owner.clone())),
+                } => Some((
+                    *at,
+                    shapes,
+                    drill.and_then(|h| h.round_diameter()),
+                    *plated,
+                    owner.clone(),
+                )),
                 _ => None,
             })
             .collect();

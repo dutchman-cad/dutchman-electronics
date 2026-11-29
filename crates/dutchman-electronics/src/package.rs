@@ -1000,8 +1000,9 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
         .iter()
         .filter(|item| match item {
             CopperItem::Via { .. } => true,
-            CopperItem::Pad { drill, plated, .. }
-            | CopperItem::PolygonPad { drill, plated, .. } => drill.is_some() && *plated,
+            CopperItem::Pad { hole, plated, .. } | CopperItem::PolygonPad { hole, plated, .. } => {
+                hole.is_some() && *plated
+            }
             _ => false,
         })
         .count();
@@ -1011,7 +1012,11 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
     let mut left_out = 0usize;
     for hole in step.holes.iter().filter(|h| h.plated) {
         let inner_radius = hole.radius - PLATING_THICKNESS;
-        if inner_radius <= board_step::TOLERANCE || list.len() >= board_step::MAX_TUBES {
+        // A square or slot is lined when its narrowest size leaves room inside the plating.
+        let room = hole.shape.map_or(inner_radius, |s| {
+            s.inset(PLATING_THICKNESS).map_or(0.0, |b| b.width() / 2.0)
+        });
+        if room <= board_step::TOLERANCE || list.len() >= board_step::MAX_TUBES {
             left_out = left_out.saturating_add(hole.also.saturating_add(1));
             continue;
         }
@@ -1020,6 +1025,7 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
             outer_radius: hole.radius,
             inner_radius,
             span: hole.span,
+            shape: hole.shape,
         });
     }
     for merged in step.merged.iter().filter(|m| m.plated) {
@@ -3163,6 +3169,7 @@ mod tests {
             plated,
             span: None,
             also: 0,
+            shape: None,
         }
     }
 
@@ -3662,7 +3669,7 @@ mod tests {
             size_x: 0.9,
             size_y: 1.0,
             rotation_deg: 0.0,
-            drill: None,
+            hole: None,
             plated: false,
             owner: Some(owner.into()),
             tented: [None, None],
