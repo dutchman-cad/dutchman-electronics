@@ -202,13 +202,18 @@ pub enum Hole {
     },
 }
 
+/// A slot whose length and width are this close (mm) is a round hole: its straight sides would
+/// be shorter than the 1e-6 mm below which board-step drops a line as no line at all, which would
+/// leave its two half circles with gaps between them.
+pub const SLOT_ROUND_WITHIN: f64 = 1e-6;
+
 impl Hole {
     /// A slot `width` across and `length` end to end along x, turned `rotation_deg`. A slot whose
     /// `length` is less than its `width` is the same slot turned a quarter: the two are swapped
-    /// and 90 degrees added, and the `bool` is true so the reader can say so in a note. Equal
-    /// sizes make a round hole.
+    /// and 90 degrees added, and the `bool` is true so the reader can say so in a note. Sizes
+    /// within [`SLOT_ROUND_WITHIN`] of each other make a round hole.
     pub fn slot(width: f64, length: f64, rotation_deg: f64) -> (Hole, bool) {
-        if (length - width).abs() <= 1e-9 {
+        if (length - width).abs() <= SLOT_ROUND_WITHIN {
             return (Hole::Round { diameter: width }, false);
         }
         if length < width {
@@ -1032,6 +1037,29 @@ mod hole_tests {
             Hole::slot(1.0, 1.0, 45.0),
             (Hole::Round { diameter: 1.0 }, false)
         );
+    }
+
+    #[test]
+    fn a_slot_within_a_nanometer_of_round_is_round() {
+        // 0.5 nm longer than wide (a size KiCad's 1e-6 mm can come near): round.
+        assert_eq!(
+            Hole::slot(0.8, 0.800_000_5, 0.0),
+            (Hole::Round { diameter: 0.8 }, false)
+        );
+        assert_eq!(
+            Hole::slot(0.800_000_5, 0.8, 0.0),
+            (
+                Hole::Round {
+                    diameter: 0.800_000_5
+                },
+                false
+            )
+        );
+        // 2 nm longer: a slot, whose straight sides board-step keeps.
+        assert!(matches!(
+            Hole::slot(0.8, 0.800_002, 0.0),
+            (Hole::Slot { .. }, false)
+        ));
     }
 
     #[test]
