@@ -105,10 +105,10 @@ fn only_the_known_gaps_are_warned_about() {
         .filter(|m| !known.contains(m))
         .collect();
     assert!(unexpected.is_empty(), "{unexpected:?}");
-    // The Info notes on what is not read: the stack-up's finish and materials, and the model
+    // The Info notes on what is not read: the stack-up's materials and copper weights, and the model
     // files the board names but does not hold.
     for info in [
-        "1 board(s) whose stack-up colors, materials, copper weights and finish were not read",
+        "1 board(s) whose stack-up materials and copper weights were not read",
         "2 3D model file(s) named by the board, not stored in it: first R_0603.step",
     ] {
         assert!(o.notes.iter().any(|n| n.message == info), "{info}");
