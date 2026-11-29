@@ -172,6 +172,66 @@ fn a_drill_offset_moves_the_copper_and_keeps_the_hole() {
     }
 }
 
+/// U2's pad 3, on the flipped footprint turned 150: a 3 x 2 rectangle with
+/// `(drill oval 1.6 0.8 (offset 0.4 0))`, as U1's pad 4. KiCad keeps its hole at the pad's
+/// position (22.5, 26.3301), a slot from (22.8464, 26.5301) to (22.1536, 26.1301), 0.8 wide, and
+/// draws its copper on B.Cu with the corners (22.9526, 27.7462), (20.3546, 26.2462),
+/// (21.3546, 24.5141) and (23.9526, 26.0141), centered at (22.1536, 26.1301): the offset turned
+/// by the pad's 150 with no mirroring of its own.
+#[test]
+fn a_drill_offset_on_a_flipped_footprint_turns_with_the_pad() {
+    let o = board();
+    let (x, y) = (22.5, 26.3301);
+    let (hole, turn, plated) = hole_at(&o, x, y);
+    let Hole::Slot { width, length, .. } = hole else {
+        panic!("{hole:?}")
+    };
+    assert!(near(width, 0.8) && near(length, 1.6) && plated, "{hole:?}");
+    let (a, b) = (model(22.8464, 26.5301), model(22.1536, 26.1301));
+    let (p, q) = ends(model(x, y), length, width, turn);
+    assert!(
+        (same(p, a) && same(q, b)) || (same(p, b) && same(q, a)),
+        "ends {p:?} {q:?}, KiCad's {a:?} {b:?}"
+    );
+    let pad = o
+        .board
+        .copper
+        .iter()
+        .find(|c| matches!(c, CopperItem::PolygonPad { at, .. } if same(*at, model(x, y))))
+        .unwrap_or_else(|| panic!("({x}, {y}) is drawn as its outline"));
+    let CopperItem::PolygonPad { shapes, .. } = pad else {
+        panic!("found as a polygon pad")
+    };
+    let [shape] = shapes.as_slice() else {
+        panic!("{shapes:?}")
+    };
+    let corners: Vec<Point> = shape
+        .segments
+        .iter()
+        .map(|s| match *s {
+            Segment::Line { from, .. } => from,
+            Segment::Arc { .. } => panic!("a rectangle has straight sides"),
+        })
+        .collect();
+    assert_eq!(corners.len(), 4);
+    for (cx, cy) in [
+        (22.9526, 27.7462),
+        (20.3546, 26.2462),
+        (21.3546, 24.5141),
+        (23.9526, 26.0141),
+    ] {
+        assert!(
+            corners.iter().any(|c| same(*c, model(cx, cy))),
+            "({cx}, {cy}) not in {corners:?}"
+        );
+    }
+    let center = Point {
+        x: corners.iter().map(|c| c.x).sum::<f64>() / 4.0,
+        y: corners.iter().map(|c| c.y).sum::<f64>() / 4.0,
+    };
+    assert!(same(center, model(22.1536, 26.1301)), "{center:?}");
+}
+
 #[test]
 fn the_notes_say_what_was_read() {
     let o = board();
