@@ -2,7 +2,10 @@
 //!
 //! The solid is the board outline extruded from z = 0 to z = thickness, with every cutout and
 //! every drilled hole (through-hole pads and vias) cut through. Straight edges become planar side
-//! faces and arcs become cylindrical faces, so the solid is exact, not tessellated.
+//! faces and arcs become cylindrical faces, so the solid is exact, not tessellated. A pad's slot
+//! (two half circles and two lines) or square hole is cut with its own outline; overlapping round
+//! holes are cut as one opening, but a slot or square hole that overlaps another hole is left
+//! out with a note naming it.
 //!
 //! This crate knows the neutral board model and nothing about any input format. It never
 //! panics: bad geometry is an error or a [`Note`] saying what was left out.
@@ -10,7 +13,7 @@
 use std::f64::consts::PI;
 use std::fmt::Write as _;
 
-use board_model::{Board, Contour, CopperItem, Note, Point, Segment, Severity, Side};
+use board_model::{Board, Contour, CopperItem, Hole, Note, Point, Segment, Severity, Side};
 
 /// Two points closer than this (mm) are the same point.
 pub const TOLERANCE: f64 = 1e-6;
@@ -101,6 +104,10 @@ pub struct CutHole {
     pub span: Option<(f64, f64)>,
     /// How many other holes lie wholly inside this one, so were cut with it.
     pub also: usize,
+    /// A square or slot hole's shape, centered on `at` and turned as it lies on the board (its
+    /// turn includes its pad's); `radius` is then half its bounding diameter. `None` for a round
+    /// hole.
+    pub shape: Option<Hole>,
 }
 
 /// Overlapping drilled holes of one kind (same plating, same span) cut as one opening: the union
@@ -523,11 +530,13 @@ fn bounds(points: &[Point]) -> (Point, Point) {
     (lo, hi)
 }
 
-/// A drilled hole: center and radius.
+/// A drilled hole: center and radius (for a square or slot hole, half its bounding diameter).
 #[derive(Clone, Copy, Debug)]
 struct Drill {
     at: Point,
     radius: f64,
+    /// A square or slot hole, turned as on the board; `None` for a round one.
+    shape: Option<Hole>,
     plated: bool,
     /// The heights the hole covers when it is blind or buried; `None` runs through.
     span: Option<(f64, f64)>,
@@ -595,35 +604,46 @@ fn drills(board: &Board, thickness: f64, notes: &mut Vec<Note>) -> Result<Vec<Dr
                         Err(()) => unplaced = true,
                     }
                 }
-                Some((at, drill, true))
+                Some((at, Hole::Round { diameter: drill }, true))
             }
             CopperItem::Pad {
                 at,
                 hole: Some(hole),
+                rotation_deg,
                 plated,
                 ..
-            }
-            | CopperItem::PolygonPad {
+            } => Some((at, on_board(hole, rotation_deg), plated)),
+            CopperItem::PolygonPad {
                 at,
                 hole: Some(hole),
                 plated,
                 ..
-            } => Some((at, hole.width(), plated)),
+            } => Some((at, hole, plated)),
             _ => None,
         };
-        let Some((at, diameter, plated)) = found else {
+        let Some((at, hole, plated)) = found else {
             continue;
         };
-        if !finite(at) || !diameter.is_finite() || diameter <= 2.0 * TOLERANCE {
+        let width = hole.width();
+        let shape = (!hole.is_round()).then_some(hole);
+        let usable = finite(at)
+            && width.is_finite()
+            && width > 2.0 * TOLERANCE
+            && hole.bounding_diameter().is_finite()
+            && hole.rotation_deg().is_finite()
+            && shape.is_none_or(|h| contour_edges(&h.outline(at, 0.0)).is_ok());
+        if !usable {
             unusable = unusable.saturating_add(1);
             continue;
         }
+        let diameter = hole.bounding_diameter();
         if out.len() >= MAX_HOLES {
             return Err(StepError::TooLarge(format!("more than {MAX_HOLES} holes")));
         }
         out.push(Drill {
             at,
             radius: diameter / 2.0,
+            shape,
             plated,
             span,
             unplaced,
@@ -636,6 +656,131 @@ fn drills(board: &Board, thickness: f64, notes: &mut Vec<Note>) -> Result<Vec<Dr
         });
     }
     Ok(out)
+}
+
+/// A pad's hole turned by the pad's own turn, so its turn is the one on the board.
+fn on_board(hole: Hole, pad_rotation_deg: f64) -> Hole {
+    match hole {
+        Hole::Round { .. } => hole,
+        Hole::Square { side, rotation_deg } => Hole::Square {
+            side,
+            rotation_deg: rotation_deg + pad_rotation_deg,
+        },
+        Hole::Slot {
+            width,
+            length,
+            rotation_deg,
+        } => Hole::Slot {
+            width,
+            length,
+            rotation_deg: rotation_deg + pad_rotation_deg,
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Square and slot holes
+// ---------------------------------------------------------------------------------------------
+
+/// The longest step (mm) between the points [`dense`] puts along a straight edge.
+const DENSE_STEP: f64 = 0.02;
+/// The most points [`dense`] puts along one straight edge.
+const MAX_DENSE_PER_LINE: usize = 1000;
+
+/// A hole's wall as plane edges, counter-clockwise: its own outline for a square or slot, a
+/// circle for a round hole.
+fn hole_edges(hole: Drill) -> Vec<Edge2> {
+    match hole.shape {
+        Some(shape) => contour_edges(&shape.outline(hole.at, 0.0))
+            .unwrap_or_else(|_| circle_edges(hole.at, hole.radius)),
+        None => circle_edges(hole.at, hole.radius),
+    }
+}
+
+/// Points along edges, arcs as [`polygon`] samples them and lines every [`DENSE_STEP`] at most,
+/// so a distance to the edges is known between them too.
+fn dense(edges: &[Edge2]) -> Vec<Point> {
+    let mut out = Vec::new();
+    for e in edges {
+        match e.kind {
+            Kind2::Arc { .. } => samples(e, &mut out),
+            Kind2::Line => {
+                let steps = (distance(e.start, e.end) / DENSE_STEP)
+                    .ceil()
+                    .clamp(1.0, MAX_DENSE_PER_LINE as f64) as usize;
+                for k in 0..steps {
+                    let t = k as f64 / steps as f64;
+                    out.push(Point {
+                        x: e.start.x + t * (e.end.x - e.start.x),
+                        y: e.start.y + t * (e.end.y - e.start.y),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// True when a square or slot hole lies on the given side of a closed outline (`edges`, sampled
+/// as `points`) without touching it: inside it when `within`, else outside it.
+fn shape_clear(hole: Drill, edges: &[Edge2], points: &[Point], within: bool) -> bool {
+    let wall = hole_edges(hole);
+    let along = dense(&wall);
+    let own = polygon(&wall);
+    along.iter().all(|p| {
+        inside(points, *p) == within && edges.iter().all(|e| distance_to_edge(e, *p) > TOLERANCE)
+    }) && !points.iter().any(|p| inside(&own, *p))
+}
+
+/// True when two holes, one of them a square or a slot, overlap or touch.
+fn shapes_meet(a: Drill, b: Drill) -> bool {
+    if distance(a.at, b.at) > a.radius + b.radius + TOLERANCE {
+        return false;
+    }
+    let (wa, wb) = (hole_edges(a), hole_edges(b));
+    let (pa, pb) = (polygon(&wa), polygon(&wb));
+    let (da, db) = (dense(&wa), dense(&wb));
+    da.iter().any(|p| inside(&pb, *p))
+        || db.iter().any(|p| inside(&pa, *p))
+        || da
+            .iter()
+            .any(|p| wb.iter().any(|e| distance_to_edge(e, *p) <= TOUCH_BAND))
+}
+
+/// The most square or slot holes named one by one in the note on those left out.
+const MAX_NAMED_SHAPES: usize = 20;
+
+/// For holes sorted by their left edge, which square or slot holes overlap or touch another
+/// hole: only round holes are merged, so those are left out. `widest` is the largest bounding
+/// diameter.
+fn shaped_overlaps(holes: &[Drill], widest: f64) -> Vec<bool> {
+    let mut out = vec![false; holes.len()];
+    for (i, a) in holes.iter().enumerate() {
+        if a.shape.is_none() {
+            continue;
+        }
+        let left = a.at.x - a.radius;
+        let from = holes.partition_point(|k| k.at.x - k.radius < left - widest - TOLERANCE);
+        let to = holes.partition_point(|k| k.at.x - k.radius <= a.at.x + a.radius + TOLERANCE);
+        let meets = (from..to)
+            .filter(|&j| j != i)
+            .any(|j| holes.get(j).is_some_and(|b| shapes_meet(*a, *b)));
+        if meets {
+            if let Some(slot) = out.get_mut(i) {
+                *slot = true;
+            }
+        }
+    }
+    out
+}
+
+/// "the slot at (16.000, 15.000)" or "the square hole at ...".
+fn shape_name(hole: Drill) -> String {
+    let what = match hole.shape {
+        Some(Hole::Slot { .. }) => "the slot",
+        _ => "the square hole",
+    };
+    format!("{what} at ({:.3}, {:.3})", hole.at.x, hole.at.y)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -660,7 +805,12 @@ enum Relation {
     Overlapping,
 }
 
+/// How two holes meet. A square or slot hole is always `Clear` here: one that meets another hole
+/// was left out before (see [`shaped_overlaps`]).
 fn relation(a: Drill, b: Drill) -> Relation {
+    if a.shape.is_some() || b.shape.is_some() {
+        return Relation::Clear;
+    }
     let d = distance(a.at, b.at);
     let sum = a.radius + b.radius;
     if d > sum + TOLERANCE {
@@ -1099,10 +1249,11 @@ fn clear_of_opening(hole: Drill, poly: &(Vec<Point>, (Point, Point)), edges: &[E
         || hole.at.x - hole.radius > hi.x + TOLERANCE
         || hole.at.y + hole.radius < lo.y - TOLERANCE
         || hole.at.y - hole.radius > hi.y + TOLERANCE;
-    far || (!inside(points, hole.at)
+    let clear_round = !inside(points, hole.at)
         && edges
             .iter()
-            .all(|e| distance_to_edge(e, hole.at) > hole.radius + TOLERANCE))
+            .all(|e| distance_to_edge(e, hole.at) > hole.radius + TOLERANCE);
+    far || clear_round || (hole.shape.is_some() && shape_clear(hole, edges, points, false))
 }
 
 /// The board's closed outer contour and the openings that can be cut cleanly.
@@ -1204,14 +1355,21 @@ fn profile_with_filter(
     let mut holes = drills(board, thickness, notes)?;
     holes.sort_by(|a, b| (a.at.x - a.radius).total_cmp(&(b.at.x - b.radius)));
     let widest = holes.iter().map(|h| 2.0 * h.radius).fold(0.0, f64::max);
+    let overlapping = shaped_overlaps(&holes, widest);
+    let mut shapes_left_out: Vec<String> = Vec::new();
     let mut kept: Vec<Drill> = Vec::new();
     let (mut at_edge, mut in_cutout, mut touching, mut mixed) = (0usize, 0usize, 0usize, 0usize);
     let mut crowded = 0usize;
-    for hole in holes {
-        let clear_of_edge = inside(&outer_poly, hole.at)
+    for (hole, overlaps) in holes.into_iter().zip(overlapping) {
+        if overlaps {
+            shapes_left_out.push(shape_name(hole));
+            continue;
+        }
+        let clear_of_edge = (inside(&outer_poly, hole.at)
             && outer
                 .iter()
-                .all(|o| distance_to_edge(o, hole.at) > hole.radius + TOLERANCE);
+                .all(|o| distance_to_edge(o, hole.at) > hole.radius + TOLERANCE))
+            || (hole.shape.is_some() && shape_clear(hole, &outer, &outer_poly, true));
         if !clear_of_edge {
             at_edge = at_edge.saturating_add(1);
             continue;
@@ -1266,6 +1424,26 @@ fn profile_with_filter(
             });
         }
     }
+    if !shapes_left_out.is_empty() {
+        let more = shapes_left_out.len().saturating_sub(MAX_NAMED_SHAPES);
+        let mut named = shapes_left_out
+            .iter()
+            .take(MAX_NAMED_SHAPES)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if more > 0 {
+            named.push_str(&format!(" and {more} more"));
+        }
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{} slot or square hole(s) overlap or touch another hole and were not cut (only \
+                 round holes are cut as one opening): {named}",
+                shapes_left_out.len()
+            ),
+        });
+    }
     let cuts = merge_overlapping(kept, notes);
     let unplaced = cuts
         .iter()
@@ -1294,8 +1472,9 @@ fn profile_with_filter(
                     plated: hole.plated,
                     span: hole.span,
                     also,
+                    shape: hole.shape,
                 });
-                (circle_edges(hole.at, hole.radius), hole)
+                (hole_edges(hole), hole)
             }
             Cut::Merged {
                 members,
@@ -1852,6 +2031,10 @@ pub struct Tube {
     /// The heights `(low, high)` the tube covers, for a blind or buried hole; `None` for the
     /// whole `z0` to `z1` range given to [`tubes`].
     pub span: Option<(f64, f64)>,
+    /// The lining of a square or slot hole: its outside is this hole's outline about `at`
+    /// (turned as on the board), its inside the same outline moved in by `outer_radius -
+    /// inner_radius`, arcs kept exact. `None` for a round hole.
+    pub shape: Option<Hole>,
 }
 
 /// The lining of one merged opening: a tube following the union of overlapping circles.
@@ -1864,6 +2047,34 @@ pub struct UnionTube {
     pub wall: f64,
     /// As [`Tube::span`].
     pub span: Option<(f64, f64)>,
+}
+
+/// A tube's outside and inside walls, both counter-clockwise: two circles for a round hole, the
+/// outline of a square or slot and the same moved in by the lining's thickness for one of those.
+fn tube_walls(t: &Tube) -> Result<(Vec<Edge2>, Vec<Edge2>), StepError> {
+    let Some(shape) = t.shape else {
+        return Ok((
+            circle_edges(t.at, t.outer_radius),
+            circle_edges(t.at, t.inner_radius),
+        ));
+    };
+    let bore = shape
+        .inset(t.outer_radius - t.inner_radius)
+        .filter(|b| b.width() > 2.0 * TOLERANCE);
+    let edges = |h: Hole| contour_edges(&h.outline(t.at, 0.0));
+    match bore.map(|b| (edges(shape), edges(b))) {
+        Some((Ok(outer), Ok(inner))) => Ok((outer, inner)),
+        _ => Err(StepError::Size(format!(
+            "the lining of the {} at ({}, {}) does not fit inside it",
+            if matches!(shape, Hole::Slot { .. }) {
+                "slot"
+            } else {
+                "square hole"
+            },
+            t.at.x,
+            t.at.y
+        ))),
+    }
 }
 
 /// Writes tubes as one STEP file with one closed `MANIFOLD_SOLID_BREP` for each, all running from
@@ -1924,8 +2135,7 @@ pub fn tubes_and_unions(
                 )));
             }
         }
-        let outer = circle_edges(t.at, t.outer_radius);
-        let mut inner = circle_edges(t.at, t.inner_radius);
+        let (outer, mut inner) = tube_walls(t)?;
         reverse(&mut inner);
         let z = t.span.unwrap_or((z0, z1));
         breps.push(body(
