@@ -193,7 +193,8 @@ pub enum Hole {
     Square { side: f64, rotation_deg: f64 },
     /// A slot: two half circles of diameter `width` joined by straight sides, `length` end to
     /// end along the hole's own x axis (before `rotation_deg`). `length` is greater than
-    /// `width`; [`Hole::slot`] keeps it so.
+    /// `width`; [`Hole::slot`] keeps it so. One built with a `length` below its `width` has no
+    /// straight sides: it is a round hole of its `width`.
     Slot {
         width: f64,
         length: f64,
@@ -237,7 +238,7 @@ impl Hole {
         match *self {
             Hole::Round { diameter } => diameter,
             Hole::Square { side, .. } => side * std::f64::consts::SQRT_2,
-            Hole::Slot { length, .. } => length,
+            Hole::Slot { width, length, .. } => width.max(length),
         }
     }
 
@@ -343,7 +344,8 @@ impl Hole {
                 vec![line(a, b), line(b, c), line(c, d), line(d, a)]
             }
             Hole::Slot { width, length, .. } => {
-                let (r, d) = (width / 2.0, (length - width) / 2.0);
+                // A slot shorter than it is wide has no straight run: a round hole of its width.
+                let (r, d) = (width / 2.0, ((length - width) / 2.0).max(0.0));
                 vec![
                     line(place(-d, -r), place(d, -r)),
                     half(place(d, 0.0), r, turn - 90.0),
@@ -1094,6 +1096,26 @@ mod hole_tests {
         // from 180 to 360 (0).
         assert!(close(*c1, 10.0, 5.7) && near(*r1, 0.4) && near(*s1, 0.0) && near(*e1, 180.0));
         assert!(close(*c2, 10.0, 4.3) && near(*r2, 0.4) && near(*s2, 180.0) && near(*e2, 0.0));
+    }
+
+    #[test]
+    fn a_slot_built_shorter_than_wide_is_a_round_hole_of_its_width() {
+        let short = Hole::Slot {
+            width: 2.0,
+            length: 1.0,
+            rotation_deg: 30.0,
+        };
+        assert!(near(short.bounding_diameter(), 2.0));
+        let o = short.outline(Point { x: 5.0, y: 5.0 }, 0.0);
+        // No straight run: both lines have no length, and both half circles share the center.
+        for s in &o.segments {
+            match *s {
+                Segment::Line { from, to } => assert!(close(from, to.x, to.y), "{o:?}"),
+                Segment::Arc { center, radius, .. } => {
+                    assert!(close(center, 5.0, 5.0) && near(radius, 1.0), "{o:?}");
+                }
+            }
+        }
     }
 
     #[test]
