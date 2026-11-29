@@ -889,44 +889,243 @@ fn the_teardrops_of_td13_are_copper() -> Result<(), Box<dyn std::error::Error>> 
     Ok(())
 }
 
-/// Step 13: pad DIR (3, 8.4, plated hole 0.7, net GND) has a PlaneConnect rule of its own,
-/// Direct, ahead of the board's Relief. But neither split-plane region of this board has a net
-/// (their `/Polygons6/Data` records have no `NET` key; the layers' plane nets did not reach
-/// them), so no hole is the plane's own and Altium's Gerber of Layer 1 clears every hole alike,
-/// DIR and the GND vias included: a round clearance of the hole plus 0.508 on each side (radius
-/// 0.35 + 0.508 = 0.858), the same on Layer 2, and no relief. The reader cuts the same. This does
-/// not test Direct (plane-polygon-connect does); it pins what a plane of no net does.
+/// One flash of a negative plane Gerber: a hole in the plane's copper at `at`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Flash {
+    /// A round clearance of this diameter.
+    Round(f64),
+    /// A thermal (aperture macro primitive 7): a ring cleared from `inner` out to `outer`
+    /// (diameters) with four spokes `gap` wide, turned `rotation` degrees.
+    Thermal {
+        outer: f64,
+        inner: f64,
+        gap: f64,
+        rotation: f64,
+    },
+}
+
+/// The flashes of one of Altium's plane Gerbers in tests/gerber (format 4.4 in mm, as their
+/// headers say): round apertures `%ADDnnC,d*%` and thermals `%ADDnnTHDnn*%` whose macro is
+/// `7,0,0,outer,inner,gap,rotation*`; a flash is `D03` at the current point, which `X` and `Y`
+/// set and keep. Tracks (`D01`, `D02`) and regions (`G36`) are not flashes.
+fn gerber_flashes(name: &str) -> Result<Vec<(Point, Flash)>, Box<dyn std::error::Error>> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/gerber")
+        .join(name);
+    let text = std::fs::read_to_string(path)?;
+    assert!(text.contains("%FSLAX44Y44*%") && text.contains("%MOMM*%"));
+    let number = |s: &str| s.parse::<f64>();
+    let mut macros: std::collections::HashMap<String, Flash> = Default::default();
+    let mut apertures: std::collections::HashMap<String, Flash> = Default::default();
+    let mut pending_macro: Option<String> = None;
+    let (mut x, mut y) = (0.0, 0.0);
+    let mut current: Option<Flash> = None;
+    let mut flashes = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix("%AM").and_then(|l| l.strip_suffix('*')) {
+            pending_macro = Some(name.to_string());
+            continue;
+        }
+        if let Some(name) = pending_macro.take() {
+            let f: Vec<&str> = line.trim_end_matches('*').split(',').collect();
+            let [kind, _, _, outer, inner, gap, rotation] = f.as_slice() else {
+                return Err(format!("macro {name}: {line}").into());
+            };
+            assert_eq!(*kind, "7", "{line}");
+            macros.insert(
+                name,
+                Flash::Thermal {
+                    outer: number(outer)?,
+                    inner: number(inner)?,
+                    gap: number(gap)?,
+                    rotation: number(rotation)?,
+                },
+            );
+            continue;
+        }
+        if let Some(def) = line.strip_prefix("%ADD").and_then(|l| l.strip_suffix("*%")) {
+            let code: String = def.chars().take_while(char::is_ascii_digit).collect();
+            let rest = def.get(code.len()..).unwrap_or_default();
+            let flash = match rest.strip_prefix("C,") {
+                Some(d) => Flash::Round(number(d)?),
+                None => *macros.get(rest).ok_or(format!("no macro {rest}"))?,
+            };
+            apertures.insert(code, flash);
+            continue;
+        }
+        if line.starts_with('%') || line.starts_with("G04") {
+            continue;
+        }
+        if let Some(code) = line.strip_prefix('D').and_then(|l| l.strip_suffix('*')) {
+            if let Ok(n) = code.parse::<u32>() {
+                if n >= 10 {
+                    current = apertures.get(code).copied();
+                    continue;
+                }
+            }
+        }
+        // X and Y up to the D code.
+        let mut rest = line;
+        for (axis, value) in [('X', &mut x), ('Y', &mut y)] {
+            if let Some(after) = rest.strip_prefix(axis) {
+                let digits: String = after
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == '-')
+                    .collect();
+                *value = number(&digits)? / 10_000.0;
+                rest = after.get(digits.len()..).unwrap_or_default();
+            }
+        }
+        if rest.starts_with("D03") {
+            let flash = current.ok_or(format!("a flash with no aperture: {line}"))?;
+            flashes.push((Point { x, y }, flash));
+        }
+    }
+    Ok(flashes)
+}
+
+/// The holes the reader cuts in one plane: round clearances (center, diameter), and the relief
+/// pieces grouped by their center, each piece with its arcs' radii and the far ends of its
+/// straight sides.
+type Reliefs = Vec<(Point, Vec<(Vec<f64>, Vec<Point>)>)>;
+
+fn plane_holes(out: &ReadOutcome, plane: &str) -> Result<(Vec<(Point, f64)>, Reliefs), String> {
+    let i = layer_index(out, plane)?;
+    let mut round = Vec::new();
+    let mut reliefs: Reliefs = Vec::new();
+    for h in out.board.copper.iter().filter_map(|c| match c {
+        CopperItem::Region { layer, holes, .. } if *layer == i => Some(holes),
+        _ => None,
+    }) {
+        for hole in h {
+            let arcs: Vec<(Point, f64)> = hole
+                .segments
+                .iter()
+                .filter_map(|s| match *s {
+                    Segment::Arc { center, radius, .. } => Some((center, radius)),
+                    Segment::Line { .. } => None,
+                })
+                .collect();
+            let ends: Vec<Point> = hole
+                .segments
+                .iter()
+                .filter_map(|s| match *s {
+                    Segment::Line { from, .. } => Some(from),
+                    Segment::Arc { .. } => None,
+                })
+                .collect();
+            let Some(&(center, radius)) = arcs.first() else {
+                return Err(format!("{plane}: a hole with no arc: {hole:?}"));
+            };
+            if ends.is_empty() {
+                round.push((center, 2.0 * radius));
+                continue;
+            }
+            let piece = (arcs.iter().map(|a| a.1).collect(), ends);
+            match reliefs
+                .iter_mut()
+                .find(|(c, _)| near(c.x, center.x) && near(c.y, center.y))
+            {
+                Some((_, pieces)) => pieces.push(piece),
+                None => reliefs.push((center, vec![piece])),
+            }
+        }
+    }
+    Ok((round, reliefs))
+}
+
+/// Step 14 (README.txt): the planes have their nets, Layer 1 GND and Layer 2 +3V3, and every hole
+/// the reader cuts in them is a flash of Altium's own Gerbers of the two planes
+/// (tests/gerber/all-features.GP1 and .GP2), and every flash a hole, each to 0.001: a thermal
+/// (ring from the inner to the outer diameter, four 0.254 spokes at 45 degrees) round each hole
+/// of the plane's net, a round clearance of the hole plus 2 x 0.508 round every other, and no hole
+/// at all at DIR (3, 8.4), GND, whose own PlaneConnect rule is Direct. The README's counts: Layer
+/// 1 has 21 GND vias at 1.824 / 1.316 and the two GND header pins at 2.524 / 2.016, and 35 round
+/// clearances; Layer 2 has the 8 +3V3 vias at 1.824 / 1.316 and 51 round clearances, DIR's 1.716
+/// among them. The board cutout (radius 1.5 + the pull-back 0.508 about (46.5, 5.5)) is a region
+/// in the Gerber, not a flash; it is checked on its own above.
 #[test]
-fn a_plane_of_no_net_clears_every_hole_the_direct_pad_too() -> Result<(), Box<dyn std::error::Error>>
-{
+fn the_planes_match_altiums_gerbers() -> Result<(), Box<dyn std::error::Error>> {
     let out = read()?;
-    for plane in ["Layer 1", "Layer 2"] {
-        let i = layer_index(&out, plane)?;
-        let around: Vec<&Contour> = out
-            .board
-            .copper
+    for (plane, file, thermals, rounds) in [
+        ("Layer 1", "all-features.GP1", 23, 35),
+        ("Layer 2", "all-features.GP2", 8, 51),
+    ] {
+        let flashes = gerber_flashes(file)?;
+        let (round, reliefs) = plane_holes(&out, plane)?;
+        let round: Vec<(Point, f64)> = round
+            .into_iter()
+            .filter(|(c, d)| !(near(c.x, 46.5) && near(c.y, 5.5) && near(*d, 4.016)))
+            .collect();
+        let want_round: Vec<(Point, f64)> = flashes
             .iter()
-            .filter_map(|c| match c {
-                CopperItem::Region { layer, holes, .. } if *layer == i => Some(holes),
-                _ => None,
-            })
-            .flatten()
-            .filter(|h| {
-                points(h)
-                    .iter()
-                    .all(|p| (p.x - 3.0).abs() < 1.5 && (p.y - 8.4).abs() < 1.5)
+            .filter_map(|(at, f)| match *f {
+                Flash::Round(d) => Some((*at, d)),
+                Flash::Thermal { .. } => None,
             })
             .collect();
-        let [hole] = around.as_slice() else {
-            return Err(format!("{plane}: {around:?}").into());
-        };
-        assert!(
-            hole.segments.iter().all(|s| matches!(*s,
-                Segment::Arc { center, radius, .. }
-                    if near(center.x, 3.0) && near(center.y, 8.4) && near(radius, 0.858))),
-            "{plane}: {hole:?}"
-        );
+        assert_eq!(want_round.len(), rounds, "{plane}: Gerber round flashes");
+        assert_eq!(round.len(), rounds, "{plane}: {round:?}");
+        for (at, d) in &want_round {
+            assert!(
+                round
+                    .iter()
+                    .any(|(c, e)| near(c.x, at.x) && near(c.y, at.y) && near(*e, *d)),
+                "{plane}: no clearance of {d} at {at:?}"
+            );
+        }
+        let want_thermal: Vec<_> = flashes
+            .iter()
+            .filter(|(_, f)| matches!(f, Flash::Thermal { .. }))
+            .collect();
+        assert_eq!(want_thermal.len(), thermals, "{plane}: Gerber thermals");
+        assert_eq!(reliefs.len(), thermals, "{plane}: reliefs");
+        for (at, flash) in want_thermal {
+            let Flash::Thermal {
+                outer,
+                inner,
+                gap,
+                rotation,
+            } = *flash
+            else {
+                continue;
+            };
+            assert!(near(gap, 0.254) && near(rotation, 45.0), "{flash:?}");
+            let (_, pieces) = reliefs
+                .iter()
+                .find(|(c, _)| near(c.x, at.x) && near(c.y, at.y))
+                .ok_or(format!("{plane}: no relief at {at:?}"))?;
+            assert_eq!(pieces.len(), 4, "{plane}: relief at {at:?}");
+            for (radii, ends) in pieces {
+                let mut radii = radii.clone();
+                radii.sort_by(f64::total_cmp);
+                assert!(
+                    radii.len() == 2 && near(radii[0], inner / 2.0) && near(radii[1], outer / 2.0),
+                    "{plane} at {at:?}: {radii:?}, want {inner} / {outer}"
+                );
+                for p in ends {
+                    // Half a spoke from the nearer spoke line, y = x or y = -x through the center.
+                    let (dx, dy) = (p.x - at.x, p.y - at.y);
+                    let d = (dx - dy).abs().min((dx + dy).abs()) / 2f64.sqrt();
+                    assert!(
+                        near(d, gap / 2.0),
+                        "{plane} at {at:?}: {p:?} is {d} from a spoke"
+                    );
+                }
+            }
+        }
     }
+    // DIR: Altium flashes nothing on Layer 1 there, and the reader cuts nothing.
+    let flashes = gerber_flashes("all-features.GP1")?;
+    let dir = |p: &Point| (p.x - 3.0).abs() < 1.0 && (p.y - 8.4).abs() < 1.0;
+    assert!(!flashes.iter().any(|(at, _)| dir(at)), "a flash at DIR");
+    let (round, reliefs) = plane_holes(&out, "Layer 1")?;
+    assert!(!round.iter().any(|(c, _)| dir(c)) && !reliefs.iter().any(|(c, _)| dir(c)));
+    // On Layer 2 DIR is GND, another net: a clearance of 0.700 + 2 x 0.508.
+    let (round, _) = plane_holes(&out, "Layer 2")?;
+    assert!(round
+        .iter()
+        .any(|(c, d)| near(c.x, 3.0) && near(c.y, 8.4) && near(*d, 1.716)));
     Ok(())
 }
 
