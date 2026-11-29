@@ -90,6 +90,21 @@ class ReleaseTests(unittest.TestCase):
                     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
                     self.assertEqual(checksum, f"{digest}  {archive.name}\n")
 
+    def test_newstroke_attribution_travels_in_archive(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name in ["binary", "README.md"]:
+                (root / name).write_text(name)
+            font = root / "crates/dutchman-electronics/fonts/newstroke"
+            font.mkdir(parents=True)
+            for name in ["README.txt", "SOURCE.txt", "AUTHOR-README.txt"]:
+                (font / name).write_text("Vladimir Uryvaev (vovanium), CC0")
+            archive = release.package(root / "binary", "x86_64-unknown-linux-gnu", root)
+            with tarfile.open(archive) as contents:
+                names = {Path(n).name for n in contents.getnames()}
+                self.assertTrue({"LICENSE-newstroke-fonts.txt", "SOURCE-newstroke-fonts.txt",
+                                 "AUTHOR-newstroke-fonts.txt"}.issubset(names))
+
     def test_release_json_lists_every_archive_with_its_digest(self):
         import json
         with tempfile.TemporaryDirectory() as folder:

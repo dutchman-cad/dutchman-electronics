@@ -51,10 +51,10 @@ pub(super) const MAX_CHARS: usize = 1_000;
 const TRUETYPE_PEN: f64 = 0.1;
 
 /// One glyph: its left and right edges and its strokes, in font units.
-struct Glyph {
-    left: f64,
-    right: f64,
-    strokes: Vec<Vec<(f64, f64)>>,
+pub(super) struct Glyph {
+    pub(super) left: f64,
+    pub(super) right: f64,
+    pub(super) strokes: Vec<Vec<(f64, f64)>>,
 }
 
 /// The glyphs a stroke font is drawn with. Default has no free equivalent: it takes the Roman
@@ -66,7 +66,12 @@ fn font(which: StrokeFont) -> &'static [Glyph] {
         StrokeFont::Serif => {
             TIMES.get_or_init(|| parse(include_str!("../../fonts/hershey/timesr.jhf")))
         }
-        StrokeFont::SansSerif | StrokeFont::Default | StrokeFont::KiCad => {
+        StrokeFont::SansSerif
+        | StrokeFont::Default
+        | StrokeFont::KiCad
+        | StrokeFont::KiCadBold
+        | StrokeFont::KiCadItalic
+        | StrokeFont::KiCadBoldItalic => {
             SIMPLEX.get_or_init(|| parse(include_str!("../../fonts/hershey/rowmans.jhf")))
         }
     }
@@ -225,21 +230,61 @@ fn usable(text: &Text) -> bool {
 pub(super) fn draw(text: &Text) -> Option<Drawn> {
     let (pen, which) = match &text.font {
         TextFont::Stroke { width, font } => (*width, *font),
+        TextFont::TrueType { bold, .. } if text.line_pitch.is_some() => (
+            text.height * super::newstroke::PEN * if *bold { super::newstroke::BOLD } else { 1.0 },
+            StrokeFont::KiCad,
+        ),
         TextFont::TrueType { .. } => (text.height * TRUETYPE_PEN, StrokeFont::SansSerif),
     };
     if !usable(text) || !positive(pen) {
         return None;
     }
+    let kicad = matches!(
+        which,
+        StrokeFont::KiCad
+            | StrokeFont::KiCadBold
+            | StrokeFont::KiCadItalic
+            | StrokeFont::KiCadBoldItalic
+    );
+    let thickness = pen;
+    let pen = if kicad {
+        pen.min(text.height / 4.0)
+    } else {
+        pen
+    };
     let glyphs = font(which);
-    let question = glyphs.get(QUESTION)?;
-    let scale = text.height / CAP_UNITS;
+    let newstroke = super::newstroke::font();
+    let question = if kicad {
+        newstroke.get(&'?')?
+    } else {
+        glyphs.get(QUESTION)?
+    };
+    let cap = if kicad {
+        super::newstroke::CAP
+    } else {
+        CAP_UNITS
+    };
+    let baseline = if kicad {
+        super::newstroke::BASELINE
+    } else {
+        BASELINE
+    };
+    let scale = text.height / cap;
     // Default: every character takes a cell of one advance; its glyph is centered in it, and
     // squeezed sideways when wider than the cell. The others run on the glyphs' widths times a fitted
     // factor per kind of character ([`Tightness`]), each glyph starting at its own pen position.
     let cell = (which == StrokeFont::Default).then(|| default_advance(text.height) / scale);
     // (A TrueType text drawn in strokes keeps the glyphs' own widths: nothing was measured for it.)
     let tightness = match (&text.font, which) {
-        (TextFont::TrueType { .. }, _) | (_, StrokeFont::Default | StrokeFont::KiCad) => None,
+        (TextFont::TrueType { .. }, _)
+        | (
+            _,
+            StrokeFont::Default
+            | StrokeFont::KiCad
+            | StrokeFont::KiCadBold
+            | StrokeFont::KiCadItalic
+            | StrokeFont::KiCadBoldItalic,
+        ) => None,
         (_, StrokeFont::SansSerif) => Some(SANS_SERIF_TIGHTNESS),
         (_, StrokeFont::Serif) => Some(SERIF_TIGHTNESS),
     };
@@ -260,7 +305,9 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     };
     // First lay the glyphs out from the left end of each line's baseline, noting each line's
     // advance width; then shift every line by its anchor.
-    let line_units = text.line_pitch.map_or(LINE_UNITS, |p| p * CAP_UNITS);
+    let line_units = text
+        .line_pitch
+        .map_or(LINE_UNITS / CAP_UNITS * cap, |p| p * cap);
     let mut placed: Vec<(&Glyph, f64, f64, usize)> = Vec::new();
     let mut widths: Vec<f64> = Vec::new();
     let (mut pen_x, mut line) = (0.0f64, 0usize);
@@ -275,15 +322,24 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
             '\r' => continue,
             _ => {}
         }
-        let glyph = u32::from(c)
-            .checked_sub(FIRST)
-            .and_then(|i| usize::try_from(i).ok())
-            .and_then(|i| glyphs.get(i))
-            .unwrap_or_else(|| {
-                drawn.missing = drawn.missing.saturating_add(1);
-                question
-            });
-        let width = glyph.right - glyph.left;
+        let found = if kicad {
+            newstroke.get(&c)
+        } else {
+            u32::from(c)
+                .checked_sub(FIRST)
+                .and_then(|i| usize::try_from(i).ok())
+                .and_then(|i| glyphs.get(i))
+        };
+        let glyph = found.unwrap_or_else(|| {
+            drawn.missing = drawn.missing.saturating_add(1);
+            question
+        });
+        let width = (glyph.right - glyph.left)
+            * if kicad {
+                super::newstroke::ADVANCE
+            } else {
+                1.0
+            };
         let (squeeze, inset) = match cell {
             Some(cell) if width > cell => (cell / width, 0.0),
             Some(cell) => (1.0, (cell - width) / 2.0),
@@ -293,7 +349,24 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
         pen_x += cell.unwrap_or_else(|| width * tightness.map_or(1.0, |t| t.of(c)));
     }
     widths.push(pen_x);
-    let rise = baseline_rise(text, widths.len(), line_units * scale);
+    let rise = if kicad && text.anchor.vertical == VerticalAnchor::Center {
+        -0.4626 * text.height
+            + 0.0522 * thickness
+            + widths.len().saturating_sub(1) as f64 * line_units * scale / 2.0
+    } else {
+        baseline_rise(text, widths.len(), line_units * scale)
+    };
+    // Resolve horizontal centering from actual stroke extents, before italic shear.
+    let mut ink_bounds = vec![(f64::INFINITY, f64::NEG_INFINITY); widths.len()];
+    for &(glyph, x0, squeeze, line) in &placed {
+        if let Some((left, right)) = ink_bounds.get_mut(line) {
+            for &(x, _) in glyph.strokes.iter().flatten() {
+                let x = x0 + (x - glyph.left) * squeeze;
+                *left = left.min(x);
+                *right = right.max(x);
+            }
+        }
+    }
     for (glyph, x0, squeeze, line) in placed {
         // The line's box reaches the side gap past its advance width on each side.
         // The default anchor is the bare left end of the baseline, with no box around it.
@@ -302,16 +375,48 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
         } else {
             (TEXT_SIDE_GAP_PER_HEIGHT * text.height + TEXT_SIDE_GAP_PER_PEN * pen) / scale
         };
-        let shift = widths.get(line).map_or(0.0, |w| {
+        let mut shift = widths.get(line).map_or(0.0, |w| {
             horizontal_share(text.anchor.horizontal) * (w + 2.0 * gap) - gap
         });
+        if kicad {
+            if let Some(&(left, right)) = ink_bounds
+                .get(line)
+                .filter(|(l, r)| l.is_finite() && r.is_finite())
+            {
+                // H's library bearing is 250/1050 = 5/21 heights. Preserve each
+                // glyph's bearing; the extra offset is fitted to our left-H sweep
+                // (maximum residual 0.0019 mm). Right uses the reflected rule;
+                // no right-justified sweep was supplied. See the metrics document.
+                let offset = ((0.2382 - 5.0 / 21.0) * text.height + 0.661 * thickness) / scale;
+                shift = match text.anchor.horizontal {
+                    HorizontalAnchor::Center => (left + right) / 2.0,
+                    HorizontalAnchor::Left => -offset,
+                    HorizontalAnchor::Right => widths.get(line).copied().unwrap_or(0.0) + offset,
+                };
+            }
+        }
         for s in &glyph.strokes {
             drawn.strokes.push(
                 s.iter()
                     .map(|&(x, y)| {
                         place(
-                            (x0 - shift + (x - glyph.left) * squeeze) * scale,
-                            rise + (BASELINE - y - line as f64 * line_units) * scale,
+                            (x0 - shift
+                                + (x - glyph.left) * squeeze
+                                + if kicad
+                                    && (matches!(
+                                        text.font,
+                                        TextFont::TrueType { italic: true, .. }
+                                    ) || matches!(
+                                        which,
+                                        StrokeFont::KiCadItalic | StrokeFont::KiCadBoldItalic
+                                    ))
+                                {
+                                    -y * super::newstroke::SLANT
+                                } else {
+                                    0.0
+                                })
+                                * scale,
+                            rise + (baseline - y - line as f64 * line_units) * scale,
                         )
                     })
                     .collect(),
@@ -715,7 +820,16 @@ pub(super) fn outline(
     font: &[u8],
     budget: usize,
 ) -> Result<Option<Outlined>, FontError> {
-    let face = Face::parse(font, 0).map_err(|_| FontError)?;
+    outline_face(text, font, 0, budget)
+}
+
+pub(super) fn outline_face(
+    text: &Text,
+    font: &[u8],
+    index: u32,
+    budget: usize,
+) -> Result<Option<Outlined>, FontError> {
+    let face = Face::parse(font, index).map_err(|_| FontError)?;
     let span = f64::from(face.ascender()) - f64::from(face.descender());
     if !positive(span) {
         return Err(FontError);
@@ -873,6 +987,7 @@ mod tests {
                 width: 0.2,
                 font: board_model::StrokeFont::Default,
             },
+            knockout: false,
             component: None,
         }
     }

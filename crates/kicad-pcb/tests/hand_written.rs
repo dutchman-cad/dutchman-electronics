@@ -362,16 +362,18 @@ fn font_text(embedded: &str) -> String {
 }
 
 #[test]
-fn a_font_the_board_does_not_embed_keeps_the_stroke_font_with_a_note_naming_it() {
+fn a_font_the_board_does_not_embed_keeps_its_family_for_local_lookup() {
     let o = read(&font_text("")).unwrap();
-    assert!(matches!(
+    assert_eq!(
         o.board.texts[0].font,
-        board_model::TextFont::Stroke { .. }
-    ));
+        board_model::TextFont::TrueType {
+            name: "Test Sans".into(),
+            bold: false,
+            italic: false,
+        }
+    );
     assert!(o.fonts.is_empty());
-    assert!(o.notes.iter().any(|n| n.severity == Severity::Warning
-        && n.message.contains("\"Test Sans\"")
-        && n.message.contains("stroke font")));
+    assert!(!o.notes.iter().any(|n| n.message.contains("does not embed")));
 }
 
 #[test]
@@ -392,7 +394,7 @@ fn hostile_embedded_font_data_is_a_note_not_a_panic() {
         let o = read(&font_text(&embedded)).unwrap();
         assert!(matches!(
             o.board.texts[0].font,
-            board_model::TextFont::Stroke { .. }
+            board_model::TextFont::TrueType { .. }
         ));
         assert!(o.fonts.is_empty());
         assert!(o.notes.iter().any(|n| n.severity == Severity::Warning));
@@ -834,4 +836,21 @@ fn a_pad_with_a_back_shape_and_an_oval_drill_keeps_both() {
         near(b.0, 119.2) && near(b.1, -111.2) && near(b.2, 121.6) && near(b.3, -108.8),
         "{b:?}"
     );
+}
+
+#[test]
+fn kicad_10_knockout_layer_flag_and_child_are_equivalent() {
+    let source = include_str!("boards/text-knockout.kicad_pcb");
+    for s in [
+        source.to_owned(),
+        source.replace(
+            "(layer \"F.SilkS\" knockout)",
+            "(layer \"F.SilkS\") (knockout yes)",
+        ),
+    ] {
+        let o = read(&s).unwrap();
+        assert_eq!(o.board.texts.len(), 2);
+        assert!(o.board.texts[0].knockout);
+        assert!(!o.board.texts[1].knockout);
+    }
 }

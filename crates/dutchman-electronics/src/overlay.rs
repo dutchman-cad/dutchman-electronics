@@ -746,6 +746,56 @@ impl Pile {
     }
 }
 
+/// Knockout box margin in text heights; measured against kicad-cli; see docs/kicad-text-metrics.md.
+const KNOCKOUT_MARGIN: f64 = 1.0 / 9.0;
+
+/// Build in the text's local frame, then transform the rectangle with its glyphs.
+fn knockout(text: &board_model::Text, ink: Vec<Polygon>) -> Vec<Polygon> {
+    let (sin, cos) = text.rotation_deg.to_radians().sin_cos();
+    let mirror = if text.mirrored { -1.0 } else { 1.0 };
+    let mut bounds = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for c in ink.iter().flat_map(|p| p.exterior().coords()) {
+        let dx = c.x - text.at.x;
+        let dy = c.y - text.at.y;
+        let x = (dx * cos + dy * sin) * mirror;
+        let y = -dx * sin + dy * cos;
+        let [left, bottom, right, top] = &mut bounds;
+        *left = left.min(x);
+        *bottom = bottom.min(y);
+        *right = right.max(x);
+        *top = top.max(y);
+    }
+    let [left, bottom, right, top] = bounds;
+    if !bounds.iter().all(|n| n.is_finite()) {
+        return Vec::new();
+    }
+    let pen = match text.font {
+        board_model::TextFont::Stroke { width, .. } => width.min(text.height / 4.0),
+        _ => text.height * 0.1,
+    };
+    let margin = (text.height * KNOCKOUT_MARGIN).max(pen / 2.0);
+    let world = |x: f64, y: f64| Coord {
+        x: text.at.x + x * mirror * cos - y * sin,
+        y: text.at.y + x * mirror * sin + y * cos,
+    };
+    let rectangle = Polygon::new(
+        LineString::new(vec![
+            world(left - margin, bottom - margin),
+            world(right + margin, bottom - margin),
+            world(right + margin, top + margin),
+            world(left - margin, top + margin),
+            world(left - margin, bottom - margin),
+        ]),
+        vec![],
+    );
+    rectangle.difference(&geo::unary_union(&ink)).0
+}
+
 /// What happened to a board's texts, for the notes.
 #[derive(Default)]
 struct TextCounts {
@@ -1087,6 +1137,85 @@ fn overlays_within_mask(
     hole_budget: usize,
     face_budget: usize,
 ) -> (Vec<Value>, Vec<Value>) {
+    overlays_with_system_fonts_and_budget(
+        board,
+        fonts,
+        thickness,
+        board_part,
+        copper,
+        mask_mode,
+        text_budget,
+        hole_budget,
+        face_budget,
+        &if cfg!(test) {
+            SystemFonts::default()
+        } else {
+            SystemFonts::native()
+        },
+    )
+}
+
+/// Draws with explicit system font roots; use empty roots for reproducible output.
+pub fn overlays_with_system_fonts(
+    board: &Board,
+    fonts: &[EmbeddedFont],
+    thickness: f64,
+    board_part: &str,
+    copper: Copper,
+    system: &SystemFonts,
+) -> (Vec<Value>, Vec<Value>) {
+    overlays_with_system_fonts_and_budget(
+        board,
+        fonts,
+        thickness,
+        board_part,
+        copper,
+        Mask::Conformal,
+        MAX_TEXT_SEGMENTS,
+        MAX_HOLE_VERTICES,
+        MAX_SOLID_FACES,
+        system,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn overlays_with_system_fonts_and_budget(
+    board: &Board,
+    fonts: &[EmbeddedFont],
+    thickness: f64,
+    board_part: &str,
+    copper: Copper,
+    mask_mode: Mask,
+    text_budget: usize,
+    hole_budget: usize,
+    face_budget: usize,
+    system: &SystemFonts,
+) -> (Vec<Value>, Vec<Value>) {
+    let mut local_fonts = Vec::new();
+    let mut local_notes = Vec::new();
+    // Resolve each distinct family/style once, within a small total memory budget.
+    let mut requested = Vec::new();
+    let mut font_bytes = 0usize;
+    for t in board.texts.iter().take(MAX_ITEMS) {
+        if !matches!(t.font, TextFont::TrueType { .. })
+            || t.line_pitch.is_none()
+            || fonts.iter().any(|f| f.serves(&t.font))
+            || requested.contains(&t.font)
+        {
+            continue;
+        }
+        if requested.len() >= MAX_FONT_NOTES {
+            break;
+        }
+        requested.push(t.font.clone());
+        if let Some(face) = system.find(&t.font) {
+            font_bytes = font_bytes.saturating_add(face.data.len());
+            if font_bytes <= 64 << 20 {
+                local_notes.push(json!({"severity":"Info", "message":format!("font {:?} drawn using {}", t.font, face.path.display())}));
+                local_fonts.push((t.font.clone(), face));
+            }
+        }
+    }
     let top = SideFaces::default();
     let bottom = SideFaces::default();
     // The drills of pads cut copper, mask and silkscreen. A tented via side (the file says so, or
@@ -1542,8 +1671,15 @@ fn overlays_within_mask(
         // whose font is missing or unusable falls back to strokes.
         let mut unreadable = false;
         if let TextFont::TrueType { .. } = &t.font {
-            if let Some(font) = fonts.iter().find(|f| f.serves(&t.font)) {
-                match text::outline(t, &font.data, budget) {
+            let embedded = fonts.iter().find(|f| f.serves(&t.font));
+            let local = local_fonts.iter().find(|(wanted, _)| wanted == &t.font);
+            let outlined = embedded
+                .map(|font| text::outline(t, &font.data, budget))
+                .or_else(|| {
+                    local.map(|(_, face)| text::outline_face(t, &face.data, face.index, budget))
+                });
+            if let Some(outlined) = outlined {
+                match outlined {
                     Ok(Some(o)) => {
                         budget = budget.saturating_sub(o.points);
                         texts.cut = texts.cut.saturating_add(o.cut);
@@ -1551,7 +1687,11 @@ fn overlays_within_mask(
                         texts.glyphs_over_budget =
                             texts.glyphs_over_budget.saturating_add(o.over_budget);
                         texts.glyphs_failed = texts.glyphs_failed.saturating_add(o.failed);
-                        pile.outlined.extend(o.areas);
+                        if t.knockout {
+                            pile.outlined.extend(knockout(t, o.areas));
+                        } else {
+                            pile.outlined.extend(o.areas);
+                        }
                         texts.outlined = texts.outlined.saturating_add(1);
                         continue;
                     }
@@ -1570,9 +1710,14 @@ fn overlays_within_mask(
         texts.missing = texts.missing.saturating_add(drawn.missing);
         texts.cut = texts.cut.saturating_add(drawn.cut);
         let (mut added, mut failed) = (0usize, 0usize);
+        let mut glyph_ink = Vec::new();
         let mut segment = |a: Point, b: Point| match stroke(a, b, drawn.pen) {
             Some(p) => {
-                pile.polygons.push(p);
+                if t.knockout {
+                    glyph_ink.push(p);
+                } else {
+                    pile.polygons.push(p);
+                }
                 added = added.saturating_add(1);
             }
             None => failed = failed.saturating_add(1),
@@ -1589,9 +1734,25 @@ fn overlays_within_mask(
                 }
             }
         }
+        if t.knockout && added > 0 {
+            pile.outlined.extend(knockout(t, glyph_ink));
+        }
         budget = budget.saturating_sub(added.saturating_add(failed));
         if added > 0 {
-            texts.drawn = texts.drawn.saturating_add(1);
+            if t.line_pitch.is_none()
+                && !matches!(
+                    t.font,
+                    TextFont::Stroke {
+                        font: board_model::StrokeFont::KiCad
+                            | board_model::StrokeFont::KiCadBold
+                            | board_model::StrokeFont::KiCadItalic
+                            | board_model::StrokeFont::KiCadBoldItalic,
+                        ..
+                    }
+                )
+            {
+                texts.drawn = texts.drawn.saturating_add(1);
+            }
             if let TextFont::TrueType { name, .. } = &t.font {
                 let n = texts
                     .truetype
@@ -2179,6 +2340,10 @@ fn overlays_within_mask(
         }));
     }
     for ((font, unreadable), n) in texts.truetype.iter().take(MAX_FONT_NOTES) {
+        if !*unreadable {
+            notes.push(json!({"severity":"Degraded", "message":format!("TrueType font \"{font}\": the board does not embed the font; font {font} not found on this computer, drawn with the stroke font")}));
+            continue;
+        }
         let why = if *unreadable {
             "the board's copy of the font cannot be read"
         } else {
@@ -2218,9 +2383,13 @@ fn overlays_within_mask(
             ),
         }));
     }
+    notes.extend(local_notes);
     (out, notes)
 }
 
+mod newstroke;
+mod system_fonts;
+pub use system_fonts::SystemFonts;
 mod text;
 mod thin;
 

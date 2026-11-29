@@ -500,6 +500,8 @@ pub enum Graphic {
 /// Text on a layer (silkscreen labels, copper text).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Text {
+    /// Draw the glyphs as openings in a filled text box (inverted silkscreen).
+    pub knockout: bool,
     pub layer: usize,
     pub at: Point,
     pub content: String,
@@ -620,6 +622,12 @@ pub enum StrokeFont {
     Serif,
     /// KiCad's stroke font (its default "KiCad Font"), drawn at the glyphs' own advances.
     KiCad,
+    /// KiCad bold stroke glyphs (an explicit pen width is retained).
+    KiCadBold,
+    /// KiCad stroke glyphs with an italic shear.
+    KiCadItalic,
+    /// KiCad stroke glyphs with a heavier pen and italic shear.
+    KiCadBoldItalic,
 }
 
 /// Where a 3D model for a component comes from.

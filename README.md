@@ -180,3 +180,11 @@ New here? Read [CONTRIBUTING.md](CONTRIBUTING.md). Working with an AI? Point it 
 ## License
 
 Apache-2.0, the same as Dutchman. See [LICENSE](LICENSE). The one dependency so far, `cfb`, is MIT.
+
+KiCad default text uses Vladimir Uryvaev's CC0 newstroke glyph data. Its sizing
+and placement follow measurements from our own KiCad 10.0.8 boards; see [text metrics](docs/kicad-text-metrics.md).
+Named TrueType faces that are not embedded are looked up by family and style
+in the computer's native font folders. We use those files locally and never
+include them in an exported package. Missing faces fall back to stroke text.
+For reproducible runs and testing, set
+`DUTCHMAN_ELECTRONICS_SYSTEM_FONTS=none` to disable that lookup.

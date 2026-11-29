@@ -973,6 +973,7 @@ fn text_on(layer: usize, content: &str, height: f64, at: Point) -> board_model::
             width: 0.2,
             font: board_model::StrokeFont::Default,
         },
+        knockout: false,
         component: None,
     }
 }
@@ -3581,4 +3582,101 @@ fn a_shrunk_opening_covers_a_slot_hole() {
     let (list, _) = overlays(&b, 1.6, "Board");
     let mask = area(&whole(&list, "Solder mask top"));
     assert!((mask - (200.0 - 2.2 * 0.8)).abs() < 0.01, "{mask}");
+}
+
+#[test]
+fn missing_local_face_is_noted_when_drawing_with_lookup_disabled() {
+    let mut b = board(vec![], vec![]);
+    b.texts.push(board_model::Text {
+        layer: 3,
+        at: p(2.0, 2.0),
+        content: "A".into(),
+        height: 1.0,
+        rotation_deg: 0.0,
+        mirrored: false,
+        anchor: Default::default(),
+        line_pitch: Some(board_model::KICAD_LINE_PITCH),
+        font: TextFont::TrueType {
+            name: "Our missing family".into(),
+            bold: false,
+            italic: false,
+        },
+        knockout: false,
+        component: None,
+    });
+    let (drawn, notes) = super::overlays_with_system_fonts(
+        &b,
+        &[],
+        1.6,
+        "board",
+        Copper::Outer,
+        &SystemFonts::default(),
+    );
+    assert!(!drawn.is_empty());
+    assert!(notes
+        .iter()
+        .any(|n| n["message"].as_str().is_some_and(|s| s.contains(
+            "font Our missing family not found on this computer, drawn with the stroke font"
+        ))));
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn knockout_fixture_draws_a_grown_box_with_letter_openings() {
+    use board_model::InputFormat;
+    use geo::{BoundingRect, Contains};
+    let source = include_bytes!("../../../kicad-pcb/tests/boards/text-knockout.kicad_pcb");
+    let o = kicad_pcb::KiCad.read(source).unwrap();
+    let mut t = o.board.texts[0].clone();
+    // Check local geometry for rotation and mirroring, as well as the actual overlay output.
+    for (angle, mirror) in [(0.0, false), (30.0, false), (90.0, true)] {
+        t.rotation_deg = angle;
+        t.mirrored = mirror;
+        let d = text::draw(&t).unwrap();
+        let glyphs: Vec<_> = d
+            .strokes
+            .iter()
+            .flat_map(|s| s.windows(2))
+            .filter_map(|p| stroke(p[0], p[1], d.pen))
+            .collect();
+        let result = knockout(&t, glyphs.clone());
+        // A has a counter: the box and the filled island inside its opening.
+        assert_eq!(result.len(), 2);
+        let rectangle = result.iter().find(|p| !p.interiors().is_empty()).unwrap();
+        // The actual ink is excluded, including the center of a glyph stroke.
+        let first = glyphs[0].exterior().0[0];
+        assert!(!rectangle.contains(&geo::Point::new(first.x, first.y)));
+        if angle == 0.0 {
+            let ink = geo::unary_union(&glyphs).bounding_rect().unwrap();
+            let outer = rectangle.bounding_rect().unwrap();
+            let margin = (t.height / 9.0).max(d.pen / 2.0);
+            assert!((outer.min().x - (ink.min().x - margin)).abs() < 1e-9);
+            assert!((outer.min().y - (ink.min().y - margin)).abs() < 1e-9);
+            assert!((outer.max().x - (ink.max().x + margin)).abs() < 1e-9);
+            assert!((outer.max().y - (ink.max().y + margin)).abs() < 1e-9);
+        }
+    }
+    let mut inverted = o.board.clone();
+    inverted.texts.truncate(1);
+    let (drawn, _) = super::overlays_with_system_fonts(
+        &inverted,
+        &[],
+        1.6,
+        "board",
+        Copper::Outer,
+        &SystemFonts::default(),
+    );
+    assert!(drawn
+        .iter()
+        .filter(|v| v["kind"] == "silkscreen")
+        .any(|v| v["areas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| !a["holes"].as_array().unwrap().is_empty())));
+    let normal = &o.board.texts[1];
+    let before = text::draw(normal).unwrap();
+    let mut copied = normal.clone();
+    copied.knockout = true;
+    assert_eq!(before.strokes, text::draw(&copied).unwrap().strokes);
 }

@@ -1,0 +1,10 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We wrote this small KiCad 10 (file version 20250826) board by hand to test text
+knockout flags. We have not re-saved or measured it with kicad-cli.
+Outline: rectangle from (0, 0) to (30, 20) mm, thickness 1.6 mm.
+Two centered A texts on F.SilkS, height 2 mm, pen 0.2 mm, angle 0 degrees:
+- (5, 5) mm: layer node carries knockout.
+- (15, 5) mm: ordinary text.
+We also test the equivalent (knockout yes) child by replacing the layer flag.
+Our provisional box margin is 0.4 mm on each side (one fifth of text height).
