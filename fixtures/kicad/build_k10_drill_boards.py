@@ -82,8 +82,10 @@ def slot_pad(fp, number, x, size, drill, shape=pcbnew.PAD_SHAPE_OVAL, rot=0.0, o
 #     center;
 #   5 at (16,0): unplated, no number, oval 2.4 x 1.0, oval drill 2.4 x 1.0;
 #   6 at (-15,8), turned 90: as pad 4 (rectangle 3 x 2, oval drill 1.6 x 0.8, offset (0.4, 0)).
-# U2 flipped to the bottom at (25,22), turned 30, two plated pads: 1 at (-4,0), oval pad 3 x 1.6,
-# oval drill 2 x 0.8; 2 at (4,0), oval pad 1.6 x 3, oval drill 0.8 x 2.
+# U2 flipped to the bottom at (25,22), turned 30, three plated pads: 1 at (-4,0), oval pad 3 x 1.6,
+# oval drill 2 x 0.8; 2 at (4,0), oval pad 1.6 x 3, oval drill 0.8 x 2; 3 at (0,5), as pad 4 of U1
+# (rectangle 3 x 2, oval drill 1.6 x 0.8, offset (0.4, 0)), so the offset is mirrored with the
+# footprint.
 b = new_board()
 
 
@@ -100,6 +102,8 @@ def u1(fp):
 def u2(fp):
     slot_pad(fp, "1", -4, (3, 1.6), (2, 0.8))
     slot_pad(fp, "2", 4, (1.6, 3), (0.8, 2))
+    d = slot_pad(fp, "3", 0, (3, 2), (1.6, 0.8), shape=pcbnew.PAD_SHAPE_RECT, offset=(0.4, 0))
+    d.SetPosition(mm(0, 5))
 
 
 footprint(b, "U1", (25, 10), 0.0, False, u1)

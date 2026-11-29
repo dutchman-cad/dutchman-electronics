@@ -189,7 +189,7 @@ fn the_notes_say_what_was_read() {
         messages,
         [
             "2 oval drill(s) longer along the pad's y axis than its x axis were read as slots turned 90 degrees in the pad",
-            "2 pad(s) whose copper is set off from the hole (a drill offset) were drawn as outlines where the copper lies; the hole stays at the pad's position",
+            "3 pad(s) whose copper is set off from the hole (a drill offset) were drawn as outlines where the copper lies; the hole stays at the pad's position",
         ]
     );
 }
