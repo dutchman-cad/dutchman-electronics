@@ -1242,19 +1242,63 @@ fn quad(name: &str, pads: &[StdPad], exposed: Option<&StdPad>) -> Option<Standar
 
 // --- Pin headers -----------------------------------------------------------------------------
 
+// These connector families need bodies other than a plain pin header. Match substrings of the
+// lowercased footprint name; the PH/EH/VH/SH/ZH/PA markers keep their separator to avoid
+// matching ordinary header names.
+const HEADER_LOOKALIKES: &[&str] = &[
+    "jst",
+    "molex",
+    "xh",
+    "ph_",
+    "_ph",
+    "eh_",
+    "vh_",
+    "sh_",
+    "zh_",
+    "pa_",
+    "picoblade",
+    "microfit",
+    "micro-fit",
+    "minifit",
+    "mini-fit",
+    "kk",
+    "terminal",
+    "terminalblock",
+    "screw",
+    "phoenix",
+    "wago",
+    "usb",
+    "barrel",
+    "jack",
+    "rj45",
+    "rj11",
+    "dsub",
+    "d-sub",
+    "idc",
+    "box",
+    "shrouded",
+    "fpc",
+    "ffc",
+];
+
 /// A 2.54 mm (0.100 inch) pin header, one or two rows. No standard fixes the numbers; these are
 /// the common 0.100 inch header's: a black plastic strip 2.54 mm to a pin and 2.5 mm high, and
 /// 0.64 mm (0.025 inch) square gold pins from 3.0 mm below the board to 6.0 mm above the
 /// plastic. Recognized from through-hole pads on a 2.54 mm grid in one or two rows, in a part
 /// whose designator (J, P, H, X, CN, CON, JP) or footprint name (header, pin, conn, socket)
-/// says it is a connector.
+/// says it is a connector, unless its footprint names another connector family. We allow only
+/// 0.02 mm of variation in the pitch and two-row spacing: 2.50 mm connectors (JST XH and
+/// others) are 0.04 mm away from 2.54 mm.
 fn header(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
     let d = designator.trim().to_ascii_uppercase();
     let by_designator = ["J", "P", "H", "X", "CN", "CON", "JP"]
         .iter()
         .any(|p| d.starts_with(p));
     let by_name = has(name, &["header", "hdr", "pin", "conn", "socket"]);
-    if !(by_designator || by_name) || has(name, &["dip", "led", "cap", "res", "xtal"]) {
+    if !(by_designator || by_name)
+        || has(name, &["dip", "led", "cap", "res", "xtal"])
+        || HEADER_LOOKALIKES.iter().any(|family| name.contains(family))
+    {
         return None;
     }
     if pads.len() < 2 || !pads.iter().all(|p| p.through) {
@@ -1282,7 +1326,7 @@ fn header(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
             [a] => a.along.len() >= 2,
             [a, b] => {
                 a.along.len() == b.along.len()
-                    && (((b.cross - a.cross).abs() - PITCH).abs() < 0.06)
+                    && (((b.cross - a.cross).abs() - PITCH).abs() < 0.02)
                     && a.along
                         .iter()
                         .zip(&b.along)
@@ -1294,7 +1338,7 @@ fn header(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
             continue;
         }
         let spaced = r.iter().all(|row| {
-            row.along.len() < 2 || pitch(&row.along).is_some_and(|p| (p - PITCH).abs() < 0.06)
+            row.along.len() < 2 || pitch(&row.along).is_some_and(|p| (p - PITCH).abs() < 0.02)
         });
         if !spaced {
             continue;
@@ -1804,6 +1848,81 @@ mod tests {
         assert!(recognize("R1", "AXIAL", &one).is_none());
         let wide: Vec<StdPad> = (0..4).map(|i| thru(i as f64 * 5.08, 0.0)).collect();
         assert!(recognize("J1", "", &wide).is_none());
+    }
+
+    #[test]
+    fn header_names_refuse_other_connector_families() {
+        let jst = "Connector_JST:JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical";
+        for pitch in [2.50, 2.54] {
+            let pads: Vec<StdPad> = (0..4).map(|i| thru(f64::from(i) * pitch, 0.0)).collect();
+            assert!(recognize("J1", jst, &pads).is_none(), "{pitch}");
+        }
+        let pads: Vec<StdPad> = (0..4).map(|i| thru(f64::from(i) * 2.54, 0.0)).collect();
+        for name in [
+            "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
+            "PinHeader_1x04_P2.54mm_Vertical",
+            "Header",
+            "Conn_01x04",
+        ] {
+            assert_eq!(
+                recognize("J1", name, &pads).unwrap().package,
+                "1x4 pin header, 2.54 mm",
+                "{name}"
+            );
+        }
+        // Every refusal also applies at header pitch, including names in mixed case.
+        for family in HEADER_LOOKALIKES {
+            let name = format!("Conn_{}_1x04", family.to_ascii_uppercase());
+            assert!(recognize("J1", &name, &pads).is_none(), "{name}");
+        }
+        let idc: Vec<StdPad> = (0..5)
+            .flat_map(|i| {
+                [
+                    thru(f64::from(i) * 2.54, 0.0),
+                    thru(f64::from(i) * 2.54, 2.54),
+                ]
+            })
+            .collect();
+        assert!(recognize(
+            "J1",
+            "Connector_IDC:IDC-Header_2x05_P2.54mm_Vertical_Box",
+            &idc
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn header_pitch_and_row_spacing_exclude_2_50_mm_connectors() {
+        // Distances from 2.54 mm: 2.555 differs by 0.015 (accepted); 2.57 by 0.03
+        // and 2.50 by 0.04 (refused). Check each spacing independently in both orientations.
+        for (spacing, accepted) in [(2.54, true), (2.555, true), (2.57, false), (2.50, false)] {
+            for horizontal in [true, false] {
+                let pad = |along, cross| {
+                    if horizontal {
+                        thru(along, cross)
+                    } else {
+                        thru(cross, along)
+                    }
+                };
+                let one: Vec<StdPad> = (0..4).map(|i| pad(f64::from(i) * spacing, 0.0)).collect();
+                assert_eq!(recognize("J1", "Header", &one).is_some(), accepted);
+                for (pitch, separation) in [(spacing, 2.54), (2.54, spacing)] {
+                    let two: Vec<StdPad> = (0..5)
+                        .flat_map(|i| {
+                            [
+                                pad(f64::from(i) * pitch, 0.0),
+                                pad(f64::from(i) * pitch, separation),
+                            ]
+                        })
+                        .collect();
+                    assert_eq!(
+                        recognize("J1", "Header", &two).is_some(),
+                        accepted,
+                        "pitch {pitch}, separation {separation}, horizontal {horizontal}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
