@@ -3,6 +3,12 @@
 //! Everything here follows KiCad's published file-format documentation (see README.md for the
 //! pages) and our own test boards. Lengths in the file are millimeters with Y pointing down; the
 //! model has Y pointing up, so every Y changes sign here and nowhere else.
+//!
+//! Pad drills follow the documentation's "Pad Drill Definition"
+//! (https://dev-docs.kicad.org/en/file-formats/sexpr-intro/#_pad_drill_definition):
+//! `(drill [oval] DIAMETER [WIDTH] [(offset X Y)])`. An oval drill is a slot, its DIAMETER along
+//! the pad's x axis and its WIDTH along its y axis; a drill offset leaves the hole at the pad's
+//! position and moves the copper. Both are checked against KiCad on `k10-oval-drills`.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -1320,24 +1326,45 @@ impl Reader {
                 PadShape::Rectangle
             }
         };
+        // The drill, as KiCad's file-format documentation gives it ("Pad Drill Definition",
+        // https://dev-docs.kicad.org/en/file-formats/sexpr-intro/#_pad_drill_definition):
+        // `(drill [oval] DIAMETER [WIDTH] [(offset X Y)])`, WIDTH being the slot's width for an
+        // oval drill and the offset measured from the center of the pad. On our board
+        // k10-oval-drills, read back with KiCad, DIAMETER is the slot's size along the pad's own x
+        // axis and WIDTH along its y axis, as in `(size X Y)` (`(drill oval 2 0.8)` is KiCad's
+        // slot from x = -0.6 to 0.6, 0.8 wide), and the hole stays at the pad's `at` while KiCad
+        // draws the copper `offset` away from it, in the pad's frame.
         let drill_node = pad.child("drill");
-        let drill = drill_node.and_then(|d| match d.args().first() {
-            Some(Node::Atom(w)) if w == "oval" => {
-                self.tally.add(
-                    Severity::Info,
-                    "slotted hole(s) were read as round holes as wide as the slot's narrow side",
-                );
-                Some(d.num(1)?.min(d.num(2)?))
+        let (hole, quarter) = match drill_node.map(|d| (d.args().first(), d)) {
+            Some((Some(Node::Atom(w)), d)) if w == "oval" => {
+                match (d.num(1).filter(|x| *x > 0.0), d.num(2).filter(|y| *y > 0.0)) {
+                    (Some(x), Some(y)) => {
+                        let (h, quarter) = Hole::slot(y, x, 0.0);
+                        (Some(h), quarter)
+                    }
+                    (Some(x), None) => (Some(Hole::Round { diameter: x }), false),
+                    _ => (None, false),
+                }
             }
-            _ => d.num(0),
-        });
-        if drill_node.is_some_and(|d| d.child("offset").is_some()) {
+            Some((_, d)) => (
+                d.num(0)
+                    .filter(|x| *x > 0.0)
+                    .map(|diameter| Hole::Round { diameter }),
+                false,
+            ),
+            None => (None, false),
+        };
+        if quarter {
             self.tally.add(
-                Severity::Warning,
-                "pad hole(s) set off-center in their pad were drawn centered (the offset is not read)",
+                Severity::Info,
+                "oval drill(s) longer along the pad's y axis than its x axis were read as slots turned 90 degrees in the pad",
             );
         }
-        let drill = drill.filter(|d| *d > 0.0);
+        let offset = drill_node
+            .and_then(|d| d.child("offset"))
+            .and_then(Node::pair)
+            .filter(|(x, y)| x.is_finite() && y.is_finite() && (x.abs() > 1e-9 || y.abs() > 1e-9));
+        let drill = hole.map(|h| h.width());
         let plated = kind == "thru_hole" && drill.is_some();
         // The copper layers the pad has copper on.
         let mut targets: Vec<usize> = Vec::new();
@@ -1380,17 +1407,53 @@ impl Reader {
             .and_then(|m| m.num(0))
             .filter(|m| m.is_finite())
             .or(footprint_margin);
+        // A drill offset moves the copper off the hole: the pad is then drawn as its outline where
+        // the copper lies, with the hole on the pad's position. The offset is in the pad's frame
+        // (Y down in the file), turned with the pad.
+        let copper_center = match offset {
+            Some((ox, oy)) => {
+                let (sin, cos) = rotation_deg.to_radians().sin_cos();
+                let (x, y) = (ox, -oy);
+                self.tally.add(
+                    Severity::Info,
+                    "pad(s) whose copper is set off from the hole (a drill offset) were drawn as outlines where the copper lies; the hole stays at the pad's position",
+                );
+                Point {
+                    x: center.x + x * cos - y * sin,
+                    y: center.y + x * sin + y * cos,
+                }
+            }
+            None => center,
+        };
+        let polygon = match (polygon, offset) {
+            (None, Some(_)) => Some(vec![plain_outline(shape, sx, sy)]),
+            (p, _) => p,
+        };
         for layer in targets {
             if let Some(shapes) = &polygon {
+                // A polygon pad has no turn of its own: its hole's turn is the pad's plus the
+                // hole's own.
+                let hole = hole.map(|h| match h {
+                    Hole::Slot {
+                        width,
+                        length,
+                        rotation_deg: r,
+                    } => Hole::Slot {
+                        width,
+                        length,
+                        rotation_deg: (r + rotation_deg).rem_euclid(360.0),
+                    },
+                    other => other,
+                });
                 self.copper.push(CopperItem::PolygonPad {
                     bottom: None,
                     layer,
                     at: center,
                     shapes: shapes
                         .iter()
-                        .map(|c| padshape::placed(c, center, rotation_deg))
+                        .map(|c| padshape::placed(c, copper_center, rotation_deg))
                         .collect(),
-                    hole: drill.map(|diameter| Hole::Round { diameter }),
+                    hole,
                     plated,
                     owner: owner.map(str::to_string),
                     tented: [None, None],
@@ -1406,7 +1469,7 @@ impl Reader {
                 size_x: sx,
                 size_y: sy,
                 rotation_deg,
-                hole: drill.map(|diameter| Hole::Round { diameter }),
+                hole,
                 plated,
                 owner: owner.map(str::to_string),
                 tented: [None, None],
@@ -1417,6 +1480,19 @@ impl Reader {
             self.tally
                 .add(Severity::Dropped, "pad(s) with no copper layer and no hole");
         }
+    }
+}
+
+/// A plain pad shape `w` by `h` as a contour in the pad's frame.
+fn plain_outline(shape: PadShape, w: f64, h: f64) -> Contour {
+    let none = padshape::Corners::default();
+    match shape {
+        PadShape::Round => padshape::circle(Point { x: 0.0, y: 0.0 }, w / 2.0),
+        PadShape::Oval => padshape::rounded_chamfered_rect(w, h, w.min(h) / 2.0, 0.0, none),
+        PadShape::RoundedRectangle { radius_ratio } => {
+            padshape::rounded_chamfered_rect(w, h, radius_ratio * w.min(h), 0.0, none)
+        }
+        _ => padshape::rounded_chamfered_rect(w, h, 0.0, 0.0, none),
     }
 }
 

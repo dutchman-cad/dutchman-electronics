@@ -182,23 +182,51 @@ fn absurdly_big_numbers_drop_their_items_with_a_note() {
 }
 
 #[test]
-fn a_slotted_hole_is_as_wide_as_its_narrow_side_and_an_offset_is_noted() {
+fn an_oval_drill_is_a_slot_and_its_offset_moves_the_copper() {
+    // A 3 x 2 oval pad at (10, 10) with `(drill oval 1.2 0.8 (offset 0.3 0))`: a slot 1.2 long
+    // and 0.8 wide along the pad's x, at the pad's position, and the copper 0.3 to the right.
     let text = format!(
-        "{HEAD}(footprint \"lib:J\" (layer \"F.Cu\") (at 10 10)\n\
-           (property \"Reference\" \"J1\" (at 0 0 0) (layer \"F.SilkS\") (effects (font (size 1 1))))\n\
-           (pad \"1\" thru_hole oval (at 0 0) (size 3 2) (drill oval 1.2 0.8 (offset 0.3 0)) (layers \"*.Cu\")))\n)"
+        "{HEAD}(footprint \"lib:J\" (layer \"F.Cu\") (at 10 10)
+           (property \"Reference\" \"J1\" (at 0 0 0) (layer \"F.SilkS\") (effects (font (size 1 1))))
+           (pad \"1\" thru_hole oval (at 0 0) (size 3 2) (drill oval 1.2 0.8 (offset 0.3 0)) (layers \"*.Cu\")))
+)"
     );
     let o = read(&text).unwrap();
-    let drill = o.board.copper.iter().find_map(|c| match c {
-        board_model::CopperItem::Pad { hole, .. } => hole.and_then(|h| h.round_diameter()),
-        _ => None,
-    });
-    assert_eq!(drill, Some(0.8));
-    assert!(o.notes.iter().any(|n| n.message.contains("narrow side")));
-    assert!(o
-        .notes
+    let (at, hole, box_x) = o
+        .board
+        .copper
         .iter()
-        .any(|n| n.severity == Severity::Warning && n.message.contains("off-center")));
+        .find_map(|c| match c {
+            board_model::CopperItem::PolygonPad {
+                at, hole, shapes, ..
+            } => {
+                let xs: Vec<f64> = shapes
+                    .iter()
+                    .flat_map(|s| s.segments.iter())
+                    .map(|s| match s {
+                        board_model::Segment::Line { from, .. } => from.x,
+                        board_model::Segment::Arc { center, radius, .. } => center.x + radius,
+                    })
+                    .collect();
+                let right = xs.iter().copied().fold(f64::MIN, f64::max);
+                Some((*at, *hole, right))
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!((at.x - 10.0).abs() < 1e-9 && (at.y + 10.0).abs() < 1e-9);
+    assert_eq!(
+        hole,
+        Some(board_model::Hole::Slot {
+            width: 0.8,
+            length: 1.2,
+            rotation_deg: 0.0
+        })
+    );
+    // The copper's right edge: 10 + 0.3 + 1.5.
+    assert!((box_x - 11.8).abs() < 1e-9, "{box_x}");
+    assert!(o.notes.iter().any(|n| n.message.contains("drill offset")));
+    assert!(!o.notes.iter().any(|n| n.message.contains("narrow side")));
 }
 
 #[test]

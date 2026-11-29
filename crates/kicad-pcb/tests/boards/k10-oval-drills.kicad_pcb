@@ -89,12 +89,12 @@
 	)
 	(footprint "test:Slots"
 		(layer "F.Cu")
-		(uuid "aca490ff-d69a-4f3c-821c-41c76cd2fa5b")
+		(uuid "57071a40-d1a8-42f6-9fa9-5947a9d1e736")
 		(at 125 110)
 		(property "Reference" "U1"
 			(at 0 0 0)
 			(layer "F.SilkS")
-			(uuid "81f705e7-b4ea-4258-b0ca-1520eaeeff75")
+			(uuid "f312a7b4-50ab-46b0-9dee-566fec99f58a")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -104,7 +104,7 @@
 		(property "Value" ""
 			(at 0 0 0)
 			(layer "F.Fab")
-			(uuid "90aadf31-3c8f-49ff-8342-6043ad450aeb")
+			(uuid "e4f2ae7b-c97c-4173-9af2-ddf343219f71")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -115,7 +115,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "cfefc9a0-899a-46d3-934f-13149e2e6eda")
+			(uuid "6c2db654-ac46-4333-889e-570f1451e593")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -126,7 +126,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "432084ee-1d0c-4183-a77b-d88cc23ee19f")
+			(uuid "5ff98806-f6bc-4691-b810-26c730393c63")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -140,7 +140,7 @@
 			(drill oval 2.4 1)
 			(layers "*.Cu" "*.Mask")
 			(thermal_bridge_angle 45)
-			(uuid "baa7af05-3768-4c14-8170-43edab2a0868")
+			(uuid "726320d5-0be8-467d-8930-472e0ee7fc1a")
 		)
 		(pad "1" thru_hole oval
 			(at -15 0)
@@ -149,7 +149,7 @@
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
 			(thermal_bridge_angle 45)
-			(uuid "eac3bff7-d110-4845-bdf5-42be16777c17")
+			(uuid "6db17cca-0fa7-4fba-8c76-5343e406dfd4")
 		)
 		(pad "2" thru_hole oval
 			(at -7 0)
@@ -158,7 +158,7 @@
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
 			(thermal_bridge_angle 45)
-			(uuid "46f4d86d-b58d-42d1-88ee-29ee3e80175f")
+			(uuid "4e56a98d-804a-45e4-b366-b7c1878dc485")
 		)
 		(pad "3" thru_hole oval
 			(at 1 0 30)
@@ -167,7 +167,7 @@
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
 			(thermal_bridge_angle 45)
-			(uuid "2d113658-aa83-431c-bd9e-53b2e011b90e")
+			(uuid "ac856f9b-060e-4fbe-a9c4-c3c01bb17a07")
 		)
 		(pad "4" thru_hole rect
 			(at 9 0)
@@ -178,18 +178,29 @@
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
 			(thermal_bridge_angle 45)
-			(uuid "c8145f70-66c3-44d0-a531-a33c44649356")
+			(uuid "ba1da061-93cb-4287-8ba2-673c964662b4")
+		)
+		(pad "6" thru_hole rect
+			(at -15 8 90)
+			(size 3 2)
+			(drill oval 1.6 0.8
+				(offset 0.4 0)
+			)
+			(layers "*.Cu" "*.Mask")
+			(remove_unused_layers no)
+			(thermal_bridge_angle 45)
+			(uuid "28abbb4d-4cea-446d-acd4-e05e8b6b934a")
 		)
 		(embedded_fonts no)
 	)
 	(footprint "test:Slots"
 		(layer "B.Cu")
-		(uuid "5c09649b-990d-43e7-8fb0-9ea97ac55dbd")
+		(uuid "f6e0331c-4f15-4006-9b97-773b3d555928")
 		(at 125 122 150)
 		(property "Reference" "U2"
 			(at 0 0 150)
 			(layer "B.SilkS")
-			(uuid "8ac7e960-e3b0-4ae1-aca2-e98cfd296af9")
+			(uuid "fb4de699-5597-489e-a93f-54680aca635b")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -200,7 +211,7 @@
 		(property "Value" ""
 			(at 0 0 150)
 			(layer "B.Fab")
-			(uuid "9e30c8cf-041c-4ab7-88e0-fabdbc3c6b2a")
+			(uuid "b1fe8baa-37f1-4275-a4fa-d7a3f4af544a")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -212,7 +223,7 @@
 			(at 0 0 150)
 			(layer "B.Fab")
 			(hide yes)
-			(uuid "8b6f0e4c-0300-4ef6-93cc-5640690e8337")
+			(uuid "05b6c7a7-803d-45a7-b689-a7f9684f3430")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -224,7 +235,7 @@
 			(at 0 0 150)
 			(layer "B.Fab")
 			(hide yes)
-			(uuid "d651b23f-3a58-407d-af01-076598617257")
+			(uuid "dbfc5a49-b0b7-416b-9b81-d13db6929749")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -240,7 +251,7 @@
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
 			(thermal_bridge_angle 45)
-			(uuid "1d4c3fbf-288d-457a-901e-d37dfd73724b")
+			(uuid "120e49b0-3163-4acb-902b-122aa9673ada")
 		)
 		(pad "2" thru_hole oval
 			(at 4 0 150)
@@ -249,7 +260,7 @@
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
 			(thermal_bridge_angle 45)
-			(uuid "bccdb4e1-94f7-4cf4-9ff1-d89b6f4e3210")
+			(uuid "b2177310-bcf9-4ee4-a886-a8bd1a7f3bee")
 		)
 		(embedded_fonts no)
 	)
@@ -262,7 +273,7 @@
 		)
 		(fill no)
 		(layer "Edge.Cuts")
-		(uuid "0f87aa32-67a0-4f02-a1b4-1ab84598cbd0")
+		(uuid "0e5c8017-070d-40d8-893c-5b04c079ac25")
 	)
 	(embedded_fonts no)
 )
