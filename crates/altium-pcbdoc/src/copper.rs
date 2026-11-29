@@ -92,7 +92,7 @@
 //!   not turned, and no board has such a hole on a turned or bottom-side pad yet). A slot stored
 //!   shorter than it is wide is read as the same slot turned 90 degrees, with a note. A plane
 //!   keeps clear of such a hole as of a round hole of its bounding diameter (no board has one
-//!   through a plane yet).
+//!   through a plane yet), and an Info note names each pad it does that for.
 //! - Chamfered and custom pads (`pad-shapes-custom`): pad 2 (a rectangle with its two upper
 //!   corners cut) and pad 3 (an L, 3 x 3) have a size of only 0.025 x 0.025 (1 mil) in block 4;
 //!   their copper is a region on their layer in `/Regions6/Data` whose text ends in
@@ -224,8 +224,12 @@ const INTERNAL_PLANES: std::ops::RangeInclusive<u8> = 39..=54;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Drill {
     pub at: Point,
-    /// The hole diameter.
+    /// The hole diameter: for a slot or square hole, its bounding diameter, which a plane keeps
+    /// clear of as of a round hole.
     pub hole: f64,
+    /// "slot" or "square hole" for a hole that is not round, so a plane that clears it as a round
+    /// one can say so; `None` for a round hole.
+    pub shape: Option<&'static str>,
     pub net: Option<String>,
     /// What the hole is, for the plane rules' scopes.
     pub of: DrillOf,
@@ -836,6 +840,11 @@ pub(crate) fn pads(
             drills.push(Drill {
                 at: at_point,
                 hole: shaped.bounding_diameter(),
+                shape: match shaped {
+                    Hole::Round { .. } => None,
+                    Hole::Square { .. } => Some("square hole"),
+                    Hole::Slot { .. } => Some("slot"),
+                },
                 net: layers.net(g).ok().flatten(),
                 of: match read_u16(g, COMPONENT_INDEX_AT) {
                     Some(c) if c != NO_COMPONENT_INDEX => DrillOf::ComponentPad,
@@ -1265,6 +1274,7 @@ pub(crate) fn vias(
         drills.push(Drill {
             at,
             hole: drill,
+            shape: None,
             net: layers.net(body).ok().flatten(),
             of: DrillOf::Via,
         });

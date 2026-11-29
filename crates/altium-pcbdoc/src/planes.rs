@@ -54,6 +54,8 @@ use crate::board::{vertex_contour, Properties};
 use crate::components::text_records;
 use crate::copper::{CopperLayers, Drill, DrillOf};
 
+/// The most slot or square holes named one by one in the note on those a plane clears as round.
+const MAX_NAMED_ROUNDED: usize = 20;
 /// The most rule records read before the file is treated as hostile.
 const MAX_RULES: usize = 100_000;
 /// The plane-clearance rule Altium gave our board, used when a file has none: 20 mil.
@@ -324,6 +326,16 @@ pub(crate) fn read(
     let mut default_pull_back = 0usize;
     let mut no_layer = 0usize;
     let mut unreadable = 0usize;
+    // The slot and square holes a plane keeps clear of as round holes, by name.
+    let mut rounded: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut name_rounded = |drill: &Drill| {
+        if let Some(shape) = drill.shape {
+            rounded.insert(format!(
+                "the {shape} at ({:.3}, {:.3})",
+                drill.at.x, drill.at.y
+            ));
+        }
+    };
     for record in text_records(data, "/Polygons6/Data")? {
         if record.get("POLYGONTYPE").map(str::trim) != Some("Split Plane") {
             planes.others += 1;
@@ -365,12 +377,14 @@ pub(crate) fn read(
             {
                 let inner = drill.hole / 2.0 + expansion;
                 holes.extend(relief(drill.at, inner, inner + air_gap, width));
+                name_rounded(drill);
             } else if connect == Connect::Direct {
                 // Solid copper up to the hole, which every overlay has cut anyway.
             } else {
                 let radius = drill.hole / 2.0 + rules.clearance;
                 if inside || distance(&edge, drill.at) < radius {
                     holes.push(circle(drill.at, radius));
+                    name_rounded(drill);
                 }
             }
         }
@@ -397,6 +411,27 @@ pub(crate) fn read(
             layer,
             contour,
             holes,
+        });
+    }
+    if !rounded.is_empty() {
+        let more = rounded.len().saturating_sub(MAX_NAMED_ROUNDED);
+        let mut named = rounded
+            .iter()
+            .take(MAX_NAMED_ROUNDED)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if more > 0 {
+            named.push_str(&format!(" and {more} more"));
+        }
+        notes.push(Note {
+            severity: Severity::Info,
+            message: format!(
+                "{} pad(s) with a slot or square hole are kept clear of a plane as a round hole \
+                 of the slot's length or the square's diagonal (its clearance or relief is round): \
+                 {named}",
+                rounded.len()
+            ),
         });
     }
     if no_layer > 0 {
@@ -677,6 +712,62 @@ fn distance(points: &[Point], p: Point) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A plane Layer 1 of no net over (0, 0) to (50, 30), a 0.8 x 2.2 slot of a free pad at
+    /// (10, 15) and a round via at (20, 15) through it: both get a round clearance, and a note
+    /// names the slot, which is cleared as a round hole of its length.
+    #[test]
+    fn a_plane_names_the_slots_it_clears_as_round_holes() {
+        let board = Properties::parse(
+            b"|V9_STACK_LAYER0_NAME=Top Layer|V9_STACK_LAYER0_COPTHICK=1.4mil\
+              |V9_STACK_LAYER1_NAME=Layer 1|V9_STACK_LAYER1_COPTHICK=1.4mil\
+              |V9_STACK_LAYER2_NAME=Bottom Layer|V9_STACK_LAYER2_COPTHICK=1.4mil\
+              |LAYER1NAME=Top Layer|LAYER39NAME=Layer 1|LAYER32NAME=Bottom Layer\
+              |LAYER74NAME=Multi-Layer",
+        );
+        let layers = CopperLayers::new(&board);
+        let text = "|POLYGONTYPE=Split Plane|LAYER=PLANE1\
+                    |KIND0=0|VX0=0mil|VY0=0mil|KIND1=0|VX1=1968.5mil|VY1=0mil\
+                    |KIND2=0|VX2=1968.5mil|VY2=1181.1mil|KIND3=0|VX3=0mil|VY3=1181.1mil\
+                    |KIND4=0|VX4=0mil|VY4=0mil";
+        let mut data = u32::try_from(text.len()).unwrap().to_le_bytes().to_vec();
+        data.extend_from_slice(text.as_bytes());
+        let drill = |x: f64, hole: f64, shape: Option<&'static str>, of: DrillOf| Drill {
+            at: p(x, 15.0),
+            hole,
+            shape,
+            net: None,
+            of,
+        };
+        let drills = [
+            drill(10.0, 2.2, Some("slot"), DrillOf::Pad("Free-S".into())),
+            drill(20.0, 0.3, None, DrillOf::Via),
+        ];
+        let mut notes = Vec::new();
+        let rules = rules(None, &mut notes).unwrap();
+        let planes = read(&data, &layers, &drills, &[], &rules, &mut notes).unwrap();
+        let [CopperItem::Region { holes, .. }] = planes.copper.as_slice() else {
+            panic!("{:?}", planes.copper);
+        };
+        assert_eq!(holes.len(), 2, "{holes:?}");
+        let rounded: Vec<&str> = notes
+            .iter()
+            .filter(|n| n.message.contains("slot or square"))
+            .map(|n| n.message.as_str())
+            .collect();
+        assert_eq!(
+            rounded,
+            [
+                "1 pad(s) with a slot or square hole are kept clear of a plane as a round hole of \
+              the slot's length or the square's diagonal (its clearance or relief is round): the \
+              slot at (10.000, 15.000)"
+            ]
+        );
+        assert!(notes
+            .iter()
+            .filter(|n| n.message.contains("slot or square"))
+            .all(|n| n.severity == Severity::Info));
+    }
 
     fn p(x: f64, y: f64) -> Point {
         Point { x, y }
