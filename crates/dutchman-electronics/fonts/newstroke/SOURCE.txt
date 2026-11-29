@@ -1,0 +1,1 @@
+source: http://vovanium.ru/_media/sledy/newstroke/newstroke-font.tgz sha256 dba1c334834e21bdbd15395dc610ecc2bf2eb6675ba0c4585597b375b7bd099e (fetched 2026-11-29); homepage http://vovanium.ru/sledy/newstroke/en: "It is released under CC0 licence which is effectively equivalent to public domain so you can do with it whatever you want."

@@ -54,7 +54,8 @@ def third_party(target, root=ROOT):
          "--filter-platform", platform], cwd=root, text=True))
     members = set(meta["workspace_members"])
     used = {node["id"] for node in meta["resolve"]["nodes"]}
-    parts = ["Third-party software built into dutchman-electronics, with its licenses.\n"]
+    parts = ["Third-party software built into dutchman-electronics, with its licenses.\n",
+             "Newstroke | Vladimir Uryvaev (vovanium) | CC0-1.0 | http://vovanium.ru/sledy/newstroke/en\n"]
     for pkg in sorted(meta["packages"], key=lambda p: (p["name"], p["version"])):
         if pkg["id"] in members or pkg["id"] not in used:
             continue
@@ -83,6 +84,12 @@ def package(binary, target, root=ROOT, notices=None):
     hershey = root / "crates/dutchman-electronics/fonts/hershey/README.txt"
     if hershey.is_file():
         files.append((hershey, "LICENSE-Hershey-fonts.txt"))
+    newstroke = root / "crates/dutchman-electronics/fonts/newstroke"
+    for source, destination in [("README.txt", "LICENSE-newstroke-fonts.txt"),
+                                ("SOURCE.txt", "SOURCE-newstroke-fonts.txt"),
+                                ("AUTHOR-README.txt", "AUTHOR-newstroke-fonts.txt")]:
+        if (newstroke / source).is_file():
+            files.append((newstroke / source, destination))
     dist = root / "dist"
     dist.mkdir(exist_ok=True)
     if notices is not None:

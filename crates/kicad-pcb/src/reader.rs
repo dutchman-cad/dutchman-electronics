@@ -695,23 +695,26 @@ impl Reader {
             // Our own estimate when the text sets none: KiCad's default pen of 0.15 mm on a
             // 1.27 mm text (a board's explicit value) is 0.118 of the height.
             .unwrap_or(height * 0.12);
+        let (bold, italic) =
+            font.map_or((false, false), |f| (f.is_yes("bold"), f.is_yes("italic")));
         let mut text_font = TextFont::Stroke {
             width: thickness,
-            font: board_model::StrokeFont::KiCad,
+            font: match (bold, italic) {
+                (false, false) => board_model::StrokeFont::KiCad,
+                (true, false) => board_model::StrokeFont::KiCadBold,
+                (false, true) => board_model::StrokeFont::KiCadItalic,
+                (true, true) => board_model::StrokeFont::KiCadBoldItalic,
+            },
         };
         if let Some(face) = font.and_then(|f| f.child("face")).and_then(|f| f.str_at(0)) {
             if face != "KiCad Font" {
-                let (bold, italic) =
-                    font.map_or((false, false), |f| (f.is_yes("bold"), f.is_yes("italic")));
-                match self.embedded_font(face, bold, italic) {
-                    Some(tf) => text_font = tf,
-                    None => self.tally.add(
-                        Severity::Warning,
-                        format!(
-                            "text(s) set in the font \"{face}\", which the board does not embed, were drawn with the stroke font"
-                        ),
-                    ),
-                }
+                text_font =
+                    self.embedded_font(face, bold, italic)
+                        .unwrap_or_else(|| TextFont::TrueType {
+                            name: face.to_owned(),
+                            bold,
+                            italic,
+                        });
             }
         }
         let justify = effects.and_then(|e| e.child("justify"));
@@ -737,7 +740,7 @@ impl Reader {
                 VerticalAnchor::Center
             },
         };
-        let line_pitch = matches!(text_font, TextFont::Stroke { .. }).then_some(KICAD_LINE_PITCH);
+        let line_pitch = Some(KICAD_LINE_PITCH);
         let rotation_deg = spot.angle;
         let at = frame.point(spot.x, spot.y);
         self.texts.push(Text {
@@ -750,6 +753,8 @@ impl Reader {
             anchor,
             line_pitch,
             font: text_font,
+            knockout: node.child("layer").is_some_and(|l| l.has_flag("knockout"))
+                || node.is_yes("knockout"),
             component: None,
         });
         let shown = self
