@@ -1,0 +1,38 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-padstack: plated pads whose KiCad 10 pad stack gives the back copper, and the inner layers, shapes of their own. The pad stack is mode front/inner/back.
+
+Made with KiCad 10.0.8 (file version 20260206) by fixtures/kicad/build_k10_copper_boards.py. Every number below was read back with KiCad's own scripting: each pad's shape and size per copper layer, PAD ShowPadShape and GetSize with the layer. KiCad shows coordinates in millimeters with Y pointing down; the board's top-left corner is at page position (100, 100), and every number below is relative to that corner (so add 100 to x and y for the page position). The reader gives Y up: model x = 100 + X, model y = -(100 + Y).
+
+- Outline: rectangle (0,0) to (50,30) on Edge.Cuts, line width 0.1; four copper layers (F.Cu, In1.Cu, In2.Cu, B.Cu), 1.6 mm, no stack-up table.
+- Every pad is plated through (`*.Cu`), drill 0.8.
+
+How the file stores a pad stack:
+- The pad's own shape and size (`(pad "1" thru_hole circle ... (size 2 2))`) are the F.Cu ones.
+- `(padstack (mode front_inner_back) (layer "Inner" (shape ...) (size ...)) (layer "B.Cu" (shape ...) (size ...)))` gives the inner layers' and the back copper's.
+- A rounded rectangle's ratio is `(roundrect_rratio ...)` and a trapezoid's delta `(rect_delta ...)` inside the layer entry.
+- KiCad writes both entries even when they repeat the front.
+
+U1 (test:Shapes) on the top at (25,12), not turned. Its pads (KiCad's shapes on F.Cu, the inner layers and B.Cu):
+
+| pad | at | turned | F.Cu | In1.Cu, In2.Cu | B.Cu |
+|---|---|---|---|---|---|
+| 1 | (10,12) | 0 | circle 2.0 | circle 1.2 | rectangle 3 x 1.5 |
+| 2 | (20,12) | 0 | rectangle 2 x 2 | rectangle 2 x 2 | oval 3 x 1.6 |
+| 3 | (30,12) | 0 | circle 1.8 | circle 1.8 | rounded rectangle 2.4 x 1.6, ratio 0.25 |
+| 4 | (40,12) | 30 | rounded rectangle 2 x 1.6, ratio 0.25 | the same | trapezoid 2 x 1.6, delta (0.4, 0) |
+
+KiCad's areas of pad 4 are 3.0544 mm2 on F.Cu and 3.2 mm2 on B.Cu:
+- the rounded rectangle, 3.2 - (4 - pi) * 0.4^2 = 3.0627 exact (KiCad lays facets inside the corners);
+- the trapezoid, 2 x 1.6.
+
+U2 (test:Shapes) is flipped to the bottom at (25,22). It holds one pad like U1's pad 1 before the flip: front circle 2.0, back rectangle 3 x 1.5, inner the front's circle 2.0.
+- The flip turns the footprint 180 and swaps the stack. KiCad gives the pad, at (25,22) and turned 180: F.Cu rectangle 3 x 1.5; inner layers circle 2.0; B.Cu circle 2.0.
+- The file stores it the same way: the pad's own shape is the rectangle (F.Cu) and the padstack's B.Cu entry is the circle.
+
+What the reader gives:
+- Each pad on `*.Cu` with its F.Cu shape and size as the pad's shape, and its B.Cu shape and size as the pad's bottom:
+  - pads 1 to 3 and U2's are plain pads with a plain bottom;
+  - pad 4's front and back are not both plain shapes, so it is a polygon pad: its front outline (3.063 mm2) and a bottom outline (the trapezoid, 3.2 mm2).
+- Inner layers are drawn with the F.Cu shape. Two pads have inner layers of their own (U1's pad 1, and U2's, whose inner circle differs from its F.Cu rectangle). The note: "2 pad(s) have a shape of their own on inner layers (KiCad pad stack); inner layers are drawn with the front shape" (Info).
+- Before, the reader drew every layer with the F.Cu shape, without a note.

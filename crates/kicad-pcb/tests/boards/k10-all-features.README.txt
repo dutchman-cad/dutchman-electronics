@@ -93,7 +93,22 @@ Copper shape and footprint zone (added with the reader's filled copper shapes an
   - a gap round the hole whose nearest corners lie 0.7509 to 0.7541 from (80,50) (the hole's radius 0.5 plus the board's hole clearance 0.25).
   The reader gives one region with one hole.
 
+Filled silkscreen, a mask opening, a pad stack, a part not placed and a variant (added with the reader's filled silkscreen shapes, mask shapes and pad stacks; every number above stayed the same when the board was rebuilt)
+- A circle on F.SilkS, filled, stroke 0, about (65,48), radius 2. The reader gives one silkscreen area (an exact circle) and no stroke.
+- A rectangle on F.Mask, filled, stroke 0, (60,56) to (66,60). The reader gives one opening in the top mask, 24 mm2.
+- U4 (test:Stack, top, at (55,64), not turned, value STACK): one plated pad at (55,64), drill 0.8, with a pad stack of mode front/inner/back:
+  - F.Cu: circle 1.8;
+  - inner layers: circle 1.8 (the same);
+  - B.Cu: rectangle 2.4 x 1.6.
+  The reader gives a round pad of 1.8 with a bottom rectangle 2.4 x 1.6, and no note on inner layers.
+- R3 (test:R_0603, top, at (70,64), not turned, value 4k7, no model): pads like R1's at (69.2,64) and (70.8,64), and the flags `(attr smd dnp)`: Do not populate. The reader gives it as not fitted.
+- The variant LITE.
+  - The board lists it: `(variants (variant (name "LITE")))`.
+  - R1: `(variant (name "LITE") (dnp yes) (field (name "Value") (value "1k")))`, so in LITE R1 is not placed and its value is 1k.
+  - R3: `(variant (name "LITE") (dnp no))`, so in LITE R3 is placed.
+  - The reader gives one variant LITE: not fitted R1, fitted R3, R1's value 1k.
+
 What the reader still loses on this board (crates/kicad-pcb/tests/all_features.rs, only_the_known_gaps):
-- the five Value fields on F.Fab (U1, J1, R1, U3) and B.Fab (R2), which the reader does not draw;
+- the seven Value fields on F.Fab (U1, J1, R1, U3, U4, R3) and B.Fab (R2), which the reader does not draw;
 - the stack-up's finish and materials (an Info note);
 - the model files, which the board names but does not hold (an Info note).

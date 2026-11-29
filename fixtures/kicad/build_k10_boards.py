@@ -262,7 +262,9 @@ def via(b, at, net_, size=0.8, drill=0.4, span=None, tenting=None, micro=False):
 # - silkscreen shapes and texts (stroke, TrueType, text variables, one on the bottom);
 # - R1 on the top at (15, 58) and R2 on the bottom at (35, 58), turned 90, with models and a
 #   shown MPN field;
-# - a filled copper trapezoid on F.Cu and a footprint U3 at (80, 50) holding a copper zone.
+# - a filled copper trapezoid on F.Cu and a footprint U3 at (80, 50) holding a copper zone;
+# - a filled silkscreen circle, a rectangle on F.Mask, a pad stack (U4), a part not placed (R3)
+#   and a variant LITE.
 R2 = 0.70710678
 b = new_board(4, 1.6)
 line(b, (3, 0), (97, 0))
@@ -436,6 +438,46 @@ for q in [(-5, -4), (5, -4), (5, 4), (-5, 4)]:
 fp.Add(z)
 b.Add(fp)
 fp.SetPosition(p(80, 50))
+
+# A filled silkscreen circle: about (65,48), radius 2, on F.SilkS, stroke 0.
+s = circle(b, (65, 48), 2.0, pcbnew.F_SilkS, 0)
+s.SetFilled(True)
+# A mask opening drawn by hand: a filled rectangle (60,56) to (66,60) on F.Mask, stroke 0.
+s = rect(b, (60, 56), (66, 60), pcbnew.F_Mask, 0)
+s.SetFilled(True)
+# A pad stack: U4 (test:Stack) on the top at (55,64), one plated pad at its origin, drill 0.8,
+# front circle 1.8, inner the same, back rectangle 2.4 x 1.6 (mode front/inner/back).
+fp = pcbnew.FOOTPRINT(b)
+fp.SetReference("U4")
+fp.SetValue("STACK")
+fp.SetFPID(pcbnew.LIB_ID("test", "Stack"))
+d = pad(fp, "1", 0, (1.8, 1.8), pcbnew.PAD_SHAPE_CIRCLE, pcbnew.PAD_ATTRIB_PTH, 0.8)
+ps = d.Padstack()
+ps.SetMode(pcbnew.PADSTACK.MODE_FRONT_INNER_BACK)
+ps.SetShape(pcbnew.PAD_SHAPE_CIRCLE, pcbnew.PADSTACK.INNER_LAYERS)
+ps.SetSize(mm(1.8, 1.8), pcbnew.PADSTACK.INNER_LAYERS)
+ps.SetShape(pcbnew.PAD_SHAPE_RECT, pcbnew.B_Cu)
+ps.SetSize(mm(2.4, 1.6), pcbnew.B_Cu)
+b.Add(fp)
+fp.SetPosition(p(55, 64))
+# A part not to be placed: R3 (test:R_0603, value 4k7, like R1, no model) on the top at (70,64),
+# marked Do not populate. And a variant LITE: R1 not placed and its value 1k, R3 placed.
+b.AddVariant("LITE")
+fp = pcbnew.FOOTPRINT(b)
+fp.SetReference("R3")
+fp.SetValue("4k7")
+fp.SetFPID(pcbnew.LIB_ID("test", "R_0603"))
+for n, x in (("1", -0.8), ("2", 0.8)):
+    pad(fp, n, x, (0.9, 0.95), pcbnew.PAD_SHAPE_RECT)
+fp.SetAttributes(pcbnew.FP_SMD | pcbnew.FP_DNP)
+fp.AddVariant("LITE").SetDNP(False)
+b.Add(fp)
+fp.SetPosition(p(70, 64))
+for fp in b.GetFootprints():
+    if fp.GetReference() == "R1":
+        v = fp.AddVariant("LITE")
+        v.SetDNP(True)
+        v.SetFieldValue("Value", "1k")
 save(b, "k10-all-features")
 
 

@@ -14,9 +14,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use board_model::{
     Board, Contour, CopperItem, EmbeddedFont, Graphic, Hole, HorizontalAnchor, Layer, LayerKind,
-    ModelRef, ModelSource, Note, PadShape, Placement, Point, ReadOutcome, Segment, Severity, Side,
-    StackPosition, Text, TextAnchor, TextFont, Variant, VariantValue, VerticalAnchor,
-    KICAD_LINE_PITCH,
+    MaskOpening, ModelRef, ModelSource, Note, PadShape, Placement, Point, ReadOutcome, Segment,
+    Severity, Side, StackPosition, Text, TextAnchor, TextFont, Variant, VariantValue,
+    VerticalAnchor, KICAD_LINE_PITCH,
 };
 
 use crate::geom::{arc_through, circle_segment, place, pts_contour, split_fill, Frame};
@@ -114,6 +114,25 @@ fn stack_rank(name: &str, file_order: usize) -> usize {
     }
 }
 
+/// One face's shape of a pad: its plain shape and size, and its own outline when it is not a
+/// plain shape (contours in the pad's frame, Y up).
+struct PadBack {
+    shape: PadShape,
+    size_x: f64,
+    size_y: f64,
+    polygon: Option<Vec<Contour>>,
+}
+
+impl PadBack {
+    /// The shape as contours in the pad's frame: its own outline, or the plain shape's.
+    fn contours(&self) -> Vec<Contour> {
+        if let Some(p) = &self.polygon {
+            return p.clone();
+        }
+        vec![plain_outline(self.shape, self.size_x, self.size_y)]
+    }
+}
+
 /// A piece of text's position in the file's terms.
 struct TextSpot {
     x: f64,
@@ -144,6 +163,8 @@ struct Reader {
     /// For each text in `texts`: its stored string, the footprint it belongs to (an index into
     /// `fields`) and the name KiCad shows for its layer.
     sources: Vec<(String, Option<usize>, String)>,
+    /// Openings drawn on F.Mask and B.Mask.
+    mask_openings: Vec<MaskOpening>,
     /// Canonical layer name -> the name KiCad shows for it (the layer table's user name).
     shown_layer_names: HashMap<String, String>,
     /// Each footprint's `(variant ...)` entries, in the file's order.
@@ -320,16 +341,40 @@ impl Reader {
             || n.is_yes("fill");
         match kind_of {
             Some(LayerKind::Silkscreen) => {
-                if filled {
-                    self.tally.add(
-                        Severity::Warning,
-                        "filled silkscreen shape(s) were drawn as outlines only",
-                    );
-                }
                 let owner = owner.map(str::to_string);
-                self.silk_shape(layer, shape, width, owner);
+                // A filled circle or polygon (rectangles are polygons) is an area, with its
+                // stroke drawn round its edge when it has one, as on copper; any other shape is
+                // its stroke alone.
+                let area = match (&shape, filled) {
+                    (Shape::Circle(center, radius), true) => Some(Contour {
+                        segments: vec![circle_segment(*center, *radius)],
+                    }),
+                    (Shape::Poly(c), true) => Some(c.clone()),
+                    _ => None,
+                };
+                let stroke = area.is_none() || width > 0.0;
+                if let Some(contour) = area {
+                    self.graphics.push(Graphic::Area {
+                        layer,
+                        contour,
+                        holes: Vec::new(),
+                        owner: owner.clone(),
+                    });
+                }
+                if stroke {
+                    self.silk_shape(layer, shape, width, owner);
+                }
             }
             Some(LayerKind::Copper) => self.copper_shape(layer, shape, width, filled),
+            Some(LayerKind::SolderMask) => {
+                match self.layers.get(layer).and_then(|l| l.side) {
+                    Some(side) => self.mask_shape(side, shape, width, filled),
+                    None => self.tally.add(
+                        Severity::Dropped,
+                        format!("drawing item(s) on layer {layer_name} (a mask layer of no side)"),
+                    ),
+                }
+            }
             _ => self.tally.add(
                 Severity::Dropped,
                 format!("drawing item(s) on layer {layer_name} (only silkscreen, copper and the outline are read)"),
@@ -464,6 +509,88 @@ impl Reader {
                     });
                 }
             }
+        }
+    }
+
+    /// A shape drawn on a solder mask layer: an opening in that side's mask. A filled circle or
+    /// polygon opens its area; its stroke, and the stroke of any other shape, opens the band the
+    /// stroke covers (with round ends, as KiCad draws a stroke). The pieces overlap and are
+    /// joined where the mask is cut.
+    fn mask_shape(&mut self, side: Side, shape: Shape, width: f64, filled: bool) {
+        let h = width / 2.0;
+        let mut pieces: Vec<(Contour, Vec<Contour>)> = Vec::new();
+        let mut too_thick = 0usize;
+        match shape {
+            Shape::Line(a, b) => {
+                if h > 0.0 {
+                    pieces.push((stadium(a, b, h), Vec::new()));
+                }
+            }
+            Shape::Arc(a) => {
+                if h > 0.0 {
+                    let (start, end) = a.ccw_angles();
+                    match arc_band(a.center, a.radius, start, end, h) {
+                        Some(c) => pieces.push((c, Vec::new())),
+                        None => too_thick += 1,
+                    }
+                }
+            }
+            Shape::Circle(center, radius) => {
+                if filled {
+                    pieces.push((circle_contour(center, radius + h), Vec::new()));
+                } else if h > 0.0 {
+                    let holes = if radius > h {
+                        vec![circle_contour(center, radius - h)]
+                    } else {
+                        Vec::new()
+                    };
+                    pieces.push((circle_contour(center, radius + h), holes));
+                }
+            }
+            Shape::Poly(c) => {
+                if h > 0.0 {
+                    for seg in &c.segments {
+                        match *seg {
+                            Segment::Line { from, to } => {
+                                pieces.push((stadium(from, to, h), Vec::new()))
+                            }
+                            Segment::Arc {
+                                center,
+                                radius,
+                                start_deg,
+                                end_deg,
+                                clockwise,
+                            } => {
+                                let (start, end) = if clockwise {
+                                    (end_deg, start_deg)
+                                } else {
+                                    (start_deg, end_deg)
+                                };
+                                match arc_band(center, radius, start, end, h) {
+                                    Some(band) => pieces.push((band, Vec::new())),
+                                    None => too_thick += 1,
+                                }
+                            }
+                        }
+                    }
+                }
+                if filled {
+                    pieces.push((c, Vec::new()));
+                }
+            }
+        }
+        for (contour, holes) in pieces {
+            self.mask_openings.push(MaskOpening {
+                side,
+                contour,
+                holes,
+            });
+        }
+        for _ in 0..too_thick {
+            self.tally.add(
+                Severity::Dropped,
+                "arc(s) on a mask layer whose stroke is wider than their diameter (not read)",
+            );
         }
     }
 
@@ -1229,28 +1356,16 @@ impl Reader {
         out
     }
 
-    fn pad(&mut self, pad: &Node, f: &Frame, owner: Option<&str>, footprint_margin: Option<f64>) {
-        let kind = pad.str_at(1).unwrap_or("");
-        let shape_name = pad.str_at(2).unwrap_or("");
-        let at = pad.child("at");
-        let size = pad.child("size").and_then(Node::pair);
-        let (Some(ax), Some(ay), Some((sx, sy))) =
-            (at.and_then(|a| a.num(0)), at.and_then(|a| a.num(1)), size)
-        else {
-            self.tally
-                .add(Severity::Dropped, "pad(s) with unreadable numbers");
-            return;
-        };
-        if !(sx.is_finite() && sy.is_finite() && sx > 0.0 && sy > 0.0) {
-            self.tally.add(
-                Severity::Dropped,
-                "pad(s) whose size is not a positive number",
-            );
-            return;
-        }
-        let rotation_deg = at.and_then(|a| a.num(2)).unwrap_or(0.0);
-        let center = f.point(ax, ay);
-        // The pad's own outline when it is not a plain shape: contours in its frame (Y up).
+    /// A pad's shape from `node` (the pad, or one layer of its pad stack): the plain shape, and its
+    /// own outline when it is not a plain shape (contours in the pad's frame, Y up).
+    fn pad_outline(
+        &mut self,
+        node: &Node,
+        shape_name: &str,
+        sx: f64,
+        sy: f64,
+    ) -> (PadShape, Option<Vec<Contour>>) {
+        let pad = node;
         let mut polygon: Option<Vec<Contour>> = None;
         let min_side = sx.min(sy);
         let shape = match shape_name {
@@ -1326,6 +1441,81 @@ impl Reader {
                 PadShape::Rectangle
             }
         };
+        (shape, polygon)
+    }
+
+    /// The back copper's shape of a pad whose KiCad 10 pad stack (`(padstack (mode
+    /// front_inner_back) ...)` or `(mode custom)`) gives it one that differs from the front's, with
+    /// its size; inner layers of their own are counted in a note and drawn with the front shape.
+    fn pad_stack(&mut self, pad: &Node, shape_name: &str, sx: f64, sy: f64) -> Option<PadBack> {
+        let stack = pad.child("padstack")?;
+        let mode = stack.child("mode").and_then(|m| m.str_at(0));
+        if !matches!(mode, Some("front_inner_back") | Some("custom")) {
+            return None;
+        }
+        let mut back = None;
+        let mut inner_own = false;
+        for entry in stack.children("layer") {
+            let Some(name) = entry.str_at(0) else {
+                continue;
+            };
+            let entry_shape = entry
+                .child("shape")
+                .and_then(|n| n.str_at(0))
+                .unwrap_or(shape_name)
+                .to_string();
+            let (esx, esy) = entry.child("size").and_then(Node::pair).unwrap_or((sx, sy));
+            let own = entry_shape != shape_name
+                || (esx - sx).abs() > 1e-9
+                || (esy - sy).abs() > 1e-9
+                || entry.child("primitives").is_some();
+            if name == "B.Cu" {
+                if own && esx > 0.0 && esy > 0.0 && esx.is_finite() && esy.is_finite() {
+                    let (shape, polygon) = self.pad_outline(entry, &entry_shape, esx, esy);
+                    back = Some(PadBack {
+                        shape,
+                        size_x: esx,
+                        size_y: esy,
+                        polygon,
+                    });
+                }
+            } else if own {
+                inner_own = true;
+            }
+        }
+        if inner_own {
+            self.tally.add(
+                Severity::Info,
+                "pad(s) have a shape of their own on inner layers (KiCad pad stack); inner layers are drawn with the front shape",
+            );
+        }
+        back
+    }
+
+    fn pad(&mut self, pad: &Node, f: &Frame, owner: Option<&str>, footprint_margin: Option<f64>) {
+        let kind = pad.str_at(1).unwrap_or("");
+        let shape_name = pad.str_at(2).unwrap_or("");
+        let at = pad.child("at");
+        let size = pad.child("size").and_then(Node::pair);
+        let (Some(ax), Some(ay), Some((sx, sy))) =
+            (at.and_then(|a| a.num(0)), at.and_then(|a| a.num(1)), size)
+        else {
+            self.tally
+                .add(Severity::Dropped, "pad(s) with unreadable numbers");
+            return;
+        };
+        if !(sx.is_finite() && sy.is_finite() && sx > 0.0 && sy > 0.0) {
+            self.tally.add(
+                Severity::Dropped,
+                "pad(s) whose size is not a positive number",
+            );
+            return;
+        }
+        let rotation_deg = at.and_then(|a| a.num(2)).unwrap_or(0.0);
+        let center = f.point(ax, ay);
+        let (shape, polygon) = self.pad_outline(pad, shape_name, sx, sy);
+        // KiCad 10's pad stack: a shape of the pad's own on the back copper, and on inner layers.
+        let stack = self.pad_stack(pad, shape_name, sx, sy);
         // The drill, as KiCad's file-format documentation gives it ("Pad Drill Definition",
         // https://dev-docs.kicad.org/en/file-formats/sexpr-intro/#_pad_drill_definition):
         // `(drill [oval] DIAMETER [WIDTH] [(offset X Y)])`, WIDTH being the slot's width for an
@@ -1409,7 +1599,7 @@ impl Reader {
             .or(footprint_margin);
         // A drill offset moves the copper off the hole: the pad is then drawn as its outline where
         // the copper lies, with the hole on the pad's position. The offset is in the pad's frame
-        // (Y down in the file), turned with the pad.
+        // (Y down in the file), turned with the pad, and moves the copper on every layer.
         let copper_center = match offset {
             Some((ox, oy)) => {
                 let (sin, cos) = rotation_deg.to_radians().sin_cos();
@@ -1425,12 +1615,32 @@ impl Reader {
             }
             None => center,
         };
-        let polygon = match (polygon, offset) {
-            (None, Some(_)) => Some(vec![plain_outline(shape, sx, sy)]),
-            (p, _) => p,
+        let front = PadBack {
+            shape,
+            size_x: sx,
+            size_y: sy,
+            polygon,
         };
+        let all = self.layer_index(ALL_COPPER);
+        let back_copper = self.layer_index("B.Cu");
         for layer in targets {
-            if let Some(shapes) = &polygon {
+            // A pad on both faces (`*.Cu`) carries its back shape as its bottom; one listed on
+            // B.Cu alone is the back shape.
+            let (main, bottom) = match &stack {
+                Some(back) if Some(layer) == all => (&front, Some(back)),
+                Some(back) if Some(layer) == back_copper => (back, None),
+                _ => (&front, None),
+            };
+            let as_polygons = offset.is_some()
+                || main.polygon.is_some()
+                || bottom.is_some_and(|b| b.polygon.is_some());
+            if as_polygons {
+                let place = |p: &PadBack| -> Vec<Contour> {
+                    p.contours()
+                        .iter()
+                        .map(|c| padshape::placed(c, copper_center, rotation_deg))
+                        .collect()
+                };
                 // A polygon pad has no turn of its own: its hole's turn is the pad's plus the
                 // hole's own.
                 let hole = hole.map(|h| match h {
@@ -1446,13 +1656,10 @@ impl Reader {
                     other => other,
                 });
                 self.copper.push(CopperItem::PolygonPad {
-                    bottom: None,
+                    bottom: bottom.map(place),
                     layer,
                     at: center,
-                    shapes: shapes
-                        .iter()
-                        .map(|c| padshape::placed(c, copper_center, rotation_deg))
-                        .collect(),
+                    shapes: place(main),
                     hole,
                     plated,
                     owner: owner.map(str::to_string),
@@ -1462,12 +1669,12 @@ impl Reader {
                 continue;
             }
             self.copper.push(CopperItem::Pad {
-                bottom: None,
+                bottom: bottom.map(|b| (b.shape, b.size_x, b.size_y)),
                 layer,
                 at: center,
-                shape,
-                size_x: sx,
-                size_y: sy,
+                shape: main.shape,
+                size_x: main.size_x,
+                size_y: main.size_y,
                 rotation_deg,
                 hole,
                 plated,
@@ -1540,6 +1747,113 @@ fn title_block_variables(root: &Node) -> Vec<(String, String)> {
         }
     }
     vars
+}
+
+/// A whole circle as a contour.
+fn circle_contour(center: Point, radius: f64) -> Contour {
+    Contour {
+        segments: vec![circle_segment(center, radius)],
+    }
+}
+
+/// The band a stroke of half-width `h` covers along the line `a`-`b`: two straight sides and a
+/// half circle round each end. A line of no length is a disc.
+fn stadium(a: Point, b: Point, h: f64) -> Contour {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let len = dx.hypot(dy);
+    if len < 1e-9 {
+        return circle_contour(a, h);
+    }
+    let n = Point {
+        x: -dy / len * h,
+        y: dx / len * h,
+    };
+    let left = n.y.atan2(n.x).to_degrees();
+    let at = |p: Point, s: f64| Point {
+        x: p.x + s * n.x,
+        y: p.y + s * n.y,
+    };
+    // Along the left side, round the far end (clockwise, through the line's direction), back
+    // along the right side and round the near end.
+    Contour {
+        segments: vec![
+            Segment::Line {
+                from: at(a, 1.0),
+                to: at(b, 1.0),
+            },
+            Segment::Arc {
+                center: b,
+                radius: h,
+                start_deg: left.rem_euclid(360.0),
+                end_deg: (left - 180.0).rem_euclid(360.0),
+                clockwise: true,
+            },
+            Segment::Line {
+                from: at(b, -1.0),
+                to: at(a, -1.0),
+            },
+            Segment::Arc {
+                center: a,
+                radius: h,
+                start_deg: (left - 180.0).rem_euclid(360.0),
+                end_deg: left.rem_euclid(360.0),
+                clockwise: true,
+            },
+        ],
+    }
+}
+
+/// The band a stroke of half-width `h` covers along an arc of `radius` about `center`, running
+/// counter-clockwise from `start` to `end` (degrees), with a half circle round each end. `None`
+/// when the stroke is wider than the arc's diameter.
+fn arc_band(center: Point, radius: f64, start: f64, end: f64, h: f64) -> Option<Contour> {
+    if radius <= h {
+        return None;
+    }
+    let on = |deg: f64, r: f64| {
+        let (sin, cos) = deg.to_radians().sin_cos();
+        Point {
+            x: center.x + r * cos,
+            y: center.y + r * sin,
+        }
+    };
+    let (start, end) = (start.rem_euclid(360.0), end.rem_euclid(360.0));
+    Some(Contour {
+        segments: vec![
+            // The outer edge, counter-clockwise from the start to the end.
+            Segment::Arc {
+                center,
+                radius: radius + h,
+                start_deg: start,
+                end_deg: end,
+                clockwise: false,
+            },
+            // Round the end, outward past it.
+            Segment::Arc {
+                center: on(end, radius),
+                radius: h,
+                start_deg: end,
+                end_deg: (end + 180.0).rem_euclid(360.0),
+                clockwise: false,
+            },
+            // The inner edge, back to the start.
+            Segment::Arc {
+                center,
+                radius: radius - h,
+                start_deg: end,
+                end_deg: start,
+                clockwise: true,
+            },
+            // Round the start.
+            Segment::Arc {
+                center: on(start, radius),
+                radius: h,
+                start_deg: (start + 180.0).rem_euclid(360.0),
+                end_deg: start,
+                clockwise: false,
+            },
+        ],
+    })
 }
 
 /// Reads the layer table: canonical names in stack order, with kind and side.
@@ -1841,6 +2155,7 @@ pub fn read(mut root: Node, variables: &Variables) -> ReadOutcome {
         embedded: Vec::new(),
         fields: Vec::new(),
         sources: Vec::new(),
+        mask_openings: Vec::new(),
         shown_layer_names: shown_layer_names(root),
         variant_entries: Vec::new(),
     };
@@ -1958,7 +2273,7 @@ pub fn read(mut root: Node, variables: &Variables) -> ReadOutcome {
             layers: r.layers,
             outline: joined.outline,
             copper: r.copper,
-            mask_openings: Vec::new(),
+            mask_openings: r.mask_openings,
             graphics: r.graphics,
             texts: r.texts,
             components: r.components,
