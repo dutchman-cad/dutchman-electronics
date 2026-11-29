@@ -160,7 +160,7 @@ fn its_copper_holds_every_pad_track_and_via() -> Result<(), Box<dyn std::error::
         matches!(
             c,
             CopperItem::Pad {
-                drill: Some(_),
+                hole: Some(_),
                 plated: true,
                 ..
             }

@@ -232,7 +232,7 @@ fn pads_come_in_every_shape() -> Result<(), Box<dyn std::error::Error>> {
         .copper
         .iter()
         .filter(
-            |c| matches!(c, CopperItem::PolygonPad { at, drill: Some(_), .. } if near(at.x, 3.5)),
+            |c| matches!(c, CopperItem::PolygonPad { at, hole: Some(_), .. } if near(at.x, 3.5)),
         )
         .count();
     assert_eq!(octagons, 3);
@@ -520,11 +520,16 @@ fn four_pads_have_their_own_solder_mask() -> Result<(), Box<dyn std::error::Erro
                 at,
                 size_x,
                 size_y,
-                drill,
+                hole: drill,
                 plated,
                 owner: None,
                 ..
-            } if near(at.x, x) && near(at.y, y) => Some((*size_x, *size_y, *drill, *plated)),
+            } if near(at.x, x) && near(at.y, y) => Some((
+                *size_x,
+                *size_y,
+                drill.and_then(|h| h.round_diameter()),
+                *plated,
+            )),
             _ => None,
         })
     };

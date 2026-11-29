@@ -77,8 +77,11 @@ fn slot_and_square_holes_are_read_as_round_with_a_note() -> Result<(), Box<dyn s
         .iter()
         .filter_map(|c| match c {
             CopperItem::Pad {
-                at, drill, plated, ..
-            } => Some((at.x, at.y, *drill, *plated)),
+                at,
+                hole: drill,
+                plated,
+                ..
+            } => Some((at.x, at.y, drill.and_then(|h| h.round_diameter()), *plated)),
             _ => None,
         })
         .collect();

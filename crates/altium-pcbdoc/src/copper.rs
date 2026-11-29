@@ -144,8 +144,8 @@
 //!   layer are not drawn. Bytes 39 to 54 are taken to be the 16 planes Altium offers.
 
 use board_model::{
-    Contour, CopperItem, Graphic, Layer, LayerKind, Note, PadShape, Point, Segment, Severity, Side,
-    StackPosition,
+    Contour, CopperItem, Graphic, Hole, Layer, LayerKind, Note, PadShape, Point, Segment, Severity,
+    Side, StackPosition,
 };
 
 use crate::board::{OtherRegion, Properties};
@@ -878,7 +878,7 @@ pub(crate) fn pads(
                 layer,
                 at: at_point,
                 shapes: own_regions.iter().map(|(_, r)| r.contour.clone()).collect(),
-                drill: (hole > 0.0).then_some(hole),
+                hole: (hole > 0.0).then_some(Hole::Round { diameter: hole }),
                 plated,
                 owner: components.owner(g),
                 tented,
@@ -930,7 +930,7 @@ pub(crate) fn pads(
                     layer,
                     at: at_point,
                     shapes: vec![octagon(at_point, size_x, size_y, rotation)],
-                    drill: (hole > 0.0).then_some(hole),
+                    hole: (hole > 0.0).then_some(Hole::Round { diameter: hole }),
                     plated,
                     owner: components.owner(g),
                     tented,
@@ -958,7 +958,7 @@ pub(crate) fn pads(
             size_x,
             size_y,
             rotation_deg: rotation,
-            drill: (hole > 0.0).then_some(hole),
+            hole: (hole > 0.0).then_some(Hole::Round { diameter: hole }),
             plated,
             owner: components.owner(g),
             tented,

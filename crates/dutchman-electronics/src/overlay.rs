@@ -1275,13 +1275,13 @@ fn overlays_within_mask(
                     at,
                     shapes: outlines,
                     bottom,
-                    drill,
+                    hole,
                     tented,
                     mask_expansion,
                     ..
                 } => {
                     let uses_bottom =
-                        drill.is_some() && matches!(on(*layer), On::Through | On::Inner(_));
+                        hole.is_some() && matches!(on(*layer), On::Through | On::Inner(_));
                     if bottom.is_some() && !uses_bottom {
                         ignored_bottom = ignored_bottom.saturating_add(1);
                     }
@@ -1311,7 +1311,7 @@ fn overlays_within_mask(
                         *layer,
                         outlines.iter().filter_map(contour).collect(),
                         true,
-                        drill.map(|d| (*at, d)),
+                        hole.map(|h| (*at, h.width())),
                     )
                 }
                 CopperItem::Pad {
@@ -1322,13 +1322,13 @@ fn overlays_within_mask(
                     size_y,
                     bottom,
                     rotation_deg,
-                    drill,
+                    hole,
                     tented,
                     mask_expansion,
                     ..
                 } => {
                     let uses_bottom =
-                        drill.is_some() && matches!(on(*layer), On::Through | On::Inner(_));
+                        hole.is_some() && matches!(on(*layer), On::Through | On::Inner(_));
                     if bottom.is_some() && !uses_bottom {
                         ignored_bottom = ignored_bottom.saturating_add(1);
                     }
@@ -1344,7 +1344,7 @@ fn overlays_within_mask(
                         // The opening is the pad grown by `by` on every side (shrunk when it is
                         // negative), but never smaller than the drill, and never below zero
                         // size: a pad shrunk away has no opening.
-                        let hole = drill.unwrap_or(0.0).max(0.0);
+                        let hole = hole.map_or(0.0, |h| h.width()).max(0.0);
                         let w = (size_x + 2.0 * by).max(hole);
                         let h = (size_y + 2.0 * by).max(hole);
                         *open = if *side_tented == Some(true) || w <= 0.0 || h <= 0.0 {
@@ -1381,7 +1381,7 @@ fn overlays_within_mask(
                             .into_iter()
                             .collect(),
                         true,
-                        drill.map(|d| (*at, d)),
+                        hole.map(|h| (*at, h.width())),
                     )
                 }
             };

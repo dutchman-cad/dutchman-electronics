@@ -599,16 +599,16 @@ fn drills(board: &Board, thickness: f64, notes: &mut Vec<Note>) -> Result<Vec<Dr
             }
             CopperItem::Pad {
                 at,
-                drill: Some(drill),
+                hole: Some(hole),
                 plated,
                 ..
             }
             | CopperItem::PolygonPad {
                 at,
-                drill: Some(drill),
+                hole: Some(hole),
                 plated,
                 ..
-            } => Some((at, drill, plated)),
+            } => Some((at, hole.width(), plated)),
             _ => None,
         };
         let Some((at, diameter, plated)) = found else {

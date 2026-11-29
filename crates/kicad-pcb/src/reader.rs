@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use board_model::{
-    Board, Contour, CopperItem, EmbeddedFont, Graphic, HorizontalAnchor, Layer, LayerKind,
+    Board, Contour, CopperItem, EmbeddedFont, Graphic, Hole, HorizontalAnchor, Layer, LayerKind,
     ModelRef, ModelSource, Note, PadShape, Placement, Point, ReadOutcome, Segment, Severity, Side,
     StackPosition, Text, TextAnchor, TextFont, Variant, VariantValue, VerticalAnchor,
     KICAD_LINE_PITCH,
@@ -1390,7 +1390,7 @@ impl Reader {
                         .iter()
                         .map(|c| padshape::placed(c, center, rotation_deg))
                         .collect(),
-                    drill,
+                    hole: drill.map(|diameter| Hole::Round { diameter }),
                     plated,
                     owner: owner.map(str::to_string),
                     tented: [None, None],
@@ -1406,7 +1406,7 @@ impl Reader {
                 size_x: sx,
                 size_y: sy,
                 rotation_deg,
-                drill,
+                hole: drill.map(|diameter| Hole::Round { diameter }),
                 plated,
                 owner: owner.map(str::to_string),
                 tented: [None, None],

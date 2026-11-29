@@ -167,7 +167,7 @@ fn the_mask_is_the_outline_less_cutouts_openings_and_drills() {
                 size_x: 1.0,
                 size_y: 1.0,
                 rotation_deg: 0.0,
-                drill: None,
+                hole: None,
                 plated: false,
                 owner: None,
                 tented: [None, None],
@@ -243,7 +243,7 @@ fn pads_on_the_bottom_only_open_the_bottom_mask() {
             size_x: 1.0,
             size_y: 1.0,
             rotation_deg: 0.0,
-            drill: None,
+            hole: None,
             plated: false,
             owner: None,
             tented: [None, None],
@@ -370,7 +370,7 @@ fn a_plated_pad_is_bare_copper_on_both_faces_with_its_hole() {
         size_x: 2.0,
         size_y: 2.0,
         rotation_deg: 0.0,
-        drill: Some(1.0),
+        hole: Some(board_model::Hole::Round { diameter: 1.0 }),
         plated: true,
         owner: None,
         tented: [None, None],
@@ -398,7 +398,7 @@ fn copper_is_one_unit_and_the_finish_follows_the_opening() {
         size_x: 2.0,
         size_y: 2.0,
         rotation_deg: 0.0,
-        drill: None,
+        hole: None,
         plated: false,
         owner: Some("R1".into()),
         tented: [None, None],
@@ -430,7 +430,7 @@ fn a_rotated_rectangle_pad_keeps_its_area() {
         size_x: 2.0,
         size_y: 1.0,
         rotation_deg: 30.0,
-        drill: None,
+        hole: None,
         plated: false,
         owner: None,
         tented: [None, None],
@@ -719,7 +719,7 @@ fn a_tall_slot_turned_a_quarter_lies_along_x() {
         size_x: 1.0,
         size_y: 3.0,
         rotation_deg: 90.0,
-        drill: None,
+        hole: None,
         plated: false,
         owner: None,
         tented: [None, None],
@@ -765,7 +765,7 @@ fn square_pad(layer: usize) -> CopperItem {
         size_x: 1.0,
         size_y: 1.0,
         rotation_deg: 0.0,
-        drill: None,
+        hole: None,
         plated: false,
         owner: None,
         tented: [None, None],
@@ -787,7 +787,7 @@ fn the_mask_opening_is_the_pad_grown_by_the_boards_expansion() {
             size_x: 2.0,
             size_y: 1.0,
             rotation_deg: 0.0,
-            drill: None,
+            hole: None,
             plated: false,
             owner: None,
             tented: [None, None],
@@ -1219,7 +1219,7 @@ fn stacked_board(copper: usize, silk: usize) -> Board {
         size_x: 2.0,
         size_y: 2.0,
         rotation_deg: 0.0,
-        drill: None,
+        hole: None,
         plated: false,
         owner: None,
         tented: [None, None],
@@ -1971,7 +1971,7 @@ fn a_rounded_rectangle_pad_has_its_corners_cut_round() {
         size_x: 3.0,
         size_y: 2.0,
         rotation_deg: 90.0,
-        drill: None,
+        hole: None,
         plated: false,
         owner: None,
         tented: [None, None],
@@ -2018,7 +2018,7 @@ fn a_polygon_pad_is_the_union_of_its_pieces_with_its_hole_and_a_grown_opening() 
                 (10.0, 3.0),
             ]),
         ],
-        drill: Some(0.4),
+        hole: Some(board_model::Hole::Round { diameter: 0.4 }),
         plated: true,
         owner: Some("U1".into()),
         tented: [None, None],
@@ -2054,7 +2054,7 @@ fn a_rounded_rectangle_opening_is_the_true_offset_of_the_pad() {
         size_x: 3.0,
         size_y: 2.0,
         rotation_deg: 0.0,
-        drill: None,
+        hole: None,
         plated: false,
         owner: None,
         tented: [None, None],
@@ -2306,7 +2306,7 @@ fn mask_pad(
             size_x: size.0,
             size_y: size.1,
             rotation_deg: 0.0,
-            drill,
+            hole: drill.map(|diameter| board_model::Hole::Round { diameter }),
             plated: false,
             owner: None,
             tented,
@@ -2534,7 +2534,7 @@ fn bottom_pad_geometry_controls_copper_finish_and_openings() {
         size_x,
         size_y,
         bottom,
-        drill,
+        hole,
         mask_expansion,
         rotation_deg,
         ..
@@ -2544,7 +2544,7 @@ fn bottom_pad_geometry_controls_copper_finish_and_openings() {
         *size_x = 2.0;
         *size_y = 3.0;
         *bottom = Some((PadShape::Rectangle, 4.0, 2.0));
-        *drill = Some(1.0);
+        *hole = Some(board_model::Hole::Round { diameter: 1.0 });
         *mask_expansion = [Some(0.0), Some(0.5)];
         *rotation_deg = 90.0;
     }
@@ -2560,7 +2560,7 @@ fn bottom_pad_geometry_controls_copper_finish_and_openings() {
                 at: p(5.0, 5.0),
                 shapes: vec![square(4.0, 3.5, 6.0, 6.5)],
                 bottom: Some(vec![square(3.0, 4.0, 7.0, 6.0)]),
-                drill: Some(1.0),
+                hole: Some(board_model::Hole::Round { diameter: 1.0 }),
                 plated: true,
                 owner: None,
                 tented: [None, None],
@@ -2651,7 +2651,7 @@ fn filled_ink_is_cut_by_pad_openings_and_drills() {
         size_y: 2.0,
         bottom: None,
         rotation_deg: 0.0,
-        drill: Some(1.0),
+        hole: Some(board_model::Hole::Round { diameter: 1.0 }),
         plated: true,
         owner: None,
         tented: [Some(true), Some(true)],
@@ -2797,7 +2797,7 @@ fn single_face_pads_ignore_bottom_overrides_and_keep_position_and_rotation() {
                     at: p(5.0, 4.0),
                     shapes: vec![square(4.5, 2.0, 5.5, 6.0)],
                     bottom: Some(vec![square(1.0, 0.0, 9.0, 8.0)]),
-                    drill: None,
+                    hole: None,
                     plated: false,
                     owner: None,
                     tented: [None, None],
@@ -2832,12 +2832,12 @@ fn a_through_pad_with_one_empty_side_is_one_unusable_item() {
     for diameter in [0.0, 0.2] {
         let mut item = square_pad(2);
         if let CopperItem::Pad {
-            at, bottom, drill, ..
+            at, bottom, hole, ..
         } = &mut item
         {
             *at = p(5.0, 5.0);
             *bottom = Some((PadShape::Rectangle, 0.0, 1.0));
-            *drill = Some(diameter);
+            *hole = Some(board_model::Hole::Round { diameter });
         }
         let (list, notes) = overlays(&board(vec![item], vec![]), 1.6, "Board");
         assert!(covers(named(&list, "Copper top"), 5.3, 5.0));
@@ -3218,7 +3218,7 @@ fn undrilled_pads_report_unused_bottom_geometry_on_every_layer() {
                     at: p(5.0, 5.0),
                     shapes: vec![square(4.0, 4.0, 6.0, 6.0)],
                     bottom: Some(vec![square(1.0, 1.0, 9.0, 9.0)]),
-                    drill: None,
+                    hole: None,
                     plated: false,
                     owner: None,
                     tented: [None, None],

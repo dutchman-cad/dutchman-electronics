@@ -190,7 +190,7 @@ fn a_slotted_hole_is_as_wide_as_its_narrow_side_and_an_offset_is_noted() {
     );
     let o = read(&text).unwrap();
     let drill = o.board.copper.iter().find_map(|c| match c {
-        board_model::CopperItem::Pad { drill, .. } => *drill,
+        board_model::CopperItem::Pad { hole, .. } => hole.and_then(|h| h.round_diameter()),
         _ => None,
     });
     assert_eq!(drill, Some(0.8));

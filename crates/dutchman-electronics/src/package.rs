@@ -1000,8 +1000,9 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
         .iter()
         .filter(|item| match item {
             CopperItem::Via { .. } => true,
-            CopperItem::Pad { drill, plated, .. }
-            | CopperItem::PolygonPad { drill, plated, .. } => drill.is_some() && *plated,
+            CopperItem::Pad { hole, plated, .. } | CopperItem::PolygonPad { hole, plated, .. } => {
+                hole.is_some() && *plated
+            }
             _ => false,
         })
         .count();
@@ -3662,7 +3663,7 @@ mod tests {
             size_x: 0.9,
             size_y: 1.0,
             rotation_deg: 0.0,
-            drill: None,
+            hole: None,
             plated: false,
             owner: Some(owner.into()),
             tented: [None, None],

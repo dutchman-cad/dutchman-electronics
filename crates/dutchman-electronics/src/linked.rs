@@ -987,7 +987,7 @@ mod tests {
             size_x: 1.0,
             size_y: 1.0,
             rotation_deg: 0.0,
-            drill: None,
+            hole: None,
             plated: false,
             owner: Some(owner.into()),
             tented: [None, None],

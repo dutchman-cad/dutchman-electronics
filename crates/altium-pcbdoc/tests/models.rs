@@ -162,7 +162,7 @@ fn one_step_header_is_a_through_hole_part_with_its_step_model(
             shape,
             size_x,
             size_y,
-            drill,
+            hole: drill,
             plated,
             owner,
             ..
@@ -175,7 +175,13 @@ fn one_step_header_is_a_through_hole_part_with_its_step_model(
             near(*size_x, 1.7) && near(*size_y, 1.7),
             "{size_x} {size_y}"
         );
-        assert!(drill.is_some_and(|d| near(d, 1.0)) && *plated, "{drill:?}");
+        assert!(
+            drill
+                .and_then(|h| h.round_diameter())
+                .is_some_and(|d| near(d, 1.0))
+                && *plated,
+            "{drill:?}"
+        );
         assert_eq!(owner.as_deref(), Some("J1"));
         pads.push((at.y, *shape));
     }
