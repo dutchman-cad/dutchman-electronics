@@ -366,17 +366,6 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     } else {
         baseline_rise(text, widths.len(), line_units * scale)
     };
-    // Resolve horizontal centering from actual stroke extents, before italic shear.
-    let mut ink_bounds = vec![(f64::INFINITY, f64::NEG_INFINITY); widths.len()];
-    for &(glyph, x0, squeeze, line) in &placed {
-        if let Some((left, right)) = ink_bounds.get_mut(line) {
-            for &(x, _) in glyph.strokes.iter().flatten() {
-                let x = x0 + (x - glyph.left) * squeeze;
-                *left = left.min(x);
-                *right = right.max(x);
-            }
-        }
-    }
     for (glyph, x0, squeeze, line) in placed {
         // The line's box reaches the side gap past its advance width on each side.
         // The default anchor is the bare left end of the baseline, with no box around it.
@@ -389,21 +378,16 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
             horizontal_share(text.anchor.horizontal) * (w + 2.0 * gap) - gap
         });
         if kicad {
-            if let Some(&(left, right)) = ink_bounds
-                .get(line)
-                .filter(|(l, r)| l.is_finite() && r.is_finite())
-            {
-                // H's library bearing is 250/1050 = 5/21 heights. Preserve each
-                // glyph's bearing; the extra offset is fitted to our left-H sweep
-                // (maximum residual 0.0019 mm). Right uses the reflected rule;
-                // no right-justified sweep was supplied. See the metrics document.
-                let offset = ((0.2382 - 5.0 / 21.0) * text.height + 0.661 * thickness) / scale;
-                shift = match text.anchor.horizontal {
-                    HorizontalAnchor::Center => (left + right) / 2.0,
-                    HorizontalAnchor::Left => -offset,
-                    HorizontalAnchor::Right => widths.get(line).copied().unwrap_or(0.0) + offset,
-                };
-            }
+            // H's library bearing is 250/1050 = 5/21 heights. Preserve each
+            // glyph's bearing; the extra offset is fitted to our left-H sweep
+            // (maximum residual 0.0019 mm). Right uses the reflected rule;
+            // no right-justified sweep was supplied. See the metrics document.
+            let offset = ((0.2382 - 5.0 / 21.0) * text.height + 0.661 * thickness) / scale;
+            shift = match text.anchor.horizontal {
+                HorizontalAnchor::Center => widths.get(line).copied().unwrap_or(0.0) / 2.0,
+                HorizontalAnchor::Left => -offset,
+                HorizontalAnchor::Right => widths.get(line).copied().unwrap_or(0.0) + offset,
+            };
         }
         for s in &glyph.strokes {
             drawn.strokes.push(

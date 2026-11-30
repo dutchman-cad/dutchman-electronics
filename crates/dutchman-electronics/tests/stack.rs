@@ -54,15 +54,15 @@ fn explicit_stack_moves_copper_mask_and_both_parts() {
         .unwrap();
         let near = |a: f64, b: f64| assert!((a - b).abs() < 0.001, "{a} != {b}");
         let overlays = p.manifest["overlays"].as_array().unwrap();
-        for (name, z, t) in [
-            ("Copper top", 1.5, 0.07),
-            ("Copper bottom", 0.0, 0.035),
-            ("Solder mask top", 1.505, 0.01),
-            ("Solder mask bottom", -0.005, 0.01),
-        ] {
+        for (name, z, t) in [("Copper top", 1.5, 0.07), ("Copper bottom", 0.0, 0.035)] {
             let o = overlays.iter().find(|o| o["name"] == name).unwrap();
             near(o["z"].as_f64().unwrap(), z);
             near(o["thickness"].as_f64().unwrap(), t);
+        }
+        for (name, z) in [("Solder mask top", 1.585), ("Solder mask bottom", -0.05)] {
+            let o = overlays.iter().find(|o| o["name"] == name).unwrap();
+            near(o["z"].as_f64().unwrap(), z);
+            assert!(o.get("thickness").is_none());
         }
         for (name, z) in [("R1", 1.62), ("R2", -0.085)] {
             let part = p.manifest["parts"]
