@@ -402,6 +402,10 @@ pub enum CopperItem {
         layers: Option<(usize, usize)>,
     },
     Pad {
+        /// Inner copper geometry by layer index, in board coordinates.
+        /// An absent layer uses the front shape; drills remain attached to this pad.
+        inner: Vec<(usize, Vec<Contour>)>,
+
         layer: usize,
         at: Point,
         shape: PadShape,
@@ -433,6 +437,10 @@ pub enum CopperItem {
     /// coordinates that may overlap (an anchor plus drawn pieces). `at` is the pad's center: the
     /// hole, when there is one, is drilled there.
     PolygonPad {
+        /// Inner copper geometry by layer index, in board coordinates.
+        /// An absent layer uses the front shape; drills remain attached to this pad.
+        inner: Vec<(usize, Vec<Contour>)>,
+
         layer: usize,
         at: Point,
         shapes: Vec<Contour>,

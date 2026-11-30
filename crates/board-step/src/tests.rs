@@ -39,6 +39,7 @@ fn board(outer: Contour, cutouts: Vec<Contour>, copper: Vec<CopperItem>) -> Boar
 
 fn hole(x: f64, y: f64, drill: f64) -> CopperItem {
     CopperItem::Pad {
+        inner: Vec::new(),
         bottom: None,
         layer: 0,
         at: p(x, y),
@@ -1155,6 +1156,7 @@ fn plated_hole(x: f64, y: f64, drill: f64) -> CopperItem {
             mask_expansion,
             ..
         } => CopperItem::Pad {
+            inner: Vec::new(),
             bottom: None,
             layer,
             at,
@@ -1741,6 +1743,7 @@ fn spatial_filter_keeps_the_original_crowded_column_limit() {
 /// A plated pad at (x, y) turned `turn`, with the given hole.
 fn shaped(x: f64, y: f64, turn: f64, hole: board_model::Hole) -> CopperItem {
     CopperItem::Pad {
+        inner: Vec::new(),
         bottom: None,
         layer: 0,
         at: p(x, y),
@@ -1844,6 +1847,7 @@ fn a_slot_and_a_square_hole_are_cut_with_their_own_outline() {
     check_topology(&out.text);
     // A polygon pad's hole turns by its own turn only.
     let polygon = CopperItem::PolygonPad {
+        inner: Vec::new(),
         layer: 0,
         at: p(10.0, 15.0),
         shapes: vec![rect(8.0, 13.0, 12.0, 17.0)],

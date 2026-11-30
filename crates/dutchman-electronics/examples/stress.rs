@@ -88,6 +88,7 @@ fn board(vias: usize) -> Board {
     }
     for i in 0..50_000 {
         b.copper.push(CopperItem::Pad {
+            inner: Vec::new(),
             layer: 0,
             at: Point {
                 x: 3.0 + (i % 400) as f64 * 2.0,

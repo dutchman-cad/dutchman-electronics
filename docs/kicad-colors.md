@@ -1,6 +1,6 @@
 # KiCad STEP colors (observed)
 
-Observed from kicad-cli 10.0.8 STEP exports of our own 50 x 40 mm 2-layer test board (user-like.kicad_pcb), exported with `--subst-models --no-dnp --include-soldermask --include-silkscreen --include-pads`. Nothing here comes from KiCad source; the stack-up `(color ...)` values were set in our own board file and the RGB read back from the `COLOUR_RGB` the STEP carries (sRGB 0..1, shown as hex and as the written floats). Reproduce: `/var/tmp/cxde/kcmp/colors.py` (needs the OCP venv on gd90-1).
+We observed these colors from kicad-cli 10.0.8 STEP exports of our own 50 x 40 mm 2-layer test board (user-like.kicad_pcb), exported with `--subst-models --no-dnp --include-soldermask --include-silkscreen --include-pads`. Nothing here comes from KiCad source; the stack-up `(color ...)` values were set in our own board file and the RGB read back from the `COLOUR_RGB` the STEP carries (sRGB 0..1, shown as hex and as the written floats). We reproduce these measurements with our own CC0 test boards.
 
 ## Solder mask color (stackup `F.Mask`/`B.Mask` `(color ...)`; silk White, finish ENIG)
 
@@ -90,7 +90,7 @@ Board part's edge. Altium retains its existing edge color.
 
 ## Custom colors (sweep)
 
-The same board and export, with the stack-up `(color ...)` of F.Mask (silk White) or F.SilkS (mask Green) set to each custom value. Reproduce: `/var/tmp/cxde/kcmp/colors_sweep.py` on gd90-1.
+The same board and export, with the stack-up `(color ...)` of F.Mask (silk White) or F.SilkS (mask Green) set to each custom value. We reproduce this sweep with our own CC0 test boards.
 
 | value set in file | mask written | silk written |
 |---|---|---|

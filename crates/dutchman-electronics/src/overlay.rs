@@ -205,6 +205,7 @@ fn finite(p: Point) -> bool {
 }
 
 /// Steps needed for the chord tolerance and minimum circle resolution.
+#[cfg(test)]
 fn arc_steps(radius: f64, sweep_deg: f64) -> usize {
     Geometry { chord: CHORD }.arc_steps(radius, sweep_deg)
 }
@@ -474,12 +475,13 @@ struct HoleCounts {
 /// break the shape. The cut runs under `catch_unwind`: if it panics the region is drawn solid.
 /// Empty when the outline cannot be drawn, or the holes leave nothing.
 fn region(
+    geometry: &Geometry,
     outline: &Contour,
     holes: &[Contour],
     budget: &mut usize,
     counts: &mut HoleCounts,
 ) -> Vec<Polygon> {
-    let Some(outer) = contour(outline) else {
+    let Some(outer) = geometry.contour(outline) else {
         return Vec::new();
     };
     if holes.is_empty() {
@@ -500,7 +502,7 @@ fn region(
         .saturating_add(holes.len().saturating_sub(MAX_REGION_HOLES));
     let mut cuts = Vec::new();
     for h in holes.iter().take(MAX_REGION_HOLES) {
-        match contour(h) {
+        match geometry.contour(h) {
             Some(h) => cuts.push(h),
             None => counts.undrawn = counts.undrawn.saturating_add(1),
         }
@@ -532,6 +534,7 @@ fn region(
 /// Bound the flattened geometry of newly drawn areas before allocating it. A segment may
 /// expand to a whole arc. Charge the same points that `arc_points` emits.
 fn drawn_region(
+    geometry: &Geometry,
     outline: &Contour,
     holes: &[Contour],
     budget: &mut usize,
@@ -541,9 +544,9 @@ fn drawn_region(
         c.segments.iter().fold(0usize, |n, s| {
             n.saturating_add(match s {
                 Segment::Line { .. } => 1,
-                Segment::Arc { radius, .. } => {
-                    arc_steps(*radius, s.sweep_deg().unwrap_or(360.0)).saturating_add(1)
-                }
+                Segment::Arc { radius, .. } => geometry
+                    .arc_steps(*radius, s.sweep_deg().unwrap_or(360.0))
+                    .saturating_add(1),
             })
         })
     };
@@ -558,7 +561,7 @@ fn drawn_region(
     // `region` charges hole segments; reserve the full flattened cost instead.
     *budget -= wanted;
     let mut region_budget = usize::MAX;
-    region(outline, holes, &mut region_budget, counts)
+    region(geometry, outline, holes, &mut region_budget, counts)
 }
 
 /// Polygons gathered for one overlay before they are united.
@@ -1331,7 +1334,7 @@ fn overlays_with_system_fonts_and_budget(
                     }
                     (
                         *layer,
-                        region(c, cuts, &mut hole_budget, &mut hole_counts),
+                        region(&geometry, c, cuts, &mut hole_budget, &mut hole_counts),
                         false,
                         None,
                     )
@@ -1560,12 +1563,26 @@ fn overlays_with_system_fonts_and_budget(
             (On::Face(Side::Bottom), _) => &[Side::Bottom],
             // A drilled pad goes through every copper layer.
             (On::Through | On::Inner(_), true) => {
-                for (pile, _) in inner_piles
+                for ((pile, &layer), _) in inner_piles
                     .iter_mut()
+                    .zip(&inner_layers)
                     .zip(&takes_pads)
                     .filter(|(_, takes)| **takes)
                 {
-                    pile.polygons.extend(shapes.iter().cloned());
+                    let overrides = match item {
+                        CopperItem::Pad { inner, .. } | CopperItem::PolygonPad { inner, .. } => {
+                            Some(inner)
+                        }
+                        _ => None,
+                    };
+                    if let Some((_, contours)) =
+                        overrides.and_then(|v| v.iter().find(|(i, _)| *i == layer))
+                    {
+                        pile.polygons
+                            .extend(contours.iter().filter_map(|c| geometry.contour(c)));
+                    } else {
+                        pile.polygons.extend(shapes.iter().cloned());
+                    }
                 }
                 &[Side::Top, Side::Bottom]
             }
@@ -1851,9 +1868,13 @@ fn overlays_with_system_fonts_and_budget(
         let emptied_before = hole_counts.emptied;
         let budget_before = hole_counts.budget_dropped;
         let shapes = match g {
-            Graphic::Area { contour, holes, .. } => {
-                drawn_region(contour, holes, &mut hole_budget, &mut hole_counts)
-            }
+            Graphic::Area { contour, holes, .. } => drawn_region(
+                &geometry,
+                contour,
+                holes,
+                &mut hole_budget,
+                &mut hole_counts,
+            ),
             Graphic::Line {
                 from, to, width, ..
             } => if kicad
@@ -1901,6 +1922,7 @@ fn overlays_with_system_fonts_and_budget(
         let before = hole_counts.emptied;
         let budget_before = hole_counts.budget_dropped;
         let shapes = drawn_region(
+            &geometry,
             &opening.contour,
             &opening.holes,
             &mut hole_budget,
@@ -2334,7 +2356,10 @@ fn overlays_with_system_fonts_and_budget(
         }
         (built, slivers)
     }));
-    let (arc_sources, arc_limit) = arc_scope.finish();
+    let (mut arc_sources, arc_limit) = arc_scope.finish();
+    if kicad {
+        arc_sources.allow_fine_union_vertices();
+    }
     if arc_limit {
         notes.push(json!({"severity": "Degraded", "message": "overlay arc annotations past the source circle budget are omitted; polygon geometry is retained"}));
     }
