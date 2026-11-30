@@ -1,0 +1,6 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Original hand-written KiCad probe (20241229 header, explicit nested tenting flags). 20 x 20 mm outline, thickness 1.6 mm.
+Via at (10, 10) mm; copper diameter 0.8 mm; drill 0.4 mm.
+Both tenting flags no. The pair differs only in tenting flags.
+KiCad 10 STEP export observed: one radius 0.4 mm opening in each mask sheet.

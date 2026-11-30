@@ -783,7 +783,15 @@ fn areas(shape: &MultiPolygon) -> Vec<Value> {
 #[cfg(test)]
 thread_local! { static SERIAL_EXPORT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
+#[cfg(test)]
 fn areas_with_arcs(shape: &MultiPolygon, sources: Option<&arcs::Sources>) -> Vec<Value> {
+    areas_with_fill_arcs(shape, sources, false)
+}
+fn areas_with_fill_arcs(
+    shape: &MultiPolygon,
+    sources: Option<&arcs::Sources>,
+    filled: bool,
+) -> Vec<Value> {
     let ring = |l: &LineString, want: WindingOrder| -> Vec<[f64; 2]> {
         let mut pts: Vec<[f64; 2]> = l
             .coords()
@@ -815,10 +823,16 @@ fn areas_with_arcs(shape: &MultiPolygon, sources: Option<&arcs::Sources>) -> Vec
                 .collect();
             #[cfg(test)]
             let original = (outer.clone(), holes.clone());
-            let outer_arcs = sources.map(|s| s.rim(&mut outer)).unwrap_or_default();
+            let outer_arcs = sources
+                .map(|s| s.rim_with_fills(&mut outer, filled))
+                .unwrap_or_default();
             let holes_arcs: Vec<_> = holes
                 .iter_mut()
-                .map(|h| sources.map(|s| s.rim(h)).unwrap_or_default())
+                .map(|h| {
+                    sources
+                        .map(|s| s.rim_with_fills(h, filled))
+                        .unwrap_or_default()
+                })
                 .collect();
             #[cfg(test)]
             {
@@ -1330,12 +1344,20 @@ fn overlays_with_system_fonts_and_budget(
                     layer,
                     contour: c,
                     holes: cuts,
-                } => (
-                    *layer,
-                    region(c, cuts, &mut hole_budget, &mut hole_counts),
-                    false,
-                    None,
-                ),
+                } => {
+                    if kicad {
+                        arcs::filled_contour(c);
+                        for cut in cuts {
+                            arcs::filled_contour(cut);
+                        }
+                    }
+                    (
+                        *layer,
+                        region(c, cuts, &mut hole_budget, &mut hole_counts),
+                        false,
+                        None,
+                    )
+                }
                 CopperItem::Via {
                     at,
                     diameter,
@@ -1616,7 +1638,21 @@ fn overlays_with_system_fonts_and_budget(
                 };
                 if let Some(p) = &hole {
                     if plated {
-                        copper_holes.polygons.extend(p.buffer(-0.025).0);
+                        let inset = match item {
+                            CopperItem::Pad {
+                                at,
+                                rotation_deg,
+                                hole,
+                                ..
+                            } => hole
+                                .and_then(|h| h.inset(0.025))
+                                .and_then(|h| geometry.hole_polygon(*at, *rotation_deg, h)),
+                            CopperItem::PolygonPad { at, hole, .. } => hole
+                                .and_then(|h| h.inset(0.025))
+                                .and_then(|h| geometry.hole_polygon(*at, 0.0, h)),
+                            _ => None,
+                        };
+                        copper_holes.polygons.extend(inset);
                     } else {
                         copper_holes.polygons.push(p.clone());
                     }
@@ -2303,7 +2339,7 @@ fn overlays_with_system_fonts_and_budget(
                     // and cloning the complete coordinate tree through the outer object.
                     map.insert(
                         "areas".into(),
-                        Value::Array(areas_with_arcs(&b.shape, Some(&arc_sources))),
+                        Value::Array(areas_with_fill_arcs(&b.shape, Some(&arc_sources), kicad && b.kind == "copper")),
                     );
                     if let Some(finish) = b.finish {
                         map.insert("finish".into(), json!(finish));

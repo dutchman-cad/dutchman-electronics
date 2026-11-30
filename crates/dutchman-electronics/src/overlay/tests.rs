@@ -3999,3 +3999,170 @@ fn source_arcs_survive_fine_geometry_and_thinned_strokes() {
         }
     }
 }
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_saved_zone_fill_keeps_clearance_and_corner_circles() {
+    use board_model::InputFormat;
+    let outcome = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/one-zone.kicad_pcb"
+        ))
+        .unwrap();
+    let (list, _) = super::kicad_overlays(
+        &outcome.board,
+        &outcome.fonts,
+        1.51,
+        "Board",
+        Copper::All,
+        Mask::Conformal,
+    );
+    let copper = named(&list, "Copper top");
+    let arcs: Vec<_> = copper["areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|a| {
+            a.get("outer_arcs")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .chain(
+                    a.get("holes_arcs")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|h| h.as_array().into_iter().flatten()),
+                )
+        })
+        .collect();
+    // Measured KiCad STEP circles: four 0.124002 mm zone corners and
+    // one 0.904857 mm clearance, plus the via's two exact rims.
+    for (radius, count) in [(0.124002, 4), (0.904857, 1)] {
+        assert_eq!(
+            arcs.iter()
+                .filter(|a| (a["radius"].as_f64().unwrap() - radius).abs() < 0.001)
+                .count(),
+            count
+        );
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_step_mask_respects_explicit_via_tenting() {
+    use board_model::InputFormat;
+    for (data, tented) in [
+        (
+            include_bytes!("../../../kicad-pcb/tests/boards/rims-via-yes.kicad_pcb").as_slice(),
+            true,
+        ),
+        (
+            include_bytes!("../../../kicad-pcb/tests/boards/rims-via-no.kicad_pcb").as_slice(),
+            false,
+        ),
+    ] {
+        let outcome = kicad_pcb::KiCad.read(data).unwrap();
+        let (list, _) = super::kicad_overlays(
+            &outcome.board,
+            &outcome.fonts,
+            1.51,
+            "Board",
+            Copper::All,
+            Mask::Conformal,
+        );
+        for name in ["Solder mask top", "Solder mask bottom"] {
+            let mask = named(&list, name);
+            let expected = if tented {
+                400.0
+            } else {
+                400.0 - PI * 0.4 * 0.4
+            };
+            assert!((area(mask) - expected).abs() < 0.001);
+            assert_eq!(
+                mask["areas"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|a| a["holes"].as_array().unwrap().len())
+                    .sum::<usize>(),
+                usize::from(!tented)
+            );
+        }
+        assert!(area(named(&list, "Copper top")) < PI * 0.4 * 0.4);
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_cached_fill_probe_changes_only_the_circle_radius() {
+    use board_model::InputFormat;
+    for (data, radius) in [
+        (
+            include_bytes!("../../../kicad-pcb/tests/boards/rims-zone-small.kicad_pcb").as_slice(),
+            0.5,
+        ),
+        (
+            include_bytes!("../../../kicad-pcb/tests/boards/rims-zone-large.kicad_pcb").as_slice(),
+            0.75,
+        ),
+    ] {
+        let outcome = kicad_pcb::KiCad.read(data).unwrap();
+        let (list, _) = super::kicad_overlays(
+            &outcome.board,
+            &outcome.fonts,
+            1.51,
+            "Board",
+            Copper::All,
+            Mask::Conformal,
+        );
+        let copper = named(&list, "Copper top");
+        let arcs = copper["areas"][0]["outer_arcs"].as_array().unwrap();
+        assert_eq!(arcs.len(), 4);
+        for a in arcs {
+            assert!((a["radius"].as_f64().unwrap() - radius).abs() < 0.001);
+        }
+        // The default drawing policy continues to emit the original polygon.
+        let (default, _) =
+            super::overlays(&outcome.board, &outcome.fonts, 1.51, "Board", Copper::All);
+        assert!(named(&default, "Copper top")["areas"][0]
+            .get("outer_arcs")
+            .is_none());
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_plated_pad_bore_uses_the_inset_drill_circle() {
+    use board_model::InputFormat;
+    let outcome = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/one-thru-hole-pads.kicad_pcb"
+        ))
+        .unwrap();
+    let (list, _) = super::kicad_overlays(
+        &outcome.board,
+        &outcome.fonts,
+        1.51,
+        "Board",
+        Copper::All,
+        Mask::Conformal,
+    );
+    for side in ["top", "bottom"] {
+        let copper = named(&list, &format!("Copper {side}"));
+        let radii: Vec<_> = copper["areas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|a| a["holes_arcs"].as_array().into_iter().flatten())
+            .flat_map(|h| h.as_array().into_iter().flatten())
+            .map(|a| a["radius"].as_f64().unwrap())
+            .collect();
+        for expected in [0.375, 0.475] {
+            assert!(
+                radii.iter().any(|r| (r - expected).abs() < 1e-6),
+                "{radii:?}"
+            );
+        }
+    }
+}
