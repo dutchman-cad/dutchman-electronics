@@ -179,12 +179,12 @@ fn four_copper_layers_placed_by_the_stack_up() {
     let o = read();
     assert!(near(o.board.thickness.unwrap(), 1.6));
     assert_eq!(o.board.solder_mask_expansion, Some(0.0));
-    // (layer, depth of its top from the board's top, thickness): F.Mask 0.01 lies above F.Cu.
+    // Depth is measured from body top D = 1.51; outer copper sits outside the body.
     for (name, depth, thickness) in [
-        ("F.Cu", 0.01, 0.035),
-        ("In1.Cu", 0.245, 0.0175),
-        ("In2.Cu", 1.3375, 0.0175),
-        ("B.Cu", 1.555, 0.035),
+        ("F.Cu", -0.035, 0.035),
+        ("In1.Cu", 0.2, 0.0175),
+        ("In2.Cu", 1.2925, 0.0175),
+        ("B.Cu", 1.51, 0.035),
     ] {
         let l = &o.board.layers[layer(&o, name)];
         assert_eq!(l.kind, LayerKind::Copper, "{name}");

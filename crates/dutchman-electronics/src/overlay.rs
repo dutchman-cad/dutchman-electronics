@@ -1945,6 +1945,50 @@ fn overlays_with_system_fonts_and_budget(
             // The top side stacks up from the face at z = thickness, the bottom down from z = 0.
             let base = if sign > 0.0 { thickness } else { 0.0 };
             let at = |lift: f64| base + sign * lift;
+            let (copper_thickness, mask_coat) =
+                board
+                    .stack
+                    .as_ref()
+                    .map_or((COPPER_THICKNESS, MASK_COAT), |s| {
+                        if sign > 0.0 {
+                            (s.copper[0], s.mask[0])
+                        } else {
+                            (s.copper[1], s.mask[1])
+                        }
+                    });
+            let flat_mask = if board.stack.is_some() {
+                copper_thickness + 0.015
+            } else {
+                FLAT_MASK_LIFT
+            };
+            let flat_silk = if board.stack.is_some() {
+                copper_thickness + 0.04
+            } else {
+                FLAT_SILK_LIFT
+            };
+            let flat_finish = if board.stack.is_some() {
+                copper_thickness + FINISH_THICKNESS / 2.0
+            } else {
+                FLAT_FINISH_LIFT
+            };
+            let mask_laminate = MASK_LIFT_LAMINATE;
+            let mask_copper = MASK_LIFT_COPPER;
+            let mask_height = if board.stack.is_some() {
+                (copper_thickness + mask_coat - mask_copper).max(0.0)
+            } else {
+                MASK_OVER_COPPER_THICKNESS
+            };
+            let silk_laminate = if board.stack.is_some() {
+                mask_laminate + mask_coat
+            } else {
+                SILK_LIFT_LAMINATE
+            };
+            let silk_copper = if board.stack.is_some() {
+                copper_thickness + mask_coat
+            } else {
+                SILK_LIFT_COPPER
+            };
+
             // The file's colors for this side, or the defaults.
             let (mask_file, silk_file, finish_file) = if sign > 0.0 {
                 (
@@ -2095,7 +2139,7 @@ fn overlays_with_system_fonts_and_budget(
                     None,
                     0.0,
                     FLAT_COPPER_LIFT,
-                    COPPER_THICKNESS,
+                    copper_thickness,
                     copper_all,
                     (COPPER_COLOR.to_string(), COPPER_FINISH),
                 )
@@ -2104,8 +2148,8 @@ fn overlays_with_system_fonts_and_budget(
                 format!("Finish {side}"),
                 "copper",
                 Some("bare"),
-                COPPER_THICKNESS,
-                FLAT_FINISH_LIFT,
+                copper_thickness,
+                flat_finish,
                 FINISH_THICKNESS,
                 finish,
                 (pads.color.to_string(), pads.finish),
@@ -2114,17 +2158,17 @@ fn overlays_with_system_fonts_and_budget(
                 (
                     format!("Silkscreen {side}"),
                     if mask_mode == Mask::Flat {
-                        SILK_LIFT_COPPER
+                        silk_copper
                     } else {
-                        SILK_LIFT_LAMINATE
+                        silk_laminate
                     },
-                    FLAT_SILK_LIFT,
+                    flat_silk,
                     Some(silk_over_laminate),
                 ),
                 (
                     format!("Silkscreen {side} over copper"),
-                    SILK_LIFT_COPPER,
-                    FLAT_SILK_LIFT,
+                    silk_copper,
+                    flat_silk,
                     silk_over_copper,
                 ),
             ] {
@@ -2147,21 +2191,25 @@ fn overlays_with_system_fonts_and_budget(
                 (
                     format!("Solder mask {side}"),
                     if mask_mode == Mask::Flat {
-                        0.0
+                        if board.stack.is_some() {
+                            copper_thickness
+                        } else {
+                            0.0
+                        }
                     } else {
-                        MASK_LIFT_LAMINATE
+                        mask_laminate
                     },
-                    if mask_mode == Mask::Flat {
-                        COPPER_THICKNESS + MASK_COAT
+                    if mask_mode == Mask::Flat && board.stack.is_none() {
+                        copper_thickness + mask_coat
                     } else {
-                        MASK_COAT
+                        mask_coat
                     },
                     mask_over_laminate,
                 ),
                 (
                     format!("Solder mask {side} over copper"),
-                    MASK_LIFT_COPPER,
-                    MASK_OVER_COPPER_THICKNESS,
+                    mask_copper,
+                    mask_height,
                     mask_over_copper,
                 ),
             ] {
@@ -2173,7 +2221,7 @@ fn overlays_with_system_fonts_and_budget(
                             "mask",
                             None,
                             lift,
-                            FLAT_MASK_LIFT,
+                            flat_mask,
                             height,
                             shape,
                             (mask_color.clone(), MASK_FINISH),

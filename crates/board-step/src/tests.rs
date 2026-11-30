@@ -2002,3 +2002,37 @@ fn the_lining_of_a_slot_or_square_follows_its_outline() {
         Err(StepError::Size(_))
     ));
 }
+
+#[test]
+fn explicit_body_plane_overrides_the_general_thickness() {
+    let mut board = Board {
+        thickness: Some(2.0),
+        stack: Some(board_model::Stack {
+            body_top: 1.51,
+            copper: [0.035; 2],
+            mask: [0.01; 2],
+            part_plane: [1.595, -0.085],
+        }),
+        ..Board::default()
+    };
+    // We use the same rectangle as the prism tests, with a deliberately different total.
+    board.outline.outer = board_model::Contour {
+        segments: [
+            (0.0, 0.0, 10.0, 0.0),
+            (10.0, 0.0, 10.0, 5.0),
+            (10.0, 5.0, 0.0, 5.0),
+            (0.0, 5.0, 0.0, 0.0),
+        ]
+        .into_iter()
+        .map(|(x, y, a, b)| board_model::Segment::Line {
+            from: board_model::Point { x, y },
+            to: board_model::Point { x: a, y: b },
+        })
+        .collect(),
+    };
+    let step = write(&board, "stack").unwrap();
+    assert!((step.thickness - 1.51).abs() < 0.001);
+    assert!(step.text.contains("1.51"));
+    board.stack.as_mut().unwrap().body_top = -0.01;
+    assert!(write(&board, "stack").is_err());
+}

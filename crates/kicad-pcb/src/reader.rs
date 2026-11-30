@@ -57,7 +57,9 @@ impl Tally {
                     1 => Severity::Warning,
                     _ => Severity::Info,
                 },
-                message: if n == 1 {
+                message: if what.starts_with("the stack-up adds up to") {
+                    what
+                } else if n == 1 {
                     format!("1 {what}")
                 } else {
                     format!("{n} {what}")
@@ -1911,115 +1913,119 @@ fn read_layers(root: &Node) -> Vec<Layer> {
     found.into_iter().map(|(_, _, l)| l).collect()
 }
 
-/// The board thickness: the stack-up's copper, dielectric and solder mask layers added up, or the
-/// `general` thickness when the file has no stack-up. A difference is reported in `tally`.
-fn read_thickness(root: &Node, tally: &mut Tally) -> Option<f64> {
+/// Physical planes measured from our own KiCad STEP exports (docs/kicad-stackup.md).
+fn read_stack(
+    root: &Node,
+    layers: &mut [Layer],
+    tally: &mut Tally,
+) -> (Option<f64>, board_model::Stack) {
     let general = root
         .child("general")
         .and_then(|g| g.child("thickness"))
         .and_then(|t| t.num(0))
         .filter(|t| *t > 0.0);
     let stackup = root.child("setup").and_then(|s| s.child("stackup"));
-    let mut sum = 0.0;
-    let mut any = false;
-    for layer in stackup.map(|s| s.children("layer")).into_iter().flatten() {
-        let name = layer.str_at(0).unwrap_or("");
-        let counts =
-            name.ends_with(".Cu") || name.ends_with(".Mask") || name.starts_with("dielectric");
-        if !counts {
-            continue;
+    let mut copper = [0.035; 2];
+    let mut mask = [0.01; 2];
+    let mut body = 0.0;
+    let mut total = 0.0;
+    let mut positions = HashMap::new();
+    if let Some(stackup) = stackup {
+        // Files list the top first; we build upward from the bottom copper's upper face.
+        let entries: Vec<_> = stackup.children("layer").collect();
+        copper = [0.0; 2];
+        mask = [0.0; 2];
+        for layer in entries.into_iter().rev() {
+            let name = layer.str_at(0).unwrap_or("");
+            let values = layer.children("thickness").chain(
+                layer
+                    .children("addsublayer")
+                    .flat_map(|a| a.children("thickness")),
+            );
+            let mut t = 0.0;
+            for value in values {
+                match value.num(0).filter(|v| *v >= 0.0) {
+                    Some(v) => t += v,
+                    None => tally.add(
+                        Severity::Warning,
+                        "stack-up thickness value(s) unreadable; omitted",
+                    ),
+                }
+            }
+            total += t;
+            match name {
+                "F.Cu" => {
+                    copper[0] = t;
+                }
+                "B.Cu" => {
+                    copper[1] = t;
+                }
+                "F.Mask" => {
+                    mask[0] = t;
+                }
+                "B.Mask" => {
+                    mask[1] = t;
+                }
+                _ if name.starts_with("dielectric") => body += t,
+                _ if name.ends_with(".Cu") => {
+                    positions.insert(name.to_string(), (body, t));
+                    body += t;
+                }
+                _ if t > 0.0 => tally.add(
+                    Severity::Info,
+                    "nonphysical stack-up layer thickness(es) excluded from the body",
+                ),
+                _ => {}
+            }
         }
-        // A dielectric may be split into sub-layers, each with its own thickness.
-        let own = layer.child("thickness").and_then(|t| t.num(0));
-        let subs = layer
-            .children("addsublayer")
-            .filter_map(|a| a.child("thickness").and_then(|t| t.num(0)));
-        let total = own.into_iter().chain(subs).sum::<f64>();
-        if total > 0.0 {
-            sum += total;
-            any = true;
+        if let Some(g) = general {
+            if (total - g).abs() > 0.001 {
+                tally.add(Severity::Warning, format!("the stack-up adds up to {total:.3} mm but the board says {g:.3} mm; using {total:.3} mm as KiCad does"));
+            }
         }
-    }
-    match (any.then_some(sum), general) {
-        (Some(s), Some(g)) => {
-            if (s - g).abs() > 0.001 {
-                tally.add(
-                    Severity::Warning,
-                    format!("board(s) whose stack-up adds up to {s:.3} mm but whose general thickness says {g:.3} mm; the stack-up was used"),
+    } else {
+        total = general.unwrap_or(1.6);
+        body = total - 0.09;
+        tally.add(Severity::Info, "board(s) with no stack-up: the default stack-up was assumed; inner copper layers are placed evenly through the thickness");
+        let names: Vec<_> = layers
+            .iter()
+            .filter(|l| l.kind == LayerKind::Copper && l.name != ALL_COPPER)
+            .map(|l| l.name.clone())
+            .collect();
+        let last = names.len().saturating_sub(1);
+        if last > 0 {
+            for (i, name) in names.into_iter().rev().enumerate() {
+                positions.insert(
+                    name,
+                    (-0.035 + i as f64 * (body + 0.035) / last as f64, 0.035),
                 );
             }
-            Some(s)
         }
-        (Some(s), None) => Some(s),
-        (None, g) => g,
     }
-}
-
-/// The copper thickness assumed for a layer the stack-up does not give, in mm (1 oz).
-const DEFAULT_COPPER_THICKNESS: f64 = 0.035;
-
-/// Gives each copper layer of the stack its [`StackPosition`]: from the stack-up, adding up the
-/// thicknesses above it as [`read_thickness`] does, or, when the file has no stack-up, spread
-/// evenly from the top face to the bottom one (with a note when there are inner layers).
-fn place_copper(root: &Node, layers: &mut [Layer], thickness: Option<f64>, tally: &mut Tally) {
-    let stackup = root.child("setup").and_then(|s| s.child("stackup"));
-    let mut depth = 0.0;
-    let mut placed: HashMap<String, StackPosition> = HashMap::new();
-    for layer in stackup.map(|s| s.children("layer")).into_iter().flatten() {
-        let name = layer.str_at(0).unwrap_or("");
-        let copper = name.ends_with(".Cu");
-        if !(copper || name.ends_with(".Mask") || name.starts_with("dielectric")) {
-            continue;
-        }
-        let own = layer.child("thickness").and_then(|t| t.num(0));
-        let subs = layer
-            .children("addsublayer")
-            .filter_map(|a| a.child("thickness").and_then(|t| t.num(0)));
-        let total = own.into_iter().chain(subs).sum::<f64>().max(0.0);
-        if copper {
-            let thickness = if total > 0.0 {
-                total
-            } else {
-                DEFAULT_COPPER_THICKNESS
-            };
-            placed.insert(name.to_string(), StackPosition { depth, thickness });
-        }
-        depth += total;
-    }
-    let copper: Vec<usize> = layers
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| l.kind == LayerKind::Copper && l.name != ALL_COPPER)
-        .map(|(i, _)| i)
-        .collect();
-    if !placed.is_empty() {
-        for &i in &copper {
-            if let Some(l) = layers.get_mut(i) {
-                l.position = placed.get(&l.name).copied();
-            }
-        }
-        return;
-    }
-    let (Some(total), true) = (thickness, copper.len() >= 2) else {
-        return;
-    };
-    let span = (total - DEFAULT_COPPER_THICKNESS).max(0.0);
-    let last = (copper.len() - 1) as f64;
-    for (n, &i) in copper.iter().enumerate() {
-        if let Some(l) = layers.get_mut(i) {
-            l.position = Some(StackPosition {
-                depth: span * n as f64 / last,
-                thickness: DEFAULT_COPPER_THICKNESS,
+    positions.insert("F.Cu".into(), (body, copper[0]));
+    positions.insert("B.Cu".into(), (-copper[1], copper[1]));
+    for layer in layers {
+        if let Some(&(z, t)) = positions.get(&layer.name) {
+            layer.position = Some(StackPosition {
+                depth: body - z - t,
+                thickness: t,
             });
+        } else if layer.kind == LayerKind::Copper && layer.name != ALL_COPPER {
+            tally.add(
+                Severity::Warning,
+                "copper layer(s) absent from the stack-up; position unknown",
+            );
         }
     }
-    if copper.len() > 2 {
-        tally.add(
-            Severity::Info,
-            "board(s) with no stack-up: the inner copper layers are placed evenly through the \
-             thickness",
-        );
-    }
+    (
+        Some(total),
+        board_model::Stack {
+            body_top: body,
+            copper,
+            mask,
+            part_plane: [body + copper[0] + 0.05, -(copper[1] + 0.05)],
+        },
+    )
 }
 
 /// Reads a parsed `.kicad_pcb`.
@@ -2145,8 +2151,7 @@ pub fn read(mut root: Node, variables: &Variables) -> ReadOutcome {
     }
 
     let mut layers = read_layers(root);
-    let thickness = read_thickness(root, &mut tally);
-    place_copper(root, &mut layers, thickness, &mut tally);
+    let (thickness, stack) = read_stack(root, &mut layers, &mut tally);
     let by_name = layers
         .iter()
         .enumerate()
@@ -2302,6 +2307,7 @@ pub fn read(mut root: Node, variables: &Variables) -> ReadOutcome {
         board: Board {
             name,
             thickness,
+            stack: Some(stack),
             layers: r.layers,
             outline: joined.outline,
             copper: r.copper,

@@ -872,13 +872,29 @@ fn build_outcome_selected(
         let plated = plating(&board, &step);
         let mut files = vec![(BOARD_FILE.to_string(), step.text.into_bytes())];
         let recognizer = Recognizer::new(&board);
-        let placed = components_with(
+        let mut placed = components_with(
             &board.components,
             &outcome.models,
             step.thickness,
             &board.free_models,
             Some((&recognizer, bodies)),
         );
+        if let Some(stack) = &board.stack {
+            for part in &mut placed.parts {
+                let delta = if part["group"] == GROUP_TOP {
+                    stack.part_plane[0] - step.thickness
+                } else if part["group"] == GROUP_BOTTOM {
+                    stack.part_plane[1]
+                } else {
+                    continue;
+                };
+                if let Some(z) = part.pointer_mut("/transform/2/3") {
+                    if let Some(old) = z.as_f64() {
+                        *z = json!(old + delta);
+                    }
+                }
+            }
+        }
         models.extend(
             placed
                 .models
