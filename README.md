@@ -277,3 +277,53 @@ expansion remains enabled. Our command fixture tests use this setting;
 programmatic package builds take explicit `SystemPaths` through `Selection`.
 
 See [KiCad model lookup](docs/kicad-models.md) for the lookup rules and manifest fields.
+
+### tscircuit boards
+
+Read a `.circuit.json` directly, or link a `.tsx` entry file with the `tscircuit`
+feature enabled (included in the default build). Source compilation uses
+`tsci export <entry> -f circuit-json` with a 300-second limit. Install the CLI on
+PATH or set `DUTCHMAN_TSCI` to its executable. You can also run `tsci build <entry>`
+yourself and link the resulting `.circuit.json`.
+
+Each linked `.tsx` board uses one mode, selected with
+`--tscircuit-mode follow-build|build` (or `Selection.tscircuit_mode` and
+`Open.tscircuit_mode` in Rust):
+
+- `follow-build` reads `<project root>/dist/<entry path without its extension and
+  trailing .circuit or .board>/circuit.json`. It never runs tsci. If the file is
+  missing, the error names the expected path and asks you to run `tsci build`.
+- `build` runs `tsci export <entry> -f circuit-json` into a temporary file. It
+  writes nothing to dist, even if a previous build output exists.
+- Without an option, an existing dist file selects `follow-build`; otherwise the
+  reader uses `build`. File timestamps do not affect the choice.
+
+The project root is the nearest ancestor with `package.json`, or the entry's
+folder if none. In follow-build mode, the manifest's `source_inputs` lists only
+that saved Circuit JSON, with role `circuit-json` and its SHA-256 fingerprint.
+Build mode lists the entry, transitive local imports, local package sources,
+package manifests, TypeScript configuration, and lockfiles. Paths use `/` and
+are project-relative; outside imports use `../` and `outside_project: true`.
+A linked `.circuit.json` lists only itself. Local resolution is bounded to 10,000
+inputs and 64 import/configuration levels; unresolved local imports, computed
+import expressions, and exceeded limits are errors. Registry package source is
+represented by its package manifest and lockfile, without walking node_modules.
+
+`circuit_json_source` is an object: `{"mode": "follow-build", "path":
+"dist/entry/circuit.json"}`, `{"mode": "build"}`, or `{"mode": "circuit-json",
+"path": "board.circuit.json"}`. The path uses `/` and is project-relative;
+`build` has no path. Opening and packaging use the same mode without exporting
+twice. `tsci dev` is not used. See [linking a tscircuit board](docs/tscircuit.md)
+for command and Rust examples.
+
+Circuit JSON uses the shared model search, missing-model report, standard bodies,
+colors, stack positions, and stroke-text drawing path. A model linked by an `https`
+URL is downloaded once into the Dutchman cache folder (`--no-downloads` or
+`DUTCHMAN_NO_DOWNLOADS=1` turns that off; the cache is still read), see
+[privacy](docs/privacy.md). A part with no model, or none that could be had, gets the
+generic body tscircuit draws for its footprint string, as exact STEP solids, and a
+board takes the look of tscircuit's own 3D view; see
+[linking a tscircuit board](docs/tscircuit.md) and
+[THIRD-PARTY-tscircuit.md](THIRD-PARTY-tscircuit.md). Notes identify assumed
+dimensions and appearance defaults; tscircuit-specific font measurements remain
+future work. The public PcbBoard type gives no copper-weight field or units, so a `copper_weight` extension is reported rather than interpreted.

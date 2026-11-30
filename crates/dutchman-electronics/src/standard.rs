@@ -115,6 +115,8 @@ const MAX_PADS: usize = 512;
 
 /// Finds each part's pads on the board, by the designator they are owned by.
 pub struct Recognizer<'a> {
+    /// The board is a tscircuit board: only its renderer's generic bodies are used.
+    tscircuit: bool,
     pads: BTreeMap<&'a str, Vec<&'a CopperItem>>,
     /// Designators that more than one part has: their pads cannot be told apart.
     shared: BTreeSet<&'a str>,
@@ -140,16 +142,42 @@ impl<'a> Recognizer<'a> {
                 shared.insert(d);
             }
         }
-        Self { pads, shared }
+        Self {
+            pads,
+            shared,
+            tscircuit: false,
+        }
+    }
+
+    /// Sets whether the board is a tscircuit board, whose parts use its supported generic
+    /// bodies (see [`Recognizer::generic`]) instead of bodies inferred from pads.
+    pub fn with_tscircuit(mut self, enabled: bool) -> Self {
+        self.tscircuit = enabled;
+        self
+    }
+
+    /// The generic body tscircuit draws for a part's footprint string and kind, on a tscircuit
+    /// board.
+    #[cfg(feature = "tscircuit")]
+    pub fn generic(&self, part: &Placement) -> Option<crate::tsc_bodies::Body> {
+        if !self.tscircuit {
+            return None;
+        }
+        crate::tsc_bodies::body_for(&part.footprint, &part.source_kind)
     }
 
     /// The standard body of a part, when its pads are a package we know.
     pub fn recognize(&self, part: &Placement) -> Option<Standard> {
+        // The tscircuit viewer does not infer bodies from pad spacing. Its supported
+        // footprint bodies are handled by generic(); guessing here adds invisible parts.
+        if self.tscircuit {
+            return None;
+        }
         let designator = part.designator.as_str();
         if designator.trim().is_empty() || self.shared.contains(designator) {
             return None;
         }
-        let items = self.pads.get(designator)?;
+        let items = self.pads.get(designator).cloned().unwrap_or_default();
         // No package here has this many pads; a part with more is not one.
         if items.len() > MAX_PADS {
             return None;
@@ -1981,6 +2009,7 @@ mod tests {
         let board = Board {
             components: vec![Placement {
                 models_hidden: false,
+                source_kind: String::new(),
                 designator: "U1".into(),
                 footprint: String::new(),
                 at: Point { x: 0.0, y: 0.0 },

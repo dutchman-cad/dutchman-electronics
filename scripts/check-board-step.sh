@@ -49,7 +49,8 @@ check_models() {
   for model in "$dir"/model-*.step; do
     [ -e "$model" ] || continue
     m=$(basename "$model" .step)
-    solids=$(grep -c 'MANIFOLD_SOLID_BREP' "$model" || true)
+    # Imported models may use BREP_WITH_VOIDS for a solid with internal cavities.
+    solids=$(grep -Ec '=[[:space:]]*(MANIFOLD_SOLID_BREP|BREP_WITH_VOIDS|FACETED_BREP)[[:space:]]*\(' "$model" || true)
     if "$cadmpeg" check --json "$model" > "$work/$name.$m.check.json" 2> "$work/$name.$m.check.log" \
       && python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1])).get("status") != "ok")' \
         "$work/$name.$m.check.json"; then

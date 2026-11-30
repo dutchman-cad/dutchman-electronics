@@ -1534,6 +1534,7 @@ fn the_largest_overlays_are_drawn_flat_past_the_face_budget() {
 
 // ---- TrueType outlines ----
 
+#[cfg(feature = "altium")]
 type Fonts = Vec<board_model::EmbeddedFont>;
 
 /// A test board read through the Altium reader: its board and the font files it embeds.
@@ -1552,6 +1553,7 @@ fn read_board(name: &str) -> (Board, Fonts) {
 }
 
 /// The box (x0, y0, x1, y1) around every outer ring of an overlay.
+#[cfg(feature = "altium")]
 fn bounds(o: &Value) -> (f64, f64, f64, f64) {
     let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     for a in o["areas"].as_array().unwrap() {
@@ -2767,7 +2769,7 @@ fn curved_areas_charge_their_flattened_points() {
     let mut counts = HoleCounts::default();
     let opening = &b.mask_openings[0];
     assert!(drawn_region(
-        &Geometry { chord: CHORD },
+        &Geometry::for_format(false, false),
         &opening.contour,
         &[],
         &mut budget,
@@ -3719,6 +3721,177 @@ fn knockout_fixture_draws_a_grown_box_with_letter_openings() {
     assert_eq!(before.strokes, text::draw(&copied).unwrap().strokes);
 }
 
+/// A bare pad on the top layer, drawn with Circuit JSON's resolution policy.
+fn pad_area(
+    shape: PadShape,
+    size_x: f64,
+    size_y: f64,
+    rotation_deg: f64,
+    hole: Option<board_model::Hole>,
+) -> f64 {
+    let pad = CopperItem::Pad {
+        bottom: None,
+        inner: Vec::new(),
+        layer: 0,
+        at: p(25.0, 15.0),
+        shape,
+        size_x,
+        size_y,
+        rotation_deg,
+        hole,
+        plated: hole.is_some(),
+        owner: None,
+        tented: [None, None],
+        mask_expansion: [None, None],
+    };
+    let (list, _) = overlays_with_system_fonts_and_budget(
+        &board(vec![pad], vec![]),
+        &[],
+        1.6,
+        "Board",
+        Copper::Outer,
+        Mask::Conformal,
+        MAX_TEXT_SEGMENTS,
+        MAX_HOLE_VERTICES,
+        MAX_SOLID_FACES,
+        false,
+        true,
+        &SystemFonts::default(),
+    );
+    area(named(&list, "Finish top"))
+}
+
+#[test]
+fn tscircuit_round_and_pill_pads_and_their_holes_hold_the_true_area_to_a_tenth_of_a_percent() {
+    use board_model::Hole;
+    let within = |got: f64, want: f64| {
+        assert!(
+            (got / want - 1.0).abs() < 0.001,
+            "area {got} is {:.3} percent off the true {want}",
+            (got / want - 1.0) * 100.0
+        );
+    };
+    // A round pad, small and large.
+    for d in [0.6, 1.0, 1.6, 2.2, 6.0] {
+        within(pad_area(PadShape::Round, d, d, 0.0, None), PI * d * d / 4.0);
+    }
+    // A pill pad, turned or not (the pad the audio jack and the buck regulator measured).
+    let pill = |w: f64, h: f64| (w.max(h) - w.min(h)) * w.min(h) + PI * w.min(h).powi(2) / 4.0;
+    for (w, h, turn) in [
+        (2.0, 1.2, 0.0),
+        (2.0, 1.2, 90.0),
+        (4.0, 2.0, 90.0),
+        (2.3, 4.6, 30.0),
+    ] {
+        within(pad_area(PadShape::Oval, w, h, turn, None), pill(w, h));
+    }
+    // A ring: a round pad round a round hole.
+    let ring = |d: f64, hole: f64| PI * (d * d - hole * hole) / 4.0;
+    for (d, hole) in [(1.6, 0.8), (2.2, 1.0), (6.0, 3.2)] {
+        within(
+            pad_area(
+                PadShape::Round,
+                d,
+                d,
+                0.0,
+                Some(Hole::Round { diameter: hole }),
+            ),
+            ring(d, hole),
+        );
+    }
+    // A pill pad round a slot: the same.
+    let slot = Hole::Slot {
+        width: 0.8,
+        length: 1.6,
+        rotation_deg: 0.0,
+    };
+    within(
+        pad_area(PadShape::Oval, 2.0, 1.2, 90.0, Some(slot)),
+        pill(2.0, 1.2) - pill(1.6, 0.8),
+    );
+}
+
+#[test]
+fn a_rect_pad_with_a_round_or_slot_hole_and_a_castellated_pad_draw_their_copper() {
+    use board_model::Hole;
+    // On the all-copper layer, as tscircuit's plated holes are: the pad shows on both faces.
+    let on_all = |shape, size_x, size_y, rotation_deg, hole, at: Point| CopperItem::Pad {
+        bottom: None,
+        inner: Vec::new(),
+        layer: 2,
+        at,
+        shape,
+        size_x,
+        size_y,
+        rotation_deg,
+        hole: Some(hole),
+        plated: true,
+        owner: None,
+        tented: [None, None],
+        mask_expansion: [None, None],
+    };
+    let copper = vec![
+        on_all(
+            PadShape::Rectangle,
+            1.5,
+            2.5,
+            30.0,
+            Hole::Round { diameter: 0.8 },
+            p(10.0, 10.0),
+        ),
+        on_all(
+            PadShape::Oval,
+            2.0,
+            1.2,
+            90.0,
+            Hole::Slot {
+                width: 0.8,
+                length: 1.6,
+                rotation_deg: 0.0,
+            },
+            p(20.0, 10.0),
+        ),
+        // Castellated: the hole is centered on the board's edge, x = 0.
+        on_all(
+            PadShape::Rectangle,
+            1.0,
+            1.6,
+            0.0,
+            Hole::Round { diameter: 0.6 },
+            p(0.0, 20.0),
+        ),
+    ];
+    let (list, _) = overlays(&board(copper, vec![]), 1.6, "Board");
+    for name in ["Finish top", "Finish bottom"] {
+        let o = named(&list, name);
+        // The rectangle less its drill, the pill less its slot, the castellated pad less its drill.
+        let want = (1.5 * 2.5 - PI * 0.16)
+            + (pill_area(2.0, 1.2) - pill_area(1.6, 0.8))
+            + (1.6 - PI * 0.09);
+        assert!(
+            (area(o) / want - 1.0).abs() < 0.002,
+            "{name}: {} against {want}",
+            area(o)
+        );
+        assert!(
+            covers(o, 10.0 + 0.5, 10.0 + 0.5) || covers(o, 10.0, 11.0),
+            "{name}: the rect pad"
+        );
+        assert!(
+            !covers(o, 10.0, 10.0),
+            "{name}: copper over the round drill"
+        );
+        assert!(covers(o, 20.5, 10.0), "{name}: the pill pad");
+        assert!(!covers(o, 20.0, 10.0), "{name}: copper over the slot");
+        assert!(covers(o, 0.4, 20.0), "{name}: the castellated pad");
+    }
+}
+
+fn pill_area(a: f64, b: f64) -> f64 {
+    let (long, short) = (a.max(b), a.min(b));
+    (long - short) * short + PI * short * short / 4.0
+}
+
 /// Reference polygons exported by KiCad 10.0.8 from our own CC0 test boards.
 /// No KiCad source or external geometry runtime is used for this comparison.
 #[cfg(feature = "kicad")]
@@ -3936,7 +4109,11 @@ fn kicad_step_planes_pad_height_and_advance_center() {
 
 #[test]
 fn fine_geometry_bounds_circular_area_without_changing_default_geometry() {
-    let fine = Geometry { chord: 0.0005 };
+    let fine = Geometry {
+        chord: 0.0005,
+        min_sides: MIN_CIRCLE_SIDES,
+        pad_sides: MIN_CIRCLE_SIDES,
+    };
     let p = fine.circle(Point::default(), 0.5).unwrap();
     assert!((p.unsigned_area() - PI * 0.25).abs() < 0.002);
     assert!(p.exterior().0.len() > circle(Point::default(), 0.5).unwrap().exterior().0.len());
@@ -4007,7 +4184,11 @@ fn parallel_export_preserves_serial_values_and_order_including_arcs() {
 #[test]
 fn source_arcs_survive_fine_geometry_and_thinned_strokes() {
     for chord in [CHORD, KICAD_CHORD] {
-        let geometry = Geometry { chord };
+        let geometry = Geometry {
+            chord,
+            min_sides: MIN_CIRCLE_SIDES,
+            pad_sides: MIN_CIRCLE_SIDES,
+        };
         let scope = arcs::Scope::new();
         let circle = geometry.circle(p(10.0, 10.0), 0.5).unwrap();
         let width = 0.2 - KICAD_THIN;
@@ -4193,6 +4374,65 @@ fn kicad_plated_pad_bore_uses_the_inset_drill_circle() {
     }
 }
 
+#[test]
+fn minimum_pad_sides_preserve_chords_and_matching_holes() {
+    let coarse = Geometry::for_format(false, false);
+    let fine = Geometry::for_format(false, true);
+    assert_eq!(Geometry::for_format(true, false).pad_sides, 32.0);
+    let via = Geometry {
+        min_sides: fine.pad_sides,
+        ..fine
+    };
+    assert_eq!(
+        via.circle(Point::default(), 0.3)
+            .unwrap()
+            .exterior()
+            .0
+            .len(),
+        97
+    );
+    let at = Point { x: 0.0, y: 0.0 };
+    assert_eq!(coarse.arc_steps(0.1, 360.0), 32);
+    assert_eq!(fine.arc_steps(0.1, 360.0), 32);
+    for (shape, x, y, hole) in [
+        (PadShape::Round, 0.2, 0.2, Hole::Round { diameter: 0.2 }),
+        (
+            PadShape::Oval,
+            0.6,
+            0.2,
+            Hole::Slot {
+                width: 0.2,
+                length: 0.6,
+                rotation_deg: 0.0,
+            },
+        ),
+        (
+            PadShape::Rectangle,
+            0.2,
+            0.2,
+            Hole::Square {
+                side: 0.2,
+                rotation_deg: 0.0,
+            },
+        ),
+    ] {
+        let pad = fine.pad(at, shape, x, y, 30.0).expect("valid pad");
+        assert_eq!(Some(pad.clone()), fine.hole_polygon(at, 30.0, hole));
+        if shape == PadShape::Round {
+            assert_eq!(pad.exterior().0.len(), 97);
+            assert_eq!(
+                coarse
+                    .pad(at, shape, x, y, 30.0)
+                    .expect("valid pad")
+                    .exterior()
+                    .0
+                    .len(),
+                33
+            );
+        }
+    }
+}
+
 #[cfg(feature = "kicad")]
 #[test]
 fn kicad_embedded_font_preserves_the_pen_bearing_and_baseline() {
@@ -4236,6 +4476,8 @@ fn custom_pad_arcs_keep_the_kicad_chord_limit() {
     };
     let fine = super::Geometry {
         chord: super::KICAD_CHORD,
+        min_sides: MIN_CIRCLE_SIDES,
+        pad_sides: MIN_CIRCLE_SIDES,
     }
     .contour(&c)
     .unwrap();
@@ -4313,7 +4555,7 @@ fn custom_pad_mask_uses_the_selected_chord_budget() {
         }],
     };
     for by in [0.0, 0.05] {
-        let shapes = grown_with_geometry(&c, by, &Geometry { chord: KICAD_CHORD });
+        let shapes = grown_with_geometry(&c, by, &Geometry::for_format(true, false));
         let outer = shapes.last().unwrap().exterior();
         for pair in outer.0.windows(2) {
             let [a, b] = pair else { continue };

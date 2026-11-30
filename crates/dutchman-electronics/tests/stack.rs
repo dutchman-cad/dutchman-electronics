@@ -21,6 +21,7 @@ fn explicit_stack_moves_copper_mask_and_both_parts() {
             outcome.board.components.push(board_model::Placement {
                 designator: name.into(),
                 footprint: String::new(),
+                source_kind: String::new(),
                 at: board_model::Point::default(),
                 rotation_deg: 0.0,
                 side,

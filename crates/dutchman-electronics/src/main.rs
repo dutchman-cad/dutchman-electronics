@@ -39,6 +39,7 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
                                 [--param NAME=VALUE]... [--board NAME] [--project FILE]
                                 [--models <dir>]... [--copper outer|all]
                                 [--bodies file|standard] [--mask conformal|flat] [--variant NAME]
+                                [--tscircuit-mode follow-build|build] [--no-downloads]
                                 [--accept-overlay laminate]...
        dutchman-electronics --version
        dutchman-electronics formats
@@ -172,10 +173,8 @@ fn detect(path: &str, json: bool) -> ExitCode {
         }
         return ExitCode::FAILURE;
     }
-    let extension = std::path::Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str());
-    let reply = module::detect(&head, extension);
+    let extension = dutchman_electronics::extension_of(std::path::Path::new(path));
+    let reply = module::detect(&head, extension.as_deref());
     if json {
         print_json(&reply);
     } else {
@@ -196,6 +195,9 @@ struct ReadArgs {
     board: Option<String>,
     project: Option<String>,
     variant: Option<String>,
+    tscircuit_mode: Option<dutchman_electronics::package::TscircuitMode>,
+    /// Do not download the 3D models a tscircuit board links by URL (the cache is still read).
+    no_downloads: bool,
     /// Folders to look for linked model files in, after the board's own.
     models: Vec<std::path::PathBuf>,
     /// Which copper layers get overlays.
@@ -232,6 +234,16 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
                     .and_then(|value| dutchman_electronics::overlay::Copper::parse(value))
                     .ok_or("--copper needs outer or all")?;
             }
+            "--tscircuit-mode" => {
+                args.tscircuit_mode = Some(
+                    rest.next()
+                        .and_then(|value| {
+                            dutchman_electronics::package::TscircuitMode::parse(value)
+                        })
+                        .ok_or("--tscircuit-mode needs follow-build or build")?,
+                );
+            }
+            "--no-downloads" => args.no_downloads = true,
             "--mask" => {
                 args.mask = rest
                     .next()
@@ -291,11 +303,18 @@ fn read(args: &ReadArgs) -> ExitCode {
     let (out, json) = (args.out.as_str(), args.json);
     let path = std::path::Path::new(&args.path);
     let with = package::Open {
+        tscircuit_mode: args.tscircuit_mode,
         board: args.board.as_deref(),
         project: args.project.as_deref().map(std::path::Path::new),
         parameters: &args.parameters,
     };
     let system = Some(dutchman_electronics::linked::SystemPaths::from_system());
+    #[cfg(not(feature = "tscircuit"))]
+    let _ = args.no_downloads;
+    #[cfg(feature = "tscircuit")]
+    let downloader = dutchman_electronics::download::Downloader::system(
+        !args.no_downloads && !dutchman_electronics::download::disabled_by_environment(),
+    );
     let built = package::open(path, &with).and_then(|input| {
         let opened = input.notes.clone();
         let mut built = package::build_selected(
@@ -304,6 +323,7 @@ fn read(args: &ReadArgs) -> ExitCode {
             &input.parameters,
             &args.models,
             &package::Selection {
+                tscircuit_mode: args.tscircuit_mode,
                 mask: args.mask,
                 copper: args.copper,
                 bodies: args.bodies,
@@ -311,8 +331,15 @@ fn read(args: &ReadArgs) -> ExitCode {
                 variant: args.variant.as_deref(),
                 variants: &input.variants,
                 system_paths: system.as_ref(),
+                #[cfg(feature = "tscircuit")]
+                downloads: Some(&downloader),
             },
         )?;
+        if let (Some(source), Some(map)) =
+            (input.circuit_json_source, built.manifest.as_object_mut())
+        {
+            map.insert("circuit_json_source".into(), source);
+        }
         built.add_notes(opened);
         Ok(built)
     });
@@ -398,6 +425,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tscircuit_mode_options() -> Result<(), String> {
+        use dutchman_electronics::package::TscircuitMode;
+        for (name, expected) in [
+            ("follow-build", TscircuitMode::FollowBuild),
+            ("build", TscircuitMode::Build),
+        ] {
+            let args = read_args(&["board.tsx", "--out", "out", "--tscircuit-mode", name])?;
+            assert_eq!(args.tscircuit_mode, Some(expected));
+        }
+        assert_eq!(
+            read_args(&["board.tsx", "--out", "out"])?.tscircuit_mode,
+            None
+        );
+        for args in [
+            vec!["board.tsx", "--out", "out", "--tscircuit-mode"],
+            vec!["board.tsx", "--out", "out", "--tscircuit-mode", "both"],
+        ] {
+            assert!(read_args(&args)
+                .err()
+                .unwrap()
+                .contains("follow-build or build"));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn read_uses_advertised_choices_and_defaults() -> Result<(), String> {
         use dutchman_electronics::{
             overlay::{Copper, Mask},
@@ -471,6 +524,8 @@ mod tests {
                 board: Some("b2".into()),
                 project: Some("q.PrjPcb".into()),
                 variant: Some("Lite".into()),
+                tscircuit_mode: None,
+                no_downloads: false,
                 models: vec!["lib".into(), "more".into()],
                 copper: dutchman_electronics::overlay::Copper::All,
                 bodies: dutchman_electronics::package::Bodies::Standard,

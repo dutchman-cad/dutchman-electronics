@@ -158,6 +158,7 @@ static NOT_LISTED: Linked = Linked {
 fn board_frame() -> Placement {
     Placement {
         models_hidden: false,
+        source_kind: String::new(),
         designator: String::new(),
         footprint: String::new(),
         at: Point::default(),
@@ -1032,6 +1033,7 @@ mod tests {
     fn part(designator: &str, id: &str) -> Placement {
         Placement {
             models_hidden: false,
+            source_kind: String::new(),
             designator: designator.into(),
             footprint: String::new(),
             at: Point::default(),

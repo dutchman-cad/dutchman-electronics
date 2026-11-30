@@ -193,8 +193,11 @@ const MAX_FONT_NOTES: usize = 20;
 const MAX_MASK_EXPANSION: f64 = 2.0;
 /// How far, in mm, an inner layer may lie outside a via's span ends and still count as in it.
 const SPAN_TOLERANCE: f64 = 1e-6;
-/// The fewest sides a whole circle is drawn with, so small vias and pads stay round.
+/// The fewest sides a whole circle is drawn with, so small vias and tracks stay round.
 const MIN_CIRCLE_SIDES: f64 = 32.0;
+/// Circuit JSON only: minimum resolution for round pads, holes, slots and vias.
+/// A 96-side polygon holds 99.93 percent of a circle's area (32 sides hold 99.36).
+const PAD_CIRCLE_SIDES: f64 = 96.0;
 
 fn coord(p: Point) -> Coord {
     Coord { x: p.x, y: p.y }
@@ -207,12 +210,22 @@ fn finite(p: Point) -> bool {
 /// Steps needed for the chord tolerance and minimum circle resolution.
 #[cfg(test)]
 fn arc_steps(radius: f64, sweep_deg: f64) -> usize {
-    Geometry { chord: CHORD }.arc_steps(radius, sweep_deg)
+    Geometry {
+        chord: CHORD,
+        min_sides: MIN_CIRCLE_SIDES,
+        pad_sides: MIN_CIRCLE_SIDES,
+    }
+    .arc_steps(radius, sweep_deg)
 }
 
 /// Points along a counter-clockwise (positive `sweep_deg`) or clockwise arc, both ends included.
 fn arc_points(center: Point, radius: f64, start_deg: f64, sweep_deg: f64, out: &mut Vec<Coord>) {
-    Geometry { chord: CHORD }.arc_points(center, radius, start_deg, sweep_deg, out)
+    Geometry {
+        chord: CHORD,
+        min_sides: MIN_CIRCLE_SIDES,
+        pad_sides: MIN_CIRCLE_SIDES,
+    }
+    .arc_points(center, radius, start_deg, sweep_deg, out)
 }
 
 fn same(a: &Coord, b: &Coord) -> bool {
@@ -285,13 +298,23 @@ fn hole_reach(hole: Hole) -> (f64, f64) {
 
 #[cfg(test)]
 fn circle(center: Point, radius: f64) -> Option<Polygon> {
-    Geometry { chord: CHORD }.circle(center, radius)
+    Geometry {
+        chord: CHORD,
+        min_sides: MIN_CIRCLE_SIDES,
+        pad_sides: MIN_CIRCLE_SIDES,
+    }
+    .circle(center, radius)
 }
 
 /// A straight stroke of `width` from `a` to `b` with round ends.
 #[cfg(test)]
 fn stroke(a: Point, b: Point, width: f64) -> Option<Polygon> {
-    Geometry { chord: CHORD }.stroke(a, b, width)
+    Geometry {
+        chord: CHORD,
+        min_sides: MIN_CIRCLE_SIDES,
+        pad_sides: MIN_CIRCLE_SIDES,
+    }
+    .stroke(a, b, width)
 }
 
 /// The counter-clockwise sweep from `start_deg` to `end_deg`; a whole turn when they are equal.
@@ -316,7 +339,7 @@ fn turned(center: Point, dx: f64, dy: f64, deg: f64) -> Point {
 /// A contour grown outwards by `by`: the contour itself plus a round-ended stroke `2 * by` wide
 /// along every edge, whose union is the contour offset by `by` (to within [`CHORD`]).
 fn grown(c: &Contour, by: f64) -> Vec<Polygon> {
-    grown_with_geometry(c, by, &Geometry { chord: CHORD })
+    grown_with_geometry(c, by, &Geometry::for_format(false, false))
 }
 
 fn grown_with_geometry(c: &Contour, by: f64, geometry: &Geometry) -> Vec<Polygon> {
@@ -351,7 +374,12 @@ fn grown_with_geometry(c: &Contour, by: f64, geometry: &Geometry) -> Vec<Polygon
 }
 
 fn contour(c: &Contour) -> Option<Polygon> {
-    Geometry { chord: CHORD }.contour(c)
+    Geometry {
+        chord: CHORD,
+        min_sides: MIN_CIRCLE_SIDES,
+        pad_sides: MIN_CIRCLE_SIDES,
+    }
+    .contour(c)
 }
 
 /// Like [`contour`], but the polygon always covers the true region the contour encloses: every
@@ -961,7 +989,12 @@ fn mask_outline(board: &Board, kicad: bool) -> (Option<MultiPolygon>, Pile, usiz
     // STEP sheets use the same fine chord budget as KiCad copper and ink.
     let draw = |c: &Contour| {
         if kicad {
-            Geometry { chord: KICAD_CHORD }.contour(c)
+            Geometry {
+                chord: KICAD_CHORD,
+                min_sides: MIN_CIRCLE_SIDES,
+                pad_sides: MIN_CIRCLE_SIDES,
+            }
+            .contour(c)
         } else {
             contour_covering(c)
         }
@@ -1013,6 +1046,36 @@ pub fn overlays_with_mask(
     )
 }
 
+/// Circuit JSON's small exposed via annuli need pad-level circle resolution.
+#[cfg(feature = "tscircuit")]
+pub fn tscircuit_overlays(
+    board: &Board,
+    fonts: &[EmbeddedFont],
+    thickness: f64,
+    board_part: &str,
+    copper: Copper,
+    mask: Mask,
+) -> (Vec<Value>, Vec<Value>) {
+    overlays_with_system_fonts_and_budget(
+        board,
+        fonts,
+        thickness,
+        board_part,
+        copper,
+        mask,
+        MAX_TEXT_SEGMENTS,
+        MAX_HOLE_VERTICES,
+        MAX_SOLID_FACES,
+        false,
+        true,
+        &if cfg!(test) {
+            SystemFonts::default()
+        } else {
+            SystemFonts::native()
+        },
+    )
+}
+
 /// Matches the planar geometry observed in KiCad 10.0.8 STEP exports of our CC0 boards.
 /// Ink crosses pads; copper has open plated bores even beneath tented mask.
 /// Coatings are planar sheets for either mask option; pads extend 0.005 mm
@@ -1036,6 +1099,7 @@ pub fn kicad_overlays(
         MAX_HOLE_VERTICES,
         MAX_SOLID_FACES,
         true,
+        false,
         &if cfg!(test) {
             SystemFonts::default()
         } else {
@@ -1095,6 +1159,7 @@ fn overlays_within_mask(
         hole_budget,
         face_budget,
         false,
+        false,
         &if cfg!(test) {
             SystemFonts::default()
         } else {
@@ -1123,6 +1188,7 @@ pub fn overlays_with_system_fonts(
         MAX_HOLE_VERTICES,
         MAX_SOLID_FACES,
         false,
+        false,
         system,
     )
 }
@@ -1139,11 +1205,10 @@ fn overlays_with_system_fonts_and_budget(
     hole_budget: usize,
     face_budget: usize,
     kicad: bool,
+    tscircuit: bool,
     system: &SystemFonts,
 ) -> (Vec<Value>, Vec<Value>) {
-    let geometry = Geometry {
-        chord: if kicad { KICAD_CHORD } else { CHORD },
-    };
+    let geometry = Geometry::for_format(kicad, tscircuit);
     let arc_scope = arcs::Scope::new();
     let mut local_fonts = Vec::new();
     let mut local_notes = Vec::new();
@@ -1347,10 +1412,14 @@ fn overlays_with_system_fonts_and_budget(
                     mask_expansion,
                     layers: span,
                 } => {
-                    match geometry.circle(*at, diameter / 2.0) {
+                    let via_geometry = Geometry {
+                        min_sides: geometry.pad_sides,
+                        ..geometry
+                    };
+                    match via_geometry.circle(*at, diameter / 2.0) {
                         Some(ring) => {
                             // The drill, counted once if it cannot be drawn (no diameter).
-                            let hole = geometry.circle(*at, drill / 2.0);
+                            let hole = via_geometry.circle(*at, drill / 2.0);
                             if hole.is_none() {
                                 unusable = unusable.saturating_add(1);
                             }
@@ -2346,7 +2415,13 @@ fn overlays_with_system_fonts_and_budget(
             }
             let (shape, n) = thin::thin_keeping(
                 &b.shape,
-                if kicad { KICAD_THIN } else { thin::THIN },
+                if kicad {
+                    KICAD_THIN
+                } else if tscircuit && matches!(b.kind, "copper" | "finish") {
+                    thin::THIN / 10.0
+                } else {
+                    thin::THIN
+                },
                 &b.text,
             );
             b.shape = shape;
@@ -2638,10 +2713,25 @@ mod thin;
 #[cfg(test)]
 mod tests;
 
+#[derive(Clone, Copy)]
 struct Geometry {
     chord: f64,
+    min_sides: f64,
+    pad_sides: f64,
 }
 impl Geometry {
+    fn for_format(kicad: bool, tscircuit: bool) -> Self {
+        Self {
+            chord: if kicad { KICAD_CHORD } else { CHORD },
+            min_sides: MIN_CIRCLE_SIDES,
+            pad_sides: if tscircuit {
+                PAD_CIRCLE_SIDES
+            } else {
+                MIN_CIRCLE_SIDES
+            },
+        }
+    }
+
     fn contour(&self, c: &Contour) -> Option<Polygon> {
         let mut ring = Vec::new();
         for segment in &c.segments {
@@ -2676,7 +2766,7 @@ impl Geometry {
             PI / 4.0
         };
         (sweep_deg.abs().to_radians() / step)
-            .max(MIN_CIRCLE_SIDES * sweep_deg.abs() / 360.0)
+            .max(self.min_sides * sweep_deg.abs() / 360.0)
             .ceil()
             .clamp(1.0, MAX_ARC_POINTS as f64) as usize
     }
@@ -2705,7 +2795,11 @@ impl Geometry {
     fn hole_polygon(&self, at: Point, pad_rotation_deg: f64, hole: Hole) -> Option<Polygon> {
         let turn = pad_rotation_deg + hole.rotation_deg();
         match hole {
-            Hole::Round { diameter } => self.circle(at, diameter / 2.0),
+            Hole::Round { diameter } => Geometry {
+                min_sides: self.pad_sides,
+                ..*self
+            }
+            .circle(at, diameter / 2.0),
             Hole::Square { side, .. } => self.pad(at, PadShape::Rectangle, side, side, turn),
             Hole::Slot { width, length, .. } => self.pad(at, PadShape::Oval, length, width, turn),
         }
@@ -2826,9 +2920,11 @@ impl Geometry {
                 }
                 polygon(ring)
             }
-            PadShape::Round | PadShape::Oval if (size_x - size_y).abs() < 1e-9 => {
-                self.circle(at, hx)
+            PadShape::Round | PadShape::Oval if (size_x - size_y).abs() < 1e-9 => Geometry {
+                min_sides: self.pad_sides,
+                ..*self
             }
+            .circle(at, hx),
             PadShape::Round | PadShape::Oval => {
                 // A slot: a stroke along the longer side, as wide as the shorter one.
                 let (along, width) = if size_x > size_y {
@@ -2836,7 +2932,11 @@ impl Geometry {
                 } else {
                     ((0.0, hy - hx), size_x)
                 };
-                self.stroke(
+                Geometry {
+                    min_sides: self.pad_sides,
+                    ..*self
+                }
+                .stroke(
                     turned(at, -along.0, -along.1, rotation_deg),
                     turned(at, along.0, along.1, rotation_deg),
                     width,

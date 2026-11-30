@@ -46,6 +46,37 @@ def smoke(binary):
 NOTICE_GLOBS = ("LICENSE*", "LICENCE*", "COPYING*", "NOTICE*", "UNLICENSE*")
 
 
+# The generic 3D bodies of tscircuit parts are a port of jscad-electronics, which asks for its notice.
+JSCAD_ELECTRONICS_NOTICE = """\
+jscad-electronics and footprinter (3D bodies and default sizes of tscircuit footprint strings)
+https://github.com/tscircuit/jscad-electronics at commit 92900cbe9f8ca21981c398da21d1e744cdef3b1d
+https://github.com/tscircuit/footprinter 0.0.451
+License: MIT
+
+MIT License
+
+Copyright (c) 2024 tscircuit Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"""
+
+
 def third_party(target, root=ROOT):
     """The licenses of every crate built into the program, as one text."""
     platform = "aarch64-apple-darwin" if target == "macos-universal" else target
@@ -55,7 +86,8 @@ def third_party(target, root=ROOT):
     members = set(meta["workspace_members"])
     used = {node["id"] for node in meta["resolve"]["nodes"]}
     parts = ["Third-party software built into dutchman-electronics, with its licenses.\n",
-             "Newstroke | Vladimir Uryvaev (vovanium) | CC0-1.0 | http://vovanium.ru/sledy/newstroke/en\n"]
+             "Newstroke | Vladimir Uryvaev (vovanium) | CC0-1.0 | http://vovanium.ru/sledy/newstroke/en\n",
+             JSCAD_ELECTRONICS_NOTICE]
     for pkg in sorted(meta["packages"], key=lambda p: (p["name"], p["version"])):
         if pkg["id"] in members or pkg["id"] not in used:
             continue

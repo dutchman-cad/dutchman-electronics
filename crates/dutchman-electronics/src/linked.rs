@@ -416,6 +416,20 @@ impl Search {
     }
 
     fn lookup(&self, file: &str, budget: &mut usize) -> (Named, String) {
+        let local_url;
+        let file = if file.starts_with("https://") || file.starts_with("http://") {
+            local_url = file
+                .split(['?', '#'])
+                .next()
+                .unwrap_or(file)
+                .rsplit('/')
+                .next()
+                .unwrap_or(file)
+                .to_string();
+            local_url.as_str()
+        } else {
+            file
+        };
         if file.split(['/', '\\']).any(|p| p == "..") {
             return (Named::NotPlain, "file".into());
         }
@@ -609,6 +623,11 @@ pub fn resolve_with(
         .chain(outcome.board.free_models.iter());
     for m in all {
         if let ModelSource::External { file, checksum } = &m.source {
+            // A web address is for the downloader, not for a search of folders.
+            let lower = file.get(..8).unwrap_or(file).to_ascii_lowercase();
+            if lower.starts_with("https://") || lower.starts_with("http://") {
+                continue;
+            }
             *linked.entry((file.clone(), *checksum)).or_default() += 1;
         }
     }
@@ -1210,7 +1229,9 @@ fn stem_of_mesh(name: &str) -> Option<&str> {
     let (stem, ext) = name.rsplit_once('.')?;
     (ext.eq_ignore_ascii_case("wrl")
         || ext.eq_ignore_ascii_case("wrz")
-        || ext.eq_ignore_ascii_case("stl"))
+        || ext.eq_ignore_ascii_case("stl")
+        || ext.eq_ignore_ascii_case("obj")
+        || ext.eq_ignore_ascii_case("glb"))
     .then_some(stem)
 }
 
@@ -2263,6 +2284,7 @@ mod tests {
     fn part(designator: &str, file: &str, checksum: Option<u32>) -> Placement {
         Placement {
             models_hidden: false,
+            source_kind: String::new(),
             designator: designator.into(),
             footprint: String::new(),
             at: Point::default(),

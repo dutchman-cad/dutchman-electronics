@@ -58,6 +58,7 @@ fn detect_json_reports_a_missing_file() -> Result<(), Box<dyn std::error::Error>
 }
 
 /// A test board from the Altium reader's own folder (CC0, numbers in its README.txt).
+#[cfg(feature = "altium")]
 fn test_board(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../altium-pcbdoc/tests/boards")
@@ -115,6 +116,7 @@ fn read_writes_a_parts_package() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// The numbers inside the parentheses after `prefix`, for every line that has it.
+#[cfg(feature = "altium")]
 fn numbers_of(text: &str, prefix: &str) -> Vec<Vec<f64>> {
     text.lines()
         .filter_map(|l| l.split_once(prefix))
@@ -1650,6 +1652,7 @@ fn info_advertises_supported_read_options() -> Result<(), Box<dyn std::error::Er
             "copper": {"values": ["outer", "all"], "default": "outer"},
             "mask": {"values": ["conformal", "flat"], "default": "conformal"},
             "accept_overlay": {"values": ["laminate"]},
+            "no_downloads": {"flag": "--no-downloads", "environment": "DUTCHMAN_NO_DOWNLOADS"},
         })
     );
     Ok(())
@@ -2123,6 +2126,73 @@ fn multiple_models_and_scaled_linked_files_reach_the_package(
     Ok(())
 }
 
+#[cfg(feature = "tscircuit")]
+#[test]
+fn follow_build_and_default_read_only_dist_without_running_tsci(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!("de-tsx-cli-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("dist/components"))?;
+    std::fs::write(root.join("package.json"), "{}")?;
+    let entry = root.join("components.tsx");
+    std::fs::write(
+        &entry,
+        "export default () => <board width={50} height={30} />",
+    )?;
+    let dist = root.join("dist/components/circuit.json");
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tscircuit-json/tests/boards/outline-only.circuit.json"),
+        &dist,
+    )?;
+    // Even an entry that cannot compile must be ignored in follow-build mode.
+    std::fs::write(&entry, "import './missing'")?;
+    for extra in [vec![], vec!["--tscircuit-mode", "follow-build"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+            // This executable rejects tsci's `export` command, so the test fails if it runs.
+            .env("DUTCHMAN_TSCI", env!("CARGO_BIN_EXE_dutchman-electronics"))
+            .args([
+                "read",
+                entry.to_str().ok_or("entry path")?,
+                "--out",
+                root.join("out").to_str().ok_or("output path")?,
+                "--json",
+            ])
+            .args(extra)
+            .output()?;
+        let manifest: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+        assert!(output.status.success(), "{manifest}");
+        assert_eq!(
+            manifest["circuit_json_source"],
+            serde_json::json!({"mode": "follow-build", "path": "dist/components/circuit.json"})
+        );
+        let inputs = manifest["source_inputs"].as_array().unwrap();
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0]["path"], "dist/components/circuit.json");
+        assert_eq!(inputs[0]["role"], "circuit-json");
+    }
+    std::fs::remove_file(&dist)?;
+    let output = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+        .env("DUTCHMAN_TSCI", env!("CARGO_BIN_EXE_dutchman-electronics"))
+        .args([
+            "read",
+            entry.to_str().ok_or("entry")?,
+            "--out",
+            root.join("out").to_str().ok_or("out")?,
+            "--json",
+            "--tscircuit-mode",
+            "follow-build",
+        ])
+        .output()?;
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stdout)?;
+    assert!(error.contains("run `tsci build`"), "{error}");
+    assert!(error.contains("circuit.json"), "{error}");
+    assert!(!error.contains("tsci export"), "{error}");
+    assert!(!dist.exists());
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
 #[cfg(feature = "kicad")]
 #[test]
 fn kicad_packages_keep_ink_over_pads_and_open_tented_copper_bores(
@@ -2262,5 +2332,36 @@ fn circle_overlay_holes_have_exact_arcs() -> Result<(), Box<dyn std::error::Erro
         checked >= 12,
         "we check rims across several overlay kinds: {checked}"
     );
+    Ok(())
+}
+
+/// Compare every coordinate and arc annotation, including drilled pad and via bores.
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_overlays_are_byte_identical_to_main() -> Result<(), Box<dyn std::error::Error>> {
+    for (name, expected) in [
+        (
+            "via-default-open",
+            include_str!("expectations/via-default-open-overlays.json"),
+        ),
+        (
+            "one-thru-hole-pads",
+            include_str!("expectations/one-thru-hole-pads-overlays.json"),
+        ),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../kicad-pcb/tests/boards")
+            .join(format!("{name}.kicad_pcb"));
+        let package = dutchman_electronics::package::build(
+            &path,
+            &std::fs::read(&path)?,
+            &[],
+            &[],
+            dutchman_electronics::overlay::Copper::Outer,
+        )?;
+        let manifest = package.manifest;
+        let bytes = serde_json::to_vec(&manifest["overlays"])?;
+        assert_eq!(bytes, expected.trim_end().as_bytes(), "{name}");
+    }
     Ok(())
 }

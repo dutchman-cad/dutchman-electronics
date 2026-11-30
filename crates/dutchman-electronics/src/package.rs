@@ -25,7 +25,7 @@ use board_model::{
 };
 use serde_json::{json, Value};
 
-use crate::colors::{hex, pad_look, BOARD_COLOR, BOARD_FINISH, BODY_FINISH};
+use crate::colors::{hex, pad_look, BOARD_COLOR, BOARD_FINISH, BODY_FINISH, TSCIRCUIT_EDGE_COLOR};
 pub use crate::standard::Bodies;
 use crate::standard::{Recognizer, Standard};
 
@@ -94,8 +94,25 @@ fn note(n: &Note) -> Value {
     json!({ "severity": severity, "message": n.message })
 }
 
-/// Reads a board file, refusing one bigger than the model's limit before loading it.
+/// Reads a board file with the default choices for a tscircuit entry.
 pub fn read_input(path: &Path) -> Result<Vec<u8>, String> {
+    read_input_selected(path, &Selection::default())
+}
+
+/// Reads bytes using the same mode passed to `build_selected`.
+/// A tscircuit entry follows saved Circuit JSON or exports to a temporary file.
+pub fn read_input_selected(path: &Path, selection: &Selection<'_>) -> Result<Vec<u8>, String> {
+    #[cfg(feature = "tscircuit")]
+    if crate::extension_of(path).as_deref() == Some("tsx") {
+        return crate::tsx::load(path, selection.tscircuit_mode).map(|(bytes, _, _)| bytes);
+    }
+    #[cfg(not(feature = "tscircuit"))]
+    let _ = selection;
+    read_file(path)
+}
+
+/// Reads a file, refusing one bigger than the model's limit before loading it.
+pub fn read_file(path: &Path) -> Result<Vec<u8>, String> {
     let shown = path.display();
     let file = std::fs::File::open(path).map_err(|e| format!("cannot read {shown}: {e}"))?;
     let limit = u64::try_from(MAX_INPUT_BYTES).unwrap_or(u64::MAX);
@@ -112,6 +129,7 @@ pub fn read_input(path: &Path) -> Result<Vec<u8>, String> {
 /// A board file to read, with the parameters its texts may refer to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Input {
+    pub circuit_json_source: Option<Value>,
     /// The board file itself (inside the project's folder when it came from a project).
     pub path: PathBuf,
     pub bytes: Vec<u8>,
@@ -123,9 +141,27 @@ pub struct Input {
     pub notes: Vec<Value>,
 }
 
+/// How a linked tscircuit entry supplies Circuit JSON.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TscircuitMode {
+    FollowBuild,
+    Build,
+}
+
+impl TscircuitMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "follow-build" => Some(Self::FollowBuild),
+            "build" => Some(Self::Build),
+            _ => None,
+        }
+    }
+}
+
 /// What `read` was asked to open besides the file itself.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Open<'a> {
+    pub tscircuit_mode: Option<TscircuitMode>,
     /// For a project: which of its boards (file name, with or without `.PcbDoc`, any case).
     pub board: Option<&'a str>,
     /// For a board: the project whose parameters its texts use, without opening its links.
@@ -140,7 +176,16 @@ pub struct Open<'a> {
 /// leaves that folder is refused, and such a board can be read by passing it as the file with
 /// the project as `with.project`.
 pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
-    let bytes = read_input(path)?;
+    #[cfg(feature = "tscircuit")]
+    let (bytes, source, source_notes) = if crate::extension_of(path).as_deref() == Some("tsx") {
+        let (bytes, source, notes) = crate::tsx::load(path, with.tscircuit_mode)?;
+        (bytes, Some(source), notes)
+    } else {
+        (read_input(path)?, None, Vec::new())
+    };
+    #[cfg(not(feature = "tscircuit"))]
+    let (bytes, source, source_notes): (_, Option<Value>, Vec<Value>) =
+        (read_input(path)?, None, Vec::new());
     let mut input = if is_project(path) {
         if with.project.is_some() {
             return Err("--project goes with a board file, not with a project".into());
@@ -164,6 +209,7 @@ pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
             None => parameters_next_to(path),
         };
         Input {
+            circuit_json_source: None,
             path: path.to_path_buf(),
             bytes,
             parameters,
@@ -186,6 +232,8 @@ pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
             None => input.parameters.push((name.clone(), value.clone())),
         }
     }
+    input.circuit_json_source = source;
+    input.notes.extend(source_notes);
     Ok(input)
 }
 
@@ -545,6 +593,7 @@ fn project_board(path: &Path, bytes: &[u8], choice: Option<&str>) -> Result<Inpu
     }
     let bytes = read_input(&real_board).map_err(|e| cannot(&e))?;
     Ok(Input {
+        circuit_json_source: None,
         path: board_path,
         bytes,
         parameters: project.parameters,
@@ -677,6 +726,8 @@ pub fn build_accepting(
 /// Package choices, including the project's variants when opening an Altium input.
 #[derive(Default)]
 pub struct Selection<'a> {
+    /// None follows saved dist output when present, otherwise exports temporarily.
+    pub tscircuit_mode: Option<TscircuitMode>,
     /// Host discovery is explicit so fixture builds remain reproducible.
     pub system_paths: Option<&'a crate::linked::SystemPaths>,
     pub copper: crate::overlay::Copper,
@@ -686,6 +737,10 @@ pub struct Selection<'a> {
     pub accept: Accept,
     pub variant: Option<&'a str>,
     pub variants: &'a [board_model::Variant],
+    /// Where the 3D models a tscircuit board links by URL come from. `None` downloads nothing
+    /// and reads no cache: such a model keeps its generic body.
+    #[cfg(feature = "tscircuit")]
+    pub downloads: Option<&'a crate::download::Downloader>,
 }
 
 /// Builds a package with an explicit assembly choice.
@@ -696,9 +751,10 @@ pub fn build_selected(
     model_folders: &[PathBuf],
     selection: &Selection<'_>,
 ) -> Result<Package, String> {
-    let extension = path.extension().and_then(|e| e.to_str());
+    let extension =
+        crate::extension_of(path).map(|e| if e == "tsx" { "circuit.json".into() } else { e });
     let head = bytes.get(..bytes.len().min(4096)).unwrap_or_default();
-    let format = crate::detect(head, extension)
+    let format = crate::detect(head, extension.as_deref())
         .ok_or_else(|| "not a board file this module reads".to_string())?;
     let mut outcome = read_board(format.as_ref(), path, bytes, parameters)?;
     if !selection.variants.is_empty() {
@@ -722,18 +778,32 @@ pub fn build_selected(
         selection.system_paths,
     );
     let kicad = format.id() == "kicad_pcb";
+    // The models a tscircuit board links by URL are downloaded (or read from the cache) first.
+    #[cfg(feature = "tscircuit")]
+    if format.id() == "tscircuit_circuit_json" {
+        let off;
+        let downloader = match selection.downloads {
+            Some(d) => d,
+            None => {
+                off = crate::download::Downloader::off();
+                &off
+            }
+        };
+        let notes = crate::download::resolve(&mut outcome, downloader);
+        outcome.notes.extend(notes);
+    }
     let linked_notes = crate::linked::resolve_with(
         &mut outcome,
         format.as_ref(),
         &crate::linked::folders(path, model_folders),
-        kicad.then_some(&search),
+        (kicad || format.id() == "tscircuit_circuit_json").then_some(&search),
     );
     outcome.notes.extend(linked_notes);
     let name = if outcome.board.name.trim().is_empty() {
-        path.file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("board")
-            .to_string()
+        {
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("board");
+            stem.strip_suffix(".circuit").unwrap_or(stem).to_string()
+        }
     } else {
         outcome.board.name.clone()
     };
@@ -747,6 +817,18 @@ pub fn build_selected(
         .cloned()
         .collect();
     let mut package = build_outcome_selected(outcome, format.as_ref(), &name, selection)?;
+    #[cfg(feature = "tscircuit")]
+    if format.id() == "tscircuit_circuit_json" {
+        let (source, saved) = crate::tsx::source(path, selection.tscircuit_mode)?;
+        let inputs = match saved {
+            Some(saved) => crate::source_inputs::circuit_json(path, &saved)?,
+            None => crate::source_inputs::collect(path)?,
+        };
+        if let Some(map) = package.manifest.as_object_mut() {
+            map.insert("source_inputs".into(), json!(inputs));
+            map.insert("circuit_json_source".into(), source);
+        }
+    }
     if kicad {
         if let Some(map) = package.manifest.as_object_mut() {
             map.insert("kicad_install_found".into(), json!(search.install_found));
@@ -832,12 +914,18 @@ fn build_outcome_selected(
     })?;
 
     let kicad_geometry = format.id() == "kicad_pcb";
+    #[cfg(feature = "tscircuit")]
+    let tscircuit_geometry = format.id() == "tscircuit_circuit_json";
     let overlay_thickness = step.thickness;
     let board_ref = &board;
     let fonts = &outcome.fonts;
     std::thread::scope(|scope| {
         let render = || {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                #[cfg(feature = "tscircuit")]
+                if tscircuit_geometry {
+                    return crate::overlay::tscircuit_overlays(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask);
+                }
                 if kicad_geometry {
                     crate::overlay::kicad_overlays(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
                 } else {
@@ -864,14 +952,19 @@ fn build_outcome_selected(
             "name": BOARD_PART,
             "model": BOARD_MODEL,
             "transform": IDENTITY,
-            "color": if format.id() == "kicad_pcb" { "#adb393" } else { BOARD_COLOR },
+            "color": match format.id() {
+                "kicad_pcb" => "#adb393",
+                "tscircuit_circuit_json" => TSCIRCUIT_EDGE_COLOR,
+                _ => BOARD_COLOR,
+            },
             "metallic": BOARD_FINISH.metallic,
             "roughness": BOARD_FINISH.roughness,
             "notes": board_notes,
         })];
         let plated = plating(&board, &step);
         let mut files = vec![(BOARD_FILE.to_string(), step.text.into_bytes())];
-        let recognizer = Recognizer::new(&board);
+        let recognizer =
+            Recognizer::new(&board).with_tscircuit(format.id() == "tscircuit_circuit_json");
         let mut placed = components_with(
             &board.components,
             &outcome.models,
@@ -1516,6 +1609,9 @@ fn components_with_limit(
     let mut standard_models: std::collections::BTreeMap<String, String> = Default::default();
     // Each package, with the parts that got it.
     let mut recognized: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    // The same for the generic bodies of tscircuit parts.
+    #[cfg(feature = "tscircuit")]
+    let mut generic: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     // The same, for parts whose plain extruded body the standard one replaced.
     let mut replaced: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     let mut used =
@@ -1553,6 +1649,40 @@ fn components_with_limit(
             None => false,
             Some((_, bodies)) => all_external || (extruded_body && bodies == Bodies::Standard),
         };
+        // On a tscircuit board the body tscircuit itself draws for the footprint string comes
+        // first, as it would in its own 3D view.
+        #[cfg(feature = "tscircuit")]
+        if let (true, Some((recognizer, _))) = (wants_standard, standard) {
+            if let Some(found) = recognizer.generic(p) {
+                match generic_parts(
+                    &name,
+                    (p, thickness),
+                    &found,
+                    &mut standard_models,
+                    &mut placed,
+                    &mut used,
+                ) {
+                    Ok(()) => {
+                        generic.entry(found.package.clone()).or_default().push(name);
+                        record_component_status(
+                            &mut placed,
+                            p,
+                            Some("standard"),
+                            false,
+                            all_external && !p.models.is_empty(),
+                        );
+                        continue;
+                    }
+                    Err(why) => placed.notes.push(json!({
+                        "severity": "Degraded",
+                        "message": format!(
+                            "{name}: the generic {} body could not be written ({why})",
+                            found.package
+                        ),
+                    })),
+                }
+            }
+        }
         if let (true, Some((recognizer, _))) = (wants_standard, standard) {
             if let Some(found) = recognizer.recognize(p) {
                 match standard_parts(
@@ -1725,6 +1855,18 @@ fn components_with_limit(
             ),
         }));
     }
+    #[cfg(feature = "tscircuit")]
+    for (package, parts) in &generic {
+        placed.notes.push(json!({
+            "severity": "Info",
+            "message": format!(
+                "{} component(s) have no usable 3D model; each got tscircuit's generic {package} \
+                 body, the one tscircuit draws for its footprint string: {}",
+                parts.len(),
+                named(parts)
+            ),
+        }));
+    }
     for (package, parts) in &replaced {
         placed.notes.push(json!({
             "severity": "Info",
@@ -1763,6 +1905,112 @@ fn components_with_limit(
         }
     }
     placed
+}
+
+/// Adds the models of a generic tscircuit body (once for equal ones) and its parts, the first
+/// named `name` and the others "<name> leads", "<name> pins", ... (made unique), in the
+/// component's group.
+#[cfg(feature = "tscircuit")]
+fn generic_parts(
+    name: &str,
+    (p, thickness): (&Placement, f64),
+    found: &crate::tsc_bodies::Body,
+    models: &mut std::collections::BTreeMap<String, String>,
+    placed: &mut Placed,
+    used: &mut std::collections::BTreeSet<String>,
+) -> Result<(), String> {
+    // Write every model before adding any, so a failure leaves nothing behind.
+    let mut ids: Vec<String> = Vec::new();
+    let mut fresh: Vec<(String, String, Vec<u8>)> = Vec::new();
+    for group in &found.groups {
+        let key = format!("{:?}", group.shapes);
+        let cached = models.get(&key).cloned().or_else(|| {
+            fresh
+                .iter()
+                .find(|(k, ..)| *k == key)
+                .map(|(_, id, _)| id.clone())
+        });
+        let id = match cached {
+            Some(id) => id,
+            None => {
+                let id = format!(
+                    "model-{}",
+                    placed
+                        .models
+                        .len()
+                        .saturating_add(fresh.len())
+                        .saturating_add(1)
+                );
+                let step = board_step::shapes(
+                    &group.shapes,
+                    &id,
+                    &format!("tscircuit generic {} body", found.package),
+                )
+                .map_err(|e| e.to_string())?;
+                fresh.push((key, id.clone(), step.text.into_bytes()));
+                id
+            }
+        };
+        ids.push(id);
+    }
+    for (key, id, bytes) in fresh {
+        placed
+            .models
+            .push((id.clone(), format!("{id}.step"), bytes));
+        models.insert(key, id);
+    }
+    let group = match p.side {
+        Side::Top => GROUP_TOP,
+        Side::Bottom => GROUP_BOTTOM,
+    };
+    // Match the viewer's CAD rotation in its Y-up scene, including the Y flip
+    // of bottom bodies. The PCB placement itself remains counterclockwise.
+    let mut viewer_placement = p.clone();
+    viewer_placement.rotation_deg = match p.side {
+        Side::Top => -p.rotation_deg,
+        Side::Bottom => 180.0 - p.rotation_deg,
+    };
+    let transform = part_frame(&viewer_placement, thickness);
+    for (k, (g, model)) in found.groups.iter().zip(&ids).enumerate() {
+        let part = if k == 0 {
+            name.to_string()
+        } else {
+            let mut part = format!("{name} {}", g.label);
+            let mut n = 2usize;
+            while used.contains(&part) {
+                part = format!("{name} {} ({n})", g.label);
+                n = n.saturating_add(1);
+            }
+            used.insert(part.clone());
+            part
+        };
+        let mut notes = vec![json!({
+            "severity": "Info",
+            "message": format!(
+                "generic {} body of footprint {} as tscircuit draws it (no 3D model in the file)",
+                found.package, p.footprint
+            ),
+        })];
+        for extra in &found.notes {
+            notes.push(json!({
+                "severity": "Info",
+                "message": format!("{}: {extra}", found.package),
+            }));
+        }
+        placed.parts.push(json!({
+            "name": part,
+            "model_source": "standard",
+            "model": model,
+            "transform": transform,
+            "group": group,
+            "color": g.color,
+            "opacity": 1.0,
+            "metallic": BODY_FINISH.metallic,
+            "roughness": g.roughness,
+            "notes": notes,
+        }));
+    }
+    Ok(())
 }
 
 /// Adds the two models of a standard body (once for equal ones) and its two parts, the body
@@ -2003,6 +2251,7 @@ mod tests {
     fn part(designator: &str, x: f64, y: f64, rotation_deg: f64, side: Side) -> Placement {
         Placement {
             models_hidden: false,
+            source_kind: String::new(),
             designator: designator.into(),
             footprint: "0603".into(),
             at: Point { x, y },
@@ -2277,6 +2526,7 @@ mod tests {
     }
 
     /// The box a model's box spans on the board once placed: (min, max).
+    #[cfg(feature = "altium")]
     fn placed_box(t: &Value, lo: [f64; 3], hi: [f64; 3]) -> ([f64; 3], [f64; 3]) {
         let mut min = [f64::INFINITY; 3];
         let mut max = [f64::NEG_INFINITY; 3];
@@ -3363,6 +3613,7 @@ mod tests {
         assert_eq!(others(&outer.manifest), others(m));
     }
 
+    #[cfg(feature = "altium")]
     #[test]
     fn planes_are_drawn_with_their_clearances_and_reliefs_but_no_via_pads() {
         // four-layer-planes: Layer 1 (GND) is one region, Layer 2 is split at x = 25 into a VCC
@@ -4760,6 +5011,408 @@ mod model_resolution_tests {
         assert_eq!(manifest["model_sources"]["project"], 1);
         assert_eq!(manifest["missing_models"], json!([]));
         std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "tscircuit"))]
+mod tscircuit_fidelity_tests {
+    use super::*;
+    #[test]
+    fn generic_bodies_follow_the_viewers_scene_rotation_on_both_sides(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let root = std::env::temp_dir().join(format!("de-tsc-viewer-angle-{}", std::process::id()));
+        std::fs::create_dir_all(&root)?;
+        for (side, sign) in [("top", 1.0), ("bottom", -1.0)] {
+            let path = root.join(format!("viewer-{side}.circuit.json"));
+            let bytes = serde_json::to_vec(&json!([
+                {"type":"pcb_board","width":20,"height":20,"thickness":1.6},
+                {"type":"source_component","source_component_id":"s","name":"R1","ftype":"simple_resistor"},
+                {"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{"x":0,"y":0},"rotation":30,"layer":side},
+                {"type":"cad_component","source_component_id":"s","pcb_component_id":"p","footprinter_string":"res0805"}
+            ]))?;
+            std::fs::write(&path, &bytes)?;
+            let package = build(&path, &bytes, &[], &[], crate::overlay::Copper::default())?;
+            let part = package.manifest["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == "R1")
+                .unwrap();
+            let t = &part["transform"];
+            assert!((t[0][0].as_f64().unwrap() - sign * 3.0_f64.sqrt() / 2.0).abs() < 1e-12);
+            assert!((t[1][0].as_f64().unwrap() + sign * 0.5).abs() < 1e-12);
+            assert!((t[2][2].as_f64().unwrap() - sign).abs() < 1e-12);
+        }
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn circuit_json_via_drills_cut_the_surface_copper() -> Result<(), Box<dyn std::error::Error>> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tscircuit-json/tests/boards/traces-vias.circuit.json");
+        let bytes = std::fs::read(&path)?;
+        let package = build(&path, &bytes, &[], &[], crate::overlay::Copper::default())?;
+        let copper = package.manifest["overlays"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["name"] == "Copper bottom")
+            .unwrap();
+        let areas = copper["areas"].as_array().unwrap();
+        assert_eq!(areas.len(), 1);
+        let holes = areas[0]["holes"].as_array().unwrap();
+        assert_eq!(holes.len(), 1);
+        // traces-vias README: the bottom via is centered at (0,8), drill 0.3 mm.
+        let ring_area = |ring: &Value| {
+            let points = ring.as_array().unwrap();
+            points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .take(points.len())
+                .map(|(a, b)| {
+                    a[0].as_f64().unwrap() * b[1].as_f64().unwrap()
+                        - b[0].as_f64().unwrap() * a[1].as_f64().unwrap()
+                })
+                .sum::<f64>()
+                .abs()
+                / 2.0
+        };
+        let area = ring_area(&areas[0]["outer"]) - ring_area(&holes[0]);
+        let exact = std::f64::consts::PI * (0.3_f64.powi(2) - 0.15_f64.powi(2));
+        assert!((area - exact).abs() / exact < 0.003, "{area} vs {exact}");
+        let ring = holes[0].as_array().unwrap();
+        for point in ring {
+            let x = point[0].as_f64().unwrap();
+            let y = point[1].as_f64().unwrap();
+            assert!((x.hypot(y - 8.0) - 0.15).abs() < 0.001);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn linked_step_mesh_and_remote_missing_use_the_shared_fidelity_path(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let root = std::env::temp_dir().join(format!("de-tsc-fidelity-{}", std::process::id()));
+        std::fs::create_dir_all(&root)?;
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tscircuit-json/tests/boards");
+        let mut elements: Value =
+            serde_json::from_slice(&std::fs::read(fixtures.join("components.circuit.json"))?)?;
+        let step = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../altium-pcbdoc/tests/boards/linked-model/box-1608.step");
+        std::fs::copy(step, root.join("resistor.step"))?;
+        for element in elements.as_array_mut().unwrap() {
+            if element["type"] == "cad_component" {
+                match element["source_component_id"].as_str() {
+                    Some("source_component_0") => {
+                        element["model_step_url"] =
+                            json!(format!("file://{}", root.join("resistor.step").display()))
+                    }
+                    Some("source_component_1") => element["model_obj_url"] = json!("only-mesh.obj"),
+                    Some("source_component_2") => {
+                        element["model_step_url"] = json!("https://example.invalid/absent.step")
+                    }
+                    _ => {}
+                }
+            }
+            if element["type"] == "pcb_board" {
+                element["solder_mask_color"] = json!("#123456");
+                element["silkscreen_color"] = json!("white");
+            }
+        }
+        std::fs::write(root.join("only-mesh.obj"), "v 0 0 0")?;
+        let bytes = serde_json::to_vec(&elements)?;
+        let path = root.join("fidelity.circuit.json");
+        std::fs::write(&path, &bytes)?;
+        let package = build(&path, &bytes, &[], &[], crate::overlay::Copper::default())?;
+        assert_eq!(package.manifest["name"], "fidelity");
+        let parts = package.manifest["parts"].as_array().unwrap();
+        assert_eq!(
+            parts.iter().find(|p| p["name"] == "R1").unwrap()["model_source"],
+            "file"
+        );
+        assert!(
+            parts
+                .iter()
+                .any(|p| p["name"] == "C1" && p["model_source"] == "standard"),
+            "{}",
+            package.manifest
+        );
+        assert!(parts
+            .iter()
+            .any(|p| p["name"] == "U1" && p["model_source"] == "standard"));
+        assert!(package.manifest["missing_models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["designator"] == "U1"));
+        assert_eq!(
+            package.manifest["source_inputs"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(
+            package.manifest["circuit_json_source"],
+            json!({"mode": "circuit-json", "path": "fidelity.circuit.json"})
+        );
+        assert!(package.manifest["overlays"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["kind"] == "mask" && o["color"] == "#123456"));
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "tscircuit"))]
+mod tscircuit_look_tests {
+    use super::*;
+    use crate::download::{Downloader, Limits, Reply, Transport, Why};
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    /// One part of a tscircuit board: its source component, placement and CAD component.
+    fn component(n: u32, name: &str, ftype: &str, footprint: &str, cad: &str) -> String {
+        format!(
+            r#"{{"type":"source_component","source_component_id":"s{n}","name":"{name}","ftype":"{ftype}"}},
+               {{"type":"pcb_component","pcb_component_id":"p{n}","source_component_id":"s{n}","center":{{"x":{x},"y":0}},"rotation":0,"layer":"top"}},
+               {{"type":"cad_component","cad_component_id":"c{n}","pcb_component_id":"p{n}","source_component_id":"s{n}","footprinter_string":"{footprint}",{cad}"position":{{"x":{x},"y":0,"z":0.8}}}}"#,
+            x = n * 6
+        )
+    }
+
+    fn circuit(parts: &[String]) -> Vec<u8> {
+        format!(
+            r#"[{{"type":"pcb_board","pcb_board_id":"b","center":{{"x":0,"y":0}},"width":60,"height":20,"thickness":1.6,"num_layers":2}},
+               {{"type":"pcb_smtpad","pcb_smtpad_id":"a","shape":"rect","x":0,"y":8,"width":2,"height":1,"layer":"top"}},
+               {{"type":"pcb_silkscreen_line","pcb_silkscreen_line_id":"l","x1":-5,"y1":-8,"x2":5,"y2":-8,"stroke_width":0.2,"layer":"top"}},
+               {}]"#,
+            parts.join(",")
+        )
+        .into_bytes()
+    }
+
+    /// The board's file, written to a folder of its own: the package also records its sources.
+    fn on_disk(name: &str, bytes: &[u8]) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("de-tsc-look-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(format!("{name}.circuit.json"));
+        std::fs::write(&path, bytes)?;
+        Ok(path)
+    }
+
+    fn part<'a>(manifest: &'a Value, name: &str) -> Option<&'a Value> {
+        manifest["parts"]
+            .as_array()?
+            .iter()
+            .find(|p| p["name"] == name)
+    }
+
+    #[test]
+    fn tscircuit_does_not_invent_a_header_from_pads() -> Result<(), Box<dyn std::error::Error>> {
+        // Original synthetic board: two 1 mm plated drills, 2.54 mm apart, no CAD
+        // body or footprint string. These pads alone used to produce an extra header.
+        let bytes = br#"[
+            {"type":"pcb_board","pcb_board_id":"b","center":{"x":0,"y":0},"width":20,"height":10,"thickness":1.6,"num_layers":2},
+            {"type":"source_component","source_component_id":"s","name":"J1","ftype":"simple_chip"},
+            {"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{"x":0,"y":0},"rotation":0,"layer":"top"},
+            {"type":"pcb_plated_hole","pcb_plated_hole_id":"h1","pcb_component_id":"p","shape":"circle","x":0,"y":0,"hole_diameter":1,"outer_diameter":1.8,"layers":["top","bottom"]},
+            {"type":"pcb_plated_hole","pcb_plated_hole_id":"h2","pcb_component_id":"p","shape":"circle","x":2.54,"y":0,"hole_diameter":1,"outer_diameter":1.8,"layers":["top","bottom"]}
+        ]"#;
+        let path = on_disk("no-guessed-header", bytes)?;
+        let package = build(&path, bytes, &[], &[], crate::overlay::Copper::default())?;
+        assert!(part(&package.manifest, "J1").is_none());
+        let notes = package.manifest["notes"].as_array().ok_or("notes")?;
+        assert!(notes.iter().any(|n| n["severity"] == "Dropped"
+            && n["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("J1") && m.contains("not in the package"))));
+        // The same pads still get the ordinary standard fallback on other formats.
+        let board = board_model::InputFormat::read(&tscircuit_json::CircuitJson, bytes)?.board;
+        assert!(Recognizer::new(&board)
+            .recognize(&board.components[0])
+            .is_some());
+        std::fs::remove_dir_all(path.parent().ok_or("parent")?)?;
+        Ok(())
+    }
+
+    #[test]
+    fn parts_with_no_model_get_the_bodies_tscircuit_draws_and_the_board_its_look(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let bytes = circuit(&[
+            component(1, "R1", "simple_resistor", "res0603", ""),
+            component(2, "D1", "simple_diode", "diode0603", ""),
+            component(3, "U1", "simple_chip", "soic8", ""),
+            component(4, "J1", "simple_pin_header", "pinrow4_female", ""),
+            component(5, "X1", "simple_chip", "bga64", ""),
+        ]);
+        let path = on_disk("look", &bytes)?;
+        let package = build(&path, &bytes, &[], &[], crate::overlay::Copper::default())?;
+        let m = &package.manifest;
+        // D1 is there (it used to be left out), and each multi-color body is several parts.
+        for name in [
+            "R1", "R1 leads", "D1", "D1 leads", "U1", "U1 leads", "J1", "J1 pins",
+        ] {
+            assert!(part(m, name).is_some(), "{name}: {:?}", m["parts"]);
+        }
+        assert_eq!(part(m, "D1").ok_or("D1")?["color"], "#333333");
+        assert_eq!(part(m, "R1 leads").ok_or("leads")?["color"], "#cccccc");
+        assert_eq!(part(m, "U1 leads").ok_or("leads")?["color"], "#c4c7ca");
+        assert_eq!(part(m, "U1").ok_or("U1")?["model_source"], "standard");
+        // The roughness is materials.ts's, the finish as non-metallic as everywhere else.
+        assert_eq!(part(m, "U1 leads").ok_or("leads")?["roughness"], 0.55);
+        assert_eq!(part(m, "U1 leads").ok_or("leads")?["metallic"], 0.0);
+        // Four parts have a generic body; the part with no body of ours is not in the package.
+        assert_eq!(m["model_sources"]["standard"], 4);
+        let notes = m["notes"].as_array().ok_or("notes")?;
+        let said = |needle: &str| {
+            notes
+                .iter()
+                .any(|n| n["message"].as_str().is_some_and(|s| s.contains(needle)))
+        };
+        assert!(said("tscircuit's generic 0603 chip body"), "{notes:?}");
+        assert!(said("X1"), "{notes:?}");
+        // The look of tscircuit's own 3D view.
+        assert_eq!(m["parts"][0]["color"], "#386f50");
+        let overlays = m["overlays"].as_array().ok_or("overlays")?;
+        let color = |kind: &str, side: &str| {
+            overlays
+                .iter()
+                .find(|o| o["kind"] == kind && o["side"] == side)
+                .map(|o| o["color"].clone())
+        };
+        assert_eq!(color("mask", "top"), Some(json!("#0f4f30")));
+        assert_eq!(color("silkscreen", "top"), Some(json!("#ffffff")));
+        let finish = overlays.iter().find(|o| o["name"] == "Finish top");
+        assert_eq!(finish.map(|o| o["color"].clone()), Some(json!("#ffe066")));
+        let mask = overlays
+            .iter()
+            .find(|o| o["kind"] == "mask")
+            .ok_or("mask")?;
+        assert_eq!(mask["opacity"], 1.0);
+        Ok(())
+    }
+
+    /// A transport that hands the same STEP file to every request and counts them.
+    struct Serves {
+        step: Vec<u8>,
+        asked: Rc<Cell<usize>>,
+        fail: bool,
+    }
+
+    impl Transport for Serves {
+        fn get(&self, _: &str, _: Duration) -> Result<Reply, Why> {
+            self.asked.set(self.asked.get() + 1);
+            if self.fail {
+                return Err(Why::Network("no route to host".into()));
+            }
+            Ok(Reply {
+                status: 200,
+                location: None,
+                body: Box::new(std::io::Cursor::new(self.step.clone())),
+            })
+        }
+    }
+
+    #[test]
+    fn linked_models_are_downloaded_once_cached_and_fall_back_with_a_note(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("de-tsc-dl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let step = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../altium-pcbdoc/tests/boards/linked-model/box-1608.step"),
+        )?;
+        let url = r#""model_step_url":"https://models.example.test/m/box.step","#;
+        let bytes = circuit(&[
+            component(1, "U1", "simple_chip", "soic8", url),
+            component(2, "U2", "simple_chip", "soic8", url),
+            component(
+                3,
+                "U3",
+                "simple_chip",
+                "soic8",
+                r#""model_glb_url":"https://models.example.test/m/3.glb","#,
+            ),
+        ]);
+        let asked = Rc::new(Cell::new(0));
+        let make = |network: bool, fail: bool| {
+            Downloader::new(
+                Box::new(Serves {
+                    step: step.clone(),
+                    asked: Rc::clone(&asked),
+                    fail,
+                }),
+                Some(dir.clone()),
+                network,
+                Limits::default(),
+            )
+        };
+        let path = on_disk("dl", &bytes)?;
+        let run = |d: &Downloader| {
+            build_selected(
+                &path,
+                &bytes,
+                &[],
+                &[],
+                &Selection {
+                    downloads: Some(d),
+                    ..Selection::default()
+                },
+            )
+        };
+        // The first read downloads once for the two parts that share an address.
+        let first = run(&make(true, false))?;
+        assert_eq!(asked.get(), 1);
+        let m = &first.manifest;
+        assert_eq!(m["model_sources"]["file"], 2, "{}", m["model_sources"]);
+        assert_eq!(part(m, "U1").ok_or("U1")?["model_source"], "file");
+        // The mesh-only part has its generic body, and a note says why.
+        assert_eq!(part(m, "U3").ok_or("U3")?["model_source"], "standard");
+        let notes = |m: &Value| -> Vec<String> {
+            m["notes"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|n| n["message"].as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        assert!(notes(m)
+            .iter()
+            .any(|n| n.contains("link only to a mesh model")));
+        // Downloads off, the cache still serves; nothing is requested.
+        let cached = run(&make(false, false))?;
+        assert_eq!(asked.get(), 1);
+        assert_eq!(cached.manifest["model_sources"]["file"], 2);
+        // No cache and no network: both parts fall back to the generic body, with the note.
+        let _ = std::fs::remove_dir_all(&dir);
+        let offline = run(&make(false, false))?;
+        assert_eq!(asked.get(), 1);
+        let m = &offline.manifest;
+        assert_eq!(m["model_sources"]["file"], 0);
+        assert_eq!(m["model_sources"]["standard"], 3);
+        assert!(
+            notes(m)
+                .iter()
+                .any(|n| n.contains("model at models.example.test couldn't be downloaded")),
+            "{:?}",
+            notes(m)
+        );
+        // A failed download is the same, and is not remembered.
+        let failed = run(&make(true, true))?;
+        assert_eq!(asked.get(), 2);
+        assert_eq!(failed.manifest["model_sources"]["standard"], 3);
+        assert!(!dir.exists() || std::fs::read_dir(&dir)?.next().is_none());
+        // No downloader at all (a library caller's default): nothing is requested either.
+        let none = build_selected(&path, &bytes, &[], &[], &Selection::default())?;
+        assert_eq!(asked.get(), 2);
+        assert_eq!(none.manifest["model_sources"]["standard"], 3);
+        let _ = std::fs::remove_dir_all(dir);
         Ok(())
     }
 }

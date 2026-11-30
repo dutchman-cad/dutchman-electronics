@@ -1282,7 +1282,7 @@ fn profile_with_filter(
         return Err(StepError::Outline("the board has no outline".into()));
     }
     let mut outer = contour_edges(&board.outline.outer).map_err(StepError::Outline)?;
-    let outer_poly = polygon(&outer);
+    let mut outer_poly = polygon(&outer);
     if signed_area2(&outer_poly).abs() < TOLERANCE {
         return Err(StepError::Outline("the outline encloses no area".into()));
     }
@@ -1312,6 +1312,11 @@ fn profile_with_filter(
                     .all(|o| distance_to_edge(o, e.start) > TOLERANCE)
             });
         if !inside_outer {
+            if let Some(notched) = notch::circular_notch(&outer, &edges) {
+                outer = notched;
+                outer_poly = polygon(&outer);
+                continue;
+            }
             notes.push(Note {
                 severity: Severity::Dropped,
                 message: format!(
@@ -2303,36 +2308,7 @@ pub fn solids(list: &[Solid], name: &str, description: &str) -> Result<BoardStep
     let mut breps = Vec::new();
     let mut thickness = 0.0f64;
     for s in list {
-        if !(s.from.is_finite() && s.to.is_finite() && s.to - s.from > TOLERANCE) {
-            return Err(StepError::Outline(format!(
-                "a solid needs its end above its start (from {} to {})",
-                s.from, s.to
-            )));
-        }
-        let (outer, outer_points) = sketch(&s.outline, true, "solid")?;
-        let mut openings = Vec::new();
-        for o in &s.openings {
-            let (edges, points) = sketch(o, false, "opening")?;
-            if !points.iter().all(|p| inside(&outer_points, *p)) {
-                return Err(StepError::Outline("an opening leaves its solid".into()));
-            }
-            openings.push(edges);
-        }
-        stats.openings = stats.openings.saturating_add(openings.len());
-        w.turn = match s.axis {
-            Axis::Z => 0,
-            Axis::X => 1,
-            Axis::Y => 2,
-        };
-        breps.push(body(
-            &mut w,
-            outer,
-            openings,
-            Vec::new(),
-            (s.from, s.to),
-            name,
-            &mut stats,
-        ));
+        breps.push(extrusion(&mut w, s, name, &mut stats)?);
         thickness = thickness.max(s.to - s.from);
     }
     w.turn = 0;
@@ -2346,5 +2322,41 @@ pub fn solids(list: &[Solid], name: &str, description: &str) -> Result<BoardStep
     })
 }
 
+/// Adds one extruded [`Solid`] to `w` and returns the id of its `MANIFOLD_SOLID_BREP`.
+fn extrusion(w: &mut Writer, s: &Solid, name: &str, stats: &mut Stats) -> Result<usize, StepError> {
+    if !(s.from.is_finite() && s.to.is_finite() && s.to - s.from > TOLERANCE) {
+        return Err(StepError::Outline(format!(
+            "a solid needs its end above its start (from {} to {})",
+            s.from, s.to
+        )));
+    }
+    let (outer, outer_points) = sketch(&s.outline, true, "solid")?;
+    let mut openings = Vec::new();
+    for o in &s.openings {
+        let (edges, points) = sketch(o, false, "opening")?;
+        if !points.iter().all(|p| inside(&outer_points, *p)) {
+            return Err(StepError::Outline("an opening leaves its solid".into()));
+        }
+        openings.push(edges);
+    }
+    stats.openings = stats.openings.saturating_add(openings.len());
+    w.turn = match s.axis {
+        Axis::Z => 0,
+        Axis::X => 1,
+        Axis::Y => 2,
+    };
+    let brep = body(w, outer, openings, Vec::new(), (s.from, s.to), name, stats);
+    w.turn = 0;
+    Ok(brep)
+}
+
+mod polyhedron;
+pub use polyhedron::{shapes, Pit, Polyhedron, Shape};
+
 #[cfg(test)]
 mod tests;
+
+mod mesh;
+pub use mesh::{mesh, MeshFace};
+
+mod notch;

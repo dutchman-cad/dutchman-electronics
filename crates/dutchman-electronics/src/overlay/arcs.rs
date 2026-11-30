@@ -1288,7 +1288,11 @@ pub(super) mod tests {
         };
         for kind in 0..4 {
             let scope = Scope::new();
-            let geometry = Geometry { chord: CHORD };
+            let geometry = Geometry {
+                chord: CHORD,
+                min_sides: super::super::MIN_CIRCLE_SIDES,
+                pad_sides: super::super::MIN_CIRCLE_SIDES,
+            };
             let polygon = match kind {
                 0 => geometry.circle(at, 0.5),
                 1 => geometry.pad(at, PadShape::Round, 1.0, 1.0, 0.0),
