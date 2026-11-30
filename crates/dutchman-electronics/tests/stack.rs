@@ -26,6 +26,7 @@ fn explicit_stack_moves_copper_mask_and_both_parts() {
                 side,
                 comment: String::new(),
                 fitted: true,
+                models_hidden: false,
                 models: vec![board_model::ModelRef {
                     name: String::new(),
                     source: board_model::ModelSource::Sphere {
@@ -36,6 +37,8 @@ fn explicit_stack_moves_copper_mask_and_both_parts() {
                     offset: [0.0; 3],
                     rotation_deg: [0.0; 3],
                     color: None,
+                    scale: [1.0; 3],
+                    opacity: None,
                 }],
             });
         }
