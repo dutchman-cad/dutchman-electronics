@@ -44,7 +44,7 @@ use serde_json::{json, Value};
 
 use crate::colors::{
     hex, pad_look, Finish, BOARD_FINISH, COPPER_COLOR, COPPER_FINISH, LAMINATE_COLOR, MASK_COLOR,
-    MASK_FINISH, MASK_OPACITY, SILKSCREEN_COLOR, SILKSCREEN_FINISH,
+    MASK_FINISH, MASK_OPACITY, SILKSCREEN_COLOR, SILKSCREEN_FINISH, TSCIRCUIT_SUBSTRATE_COLOR,
 };
 
 /// Which copper layers get overlays.
@@ -710,6 +710,9 @@ struct SideFaces {
     /// printed over a via.
     via_drill: Pile,
     silk: Pile,
+    /// Copper pours (regions), for a look that draws the mask over a pour apart from the mask
+    /// over other copper (see `Appearance::top_mask_over_pour`).
+    pour: Pile,
 }
 
 /// An estimate of the faces of the solid an overlay's `shape` extrudes to: for each area, a top
@@ -1691,6 +1694,9 @@ fn overlays_with_system_fonts_and_budget(
             if kicad && matches!(item, CopperItem::Pad { .. } | CopperItem::PolygonPad { .. }) {
                 f.pads.polygons.extend(shapes.iter().cloned());
             }
+            if matches!(item, CopperItem::Region { .. }) {
+                f.pour.polygons.extend(shapes.iter().cloned());
+            }
             // A pad side with no opening is tented: its copper stays under the mask.
             let open = if bare {
                 opened.get(k).and_then(|o| o.as_ref())
@@ -2119,6 +2125,21 @@ fn overlays_with_system_fonts_and_budget(
                 .filter(|o| o.is_finite() && *o > 0.0 && *o <= 1.0)
                 .map_or(MASK_OPACITY, |o| o.max(MASK_OPACITY));
             let silk_color = silk_file.as_ref().map_or(SILKSCREEN_COLOR.to_string(), hex);
+            // A view that draws masked copper apart from the rest of the mask (tscircuit's).
+            let over_copper_file = if sign > 0.0 {
+                &board.appearance.top_mask_over_copper
+            } else {
+                &board.appearance.bottom_mask_over_copper
+            };
+            let over_copper_color = over_copper_file
+                .as_ref()
+                .map_or_else(|| mask_color.clone(), hex);
+            let over_pour_file = if sign > 0.0 {
+                &board.appearance.top_mask_over_pour
+            } else {
+                &board.appearance.bottom_mask_over_pour
+            };
+            let over_pour_color = over_pour_file.as_ref().map(hex);
             let (pads, _) = pad_look(finish_file.as_ref());
             // All copper of the face is one unit; the finish is the part of it the mask opens
             // over (the opening, not the pad, so the ring round a pad is covered too).
@@ -2161,6 +2182,10 @@ fn overlays_with_system_fonts_and_budget(
             let silk = if kicad {
                 // The STEP ink is clipped by pad drills, not by mask openings.
                 silk.difference_fast(&ink_holes.union())
+            } else if tscircuit {
+                // tscircuit's view prints silkscreen over pads too; only drills cut it.
+                silk.difference_fast(&drilled)
+                    .difference_fast(via_drill.as_ref().unwrap_or(&open_drill))
             } else {
                 silk.difference_fast(&drilled)
                     .difference_fast(via_drill.as_ref().unwrap_or(&open_drill))
@@ -2231,6 +2256,21 @@ fn overlays_with_system_fonts_and_budget(
             } else {
                 (mask.map(&mut mask_piece), None)
             };
+            // A look that draws the mask over pours in a shade of its own splits that piece off.
+            let (mask_over_copper, mask_over_pour) = match (
+                mask_over_copper,
+                &over_pour_color,
+                f.pour.polygons.is_empty(),
+            ) {
+                (Some(over), Some(_), false) => {
+                    let pour = f.pour.union();
+                    (
+                        Some(mask_piece(over.difference_fast(&pour))),
+                        Some(mask_piece(over.intersection_fast(&pour))),
+                    )
+                }
+                (over, _, _) => (over, None),
+            };
             if mask_slivers > 0 {
                 slivers.push((format!("Solder mask {side}"), mask_slivers));
             }
@@ -2243,7 +2283,16 @@ fn overlays_with_system_fonts_and_budget(
                     FLAT_LAMINATE_LIFT,
                     LAMINATE_THICKNESS,
                     face.difference_fast(&drilled),
-                    (LAMINATE_COLOR.to_string(), BOARD_FINISH),
+                    // tscircuit's view shows its tan substrate in mask openings.
+                    (
+                        if tscircuit {
+                            TSCIRCUIT_SUBSTRATE_COLOR
+                        } else {
+                            LAMINATE_COLOR
+                        }
+                        .to_string(),
+                        BOARD_FINISH,
+                    ),
                 ));
             }
             built.push(Built {
@@ -2314,7 +2363,7 @@ fn overlays_with_system_fonts_and_budget(
                     )
                 });
             }
-            for (name, lift, height, shape) in [
+            for (name, lift, height, shape, color) in [
                 (
                     format!("Solder mask {side}"),
                     if mask_mode == Mask::Flat {
@@ -2332,12 +2381,21 @@ fn overlays_with_system_fonts_and_budget(
                         mask_coat
                     },
                     mask_over_laminate,
+                    &mask_color,
                 ),
                 (
                     format!("Solder mask {side} over copper"),
                     mask_copper,
                     mask_height,
                     mask_over_copper,
+                    &over_copper_color,
+                ),
+                (
+                    format!("Solder mask {side} over pour"),
+                    mask_copper,
+                    mask_height,
+                    mask_over_pour,
+                    over_pour_color.as_ref().unwrap_or(&over_copper_color),
                 ),
             ] {
                 if let Some(shape) = shape {
@@ -2351,7 +2409,7 @@ fn overlays_with_system_fonts_and_budget(
                             flat_mask,
                             height,
                             shape,
-                            (mask_color.clone(), MASK_FINISH),
+                            (color.clone(), MASK_FINISH),
                         )
                     });
                 }

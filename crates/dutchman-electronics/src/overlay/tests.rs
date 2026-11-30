@@ -4678,3 +4678,49 @@ fn joined_copper_line_caps_retain_their_three_source_circles() {
                 && (a["radius"].as_f64().unwrap() - 0.15).abs() < 0.001));
     }
 }
+
+/// tscircuit's own view of a fiducial (the SparkFun Qwiic shield example's: a 1 mm copper dot
+/// covered with mask with a 1 mm `soldermask_margin`) and of a masked trace: the dot bare inside
+/// a 3 mm opening of tan board, and the trace under a lighter green than the rest of the mask.
+#[cfg(feature = "tscircuit")]
+#[test]
+fn a_tscircuit_fiducial_opens_a_ring_of_tan_board_and_masked_copper_is_lighter() {
+    let json = r#"[{"type":"pcb_board","pcb_board_id":"b","center":{"x":0,"y":0},"width":20,"height":20,"thickness":1.6,"num_layers":2},
+        {"type":"pcb_smtpad","pcb_smtpad_id":"f","layer":"top","shape":"circle","x":0,"y":0,"radius":0.5,"soldermask_margin":1,"is_covered_with_solder_mask":true},
+        {"type":"pcb_trace","pcb_trace_id":"t","route":[{"route_type":"wire","x":-5,"y":5,"width":0.2,"layer":"top"},{"route_type":"wire","x":5,"y":5,"width":0.2,"layer":"top"}]},
+        {"type":"pcb_silkscreen_line","layer":"top","x1":-1,"y1":0,"x2":1,"y2":0,"stroke_width":0.1},
+        {"type":"pcb_copper_pour","pcb_copper_pour_id":"g","shape":"rect","layer":"top","center":{"x":7,"y":-7},"width":2,"height":2,"covered_with_solder_mask":true}]"#;
+    let board = board_model::InputFormat::read(&tscircuit_json::CircuitJson, json.as_bytes())
+        .unwrap()
+        .board;
+    let (list, _) = tscircuit_overlays(&board, &[], 1.6, "Board", Copper::Outer, Mask::Conformal);
+    let within = |got: f64, want: f64, what: &str| {
+        assert!(
+            (got / want - 1.0).abs() < 0.002,
+            "{what}: {got} is not {want}"
+        );
+    };
+    // The bare dot: 1 mm across.
+    within(area(named(&list, "Finish top")), PI * 0.25, "finish");
+    // The opening is the dot grown by the margin, 3 mm across, cut from the 20 x 20 mask.
+    within(
+        area(&whole(&list, "Solder mask top")) + area(named(&list, "Solder mask top over pour")),
+        400.0 - PI * 1.5 * 1.5,
+        "mask",
+    );
+    // The ring shows the view's tan board.
+    assert_eq!(named(&list, "Laminate top")["color"], "#c9a26e");
+    assert_eq!(named(&list, "Solder mask top")["color"], "#0f4f30");
+    assert_eq!(
+        named(&list, "Solder mask top over copper")["color"],
+        "#17613b"
+    );
+    // The mask over the 2 x 2 pour is the view's lighter shade, and only there.
+    let over_pour = named(&list, "Solder mask top over pour");
+    assert_eq!(over_pour["color"], "#22663d");
+    within(area(over_pour), 4.0, "mask over pour");
+    // tscircuit's view prints silkscreen across the opening and the dot: the 2 mm line, 0.1 mm
+    // wide, is whole (more than its 0.2 mm2 straight part; its round ends are polygons).
+    let silk = area(&whole(&list, "Silkscreen top"));
+    assert!(silk > 0.2 && silk < 0.2 + PI * 0.05 * 0.05, "{silk}");
+}

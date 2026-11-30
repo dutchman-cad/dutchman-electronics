@@ -37,6 +37,9 @@ pub const TSCIRCUIT_PAD_COLOR: &str = "#ffe066";
 /// The board edge in tscircuit's own 3D view: its side material, linear (0.04, 0.16, 0.08),
 /// as sRGB.
 pub const TSCIRCUIT_EDGE_COLOR: &str = "#386f50";
+/// Bare board seen in a mask opening in tscircuit's own 3D view (its substrate color,
+/// rgb(201, 162, 110)): the ring a pad's or hole's `soldermask_margin` leaves round it.
+pub const TSCIRCUIT_SUBSTRATE_COLOR: &str = "#c9a26e";
 /// Silkscreen ink: off-white.
 pub const SILKSCREEN_COLOR: &str = "#f2f2f2";
 /// The Board part, the FR4 substrate seen at the board edge: a pale tan.
@@ -229,6 +232,7 @@ mod tests {
         for c in [
             MASK_COLOR,
             LAMINATE_COLOR,
+            TSCIRCUIT_SUBSTRATE_COLOR,
             COPPER_BARE_COLOR,
             SILVER_COLOR,
             COPPER_COLOR,

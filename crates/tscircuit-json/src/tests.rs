@@ -135,17 +135,43 @@ fn a_trace_a_via_and_pads() {
 #[test]
 fn silkscreen_text_and_graphics_are_read() {
     let o = board("silkscreen");
-    assert_eq!(o.board.texts.len(), 1);
-    let t = &o.board.texts[0];
-    assert_eq!(t.content, "DUTCHMAN");
-    assert!(close(t.at.x, 0.0) && close(t.at.y, 8.0) && close(t.height, 2.0));
-    assert_eq!(o.board.layers[t.layer].kind, LayerKind::Silkscreen);
+    // The text is drawn as tscircuit's view draws it, in pen strokes of its own alphabet.
+    assert!(o.board.texts.is_empty());
+    let pen: Vec<&Graphic> = o
+        .board
+        .graphics
+        .iter()
+        .filter(|g| matches!(g, Graphic::Line { width, .. } if close(*width, 0.18)))
+        .collect();
+    assert!(pen.len() > 20, "{pen:?}");
+    for g in &pen {
+        let Graphic::Line { layer, .. } = g else {
+            panic!("not a line")
+        };
+        assert_eq!(o.board.layers[*layer].kind, LayerKind::Silkscreen);
+        assert_eq!(o.board.layers[*layer].side, Some(Side::Top));
+    }
+    // "DUTCHMAN" at 2 mm: its ink (pen included) is centered on the anchor (0, 8). The glyphs
+    // reach from 0.257813 (C's top) to 0.962139 (C's foot) of the size, plus the pen; from D's
+    // stem (0.096 into the first advance of 0.692052) to N's right stem (7 advances and 0.509
+    // in), plus the pen.
+    let (x0, y0, x1, y1) = ink(&pen);
+    assert!(
+        close((x0 + x1) / 2.0, 0.0) && close((y0 + y1) / 2.0, 8.0),
+        "{x0} {y0} {x1} {y1}"
+    );
+    assert!(
+        close(y1 - y0, (0.962139 - 0.257813) * 2.0 + 0.18),
+        "{}",
+        y1 - y0
+    );
+    assert!(close(x1 - x0, 10.808182), "{}", x1 - x0);
     // A line, a rectangle (four lines) and a circle (one whole arc).
     let lines = o
         .board
         .graphics
         .iter()
-        .filter(|g| matches!(g, Graphic::Line { .. }))
+        .filter(|g| matches!(g, Graphic::Line { width, .. } if !close(*width, 0.18)))
         .count();
     let arcs = o
         .board
@@ -513,7 +539,7 @@ fn rect_pads_with_a_round_or_pill_hole_draw_their_copper_with_their_own_turn_and
         }) => {
             assert!(close(*size_x, 1.5) && close(*size_y, 2.5) && close(*rotation_deg, 30.0));
             assert!(close(*diameter, 0.8) && close(at.x, 1.0) && close(at.y, 2.0));
-            assert_eq!(*tented, [None, None]);
+            assert_eq!(*tented, [Some(false), Some(false)]);
         }
         other => panic!("{other:?}"),
     }
@@ -535,7 +561,8 @@ fn rect_pads_with_a_round_or_pill_hole_draw_their_copper_with_their_own_turn_and
             // A 2 x 1 hole turned 90 stands upright.
             let (rx, ry) = reach(*width, *length, rotation_deg + turn);
             assert!(close(rx, 1.0) && close(ry, 2.0), "{rx} {ry}");
-            assert_eq!(*tented, [Some(true), Some(true)]);
+            // tscircuit's view opens a covered plated hole by its pad when it gives no margin.
+            assert_eq!(*tented, [Some(false), Some(false)]);
         }
         other => panic!("{other:?}"),
     }
@@ -666,9 +693,38 @@ fn the_look_is_tscircuits_own_unless_the_board_names_colors() {
         r##"[{"type":"pcb_board","pcb_board_id":"b","center":{"x":0,"y":0},"width":10,"height":10,"solder_mask_color":"#112233","silkscreen_color":"yellow"}]"##,
     );
     let m = named.board.appearance.top_solder_mask.unwrap();
-    assert_eq!((m.r, m.g, m.b), (0x11, 0x22, 0x33));
+    // A named mask is opaque, as in tscircuit's view.
+    assert_eq!((m.r, m.g, m.b, m.opacity), (0x11, 0x22, 0x33, Some(1.0)));
+    // Over copper the view's default mask is a lighter green, and over a pour lighter still
+    // (its copper at half opacity under the mask over copper at 0.9).
+    let over = a.top_mask_over_copper.unwrap();
+    assert_eq!((over.r, over.g, over.b), (0x17, 0x61, 0x3b));
+    let pour = a.top_mask_over_pour.unwrap();
+    assert_eq!((pour.r, pour.g, pour.b), (34, 102, 61));
+    assert_eq!(a.board_edge, None);
+    // A dark named mask over copper: mixed 0.32 toward white; its edge 0.24 toward black.
+    let over = named.board.appearance.top_mask_over_copper.unwrap();
+    assert_eq!((over.r, over.g, over.b), (93, 105, 116));
+    let edge = named.board.appearance.board_edge.unwrap();
+    assert_eq!((edge.r, edge.g, edge.b), (13, 26, 39));
+    // The view's own names: `green` is its green, `red` its red, `yellow` its yellow.
     let s = named.board.appearance.top_silkscreen.unwrap();
-    assert_eq!((s.r, s.g, s.b), (255, 255, 0));
+    assert_eq!((s.r, s.g, s.b), (0xd1, 0xa8, 0x00));
+    for (name, mask) in [("green", (0x0f, 0x4f, 0x30)), ("red", (0x8b, 0x1e, 0x1e))] {
+        let o = read_json(&format!(
+            r#"[{{"type":"pcb_board","pcb_board_id":"b","center":{{"x":0,"y":0}},"width":10,"height":10,"solder_mask_color":"{name}"}}]"#
+        ));
+        let m = o.board.appearance.top_solder_mask.unwrap();
+        assert_eq!((m.r, m.g, m.b), mask, "{name}");
+    }
+    // A light mask gets near-black silkscreen and is mixed toward black over copper.
+    let white = read_json(
+        r#"[{"type":"pcb_board","pcb_board_id":"b","center":{"x":0,"y":0},"width":10,"height":10,"solder_mask_color":"rgb(255, 255, 255)"}]"#,
+    );
+    let s = white.board.appearance.top_silkscreen.unwrap();
+    assert_eq!((s.r, s.g, s.b), (0x11, 0x18, 0x27));
+    let over = white.board.appearance.top_mask_over_copper.unwrap();
+    assert_eq!((over.r, over.g, over.b), (184, 184, 184));
 }
 
 #[test]
@@ -791,4 +847,239 @@ fn bottom_obj_without_angles_uses_the_viewers_x_flip() {
         .rotation_deg
         .iter()
         .all(|v| close(*v, 0.0)));
+}
+
+/// The opening tscircuit's own view leaves in the solder mask: for each pad, its tenting and
+/// expansion (top, then bottom).
+fn masks(o: &ReadOutcome) -> Vec<(Option<bool>, Option<f64>)> {
+    o.board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Pad {
+                tented,
+                mask_expansion,
+                ..
+            }
+            | CopperItem::PolygonPad {
+                tented,
+                mask_expansion,
+                ..
+            } => Some((tented[0], mask_expansion[0])),
+            CopperItem::Via {
+                tented,
+                mask_expansion,
+                ..
+            } => Some((tented[0], mask_expansion[0])),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The fiducials of the SparkFun Qwiic shield example: a 1 mm copper dot covered with mask, with
+/// a 1 mm `soldermask_margin`. tscircuit's view shows the dot bare inside a 3 mm ring of bare
+/// board; the dot alone is not the whole look.
+#[test]
+fn a_covered_pad_with_a_margin_opens_the_mask_by_the_pad_grown_by_it() {
+    let o = with(
+        r#"{"type":"pcb_smtpad","pcb_smtpad_id":"f","layer":"top","shape":"circle","x":-10.11,"y":-18.98,"radius":0.5,"soldermask_margin":1,"is_covered_with_solder_mask":true},
+           {"type":"pcb_smtpad","pcb_smtpad_id":"g","layer":"bottom","shape":"circle","x":-10.11,"y":-18.98,"radius":0.5,"soldermask_margin":1,"is_covered_with_solder_mask":true},
+           {"type":"pcb_smtpad","pcb_smtpad_id":"t","layer":"top","shape":"rect","x":0,"y":0,"width":1,"height":2,"is_covered_with_solder_mask":true},
+           {"type":"pcb_smtpad","pcb_smtpad_id":"u","layer":"top","shape":"rect","x":0,"y":0,"width":1,"height":2,"is_covered_with_solder_mask":false,"soldermask_margin":0.5},
+           {"type":"pcb_smtpad","pcb_smtpad_id":"n","layer":"top","shape":"pill","x":0,"y":0,"width":1,"height":2,"is_covered_with_solder_mask":true,"soldermask_margin":-0.1}"#,
+    );
+    match pads(&o).first() {
+        Some(CopperItem::Pad {
+            shape: PadShape::Round,
+            size_x,
+            size_y,
+            at,
+            ..
+        }) => {
+            // The copper stays the 1 mm dot.
+            assert!(close(*size_x, 1.0) && close(*size_y, 1.0));
+            assert!(close(at.x, -10.11) && close(at.y, -18.98));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        masks(&o),
+        vec![
+            // Opened by the dot grown 1 mm: a 3 mm opening.
+            (Some(false), Some(1.0)),
+            (Some(false), Some(1.0)),
+            // Covered with no margin: under the mask.
+            (Some(true), None),
+            // Not covered: opened by the pad itself; the margin is not read.
+            (Some(false), Some(0.0)),
+            // A negative margin leaves the mask over the pad's rim.
+            (Some(false), Some(-0.1)),
+        ]
+    );
+    assert!(o.board.mask_openings.is_empty());
+    // Uncovered pads and vias are opened by themselves, not by a fab's default margin.
+    assert_eq!(o.board.solder_mask_expansion, Some(0.0));
+}
+
+#[test]
+fn uneven_rect_margins_tent_the_pad_and_cut_an_opening_of_their_own() {
+    let o = with(
+        r#"{"type":"pcb_smtpad","pcb_smtpad_id":"r","layer":"bottom","shape":"rect","x":1,"y":2,"width":2,"height":1,"is_covered_with_solder_mask":true,"soldermask_margin":0.1,"soldermask_margin_left":0.5}"#,
+    );
+    assert_eq!(masks(&o), vec![(Some(true), None)]);
+    let opening = o.board.mask_openings.first().unwrap();
+    assert_eq!(opening.side, Side::Bottom);
+    // Left 0.5, the other sides 0.1: x from 1 - 1 - 0.5 to 1 + 1 + 0.1, y from 1.4 to 2.6.
+    let c = corners(&opening.contour);
+    let (xs, ys): (Vec<f64>, Vec<f64>) = c.iter().copied().unzip();
+    let min = |v: &[f64]| v.iter().copied().fold(f64::MAX, f64::min);
+    let max = |v: &[f64]| v.iter().copied().fold(f64::MIN, f64::max);
+    assert!(close(min(&xs), -0.5) && close(max(&xs), 2.1), "{c:?}");
+    assert!(close(min(&ys), 1.4) && close(max(&ys), 2.6), "{c:?}");
+}
+
+#[test]
+fn a_covered_plated_hole_and_hole_with_a_margin_leave_a_ring_of_bare_board() {
+    let o = with(
+        r#"{"type":"pcb_plated_hole","pcb_plated_hole_id":"p","shape":"circle","outer_diameter":1.6,"hole_diameter":1,"x":0,"y":0,"layers":["top","bottom"],"is_covered_with_solder_mask":true,"soldermask_margin":0.3},
+           {"type":"pcb_plated_hole","pcb_plated_hole_id":"q","shape":"circle","outer_diameter":1.6,"hole_diameter":1,"x":3,"y":0,"layers":["top","bottom"],"is_covered_with_solder_mask":false,"soldermask_margin":0.3},
+           {"type":"pcb_hole","pcb_hole_id":"h","hole_shape":"circle","hole_diameter":3.302,"x":2,"y":2,"is_covered_with_solder_mask":true,"soldermask_margin":0.4},
+           {"type":"pcb_hole","pcb_hole_id":"k","hole_shape":"circle","hole_diameter":2,"x":-2,"y":-2,"is_covered_with_solder_mask":false,"soldermask_margin":0.4}"#,
+    );
+    assert_eq!(
+        masks(&o),
+        vec![(Some(false), Some(0.3)), (Some(false), Some(0.0))]
+    );
+    // The covered hole's ring, on both faces: a circle 0.4 mm wider all round.
+    assert_eq!(o.board.outline.cutouts.len(), 2);
+    let sides: Vec<Side> = o.board.mask_openings.iter().map(|m| m.side).collect();
+    assert_eq!(sides, vec![Side::Top, Side::Bottom]);
+    for m in &o.board.mask_openings {
+        match m.contour.segments.first() {
+            Some(Segment::Arc { center, radius, .. }) => {
+                assert!(close(*radius, 3.302 / 2.0 + 0.4));
+                assert!(close(center.x, 2.0) && close(center.y, 2.0));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[test]
+fn vias_are_open_unless_the_via_or_the_board_tents_them() {
+    let o = read_json(
+        r#"[{"type":"pcb_board","pcb_board_id":"b","center":{"x":0,"y":0},"width":10,"height":10,"default_via_tented_on_bottom":true},
+            {"type":"pcb_via","pcb_via_id":"a","x":0,"y":0,"outer_diameter":0.6,"hole_diameter":0.3,"layers":["top","bottom"]},
+            {"type":"pcb_via","pcb_via_id":"b","x":1,"y":0,"outer_diameter":0.6,"hole_diameter":0.3,"layers":["top","bottom"],"is_tented":true,"tented_on_bottom":false}]"#,
+    );
+    let tents: Vec<[Option<bool>; 2]> = o
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via { tented, .. } => Some(*tented),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        tents,
+        vec![[Some(false), Some(true)], [Some(true), Some(false)],]
+    );
+}
+
+/// The bounds of pen strokes, the pen included: (min x, min y, max x, max y).
+fn ink(lines: &[&Graphic]) -> (f64, f64, f64, f64) {
+    lines.iter().fold(
+        (f64::MAX, f64::MAX, f64::MIN, f64::MIN),
+        |(x0, y0, x1, y1), g| match g {
+            Graphic::Line {
+                from, to, width, ..
+            } => {
+                let h = width / 2.0;
+                (
+                    x0.min(from.x - h).min(to.x - h),
+                    y0.min(from.y - h).min(to.y - h),
+                    x1.max(from.x + h).max(to.x + h),
+                    y1.max(from.y + h).max(to.y + h),
+                )
+            }
+            _ => (x0, y0, x1, y1),
+        },
+    )
+}
+
+#[test]
+fn silkscreen_text_follows_its_alignment_turn_and_side() {
+    let o = with(
+        r#"{"type":"pcb_silkscreen_text","layer":"top","text":"L","font_size":1,"anchor_position":{"x":2,"y":3},"anchor_alignment":"top_left"},
+           {"type":"pcb_silkscreen_text","layer":"bottom","text":"L","font_size":1,"anchor_position":{"x":0,"y":0}},
+           {"type":"pcb_silkscreen_text","layer":"top","text":"L","font_size":1,"anchor_position":{"x":0,"y":0},"ccw_rotation":90},
+           {"type":"pcb_silkscreen_text","layer":"top","text":"\u00e9","font_size":1,"anchor_position":{"x":0,"y":0}}"#,
+    );
+    // "L" is M0.10 0.27 L0.10 0.95 L0.51 0.95 (Y down): three points, two strokes.
+    let g: Vec<&Graphic> = o.board.graphics.iter().collect();
+    assert_eq!(g.len(), 6);
+    // Top left: the ink's top-left corner is on the anchor.
+    let (x0, _, _, y1) = ink(&g[0..2]);
+    assert!(close(x0, 2.0) && close(y1, 3.0), "{x0} {y1}");
+    // On the bottom the text is mirrored: the foot of the L points to -X.
+    let Graphic::Line { from, to, .. } = g[3] else {
+        panic!("not a line")
+    };
+    assert!(to.x < from.x, "{from:?} {to:?}");
+    // Turned a quarter: the stem runs along X, the foot points up (+Y).
+    let Graphic::Line { from, to, .. } = g[5] else {
+        panic!("not a line")
+    };
+    assert!(to.y > from.y && close(to.x, from.x), "{from:?} {to:?}");
+    // A character the alphabet lacks is left blank and counted.
+    assert!(has_note(&o, "no glyph for"), "{:?}", o.notes);
+}
+
+/// The SparkFun DE9 example's ground pours are boundary representations: an outer ring and
+/// inner rings round every pad. A bulge turns an edge into an arc.
+#[test]
+fn brep_pours_keep_their_holes_and_arcs_and_an_uncovered_pour_is_bare() {
+    let o = with(
+        r#"{"type":"pcb_copper_pour","pcb_copper_pour_id":"p","shape":"brep","layer":"top","covered_with_solder_mask":true,
+            "brep_shape":{"outer_ring":{"vertices":[{"x":-4,"y":-4},{"x":4,"y":-4,"bulge":1},{"x":4,"y":4},{"x":-4,"y":4}]},
+                          "inner_rings":[{"vertices":[{"x":-1,"y":-1},{"x":-1,"y":1},{"x":1,"y":1},{"x":1,"y":-1}]}]}},
+           {"type":"pcb_copper_pour","pcb_copper_pour_id":"q","shape":"brep","layer":"bottom","covered_with_solder_mask":false,
+            "brep_shape":{"outer_ring":{"vertices":[{"x":-2,"y":-2},{"x":2,"y":-2},{"x":2,"y":2}]}}}"#,
+    );
+    let regions: Vec<&CopperItem> = o
+        .board
+        .copper
+        .iter()
+        .filter(|c| matches!(c, CopperItem::Region { .. }))
+        .collect();
+    assert_eq!(regions.len(), 2);
+    let CopperItem::Region { contour, holes, .. } = regions[0] else {
+        panic!("not a region")
+    };
+    assert_eq!(holes.len(), 1);
+    // The right edge bulges out into a half circle about (4, 0), counter-clockwise from -90.
+    match contour.segments.get(1) {
+        Some(Segment::Arc {
+            center,
+            radius,
+            start_deg,
+            ..
+        }) => {
+            assert!(close(center.x, 4.0) && close(center.y, 0.0), "{center:?}");
+            assert!(
+                close(*radius, 4.0) && close(*start_deg, -90.0),
+                "{radius} {start_deg}"
+            );
+            assert_eq!(
+                contour.segments[1].sweep_deg().map(|s| close(s, 180.0)),
+                Some(true)
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    // The uncovered pour is opened in the bottom mask.
+    assert_eq!(o.board.mask_openings.len(), 1);
+    assert_eq!(o.board.mask_openings[0].side, Side::Bottom);
+    assert!(!has_note(&o, "pcb_copper_pour"), "{:?}", o.notes);
 }

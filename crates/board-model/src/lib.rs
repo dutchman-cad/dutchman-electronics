@@ -151,6 +151,19 @@ pub struct Appearance {
     /// The finish plated on the outer copper where the mask leaves it bare.
     pub top_finish: Option<SurfaceFinish>,
     pub bottom_finish: Option<SurfaceFinish>,
+    /// The solder mask's color where it lies over copper, when the file's own view draws it
+    /// apart from the rest of the mask (tscircuit draws masked traces a lighter green).
+    /// `None`: the mask's own color.
+    pub top_mask_over_copper: Option<Color>,
+    pub bottom_mask_over_copper: Option<Color>,
+    /// The solder mask's color over a copper pour, when the file's own view draws it apart
+    /// from the mask over other copper (tscircuit lets a pour show through a little).
+    /// `None`: the mask over copper.
+    pub top_mask_over_pour: Option<Color>,
+    pub bottom_mask_over_pour: Option<Color>,
+    /// The board's edge (its substrate seen from the side), when the file's own view gives it.
+    /// `None`: the module's default for the format.
+    pub board_edge: Option<Color>,
 }
 
 /// A surface finish on the outer copper, as the file names it.
