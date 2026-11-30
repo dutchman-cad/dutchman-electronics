@@ -598,6 +598,7 @@ pub const KICAD_LINE_PITCH: f64 = 1.61;
 pub enum TextFont {
     /// The CAD program's own single-line font, drawn with a pen `width` mm wide. `font` names
     /// which of its stroke fonts the text uses.
+    /// A zero width requests the font default pen, with zero thickness for layout.
     Stroke { width: f64, font: StrokeFont },
     /// A TrueType font, by family name and style; its outlines come from the font file, which
     /// [`ReadOutcome::font`] finds when the board embeds it.

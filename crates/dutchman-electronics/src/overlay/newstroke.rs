@@ -14,7 +14,9 @@ pub(super) const PEN: f64 = 0.1;
 /// Approximate bold multiplier for a missing named face; never used for explicit widths.
 pub(super) const BOLD: f64 = 1.5;
 /// Italic shear; measured against kicad-cli; see docs/kicad-text-metrics.md.
-pub(super) const SLANT: f64 = 0.126;
+pub(super) const SLANT: f64 = 0.125;
+/// Shear pivot above the baseline in library units, fitted to our italic H cells.
+pub(super) const SLANT_PIVOT: f64 = 50.0;
 
 #[derive(Default)]
 struct Symbol {
@@ -431,10 +433,71 @@ mod measured_tests {
                         .flatten()
                         .zip(italic.strokes.iter().flatten())
                     {
-                        close(b.x - a.x, 0.126 * (a.y - baseline));
+                        close(b.x - a.x, 0.125 * (a.y - baseline - size / 21.0));
                         close(a.y, b.y);
                     }
                 }
+            }
+        }
+    }
+    #[test]
+    fn bar_centerline_matches_exported_height() {
+        // CC0 grid cell 78: STEP ink y=-1.7258143..1.4308217, nominal pen 0.3.
+        // Its narrowed polygon sides are an export residual, not a shorter glyph.
+        let mut t = sample("|", 2.0, 0.3);
+        t.anchor.horizontal = HorizontalAnchor::Center;
+        let d = text::draw(&t).unwrap();
+        let a = d.strokes[0][0];
+        let b = d.strokes[0][1];
+        close((b.y - a.y).abs(), 1.4308217 + 1.7258143 - 0.3);
+        close(a.x, 0.0);
+        close(b.x, 0.0);
+        close(d.pen, 0.3);
+    }
+    #[test]
+    fn automatic_pen_keeps_zero_layout_thickness() {
+        for size in [0.8, 1.0, 1.27, 1.5, 2.0, 3.0] {
+            for (font, divisor) in [(StrokeFont::KiCad, 8.0), (StrokeFont::KiCadBold, 5.0)] {
+                let mut t = sample("H", size, 0.0);
+                t.anchor.horizontal = HorizontalAnchor::Center;
+                t.font = TextFont::Stroke { width: 0.0, font };
+                let d = text::draw(&t).unwrap();
+                close(d.pen, size / divisor);
+                close(d.strokes[0][0].y, -0.4626 * size);
+            }
+        }
+    }
+    #[test]
+    fn italic_h_matches_observed_ink_bounds() {
+        // Independent KiCad 10.0.8 STEP readings, cells 86 and 87 of our CC0 grid.
+        for (size, expected) in [
+            (1.0, [-0.3663, -0.5294, 0.4795, 0.6202]),
+            (2.0, [-0.6579, -0.9920, 0.8842, 1.1576]),
+        ] {
+            let mut t = sample("H", size, 0.15);
+            t.anchor.horizontal = HorizontalAnchor::Center;
+            t.font = TextFont::Stroke {
+                width: 0.15,
+                font: StrokeFont::KiCadItalic,
+            };
+            let d = text::draw(&t).unwrap();
+            let ink: Vec<_> = d
+                .strokes
+                .iter()
+                .flat_map(|s| s.windows(2))
+                .filter_map(|p| stroke(p[0], p[1], d.pen))
+                .collect();
+            let bounds = geo::unary_union(&ink).bounding_rect().unwrap();
+            for (actual, wanted) in [
+                bounds.min().x,
+                bounds.min().y,
+                bounds.max().x,
+                bounds.max().y,
+            ]
+            .into_iter()
+            .zip(expected)
+            {
+                close(actual, wanted);
             }
         }
     }

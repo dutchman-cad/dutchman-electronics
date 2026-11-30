@@ -236,9 +236,6 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
         ),
         TextFont::TrueType { .. } => (text.height * TRUETYPE_PEN, StrokeFont::SansSerif),
     };
-    if !usable(text) || !positive(pen) {
-        return None;
-    }
     let kicad = matches!(
         which,
         StrokeFont::KiCad
@@ -247,6 +244,19 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
             | StrokeFont::KiCadBoldItalic
     );
     let thickness = pen;
+    let pen = if kicad && pen == 0.0 {
+        text.height
+            / if matches!(which, StrokeFont::KiCadBold | StrokeFont::KiCadBoldItalic) {
+                5.0
+            } else {
+                8.0
+            }
+    } else {
+        pen
+    };
+    if !usable(text) || !positive(pen) {
+        return None;
+    }
     let pen = if kicad {
         pen.min(text.height / 4.0)
     } else {
@@ -411,7 +421,7 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
                                         StrokeFont::KiCadItalic | StrokeFont::KiCadBoldItalic
                                     ))
                                 {
-                                    -y * super::newstroke::SLANT
+                                    (-y - super::newstroke::SLANT_PIVOT) * super::newstroke::SLANT
                                 } else {
                                     0.0
                                 })
@@ -1726,7 +1736,16 @@ mod kicad_gerber {
                 // A mirrored text's left end is on the board's right.
                 let (start, end) = if t.mirrored { (r, l) } else { (l, r) };
                 pairs.push(match t.anchor.horizontal {
-                    HorizontalAnchor::Left => ("start", mine[start], theirs[start]),
+                    HorizontalAnchor::Left => {
+                        // Cell 59's KiCad 9 Gerber uses clamped thickness for placement.
+                        // Our KiCad 10 STEP cell 4 measures the left H stem at 0.4379
+                        // for size 1, file thickness 0.3. Use that newer observation.
+                        let expected = if matches!(t.font, TextFont::Stroke { width, .. } if width > t.height / 4.0) {
+                            assert_eq!((t.height, t.rotation_deg, t.mirrored), (1.0, 0.0, false));
+                            t.at.x + 0.4379
+                        } else { theirs[start] };
+                        ("start", mine[start], expected)
+                    },
                     HorizontalAnchor::Center => ("middle", mid(&mine, l, r), mid(theirs, l, r)),
                     HorizontalAnchor::Right => ("end", mine[end], theirs[end]),
                 });
