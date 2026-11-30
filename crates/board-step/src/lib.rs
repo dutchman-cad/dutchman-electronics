@@ -1282,7 +1282,7 @@ fn profile_with_filter(
         return Err(StepError::Outline("the board has no outline".into()));
     }
     let mut outer = contour_edges(&board.outline.outer).map_err(StepError::Outline)?;
-    let outer_poly = polygon(&outer);
+    let mut outer_poly = polygon(&outer);
     if signed_area2(&outer_poly).abs() < TOLERANCE {
         return Err(StepError::Outline("the outline encloses no area".into()));
     }
@@ -1312,6 +1312,11 @@ fn profile_with_filter(
                     .all(|o| distance_to_edge(o, e.start) > TOLERANCE)
             });
         if !inside_outer {
+            if let Some(notched) = notch::circular_notch(&outer, &edges) {
+                outer = notched;
+                outer_poly = polygon(&outer);
+                continue;
+            }
             notes.push(Note {
                 severity: Severity::Dropped,
                 message: format!(
@@ -2350,3 +2355,8 @@ pub use polyhedron::{shapes, Pit, Polyhedron, Shape};
 
 #[cfg(test)]
 mod tests;
+
+mod mesh;
+pub use mesh::{mesh, MeshFace};
+
+mod notch;

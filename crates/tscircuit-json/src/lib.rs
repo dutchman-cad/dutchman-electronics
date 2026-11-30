@@ -691,8 +691,7 @@ impl Reader {
                 ))
             })
             .collect();
-        // Parts that link only to a mesh model by web address: OBJ, GLB and WRL are not
-        // converted, so each is drawn with its generic body.
+        // Unsupported web mesh formats keep the generic body.
         let mut mesh_only = Vec::new();
         let is_web = |file: &str| {
             let head = file.get(..8).unwrap_or(file).to_ascii_lowercase();
@@ -700,21 +699,24 @@ impl Reader {
         };
         for part in &mut components {
             if let Some(cad) = cad_by_name.get(part.designator.as_str()) {
-                // A STEP model first. A mesh at a web address is not used: the mesh formats
-                // are not converted.
+                // Prefer OBJ as the viewer does; STEP is used when OBJ is absent.
                 let file = [
+                    "model_obj_url",
                     "model_step_url",
                     "model_wrl_url",
-                    "model_obj_url",
                     "model_glb_url",
                 ]
                 .into_iter()
-                .find_map(|key| text(cad, key).filter(|f| key == "model_step_url" || !is_web(f)));
+                .find_map(|key| {
+                    text(cad, key)
+                        .filter(|f| key == "model_step_url" || key == "model_obj_url" || !is_web(f))
+                });
                 if let Some(file) = file {
                     // CAD placement can differ from the pad envelope's center and angle.
                     // Express its frame relative to the neutral component frame.
                     let position = point(cad, "position").unwrap_or(part.at);
                     let rotation = cad.get("rotation");
+                    let obj_frame = text(cad, "model_obj_url") == Some(file);
                     let rz = rotation
                         .and_then(|r| angle(r, "z"))
                         .unwrap_or(part.rotation_deg);
@@ -726,9 +728,15 @@ impl Reader {
                     let ox = origin.and_then(|p| length(p, "x")).unwrap_or(0.0);
                     let oy = origin.and_then(|p| length(p, "y")).unwrap_or(0.0);
                     let oz = origin.and_then(|p| length(p, "z")).unwrap_or(0.0);
-                    let rx = rotation.and_then(|r| angle(r, "x")).unwrap_or(0.0);
+                    let rx = rotation.and_then(|r| angle(r, "x")).unwrap_or(
+                        if obj_frame && rotation.is_none() && part.side == Side::Bottom {
+                            180.0
+                        } else {
+                            0.0
+                        },
+                    );
                     let ry = rotation.and_then(|r| angle(r, "y")).unwrap_or(
-                        if part.side == Side::Bottom {
+                        if part.side == Side::Bottom && !obj_frame {
                             180.0
                         } else {
                             0.0
@@ -737,10 +745,15 @@ impl Reader {
                     // The viewer rotates in its Y-up scene after swapping circuit Y/Z.
                     // In board coordinates that is Ry(-ry) Rz(-rz) Rx(-rx).
                     let mut columns = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+                    // OBJ uses transformMesh: scene -Y, -Z, -X, which becomes
+                    // board +Z, +Y, +X. Generated bodies follow another viewer path.
+                    let turns = if obj_frame {
+                        [(2, rz), (1, ry), (0, rx), (2, -part.rotation_deg)]
+                    } else {
+                        [(0, -rx), (2, -rz), (1, -ry), (2, -part.rotation_deg)]
+                    };
                     for column in &mut columns {
-                        for (axis, degrees) in
-                            [(0, -rx), (2, -rz), (1, -ry), (2, -part.rotation_deg)]
-                        {
+                        for (axis, degrees) in turns {
                             let (s, c) = degrees.to_radians().sin_cos();
                             let [x, y, z] = *column;
                             *column = match axis {
@@ -812,7 +825,7 @@ impl Reader {
             self.notes.push(Note {
                 severity: Severity::Info,
                 message: format!(
-                    "{} component(s) link only to a mesh model (OBJ, GLB or WRL), which is not \
+                    "{} component(s) link only to a mesh model (GLB or WRL), which is not \
                      converted, so each uses its generic body: {}{}",
                     mesh_only.len(),
                     shown.join(", "),

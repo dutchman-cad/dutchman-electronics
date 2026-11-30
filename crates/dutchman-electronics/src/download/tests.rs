@@ -527,3 +527,39 @@ fn offline_every_model_falls_back_with_a_note_and_the_cache_still_serves() {
         && n.message.contains("turned off")));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn obj_and_relative_material_are_cached_and_work_offline() {
+    let dir = temp("obj-mtl");
+    let url = "https://cdn.test/models/part.obj";
+    let (t, seen) = script(vec![
+        ok(b"mtllib part.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl gold\nf 1 2 3\n"),
+        ok(b"newmtl gold\nKd 1 0.5 0\n"),
+    ]);
+    let d = Downloader::new(Box::new(t), Some(dir.clone()), true, Limits::default());
+    let fresh = || ReadOutcome {
+        board: Board {
+            components: vec![part("J1", url)],
+            ..Board::default()
+        },
+        notes: vec![],
+        models: vec![],
+        fonts: vec![],
+    };
+    let mut a = fresh();
+    let notes = resolve(&mut a, &d);
+    assert!(notes
+        .iter()
+        .any(|n| n.message.contains("retained as shells")));
+    assert_eq!(seen.borrow().len(), 2);
+    assert_eq!(seen.borrow()[1].0, "https://cdn.test/models/part.mtl");
+    let text = String::from_utf8(a.models[0].step.clone()).unwrap();
+    assert!(text.contains("COLOUR_RGB('',1.,0.5,0.)"));
+    let (t, seen) = script(vec![]);
+    let offline = Downloader::new(Box::new(t), Some(dir.clone()), false, Limits::default());
+    let mut b = fresh();
+    resolve(&mut b, &offline);
+    assert_eq!(a.models, b.models);
+    assert!(seen.borrow().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -11,8 +11,8 @@
 //! - a content-addressed cache in the platform cache folder (`dutchman/models`), the file named
 //!   by the SHA-256 of the URL and holding the bytes; a URL is fetched once, then read from the
 //!   cache, which is used even when downloads are off;
-//! - only a STEP file is kept: a mesh (OBJ, GLB, WRL) is not converted, so a part that links
-//!   only to one keeps its generic body.
+//! - STEP and Wavefront OBJ models are accepted. OBJ materials use the same download rules;
+//!   open meshes are retained as shells, with a note. GLB and WRL keep generic bodies.
 //!
 //! Any failure leaves the model unresolved: the part gets its generic body and a note says the
 //! model at that host could not be downloaded. Nothing is cached for a failure.
@@ -368,7 +368,7 @@ impl Downloader {
         }
     }
 
-    fn cached(&self, url: &str) -> Option<Vec<u8>> {
+    fn cached(&self, url: &str, valid: fn(&[u8]) -> bool) -> Option<Vec<u8>> {
         let path = self.cache.as_ref()?.join(cache_key(url));
         let file = std::fs::File::open(path).ok()?;
         let mut bytes = Vec::new();
@@ -379,7 +379,7 @@ impl Downloader {
         )
         .read_to_end(&mut bytes)
         .ok()?;
-        (bytes.len() <= self.limits.bytes && is_step(&bytes)).then_some(bytes)
+        (bytes.len() <= self.limits.bytes && valid(&bytes)).then_some(bytes)
     }
 
     /// Keeps the bytes for next time (best effort: a cache that cannot be written is not an
@@ -401,19 +401,23 @@ impl Downloader {
     /// The STEP model at `url`: from the cache when it is there, else downloaded (when allowed)
     /// and cached.
     pub fn obtain(&self, url: &str) -> Result<Vec<u8>, Why> {
+        self.resource(url, is_step)
+    }
+
+    fn resource(&self, url: &str, valid: fn(&[u8]) -> bool) -> Result<Vec<u8>, Why> {
         match authority(url) {
             None => return Err(Why::NotHttps),
             Some((_, true)) => return Err(Why::Credentials),
             Some(_) => {}
         }
-        if let Some(bytes) = self.cached(url) {
+        if let Some(bytes) = self.cached(url, valid) {
             return Ok(bytes);
         }
         if !self.network {
             return Err(Why::Off);
         }
         let bytes = fetch(self.transport.as_ref(), url, &self.limits)?;
-        if !is_step(&bytes) {
+        if !valid(&bytes) {
             return Err(Why::NotStep);
         }
         self.remember(url, &bytes);
@@ -489,16 +493,77 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
             });
             break;
         }
-        let result = downloader.obtain(url).and_then(|bytes| {
-            total = total.saturating_add(bytes.len());
-            if total > MAX_TOTAL_BYTES {
-                Err(Why::TooBig)
-            } else {
-                Ok(bytes)
-            }
-        });
+        let result = downloader
+            .resource(url, |b| is_step(b) || crate::obj::parse(b).is_ok())
+            .and_then(|bytes| {
+                total = total.saturating_add(bytes.len());
+                if total > MAX_TOTAL_BYTES {
+                    Err(Why::TooBig)
+                } else {
+                    Ok(bytes)
+                }
+            });
         match result {
-            Ok(step) => {
+            Ok(bytes) => {
+                let step = if is_step(&bytes) {
+                    bytes
+                } else {
+                    let converted = (|| -> Result<_, String> {
+                        let obj = crate::obj::parse(&bytes)?;
+                        let mut colors = obj.colors.clone();
+                        for library in &obj.libraries {
+                            let target =
+                                redirect_target(url, library).ok_or("invalid material URL")?;
+                            let material =
+                                downloader.resource(&target, |b| crate::obj::materials(b).is_ok());
+                            match material {
+                                Ok(data) => {
+                                    total = total.saturating_add(data.len());
+                                    if total > MAX_TOTAL_BYTES {
+                                        return Err("material byte budget exceeded".into());
+                                    }
+                                    let (loaded, skipped) = crate::obj::materials(&data)?;
+                                    colors.extend(loaded);
+                                    if skipped > 0 {
+                                        notes.push(Note { severity: Severity::Warning, message: format!("OBJ material: {skipped} unsupported properties (including textures or opacity) omitted") });
+                                    }
+                                }
+                                Err(why) => notes.push(Note {
+                                    severity: Severity::Warning,
+                                    message: format!(
+                                        "OBJ material at {} unavailable: {why}",
+                                        host_of(&target)
+                                    ),
+                                }),
+                            }
+                        }
+                        if obj.skipped > 0 {
+                            notes.push(Note {
+                                severity: Severity::Dropped,
+                                message: format!(
+                                    "OBJ: {} unsupported records omitted",
+                                    obj.skipped
+                                ),
+                            });
+                        }
+                        crate::obj::convert(obj, &colors)
+                    })();
+                    match converted {
+                        Ok((step, open, missing)) => {
+                            if open > 0 {
+                                notes.push(Note { severity: Severity::Warning, message: format!("OBJ model at {}: {open} non-closed mesh piece(s) retained as shells", host_of(url)) });
+                            }
+                            if missing > 0 {
+                                notes.push(Note { severity: Severity::Warning, message: format!("OBJ: {missing} faces reference unavailable diffuse materials") });
+                            }
+                            step
+                        }
+                        Err(why) => {
+                            *failed.entry((host_of(url), why)).or_default() += 1;
+                            continue;
+                        }
+                    }
+                };
                 let id = format!(
                     "linked:file:{}:{}",
                     got.len().saturating_add(1),

@@ -136,3 +136,6 @@ mod tests {
         assert_eq!(picked, Some("kicad_pcb"));
     }
 }
+
+#[cfg(feature = "tscircuit")]
+mod obj;

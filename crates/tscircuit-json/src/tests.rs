@@ -602,7 +602,7 @@ fn a_component_carries_the_kind_the_source_gives() {
 }
 
 #[test]
-fn a_model_at_a_web_address_is_linked_when_it_is_step_and_a_mesh_uses_the_generic_body() {
+fn obj_is_preferred_over_step_and_glb_uses_the_generic_body() {
     let part = |n: u32, cad: &str| {
         format!(
             r#"{{"type":"source_component","source_component_id":"s{n}","name":"U{n}","ftype":"simple_chip"}},
@@ -629,15 +629,15 @@ fn a_model_at_a_web_address_is_linked_when_it_is_step_and_a_mesh_uses_the_generi
                 _ => String::new(),
             })
     };
-    assert_eq!(link("U1").as_deref(), Some("https://cdn.test/a/1.step"));
-    assert_eq!(link("U2"), None);
+    assert_eq!(link("U1").as_deref(), Some("https://cdn.test/a/1.obj"));
+    assert_eq!(link("U2").as_deref(), Some("https://cdn.test/a/2.obj"));
     assert_eq!(link("U3"), None);
     // A local mesh is still linked, as before.
     assert_eq!(link("U4").as_deref(), Some("local/4.obj"));
     assert_eq!(link("U5"), None);
     assert!(has_note(
         &o,
-        "2 component(s) link only to a mesh model (OBJ, GLB or WRL), which is not converted"
+        "1 component(s) link only to a mesh model (GLB or WRL), which is not converted"
     ));
     // U5 has no model at all, and that is the Dropped note's; the mesh-only two are not in it.
     assert!(has_note(
@@ -760,4 +760,35 @@ fn route_vias_reuse_explicit_drills_and_read_the_route_hole_dimension() {
         &o,
         "1 trace-route via reference(s) reuse an explicit pcb_via"
     ));
+}
+
+#[test]
+fn obj_uses_the_mesh_viewer_rotation_and_displaced_origin() {
+    let o = with(
+        r#"
+        {"type":"source_component","source_component_id":"s","name":"J1"},
+        {"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{"x":10,"y":20},"rotation":0,"layer":"top"},
+        {"type":"cad_component","source_component_id":"s","pcb_component_id":"p","model_obj_url":"https://example.test/model.obj","position":{"x":12,"y":23},"rotation":{"z":90},"model_origin_position":{"x":1,"y":2,"z":0.5}}
+    "#,
+    );
+    let m = &o.board.components[0].models[0];
+    assert!(close(m.rotation_deg[2], 90.0));
+    assert!(close(m.offset[0], 4.0));
+    assert!(close(m.offset[1], 2.0));
+    assert!(close(m.offset[2], -0.5));
+}
+
+#[test]
+fn bottom_obj_without_angles_uses_the_viewers_x_flip() {
+    let o = with(
+        r#"
+        {"type":"source_component","source_component_id":"s","name":"J1"},
+        {"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{"x":0,"y":0},"rotation":0,"layer":"bottom"},
+        {"type":"cad_component","source_component_id":"s","pcb_component_id":"p","model_obj_url":"https://example.test/model.obj"}
+    "#,
+    );
+    assert!(o.board.components[0].models[0]
+        .rotation_deg
+        .iter()
+        .all(|v| close(*v, 0.0)));
 }

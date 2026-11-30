@@ -5298,7 +5298,7 @@ mod tscircuit_look_tests {
                 "U3",
                 "simple_chip",
                 "soic8",
-                r#""model_obj_url":"https://models.example.test/m/3.obj","#,
+                r#""model_glb_url":"https://models.example.test/m/3.glb","#,
             ),
         ]);
         let asked = Rc::new(Cell::new(0));
