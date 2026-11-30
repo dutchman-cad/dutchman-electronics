@@ -1909,7 +1909,7 @@ fn solid(
 /// Writes the board substrate as a STEP file. `name` becomes the product name.
 pub fn write(board: &Board, name: &str) -> Result<BoardStep, StepError> {
     let mut notes = Vec::new();
-    let thickness = match board.thickness {
+    let thickness = match board.stack.as_ref().map(|s| s.body_top).or(board.thickness) {
         Some(t) if t.is_finite() && t > TOLERANCE => t,
         Some(_) => {
             return Err(StepError::Outline(
