@@ -256,25 +256,35 @@ feature enabled (included in the default build). Source compilation uses
 PATH or set `DUTCHMAN_TSCI` to its executable. You can also run `tsci build <entry>`
 yourself and link the resulting `.circuit.json`.
 
-For `.tsx`, the reader reuses `dist/<entry without .tsx and trailing .circuit or
-.board>/circuit.json` when it is newer than every tracked input. Otherwise it
-exports once and writes that output to dist only if no file exists there. Existing
-outputs, including stale outputs, are preserved; a skipped or failed write gets
-an Info note. `tsci dev` is not used.
+Each linked `.tsx` board uses one mode, selected with
+`--tscircuit-mode follow-build|build` (or `Selection.tscircuit_mode` and
+`Open.tscircuit_mode` in Rust):
 
-The manifest's `source_inputs` lists SHA-256 fingerprints and roles for the entry,
-transitive local imports, local package sources, package manifests, TypeScript
-configuration, and lockfiles. Paths use `/` and are relative to the nearest
-ancestor with `package.json` (the entry's folder if none). An outside import uses
-`../` and `outside_project: true`. A linked `.circuit.json` lists only itself.
-Local resolution is bounded to 10,000 inputs and 64 import/configuration levels;
-unresolved local imports, computed import expressions, and exceeded limits are errors. Registry package source
-is represented by its package manifest and lockfile, without walking node_modules.
+- `follow-build` reads `<project root>/dist/<entry path without its extension and
+  trailing .circuit or .board>/circuit.json`. It never runs tsci. If the file is
+  missing, the error names the expected path and asks you to run `tsci build`.
+- `build` runs `tsci export <entry> -f circuit-json` into a temporary file. It
+  writes nothing to dist, even if a previous build output exists.
+- Without an option, an existing dist file selects `follow-build`; otherwise the
+  reader uses `build`. File timestamps do not affect the choice.
 
-`circuit_json_source` is `circuit-json`, `tsci-build-output`, or `built`.
-Build output includes its project-relative `circuit_json_path`; `built` also
-includes `circuit_json_written_to_dist`. The command passes this metadata from opening the
-source to the manifest, without compiling twice.
+The project root is the nearest ancestor with `package.json`, or the entry's
+folder if none. In follow-build mode, the manifest's `source_inputs` lists only
+that saved Circuit JSON, with role `circuit-json` and its SHA-256 fingerprint.
+Build mode lists the entry, transitive local imports, local package sources,
+package manifests, TypeScript configuration, and lockfiles. Paths use `/` and
+are project-relative; outside imports use `../` and `outside_project: true`.
+A linked `.circuit.json` lists only itself. Local resolution is bounded to 10,000
+inputs and 64 import/configuration levels; unresolved local imports, computed
+import expressions, and exceeded limits are errors. Registry package source is
+represented by its package manifest and lockfile, without walking node_modules.
+
+`circuit_json_source` is an object: `{"mode": "follow-build", "path":
+"dist/entry/circuit.json"}`, `{"mode": "build"}`, or `{"mode": "circuit-json",
+"path": "board.circuit.json"}`. The path uses `/` and is project-relative;
+`build` has no path. Opening and packaging use the same mode without exporting
+twice. `tsci dev` is not used. See [linking a tscircuit board](docs/tscircuit.md)
+for command and Rust examples.
 
 Circuit JSON uses the shared model search, missing-model report, standard bodies,
 colors, stack positions, and stroke-text drawing path. Model URLs never trigger a

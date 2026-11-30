@@ -2127,7 +2127,7 @@ fn multiple_models_and_scaled_linked_files_reach_the_package(
 
 #[cfg(feature = "tscircuit")]
 #[test]
-fn fresh_tsci_build_output_reaches_the_manifest_without_running_tsci(
+fn follow_build_and_default_read_only_dist_without_running_tsci(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let root = std::env::temp_dir().join(format!("de-tsx-cli-{}", std::process::id()));
     std::fs::create_dir_all(root.join("dist/components"))?;
@@ -2143,32 +2143,51 @@ fn fresh_tsci_build_output_reaches_the_manifest_without_running_tsci(
             .join("../tscircuit-json/tests/boards/outline-only.circuit.json"),
         &dist,
     )?;
-    std::fs::File::options()
-        .write(true)
-        .open(&dist)?
-        .set_times(
-            std::fs::FileTimes::new()
-                .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)),
-        )?;
+    // Even an entry that cannot compile must be ignored in follow-build mode.
+    std::fs::write(&entry, "import './missing'")?;
+    for extra in [vec![], vec!["--tscircuit-mode", "follow-build"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+            // This executable rejects tsci's `export` command, so the test fails if it runs.
+            .env("DUTCHMAN_TSCI", env!("CARGO_BIN_EXE_dutchman-electronics"))
+            .args([
+                "read",
+                entry.to_str().ok_or("entry path")?,
+                "--out",
+                root.join("out").to_str().ok_or("output path")?,
+                "--json",
+            ])
+            .args(extra)
+            .output()?;
+        let manifest: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+        assert!(output.status.success(), "{manifest}");
+        assert_eq!(
+            manifest["circuit_json_source"],
+            serde_json::json!({"mode": "follow-build", "path": "dist/components/circuit.json"})
+        );
+        let inputs = manifest["source_inputs"].as_array().unwrap();
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0]["path"], "dist/components/circuit.json");
+        assert_eq!(inputs[0]["role"], "circuit-json");
+    }
+    std::fs::remove_file(&dist)?;
     let output = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
-        // This executable rejects tsci's `export` command, so the test fails if it runs.
         .env("DUTCHMAN_TSCI", env!("CARGO_BIN_EXE_dutchman-electronics"))
         .args([
             "read",
-            entry.to_str().ok_or("entry path")?,
+            entry.to_str().ok_or("entry")?,
             "--out",
-            root.join("out").to_str().ok_or("output path")?,
+            root.join("out").to_str().ok_or("out")?,
             "--json",
+            "--tscircuit-mode",
+            "follow-build",
         ])
         .output()?;
-    let manifest: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    assert!(output.status.success(), "{manifest}");
-    assert_eq!(manifest["circuit_json_source"], "tsci-build-output");
-    assert_eq!(
-        manifest["circuit_json_path"],
-        "dist/components/circuit.json"
-    );
-    assert_eq!(manifest["source_inputs"].as_array().unwrap().len(), 2);
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stdout)?;
+    assert!(error.contains("run `tsci build`"), "{error}");
+    assert!(error.contains("circuit.json"), "{error}");
+    assert!(!error.contains("tsci export"), "{error}");
+    assert!(!dist.exists());
     std::fs::remove_dir_all(root)?;
     Ok(())
 }

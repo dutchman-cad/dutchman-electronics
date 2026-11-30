@@ -425,6 +425,16 @@ pub fn collect(entry: &Path) -> Result<Vec<Value>, String> {
     Ok(result)
 }
 
+/// Fingerprint only the saved Circuit JSON, relative to the linked board's project.
+#[cfg(feature = "tscircuit")]
+pub(crate) fn circuit_json(entry: &Path, saved: &Path) -> Result<Vec<Value>, String> {
+    let root = project_root(entry)?;
+    let bytes = crate::package::read_file(saved)?;
+    Ok(vec![
+        json!({"path": relative(&root, saved), "sha256": format!("{:x}", Sha256::digest(&bytes)), "role": "circuit-json"}),
+    ])
+}
+
 /// Shared project root for source tracking and tsci build output.
 #[cfg(feature = "tscircuit")]
 pub(crate) fn project_root(entry: &Path) -> Result<PathBuf, String> {

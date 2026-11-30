@@ -11,6 +11,7 @@ pub mod linked;
 pub mod module;
 pub mod overlay;
 pub mod package;
+#[cfg(feature = "tscircuit")]
 mod source_inputs;
 pub mod standard;
 mod step_scale;

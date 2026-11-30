@@ -94,12 +94,20 @@ fn note(n: &Note) -> Value {
     json!({ "severity": severity, "message": n.message })
 }
 
-/// Reads a board file's bytes. A tscircuit `.tsx` source is compiled to Circuit JSON first.
+/// Reads a board file with the default choices for a tscircuit entry.
 pub fn read_input(path: &Path) -> Result<Vec<u8>, String> {
+    read_input_selected(path, &Selection::default())
+}
+
+/// Reads bytes using the same mode passed to `build_selected`.
+/// A tscircuit entry follows saved Circuit JSON or exports to a temporary file.
+pub fn read_input_selected(path: &Path, selection: &Selection<'_>) -> Result<Vec<u8>, String> {
     #[cfg(feature = "tscircuit")]
     if crate::extension_of(path).as_deref() == Some("tsx") {
-        return crate::tsx::load(path).map(|(bytes, _, _)| bytes);
+        return crate::tsx::load(path, selection.tscircuit_mode).map(|(bytes, _, _)| bytes);
     }
+    #[cfg(not(feature = "tscircuit"))]
+    let _ = selection;
     read_file(path)
 }
 
@@ -133,9 +141,27 @@ pub struct Input {
     pub notes: Vec<Value>,
 }
 
+/// How a linked tscircuit entry supplies Circuit JSON.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TscircuitMode {
+    FollowBuild,
+    Build,
+}
+
+impl TscircuitMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "follow-build" => Some(Self::FollowBuild),
+            "build" => Some(Self::Build),
+            _ => None,
+        }
+    }
+}
+
 /// What `read` was asked to open besides the file itself.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Open<'a> {
+    pub tscircuit_mode: Option<TscircuitMode>,
     /// For a project: which of its boards (file name, with or without `.PcbDoc`, any case).
     pub board: Option<&'a str>,
     /// For a board: the project whose parameters its texts use, without opening its links.
@@ -152,7 +178,7 @@ pub struct Open<'a> {
 pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
     #[cfg(feature = "tscircuit")]
     let (bytes, source, source_notes) = if crate::extension_of(path).as_deref() == Some("tsx") {
-        let (bytes, source, notes) = crate::tsx::load(path)?;
+        let (bytes, source, notes) = crate::tsx::load(path, with.tscircuit_mode)?;
         (bytes, Some(source), notes)
     } else {
         (read_input(path)?, None, Vec::new())
@@ -700,6 +726,8 @@ pub fn build_accepting(
 /// Package choices, including the project's variants when opening an Altium input.
 #[derive(Default)]
 pub struct Selection<'a> {
+    /// None follows saved dist output when present, otherwise exports temporarily.
+    pub tscircuit_mode: Option<TscircuitMode>,
     /// Host discovery is explicit so fixture builds remain reproducible.
     pub system_paths: Option<&'a crate::linked::SystemPaths>,
     pub copper: crate::overlay::Copper,
@@ -771,13 +799,16 @@ pub fn build_selected(
         .cloned()
         .collect();
     let mut package = build_outcome_selected(outcome, format.as_ref(), &name, selection)?;
+    #[cfg(feature = "tscircuit")]
     if format.id() == "tscircuit_circuit_json" {
-        let inputs = crate::source_inputs::collect(path)?;
+        let (source, saved) = crate::tsx::source(path, selection.tscircuit_mode)?;
+        let inputs = match saved {
+            Some(saved) => crate::source_inputs::circuit_json(path, &saved)?,
+            None => crate::source_inputs::collect(path)?,
+        };
         if let Some(map) = package.manifest.as_object_mut() {
             map.insert("source_inputs".into(), json!(inputs));
-            if crate::extension_of(path).as_deref() == Some("circuit.json") {
-                map.insert("circuit_json_source".into(), json!("circuit-json"));
-            }
+            map.insert("circuit_json_source".into(), source);
         }
     }
     if kicad {
@@ -4833,7 +4864,10 @@ mod tscircuit_fidelity_tests {
             package.manifest["source_inputs"].as_array().unwrap().len(),
             1
         );
-        assert_eq!(package.manifest["circuit_json_source"], "circuit-json");
+        assert_eq!(
+            package.manifest["circuit_json_source"],
+            json!({"mode": "circuit-json", "path": "fidelity.circuit.json"})
+        );
         assert!(package.manifest["overlays"]
             .as_array()
             .unwrap()

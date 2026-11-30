@@ -1,6 +1,6 @@
 //! A tscircuit source file (`.tsx`) into Circuit JSON, by running the tscircuit CLI:
 //! `tsci export <file> -f circuit-json -o <tmp>`. The CLI is found on the PATH, or at the path
-//! in `DUTCHMAN_TSCI`. Without it, a `.tsx` file cannot be read; a `.circuit.json` can.
+//! in `DUTCHMAN_TSCI`. Follow-build mode reads saved Circuit JSON without the CLI.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -90,18 +90,21 @@ fn compile_with(path: &Path, tsci: &Path) -> Result<Vec<u8>, String> {
     crate::package::read_file(&out.0)
 }
 
-/// Reuse a fresh tsci build result, otherwise compile once and seed an absent output.
-pub fn load(path: &Path) -> Result<(Vec<u8>, serde_json::Value, Vec<serde_json::Value>), String> {
-    load_with(path, compile)
-}
-
-fn load_with(
+/// Select exactly one source for this board; never writes into the project.
+pub(crate) fn source(
     path: &Path,
-    compile: impl FnOnce(&Path) -> Result<Vec<u8>, String>,
-) -> Result<(Vec<u8>, serde_json::Value, Vec<serde_json::Value>), String> {
+    mode: Option<crate::package::TscircuitMode>,
+) -> Result<(serde_json::Value, Option<PathBuf>), String> {
+    use crate::package::TscircuitMode;
     use serde_json::json;
     let root = crate::source_inputs::project_root(path)?;
     let entry = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+    if crate::extension_of(path).as_deref() == Some("circuit.json") {
+        return Ok((
+            json!({"mode": "circuit-json", "path": crate::source_inputs::relative(&root, &entry)}),
+            Some(entry),
+        ));
+    }
     let relative = entry.strip_prefix(&root).map_err(|e| e.to_string())?;
     let stem = relative.with_extension("");
     let name = stem
@@ -116,49 +119,47 @@ fn load_with(
         .join("dist")
         .join(stem.with_file_name(name))
         .join("circuit.json");
-    let inputs = crate::source_inputs::collect(path)?;
-    let modified = std::fs::metadata(&dist).and_then(|m| m.modified()).ok();
-    let fresh = modified.is_some_and(|time| {
-        inputs.iter().all(|i| {
-            i.get("path")
-                .and_then(serde_json::Value::as_str)
-                .and_then(|p| std::fs::metadata(root.join(p)).ok())
-                .and_then(|m| m.modified().ok())
-                .is_some_and(|m| m < time)
-        })
+    let mode = mode.unwrap_or(if dist.is_file() {
+        TscircuitMode::FollowBuild
+    } else {
+        TscircuitMode::Build
     });
-    let shown = crate::source_inputs::relative(&root, &dist);
-    if fresh {
-        return Ok((
-            crate::package::read_file(&dist)?,
-            json!({"kind": "tsci-build-output", "path": shown}),
-            Vec::new(),
-        ));
+    match mode {
+        TscircuitMode::FollowBuild => {
+            if !dist.is_file() {
+                return Err(format!(
+                    "expected Circuit JSON at {}; run `tsci build` to create it",
+                    dist.display()
+                ));
+            }
+            Ok((
+                json!({"mode": "follow-build", "path": crate::source_inputs::relative(&root, &dist)}),
+                Some(dist),
+            ))
+        }
+        TscircuitMode::Build => Ok((json!({"mode": "build"}), None)),
     }
-    let bytes = compile(path)?;
-    let write = || -> Result<(), String> {
-        use std::io::Write;
-        let parent = dist.parent().ok_or("output has no folder")?;
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&dist)
-            .map_err(|e| e.to_string())?;
-        file.write_all(&bytes).map_err(|e| e.to_string())
+}
+
+/// Follow saved build output or export to a temporary file, never both.
+pub fn load(
+    path: &Path,
+    mode: Option<crate::package::TscircuitMode>,
+) -> Result<(Vec<u8>, serde_json::Value, Vec<serde_json::Value>), String> {
+    load_with(path, mode, compile)
+}
+
+fn load_with(
+    path: &Path,
+    mode: Option<crate::package::TscircuitMode>,
+    compile: impl FnOnce(&Path) -> Result<Vec<u8>, String>,
+) -> Result<(Vec<u8>, serde_json::Value, Vec<serde_json::Value>), String> {
+    let (source, saved) = source(path, mode)?;
+    let bytes = match saved {
+        Some(saved) => crate::package::read_file(&saved)?,
+        None => compile(path)?,
     };
-    let result = write();
-    let notes = match &result {
-        Ok(()) => Vec::new(),
-        Err(e) => vec![
-            json!({"severity": "Info", "message": format!("Circuit JSON was built, but {shown} was not written (existing files are preserved): {e}")}),
-        ],
-    };
-    Ok((
-        bytes,
-        json!({"kind": "built", "path": shown, "written_to_dist": result.is_ok()}),
-        notes,
-    ))
+    Ok((bytes, source, Vec::new()))
 }
 
 #[cfg(test)]
@@ -174,41 +175,49 @@ mod tests {
         assert!(error.contains(".circuit.json"));
     }
     #[test]
-    fn build_output_is_reused_or_preserved() -> Result<(), Box<dyn std::error::Error>> {
-        let root = std::env::temp_dir().join(format!("de-tsci-dist-{}", std::process::id()));
+    fn modes_choose_one_source_and_never_write_dist() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::package::TscircuitMode::{Build, FollowBuild};
+        let root = std::env::temp_dir().join(format!("de-tsci-modes-{}", std::process::id()));
         std::fs::create_dir_all(root.join("sub"))?;
         std::fs::write(root.join("package.json"), "{}")?;
-        let entry = root.join("sub/b.circuit.tsx");
-        std::fs::write(&entry, "export default 1")?;
-        let dist = root.join("dist/sub/b/circuit.json");
-        let (bytes, source, notes) = load_with(&entry, |_| Ok(b"first".to_vec()))?;
-        assert_eq!(bytes, b"first");
-        assert_eq!(source["written_to_dist"], true);
-        assert!(notes.is_empty());
-        assert_eq!(std::fs::read(&dist)?, b"first");
-        // Set explicit times so the test does not depend on filesystem clock precision.
-        let now = std::time::SystemTime::now();
-        std::fs::File::options()
-            .write(true)
-            .open(&dist)?
-            .set_times(std::fs::FileTimes::new().set_modified(now + Duration::from_secs(5)))?;
-        let (_, source, _) = load_with(&entry, |_| Err("fake tsci must not run".into()))?;
-        assert_eq!(source["kind"], "tsci-build-output");
-        assert_eq!(source["path"], "dist/sub/b/circuit.json");
-        std::fs::File::options()
-            .write(true)
-            .open(&entry)?
-            .set_times(std::fs::FileTimes::new().set_modified(now + Duration::from_secs(10)))?;
-        let (bytes, source, notes) = load_with(&entry, |_| Ok(b"second".to_vec()))?;
-        assert_eq!(bytes, b"second");
-        assert_eq!(source["written_to_dist"], false);
-        assert_eq!(notes.len(), 1);
-        assert_eq!(std::fs::read(&dist)?, b"first");
-        assert!(load_with(&entry, |_| Err(
-            "cannot run the tscircuit CLI: missing executable".into()
-        ))
-        .unwrap_err()
-        .contains("cannot run the tscircuit CLI"));
+        for name in ["b.circuit.tsx", "b.board.tsx", "b.tsx"] {
+            let entry = root.join("sub").join(name);
+            // Follow mode must not inspect unresolved source imports.
+            std::fs::write(&entry, "import './missing'")?;
+            let dist = root.join("dist/sub/b/circuit.json");
+            let error =
+                load_with(&entry, Some(FollowBuild), |_| panic!("must not compile")).unwrap_err();
+            assert!(error.contains(&dist.display().to_string()));
+            assert!(error.contains("run `tsci build`"));
+            for mode in [None, Some(Build)] {
+                let (bytes, source, _) = load_with(&entry, mode, |_| Ok(b"exported".to_vec()))?;
+                assert_eq!(bytes, b"exported");
+                assert_eq!(source, serde_json::json!({"mode": "build"}));
+                assert!(!root.join("dist").exists());
+            }
+            std::fs::create_dir_all(dist.parent().ok_or("no parent")?)?;
+            std::fs::write(&dist, b"saved")?;
+            for mode in [None, Some(FollowBuild)] {
+                let (bytes, source, _) = load_with(&entry, mode, |_| panic!("must not compile"))?;
+                assert_eq!(bytes, b"saved");
+                assert_eq!(
+                    source,
+                    serde_json::json!({"mode": "follow-build", "path": "dist/sub/b/circuit.json"})
+                );
+            }
+            let selection = crate::package::Selection {
+                tscircuit_mode: Some(FollowBuild),
+                ..Default::default()
+            };
+            assert_eq!(
+                crate::package::read_input_selected(&entry, &selection)?,
+                b"saved"
+            );
+            let (bytes, _, _) = load_with(&entry, Some(Build), |_| Ok(b"exported".to_vec()))?;
+            assert_eq!(bytes, b"exported");
+            assert_eq!(std::fs::read(&dist)?, b"saved");
+            std::fs::remove_dir_all(root.join("dist"))?;
+        }
         std::fs::remove_dir_all(root)?;
         Ok(())
     }
