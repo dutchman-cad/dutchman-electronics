@@ -287,6 +287,7 @@ mod tests {
             ],
             components: vec![Placement {
                 models_hidden: false,
+                source_kind: String::new(),
                 designator: "R1".into(),
                 footprint: "R0603".into(),
                 at: Point { x: 25.0, y: 15.0 },

@@ -1156,6 +1156,7 @@ impl Reader {
             side: if bottom { Side::Bottom } else { Side::Top },
             models,
             models_hidden,
+            source_kind: String::new(),
             comment,
             fitted,
         });

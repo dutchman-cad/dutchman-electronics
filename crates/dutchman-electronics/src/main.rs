@@ -39,7 +39,7 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
                                 [--param NAME=VALUE]... [--board NAME] [--project FILE]
                                 [--models <dir>]... [--copper outer|all]
                                 [--bodies file|standard] [--mask conformal|flat] [--variant NAME]
-                                [--tscircuit-mode follow-build|build]
+                                [--tscircuit-mode follow-build|build] [--no-downloads]
                                 [--accept-overlay laminate]...
        dutchman-electronics --version
        dutchman-electronics formats
@@ -196,6 +196,8 @@ struct ReadArgs {
     project: Option<String>,
     variant: Option<String>,
     tscircuit_mode: Option<dutchman_electronics::package::TscircuitMode>,
+    /// Do not download the 3D models a tscircuit board links by URL (the cache is still read).
+    no_downloads: bool,
     /// Folders to look for linked model files in, after the board's own.
     models: Vec<std::path::PathBuf>,
     /// Which copper layers get overlays.
@@ -241,6 +243,7 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
                         .ok_or("--tscircuit-mode needs follow-build or build")?,
                 );
             }
+            "--no-downloads" => args.no_downloads = true,
             "--mask" => {
                 args.mask = rest
                     .next()
@@ -306,6 +309,12 @@ fn read(args: &ReadArgs) -> ExitCode {
         parameters: &args.parameters,
     };
     let system = Some(dutchman_electronics::linked::SystemPaths::from_system());
+    #[cfg(not(feature = "tscircuit"))]
+    let _ = args.no_downloads;
+    #[cfg(feature = "tscircuit")]
+    let downloader = dutchman_electronics::download::Downloader::system(
+        !args.no_downloads && !dutchman_electronics::download::disabled_by_environment(),
+    );
     let built = package::open(path, &with).and_then(|input| {
         let opened = input.notes.clone();
         let mut built = package::build_selected(
@@ -322,6 +331,8 @@ fn read(args: &ReadArgs) -> ExitCode {
                 variant: args.variant.as_deref(),
                 variants: &input.variants,
                 system_paths: system.as_ref(),
+                #[cfg(feature = "tscircuit")]
+                downloads: Some(&downloader),
             },
         )?;
         if let (Some(source), Some(map)) =
@@ -514,6 +525,7 @@ mod tests {
                 project: Some("q.PrjPcb".into()),
                 variant: Some("Lite".into()),
                 tscircuit_mode: None,
+                no_downloads: false,
                 models: vec!["lib".into(), "more".into()],
                 copper: dutchman_electronics::overlay::Copper::All,
                 bodies: dutchman_electronics::package::Bodies::Standard,

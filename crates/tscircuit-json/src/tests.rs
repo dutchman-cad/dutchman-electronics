@@ -265,8 +265,8 @@ fn components_are_placed_by_designator() {
     assert_eq!(c1.footprint, "cap0805_nonpolarized");
     assert_eq!(by_name("R2").side, Side::Bottom);
     assert_eq!(by_name("R1").side, Side::Top);
-    // The header's four 1 mm plated holes: pin 1 has a square pad, so its drill is a board
-    // opening; pins 2 to 4 are round pads that carry the drill themselves.
+    // The header's four 1 mm plated holes: pin 1 has a square pad, pins 2 to 4 round ones; each
+    // pad carries its own drill, so none is cut into the outline by hand.
     let openings = o
         .board
         .outline
@@ -282,7 +282,7 @@ fn components_are_placed_by_designator() {
         .iter()
         .filter(|c| matches!(c, CopperItem::Pad { hole: Some(board_model::Hole::Round { diameter }), .. } if close(*diameter, 1.0)))
         .count();
-    assert_eq!((openings, drilled_pads), (1, 3));
+    assert_eq!((openings, drilled_pads), (0, 4));
     assert!(
         has_note(&o, "6 component(s) have no 3D model"),
         "{:?}",
@@ -394,4 +394,279 @@ fn a_rounded_rectangle_is_closed() {
         };
         assert!(close(end.x, start.x) && close(end.y, start.y));
     }
+}
+
+/// A board with the given extra elements, 10 x 10 mm.
+fn with(extra: &str) -> ReadOutcome {
+    let more = if extra.is_empty() {
+        String::new()
+    } else {
+        format!(",{extra}")
+    };
+    read_json(&format!(
+        r#"[{{"type":"pcb_board","pcb_board_id":"b","center":{{"x":0,"y":0}},"width":10,"height":10,"thickness":1.6,"num_layers":2}}{more}]"#
+    ))
+}
+
+fn pads(o: &ReadOutcome) -> Vec<&CopperItem> {
+    o.board
+        .copper
+        .iter()
+        .filter(|c| matches!(c, CopperItem::Pad { .. } | CopperItem::PolygonPad { .. }))
+        .collect()
+}
+
+/// How far a slot reaches along x and along y once turned: a stadium of `width` across and
+/// `length` long, turned `deg`.
+fn reach(width: f64, length: f64, deg: f64) -> (f64, f64) {
+    let (s, c) = deg.to_radians().sin_cos();
+    (
+        (length - width) * c.abs() + width,
+        (length - width) * s.abs() + width,
+    )
+}
+
+/// The pill hole and pad as the elements measured on tscircuit's own boards give them (the
+/// audio jack's and the buck regulator's), turned by `ccw_rotation` 90.
+#[test]
+fn pill_plated_holes_turn_the_hole_the_pad_and_the_copper_with_ccw_rotation() {
+    let o = with(
+        r#"{"type":"pcb_plated_hole","pcb_plated_hole_id":"a","outer_width":1.999996,"outer_height":1.1999976,"hole_width":1.5999968,"hole_height":0.7999984,"shape":"pill","x":-7.249934,"y":0,"is_covered_with_solder_mask":false,"ccw_rotation":90},
+           {"type":"pcb_plated_hole","pcb_plated_hole_id":"b","outer_width":2,"outer_height":4,"hole_width":1,"hole_height":2,"shape":"pill","x":1.635,"y":10.69,"is_covered_with_solder_mask":false,"ccw_rotation":90},
+           {"type":"pcb_plated_hole","pcb_plated_hole_id":"c","outer_width":2,"outer_height":4,"hole_width":1,"hole_height":2,"shape":"pill","x":-3.0,"y":1.0,"is_covered_with_solder_mask":false}"#,
+    );
+    // The holes are the pads' own: nothing is cut from the outline by hand.
+    assert!(o.board.outline.cutouts.is_empty());
+    let p = pads(&o);
+    assert_eq!(p.len(), 3);
+    let mut seen = Vec::new();
+    for item in p {
+        let CopperItem::Pad {
+            shape,
+            size_x,
+            size_y,
+            rotation_deg,
+            hole:
+                Some(Hole::Slot {
+                    width,
+                    length,
+                    rotation_deg: slot_turn,
+                }),
+            plated,
+            ..
+        } = item
+        else {
+            panic!("a pill is a pad with a slot: {item:?}");
+        };
+        assert_eq!(*shape, PadShape::Oval);
+        assert!(*plated);
+        let total = rotation_deg + slot_turn;
+        // The slot's reach on the board, and the pad's own.
+        seen.push((
+            (*size_x, *size_y, *rotation_deg),
+            reach(*width, *length, total),
+            reach(
+                size_x.min(*size_y),
+                size_x.max(*size_y),
+                rotation_deg + if size_x > size_y { 0.0 } else { 90.0 },
+            ),
+        ));
+    }
+    // a: 2.0 x 1.2 pad and 1.6 x 0.8 hole turned a quarter: 0.8 wide, 1.6 tall; the pad 1.2 x 2.0.
+    let a = seen.first().unwrap();
+    assert!(close(a.0 .0, 1.999996) && close(a.0 .1, 1.1999976) && close(a.0 .2, 90.0));
+    assert!(
+        close(a.1 .0, 0.7999984) && close(a.1 .1, 1.5999968),
+        "{a:?}"
+    );
+    assert!(close(a.2 .0, 1.1999976) && close(a.2 .1, 1.999996), "{a:?}");
+    // b: 2 x 4 pad and 1 x 2 hole turned a quarter: the hole is 2 wide, 1 tall; the pad 4 x 2.
+    let b = seen.get(1).unwrap();
+    assert!(close(b.1 .0, 2.0) && close(b.1 .1, 1.0), "{b:?}");
+    assert!(close(b.2 .0, 4.0) && close(b.2 .1, 2.0), "{b:?}");
+    // c: the same pill with no rotation stands upright: 1 wide, 2 tall.
+    let c = seen.get(2).unwrap();
+    assert!(close(c.1 .0, 1.0) && close(c.1 .1, 2.0), "{c:?}");
+    assert!(close(c.2 .0, 2.0) && close(c.2 .1, 4.0), "{c:?}");
+}
+
+#[test]
+fn rect_pads_with_a_round_or_pill_hole_draw_their_copper_with_their_own_turn_and_size() {
+    let o = with(
+        r#"{"type":"pcb_plated_hole","pcb_plated_hole_id":"r","shape":"circular_hole_with_rect_pad","hole_diameter":0.8,"rect_pad_width":1.5,"rect_pad_height":2.5,"rect_ccw_rotation":30,"x":1,"y":2,"is_covered_with_solder_mask":false},
+           {"type":"pcb_plated_hole","pcb_plated_hole_id":"s","shape":"pill_hole_with_rect_pad","hole_width":2,"hole_height":1,"hole_ccw_rotation":90,"rect_pad_width":3,"rect_pad_height":3,"rect_ccw_rotation":0,"x":-1,"y":-2,"is_covered_with_solder_mask":true}"#,
+    );
+    assert!(o.board.outline.cutouts.is_empty());
+    let p = pads(&o);
+    assert_eq!(p.len(), 2);
+    match p.first() {
+        Some(CopperItem::Pad {
+            shape: PadShape::Rectangle,
+            size_x,
+            size_y,
+            rotation_deg,
+            hole: Some(Hole::Round { diameter }),
+            plated: true,
+            tented,
+            at,
+            ..
+        }) => {
+            assert!(close(*size_x, 1.5) && close(*size_y, 2.5) && close(*rotation_deg, 30.0));
+            assert!(close(*diameter, 0.8) && close(at.x, 1.0) && close(at.y, 2.0));
+            assert_eq!(*tented, [None, None]);
+        }
+        other => panic!("{other:?}"),
+    }
+    match p.get(1) {
+        Some(CopperItem::Pad {
+            size_x,
+            size_y,
+            rotation_deg,
+            hole:
+                Some(Hole::Slot {
+                    width,
+                    length,
+                    rotation_deg: turn,
+                }),
+            tented,
+            ..
+        }) => {
+            assert!(close(*size_x, 3.0) && close(*size_y, 3.0) && close(*rotation_deg, 0.0));
+            // A 2 x 1 hole turned 90 stands upright.
+            let (rx, ry) = reach(*width, *length, rotation_deg + turn);
+            assert!(close(rx, 1.0) && close(ry, 2.0), "{rx} {ry}");
+            assert_eq!(*tented, [Some(true), Some(true)]);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_drill_off_the_pad_center_keeps_the_copper_and_puts_the_pad_on_the_drill() {
+    let o = with(
+        r#"{"type":"pcb_plated_hole","pcb_plated_hole_id":"o","shape":"circular_hole_with_rect_pad","hole_diameter":1,"rect_pad_width":2,"rect_pad_height":2,"hole_offset_x":0.5,"hole_offset_y":-0.25,"x":1,"y":1,"is_covered_with_solder_mask":false}"#,
+    );
+    match pads(&o).first() {
+        Some(CopperItem::PolygonPad {
+            at,
+            shapes,
+            hole: Some(Hole::Round { diameter }),
+            plated: true,
+            ..
+        }) => {
+            assert!(close(at.x, 1.5) && close(at.y, 0.75) && close(*diameter, 1.0));
+            // The copper is still the 2 x 2 square about (1, 1).
+            let c = corners(shapes.first().unwrap());
+            assert_eq!(c.len(), 4);
+            assert!(c
+                .iter()
+                .all(|(x, y)| (close(*x, 0.0) || close(*x, 2.0))
+                    && (close(*y, 0.0) || close(*y, 2.0))));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn every_plated_hole_of_the_header_board_has_a_pad_with_a_hole() {
+    let o = board("components");
+    let plated: Vec<_> = o
+        .board
+        .copper
+        .iter()
+        .filter(|c| {
+            matches!(
+                c,
+                CopperItem::Pad { plated: true, .. } | CopperItem::PolygonPad { plated: true, .. }
+            )
+        })
+        .collect();
+    assert_eq!(plated.len(), 4);
+    assert!(plated.iter().all(|c| match c {
+        CopperItem::Pad { hole, .. } | CopperItem::PolygonPad { hole, .. } => hole.is_some(),
+        _ => false,
+    }));
+}
+
+#[test]
+fn a_component_carries_the_kind_the_source_gives() {
+    let o = board("components");
+    let kinds: Vec<(&str, &str)> = o
+        .board
+        .components
+        .iter()
+        .map(|p| (p.designator.as_str(), p.source_kind.as_str()))
+        .collect();
+    assert!(kinds.contains(&("R1", "simple_resistor")), "{kinds:?}");
+    assert!(kinds.contains(&("C1", "simple_capacitor")), "{kinds:?}");
+}
+
+#[test]
+fn a_model_at_a_web_address_is_linked_when_it_is_step_and_a_mesh_uses_the_generic_body() {
+    let part = |n: u32, cad: &str| {
+        format!(
+            r#"{{"type":"source_component","source_component_id":"s{n}","name":"U{n}","ftype":"simple_chip"}},
+               {{"type":"pcb_component","pcb_component_id":"p{n}","source_component_id":"s{n}","center":{{"x":{n},"y":0}},"rotation":0,"layer":"top"}},
+               {{"type":"cad_component","cad_component_id":"c{n}","pcb_component_id":"p{n}","source_component_id":"s{n}","footprinter_string":"soic8",{cad}"position":{{"x":0,"y":0,"z":0}}}}"#
+        )
+    };
+    let o = with(&[
+        part(1, r#""model_step_url":"https://cdn.test/a/1.step","model_obj_url":"https://cdn.test/a/1.obj","#),
+        part(2, r#""model_obj_url":"https://cdn.test/a/2.obj","#),
+        part(3, r#""model_glb_url":"https://cdn.test/a/3.glb","#),
+        part(4, r#""model_obj_url":"local/4.obj","#),
+        part(5, ""),
+    ]
+    .join(","));
+    let link = |d: &str| {
+        o.board
+            .components
+            .iter()
+            .find(|p| p.designator == d)
+            .and_then(|p| p.models.first())
+            .map(|m| match &m.source {
+                board_model::ModelSource::External { file, .. } => file.clone(),
+                _ => String::new(),
+            })
+    };
+    assert_eq!(link("U1").as_deref(), Some("https://cdn.test/a/1.step"));
+    assert_eq!(link("U2"), None);
+    assert_eq!(link("U3"), None);
+    // A local mesh is still linked, as before.
+    assert_eq!(link("U4").as_deref(), Some("local/4.obj"));
+    assert_eq!(link("U5"), None);
+    assert!(has_note(
+        &o,
+        "2 component(s) link only to a mesh model (OBJ, GLB or WRL), which is not converted"
+    ));
+    // U5 has no model at all, and that is the Dropped note's; the mesh-only two are not in it.
+    assert!(has_note(
+        &o,
+        "1 component(s) have no 3D model in the Circuit JSON"
+    ));
+}
+
+#[test]
+fn the_look_is_tscircuits_own_unless_the_board_names_colors() {
+    let o = with("");
+    let a = &o.board.appearance;
+    let mask = a.top_solder_mask.unwrap();
+    assert_eq!(
+        (mask.r, mask.g, mask.b, mask.opacity),
+        (0x0f, 0x4f, 0x30, Some(1.0))
+    );
+    assert_eq!(a.bottom_solder_mask, a.top_solder_mask);
+    let silk = a.top_silkscreen.unwrap();
+    assert_eq!((silk.r, silk.g, silk.b), (255, 255, 255));
+    assert_eq!(
+        a.top_finish.as_ref().map(|f| f.process.as_str()),
+        Some(VIEW_FINISH)
+    );
+    let named = read_json(
+        r##"[{"type":"pcb_board","pcb_board_id":"b","center":{"x":0,"y":0},"width":10,"height":10,"solder_mask_color":"#112233","silkscreen_color":"yellow"}]"##,
+    );
+    let m = named.board.appearance.top_solder_mask.unwrap();
+    assert_eq!((m.r, m.g, m.b), (0x11, 0x22, 0x33));
+    let s = named.board.appearance.top_silkscreen.unwrap();
+    assert_eq!((s.r, s.g, s.b), (255, 255, 0));
 }

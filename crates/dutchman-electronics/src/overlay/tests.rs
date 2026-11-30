@@ -2553,9 +2553,9 @@ fn bottom_pad_geometry_controls_copper_finish_and_openings() {
     }
     let mut b = board(vec![item], vec![]);
     b.outline.outer = square(0.0, 0.0, 10.0, 10.0);
-    // The drill is approximated by a regular 32-gon of radius 0.5.
+    // A pad's drill is approximated by a regular 96-gon of radius 0.5 (PAD_CIRCLE_SIDES).
     // Its area is n*r^2*sin(2*pi/n)/2.
-    let hole_area = 32.0 * 0.25 * (2.0 * PI / 32.0).sin() / 2.0;
+    let hole_area = 96.0 * 0.25 * (2.0 * PI / 96.0).sin() / 2.0;
     for polygon in [false, true] {
         if polygon {
             b.copper = vec![CopperItem::PolygonPad {
@@ -3681,4 +3681,160 @@ fn knockout_fixture_draws_a_grown_box_with_letter_openings() {
     let mut copied = normal.clone();
     copied.knockout = true;
     assert_eq!(before.strokes, text::draw(&copied).unwrap().strokes);
+}
+
+/// A bare pad on the top layer: its copper area as drawn.
+fn pad_area(
+    shape: PadShape,
+    size_x: f64,
+    size_y: f64,
+    rotation_deg: f64,
+    hole: Option<board_model::Hole>,
+) -> f64 {
+    let pad = CopperItem::Pad {
+        bottom: None,
+        layer: 0,
+        at: p(25.0, 15.0),
+        shape,
+        size_x,
+        size_y,
+        rotation_deg,
+        hole,
+        plated: hole.is_some(),
+        owner: None,
+        tented: [None, None],
+        mask_expansion: [None, None],
+    };
+    let (list, _) = overlays(&board(vec![pad], vec![]), 1.6, "Board");
+    area(named(&list, "Finish top"))
+}
+
+#[test]
+fn round_and_pill_pads_and_their_holes_hold_the_true_area_to_a_tenth_of_a_percent() {
+    use board_model::Hole;
+    let within = |got: f64, want: f64| {
+        assert!(
+            (got / want - 1.0).abs() < 0.001,
+            "area {got} is {:.3} percent off the true {want}",
+            (got / want - 1.0) * 100.0
+        );
+    };
+    // A round pad, small and large.
+    for d in [0.6, 1.0, 1.6, 2.2, 6.0] {
+        within(pad_area(PadShape::Round, d, d, 0.0, None), PI * d * d / 4.0);
+    }
+    // A pill pad, turned or not (the pad the audio jack and the buck regulator measured).
+    let pill = |w: f64, h: f64| (w.max(h) - w.min(h)) * w.min(h) + PI * w.min(h).powi(2) / 4.0;
+    for (w, h, turn) in [
+        (2.0, 1.2, 0.0),
+        (2.0, 1.2, 90.0),
+        (4.0, 2.0, 90.0),
+        (2.3, 4.6, 30.0),
+    ] {
+        within(pad_area(PadShape::Oval, w, h, turn, None), pill(w, h));
+    }
+    // A ring: a round pad round a round hole.
+    let ring = |d: f64, hole: f64| PI * (d * d - hole * hole) / 4.0;
+    for (d, hole) in [(1.6, 0.8), (2.2, 1.0), (6.0, 3.2)] {
+        within(
+            pad_area(
+                PadShape::Round,
+                d,
+                d,
+                0.0,
+                Some(Hole::Round { diameter: hole }),
+            ),
+            ring(d, hole),
+        );
+    }
+    // A pill pad round a slot: the same.
+    let slot = Hole::Slot {
+        width: 0.8,
+        length: 1.6,
+        rotation_deg: 0.0,
+    };
+    within(
+        pad_area(PadShape::Oval, 2.0, 1.2, 90.0, Some(slot)),
+        pill(2.0, 1.2) - pill(1.6, 0.8),
+    );
+}
+
+#[test]
+fn a_rect_pad_with_a_round_or_slot_hole_and_a_castellated_pad_draw_their_copper() {
+    use board_model::Hole;
+    // On the all-copper layer, as tscircuit's plated holes are: the pad shows on both faces.
+    let on_all = |shape, size_x, size_y, rotation_deg, hole, at: Point| CopperItem::Pad {
+        bottom: None,
+        layer: 2,
+        at,
+        shape,
+        size_x,
+        size_y,
+        rotation_deg,
+        hole: Some(hole),
+        plated: true,
+        owner: None,
+        tented: [None, None],
+        mask_expansion: [None, None],
+    };
+    let copper = vec![
+        on_all(
+            PadShape::Rectangle,
+            1.5,
+            2.5,
+            30.0,
+            Hole::Round { diameter: 0.8 },
+            p(10.0, 10.0),
+        ),
+        on_all(
+            PadShape::Oval,
+            2.0,
+            1.2,
+            90.0,
+            Hole::Slot {
+                width: 0.8,
+                length: 1.6,
+                rotation_deg: 0.0,
+            },
+            p(20.0, 10.0),
+        ),
+        // Castellated: the hole is centered on the board's edge, x = 0.
+        on_all(
+            PadShape::Rectangle,
+            1.0,
+            1.6,
+            0.0,
+            Hole::Round { diameter: 0.6 },
+            p(0.0, 20.0),
+        ),
+    ];
+    let (list, _) = overlays(&board(copper, vec![]), 1.6, "Board");
+    for name in ["Finish top", "Finish bottom"] {
+        let o = named(&list, name);
+        // The rectangle less its drill, the pill less its slot, the castellated pad less its drill.
+        let want = (1.5 * 2.5 - PI * 0.16)
+            + (pill_area(2.0, 1.2) - pill_area(1.6, 0.8))
+            + (1.6 - PI * 0.09);
+        assert!(
+            (area(o) / want - 1.0).abs() < 0.002,
+            "{name}: {} against {want}",
+            area(o)
+        );
+        assert!(
+            covers(o, 10.0 + 0.5, 10.0 + 0.5) || covers(o, 10.0, 11.0),
+            "{name}: the rect pad"
+        );
+        assert!(
+            !covers(o, 10.0, 10.0),
+            "{name}: copper over the round drill"
+        );
+        assert!(covers(o, 20.5, 10.0), "{name}: the pill pad");
+        assert!(!covers(o, 20.0, 10.0), "{name}: copper over the slot");
+        assert!(covers(o, 0.4, 20.0), "{name}: the castellated pad");
+    }
+}
+
+fn pill_area(a: f64, b: f64) -> f64 {
+    let (long, short) = (a.max(b), a.min(b));
+    (long - short) * short + PI * short * short / 4.0
 }

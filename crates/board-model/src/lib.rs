@@ -710,6 +710,9 @@ pub struct Placement {
     /// All model references were explicitly hidden. When the model list is empty, leave the
     /// part out without a substitute body or a missing-model warning.
     pub models_hidden: bool,
+    /// The kind of component the source file names (tscircuit's `simple_led`, `simple_diode`,
+    /// `simple_resistor`, ...); empty when the format has no such field.
+    pub source_kind: String,
     /// The component's comment, often its value ("10k"); empty when the file gives none.
     pub comment: String,
     /// Whether the board file itself says the part is fitted: `false` for a part marked not to

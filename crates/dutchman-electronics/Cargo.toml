@@ -26,6 +26,16 @@ geo = { version = "0.33", default-features = false }
 # only the tables a glyph outline needs.
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 
+# Downloads the 3D models a tscircuit board links by URL (item: models linked by URL), over HTTPS
+# in pure Rust, with no unsafe code of ours and no system TLS library to install on Windows,
+# macOS or Linux. MIT or Apache-2.0. Without its default features it is rustls (MIT, Apache-2.0
+# or ISC) and the webpki root list (MPL-2.0 data), and no cookie jar, no gzip and no JSON.
+[dependencies.ureq]
+version = "2"
+default-features = false
+features = ["tls"]
+optional = true
+
 # SHA-256 fingerprints for Sync source inputs; MIT or Apache-2.0.
 [dependencies.sha2]
 version = "0.10"
@@ -36,7 +46,7 @@ default = ["altium", "kicad", "tscircuit"]
 # One feature per input format, so a build can leave a format out.
 altium = ["dep:altium-pcbdoc"]
 kicad = ["dep:kicad-pcb"]
-tscircuit = ["dep:tscircuit-json"]
+tscircuit = ["dep:tscircuit-json", "dep:ureq"]
 
 [lints]
 workspace = true

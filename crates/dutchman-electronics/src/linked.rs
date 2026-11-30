@@ -623,6 +623,11 @@ pub fn resolve_with(
         .chain(outcome.board.free_models.iter());
     for m in all {
         if let ModelSource::External { file, checksum } = &m.source {
+            // A web address is for the downloader, not for a search of folders.
+            let lower = file.get(..8).unwrap_or(file).to_ascii_lowercase();
+            if lower.starts_with("https://") || lower.starts_with("http://") {
+                continue;
+            }
             *linked.entry((file.clone(), *checksum)).or_default() += 1;
         }
     }
@@ -2279,6 +2284,7 @@ mod tests {
     fn part(designator: &str, file: &str, checksum: Option<u32>) -> Placement {
         Placement {
             models_hidden: false,
+            source_kind: String::new(),
             designator: designator.into(),
             footprint: String::new(),
             at: Point::default(),

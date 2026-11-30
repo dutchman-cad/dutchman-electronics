@@ -76,6 +76,9 @@ pub fn info() -> Value {
                 "default": crate::overlay::Mask::default().name(),
             },
             "accept_overlay": { "values": crate::package::Accept::KINDS },
+            // Models a tscircuit board links by URL are downloaded unless this is given (or
+            // DUTCHMAN_NO_DOWNLOADS=1); the cache is read either way.
+            "no_downloads": { "flag": "--no-downloads", "environment": "DUTCHMAN_NO_DOWNLOADS" },
         },
     })
 }

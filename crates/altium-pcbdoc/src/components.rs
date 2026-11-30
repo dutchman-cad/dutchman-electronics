@@ -157,6 +157,7 @@ fn placement(record: &Properties, designator: String) -> Result<Placement, Strin
     };
     Ok(Placement {
         models_hidden: false,
+        source_kind: String::new(),
         designator,
         footprint: record.get("PATTERN").unwrap_or_default().to_string(),
         at: Point { x, y },

@@ -186,8 +186,11 @@ const MAX_FONT_NOTES: usize = 20;
 const MAX_MASK_EXPANSION: f64 = 2.0;
 /// How far, in mm, an inner layer may lie outside a via's span ends and still count as in it.
 const SPAN_TOLERANCE: f64 = 1e-6;
-/// The fewest sides a whole circle is drawn with, so small vias and pads stay round.
+/// The fewest sides a whole circle is drawn with, so small vias and tracks stay round.
 const MIN_CIRCLE_SIDES: f64 = 32.0;
+/// The fewest sides a round pad, a pad's round hole or a slot's half circle is drawn with: an
+/// inscribed polygon of 96 sides holds 99.93 percent of the circle's area (32 sides hold 99.36).
+const PAD_CIRCLE_SIDES: f64 = 96.0;
 
 fn coord(p: Point) -> Coord {
     Coord { x: p.x, y: p.y }
@@ -199,20 +202,37 @@ fn finite(p: Point) -> bool {
 
 /// Steps needed for the chord tolerance and minimum circle resolution.
 fn arc_steps(radius: f64, sweep_deg: f64) -> usize {
+    arc_steps_min(radius, sweep_deg, MIN_CIRCLE_SIDES)
+}
+
+/// [`arc_steps`] with its own fewest sides for a whole circle.
+fn arc_steps_min(radius: f64, sweep_deg: f64, min_sides: f64) -> usize {
     let step = if radius > CHORD {
         2.0 * (1.0 - CHORD / radius).acos()
     } else {
         PI / 4.0
     };
     (sweep_deg.abs().to_radians() / step)
-        .max(MIN_CIRCLE_SIDES * sweep_deg.abs() / 360.0)
+        .max(min_sides * sweep_deg.abs() / 360.0)
         .ceil()
         .clamp(1.0, MAX_ARC_POINTS as f64) as usize
 }
 
 /// Points along a counter-clockwise (positive `sweep_deg`) or clockwise arc, both ends included.
 fn arc_points(center: Point, radius: f64, start_deg: f64, sweep_deg: f64, out: &mut Vec<Coord>) {
-    let steps = arc_steps(radius, sweep_deg);
+    arc_points_min(center, radius, start_deg, sweep_deg, MIN_CIRCLE_SIDES, out);
+}
+
+/// [`arc_points`] with its own fewest sides for a whole circle.
+fn arc_points_min(
+    center: Point,
+    radius: f64,
+    start_deg: f64,
+    sweep_deg: f64,
+    min_sides: f64,
+    out: &mut Vec<Coord>,
+) {
+    let steps = arc_steps_min(radius, sweep_deg, min_sides);
     for k in 0..=steps {
         let a = (start_deg + sweep_deg * (k as f64) / (steps as f64)).to_radians();
         out.push(Coord {
@@ -271,7 +291,7 @@ fn polygon(mut ring: Vec<Coord>) -> Option<Polygon> {
 fn hole_polygon(at: Point, pad_rotation_deg: f64, hole: Hole) -> Option<Polygon> {
     let turn = pad_rotation_deg + hole.rotation_deg();
     match hole {
-        Hole::Round { diameter } => circle(at, diameter / 2.0),
+        Hole::Round { diameter } => pad_circle(at, diameter / 2.0),
         Hole::Square { side, .. } => pad(at, PadShape::Rectangle, side, side, turn),
         Hole::Slot { width, length, .. } => pad(at, PadShape::Oval, length, width, turn),
     }
@@ -312,19 +332,38 @@ fn circle(center: Point, radius: f64) -> Option<Polygon> {
     polygon(ring)
 }
 
+/// A circle for a pad or a pad's hole: [`PAD_CIRCLE_SIDES`] sides at the fewest.
+fn pad_circle(center: Point, radius: f64) -> Option<Polygon> {
+    if !(radius.is_finite() && radius > 0.0 && finite(center)) {
+        return None;
+    }
+    let mut ring = Vec::new();
+    arc_points_min(center, radius, 0.0, 360.0, PAD_CIRCLE_SIDES, &mut ring);
+    polygon(ring)
+}
+
 /// A straight stroke of `width` from `a` to `b` with round ends.
 fn stroke(a: Point, b: Point, width: f64) -> Option<Polygon> {
+    stroke_min(a, b, width, MIN_CIRCLE_SIDES)
+}
+
+/// [`stroke`] with its own fewest sides for a whole circle: its two ends are half circles.
+fn stroke_min(a: Point, b: Point, width: f64, min_sides: f64) -> Option<Polygon> {
     if !(width.is_finite() && width > 0.0 && finite(a) && finite(b)) {
         return None;
     }
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     if dx.hypot(dy) < 1e-9 {
-        return circle(a, width / 2.0);
+        return if min_sides > MIN_CIRCLE_SIDES {
+            pad_circle(a, width / 2.0)
+        } else {
+            circle(a, width / 2.0)
+        };
     }
     let heading = dy.atan2(dx).to_degrees();
     let mut ring = Vec::new();
-    arc_points(b, width / 2.0, heading - 90.0, 180.0, &mut ring);
-    arc_points(a, width / 2.0, heading + 90.0, 180.0, &mut ring);
+    arc_points_min(b, width / 2.0, heading - 90.0, 180.0, min_sides, &mut ring);
+    arc_points_min(a, width / 2.0, heading + 90.0, 180.0, min_sides, &mut ring);
     polygon(ring)
 }
 
@@ -430,7 +469,7 @@ fn pad(at: Point, shape: PadShape, size_x: f64, size_y: f64, rotation_deg: f64) 
             }
             polygon(ring)
         }
-        PadShape::Round | PadShape::Oval if (size_x - size_y).abs() < 1e-9 => circle(at, hx),
+        PadShape::Round | PadShape::Oval if (size_x - size_y).abs() < 1e-9 => pad_circle(at, hx),
         PadShape::Round | PadShape::Oval => {
             // A slot: a stroke along the longer side, as wide as the shorter one.
             let (along, width) = if size_x > size_y {
@@ -438,10 +477,11 @@ fn pad(at: Point, shape: PadShape, size_x: f64, size_y: f64, rotation_deg: f64) 
             } else {
                 ((0.0, hy - hx), size_x)
             };
-            stroke(
+            stroke_min(
                 turned(at, -along.0, -along.1, rotation_deg),
                 turned(at, along.0, along.1, rotation_deg),
                 width,
+                PAD_CIRCLE_SIDES,
             )
         }
     }
@@ -2160,7 +2200,14 @@ fn overlays_with_system_fonts_and_budget(
             if matches!(b.kind, "mask" | "silkscreen") {
                 continue;
             }
-            let (shape, n) = thin::thin_keeping(&b.shape, thin::THIN, &b.text);
+            // Copper and finish are thinned ten times finer, so a small round pad keeps its
+            // area within 0.1 percent (at THIN a 0.6 mm pad would lose 0.6 percent).
+            let tolerance = if matches!(b.kind, "copper" | "finish") {
+                thin::THIN / 10.0
+            } else {
+                thin::THIN
+            };
+            let (shape, n) = thin::thin_keeping(&b.shape, tolerance, &b.text);
             b.shape = shape;
             if n > 0 {
                 slivers.push((b.name.clone(), n));

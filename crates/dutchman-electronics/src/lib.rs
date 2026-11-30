@@ -7,6 +7,8 @@
 pub use board_model;
 
 pub mod colors;
+#[cfg(feature = "tscircuit")]
+pub mod download;
 pub mod linked;
 pub mod module;
 pub mod overlay;
@@ -15,6 +17,8 @@ pub mod package;
 mod source_inputs;
 pub mod standard;
 mod step_scale;
+#[cfg(feature = "tscircuit")]
+mod tsc_bodies;
 #[cfg(feature = "tscircuit")]
 mod tsx;
 mod variant;

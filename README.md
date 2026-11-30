@@ -287,11 +287,13 @@ twice. `tsci dev` is not used. See [linking a tscircuit board](docs/tscircuit.md
 for command and Rust examples.
 
 Circuit JSON uses the shared model search, missing-model report, standard bodies,
-colors, stack positions, and stroke-text drawing path. Model URLs never trigger a
-network request: local STEP files are used, and unavailable or mesh-only models
-fall back to supported standard bodies. Supported footprinter names can select
-nominal chip, SOIC, and 2.54 mm pin-row bodies when pads alone do not match. Other
-packages, including DIP bodies, await a matching standard body. Notes identify
-assumed dimensions and appearance defaults; tscircuit-specific color and font
-measurements remain future work. The public PcbBoard type gives no copper-weight
-field or units, so a `copper_weight` extension is reported rather than interpreted.
+colors, stack positions, and stroke-text drawing path. A model linked by an `https`
+URL is downloaded once into the Dutchman cache folder (`--no-downloads` or
+`DUTCHMAN_NO_DOWNLOADS=1` turns that off; the cache is still read), see
+[privacy](docs/privacy.md). A part with no model, or none that could be had, gets the
+generic body tscircuit draws for its footprint string, as exact STEP solids, and a
+board takes the look of tscircuit's own 3D view; see
+[linking a tscircuit board](docs/tscircuit.md) and
+[THIRD-PARTY-tscircuit.md](THIRD-PARTY-tscircuit.md). Notes identify assumed
+dimensions and appearance defaults; tscircuit-specific font measurements remain
+future work. The public PcbBoard type gives no copper-weight field or units, so a `copper_weight` extension is reported rather than interpreted.

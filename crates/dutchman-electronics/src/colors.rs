@@ -31,6 +31,12 @@ pub const COPPER_BARE_COLOR: &str = "#d4af37";
 pub const SILVER_COLOR: &str = "#c9ccd1";
 /// Pads under no finish (OSP, bare copper): copper.
 pub const COPPER_COLOR: &str = "#b87333";
+/// Pads and plating in tscircuit's own 3D view (surface finish process `tscircuit view`): a
+/// yellow gold.
+pub const TSCIRCUIT_PAD_COLOR: &str = "#ffe066";
+/// The board edge in tscircuit's own 3D view: its side material, linear (0.04, 0.16, 0.08),
+/// as sRGB.
+pub const TSCIRCUIT_EDGE_COLOR: &str = "#386f50";
 /// Silkscreen ink: off-white.
 pub const SILKSCREEN_COLOR: &str = "#f2f2f2";
 /// The Board part, the FR4 substrate seen at the board edge: a pale tan.
@@ -118,7 +124,13 @@ pub fn pad_look(finish: Option<&SurfaceFinish>) -> (PadLook, bool) {
         .map(|c| c.to_ascii_lowercase())
         .collect();
     let has = |words: &[&str]| words.iter().any(|w| key.contains(w));
-    if has(&["enig", "enepig", "immersiongold"]) {
+    if key == "tscircuitview" {
+        let view = PadLook {
+            color: TSCIRCUIT_PAD_COLOR,
+            finish: GOLD_FINISH,
+        };
+        (view, true)
+    } else if has(&["enig", "enepig", "immersiongold"]) {
         (GOLD_LOOK, true)
     } else if has(&["hasl", "immersiontin", "immersionsilver"]) {
         let silver = PadLook {

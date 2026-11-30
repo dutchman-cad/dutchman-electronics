@@ -39,3 +39,35 @@ let parts = package::build_selected(&entry, &bytes, &[], &[], &selection)?;
 Callers using `package::open` set the same mode in `package::Open` and in the
 packaging selection. Source opening performs the read or export once;
 packaging uses those bytes. The CLI does this automatically.
+
+## Models linked by URL
+
+A part can link a STEP model by URL (`model_step_url`). We download it once, over `https` only, into the Dutchman
+cache folder, and read it from there afterward:
+
+```sh
+dutchman-electronics read board.circuit.json --out parts --json --no-downloads
+```
+
+`--no-downloads` (or `DUTCHMAN_NO_DOWNLOADS=1`) turns the download off; a model already in the cache is still used.
+The limits are 3 redirects, 50 MB and 30 seconds for one model, with no cookies or credentials. A model that cannot
+be had, and a part that links only a mesh (OBJ, GLB, WRL), gets the generic body of its footprint string and a note.
+The rules are on one page in [privacy](privacy.md).
+
+Rust callers pass a `download::Downloader` in `Selection::downloads`; without one nothing is downloaded and no cache
+is read.
+
+## Generic bodies
+
+A part with no model of its own, or whose model could not be had, gets the body tscircuit itself draws for its
+footprint string (chips 01005 to 2512, SOIC, TSSOP, MSOP, SOT-23, SOT-23-5, SOT-223, SOD-123 and its flat variants, DIP,
+QFN, QFP, TQFP, LQFP, pin headers, female headers, SMD LEDs), as exact STEP solids with tscircuit's colors. The string's
+options set the size (`soic8_w7.5mm`, `pinrow6_p2.54`, `pinrow4_rows2`, `pinrow2_female`) and the color
+(`led0603_color(red)`). A part tscircuit draws no body for falls back to a standard body recognized from its pads.
+The package says which: `model_sources.standard` counts them, and each part has a note naming the body. The source of
+the bodies is credited in [THIRD-PARTY-tscircuit.md](../THIRD-PARTY-tscircuit.md).
+
+## Look
+
+A tscircuit board takes the look of tscircuit's own 3D view unless the board names a color: solder mask `#0f4f30`
+(opaque), pads and plating `#ffe066`, silkscreen `#ffffff`, board edge `#386f50`.

@@ -15,9 +15,9 @@
 use std::collections::BTreeMap;
 
 use board_model::{
-    Appearance, Board, Contour, CopperItem, Detection, Graphic, InputFormat, Layer, LayerKind,
-    Note, Outline, PadShape, Placement, Point, ReadError, ReadOutcome, Segment, Severity, Side,
-    StrokeFont, Text, TextFont, MAX_INPUT_BYTES,
+    Appearance, Board, Contour, CopperItem, Detection, Graphic, Hole, InputFormat, Layer,
+    LayerKind, Note, Outline, PadShape, Placement, Point, ReadError, ReadOutcome, Segment,
+    Severity, Side, StrokeFont, SurfaceFinish, Text, TextFont, MAX_INPUT_BYTES,
 };
 use serde_json::Value;
 
@@ -31,6 +31,24 @@ const MAX_LAYERS: u64 = 64;
 const MAX_LISTED_ERRORS: usize = 20;
 /// Lengths larger than this (mm) are refused as not a real board.
 const MAX_LENGTH: f64 = 100_000.0;
+
+/// The solder mask of tscircuit's own 3D view (`#0f4f30`), opaque over the board.
+const VIEW_MASK: board_model::Color = board_model::Color {
+    r: 0x0f,
+    g: 0x4f,
+    b: 0x30,
+    opacity: Some(1.0),
+};
+/// The silkscreen of tscircuit's own 3D view: white.
+const VIEW_SILKSCREEN: board_model::Color = board_model::Color {
+    r: 0xff,
+    g: 0xff,
+    b: 0xff,
+    opacity: None,
+};
+/// The surface finish name that gives the pads of tscircuit's own 3D view (`#ffe066`); the
+/// package builder knows it.
+pub const VIEW_FINISH: &str = "tscircuit view";
 
 /// The tscircuit Circuit JSON format.
 #[derive(Clone, Copy, Debug, Default)]
@@ -394,7 +412,7 @@ impl Reader {
             });
         }
         self.notes.push(Note { severity: Severity::Info, message: "Circuit JSON stack: copper depths spread evenly through the board; unspecified copper weight uses 0.035 mm copper".into() });
-        self.notes.push(Note { severity: Severity::Info, message: "Circuit JSON unspecified or unrecognized appearance uses Dutchman defaults: FR4 edge #c8b27a, laminate #2a2f1c, solder mask #1f5f3a (opacity 0.75 with laminate), silkscreen #f2f2f2; stroke text uses Default metrics pending measurement".into() });
+        self.notes.push(Note { severity: Severity::Info, message: "Circuit JSON unspecified or unrecognized appearance uses the look of tscircuit's own 3D view: solder mask #0f4f30 (opaque), pads #ffe066, silkscreen #ffffff, board edge #386f50; stroke text uses Default metrics pending measurement".into() });
         if let Some(material) = text(board, "material") {
             self.notes.push(Note { severity: Severity::Info, message: format!("Circuit JSON board material: {material}; substrate uses the default FR4 appearance") });
         }
@@ -410,6 +428,11 @@ impl Reader {
         let names: BTreeMap<&str, &str> = of("source_component")
             .iter()
             .filter_map(|e| Some((text(e, "source_component_id")?, text(e, "name")?)))
+            .collect();
+        // The kind of each source component (`simple_led`, `simple_resistor`, ...).
+        let kinds: BTreeMap<&str, &str> = of("source_component")
+            .iter()
+            .filter_map(|e| Some((text(e, "source_component_id")?, text(e, "ftype")?)))
             .collect();
         let footprints: BTreeMap<&str, &str> = of("cad_component")
             .iter()
@@ -432,12 +455,7 @@ impl Reader {
                     None => self.bad(kind),
                 },
                 "pcb_plated_hole" => match plated_hole(e, multi) {
-                    Some((pad, slot)) => {
-                        copper.push(pad);
-                        if let Some(s) = slot {
-                            cutouts.push(s);
-                        }
-                    }
+                    Some(pad) => copper.push(pad),
                     None => self.bad(kind),
                 },
                 "pcb_via" => match (
@@ -566,6 +584,10 @@ impl Reader {
                             },
                             models: Vec::new(),
                             models_hidden: false,
+                            source_kind: text(e, "source_component_id")
+                                .and_then(|s| kinds.get(s).copied())
+                                .unwrap_or_default()
+                                .to_string(),
                             fitted: true,
                             comment: String::new(),
                         }),
@@ -648,17 +670,26 @@ impl Reader {
                 ))
             })
             .collect();
+        // Parts that link only to a mesh model by web address: OBJ, GLB and WRL are not
+        // converted, so each is drawn with its generic body.
+        let mut mesh_only = Vec::new();
+        let is_web = |file: &str| {
+            let head = file.get(..8).unwrap_or(file).to_ascii_lowercase();
+            head.starts_with("https://") || head.starts_with("http://")
+        };
         for part in &mut components {
             if let Some(cad) = cad_by_name.get(part.designator.as_str()) {
-                if let Some(file) = [
+                // A STEP model first. A mesh at a web address is not used: the mesh formats
+                // are not converted.
+                let file = [
                     "model_step_url",
                     "model_wrl_url",
                     "model_obj_url",
                     "model_glb_url",
                 ]
                 .into_iter()
-                .find_map(|key| text(cad, key))
-                {
+                .find_map(|key| text(cad, key).filter(|f| key == "model_step_url" || !is_web(f)));
+                if let Some(file) = file {
                     part.models.push(board_model::ModelRef {
                         name: file.into(),
                         source: board_model::ModelSource::External {
@@ -671,10 +702,36 @@ impl Reader {
                         color: None,
                         opacity: None,
                     });
+                } else if ["model_wrl_url", "model_obj_url", "model_glb_url"]
+                    .into_iter()
+                    .any(|key| text(cad, key).is_some_and(is_web))
+                {
+                    mesh_only.push(part.designator.clone());
                 }
             }
         }
-        let modelled = components.iter().filter(|p| p.models.is_empty()).count();
+        if !mesh_only.is_empty() {
+            let shown: Vec<&str> = mesh_only.iter().take(8).map(String::as_str).collect();
+            let more = mesh_only.len().saturating_sub(shown.len());
+            self.notes.push(Note {
+                severity: Severity::Info,
+                message: format!(
+                    "{} component(s) link only to a mesh model (OBJ, GLB or WRL), which is not \
+                     converted, so each uses its generic body: {}{}",
+                    mesh_only.len(),
+                    shown.join(", "),
+                    if more > 0 {
+                        format!(" and {more} more")
+                    } else {
+                        String::new()
+                    }
+                ),
+            });
+        }
+        let modelled = components
+            .iter()
+            .filter(|p| p.models.is_empty() && !mesh_only.contains(&p.designator))
+            .count();
         if modelled > 0 {
             self.notes.push(Note {
                 severity: Severity::Dropped,
@@ -710,14 +767,27 @@ impl Reader {
                 texts,
                 components,
                 appearance: {
-                    let mask = text(board, "solder_mask_color").and_then(color);
-                    let silk = text(board, "silkscreen_color").and_then(color);
+                    // tscircuit's own 3D view: a dark green mask (opaque, over the board),
+                    // white silkscreen and yellow-gold pads, unless the board names its own.
+                    let mask = text(board, "solder_mask_color")
+                        .and_then(color)
+                        .unwrap_or(VIEW_MASK);
+                    let silk = text(board, "silkscreen_color")
+                        .and_then(color)
+                        .unwrap_or(VIEW_SILKSCREEN);
+                    let finish = SurfaceFinish {
+                        process: VIEW_FINISH.into(),
+                        material: String::new(),
+                        color: None,
+                        thickness: None,
+                    };
                     Appearance {
-                        top_solder_mask: mask,
-                        bottom_solder_mask: mask,
-                        top_silkscreen: silk,
-                        bottom_silkscreen: silk,
-                        ..Appearance::default()
+                        top_solder_mask: Some(mask),
+                        bottom_solder_mask: Some(mask),
+                        top_silkscreen: Some(silk),
+                        bottom_silkscreen: Some(silk),
+                        top_finish: Some(finish.clone()),
+                        bottom_finish: Some(finish),
                     }
                 },
                 solder_mask_expansion: None,
@@ -899,92 +969,115 @@ fn pour_contour(e: &Value) -> Option<Contour> {
     }
 }
 
-/// A plated hole as a pad on every copper layer, plus a board opening when the drill is not
-/// round (the board model's pad drill is a diameter).
-fn plated_hole(e: &Value, multi: usize) -> Option<(CopperItem, Option<Contour>)> {
+/// A plated hole as a pad on every copper layer. The hole belongs to the pad (a round hole, or a
+/// slot turned with the pad's own `ccw_rotation`), so the board is cut, the barrel plated and
+/// the copper drawn from the one element. A drill that is off the pad's center keeps the
+/// copper where it is and moves the pad's center to the drill (the board model's pad hole is
+/// at its pad's center), drawn as a polygon pad.
+fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
     let at = xy(e)?;
     let shape = text(e, "shape")?;
-    let offset = Point {
-        x: at.x + length(e, "hole_offset_x").unwrap_or(0.0),
-        y: at.y + length(e, "hole_offset_y").unwrap_or(0.0),
+    let offset = (
+        length(e, "hole_offset_x").unwrap_or(0.0),
+        length(e, "hole_offset_y").unwrap_or(0.0),
+    );
+    let tented = if e
+        .get("is_covered_with_solder_mask")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        [Some(true), Some(true)]
+    } else {
+        [None, None]
     };
-    let pad = |shape: PadShape, size_x: f64, size_y: f64, rotation: f64, drill: Option<f64>| {
-        CopperItem::Pad {
-            layer: multi,
-            at,
-            shape,
-            size_x,
-            size_y,
-            rotation_deg: rotation,
-            hole: drill.map(|diameter| board_model::Hole::Round { diameter }),
-            bottom: None,
-            tented: [None, None],
-            mask_expansion: [None, None],
-            plated: drill.is_some(),
-            owner: None,
-        }
-    };
-    match shape {
+    // The pad, its turn and its hole (the hole's own turn is relative to the pad's).
+    let (pad_shape, size_x, size_y, rotation, hole, contour) = match shape {
         "circle" => {
             let d = length(e, "outer_diameter")?;
-            Some((
-                pad(
-                    PadShape::Round,
-                    d,
-                    d,
-                    0.0,
-                    Some(length(e, "hole_diameter")?),
-                ),
-                None,
-            ))
+            (
+                PadShape::Round,
+                d,
+                d,
+                0.0,
+                Hole::Round {
+                    diameter: length(e, "hole_diameter")?,
+                },
+                circle(at, d / 2.0),
+            )
         }
         "oval" | "pill" => {
             let (w, h) = (length(e, "outer_width")?, length(e, "outer_height")?);
-            let slot = pill(at, length(e, "hole_width")?, length(e, "hole_height")?, 0.0);
-            Some((pad(PadShape::Oval, w, h, 0.0, None), Some(slot)))
+            let turn = angle(e, "ccw_rotation").unwrap_or(0.0);
+            let (hole, _) = Hole::slot(length(e, "hole_height")?, length(e, "hole_width")?, 0.0);
+            (PadShape::Oval, w, h, turn, hole, pill(at, w, h, turn))
         }
         "circular_hole_with_rect_pad" => {
-            let drill = length(e, "hole_diameter")?;
-            let rotation = angle(e, "rect_ccw_rotation").unwrap_or(0.0);
-            let item = pad(
-                rect_shape(
-                    e,
-                    length(e, "rect_pad_width")?,
-                    length(e, "rect_pad_height")?,
-                ),
-                length(e, "rect_pad_width")?,
-                length(e, "rect_pad_height")?,
-                rotation,
-                None,
-            );
-            // An offset drill cannot be a pad drill (the pad's drill is at its center).
-            let hole = circle(offset, drill / 2.0);
-            Some((item, Some(hole)))
+            let (w, h) = (length(e, "rect_pad_width")?, length(e, "rect_pad_height")?);
+            let turn = angle(e, "rect_ccw_rotation").unwrap_or(0.0);
+            let diameter = length(e, "hole_diameter")?;
+            let corner = length(e, "rect_border_radius").unwrap_or(0.0);
+            (
+                rect_shape(e, w, h),
+                w,
+                h,
+                turn,
+                Hole::Round { diameter },
+                rect(at, w, h, turn, corner),
+            )
         }
         "pill_hole_with_rect_pad" | "rotated_pill_hole_with_rect_pad" => {
-            let rotation = angle(e, "rect_ccw_rotation").unwrap_or(0.0);
-            let hole_rotation = angle(e, "hole_ccw_rotation").unwrap_or(0.0);
-            let item = pad(
-                rect_shape(
-                    e,
-                    length(e, "rect_pad_width")?,
-                    length(e, "rect_pad_height")?,
-                ),
-                length(e, "rect_pad_width")?,
-                length(e, "rect_pad_height")?,
-                rotation,
-                None,
-            );
-            let slot = pill(
-                offset,
-                length(e, "hole_width")?,
+            let (w, h) = (length(e, "rect_pad_width")?, length(e, "rect_pad_height")?);
+            let turn = angle(e, "rect_ccw_rotation").unwrap_or(0.0);
+            let hole_turn = angle(e, "hole_ccw_rotation").unwrap_or(turn);
+            let (hole, _) = Hole::slot(
                 length(e, "hole_height")?,
-                hole_rotation,
+                length(e, "hole_width")?,
+                hole_turn - turn,
             );
-            Some((item, Some(slot)))
+            let corner = length(e, "rect_border_radius").unwrap_or(0.0);
+            (
+                rect_shape(e, w, h),
+                w,
+                h,
+                turn,
+                hole,
+                rect(at, w, h, turn, corner),
+            )
         }
-        _ => None,
+        _ => return None,
+    };
+    if offset.0.abs() < 1e-9 && offset.1.abs() < 1e-9 {
+        return Some(CopperItem::Pad {
+            layer: multi,
+            at,
+            shape: pad_shape,
+            size_x,
+            size_y,
+            rotation_deg: rotation,
+            hole: Some(hole),
+            bottom: None,
+            tented,
+            mask_expansion: [None, None],
+            plated: true,
+            owner: None,
+        });
     }
+    let drill_at = Point {
+        x: at.x + offset.0,
+        y: at.y + offset.1,
+    };
+    Some(CopperItem::PolygonPad {
+        layer: multi,
+        at: drill_at,
+        shapes: vec![contour],
+        // A polygon pad's hole is turned in board coordinates.
+        hole: Some(hole.turned(rotation)),
+        bottom: None,
+        tented,
+        mask_expansion: [None, None],
+        plated: true,
+        owner: None,
+    })
 }
 
 /// A rectangular pad's shape: plain, or with rounded corners when the element gives a corner
