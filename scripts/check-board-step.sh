@@ -96,18 +96,21 @@ for board in "${boards[@]}"; do
   esac
   dir="$work/$name"
   echo "== $name"
-  # The outline's width and height, and the thickness, in mm.
+  # The outline's width and height, and the board body's thickness, in mm. A KiCad body is the core
+  # KiCad itself exports (docs/kicad-stackup.md): the stack-up's dielectrics and inner copper, or the
+  # board thickness less 0.09 mm when there is no stack-up.
   case "$name" in
     altium-four-layer|altium-four-layer-planes|altium-plane-polygon-connect|altium-all-features|altium-vias-blind-buried) width=50; height=30; thickness=1.8122 ;;
-    kicad-four-layer|kicad-k10-four-layer) width=50; height=30; thickness=1.2 ;;
-    kicad-text-justify) width=96; height=432; thickness=1.6 ;;
-    kicad-text-strings) width=96; height=144; thickness=1.6 ;;
-    kicad-text-knockout) width=30; height=20; thickness=1.6 ;;
-    kicad-k10-text-vars) width=100; height=80; thickness=1.6 ;;
-    kicad-k10-all-features) width=100; height=70; thickness=1.6 ;;
-    open-GB-CARTPP-XC) width=80; height=55; thickness=1.0 ;;
-    open-Franzininho-DIY) width=51.0675; height=30.03; thickness=1.6 ;;
+    kicad-four-layer|kicad-k10-four-layer) width=50; height=30; thickness=1.11 ;;
+    kicad-text-justify) width=96; height=432; thickness=1.51 ;;
+    kicad-text-strings) width=96; height=144; thickness=1.51 ;;
+    kicad-text-knockout) width=30; height=20; thickness=1.51 ;;
+    kicad-k10-text-vars) width=100; height=80; thickness=1.51 ;;
+    kicad-k10-all-features) width=100; height=70; thickness=1.51 ;;
+    open-GB-CARTPP-XC) width=80; height=55; thickness=0.91 ;;
+    open-Franzininho-DIY) width=51.0675; height=30.03; thickness=1.51 ;;
     open-*) echo "::error::no expected size for $name"; failed=1; continue ;;
+    kicad-*) width=50; height=30; thickness=1.51 ;;
     *) width=50; height=30; thickness=1.6 ;;
   esac
   "$module" read "$board" --out "$dir" --json > "$work/$name.manifest.json"
