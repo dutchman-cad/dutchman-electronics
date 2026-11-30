@@ -2334,3 +2334,34 @@ fn circle_overlay_holes_have_exact_arcs() -> Result<(), Box<dyn std::error::Erro
     );
     Ok(())
 }
+
+/// Compare every coordinate and arc annotation, including drilled pad and via bores.
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_overlays_are_byte_identical_to_main() -> Result<(), Box<dyn std::error::Error>> {
+    for (name, expected) in [
+        (
+            "via-default-open",
+            include_str!("expectations/via-default-open-overlays.json"),
+        ),
+        (
+            "one-thru-hole-pads",
+            include_str!("expectations/one-thru-hole-pads-overlays.json"),
+        ),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../kicad-pcb/tests/boards")
+            .join(format!("{name}.kicad_pcb"));
+        let package = dutchman_electronics::package::build(
+            &path,
+            &std::fs::read(&path)?,
+            &[],
+            &[],
+            dutchman_electronics::overlay::Copper::Outer,
+        )?;
+        let manifest = package.manifest;
+        let bytes = serde_json::to_vec(&manifest["overlays"])?;
+        assert_eq!(bytes, expected.trim_end().as_bytes(), "{name}");
+    }
+    Ok(())
+}

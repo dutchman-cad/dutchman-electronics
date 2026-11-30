@@ -2565,9 +2565,9 @@ fn bottom_pad_geometry_controls_copper_finish_and_openings() {
     }
     let mut b = board(vec![item], vec![]);
     b.outline.outer = square(0.0, 0.0, 10.0, 10.0);
-    // A pad's drill is approximated by a regular 96-gon of radius 0.5 (PAD_CIRCLE_SIDES).
+    // The drill is approximated by a regular 32-gon of radius 0.5.
     // Its area is n*r^2*sin(2*pi/n)/2.
-    let hole_area = 96.0 * 0.25 * (2.0 * PI / 96.0).sin() / 2.0;
+    let hole_area = 32.0 * 0.25 * (2.0 * PI / 32.0).sin() / 2.0;
     for polygon in [false, true] {
         if polygon {
             b.copper = vec![CopperItem::PolygonPad {
@@ -3695,7 +3695,7 @@ fn knockout_fixture_draws_a_grown_box_with_letter_openings() {
     assert_eq!(before.strokes, text::draw(&copied).unwrap().strokes);
 }
 
-/// A bare pad on the top layer: its copper area as drawn.
+/// A bare pad on the top layer, drawn with Circuit JSON's resolution policy.
 fn pad_area(
     shape: PadShape,
     size_x: f64,
@@ -3717,12 +3717,25 @@ fn pad_area(
         tented: [None, None],
         mask_expansion: [None, None],
     };
-    let (list, _) = overlays(&board(vec![pad], vec![]), 1.6, "Board");
+    let (list, _) = overlays_with_system_fonts_and_budget(
+        &board(vec![pad], vec![]),
+        &[],
+        1.6,
+        "Board",
+        Copper::Outer,
+        Mask::Conformal,
+        MAX_TEXT_SEGMENTS,
+        MAX_HOLE_VERTICES,
+        MAX_SOLID_FACES,
+        false,
+        true,
+        &SystemFonts::default(),
+    );
     area(named(&list, "Finish top"))
 }
 
 #[test]
-fn round_and_pill_pads_and_their_holes_hold_the_true_area_to_a_tenth_of_a_percent() {
+fn tscircuit_round_and_pill_pads_and_their_holes_hold_the_true_area_to_a_tenth_of_a_percent() {
     use board_model::Hole;
     let within = |got: f64, want: f64| {
         assert!(
@@ -4335,15 +4348,21 @@ fn kicad_plated_pad_bore_uses_the_inset_drill_circle() {
 
 #[test]
 fn minimum_pad_sides_preserve_chords_and_matching_holes() {
-    let coarse = Geometry {
-        chord: CHORD,
-        min_sides: MIN_CIRCLE_SIDES,
-        pad_sides: MIN_CIRCLE_SIDES,
+    let coarse = Geometry::for_format(false, false);
+    let fine = Geometry::for_format(false, true);
+    assert_eq!(Geometry::for_format(true, false).pad_sides, 32.0);
+    let via = Geometry {
+        min_sides: fine.pad_sides,
+        ..fine
     };
-    let fine = Geometry {
-        pad_sides: PAD_CIRCLE_SIDES,
-        ..coarse
-    };
+    assert_eq!(
+        via.circle(Point::default(), 0.3)
+            .unwrap()
+            .exterior()
+            .0
+            .len(),
+        97
+    );
     let at = Point { x: 0.0, y: 0.0 };
     assert_eq!(coarse.arc_steps(0.1, 360.0), 32);
     assert_eq!(fine.arc_steps(0.1, 360.0), 32);
@@ -4508,7 +4527,7 @@ fn custom_pad_mask_uses_the_selected_chord_budget() {
         }],
     };
     for by in [0.0, 0.05] {
-        let shapes = grown_with_geometry(&c, by, &Geometry { chord: KICAD_CHORD });
+        let shapes = grown_with_geometry(&c, by, &Geometry::for_format(true, false));
         let outer = shapes.last().unwrap().exterior();
         for pair in outer.0.windows(2) {
             let [a, b] = pair else { continue };

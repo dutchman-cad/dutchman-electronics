@@ -195,8 +195,8 @@ const MAX_MASK_EXPANSION: f64 = 2.0;
 const SPAN_TOLERANCE: f64 = 1e-6;
 /// The fewest sides a whole circle is drawn with, so small vias and tracks stay round.
 const MIN_CIRCLE_SIDES: f64 = 32.0;
-/// The fewest sides a round pad, a pad's round hole or a slot's half circle is drawn with: an
-/// inscribed polygon of 96 sides holds 99.93 percent of the circle's area (32 sides hold 99.36).
+/// Circuit JSON only: minimum resolution for round pads, holes, slots and vias.
+/// A 96-side polygon holds 99.93 percent of a circle's area (32 sides hold 99.36).
 const PAD_CIRCLE_SIDES: f64 = 96.0;
 
 fn coord(p: Point) -> Coord {
@@ -212,7 +212,7 @@ fn arc_steps(radius: f64, sweep_deg: f64) -> usize {
     Geometry {
         chord: CHORD,
         min_sides: MIN_CIRCLE_SIDES,
-        pad_sides: PAD_CIRCLE_SIDES,
+        pad_sides: MIN_CIRCLE_SIDES,
     }
     .arc_steps(radius, sweep_deg)
 }
@@ -222,7 +222,7 @@ fn arc_points(center: Point, radius: f64, start_deg: f64, sweep_deg: f64, out: &
     Geometry {
         chord: CHORD,
         min_sides: MIN_CIRCLE_SIDES,
-        pad_sides: PAD_CIRCLE_SIDES,
+        pad_sides: MIN_CIRCLE_SIDES,
     }
     .arc_points(center, radius, start_deg, sweep_deg, out)
 }
@@ -300,7 +300,7 @@ fn circle(center: Point, radius: f64) -> Option<Polygon> {
     Geometry {
         chord: CHORD,
         min_sides: MIN_CIRCLE_SIDES,
-        pad_sides: PAD_CIRCLE_SIDES,
+        pad_sides: MIN_CIRCLE_SIDES,
     }
     .circle(center, radius)
 }
@@ -311,7 +311,7 @@ fn stroke(a: Point, b: Point, width: f64) -> Option<Polygon> {
     Geometry {
         chord: CHORD,
         min_sides: MIN_CIRCLE_SIDES,
-        pad_sides: PAD_CIRCLE_SIDES,
+        pad_sides: MIN_CIRCLE_SIDES,
     }
     .stroke(a, b, width)
 }
@@ -338,7 +338,7 @@ fn turned(center: Point, dx: f64, dy: f64, deg: f64) -> Point {
 /// A contour grown outwards by `by`: the contour itself plus a round-ended stroke `2 * by` wide
 /// along every edge, whose union is the contour offset by `by` (to within [`CHORD`]).
 fn grown(c: &Contour, by: f64) -> Vec<Polygon> {
-    grown_with_geometry(c, by, &Geometry { chord: CHORD })
+    grown_with_geometry(c, by, &Geometry::for_format(false, false))
 }
 
 fn grown_with_geometry(c: &Contour, by: f64, geometry: &Geometry) -> Vec<Polygon> {
@@ -373,7 +373,12 @@ fn grown_with_geometry(c: &Contour, by: f64, geometry: &Geometry) -> Vec<Polygon
 }
 
 fn contour(c: &Contour) -> Option<Polygon> {
-    Geometry { chord: CHORD }.contour(c)
+    Geometry {
+        chord: CHORD,
+        min_sides: MIN_CIRCLE_SIDES,
+        pad_sides: MIN_CIRCLE_SIDES,
+    }
+    .contour(c)
 }
 
 /// Like [`contour`], but the polygon always covers the true region the contour encloses: every
@@ -981,7 +986,12 @@ fn mask_outline(board: &Board, kicad: bool) -> (Option<MultiPolygon>, Pile, usiz
     // STEP sheets use the same fine chord budget as KiCad copper and ink.
     let draw = |c: &Contour| {
         if kicad {
-            Geometry { chord: KICAD_CHORD }.contour(c)
+            Geometry {
+                chord: KICAD_CHORD,
+                min_sides: MIN_CIRCLE_SIDES,
+                pad_sides: MIN_CIRCLE_SIDES,
+            }
+            .contour(c)
         } else {
             contour_covering(c)
         }
@@ -1192,18 +1202,10 @@ fn overlays_with_system_fonts_and_budget(
     hole_budget: usize,
     face_budget: usize,
     kicad: bool,
-    fine_vias: bool,
+    tscircuit: bool,
     system: &SystemFonts,
 ) -> (Vec<Value>, Vec<Value>) {
-    let geometry = Geometry {
-        chord: if kicad { KICAD_CHORD } else { CHORD },
-        min_sides: MIN_CIRCLE_SIDES,
-        pad_sides: if kicad {
-            MIN_CIRCLE_SIDES
-        } else {
-            PAD_CIRCLE_SIDES
-        },
-    };
+    let geometry = Geometry::for_format(kicad, tscircuit);
     let arc_scope = arcs::Scope::new();
     let mut local_fonts = Vec::new();
     let mut local_notes = Vec::new();
@@ -1408,11 +1410,7 @@ fn overlays_with_system_fonts_and_budget(
                     layers: span,
                 } => {
                     let via_geometry = Geometry {
-                        min_sides: if fine_vias {
-                            PAD_CIRCLE_SIDES
-                        } else {
-                            MIN_CIRCLE_SIDES
-                        },
+                        min_sides: geometry.pad_sides,
                         ..geometry
                     };
                     match via_geometry.circle(*at, diameter / 2.0) {
@@ -2397,7 +2395,7 @@ fn overlays_with_system_fonts_and_budget(
                 &b.shape,
                 if kicad {
                     KICAD_THIN
-                } else if matches!(b.kind, "copper" | "finish") {
+                } else if tscircuit && matches!(b.kind, "copper" | "finish") {
                     thin::THIN / 10.0
                 } else {
                     thin::THIN
@@ -2697,6 +2695,18 @@ struct Geometry {
     pad_sides: f64,
 }
 impl Geometry {
+    fn for_format(kicad: bool, tscircuit: bool) -> Self {
+        Self {
+            chord: if kicad { KICAD_CHORD } else { CHORD },
+            min_sides: MIN_CIRCLE_SIDES,
+            pad_sides: if tscircuit {
+                PAD_CIRCLE_SIDES
+            } else {
+                MIN_CIRCLE_SIDES
+            },
+        }
+    }
+
     fn contour(&self, c: &Contour) -> Option<Polygon> {
         let mut ring = Vec::new();
         for segment in &c.segments {

@@ -1,7 +1,5 @@
 //! Frozen package bytes from main 94bdaf228106681ea7db5162dfe614094dbaab32 (before the stack change),
 //! with `manifest.json` regenerated once for the overlay arc annotations (`outer_arcs`, `holes_arcs`).
-//! Manifest hashes also include the shared 96-sided round pads, pad holes and slots,
-//! and finer copper thinning from the tscircuit branch; STEP hashes are unchanged.
 //! When an Altium output change is intended, regenerate with
 //! `cargo test -p dutchman-electronics --test altium_identity -- --ignored --nocapture`.
 #![cfg(feature = "altium")]

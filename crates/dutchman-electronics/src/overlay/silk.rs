@@ -206,7 +206,11 @@ mod tests {
 
     #[test]
     fn measured_line_sides_and_areas() {
-        let geometry = Geometry { chord: 0.00001 };
+        let geometry = Geometry {
+            chord: 0.00001,
+            min_sides: super::super::MIN_CIRCLE_SIDES,
+            pad_sides: super::super::MIN_CIRCLE_SIDES,
+        };
         for (width, area, height) in [(0.15, 0.760318063, 0.15), (0.2, 1.011929765, 0.196158)] {
             let p = stroke(
                 &geometry,
@@ -232,7 +236,11 @@ mod tests {
 
     #[test]
     fn measured_arc_and_circle_ink() {
-        let geometry = Geometry { chord: 0.00001 };
+        let geometry = Geometry {
+            chord: 0.00001,
+            min_sides: super::super::MIN_CIRCLE_SIDES,
+            pad_sides: super::super::MIN_CIRCLE_SIDES,
+        };
         for (width, expected) in [(0.15, 1.160149479), (0.2, 1.567041529)] {
             let ink = arc_stroke(
                 &geometry,
@@ -270,7 +278,11 @@ mod tests {
 
     #[test]
     fn invalid_strokes_produce_no_polygon() {
-        let geometry = Geometry { chord: 0.0005 };
+        let geometry = Geometry {
+            chord: 0.0005,
+            min_sides: super::super::MIN_CIRCLE_SIDES,
+            pad_sides: super::super::MIN_CIRCLE_SIDES,
+        };
         let a = Point { x: 0.0, y: 0.0 };
         for width in [0.0, -1.0, f64::NAN, f64::INFINITY] {
             assert!(stroke(&geometry, a, a, width).is_none());
