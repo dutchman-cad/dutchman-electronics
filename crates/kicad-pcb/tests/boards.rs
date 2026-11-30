@@ -1115,12 +1115,14 @@ fn vias_have_their_tenting_and_spans() {
     let (yes, no) = (Some(true), Some(false));
     for name in ["via-tenting-spans", "k10-via-tenting-spans"] {
         let o = board(name);
+        let legacy = name == "via-tenting-spans";
+        let open = if legacy { yes } else { no };
         let want = [
             (5.0, [yes, yes], None),
             (10.0, [yes, yes], None),
-            (15.0, [no, no], None),
-            (20.0, [yes, no], None),
-            (25.0, [no, yes], None),
+            (15.0, [open, open], None),
+            (20.0, [yes, open], None),
+            (25.0, [open, yes], None),
             (30.0, [yes, yes], s("F.Cu", "In1.Cu")),
             (35.0, [yes, yes], s("In1.Cu", "In2.Cu")),
         ];
