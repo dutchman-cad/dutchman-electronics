@@ -358,30 +358,7 @@ fn grown(c: &Contour, by: f64) -> Vec<Polygon> {
 }
 
 fn contour(c: &Contour) -> Option<Polygon> {
-    let mut ring = Vec::new();
-    for segment in &c.segments {
-        match *segment {
-            Segment::Line { from, .. } => ring.push(coord(from)),
-            Segment::Arc {
-                center,
-                radius,
-                start_deg,
-                ..
-            } => {
-                if !(radius.is_finite() && radius > 0.0) {
-                    return None;
-                }
-                arc_points(
-                    center,
-                    radius,
-                    start_deg,
-                    segment.sweep_deg().unwrap_or(360.0),
-                    &mut ring,
-                );
-            }
-        }
-    }
-    polygon(ring)
+    Geometry { chord: CHORD }.contour(c)
 }
 
 /// Like [`contour`], but the polygon always covers the true region the contour encloses: every
@@ -1470,11 +1447,18 @@ fn overlays_with_system_fonts_and_budget(
                             }
                         };
                     }
-                    bottom_shapes = bottom
-                        .map(|outlines| outlines.iter().filter_map(contour).collect::<Vec<_>>());
+                    bottom_shapes = bottom.map(|outlines| {
+                        outlines
+                            .iter()
+                            .filter_map(|c| geometry.contour(c))
+                            .collect::<Vec<_>>()
+                    });
                     (
                         *layer,
-                        outlines.iter().filter_map(contour).collect(),
+                        outlines
+                            .iter()
+                            .filter_map(|c| geometry.contour(c))
+                            .collect(),
                         true,
                         hole.map(|h| geometry.hole_polygon(*at, 0.0, h)),
                     )
@@ -2569,6 +2553,33 @@ struct Geometry {
     chord: f64,
 }
 impl Geometry {
+    fn contour(&self, c: &Contour) -> Option<Polygon> {
+        let mut ring = Vec::new();
+        for segment in &c.segments {
+            match *segment {
+                Segment::Line { from, .. } => ring.push(coord(from)),
+                Segment::Arc {
+                    center,
+                    radius,
+                    start_deg,
+                    ..
+                } => {
+                    if !(radius.is_finite() && radius > 0.0) {
+                        return None;
+                    }
+                    self.arc_points(
+                        center,
+                        radius,
+                        start_deg,
+                        segment.sweep_deg().unwrap_or(360.0),
+                        &mut ring,
+                    );
+                }
+            }
+        }
+        polygon(ring)
+    }
+
     fn arc_steps(&self, radius: f64, sweep_deg: f64) -> usize {
         let step = if radius > self.chord {
             2.0 * (1.0 - self.chord / radius).acos()

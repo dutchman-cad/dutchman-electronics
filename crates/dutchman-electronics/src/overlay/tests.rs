@@ -3995,6 +3995,84 @@ fn source_arcs_survive_fine_geometry_and_thinned_strokes() {
             assert_eq!(arcs.len(), count);
             for arc in arcs {
                 assert!((arc["radius"].as_f64().unwrap() - radius).abs() < 1e-9);
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_embedded_font_preserves_the_pen_bearing_and_baseline() {
+    use board_model::InputFormat;
+    let input = include_bytes!("../../../kicad-pcb/tests/boards/embedded-font.kicad_pcb");
+    let read = kicad_pcb::KiCad.read(input).unwrap();
+    let regular = &read.board.texts[0];
+    let font = read.fonts.iter().find(|f| f.serves(&regular.font)).unwrap();
+    let outlined = super::text::outline(regular, &font.data, 100_000)
+        .unwrap_or_else(|_| panic!("embedded font failed"))
+        .unwrap();
+    // The straight stem of Regular's R starts at x=110.195394 and its
+    // baseline is y=-110.830000 in KiCad 10.0.8's STEP export.
+    let left = outlined
+        .areas
+        .iter()
+        .flat_map(|p| p.exterior().0.iter())
+        .map(|p| p.x)
+        .fold(f64::INFINITY, f64::min);
+    assert!((left - 110.195394).abs() < 0.001, "{left}");
+    let first = outlined.areas.first().unwrap();
+    let bottom = first
+        .exterior()
+        .0
+        .iter()
+        .map(|p| p.y)
+        .fold(f64::INFINITY, f64::min);
+    assert!((bottom + 110.83).abs() < 0.001, "{bottom}");
+}
+
+#[test]
+fn custom_pad_arcs_keep_the_kicad_chord_limit() {
+    let c = board_model::Contour {
+        segments: vec![board_model::Segment::Arc {
+            center: Point { x: 0.0, y: 0.0 },
+            radius: 1.5,
+            start_deg: 0.0,
+            end_deg: 360.0,
+            clockwise: false,
+        }],
+    };
+    let fine = super::Geometry {
+        chord: super::KICAD_CHORD,
+    }
+    .contour(&c)
+    .unwrap();
+    let coarse = super::contour(&c).unwrap();
+    assert!(fine.exterior().0.len() > coarse.exterior().0.len());
+    for pair in fine.exterior().0.windows(2) {
+        let mid = (pair[0] + pair[1]) / 2.0;
+        assert!(1.5 - mid.x.hypot(mid.y) <= 0.0005 + 1e-9);
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn controlled_silk_step_boards_keep_their_known_dimensions() {
+    use board_model::InputFormat;
+    for kind in ["line", "text", "arc", "join"] {
+        for width in [15, 20] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+                "../kicad-pcb/tests/boards/silk-step-{kind}-{width}.kicad_pcb"
+            ));
+            let read = kicad_pcb::KiCad
+                .read(&std::fs::read(path).unwrap())
+                .unwrap();
+            assert!((read.board.thickness.unwrap() - 1.6).abs() < 0.001);
+            if kind == "text" {
+                let text = &read.board.texts[0];
+                assert_eq!(text.content, "|");
+                assert!((text.height - 2.0).abs() < 0.001);
+                let drawn = super::text::draw(text).unwrap();
+                assert!((drawn.pen - f64::from(width) / 100.0).abs() < 0.001);
+            } else {
+                assert_eq!(
+                    read.board.graphics.len(),
+                    if kind == "join" { 2 } else { 1 }
+                );
             }
         }
     }

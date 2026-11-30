@@ -1,0 +1,7 @@
+(kicad_pcb (version 20241229) (generator "dutchman-test")
+(general (thickness 1.6))
+(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (25 "Edge.Cuts" user))
+(gr_rect (start 100 100) (end 150 140) (stroke (width 0.1) (type default)) (fill none) (layer "Edge.Cuts"))
+(gr_line (start 110 110) (end 115 110) (stroke (width 0.2) (type default)) (layer "F.SilkS"))
+(gr_line (start 115 110) (end 115 115) (stroke (width 0.2) (type default)) (layer "F.SilkS"))
+)
