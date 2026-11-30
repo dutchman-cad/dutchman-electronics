@@ -77,6 +77,20 @@ impl InputFormat for KiCad {
 /// Reads a board file like [`KiCad`]'s `read`, filling in its texts' text variables with what
 /// `variables` adds to the board file (its file name and its project's variables).
 pub fn read_with(bytes: &[u8], variables: &Variables) -> Result<ReadOutcome, ReadError> {
+    read_for_display(bytes, variables, false)
+}
+
+/// Reads texts as KiCad STEP displays them: board-level properties are not expanded.
+/// The ordinary reader retains the editor display behavior.
+pub fn read_for_step(bytes: &[u8], variables: &Variables) -> Result<ReadOutcome, ReadError> {
+    read_for_display(bytes, variables, true)
+}
+
+fn read_for_display(
+    bytes: &[u8],
+    variables: &Variables,
+    step: bool,
+) -> Result<ReadOutcome, ReadError> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(ReadError::TooLarge { bytes: bytes.len() });
     }
@@ -87,7 +101,7 @@ pub fn read_with(bytes: &[u8], variables: &Variables) -> Result<ReadOutcome, Rea
             "the file does not start with (kicad_pcb".into(),
         ));
     }
-    Ok(reader::read(root, variables))
+    Ok(reader::read(root, variables, step))
 }
 
 #[cfg(test)]

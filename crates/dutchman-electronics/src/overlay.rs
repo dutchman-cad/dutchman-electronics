@@ -962,12 +962,20 @@ struct Built {
 /// The board's outer contour as a polygon (`None` when it cannot be drawn), its drawable cutouts
 /// gathered (united when the mask is cut; at most [`MAX_ITEMS`]), how many cutouts could not be
 /// drawn, and how many were past the cap.
-fn mask_outline(board: &Board) -> (Option<MultiPolygon>, Pile, usize, usize) {
-    let outer = contour_covering(&board.outline.outer);
+fn mask_outline(board: &Board, kicad: bool) -> (Option<MultiPolygon>, Pile, usize, usize) {
+    // STEP sheets use the same fine chord budget as KiCad copper and ink.
+    let draw = |c: &Contour| {
+        if kicad {
+            Geometry { chord: KICAD_CHORD }.contour(c)
+        } else {
+            contour_covering(c)
+        }
+    };
+    let outer = draw(&board.outline.outer);
     let mut bad = 0usize;
     let mut cuts = Pile::default();
     for c in board.outline.cutouts.iter().take(MAX_ITEMS) {
-        cuts.add(contour_covering(c), &mut bad);
+        cuts.add(draw(c), &mut bad);
     }
     let outline = outer.map(|p| MultiPolygon::new(vec![p]));
     let over = board.outline.cutouts.len().saturating_sub(MAX_ITEMS);
@@ -1176,6 +1184,7 @@ fn overlays_with_system_fonts_and_budget(
     // the faces and inner layers its span covers. The board part and the plating keep the real
     // hole.
     let mut holes = Pile::default();
+    let mut ink_holes = Pile::default();
     // Vias drawn tented because the file does not say.
     let mut guessed_tenting = 0usize;
     let mut unshrunk = 0usize;
@@ -1642,6 +1651,22 @@ fn overlays_with_system_fonts_and_budget(
                     }
                 }
             }
+            if kicad {
+                let ink_hole = match item {
+                    CopperItem::Pad {
+                        at,
+                        hole: Some(Hole::Round { diameter }),
+                        ..
+                    }
+                    | CopperItem::PolygonPad {
+                        at,
+                        hole: Some(Hole::Round { diameter }),
+                        ..
+                    } => silk::drill(*at, *diameter / 2.0),
+                    _ => hole.clone(),
+                };
+                ink_holes.polygons.extend(ink_hole);
+            }
             holes.polygons.extend(hole);
             bad
         });
@@ -1726,7 +1751,19 @@ fn overlays_with_system_fonts_and_budget(
         texts.cut = texts.cut.saturating_add(drawn.cut);
         let (mut added, mut failed) = (0usize, 0usize);
         let mut glyph_ink = Vec::new();
-        let mut segment = |a: Point, b: Point| match geometry.stroke(a, b, drawn.pen) {
+        let ink_stroke = |a, b| {
+            if kicad
+                && board
+                    .layers
+                    .get(t.layer)
+                    .is_some_and(|l| l.kind == LayerKind::Silkscreen)
+            {
+                silk::stroke(&geometry, a, b, drawn.pen)
+            } else {
+                geometry.stroke(a, b, drawn.pen)
+            }
+        };
+        let mut segment = |a: Point, b: Point| match ink_stroke(a, b) {
             Some(p) => {
                 if t.knockout {
                     glyph_ink.push(p);
@@ -1816,7 +1853,18 @@ fn overlays_with_system_fonts_and_budget(
             }
             Graphic::Line {
                 from, to, width, ..
-            } => geometry.stroke(*from, *to, *width).into_iter().collect(),
+            } => if kicad
+                && board
+                    .layers
+                    .get(l)
+                    .is_some_and(|l| l.kind == LayerKind::Silkscreen)
+            {
+                silk::stroke(&geometry, *from, *to, *width)
+            } else {
+                geometry.stroke(*from, *to, *width)
+            }
+            .into_iter()
+            .collect(),
             Graphic::Arc {
                 center,
                 radius,
@@ -1824,7 +1872,18 @@ fn overlays_with_system_fonts_and_budget(
                 end_deg,
                 width,
                 ..
-            } => geometry.arc_stroke(*center, *radius, *start_deg, *end_deg, *width),
+            } => {
+                if kicad
+                    && board
+                        .layers
+                        .get(l)
+                        .is_some_and(|l| l.kind == LayerKind::Silkscreen)
+                {
+                    silk::arc_stroke(&geometry, *center, *radius, *start_deg, *end_deg, *width)
+                } else {
+                    geometry.arc_stroke(*center, *radius, *start_deg, *end_deg, *width)
+                }
+            }
         };
         if shapes.is_empty()
             && emptied_before == hole_counts.emptied
@@ -1859,7 +1918,7 @@ fn overlays_with_system_fonts_and_budget(
     let mut out = Vec::new();
     let mut notes = Vec::new();
     // The board's face for the solder mask: its outer contour, arcs included, minus its cutouts.
-    let (outline, cutouts, bad_cutouts, over_cutouts) = mask_outline(board);
+    let (outline, cutouts, bad_cutouts, over_cutouts) = mask_outline(board, kicad);
     if bad_cutouts > 0 {
         notes.push(json!({
             "severity": "Dropped",
@@ -2006,7 +2065,8 @@ fn overlays_with_system_fonts_and_budget(
                 &text,
             );
             let silk = if kicad {
-                silk
+                // The STEP ink is clipped by pad drills, not by mask openings.
+                silk.difference_fast(&ink_holes.union())
             } else {
                 silk.difference_fast(&drilled)
                     .difference_fast(via_drill.as_ref().unwrap_or(&open_drill))
@@ -2543,6 +2603,7 @@ fn overlays_with_system_fonts_and_budget(
 mod newstroke;
 mod system_fonts;
 pub use system_fonts::SystemFonts;
+mod silk;
 mod text;
 mod thin;
 
