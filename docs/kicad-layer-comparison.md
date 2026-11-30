@@ -28,14 +28,14 @@ For `one-resistor`, pad area 1.710 mm2 times 0.040 mm gives the measured
 
 KiCad geometry uses a 0.0005 mm chord limit and 0.0001 mm thinning limit
 instead of the shared 0.020/0.005 mm limits. Most copper outline failures
-were polygon approximation, not missing copper. The silk lane extends that fine chord limit to contour-based custom pads.
+were polygon approximation, not missing copper. We extend that fine chord limit to contour-based custom pads.
 
 Text centers on its advance width. Centering the visible ink instead moved
 `R1` by 0.030238 mm at 1.27 mm height: its measured left edge is
 123.987618, while main emitted 123.957381. Symmetric H-only samples did not
 expose this error. Left/right justification retains its measured rules.
 
-The following numbers describe the #208 baseline; the silk-lane measurements
+The following numbers describe the #208 baseline; the silkscreen measurements
 below supersede its TrueType and custom-pad values. Failures are not waived:
 
 - Ordinary stroke ink still differs from KiCad's faceted ink. For example,
@@ -73,7 +73,7 @@ models, so expects zero bodies. Cadmpeg accepts them; SolidCraft imports and
 reopens one closed 34-face body of 92.9768 mm3 from each. This is a script
 counting limitation for a solid with voids, outside the overlay change.
 
-## Silk lane: controlled STEP observations
+## Silkscreen: controlled STEP observations
 
 The final 60-board rerun remains **219 PASS / 69 FAIL** over 288 layer rows
 (rims excluded). No formerly failing row crosses the 0.5% threshold. The
@@ -114,7 +114,7 @@ KiCad to polygonize these shapes, without inspecting KiCad code. At
 it has sixteen (5.625, 16.875, ... 174.375). The STEP export fits circular
 arcs back through some of these points and retains some straight chords.
 A uniformly finer capsule does not reproduce that refitting. No change to
-stroke ends or joins is claimed by this lane: all remaining stroke rows
+stroke ends or joins is claimed here: all remaining stroke rows
 remain failures. Reproducing the refitting consistently for rotated,
 intersecting glyph strokes remains necessary.
 
@@ -173,7 +173,7 @@ other integration suites passed as well.
 
 ## Silk4: sampled caps, ordered cleanup, and inner radii
 
-This lane **does not meet the identical-STEP target**. The final 60-board run
+This change **does not meet the identical-STEP target**. The final 60-board run
 still has **219 PASS / 69 FAIL** across 288 layer rows, including all 66 silk
 outline failures and the three copper outline failures. Copper retains its
 two volume/thickness-related failure causes. The per-text cells change from
