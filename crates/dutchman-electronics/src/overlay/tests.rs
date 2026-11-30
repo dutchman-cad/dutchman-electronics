@@ -4494,3 +4494,26 @@ fn kicad_mask_outline_keeps_curved_edges_within_one_micron() {
         }
     }
 }
+
+#[test]
+fn custom_pad_mask_uses_the_selected_chord_budget() {
+    // pad-arcs' ring primitive has a 1.35 mm outside radius (README.txt).
+    let c = Contour {
+        segments: vec![Segment::Arc {
+            center: p(0.0, 0.0),
+            radius: 1.35,
+            start_deg: 0.0,
+            end_deg: 360.0,
+            clockwise: false,
+        }],
+    };
+    for by in [0.0, 0.05] {
+        let shapes = grown_with_geometry(&c, by, &Geometry { chord: KICAD_CHORD });
+        let outer = shapes.last().unwrap().exterior();
+        for pair in outer.0.windows(2) {
+            let [a, b] = pair else { continue };
+            let reach = ((a.x + b.x) / 2.0).hypot((a.y + b.y) / 2.0);
+            assert!((reach - 1.35 - by).abs() < 0.001, "{reach}");
+        }
+    }
+}

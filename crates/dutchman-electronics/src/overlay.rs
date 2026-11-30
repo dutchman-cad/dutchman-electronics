@@ -295,6 +295,7 @@ fn hole_reach(hole: Hole) -> (f64, f64) {
     (hi.0 - lo.0, hi.1 - lo.1)
 }
 
+#[cfg(test)]
 fn circle(center: Point, radius: f64) -> Option<Polygon> {
     Geometry {
         chord: CHORD,
@@ -305,6 +306,7 @@ fn circle(center: Point, radius: f64) -> Option<Polygon> {
 }
 
 /// A straight stroke of `width` from `a` to `b` with round ends.
+#[cfg(test)]
 fn stroke(a: Point, b: Point, width: f64) -> Option<Polygon> {
     Geometry {
         chord: CHORD,
@@ -324,25 +326,6 @@ fn sweep(start_deg: f64, end_deg: f64) -> f64 {
     }
 }
 
-/// An arc stroke with round ends: the band between `radius - width / 2` and `radius + width /
-/// 2`, with a half circle at each end. A whole circle is a ring (an outline with one hole). An
-/// arc narrower than its stroke (the band would reach the center) is drawn as round-ended
-/// pieces along its polyline instead.
-fn arc_stroke(
-    center: Point,
-    radius: f64,
-    start_deg: f64,
-    end_deg: f64,
-    width: f64,
-) -> Vec<Polygon> {
-    Geometry {
-        chord: CHORD,
-        min_sides: MIN_CIRCLE_SIDES,
-        pad_sides: PAD_CIRCLE_SIDES,
-    }
-    .arc_stroke(center, radius, start_deg, end_deg, width)
-}
-
 /// A board point turned by `deg` about `center`.
 fn turned(center: Point, dx: f64, dy: f64, deg: f64) -> Point {
     let (s, c) = deg.to_radians().sin_cos();
@@ -355,13 +338,17 @@ fn turned(center: Point, dx: f64, dy: f64, deg: f64) -> Point {
 /// A contour grown outwards by `by`: the contour itself plus a round-ended stroke `2 * by` wide
 /// along every edge, whose union is the contour offset by `by` (to within [`CHORD`]).
 fn grown(c: &Contour, by: f64) -> Vec<Polygon> {
-    let mut out: Vec<Polygon> = contour(c).into_iter().collect();
+    grown_with_geometry(c, by, &Geometry { chord: CHORD })
+}
+
+fn grown_with_geometry(c: &Contour, by: f64, geometry: &Geometry) -> Vec<Polygon> {
+    let mut out: Vec<Polygon> = geometry.contour(c).into_iter().collect();
     if !(by.is_finite() && by > 0.0) {
         return out;
     }
     for segment in &c.segments {
         match *segment {
-            Segment::Line { from, to } => out.extend(stroke(from, to, 2.0 * by)),
+            Segment::Line { from, to } => out.extend(geometry.stroke(from, to, 2.0 * by)),
             Segment::Arc {
                 center,
                 radius,
@@ -375,9 +362,9 @@ fn grown(c: &Contour, by: f64) -> Vec<Polygon> {
                     (start_deg, end_deg)
                 };
                 if segment.sweep_deg().is_some_and(|s| s.abs() >= 360.0) {
-                    out.extend(circle(center, radius + by));
+                    out.extend(geometry.circle(center, radius + by));
                 } else {
-                    out.extend(arc_stroke(center, radius, a, b, 2.0 * by));
+                    out.extend(geometry.arc_stroke(center, radius, a, b, 2.0 * by));
                 }
             }
         }
@@ -1528,7 +1515,18 @@ fn overlays_with_system_fonts_and_budget(
                                     // A polygon cannot be shrunk here: it is opened as itself.
                                     unshrunk = unshrunk.saturating_add(1);
                                 }
-                                Some(outlines.iter().flat_map(|c| grown(c, by)).collect())
+                                Some(
+                                    outlines
+                                        .iter()
+                                        .flat_map(|c| {
+                                            if kicad {
+                                                grown_with_geometry(c, by, &geometry)
+                                            } else {
+                                                grown(c, by)
+                                            }
+                                        })
+                                        .collect(),
+                                )
                             }
                         };
                     }

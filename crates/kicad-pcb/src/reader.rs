@@ -930,10 +930,23 @@ impl Reader {
                 ),
             }
         }
+        if n.child("tenting")
+            .is_some_and(|flags| flags.child("front").is_none() && flags.child("back").is_none())
+        {
+            self.tally.add(
+                Severity::Info,
+                "legacy via tenting overrides drawn covered, matching KiCad 10 STEP",
+            );
+        }
         // The via's own `(tenting ...)`, else the board's default; `None` when neither says.
         let tented = n
             .child("tenting")
-            .map(tenting_sides)
+            .map(|flags| {
+                // KiCad 10 STEP honors nested side overrides only. Legacy bare
+                // words (including `none`) leave both sides covered.
+                ["front", "back"]
+                    .map(|side| flags.child(side).is_none_or(|n| n.str_at(0) != Some("no")))
+            })
             .or(self.default_tenting)
             .map_or([None, None], |[front, back]| [Some(front), Some(back)]);
         self.copper.push(CopperItem::Via {
