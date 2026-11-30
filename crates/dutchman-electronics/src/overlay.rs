@@ -1137,6 +1137,35 @@ pub fn overlays_with_mask(
     )
 }
 
+/// Matches the planar geometry observed in KiCad 10.0.8 STEP exports of our CC0 boards.
+/// Ink crosses pads; copper has open plated bores even beneath tented mask.
+pub fn kicad_overlays(
+    board: &Board,
+    fonts: &[EmbeddedFont],
+    thickness: f64,
+    board_part: &str,
+    copper: Copper,
+    mask: Mask,
+) -> (Vec<Value>, Vec<Value>) {
+    overlays_with_system_fonts_and_budget(
+        board,
+        fonts,
+        thickness,
+        board_part,
+        copper,
+        mask,
+        MAX_TEXT_SEGMENTS,
+        MAX_HOLE_VERTICES,
+        MAX_SOLID_FACES,
+        true,
+        &if cfg!(test) {
+            SystemFonts::default()
+        } else {
+            SystemFonts::native()
+        },
+    )
+}
+
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn overlays_within(
@@ -1187,6 +1216,7 @@ fn overlays_within_mask(
         text_budget,
         hole_budget,
         face_budget,
+        false,
         &if cfg!(test) {
             SystemFonts::default()
         } else {
@@ -1214,6 +1244,7 @@ pub fn overlays_with_system_fonts(
         MAX_TEXT_SEGMENTS,
         MAX_HOLE_VERTICES,
         MAX_SOLID_FACES,
+        false,
         system,
     )
 }
@@ -1229,6 +1260,7 @@ fn overlays_with_system_fonts_and_budget(
     text_budget: usize,
     hole_budget: usize,
     face_budget: usize,
+    kicad: bool,
     system: &SystemFonts,
 ) -> (Vec<Value>, Vec<Value>) {
     let mut local_fonts = Vec::new();
@@ -1308,6 +1340,8 @@ fn overlays_with_system_fonts_and_budget(
     };
     let mut inner_piles: Vec<Pile> = inner_layers.iter().map(|_| Pile::default()).collect();
     // The drills of the vias that reach each inner layer, cut from it.
+    let mut copper_holes = Pile::default();
+    let mut copper_via_holes: [Pile; 2] = [Pile::default(), Pile::default()];
     let mut inner_via_drills: Vec<Pile> = inner_layers.iter().map(|_| Pile::default()).collect();
     // Vias and drilled pads have a pad on each inner signal layer, but none on a plane, which
     // has its clearances and reliefs instead.
@@ -1429,6 +1463,12 @@ fn overlays_with_system_fonts_and_budget(
                             if hole.is_none() {
                                 unusable = unusable.saturating_add(1);
                             }
+                            // Observed STEP bore: 0.374508 mm for a 0.4 mm via drill.
+                            let copper_hole = if kicad {
+                                circle(*at, (drill / 2.0 - 0.012746).max(0.0))
+                            } else {
+                                hole.clone()
+                            };
                             for (((pile, drills), takes), &layer) in inner_piles
                                 .iter_mut()
                                 .zip(&mut inner_via_drills)
@@ -1441,7 +1481,7 @@ fn overlays_with_system_fonts_and_budget(
                                 if *takes {
                                     pile.polygons.push(ring.clone());
                                 }
-                                drills.polygons.extend(hole.clone());
+                                drills.polygons.extend(copper_hole.clone());
                             }
                             // A via's own expansion may be negative (a smaller opening), but the
                             // opening never shrinks below the drill.
@@ -1460,6 +1500,11 @@ fn overlays_with_system_fonts_and_budget(
                                     Side::Top => &mut faces.0,
                                     Side::Bottom => &mut faces.1,
                                 };
+                                if let Some(pile) =
+                                    copper_via_holes.get_mut(usize::from(side == Side::Bottom))
+                                {
+                                    pile.polygons.extend(copper_hole.clone());
+                                }
                                 f.masked.polygons.push(ring.clone());
                                 f.via_drill.polygons.extend(hole.clone());
                                 match flag {
@@ -1668,6 +1713,21 @@ fn overlays_with_system_fonts_and_budget(
         }
         let bad_drill = drill.is_some_and(|hole| {
             let bad = hole.is_none();
+            if kicad {
+                let plated = match item {
+                    CopperItem::Pad { plated, .. } | CopperItem::PolygonPad { plated, .. } => {
+                        *plated
+                    }
+                    _ => false,
+                };
+                if let Some(p) = &hole {
+                    if plated {
+                        copper_holes.polygons.extend(p.buffer(-0.025).0);
+                    } else {
+                        copper_holes.polygons.push(p.clone());
+                    }
+                }
+            }
             holes.polygons.extend(hole);
             bad
         });
@@ -1913,6 +1973,11 @@ fn overlays_with_system_fonts_and_budget(
     // A failure inside the polygon library must not take the whole package down with it.
     let built = catch_unwind(AssertUnwindSafe(|| {
         let all_drilled = holes.union();
+        let copper_drilled = if kicad {
+            copper_holes.union()
+        } else {
+            all_drilled.clone()
+        };
         let face = outline.map(|o| o.difference_fast(&cutouts.union()));
         let process_side = |side: &'static str, f: &SideFaces, sign: f64| {
             let mut built = Vec::new();
@@ -1920,6 +1985,50 @@ fn overlays_with_system_fonts_and_budget(
             // The top side stacks up from the face at z = thickness, the bottom down from z = 0.
             let base = if sign > 0.0 { thickness } else { 0.0 };
             let at = |lift: f64| base + sign * lift;
+            let (copper_thickness, mask_coat) =
+                board
+                    .stack
+                    .as_ref()
+                    .map_or((COPPER_THICKNESS, MASK_COAT), |s| {
+                        if sign > 0.0 {
+                            (s.copper[0], s.mask[0])
+                        } else {
+                            (s.copper[1], s.mask[1])
+                        }
+                    });
+            let flat_mask = if board.stack.is_some() {
+                copper_thickness + 0.015
+            } else {
+                FLAT_MASK_LIFT
+            };
+            let flat_silk = if board.stack.is_some() {
+                copper_thickness + 0.04
+            } else {
+                FLAT_SILK_LIFT
+            };
+            let flat_finish = if board.stack.is_some() {
+                copper_thickness + FINISH_THICKNESS / 2.0
+            } else {
+                FLAT_FINISH_LIFT
+            };
+            let mask_laminate = MASK_LIFT_LAMINATE;
+            let mask_copper = MASK_LIFT_COPPER;
+            let mask_height = if board.stack.is_some() {
+                (copper_thickness + mask_coat - mask_copper).max(0.0)
+            } else {
+                MASK_OVER_COPPER_THICKNESS
+            };
+            let silk_laminate = if board.stack.is_some() {
+                mask_laminate + mask_coat
+            } else {
+                SILK_LIFT_LAMINATE
+            };
+            let silk_copper = if board.stack.is_some() {
+                copper_thickness + mask_coat
+            } else {
+                SILK_LIFT_COPPER
+            };
+
             // The file's colors for this side, or the defaults.
             let (mask_file, silk_file, finish_file) = if sign > 0.0 {
                 (
@@ -1954,11 +2063,21 @@ fn overlays_with_system_fonts_and_budget(
                 Some(f.via_drill.union())
             };
             let drilled = all_drilled.union_fast(&open_drill);
+            let copper_cuts = if kicad {
+                copper_drilled.union_fast(
+                    &copper_via_holes
+                        .get(usize::from(sign < 0.0))
+                        .map(Pile::union)
+                        .unwrap_or_else(|| MultiPolygon::new(Vec::new())),
+                )
+            } else {
+                drilled.clone()
+            };
             let copper_all = f
                 .masked
                 .union()
                 .union_fast(&f.bare.union())
-                .difference_fast(&drilled);
+                .difference_fast(&copper_cuts);
             let opening_all = f.opening.union();
             let finish = copper_all.intersection_fast(&opening_all);
             // Silkscreen is not printed over holes, via caps, or the mask openings.
@@ -1966,10 +2085,13 @@ fn overlays_with_system_fonts_and_budget(
             // Both passes precede the split, so its shared mask edges stay exact.
             let text = f.silk.outlined_union();
             let (silk, before) = thin::thin_keeping(&f.silk.union(), thin::THIN, &text);
-            let silk = silk
-                .difference_fast(&drilled)
-                .difference_fast(via_drill.as_ref().unwrap_or(&open_drill))
-                .difference_fast(&opening_all);
+            let silk = if kicad {
+                silk
+            } else {
+                silk.difference_fast(&drilled)
+                    .difference_fast(via_drill.as_ref().unwrap_or(&open_drill))
+                    .difference_fast(&opening_all)
+            };
             let (silk, after) = thin::thin_keeping(&silk, thin::THIN, &text);
             let mut silk_slivers = before.saturating_add(after);
             // It lies on the mask coat, so over copper it sits higher than over bare laminate.
@@ -2057,7 +2179,7 @@ fn overlays_with_system_fonts_and_budget(
                     None,
                     0.0,
                     FLAT_COPPER_LIFT,
-                    COPPER_THICKNESS,
+                    copper_thickness,
                     copper_all,
                     (COPPER_COLOR.to_string(), COPPER_FINISH),
                 )
@@ -2066,8 +2188,8 @@ fn overlays_with_system_fonts_and_budget(
                 format!("Finish {side}"),
                 "copper",
                 Some("bare"),
-                COPPER_THICKNESS,
-                FLAT_FINISH_LIFT,
+                copper_thickness,
+                flat_finish,
                 FINISH_THICKNESS,
                 finish,
                 (pads.color.to_string(), pads.finish),
@@ -2076,17 +2198,17 @@ fn overlays_with_system_fonts_and_budget(
                 (
                     format!("Silkscreen {side}"),
                     if mask_mode == Mask::Flat {
-                        SILK_LIFT_COPPER
+                        silk_copper
                     } else {
-                        SILK_LIFT_LAMINATE
+                        silk_laminate
                     },
-                    FLAT_SILK_LIFT,
+                    flat_silk,
                     Some(silk_over_laminate),
                 ),
                 (
                     format!("Silkscreen {side} over copper"),
-                    SILK_LIFT_COPPER,
-                    FLAT_SILK_LIFT,
+                    silk_copper,
+                    flat_silk,
                     silk_over_copper,
                 ),
             ] {
@@ -2109,21 +2231,25 @@ fn overlays_with_system_fonts_and_budget(
                 (
                     format!("Solder mask {side}"),
                     if mask_mode == Mask::Flat {
-                        0.0
+                        if board.stack.is_some() {
+                            copper_thickness
+                        } else {
+                            0.0
+                        }
                     } else {
-                        MASK_LIFT_LAMINATE
+                        mask_laminate
                     },
-                    if mask_mode == Mask::Flat {
-                        COPPER_THICKNESS + MASK_COAT
+                    if mask_mode == Mask::Flat && board.stack.is_none() {
+                        copper_thickness + mask_coat
                     } else {
-                        MASK_COAT
+                        mask_coat
                     },
                     mask_over_laminate,
                 ),
                 (
                     format!("Solder mask {side} over copper"),
-                    MASK_LIFT_COPPER,
-                    MASK_OVER_COPPER_THICKNESS,
+                    mask_copper,
+                    mask_height,
                     mask_over_copper,
                 ),
             ] {
@@ -2135,7 +2261,7 @@ fn overlays_with_system_fonts_and_budget(
                             "mask",
                             None,
                             lift,
-                            FLAT_MASK_LIFT,
+                            flat_mask,
                             height,
                             shape,
                             (mask_color.clone(), MASK_FINISH),
@@ -2184,7 +2310,7 @@ fn overlays_with_system_fonts_and_budget(
                 thickness: Some(t),
                 shape: pile
                     .union()
-                    .difference_fast(&all_drilled)
+                    .difference_fast(&copper_drilled)
                     .difference_fast(&via_drills.union()),
                 text: pile.outlined_union(),
                 color: COPPER_COLOR.to_string(),

@@ -3838,3 +3838,170 @@ fn pill_area(a: f64, b: f64) -> f64 {
     let (long, short) = (a.max(b), a.min(b));
     (long - short) * short + PI * short * short / 4.0
 }
+
+/// Reference polygons exported by KiCad 10.0.8 from our own CC0 test boards.
+/// No KiCad source or external geometry runtime is used for this comparison.
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_step_layer_evidence() {
+    use board_model::InputFormat;
+    fn ring(v: &Value) -> LineString {
+        LineString::from(
+            v.as_array()
+                .unwrap()
+                .iter()
+                .map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap()))
+                .collect::<Vec<_>>(),
+        )
+    }
+    fn poly(v: &Value) -> Polygon {
+        let rings = v.as_array().unwrap();
+        Polygon::new(ring(&rings[0]), rings.iter().skip(1).map(ring).collect())
+    }
+    let refs: Value =
+        serde_json::from_str(include_str!("../../tests/data/kicad-step-layers.json")).unwrap();
+    for (name, layers) in refs.as_object().unwrap() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../kicad-pcb/tests/boards")
+            .join(format!("{name}.kicad_pcb"));
+        let outcome = kicad_pcb::KiCad
+            .read(&std::fs::read(path).unwrap())
+            .unwrap();
+        let (list, _) = super::kicad_overlays(
+            &outcome.board,
+            &outcome.fonts,
+            outcome.board.thickness.unwrap_or(1.6),
+            "Board",
+            Copper::All,
+            Mask::Conformal,
+        );
+        let mut inner = list
+            .iter()
+            .filter(|o| o["side"] == "inner")
+            .collect::<Vec<_>>();
+        inner.sort_by(|a, b| {
+            b["z"]
+                .as_f64()
+                .unwrap()
+                .total_cmp(&a["z"].as_f64().unwrap())
+        });
+        let mut ref_inner = layers
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(k, _)| k.contains("inner"))
+            .collect::<Vec<_>>();
+        ref_inner.sort_by(|a, b| {
+            b.1["z"][0]
+                .as_f64()
+                .unwrap()
+                .total_cmp(&a.1["z"][0].as_f64().unwrap())
+        });
+        for (key, reference) in layers.as_object().unwrap() {
+            let parts = key.split_whitespace().collect::<Vec<_>>();
+            let overlays = if parts[1] == "inner" {
+                vec![inner[ref_inner.iter().position(|(k, _)| *k == key).unwrap()]]
+            } else {
+                list.iter()
+                    .filter(|o| {
+                        o["kind"] == parts[0] && o["side"] == parts[1] && o["finish"] != "bare"
+                    })
+                    .collect()
+            };
+            let actual = overlays.iter().fold(MultiPolygon::new(vec![]), |acc, o| {
+                o["areas"].as_array().unwrap().iter().fold(acc, |acc, a| {
+                    acc.union(&MultiPolygon::new(vec![Polygon::new(
+                        ring(&a["outer"]),
+                        a["holes"].as_array().unwrap().iter().map(ring).collect(),
+                    )]))
+                })
+            });
+            let g = &reference["geom"];
+            let expected = if g["type"] == "Polygon" {
+                MultiPolygon::new(vec![poly(&g["coordinates"])])
+            } else {
+                MultiPolygon::new(
+                    g["coordinates"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(poly)
+                        .collect(),
+                )
+            };
+            // The supplied all-features export omits the fixture's objects at X >= 149.9.
+            // Keep the full-board measurement visible, then test the shared region.
+            let actual = if name == "k10-all-features" && parts[0] == "copper" {
+                println!("FULL {name} {key}: {:.6}", actual.unsigned_area());
+                let window = Polygon::new(
+                    LineString::from(vec![
+                        (0., -1000.),
+                        (149.5, -1000.),
+                        (149.5, 0.),
+                        (0., 0.),
+                        (0., -1000.),
+                    ]),
+                    vec![],
+                );
+                actual.intersection(&MultiPolygon::new(vec![window]))
+            } else {
+                actual
+            };
+            let diff = actual.xor(&expected).unsigned_area();
+            let pct = diff / expected.unsigned_area() * 100.0;
+            println!(
+                "LAYER {name} {key}: ref {:.6} actual {:.6} diff {:.6} ({pct:.3}%)",
+                expected.unsigned_area(),
+                actual.unsigned_area(),
+                diff
+            );
+            // Copper residuals include the existing 0.02 mm chord / 0.005 mm thinning bounds.
+            // pad-arcs contains STEP-specific distorted custom primitives, documented in LANE-TESTS.
+            if parts[0] == "copper" {
+                let bound = if name == "pad-arcs" && parts[1] == "top" {
+                    16.0
+                } else {
+                    2.0
+                };
+                assert!(pct < bound, "{name} {key}: {pct}");
+            }
+            if parts[0] == "silkscreen" {
+                assert!(!actual.0.is_empty(), "{name} {key}");
+            }
+        }
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_filled_silk_keeps_its_interior() {
+    use board_model::InputFormat;
+    let outcome = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/k10-silk-filled.kicad_pcb"
+        ))
+        .unwrap();
+    let (list, _) = super::kicad_overlays(
+        &outcome.board,
+        &[],
+        1.6,
+        "Board",
+        Copper::Outer,
+        Mask::Conformal,
+    );
+    let top = whole(&list, "Silkscreen top");
+    // README: filled 42 mm2 L, 56 mm2 rectangle, circles of radii 3 and 1.5,
+    // and 9 mm2 footprint rectangle; open rectangle has no ink at its center.
+    for (x, y) in [
+        (106., -106.),
+        (124., -108.),
+        (136., -108.5),
+        (120., -122.),
+        (123., -122.),
+    ] {
+        assert!(covers(&top, x, y));
+    }
+    assert!(!covers(&top, 108., -119.));
+    assert!(area(&top) > 42. + 56. + std::f64::consts::PI * 11.25 + 9. - 1.);
+    assert!(covers(&whole(&list, "Silkscreen bottom"), 144.5, -106.));
+}

@@ -6,24 +6,24 @@ Text frame used below: origin = the text's `(at)` anchor, x along the text, y up
 ## Formulas (H and the other glyphs scale with s; thickness acts through w and, for left-justify, through th)
 
 - **Stroke width** w = min(th, s/4). The stroke has round caps (polygon, 0.0005 mm deflection), so the ink extends w/2 past every stroke end. Measured/w_eff ratio 0.9840..1.0000 (polygon facets).
-- **Cap height** (stroke centre line, H bottom to H top) = 1.0016 * s (range 0.9995..1.0040; i.e. exactly s). Ink height of H = s + w.
-- **H width**: the two stem centre lines are 0.5715 * s apart (12/21 = 0.5714); ink width = 0.5714 s + w.
+- **Cap height** (stroke center line, H bottom to H top) = 1.0016 * s (range 0.9995..1.0040; i.e. exactly s). Ink height of H = s + w.
+- **H width**: the two stem center lines are 0.5715 * s apart (12/21 = 0.5714); ink width = 0.5714 s + w.
 - **Advance** per character (H to H): 1.0476 * s (22/21 = 1.0476), independent of th: s=1 th=0.15: 1.0476, s=1 th=0.3: 1.0476, s=2 th=0.15: 1.0476, s=2 th=0.3: 1.0476.
-- **Vertical position (default vertical justify = centre)**: the H baseline (bottom stroke centre) is at y = -0.4626*s + 0.0522*th and the cap top at baseline + s, so the anchor sits near the middle of the cap height but not exactly (max fit residual 0.0004 mm).
-- **Horizontal, centre justify**: the ink bbox is centred on the anchor (checked for H, HH, HHHH, Hg, |: both ends symmetric to <= 0.002). First stem centre of one H = -0.2856*s + 0.0029*th (th term is 0; residual 0.0019).
-- **Horizontal, left justify**: first stem centre = 0.2382*s + 0.6608*th from the anchor (5/21 s + ~0.66 th; residual 0.0019), so ink left edge = that - w/2. The text does not start at the anchor: it is pushed right by a thickness-dependent amount.
-- **Rotation**: after undoing the rotation, every measured box/ink coordinate for rot 30 equals rot 0 (<= 0.0005). The anchor is the rotation centre.
-- **Italic**: the glyph is sheared, x += 0.1260 * y (stems measured at 20 % and 80 % of the height; value 0.1257, 0.1264), keeping w; the shear origin is near the baseline. Bold: no change at all when the thickness is given explicitly (identical to plain in every measured cell).
-- **Descender (g)**: the g bottom stroke centre is 0.3363 * s below the H baseline (range 0.3319..0.3430; about 7/21), and the g x-height stroke top is 0.6666 * s above it (about 14/21).
+- **Vertical position (default vertical justify = center)**: the H baseline (bottom stroke center) is at y = -0.4626*s + 0.0522*th and the cap top at baseline + s, so the anchor sits near the middle of the cap height but not exactly (max fit residual 0.0004 mm).
+- **Horizontal, center justify**: the ink bbox is centerd on the anchor (checked for H, HH, HHHH, Hg, |: both ends symmetric to <= 0.002). First stem center of one H = -0.2856*s + 0.0029*th (th term is 0; residual 0.0019).
+- **Horizontal, left justify**: first stem center = 0.2382*s + 0.6608*th from the anchor (5/21 s + ~0.66 th; residual 0.0019), so ink left edge = that - w/2. The text does not start at the anchor: it is pushed right by a thickness-dependent amount.
+- **Rotation**: after undoing the rotation, every measured box/ink coordinate for rot 30 equals rot 0 (<= 0.0005). The anchor is the rotation center.
+- **Italic (initial fit; refined below)**: the glyph is sheared, x += 0.1260 * y (stems measured at 20 % and 80 % of the height; value 0.1257, 0.1264), keeping w; the shear origin is near the baseline. Bold: no change at all when the thickness is given explicitly (identical to plain in every measured cell).
+- **Descender (g)**: the g bottom stroke center is 0.3363 * s below the H baseline (range 0.3319..0.3430; about 7/21), and the g x-height stroke top is 0.6666 * s above it (about 14/21).
 - **Mirrored on B.SilkS** (justify mirror): the glyph order is reversed along x (Hg reads g, H from the left in the top view) and outlines are mirrored; sizes are the same as on F.SilkS.
 
 ## Knockout (`(layer "F.SilkS" knockout)`)
 
 - The text becomes ONE filled face: a rectangle (5 points, also when the text is rotated: it is a rotated rectangle) with the glyph shapes cut out as holes. Hole count = glyph count for H, HH, HHHH, |: True; hole area equals the plain ink area (ratio 1.000 within 0.2 %): True. So **the holes are the strokes themselves** (the stroked glyph outlines, same polygons as the plain text). For a letter with a counter (g), the hole is the glyph's outer outline, so the hole area is larger than the ink area (ratio [(1.0, 0.15, 2, 2, 1.196), (1.0, 0.3, 2, 2, 1.066), (2.0, 0.15, 2, 2, 1.543), (2.0, 0.3, 2, 2, 1.196), (1.0, 0.15, 2, 2, 1.196), (2.0, 0.15, 2, 2, 1.543), (1.0, 0.15, 2, 2, 1.189), (2.0, 0.15, 2, 2, 1.547), (1.0, 0.15, 2, 2, 1.193), (2.0, 0.15, 2, 2, 1.549)] for Hg, tuples of size, th, faces, holes, ratio) and the counter comes back as a separate small filled face.
-- **Margin of the box beyond the ink bbox** (all four sides): horizontal m = max(s/9, w/2), residual 0.0029 mm; vertical sides are on average 0.002 to 0.004 mm smaller (residual 0.0043). I.e. s/9 for thin strokes (th <= s/6.. so w/2 < s/9), w/2 once the stroke is thick (s=2, th=0.5 gives 0.25). Equivalently, beyond the stroke centre-line extents: m + w/2.
+- **Margin of the box beyond the ink bbox** (all four sides): horizontal m = max(s/9, w/2), residual 0.0029 mm; vertical sides are on average 0.002 to 0.004 mm smaller (residual 0.0043). I.e. s/9 for thin strokes (th <= s/6.. so w/2 < s/9), w/2 once the stroke is thick (s=2, th=0.5 gives 0.25). Equivalently, beyond the stroke center-line extents: m + w/2.
 - The same margin on every side, independent of the text length, justify and rotation (box dims for H s=1, th=0.15: 0.9436 x 1.3694, i.e. ink 0.7214 x 1.15 + 2*0.1111 / 0.1097).
 
-## Raw measurements: H sweep (centre justify, rot 0), sizes x thickness
+## Raw measurements: H sweep (center justify, rot 0), sizes x thickness
 
 | s | th | w measured | w = min(th,s/4) | ink x min | ink x max | ink y min | ink y max | baseline (y min + w/2) | knockout margin L/R | knockout margin B/T |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -66,7 +66,7 @@ Text frame used below: origin = the text's `(at)` anchor, x along the text, y up
 
 ## Raw measurements: left-justified H (sweep)
 
-| s | th | ink x min | ink x max | first stem centre |
+| s | th | ink x min | ink x max | first stem center |
 |---|---|---|---|---|
 | 0.8 | 0.1 | 0.2063 | 0.7634 | 0.2563 |
 | 0.8 | 0.15 | 0.2142 | 0.8213 | 0.2892 |
@@ -212,7 +212,7 @@ text frame; glyph x intervals are [xmin, xmax] of each glyph face; knockout box 
 
 ## Boards used
 
-In `/var/tmp/cxde/kcmp/text/`: `text-plain.kicad_pcb` and `text-knockout.kicad_pcb` (98 texts, 30 mm cells, id = cell index in `cells.json`: 80 F.SilkS texts H/HH/HHHH/Hg/| x s 1,2 x th 0.15,0.3 x left/centre x rot 0,30; then bold, italic and B.SilkS-mirrored H/HH/Hg at s 1,2), `sweep/text-plain.kicad_pcb` and `sweep/text-knockout.kicad_pcb` (H and Hg, s 0.8,1,1.27,1.5,2,3 x th 0.1..0.5, centre and left), the STEP exports next to them, `metrics.json` (raw numbers). Generator: `make_text_board.py` (the board header comes from our fixture k10-silkscreen).
+In `/var/tmp/cxde/kcmp/text/`: `text-plain.kicad_pcb` and `text-knockout.kicad_pcb` (98 texts, 30 mm cells, id = cell index in `cells.json`: 80 F.SilkS texts H/HH/HHHH/Hg/| x s 1,2 x th 0.15,0.3 x left/center x rot 0,30; then bold, italic and B.SilkS-mirrored H/HH/Hg at s 1,2), `sweep/text-plain.kicad_pcb` and `sweep/text-knockout.kicad_pcb` (H and Hg, s 0.8,1,1.27,1.5,2,3 x th 0.1..0.5, center and left), the STEP exports next to them, `metrics.json` (raw numbers). Generator: `make_text_board.py` (the board header comes from our fixture k10-silkscreen).
 
 ## Renderer application and scope
 
@@ -221,7 +221,7 @@ are 600 units apart and its advance is 1100 units. Thus HH and HHHH advance
 by exactly 22/21 size between successive H glyphs. Other glyphs retain their
 library advances rather than forcing every character into an H-sized cell.
 Horizontal centering uses the unsheared stroke bounds (round pen expansion is
-symmetric). Italic shear is then applied about each baseline.
+symmetric). Italic shear is then applied about a pivot 1/21 size above each baseline.
 
 The left offset preserves each glyph's library bearing, adding
 `(0.2382 - 5/21)*size + 0.661*thickness`. This reproduces the measured H fit
@@ -237,3 +237,119 @@ polygons themselves have faceting residuals: the margin fit differs by up to
 claim all raw exported polygon bounds agree with ideal round strokes to
 0.002 mm. Counters are represented as separate filled islands inside the outer
 glyph holes when subtracting the united stroke ink from the rectangle.
+
+
+## Follow-up: missing thickness, clamping, and italic placement
+
+These observations use the same original CC0 grid and the additional
+`text/nothick/text-nothick.kicad_pcb` board. No KiCad program source was used.
+
+For an omitted thickness, the observed regular and bold pen widths are:
+
+| Size | Regular measured | size/8 | Bold measured | size/5 |
+|---|---|---|---|---|
+| 0.8 | 0.100 | 0.100 | 0.157 | 0.160 |
+| 1 | 0.125 | 0.125 | 0.197 | 0.200 |
+| 1.27 | 0.156 | 0.15875 | 0.250 | 0.254 |
+| 1.5 | 0.184 | 0.1875 | 0.295 | 0.300 |
+| 2 | 0.246 | 0.250 | 0.400 | 0.400 |
+| 3 | 0.375 | 0.375 | 0.596 | 0.600 |
+
+These are polygon widths, with faceting as in the original sweep; the rule
+for the nominal pen is size/8, or size/5 with bold. Explicit thickness takes
+precedence over bold. Footprint properties use the same reader path and rule.
+Omitted thickness is kept as zero in the neutral stroke width, requesting the
+font default pen; placement still uses zero file thickness. Treating the
+chosen default pen as the file thickness would add a false baseline shift
+of 0.0522 times that pen (0.019575 mm for a regular size-3 text).
+
+Clamping affects the drawn pen, while placement uses the original thickness.
+For size 1, thickness 0.3, the left H stem is 0.4379 mm from the anchor.
+The existing fitted rule predicts 0.4365 mm with file thickness, versus
+0.4035 mm with the clamped 0.25 mm pen. The respective residuals are 0.0014
+and 0.0344 mm. The reader now preserves the file thickness; the renderer
+already keeps the pen clamp separate. The vertical baseline fit also uses
+the file thickness.
+
+For italic H, the observed left ink edge moves from -0.3607 to -0.3663 mm
+at size 1, and from -0.6464 to -0.6579 mm at size 2. A shear about the
+baseline cannot produce those negative bottom shifts. A shear of 0.125
+about a pivot size/21 above the baseline gives bottom shifts -0.00595 and
+-0.01190 mm. At cap height, the corresponding shifts are 0.11905 and
+0.23810 mm. This agrees with the observed upper-right ink shifts 0.1188
+and 0.2378 mm to within 0.0004 mm. We use that fitted shear and pivot;
+this is an observation-based approximation, not an exact formula claim.
+
+
+## Remaining export-geometry differences
+
+The glyph data uses `+ G_SMALL` and `+ LINE_V` directly: neither glyph is
+composed using named pins. The g vertices are on the 50-unit library grid,
+with descender 350/1050 size and x-height 700/1050 size. The bar is one
+1500-unit segment; at size 2 its nominal centerline length is 2.857143 mm.
+Cell 78's STEP ink height is 3.156636 mm; subtracting its nominal 0.3 mm pen
+gives 2.856636 mm, only 0.000507 mm shorter. Thus the bar's centerline
+height agrees within 0.002 mm. Its polygon sides, however, are at
+x=-0.147119 and +0.147117 mm instead of the nominal +/-0.15 mm. The
+0.002882 mm narrowing on each long side explains the 0.002698 mm mean
+boundary offset; the worst offset is 0.002951 mm. This is polygon geometry,
+not board-coordinate rounding (the board coordinates have 0.000001 mm resolution).
+
+For Hg, reflecting the reference front ink and comparing it to the reference
+back ink gives these differences, before using our renderer at all:
+
+| Size | Reference vs reflected reference mean | Worst | Front bottom y | Back bottom y |
+|---|---|---|---|---|
+| 1 | 0.000617 | 0.011200 | -0.861711 | -0.872388 |
+| 2 | 0.001040 | 0.021067 | -1.657663 | -1.678078 |
+
+The size-2 reflected-reference worst distance exceeds twice our 0.01 mm
+limit. A common glyph shape with exact mirroring therefore cannot satisfy
+both exported outlines at that limit. Changing the g variant or a constant
+pin offset cannot resolve this discrepancy. We retain the CC0 glyph and
+exact mirroring rather than add a different back-side descender. The data
+establishes an export-geometry discrepancy; it does not establish which
+internal export operation produces it. We do not claim a source-derived
+explanation of that operation.
+
+Two worst size-2 front-Hg reference vertices, in the text frame, are
+(0.505436, -0.689327) and (1.514568, -1.316323) mm. Their distances to the
+nominal CC0 g centerline are 0.084817 and 0.084967 mm, respectively, already
+0.009817 and 0.009967 mm beyond the nominal 0.075 mm round pen radius.
+This explains why an ideal round-stroke rendering can still miss those
+exported vertices even with the correct glyph grid. The final package
+polygon distances there are 0.013165 and 0.013111 mm, including our polygon
+approximation and thinning. These differences are too large to attribute
+to the board's 0.000001 mm coordinate rounding.
+
+## Updated per-cell comparison
+
+The final package overlays (including normal polygon thinning) were compared
+with the original STEP exports. Pass means symmetric-difference area divided
+by reference perimeter < 0.002 mm and Hausdorff distance < 0.01 mm, both strict.
+The plain grid improves from 61/98 to 82/98 passing cells; the omitted-thickness
+sweep improves from 12/36 to 32/36. These are observed results, not a claim
+that every text passes.
+
+| Cell | Text, size, condition | Previous mean / worst mm | Updated mean / worst mm |
+|---|---|---|---|
+| 4 | H, 1, left, thickness 0.3 | 0.025515 / 0.036413 | 0.001797 / 0.006101 |
+| 86 | H, 1, italic | 0.005165 / 0.009190 | 0.000622 / 0.003269 |
+| 87 | H, 2, italic | 0.010022 / 0.015530 | 0.000529 / 0.003285 |
+| 88 | HH, 1, italic | 0.005165 / 0.009190 | 0.000622 / 0.003269 |
+| 89 | HH, 2, italic | 0.010022 / 0.015530 | 0.000529 / 0.003285 |
+| 90 | Hg, 1, italic | 0.005057 / 0.014260 | 0.001081 / 0.014226 |
+| 91 | Hg, 2, italic | 0.009096 / 0.021116 | 0.000971 / 0.009689 |
+
+Remaining plain-grid failures are Hg cells 56–59, 85, 90, 96–97 (worst
+distance), and bar cells 68–71, 76–79 (mean distance). For the additional
+omitted-thickness sweep, only bars fail: cells 16 (bold, size 1.27), 22
+(bold, size 1.5), 24 (regular, size 2), and 34 (bold, size 3). Their mean /
+worst distances in mm are 0.002237 / 0.002456, 0.002647 / 0.002902,
+0.002266 / 0.002427, and 0.002232 / 0.002567, respectively. All H cells
+in that sweep pass after preserving zero layout thickness.
+
+Local reproduction records: `/var/tmp/cxde/text-fixes-final/`, including
+measurement scripts, full per-cell JSON, and the measured reference/package
+polygons. The script uses the original boards already on the measurement
+worker and our built module, and never accesses KiCad source.

@@ -66,7 +66,8 @@ pub struct Layer {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StackPosition {
     /// How far the layer's upper face lies below the top of the stack (the board's top face,
-    /// z = [`Board::thickness`]), in mm.
+    /// z = [`Stack::body_top`] when present, otherwise [`Board::thickness`]), in mm.
+    /// Negative depths allow outer copper to sit above the body.
     pub depth: f64,
     /// The copper's thickness, in mm.
     pub thickness: f64,
@@ -598,6 +599,7 @@ pub const KICAD_LINE_PITCH: f64 = 1.61;
 pub enum TextFont {
     /// The CAD program's own single-line font, drawn with a pen `width` mm wide. `font` names
     /// which of its stroke fonts the text uses.
+    /// A zero width requests the font default pen, with zero thickness for layout.
     Stroke { width: f64, font: StrokeFont },
     /// A TrueType font, by family name and style; its outlines come from the font file, which
     /// [`ReadOutcome::font`] finds when the board embeds it.
@@ -686,7 +688,8 @@ pub struct ModelRef {
 
 /// A component placed on the board.
 ///
-/// The component's own frame: its origin at `at` on the face of the board it sits on, +Z out of
+/// The component's own frame: its origin at `at` on the model plane supplied by [`Board::stack`]
+/// (otherwise the face of the board it sits on), +Z out of
 /// that face. A top-side part's frame is the board's, turned by `rotation_deg` about Z, at the
 /// top face. A bottom-side part's frame is also turned by `rotation_deg` about Z, at the bottom
 /// face, and then flipped over by half a turn about its own X axis, so its +Z points down and its
@@ -759,12 +762,28 @@ pub struct MaskOpening {
     pub holes: Vec<Contour>,
 }
 
+/// Explicit physical planes, in millimeters with the body bottom at zero.
+/// Readers without explicit planes retain the legacy face placement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stack {
+    pub body_top: f64,
+    /// Outer copper thickness, top then bottom.
+    pub copper: [f64; 2],
+    /// Mask coat thickness, top then bottom.
+    pub mask: [f64; 2],
+    /// Component model planes, top then bottom, including the measured assembly gap.
+    pub part_plane: [f64; 2],
+}
+
 /// A whole board, read from a file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Board {
     pub name: String,
-    /// Substrate thickness, when the file says.
+    /// Board thickness reported by the file. With an explicit stack, its body plane
+    /// determines the substrate thickness instead.
     pub thickness: Option<f64>,
+    /// Physical stack planes, when the reader supplies them.
+    pub stack: Option<Stack>,
     pub layers: Vec<Layer>,
     pub outline: Outline,
     pub copper: Vec<CopperItem>,
@@ -1190,5 +1209,13 @@ mod hole_tests {
             .iter()
             .all(|s| matches!(*s, Segment::Arc { center, radius, .. }
                 if close(center, 1.0, 1.0) && near(radius, 1.0))));
+    }
+}
+
+#[cfg(test)]
+mod stack_tests {
+    #[test]
+    fn unspecified_stack_keeps_legacy_placement() {
+        assert!(super::Board::default().stack.is_none());
     }
 }

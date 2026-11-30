@@ -913,13 +913,18 @@ fn build_outcome_selected(
         None => e.to_string(),
     })?;
 
+    let kicad_geometry = format.id() == "kicad_pcb";
     let overlay_thickness = step.thickness;
     let board_ref = &board;
     let fonts = &outcome.fonts;
     std::thread::scope(|scope| {
         let render = || {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                crate::overlay::overlays_with_mask(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
+                if kicad_geometry {
+                    crate::overlay::kicad_overlays(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
+                } else {
+                    crate::overlay::overlays_with_mask(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
+                }
             })).unwrap_or_else(|_| (Vec::new(), vec![json!({
                 "severity": "Dropped",
                 "message": "the laminate, copper, finish, silkscreen and solder mask overlays could not be drawn",
@@ -954,13 +959,29 @@ fn build_outcome_selected(
         let mut files = vec![(BOARD_FILE.to_string(), step.text.into_bytes())];
         let recognizer =
             Recognizer::new(&board).with_tscircuit(format.id() == "tscircuit_circuit_json");
-        let placed = components_with(
+        let mut placed = components_with(
             &board.components,
             &outcome.models,
             step.thickness,
             &board.free_models,
             Some((&recognizer, bodies)),
         );
+        if let Some(stack) = &board.stack {
+            for part in &mut placed.parts {
+                let delta = if part["group"] == GROUP_TOP {
+                    stack.part_plane[0] - step.thickness
+                } else if part["group"] == GROUP_BOTTOM {
+                    stack.part_plane[1]
+                } else {
+                    continue;
+                };
+                if let Some(z) = part.pointer_mut("/transform/2/3") {
+                    if let Some(old) = z.as_f64() {
+                        *z = json!(old + delta);
+                    }
+                }
+            }
+        }
         models.extend(
             placed
                 .models

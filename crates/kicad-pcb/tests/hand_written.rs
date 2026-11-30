@@ -954,3 +954,38 @@ fn several_model_references_keep_their_own_transforms_and_limit() {
         .iter()
         .any(|n| n.message.starts_with("67 3D model file(s)")));
 }
+
+#[test]
+fn text_defaults_and_file_thickness_survive_reading() {
+    use board_model::TextFont;
+    // Defaults measured on our CC0 text-nothick board at these six sizes.
+    // The model keeps file thickness for placement; drawing alone clamps its pen.
+    for size in [0.8, 1.0, 1.27, 1.5, 2.0, 3.0] {
+        for style in ["", "(bold yes)"] {
+            for explicit in [false, true] {
+                let thickness = if explicit { "(thickness 0.3)" } else { "" };
+                let effects = format!("(effects (font (size {size} {size}) {style} {thickness}))");
+                let source = format!(
+                    "(kicad_pcb (version 20241229) (generator pcbnew)
+                     (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (37 \"F.SilkS\" user))
+                     (gr_text \"H\" (at 10 10) (layer \"F.SilkS\") {effects})
+                     (footprint \"Test\" (layer \"F.Cu\") (at 20 20)
+                       (property \"Reference\" \"R1\" (at 0 0) (layer \"F.SilkS\") {effects})))"
+                );
+                let board = read(&source).unwrap().board;
+                assert_eq!(board.texts.len(), 2);
+                for text in board.texts {
+                    let TextFont::Stroke { width, .. } = text.font else {
+                        panic!("stroke font")
+                    };
+                    let expected = if explicit { 0.3 } else { 0.0 };
+                    assert!(
+                        (width - expected).abs() < 0.002,
+                        "{}: {width} vs {expected}",
+                        text.content
+                    );
+                }
+            }
+        }
+    }
+}

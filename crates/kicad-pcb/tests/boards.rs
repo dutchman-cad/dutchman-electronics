@@ -516,9 +516,9 @@ fn text_justification_and_pen_are_carried() {
         b.texts.iter().filter(|t| t.content == "HIH\nHIH").count(),
         16
     );
-    // The 1 mm text asked to have a 0.3 mm pen is drawn with 0.25.
+    // Keep the requested 0.3 mm for placement; the renderer draws a 0.25 mm pen.
     let small = b.texts.iter().find(|t| near(t.height, 1.0)).unwrap();
-    assert!(matches!(small.font, TextFont::Stroke { width, .. } if near(width, 0.25)));
+    assert!(matches!(small.font, TextFont::Stroke { width, .. } if near(width, 0.3)));
 }
 
 #[test]
@@ -1044,12 +1044,13 @@ fn copper_layers_get_their_place_in_the_stack() {
     for name in ["four-layer-stackup", "k10-four-layer-stackup"] {
         let o = board(name);
         // F.Mask 0.01, F.Cu 0.035, prepreg 0.2, In1.Cu 0.0175, core 1.075, In2.Cu 0.0175,
-        // prepreg 0.2, B.Cu 0.035.
+        // prepreg 0.2, B.Cu 0.035. Body D = 1.51; depth = D - z - copper
+        // thickness, excluding top mask and outer copper from the body reference.
         let want = [
-            ("F.Cu", 0.01, 0.035),
-            ("In1.Cu", 0.245, 0.0175),
-            ("In2.Cu", 1.3375, 0.0175),
-            ("B.Cu", 1.555, 0.035),
+            ("F.Cu", -0.035, 0.035),
+            ("In1.Cu", 0.2, 0.0175),
+            ("In2.Cu", 1.2925, 0.0175),
+            ("B.Cu", 1.51, 0.035),
         ];
         let got = place(&o);
         assert_eq!(got.len(), want.len(), "{name}: {got:?}");
@@ -1065,9 +1066,12 @@ fn copper_layers_get_their_place_in_the_stack() {
     // face to the bottom one, evenly.
     let o = board("four-layer");
     let got = place(&o);
-    let step = (1.2 - 0.035) / 3.0;
+    let step = (1.2 - 0.09 + 0.035) / 3.0;
     for (n, g) in got.iter().enumerate() {
-        assert!(near(g.1, step * n as f64) && near(g.2, 0.035), "{got:?}");
+        assert!(
+            near(g.1, -0.035 + step * n as f64) && near(g.2, 0.035),
+            "{got:?}"
+        );
     }
     assert!(notes_contain(&o, "placed evenly through the thickness"));
 }
