@@ -1924,7 +1924,26 @@ fn read_stack(
         .and_then(|g| g.child("thickness"))
         .and_then(|t| t.num(0))
         .filter(|t| *t > 0.0);
-    let stackup = root.child("setup").and_then(|s| s.child("stackup"));
+    // A stack-up without any dielectric thickness (only mask or silk colors, say) cannot give
+    // the board a body, so the board takes the no-stack-up rule instead.
+    let listed = root.child("setup").and_then(|s| s.child("stackup"));
+    let stackup = listed.filter(|s| {
+        s.children("layer").any(|l| {
+            l.str_at(0).is_some_and(|n| n.starts_with("dielectric"))
+                && l.children("thickness")
+                    .chain(
+                        l.children("addsublayer")
+                            .flat_map(|a| a.children("thickness")),
+                    )
+                    .any(|t| t.num(0).is_some_and(|v| v > 0.0))
+        })
+    });
+    if listed.is_some() && stackup.is_none() {
+        tally.add(
+            Severity::Info,
+            "board(s) whose stack-up has no dielectric thickness: the board thickness was used instead",
+        );
+    }
     let mut copper = [0.035; 2];
     let mut mask = [0.01; 2];
     let mut body = 0.0;

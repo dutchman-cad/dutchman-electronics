@@ -174,3 +174,21 @@ fn malformed_stack_thickness_is_reported_and_never_panics() {
     assert!(o.notes.iter().any(|n| n.severity == Severity::Warning));
     assert!(o.board.stack.as_ref().unwrap().body_top.is_finite());
 }
+
+#[test]
+fn a_stack_up_without_dielectric_thickness_uses_the_board_thickness() {
+    let o = kicad_pcb::KiCad
+        .read(
+            br#"(kicad_pcb (version 20241229) (general (thickness 1.6))
+      (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+      (setup (stackup (layer "F.Mask" (color "Red")) (layer "B.Mask" (color "Red"))))
+      (gr_rect (start 0 0) (end 10 5) (stroke (width 0.1) (type default)) (fill no) (layer "Edge.Cuts")))"#,
+        )
+        .unwrap();
+    // No stack-up rule: core = 1.6 - 0.09 mm.
+    near(o.board.stack.as_ref().unwrap().body_top, 1.51);
+    assert!(o
+        .notes
+        .iter()
+        .any(|n| n.message.contains("no dielectric thickness")));
+}
