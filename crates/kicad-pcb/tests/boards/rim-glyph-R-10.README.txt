@@ -1,0 +1,7 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Original synthetic board written by fixtures/kicad/rim_glyph_probe.py.
+50 by 30 mm rectangle from (100,100) to (150,130), thickness 1.6 mm.
+One centered default-font R at (125,115), size 3 by 3 mm.
+F.SilkS pen width 0.1 mm; its partner changes only width.
+Coordinates use KiCad page coordinates, Y down.
