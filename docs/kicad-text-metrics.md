@@ -220,7 +220,7 @@ The renderer maps the library's 1050-unit H cap height to size; the H stems
 are 600 units apart and its advance is 1100 units. Thus HH and HHHH advance
 by exactly 22/21 size between successive H glyphs. Other glyphs retain their
 library advances rather than forcing every character into an H-sized cell.
-Horizontal centering uses the unsheared stroke bounds (round pen expansion is
+The H-only measurements used unsheared stroke bounds (round pen expansion is
 symmetric). Italic shear is then applied about a pivot 1/21 size above each baseline.
 
 The left offset preserves each glyph's library bearing, adding
@@ -353,3 +353,6 @@ Local reproduction records: `/var/tmp/cxde/text-fixes-final/`, including
 measurement scripts, full per-cell JSON, and the measured reference/package
 polygons. The script uses the original boards already on the measurement
 worker and our built module, and never accesses KiCad source.
+
+The broader layer comparison found that asymmetric strings center on advance
+width, not ink bounds; see [the layer measurements](kicad-layer-comparison.md).

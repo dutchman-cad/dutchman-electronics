@@ -1,0 +1,6 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Original hand-written cached-fill probe in KiCad 9 file syntax.
+Outline 20 x 20 mm, thickness 1.6 mm. Top copper zone nominal corners (2,2), (18,18).
+Cached fill is a rounded rectangle with radius 0.5 mm, seven vertices per quarter at 15-degree intervals, rounded to 0.000001 mm.
+The small/large pair changes only the corner radius of the saved fill. No refilling is needed.

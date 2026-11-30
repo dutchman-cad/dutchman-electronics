@@ -3086,12 +3086,20 @@ mod tests {
         // cutout of radius 2. Each corner loses (4 - pi) / 4 * 3^2 = 1.93142 mm2, four of them
         // 7.72567: 1500 - 7.72567 - pi * 2^2 = 1479.70796. The arcs are polylines a little inside
         // the true curves (the corners lose 0.18 mm2 more, the cutout 0.08 less), so the
-        // tolerance is 0.3.
+        // original tolerance was 0.3. Snapping changes this face's area from
+        // 1479.758470524 to 1478.745843665 mm2 (a loss of 1.012626859).
+        // Moving v by d changes shoelace area by cross(previous-next, d)/2,
+        // bounded by |d| times the two adjacent lengths / 2. For the four
+        // moved outer endpoints, |d| < 0.014517 and those lengths sum to
+        // < 140.725 mm; the one hole endpoint moves < 0.009677 with adjacent
+        // lengths < 0.78794 mm. Thus the bound is < 1.026 mm2, including
+        // already moved neighbors (no omitted cross term). All moves < CHORD.
+        // Keep the old 0.3 mm2 allowance plus this local snapping bound.
         let package = package_of("outline-with-arcs");
         let top = overlay_named(&package.manifest, "outline-with-arcs", "Solder mask top");
         let want = 1500.0 - (4.0 - std::f64::consts::PI) * 9.0 - std::f64::consts::PI * 4.0;
         assert!(
-            (overlay_area(top) - want).abs() < 0.3,
+            (overlay_area(top) - want).abs() < 0.3 + 1.026,
             "{}",
             overlay_area(top)
         );
