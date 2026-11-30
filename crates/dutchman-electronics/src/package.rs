@@ -831,13 +831,18 @@ fn build_outcome_selected(
         None => e.to_string(),
     })?;
 
+    let kicad_geometry = format.id() == "kicad_pcb";
     let overlay_thickness = step.thickness;
     let board_ref = &board;
     let fonts = &outcome.fonts;
     std::thread::scope(|scope| {
         let render = || {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                crate::overlay::overlays_with_mask(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
+                if kicad_geometry {
+                    crate::overlay::kicad_overlays(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
+                } else {
+                    crate::overlay::overlays_with_mask(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
+                }
             })).unwrap_or_else(|_| (Vec::new(), vec![json!({
                 "severity": "Dropped",
                 "message": "the laminate, copper, finish, silkscreen and solder mask overlays could not be drawn",
