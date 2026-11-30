@@ -54,3 +54,7 @@ We audited all 32 original copper/mask failures row by row, with measured
 circle centers and radii, so count artifacts can be told apart from geometric
 mismatches. Copper/mask geometry is still
 not identical to KiCad STEP; the remaining differences above are explicit.
+
+The controlled [glyph rim probes](kicad-rim-glyph-probes.md) distinguish true
+stroke caps from fitted glyph curves, including negative width-pair cases.
+Their rejected reconstruction does not change the exporter or these residuals.
