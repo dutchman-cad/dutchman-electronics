@@ -21,7 +21,8 @@
 //! every drill cut out, at its height in the stack and its own copper thickness, extruded upward
 //! from its lower face, in plain copper colour and with no mask.
 //!
-//! This module knows the neutral board model only, nothing about any input format.
+//! The default path uses the neutral board model. The KiCad STEP drawing policy
+//! uses finer polygons, raised pad copper, and planar mask and ink sheets.
 
 use std::f64::consts::PI;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -112,6 +113,10 @@ impl Mask {
 
 /// The most an arc's polyline strays from the true arc, in mm.
 pub const CHORD: f64 = 0.02;
+/// KiCad layer comparison needs sub-micron chords on small copper rings.
+const KICAD_CHORD: f64 = 0.0005;
+/// Keep narrow KiCad ink and copper boundaries below the comparison's area bound.
+const KICAD_THIN: f64 = 0.0001;
 /// How thick copper is, in mm (35 um, 1 oz): bare pads and copper under the mask are each
 /// extruded this far from the board face, away from the board.
 pub const COPPER_THICKNESS: f64 = 0.035;
@@ -199,27 +204,12 @@ fn finite(p: Point) -> bool {
 
 /// Steps needed for the chord tolerance and minimum circle resolution.
 fn arc_steps(radius: f64, sweep_deg: f64) -> usize {
-    let step = if radius > CHORD {
-        2.0 * (1.0 - CHORD / radius).acos()
-    } else {
-        PI / 4.0
-    };
-    (sweep_deg.abs().to_radians() / step)
-        .max(MIN_CIRCLE_SIDES * sweep_deg.abs() / 360.0)
-        .ceil()
-        .clamp(1.0, MAX_ARC_POINTS as f64) as usize
+    Geometry { chord: CHORD }.arc_steps(radius, sweep_deg)
 }
 
 /// Points along a counter-clockwise (positive `sweep_deg`) or clockwise arc, both ends included.
 fn arc_points(center: Point, radius: f64, start_deg: f64, sweep_deg: f64, out: &mut Vec<Coord>) {
-    let steps = arc_steps(radius, sweep_deg);
-    for k in 0..=steps {
-        let a = (start_deg + sweep_deg * (k as f64) / (steps as f64)).to_radians();
-        out.push(Coord {
-            x: center.x + radius * a.cos(),
-            y: center.y + radius * a.sin(),
-        });
-    }
+    Geometry { chord: CHORD }.arc_points(center, radius, start_deg, sweep_deg, out)
 }
 
 fn same(a: &Coord, b: &Coord) -> bool {
@@ -263,20 +253,6 @@ fn polygon(mut ring: Vec<Coord>) -> Option<Polygon> {
     Some(Polygon::new(LineString::from(ring), vec![]))
 }
 
-/// A pad's hole as it is cut from the overlays: a round hole as a circle, a square or a slot by
-/// its own outline (the slot's half circles within [`CHORD`]), turned by its own and the pad's
-/// turn. Drawn as [`pad`] draws a round, rectangular or oval pad, so a pad exactly the hole's
-/// shape (a bare slot or square hole) is cut away whole, with no sliver left. `None` when it
-/// cannot be drawn.
-fn hole_polygon(at: Point, pad_rotation_deg: f64, hole: Hole) -> Option<Polygon> {
-    let turn = pad_rotation_deg + hole.rotation_deg();
-    match hole {
-        Hole::Round { diameter } => circle(at, diameter / 2.0),
-        Hole::Square { side, .. } => pad(at, PadShape::Rectangle, side, side, turn),
-        Hole::Slot { width, length, .. } => pad(at, PadShape::Oval, length, width, turn),
-    }
-}
-
 /// How far a pad's hole reaches along the pad's own x and y, end to end (its turn in the pad
 /// counted, the pad's own not): a round hole's diameter both ways.
 fn hole_reach(hole: Hole) -> (f64, f64) {
@@ -304,28 +280,12 @@ fn hole_reach(hole: Hole) -> (f64, f64) {
 }
 
 fn circle(center: Point, radius: f64) -> Option<Polygon> {
-    if !(radius.is_finite() && radius > 0.0 && finite(center)) {
-        return None;
-    }
-    let mut ring = Vec::new();
-    arc_points(center, radius, 0.0, 360.0, &mut ring);
-    polygon(ring)
+    Geometry { chord: CHORD }.circle(center, radius)
 }
 
 /// A straight stroke of `width` from `a` to `b` with round ends.
 fn stroke(a: Point, b: Point, width: f64) -> Option<Polygon> {
-    if !(width.is_finite() && width > 0.0 && finite(a) && finite(b)) {
-        return None;
-    }
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
-    if dx.hypot(dy) < 1e-9 {
-        return circle(a, width / 2.0);
-    }
-    let heading = dy.atan2(dx).to_degrees();
-    let mut ring = Vec::new();
-    arc_points(b, width / 2.0, heading - 90.0, 180.0, &mut ring);
-    arc_points(a, width / 2.0, heading + 90.0, 180.0, &mut ring);
-    polygon(ring)
+    Geometry { chord: CHORD }.stroke(a, b, width)
 }
 
 /// The counter-clockwise sweep from `start_deg` to `end_deg`; a whole turn when they are equal.
@@ -349,45 +309,7 @@ fn arc_stroke(
     end_deg: f64,
     width: f64,
 ) -> Vec<Polygon> {
-    if !(radius.is_finite() && radius > 0.0 && width.is_finite() && width > 0.0 && finite(center)) {
-        return Vec::new();
-    }
-    let sweep = sweep(start_deg, end_deg);
-    let (outer, inner) = (radius + width / 2.0, radius - width / 2.0);
-    if inner <= CHORD {
-        let mut points = Vec::new();
-        arc_points(center, radius, start_deg, sweep, &mut points);
-        return points
-            .windows(2)
-            .filter_map(|w| match w {
-                [a, b] => stroke(Point { x: a.x, y: a.y }, Point { x: b.x, y: b.y }, width),
-                _ => None,
-            })
-            .collect();
-    }
-    if sweep >= 360.0 {
-        let (Some(o), Some(i)) = (circle(center, outer), circle(center, inner)) else {
-            return Vec::new();
-        };
-        // The hole runs clockwise, against the outline, so the union leaves it open.
-        let mut hole = i.exterior().clone();
-        hole.0.reverse();
-        return vec![Polygon::new(o.exterior().clone(), vec![hole])];
-    }
-    let end = start_deg + sweep;
-    let at = |deg: f64| turned(center, radius, 0.0, deg);
-    let mut ring = Vec::new();
-    arc_points(center, outer, start_deg, sweep, &mut ring);
-    arc_points(at(end), width / 2.0, end, 180.0, &mut ring);
-    arc_points(center, inner, end, -sweep, &mut ring);
-    arc_points(
-        at(start_deg),
-        width / 2.0,
-        start_deg + 180.0,
-        180.0,
-        &mut ring,
-    );
-    polygon(ring).into_iter().collect()
+    Geometry { chord: CHORD }.arc_stroke(center, radius, start_deg, end_deg, width)
 }
 
 /// A board point turned by `deg` about `center`.
@@ -396,54 +318,6 @@ fn turned(center: Point, dx: f64, dy: f64, deg: f64) -> Point {
     Point {
         x: center.x + dx * c - dy * s,
         y: center.y + dx * s + dy * c,
-    }
-}
-
-fn pad(at: Point, shape: PadShape, size_x: f64, size_y: f64, rotation_deg: f64) -> Option<Polygon> {
-    if !(size_x.is_finite() && size_y.is_finite() && size_x > 0.0 && size_y > 0.0) {
-        return None;
-    }
-    let (hx, hy) = (size_x / 2.0, size_y / 2.0);
-    match shape {
-        PadShape::Rectangle => polygon(
-            [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)]
-                .iter()
-                .map(|&(x, y)| coord(turned(at, x, y, rotation_deg)))
-                .collect(),
-        ),
-        PadShape::RoundedRectangle { radius_ratio } => {
-            let r = radius_ratio.clamp(0.0, 0.5) * size_x.min(size_y);
-            if r.is_nan() || r <= CHORD / 10.0 {
-                return pad(at, PadShape::Rectangle, size_x, size_y, rotation_deg);
-            }
-            // The four corner arcs, counter-clockwise from the bottom left; the ring closes with
-            // straight edges between them.
-            let mut ring = Vec::new();
-            for (sx, sy, start) in [
-                (-1.0, -1.0, 180.0),
-                (1.0, -1.0, 270.0),
-                (1.0, 1.0, 0.0),
-                (-1.0, 1.0, 90.0),
-            ] {
-                let center = turned(at, sx * (hx - r), sy * (hy - r), rotation_deg);
-                arc_points(center, r, start + rotation_deg, 90.0, &mut ring);
-            }
-            polygon(ring)
-        }
-        PadShape::Round | PadShape::Oval if (size_x - size_y).abs() < 1e-9 => circle(at, hx),
-        PadShape::Round | PadShape::Oval => {
-            // A slot: a stroke along the longer side, as wide as the shorter one.
-            let (along, width) = if size_x > size_y {
-                ((hx - hy, 0.0), size_y)
-            } else {
-                ((0.0, hy - hx), size_x)
-            };
-            stroke(
-                turned(at, -along.0, -along.1, rotation_deg),
-                turned(at, along.0, along.1, rotation_deg),
-                width,
-            )
-        }
     }
 }
 
@@ -822,6 +696,7 @@ struct TextCounts {
 struct SideFaces {
     masked: Pile,
     bare: Pile,
+    pads: Pile,
     /// The mask openings of the bare pads: each pad grown by the mask expansion.
     opening: Pile,
     /// The drills of vias this side leaves open (not tented): cut from this side's copper, mask
@@ -1099,6 +974,8 @@ pub fn overlays_with_mask(
 
 /// Matches the planar geometry observed in KiCad 10.0.8 STEP exports of our CC0 boards.
 /// Ink crosses pads; copper has open plated bores even beneath tented mask.
+/// Coatings are planar sheets for either mask option; pads extend 0.005 mm
+/// beyond tracks. No KiCad file structures enter this drawing policy.
 pub fn kicad_overlays(
     board: &Board,
     fonts: &[EmbeddedFont],
@@ -1223,6 +1100,9 @@ fn overlays_with_system_fonts_and_budget(
     kicad: bool,
     system: &SystemFonts,
 ) -> (Vec<Value>, Vec<Value>) {
+    let geometry = Geometry {
+        chord: if kicad { KICAD_CHORD } else { CHORD },
+    };
     let mut local_fonts = Vec::new();
     let mut local_notes = Vec::new();
     // Resolve each distinct family/style once, within a small total memory budget.
@@ -1380,7 +1260,7 @@ fn overlays_with_system_fonts_and_budget(
                     ..
                 } => (
                     *layer,
-                    stroke(*from, *to, *width).into_iter().collect(),
+                    geometry.stroke(*from, *to, *width).into_iter().collect(),
                     false,
                     None,
                 ),
@@ -1394,7 +1274,7 @@ fn overlays_with_system_fonts_and_budget(
                     ..
                 } => (
                     *layer,
-                    arc_stroke(*center, *radius, *start_deg, *end_deg, *width),
+                    geometry.arc_stroke(*center, *radius, *start_deg, *end_deg, *width),
                     false,
                     None,
                 ),
@@ -1416,16 +1296,16 @@ fn overlays_with_system_fonts_and_budget(
                     mask_expansion,
                     layers: span,
                 } => {
-                    match circle(*at, diameter / 2.0) {
+                    match geometry.circle(*at, diameter / 2.0) {
                         Some(ring) => {
                             // The drill, counted once if it cannot be drawn (no diameter).
-                            let hole = circle(*at, drill / 2.0);
+                            let hole = geometry.circle(*at, drill / 2.0);
                             if hole.is_none() {
                                 unusable = unusable.saturating_add(1);
                             }
                             // Observed STEP bore: 0.374508 mm for a 0.4 mm via drill.
                             let copper_hole = if kicad {
-                                circle(*at, (drill / 2.0 - 0.012746).max(0.0))
+                                geometry.circle(*at, (drill / 2.0 - 0.012746).max(0.0))
                             } else {
                                 hole.clone()
                             };
@@ -1469,7 +1349,7 @@ fn overlays_with_system_fonts_and_budget(
                                 f.via_drill.polygons.extend(hole.clone());
                                 match flag {
                                     Some(false) => {
-                                        let open = circle(*at, open_radius);
+                                        let open = geometry.circle(*at, open_radius);
                                         f.opening.add(open, &mut unusable);
                                         f.open_drill.polygons.extend(hole.clone());
                                     }
@@ -1526,7 +1406,7 @@ fn overlays_with_system_fonts_and_budget(
                         *layer,
                         outlines.iter().filter_map(contour).collect(),
                         true,
-                        hole.map(|h| hole_polygon(*at, 0.0, h)),
+                        hole.map(|h| geometry.hole_polygon(*at, 0.0, h)),
                     )
                 }
                 CopperItem::Pad {
@@ -1579,24 +1459,27 @@ fn overlays_with_system_fonts_and_budget(
                                 other => other,
                             };
                             Some(
-                                pad(*at, open_shape, w, h, *rotation_deg)
+                                geometry
+                                    .pad(*at, open_shape, w, h, *rotation_deg)
                                     .into_iter()
                                     .collect(),
                             )
                         };
                     }
                     bottom_shapes = bottom.map(|(shape, w, h)| {
-                        pad(*at, *shape, *w, *h, *rotation_deg)
+                        geometry
+                            .pad(*at, *shape, *w, *h, *rotation_deg)
                             .into_iter()
                             .collect::<Vec<_>>()
                     });
                     (
                         *layer,
-                        pad(*at, *shape, *size_x, *size_y, *rotation_deg)
+                        geometry
+                            .pad(*at, *shape, *size_x, *size_y, *rotation_deg)
                             .into_iter()
                             .collect(),
                         true,
-                        hole.map(|h| hole_polygon(*at, *rotation_deg, h)),
+                        hole.map(|h| geometry.hole_polygon(*at, *rotation_deg, h)),
                     )
                 }
             };
@@ -1653,6 +1536,9 @@ fn overlays_with_system_fonts_and_budget(
                 &shapes
             };
             empty_side |= shapes.is_empty();
+            if kicad && matches!(item, CopperItem::Pad { .. } | CopperItem::PolygonPad { .. }) {
+                f.pads.polygons.extend(shapes.iter().cloned());
+            }
             // A pad side with no opening is tented: its copper stays under the mask.
             let open = if bare {
                 opened.get(k).and_then(|o| o.as_ref())
@@ -1771,7 +1657,7 @@ fn overlays_with_system_fonts_and_budget(
         texts.cut = texts.cut.saturating_add(drawn.cut);
         let (mut added, mut failed) = (0usize, 0usize);
         let mut glyph_ink = Vec::new();
-        let mut segment = |a: Point, b: Point| match stroke(a, b, drawn.pen) {
+        let mut segment = |a: Point, b: Point| match geometry.stroke(a, b, drawn.pen) {
             Some(p) => {
                 if t.knockout {
                     glyph_ink.push(p);
@@ -1860,7 +1746,7 @@ fn overlays_with_system_fonts_and_budget(
             }
             Graphic::Line {
                 from, to, width, ..
-            } => stroke(*from, *to, *width).into_iter().collect(),
+            } => geometry.stroke(*from, *to, *width).into_iter().collect(),
             Graphic::Arc {
                 center,
                 radius,
@@ -1868,7 +1754,7 @@ fn overlays_with_system_fonts_and_budget(
                 end_deg,
                 width,
                 ..
-            } => arc_stroke(*center, *radius, *start_deg, *end_deg, *width),
+            } => geometry.arc_stroke(*center, *radius, *start_deg, *end_deg, *width),
         };
         if shapes.is_empty()
             && emptied_before == hole_counts.emptied
@@ -2044,7 +1930,11 @@ fn overlays_with_system_fonts_and_budget(
             // We thin ink before clipping, then remove any extra points the cuts leave.
             // Both passes precede the split, so its shared mask edges stay exact.
             let text = f.silk.outlined_union();
-            let (silk, before) = thin::thin_keeping(&f.silk.union(), thin::THIN, &text);
+            let (silk, before) = thin::thin_keeping(
+                &f.silk.union(),
+                if kicad { KICAD_THIN } else { thin::THIN },
+                &text,
+            );
             let silk = if kicad {
                 silk
             } else {
@@ -2052,13 +1942,14 @@ fn overlays_with_system_fonts_and_budget(
                     .difference_fast(via_drill.as_ref().unwrap_or(&open_drill))
                     .difference_fast(&opening_all)
             };
-            let (silk, after) = thin::thin_keeping(&silk, thin::THIN, &text);
+            let (silk, after) =
+                thin::thin_keeping(&silk, if kicad { KICAD_THIN } else { thin::THIN }, &text);
             let mut silk_slivers = before.saturating_add(after);
             // It lies on the mask coat, so over copper it sits higher than over bare laminate.
             // "Over copper" means over the copper and the skirt of coat round it.
             // We include copper explicitly: a buffer must never leave a hole over a thin
             // track. Mask and silk use the same region and its exact complement.
-            let skirt = (mask_mode == Mask::Conformal).then(|| mask_skirt(&copper_all));
+            let skirt = (!kicad && mask_mode == Mask::Conformal).then(|| mask_skirt(&copper_all));
             let (silk_over_laminate, silk_over_copper) = if let Some(skirt) = &skirt {
                 let (silk_over_copper, n) =
                     split_pieces(silk.intersection_fast(skirt), &copper_all);
@@ -2144,6 +2035,18 @@ fn overlays_with_system_fonts_and_budget(
                     (COPPER_COLOR.to_string(), COPPER_FINISH),
                 )
             });
+            if kicad {
+                built.push(plain(
+                    format!("Copper pads {side}"),
+                    "copper",
+                    None,
+                    copper_thickness,
+                    flat_finish,
+                    0.005,
+                    f.pads.union().difference_fast(&copper_cuts),
+                    (COPPER_COLOR.to_string(), COPPER_FINISH),
+                ));
+            }
             built.push(plain(
                 format!("Finish {side}"),
                 "copper",
@@ -2286,7 +2189,11 @@ fn overlays_with_system_fonts_and_budget(
             if matches!(b.kind, "mask" | "silkscreen") {
                 continue;
             }
-            let (shape, n) = thin::thin_keeping(&b.shape, thin::THIN, &b.text);
+            let (shape, n) = thin::thin_keeping(
+                &b.shape,
+                if kicad { KICAD_THIN } else { thin::THIN },
+                &b.text,
+            );
             b.shape = shape;
             if n > 0 {
                 slivers.push((b.name.clone(), n));
@@ -2314,6 +2221,16 @@ fn overlays_with_system_fonts_and_budget(
                          would pass {face_budget} faces, or another overlay of its side is flat"
                     ),
                 }));
+            }
+            // KiCad STEP exports these coatings as planar faces at fixed offsets
+            // from the outer copper, regardless of copper beneath the ink.
+            if kicad {
+                for b in &mut built {
+                    if matches!(b.kind, "mask" | "silkscreen") {
+                        b.z = b.flat_z;
+                        b.thickness = None;
+                    }
+                }
             }
             for b in built {
                 let mut o = json!({
@@ -2521,3 +2438,179 @@ mod thin;
 
 #[cfg(test)]
 mod tests;
+
+struct Geometry {
+    chord: f64,
+}
+impl Geometry {
+    fn arc_steps(&self, radius: f64, sweep_deg: f64) -> usize {
+        let step = if radius > self.chord {
+            2.0 * (1.0 - self.chord / radius).acos()
+        } else {
+            PI / 4.0
+        };
+        (sweep_deg.abs().to_radians() / step)
+            .max(MIN_CIRCLE_SIDES * sweep_deg.abs() / 360.0)
+            .ceil()
+            .clamp(1.0, MAX_ARC_POINTS as f64) as usize
+    }
+    fn arc_points(
+        &self,
+        center: Point,
+        radius: f64,
+        start_deg: f64,
+        sweep_deg: f64,
+        out: &mut Vec<Coord>,
+    ) {
+        let steps = self.arc_steps(radius, sweep_deg);
+        for k in 0..=steps {
+            let a = (start_deg + sweep_deg * (k as f64) / (steps as f64)).to_radians();
+            out.push(Coord {
+                x: center.x + radius * a.cos(),
+                y: center.y + radius * a.sin(),
+            });
+        }
+    }
+    fn hole_polygon(&self, at: Point, pad_rotation_deg: f64, hole: Hole) -> Option<Polygon> {
+        let turn = pad_rotation_deg + hole.rotation_deg();
+        match hole {
+            Hole::Round { diameter } => self.circle(at, diameter / 2.0),
+            Hole::Square { side, .. } => self.pad(at, PadShape::Rectangle, side, side, turn),
+            Hole::Slot { width, length, .. } => self.pad(at, PadShape::Oval, length, width, turn),
+        }
+    }
+    fn circle(&self, center: Point, radius: f64) -> Option<Polygon> {
+        if !(radius.is_finite() && radius > 0.0 && finite(center)) {
+            return None;
+        }
+        let mut ring = Vec::new();
+        self.arc_points(center, radius, 0.0, 360.0, &mut ring);
+        polygon(ring)
+    }
+    fn stroke(&self, a: Point, b: Point, width: f64) -> Option<Polygon> {
+        if !(width.is_finite() && width > 0.0 && finite(a) && finite(b)) {
+            return None;
+        }
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        if dx.hypot(dy) < 1e-9 {
+            return self.circle(a, width / 2.0);
+        }
+        let heading = dy.atan2(dx).to_degrees();
+        let mut ring = Vec::new();
+        self.arc_points(b, width / 2.0, heading - 90.0, 180.0, &mut ring);
+        self.arc_points(a, width / 2.0, heading + 90.0, 180.0, &mut ring);
+        polygon(ring)
+    }
+    fn arc_stroke(
+        &self,
+        center: Point,
+        radius: f64,
+        start_deg: f64,
+        end_deg: f64,
+        width: f64,
+    ) -> Vec<Polygon> {
+        if !(radius.is_finite()
+            && radius > 0.0
+            && width.is_finite()
+            && width > 0.0
+            && finite(center))
+        {
+            return Vec::new();
+        }
+        let sweep = sweep(start_deg, end_deg);
+        let (outer, inner) = (radius + width / 2.0, radius - width / 2.0);
+        if inner <= self.chord {
+            let mut points = Vec::new();
+            self.arc_points(center, radius, start_deg, sweep, &mut points);
+            return points
+                .windows(2)
+                .filter_map(|w| match w {
+                    [a, b] => {
+                        self.stroke(Point { x: a.x, y: a.y }, Point { x: b.x, y: b.y }, width)
+                    }
+                    _ => None,
+                })
+                .collect();
+        }
+        if sweep >= 360.0 {
+            let (Some(o), Some(i)) = (self.circle(center, outer), self.circle(center, inner))
+            else {
+                return Vec::new();
+            };
+            // The hole runs clockwise, against the outline, so the union leaves it open.
+            let mut hole = i.exterior().clone();
+            hole.0.reverse();
+            return vec![Polygon::new(o.exterior().clone(), vec![hole])];
+        }
+        let end = start_deg + sweep;
+        let at = |deg: f64| turned(center, radius, 0.0, deg);
+        let mut ring = Vec::new();
+        self.arc_points(center, outer, start_deg, sweep, &mut ring);
+        self.arc_points(at(end), width / 2.0, end, 180.0, &mut ring);
+        self.arc_points(center, inner, end, -sweep, &mut ring);
+        self.arc_points(
+            at(start_deg),
+            width / 2.0,
+            start_deg + 180.0,
+            180.0,
+            &mut ring,
+        );
+        polygon(ring).into_iter().collect()
+    }
+    fn pad(
+        &self,
+        at: Point,
+        shape: PadShape,
+        size_x: f64,
+        size_y: f64,
+        rotation_deg: f64,
+    ) -> Option<Polygon> {
+        if !(size_x.is_finite() && size_y.is_finite() && size_x > 0.0 && size_y > 0.0) {
+            return None;
+        }
+        let (hx, hy) = (size_x / 2.0, size_y / 2.0);
+        match shape {
+            PadShape::Rectangle => polygon(
+                [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)]
+                    .iter()
+                    .map(|&(x, y)| coord(turned(at, x, y, rotation_deg)))
+                    .collect(),
+            ),
+            PadShape::RoundedRectangle { radius_ratio } => {
+                let r = radius_ratio.clamp(0.0, 0.5) * size_x.min(size_y);
+                if r.is_nan() || r <= self.chord / 10.0 {
+                    return self.pad(at, PadShape::Rectangle, size_x, size_y, rotation_deg);
+                }
+                // The four corner arcs, counter-clockwise from the bottom left; the ring closes with
+                // straight edges between them.
+                let mut ring = Vec::new();
+                for (sx, sy, start) in [
+                    (-1.0, -1.0, 180.0),
+                    (1.0, -1.0, 270.0),
+                    (1.0, 1.0, 0.0),
+                    (-1.0, 1.0, 90.0),
+                ] {
+                    let center = turned(at, sx * (hx - r), sy * (hy - r), rotation_deg);
+                    self.arc_points(center, r, start + rotation_deg, 90.0, &mut ring);
+                }
+                polygon(ring)
+            }
+            PadShape::Round | PadShape::Oval if (size_x - size_y).abs() < 1e-9 => {
+                self.circle(at, hx)
+            }
+            PadShape::Round | PadShape::Oval => {
+                // A slot: a stroke along the longer side, as wide as the shorter one.
+                let (along, width) = if size_x > size_y {
+                    ((hx - hy, 0.0), size_y)
+                } else {
+                    ((0.0, hy - hx), size_x)
+                };
+                self.stroke(
+                    turned(at, -along.0, -along.1, rotation_deg),
+                    turned(at, along.0, along.1, rotation_deg),
+                    width,
+                )
+            }
+        }
+    }
+}

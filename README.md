@@ -93,6 +93,12 @@ manifest fields, with no new overlay kinds.
 
 The Dutchman side of add-ons is specified in dutchman-cad/dutchman#1005.
 
+KiCad overlays follow KiCad's STEP layer planes: mask and silk are flat sheets,
+and pad copper stands 0.005 mm above tracks. The `--mask` shape choice applies
+to the default drawing policy; KiCad keeps its STEP sheets with either option.
+See [the measured layer comparison](docs/kicad-layer-comparison.md) for remaining
+text and custom-pad differences.
+
 ## Module interface
 
 Dutchman runs this program as `dutchman electronics ...` and reads one JSON object from stdout per call:

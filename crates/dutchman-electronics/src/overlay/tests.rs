@@ -3847,3 +3847,59 @@ fn kicad_filled_silk_keeps_its_interior() {
     assert!(area(&top) > 42. + 56. + std::f64::consts::PI * 11.25 + 9. - 1.);
     assert!(covers(&whole(&list, "Silkscreen bottom"), 144.5, -106.));
 }
+
+/// KiCad 10.0.8 STEP measurements from our CC0 one-resistor board. The
+/// substrate is 1.510 mm, the pad top 1.550, mask 1.560, and ink 1.585.
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_step_planes_pad_height_and_advance_center() {
+    use board_model::InputFormat;
+    let outcome = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/one-resistor.kicad_pcb"
+        ))
+        .unwrap();
+    let (list, _) = super::kicad_overlays(
+        &outcome.board,
+        &outcome.fonts,
+        1.510,
+        "Board",
+        Copper::All,
+        Mask::Conformal,
+    );
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 0.001, "{a} != {b}");
+    for (name, z) in [
+        ("Solder mask top", 1.560),
+        ("Solder mask bottom", -0.050),
+        ("Silkscreen top", 1.585),
+    ] {
+        let o = named(&list, name);
+        near(o["z"].as_f64().unwrap(), z);
+        assert!(o.get("thickness").is_none());
+    }
+    let pad = named(&list, "Copper pads top");
+    near(
+        pad["z"].as_f64().unwrap() + pad["thickness"].as_f64().unwrap(),
+        1.550,
+    );
+    near(area(pad), 1.710);
+    let ink = named(&list, "Silkscreen top");
+    let xs: Vec<_> = ink["areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|a| a["outer"].as_array().unwrap())
+        .map(|p| p[0].as_f64().unwrap())
+        .collect();
+    // Centering by visible ink incorrectly placed the left edge at 123.957381.
+    near(xs.iter().copied().reduce(f64::min).unwrap(), 123.987618);
+    near(xs.iter().copied().reduce(f64::max).unwrap(), 126.072849);
+}
+
+#[test]
+fn fine_geometry_bounds_circular_area_without_changing_default_geometry() {
+    let fine = Geometry { chord: 0.0005 };
+    let p = fine.circle(Point::default(), 0.5).unwrap();
+    assert!((p.unsigned_area() - PI * 0.25).abs() < 0.002);
+    assert!(p.exterior().0.len() > circle(Point::default(), 0.5).unwrap().exterior().0.len());
+}
