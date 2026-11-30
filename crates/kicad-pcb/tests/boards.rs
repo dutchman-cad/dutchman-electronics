@@ -516,9 +516,9 @@ fn text_justification_and_pen_are_carried() {
         b.texts.iter().filter(|t| t.content == "HIH\nHIH").count(),
         16
     );
-    // The 1 mm text asked to have a 0.3 mm pen is drawn with 0.25.
+    // Keep the requested 0.3 mm for placement; the renderer draws a 0.25 mm pen.
     let small = b.texts.iter().find(|t| near(t.height, 1.0)).unwrap();
-    assert!(matches!(small.font, TextFont::Stroke { width, .. } if near(width, 0.25)));
+    assert!(matches!(small.font, TextFont::Stroke { width, .. } if near(width, 0.3)));
 }
 
 #[test]

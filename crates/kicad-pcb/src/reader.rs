@@ -685,18 +685,16 @@ impl Reader {
             .and_then(|s| s.num(0))
             .filter(|h| *h > 0.0)
             .unwrap_or(1.0);
+        let (bold, italic) =
+            font.map_or((false, false), |f| (f.is_yes("bold"), f.is_yes("italic")));
+        // Preserve the file thickness for placement; the renderer clamps only the pen.
+        // Zero requests the font default pen while retaining zero layout thickness.
+        // Our CC0 STEP sweep distinguishes this from an explicit size/8 or size/5.
         let thickness = font
             .and_then(|f| f.child("thickness"))
             .and_then(|t| t.num(0))
             .filter(|t| *t > 0.0)
-            // KiCad draws a pen at most a quarter of the text's height wide (its Gerber export
-            // of a 1 mm text asked to have a 0.3 mm pen draws it with 0.25).
-            .map(|t| t.min(height / 4.0))
-            // Our own estimate when the text sets none: KiCad's default pen of 0.15 mm on a
-            // 1.27 mm text (a board's explicit value) is 0.118 of the height.
-            .unwrap_or(height * 0.12);
-        let (bold, italic) =
-            font.map_or((false, false), |f| (f.is_yes("bold"), f.is_yes("italic")));
+            .unwrap_or(0.0);
         let mut text_font = TextFont::Stroke {
             width: thickness,
             font: match (bold, italic) {
