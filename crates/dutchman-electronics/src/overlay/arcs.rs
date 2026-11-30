@@ -63,6 +63,7 @@ struct Circle {
     center: [f64; 2],
     radius: f64,
     reach: f64,
+    fitted: bool,
 }
 impl RTreeObject for Circle {
     type Envelope = AABB<[f64; 2]>;
@@ -76,7 +77,7 @@ impl RTreeObject for Circle {
 #[derive(Default)]
 struct Capture {
     circles: Vec<Circle>,
-    seen: HashSet<[u64; 4]>,
+    seen: HashSet<[u64; 5]>,
     over: bool,
     boolean_only: bool,
     pending: Vec<Run>,
@@ -135,6 +136,9 @@ pub(super) fn record(center: Point, radius: f64) {
 }
 
 pub(super) fn record_reach(center: Point, radius: f64, reach: f64) {
+    capture_circle(center, radius, reach, false);
+}
+fn capture_circle(center: Point, radius: f64, reach: f64, fitted: bool) {
     if !radius.is_finite() || radius <= 0.0 || !super::finite(center) {
         return;
     }
@@ -146,6 +150,7 @@ pub(super) fn record_reach(center: Point, radius: f64, reach: f64) {
             center.y.to_bits(),
             radius.to_bits(),
             reach.to_bits(),
+            u64::from(fitted),
         ];
         if c.circles.len() >= MAX_CIRCLES {
             c.over = true;
@@ -154,9 +159,117 @@ pub(super) fn record_reach(center: Point, radius: f64, reach: f64) {
                 center: [center.x, center.y],
                 radius,
                 reach,
+                fitted,
             });
         }
     });
+}
+
+/// KiCad's STEP exporter recovers circular runs from saved fill vertices. Only
+/// inspect copper regions, never ink or arbitrary output rings. Four consecutive
+/// vertices, consistent turning, and 0.00001 mm radial agreement are required.
+/// Work is linear in the input size, with at most 256 vertices per trial.
+pub(super) fn filled_contour(contour: &board_model::Contour) {
+    use geo::Simplify;
+    if contour.segments.len() > MAX_CIRCLES {
+        CAPTURE.with(|slot| {
+            if let Some(capture) = slot.borrow_mut().as_mut() {
+                capture.over = true;
+            }
+        });
+        return;
+    }
+    let mut points = Vec::new();
+    for segment in &contour.segments {
+        let board_model::Segment::Line { from, .. } = segment else {
+            return;
+        };
+        if !super::finite(*from) {
+            return;
+        }
+        points.push((from.x, from.y));
+    }
+    if points.len() < 4 {
+        return;
+    }
+    // Saved fills contain tiny collinear bridge remnants. Remove only deviations
+    // below the file's micrometer coordinate rounding before testing circles.
+    if let Some(&first) = points.first() {
+        points.push(first);
+    }
+    // Bound the simplifier's worst-case work as well as circle trials. Chunk
+    // endpoints are retained; a boundary can only leave extra source vertices.
+    let mut reduced = Vec::new();
+    for chunk in points.chunks(256) {
+        let line = LineString::from(chunk.to_vec()).simplify(2e-6);
+        reduced.extend(line.coords().map(|p| [p.x, p.y]));
+    }
+    let mut points = reduced;
+    if points.first() == points.last() {
+        points.pop();
+    }
+    let n = points.len();
+    if n < 4 {
+        return;
+    }
+    let point = |i: usize| points.get(i % n).copied();
+    let mut i = 0;
+    while i < n {
+        let (Some(a), Some(b), Some(d)) = (point(i), point(i + 1), point(i + 3)) else {
+            break;
+        };
+        let u = [b[0] - a[0], b[1] - a[1]];
+        let v = [d[0] - a[0], d[1] - a[1]];
+        let det = 2.0 * (u[0] * v[1] - u[1] * v[0]);
+        if det.abs() < 1e-12 {
+            i += 1;
+            continue;
+        }
+        let uu = u[0] * u[0] + u[1] * u[1];
+        let vv = v[0] * v[0] + v[1] * v[1];
+        let center = [
+            a[0] + (uu * v[1] - vv * u[1]) / det,
+            a[1] + (u[0] * vv - v[0] * uu) / det,
+        ];
+        let radius = (a[0] - center[0]).hypot(a[1] - center[1]);
+        let circle = Circle {
+            center,
+            radius,
+            reach: radius,
+            fitted: true,
+        };
+        let mut count = 1;
+        let mut direction = 0.0_f64;
+        for k in 1..n.min(256) {
+            let (Some(prev), Some(p)) = (point(i + k - 1), point(i + k)) else {
+                break;
+            };
+            let turn = circle.turn(prev, p);
+            if circle.error(p) > 1e-5
+                || turn.abs() < 1e-4
+                || turn.abs() > std::f64::consts::FRAC_PI_3
+                || (direction != 0.0 && direction.signum() != turn.signum())
+            {
+                break;
+            }
+            direction = turn;
+            count += 1;
+        }
+        if count >= 4 {
+            capture_circle(
+                Point {
+                    x: center[0],
+                    y: center[1],
+                },
+                radius,
+                radius,
+                true,
+            );
+            i += count - 1;
+        } else {
+            i += 1;
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -235,6 +348,7 @@ pub(super) fn run(center: Point, radius: f64, sweep: f64, points: &[geo::Coord])
                     center: [center.x, center.y],
                     radius,
                     reach: radius,
+                    fitted: false,
                 },
                 ccw: sweep > 0.0,
             });
@@ -379,7 +493,8 @@ impl Circle {
     }
     fn edge(self, a: [f64; 2], b: [f64; 2]) -> Option<(f64, bool)> {
         let radial = |p: [f64; 2]| (p[0] - self.center[0]).hypot(p[1] - self.center[1]);
-        let fits = |r: f64| (r - self.radius).abs().min((r - self.reach).abs()) <= 1e-6;
+        let tolerance = if self.fitted { 1e-5 } else { 1e-6 };
+        let fits = |r: f64| (r - self.radius).abs().min((r - self.reach).abs()) <= tolerance;
         let ra = radial(a);
         let rb = radial(b);
         // Most nearby circles do not own this edge. Reject them before
@@ -433,18 +548,21 @@ pub(super) fn add_recognition_count(count: usize) {
 impl Sources {
     // The coat's exact offsets share a source circle. Expand them only when a
     // changed contour needs candidates, rather than tripling capture and index work.
-    fn candidates(&self, point: [f64; 2]) -> impl Iterator<Item = Circle> + '_ {
+    fn candidates(&self, point: [f64; 2], filled: bool) -> impl Iterator<Item = Circle> + '_ {
         self.0
             .locate_in_envelope_intersecting(&AABB::from_point(point))
+            .filter(move |c| filled || !c.fitted)
             .flat_map(|&c| {
                 [
                     Some(c),
-                    (c.reach == c.radius && c.radius > super::MASK_COAT).then_some(Circle {
-                        radius: c.radius - super::MASK_COAT,
-                        reach: c.radius - super::MASK_COAT,
-                        ..c
-                    }),
-                    (c.reach == c.radius).then_some(Circle {
+                    (!c.fitted && c.reach == c.radius && c.radius > super::MASK_COAT).then_some(
+                        Circle {
+                            radius: c.radius - super::MASK_COAT,
+                            reach: c.radius - super::MASK_COAT,
+                            ..c
+                        },
+                    ),
+                    (!c.fitted && c.reach == c.radius).then_some(Circle {
                         radius: c.radius + super::MASK_COAT,
                         reach: c.radius + super::MASK_COAT,
                         ..c
@@ -457,7 +575,11 @@ impl Sources {
     }
     /// We label edges locally, so a circle cut by another shape becomes separate runs.
     /// Candidate visits per edge, source count, and snapping validation are bounded.
+    #[cfg(test)]
     pub(super) fn rim(&self, ring: &mut Vec<[f64; 2]>) -> RimArcs {
+        self.rim_with_fills(ring, false)
+    }
+    pub(super) fn rim_with_fills(&self, ring: &mut Vec<[f64; 2]>, filled: bool) -> RimArcs {
         if let Some(arcs) = self.direct(ring) {
             return arcs;
         }
@@ -470,7 +592,7 @@ impl Sources {
         // Boolean intersections can place additional vertices on chords, and a coat
         // can leave tiny bevels. We recognize a whole surviving rim before edge labels.
         if let Some(&first) = ring.first() {
-            let candidates = || self.candidates(first);
+            let candidates = || self.candidates(first, filled);
             let residual = |c: Circle| {
                 let radial = (first[0] - c.center[0]).hypot(first[1] - c.center[1]);
                 (radial - c.radius).abs().min((radial - c.reach).abs())
@@ -497,6 +619,7 @@ impl Sources {
                         center: [0.0; 2],
                         radius: 0.0,
                         reach: 0.0,
+                        fitted: false,
                     };
                     let mut storage = [(0.0, empty); MAX_CANDIDATES];
                     let mut count = 0;
@@ -582,7 +705,7 @@ impl Sources {
                 continue;
             }
             let mut best: Option<(f64, Circle, bool)> = None;
-            for c in self.candidates(a) {
+            for c in self.candidates(a, filled) {
                 let Some((error, ccw)) = c.edge(a, b) else {
                     continue;
                 };
@@ -932,6 +1055,7 @@ pub(super) mod tests {
                 center: [0.0, 0.0],
                 radius: 2.0,
                 reach: 2.0,
+                fitted: false,
             }]),
             HashMap::new(),
         )
@@ -957,6 +1081,7 @@ pub(super) mod tests {
                 ],
                 radius: a["radius"].as_f64().unwrap(),
                 reach: 2.0,
+                fitted: false,
             };
             assert!(c.error(ring[from]) <= 1e-6);
             assert!(c.error(ring[to]) <= 1e-6);
@@ -1186,6 +1311,7 @@ pub(super) mod tests {
                 center: [0.0; 2],
                 radius,
                 reach: radius,
+                fitted: false,
             };
             assert!(c.within_chord([radius, 0.0]));
             assert!(!c.within_chord([radius * 2.0, 0.0]));
@@ -1194,6 +1320,7 @@ pub(super) mod tests {
             center: [0.0; 2],
             radius: 2.0,
             reach: 2.0,
+            fitted: false,
         };
         for offset in [-0.02001_f64, -0.01999, 0.01999, 0.02001] {
             assert_eq!(c.within_chord([2.0 + offset, 0.0]), offset.abs() < CHORD);
@@ -1240,11 +1367,13 @@ pub(super) mod tests {
                     center: [0.0, 0.0],
                     radius: 2.0,
                     reach: 2.0,
+                    fitted: false,
                 },
                 Circle {
                     center: [-5.0, 0.0],
                     radius: 2.0,
                     reach: 2.0,
+                    fitted: false,
                 },
             ]),
             HashMap::new(),
@@ -1300,6 +1429,7 @@ pub(super) mod tests {
                 center: [0.0, 0.0],
                 radius: 2.0,
                 reach: 2.01,
+                fitted: false,
             }]),
             HashMap::new(),
         );
@@ -1341,6 +1471,7 @@ pub(super) mod tests {
                 center: [0.0, 0.0],
                 radius: 2.0,
                 reach: 2.01,
+                fitted: false,
             }]),
             HashMap::new(),
         );
@@ -1386,5 +1517,48 @@ mod compatibility_tests {
             serde_json::to_vec(&legacy).unwrap(),
             serde_json::to_vec(&annotated).unwrap()
         );
+    }
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use super::*;
+    use board_model::{Contour, Segment};
+    #[test]
+    fn four_corners_and_a_perturbed_curve_are_not_recovered_circles() {
+        for points in [
+            vec![[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]],
+            vec![[2.0, 0.0], [1.9, 0.5], [1.8, 1.0], [1.3, 1.5]],
+        ] {
+            let scope = Scope::new();
+            let contour = Contour {
+                segments: points
+                    .iter()
+                    .zip(points.iter().cycle().skip(1))
+                    .map(|(a, b)| Segment::Line {
+                        from: Point { x: a[0], y: a[1] },
+                        to: Point { x: b[0], y: b[1] },
+                    })
+                    .collect(),
+            };
+            filled_contour(&contour);
+            let (sources, over) = scope.finish();
+            assert!(!over);
+            assert_eq!(sources.0.size(), 0);
+        }
+    }
+    #[test]
+    fn recovered_fill_candidates_are_excluded_from_ink() {
+        let scope = Scope::new();
+        capture_circle(Point::default(), 2.0, 2.0, true);
+        let (sources, _) = scope.finish();
+        let mut ring: Vec<_> = (0..32)
+            .map(|i| {
+                let a = f64::from(i) * std::f64::consts::TAU / 32.0;
+                [2.0 * a.cos(), 2.0 * a.sin()]
+            })
+            .collect();
+        assert!(sources.rim(&mut ring).is_empty());
+        assert!(!sources.rim_with_fills(&mut ring, true).is_empty());
     }
 }
