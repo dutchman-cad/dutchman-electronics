@@ -2120,7 +2120,7 @@ fn board_variants(root: &Node, entries: &[FootprintVariant], tally: &mut Tally) 
     variants
 }
 
-pub fn read(mut root: Node, variables: &Variables) -> ReadOutcome {
+pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
     let absurd = crate::sexpr::limit_numbers(&mut root);
     let root = &root;
     let mut tally = Tally::default();
@@ -2303,6 +2303,7 @@ pub fn read(mut root: Node, variables: &Variables) -> ReadOutcome {
         title_block: title_block_variables(root),
         properties: root
             .children("property")
+            .filter(|_| !step)
             .filter_map(|p| Some((p.str_at(0)?.to_string(), p.str_at(1)?.to_string())))
             .collect(),
         footprints: &r.fields,

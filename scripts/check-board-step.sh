@@ -109,6 +109,7 @@ for board in "${boards[@]}"; do
     kicad-k10-text-vars) width=100; height=80; thickness=1.51 ;;
     kicad-k10-all-features) width=100; height=70; thickness=1.51 ;;
     kicad-rims-*) width=20; height=20; thickness=1.51 ;;
+    kicad-silk-*) width=50; height=40; thickness=1.51 ;;
     open-GB-CARTPP-XC) width=80; height=55; thickness=0.91 ;;
     open-Franzininho-DIY) width=51.0675; height=30.03; thickness=1.51 ;;
     open-*) echo "::error::no expected size for $name"; failed=1; continue ;;
