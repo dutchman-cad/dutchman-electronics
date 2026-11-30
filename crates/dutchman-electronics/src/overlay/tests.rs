@@ -2769,7 +2769,7 @@ fn curved_areas_charge_their_flattened_points() {
     let mut counts = HoleCounts::default();
     let opening = &b.mask_openings[0];
     assert!(drawn_region(
-        &Geometry { chord: CHORD },
+        &Geometry::for_format(false, false),
         &opening.contour,
         &[],
         &mut budget,
@@ -3731,6 +3731,7 @@ fn pad_area(
 ) -> f64 {
     let pad = CopperItem::Pad {
         bottom: None,
+        inner: Vec::new(),
         layer: 0,
         at: p(25.0, 15.0),
         shape,
@@ -3816,6 +3817,7 @@ fn a_rect_pad_with_a_round_or_slot_hole_and_a_castellated_pad_draw_their_copper(
     // On the all-copper layer, as tscircuit's plated holes are: the pad shows on both faces.
     let on_all = |shape, size_x, size_y, rotation_deg, hole, at: Point| CopperItem::Pad {
         bottom: None,
+        inner: Vec::new(),
         layer: 2,
         at,
         shape,
