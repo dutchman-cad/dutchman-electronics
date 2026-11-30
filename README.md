@@ -111,6 +111,28 @@ Dutchman runs this program as `dutchman electronics ...` and reads one JSON obje
 
 `info --json` also advertises supported read choices in top-level `read_options`: `{"bodies":{"values":["standard","file"],"default":"standard"},"copper":{"values":["outer","all"],"default":"outer"},"mask":{"values":["conformal","flat"],"default":"conformal"},"accept_overlay":{"values":["laminate"]}}`. Loaders can use these choices to offer supported options.
 
+Overlay areas may also carry `outer_arcs` and `holes_arcs`. We keep `outer` and
+`holes` as point rings. A loader that reads the extra keys can draw their circular
+edges exactly. Each entry is `{"from": i, "to": j, "center": [cx, cy],
+"radius": r, "ccw": true}`. We count vertices from zero, forward through the ring,
+wrapping at its end. Equal indices mean one full circle; otherwise the entry
+replaces the edges from `from` through `to` with one circular arc. `ccw` says
+whether it turns counterclockwise. Centers and radii use millimeters in the same
+frame as the rings, including their Y direction.
+
+We carry exact source arcs directly for surviving circle and pad contours.
+Contours changed by Boolean operations use the retained source circles as
+recognition candidates. We omit both keys when an area has no arcs. Otherwise `holes_arcs` has
+one list per hole, including empty lists for holes without arcs. Runs have at
+least three vertices (two edges), and no edge belongs to two runs. Endpoints are
+within 0.000001 mm of the true source circle; interior vertices are within
+0.02 mm. We move an endpoint at most 0.02 mm when snapping is needed, and check
+that the resulting ring stays valid. If a snap would make a ring cross itself,
+we omit the annotation and keep the area. We bound circle matching and retain
+polygon geometry when an annotation cannot be recovered. Rings without arc
+annotations remain byte-identical; annotated rings may have their two run
+endpoints snapped onto the true circle within the bound above.
+
 A part's `transform` is 3 rows of 4 numbers, row by row: the first three columns are the rotation, the last column the translation in mm, so a model point `p` lands at `R p + t`. A top-side component's model sits on the board's top face (z = thickness), turned by the component's rotation; a bottom-side one is turned over by half a turn about its own X axis onto the bottom face (z = 0). The frame is written out in `board_model::Placement`.
 
 A sphere's center uses the same ModelRef offset and rotation as an extruded outline: the center turns about the part origin (X, then Y, then Z), then moves by the offset, before the component's placement puts it on the board.

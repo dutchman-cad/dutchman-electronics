@@ -2183,3 +2183,70 @@ fn kicad_packages_keep_ink_over_pads_and_open_tented_copper_bores(
     }
     Ok(())
 }
+
+#[cfg(feature = "kicad")]
+#[test]
+fn circle_overlay_holes_have_exact_arcs() -> Result<(), Box<dyn std::error::Error>> {
+    let board = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/boards/circles/circles.kicad_pcb");
+    let out = std::env::temp_dir().join(format!("de-circle-arcs-{}", std::process::id()));
+    let result = run(&[
+        "read",
+        &board.to_string_lossy(),
+        "--out",
+        &out.to_string_lossy(),
+        "--accept-overlay",
+        "laminate",
+        "--json",
+    ]);
+    std::fs::remove_dir_all(&out).ok();
+    let (ok, manifest) = result?;
+    assert!(ok, "{manifest}");
+    let expected = [
+        (110.0, -110.0, 2.0),
+        (125.0, -110.0, 2.0),
+        (140.0, -120.0, 2.0),
+        (110.0, -122.0, 0.2),
+        // KiCad copper keeps an open plated bore: 0.374508 mm across for the 0.4 mm via
+        // drill, as measured from KiCad STEP exports.
+        (110.0, -122.0, 0.187254),
+        // The tented bottom mask coats 0.01 mm into that bore.
+        (110.0, -122.0, 0.177254),
+        (110.0, -122.0, 0.4),
+        // The conformal mask skirt reaches 0.01 mm past the via copper.
+        (110.0, -122.0, 0.41),
+    ];
+    let mut checked = 0;
+    let mut unexpected = Vec::new();
+    for overlay in manifest["overlays"].as_array().unwrap() {
+        for area in overlay["areas"].as_array().unwrap() {
+            let holes = area["holes"].as_array().unwrap();
+            if holes.is_empty() {
+                continue;
+            }
+            let annotations = area["holes_arcs"].as_array().unwrap();
+            assert_eq!(holes.len(), annotations.len());
+            for arcs in annotations {
+                let arcs = arcs.as_array().unwrap();
+                assert_eq!(arcs.len(), 1, "{}: {area}", overlay["name"]);
+                let arc = &arcs[0];
+                assert_eq!(arc["from"], arc["to"]);
+                let x = arc["center"][0].as_f64().unwrap();
+                let y = arc["center"][1].as_f64().unwrap();
+                let r = arc["radius"].as_f64().unwrap();
+                if !expected.iter().any(|&(cx, cy, radius)| {
+                    (x - cx).abs() < 0.001 && (y - cy).abs() < 0.001 && (r - radius).abs() < 0.001
+                }) {
+                    unexpected.push(format!("{}: {arc}", overlay["name"]));
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert!(unexpected.is_empty(), "{unexpected:#?}");
+    assert!(
+        checked >= 12,
+        "we check rims across several overlay kinds: {checked}"
+    );
+    Ok(())
+}
