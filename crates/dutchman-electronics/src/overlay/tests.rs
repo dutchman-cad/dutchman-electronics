@@ -267,7 +267,7 @@ fn cutouts_past_the_cap_are_counted_not_united() {
     let mut b = board(vec![], vec![]);
     b.outline.outer = square(0.0, 0.0, 10.0, 10.0);
     b.outline.cutouts = vec![square(1.0, 1.0, 2.0, 2.0); MAX_ITEMS + 3];
-    let (outline, cuts, bad, over) = mask_outline(&b);
+    let (outline, cuts, bad, over) = mask_outline(&b, false);
     assert!(outline.is_some());
     assert_eq!((cuts.polygons.len(), bad, over), (MAX_ITEMS, 0, 3));
 }
@@ -4163,6 +4163,113 @@ fn kicad_plated_pad_bore_uses_the_inset_drill_circle() {
                 radii.iter().any(|r| (r - expected).abs() < 1e-6),
                 "{radii:?}"
             );
+        }
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_embedded_font_preserves_the_pen_bearing_and_baseline() {
+    use board_model::InputFormat;
+    let input = include_bytes!("../../../kicad-pcb/tests/boards/embedded-font.kicad_pcb");
+    let read = kicad_pcb::KiCad.read(input).unwrap();
+    let regular = &read.board.texts[0];
+    let font = read.fonts.iter().find(|f| f.serves(&regular.font)).unwrap();
+    let outlined = super::text::outline(regular, &font.data, 100_000)
+        .unwrap_or_else(|_| panic!("embedded font failed"))
+        .unwrap();
+    // The straight stem of Regular's R starts at x=110.195394 and its
+    // baseline is y=-110.830000 in KiCad 10.0.8's STEP export.
+    let left = outlined
+        .areas
+        .iter()
+        .flat_map(|p| p.exterior().0.iter())
+        .map(|p| p.x)
+        .fold(f64::INFINITY, f64::min);
+    assert!((left - 110.195394).abs() < 0.001, "{left}");
+    let first = outlined.areas.first().unwrap();
+    let bottom = first
+        .exterior()
+        .0
+        .iter()
+        .map(|p| p.y)
+        .fold(f64::INFINITY, f64::min);
+    assert!((bottom + 110.83).abs() < 0.001, "{bottom}");
+}
+
+#[test]
+fn custom_pad_arcs_keep_the_kicad_chord_limit() {
+    let c = board_model::Contour {
+        segments: vec![board_model::Segment::Arc {
+            center: Point { x: 0.0, y: 0.0 },
+            radius: 1.5,
+            start_deg: 0.0,
+            end_deg: 360.0,
+            clockwise: false,
+        }],
+    };
+    let fine = super::Geometry {
+        chord: super::KICAD_CHORD,
+    }
+    .contour(&c)
+    .unwrap();
+    let coarse = super::contour(&c).unwrap();
+    assert!(fine.exterior().0.len() > coarse.exterior().0.len());
+    for pair in fine.exterior().0.windows(2) {
+        let mid = (pair[0] + pair[1]) / 2.0;
+        assert!(1.5 - mid.x.hypot(mid.y) <= 0.0005 + 1e-9);
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn controlled_silk_step_boards_keep_their_known_dimensions() {
+    use board_model::InputFormat;
+    for kind in ["line", "text", "arc", "join"] {
+        for width in [15, 20] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+                "../kicad-pcb/tests/boards/silk-step-{kind}-{width}.kicad_pcb"
+            ));
+            let read = kicad_pcb::KiCad
+                .read(&std::fs::read(path).unwrap())
+                .unwrap();
+            assert!((read.board.thickness.unwrap() - 1.6).abs() < 0.001);
+            if kind == "text" {
+                let text = &read.board.texts[0];
+                assert_eq!(text.content, "|");
+                assert!((text.height - 2.0).abs() < 0.001);
+                let drawn = super::text::draw(text).unwrap();
+                assert!((drawn.pen - f64::from(width) / 100.0).abs() < 0.001);
+            } else {
+                assert_eq!(
+                    read.board.graphics.len(),
+                    if kind == "join" { 2 } else { 1 }
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn kicad_mask_outline_keeps_curved_edges_within_one_micron() {
+    let mut board = Board::default();
+    board.outline.outer = Contour {
+        segments: vec![Segment::Arc {
+            center: p(0.0, 0.0),
+            radius: 5.0,
+            start_deg: 0.0,
+            end_deg: 360.0,
+            clockwise: false,
+        }],
+    };
+    let (outline, _, bad, _) = mask_outline(&board, true);
+    assert_eq!(bad, 0);
+    let outline = outline.unwrap();
+    for polygon in &outline.0 {
+        for pair in polygon.exterior().0.windows(2) {
+            let [a, b] = pair else { continue };
+            let radius = ((a.x + b.x) / 2.0).hypot((a.y + b.y) / 2.0);
+            assert!((radius - 5.0).abs() < 0.001);
         }
     }
 }

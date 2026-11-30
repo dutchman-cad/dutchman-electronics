@@ -1504,7 +1504,7 @@ mod compatibility_tests {
         let data = include_bytes!("../../../kicad-pcb/tests/boards/via-tenting-spans.kicad_pcb");
         let board = kicad_pcb::KiCad.read(data).unwrap().board;
         let scope = Scope::new();
-        let shape = super::super::mask_outline(&board).0.unwrap();
+        let shape = super::super::mask_outline(&board, false).0.unwrap();
         let (sources, _) = scope.finish();
         let legacy = super::super::areas(&shape);
         let mut annotated = super::super::areas_with_arcs(&shape, Some(&sources));

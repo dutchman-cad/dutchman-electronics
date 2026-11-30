@@ -457,7 +457,7 @@ fn read_board(
                 .map(str::to_string),
             project: parameters.to_vec(),
         };
-        return kicad_pcb::read_with(bytes, &variables).map_err(|e| e.to_string());
+        return kicad_pcb::read_for_step(bytes, &variables).map_err(|e| e.to_string());
     }
     let _ = (path, parameters);
     format.read(bytes).map_err(|e| e.to_string())

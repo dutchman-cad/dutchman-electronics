@@ -2143,6 +2143,20 @@ fn kicad_packages_keep_ink_over_pads_and_open_tented_copper_bores(
     for (name, kind, side, reference, bound) in [
         // KiCad export areas; ink bounds allow the separately tracked glyph differences.
         ("via-default-open", "copper", "bottom", 0.784113, 0.001),
+        (
+            "silk-clip-plain",
+            "silkscreen",
+            "top",
+            0.634673,
+            0.634673 * 0.005,
+        ),
+        (
+            "silk-clip-drill",
+            "silkscreen",
+            "top",
+            0.492290,
+            0.492290 * 0.005,
+        ),
         ("k10-one-resistor", "silkscreen", "top", 1.002554, 0.05),
         ("pad-shapes-turned", "silkscreen", "bottom", 1.813883, 0.01),
     ] {

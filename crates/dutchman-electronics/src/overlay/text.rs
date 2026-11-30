@@ -831,7 +831,14 @@ pub(super) fn outline_face(
     if !usable(text) {
         return Ok(None);
     }
-    let scale = text.height / span;
+    // KiCad's embedded-font fixture measures an em of about 1.399 text heights.
+    // Keep the font's bearing: its left anchor is the pen origin, not the ink edge.
+    let kicad = text.line_pitch.is_some();
+    let scale = if kicad {
+        1.399 * text.height / f64::from(face.units_per_em())
+    } else {
+        text.height / span
+    };
     let line_step = (span + f64::from(face.line_gap().max(0))) * scale;
     let mut out = Outlined {
         cut: text.content.chars().count().saturating_sub(MAX_CHARS),
@@ -863,12 +870,13 @@ pub(super) fn outline_face(
     // A text anchored by its left end keeps the ink's left edge at x (above); one anchored by its
     // middle or right end is placed by the advance width of each line, from the first glyph's
     // pen position. The vertical anchors use the font's own box: the ascender line is its top and
-    // the descender line its bottom (a measurement of KiCad's own placement of outline fonts is
-    // not made).
+    // the descender line its bottom. KiCad's centered baseline uses the separate
+    // measurement below; see docs/kicad-layer-comparison.md.
     let ascent = f64::from(face.ascender()) * scale;
     let descent = f64::from(face.descender()) * scale;
     let below_first = widths.len().saturating_sub(1) as f64 * line_step;
     let rise = match text.anchor.vertical {
+        VerticalAnchor::Center if kicad => -0.415 * text.height + below_first / 2.0,
         VerticalAnchor::Baseline => 0.0,
         VerticalAnchor::Top => -ascent,
         VerticalAnchor::Center => (text.height + below_first) / 2.0 - ascent,
@@ -918,9 +926,14 @@ pub(super) fn outline_face(
             continue;
         }
         let mut flat = Flatten {
-            tolerance: curve_tolerance(text.height),
+            tolerance: if kicad {
+                super::KICAD_CHORD
+            } else {
+                curve_tolerance(text.height)
+            },
             scale,
             shift_x: match text.anchor.horizontal {
+                HorizontalAnchor::Left if kicad => x,
                 HorizontalAnchor::Left => x - ink_left,
                 h => x - widths.get(line as usize).copied().unwrap_or(0.0) * horizontal_share(h),
             },
