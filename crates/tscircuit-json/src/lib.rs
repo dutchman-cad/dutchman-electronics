@@ -439,6 +439,20 @@ impl Reader {
             .filter_map(|e| Some((text(e, "pcb_component_id")?, text(e, "footprinter_string")?)))
             .collect();
 
+        let key = |p: Point| {
+            (
+                if p.x == 0.0 { 0 } else { p.x.to_bits() },
+                if p.y == 0.0 { 0 } else { p.y.to_bits() },
+            )
+        };
+        let explicit_vias: std::collections::BTreeSet<_> = of("pcb_via")
+            .into_iter()
+            .filter(|e| {
+                length(e, "outer_diameter").is_some() && length(e, "hole_diameter").is_some()
+            })
+            .filter_map(|e| xy(e).map(key))
+            .collect();
+        let mut reused_vias = 0usize;
         for e in elements {
             let Some(kind) = text(e, "type") else {
                 self.bad("element without a type");
@@ -467,9 +481,9 @@ impl Reader {
                         at,
                         diameter,
                         drill,
-                        // Circuit JSON says nothing of tenting or a mask opening for a via,
-                        // and its vias run through the board.
-                        tented: [None, None],
+                        // Keep the explicit drill visible in the surface copper too.
+                        // Circuit JSON has no mask-coverage field for vias.
+                        tented: [Some(false), Some(false)],
                         mask_expansion: [None, None],
                         layers: None,
                     }),
@@ -482,7 +496,14 @@ impl Reader {
                 "pcb_trace" => match traces(e, &copper_layer) {
                     Some((tracks, vias)) => {
                         copper.extend(tracks);
-                        copper.extend(vias);
+                        for via in vias {
+                            if matches!(&via, CopperItem::Via { at, .. } if explicit_vias.contains(&key(*at)))
+                            {
+                                reused_vias = reused_vias.saturating_add(1);
+                            } else {
+                                copper.push(via);
+                            }
+                        }
                     }
                     None => self.bad(kind),
                 },
@@ -690,14 +711,89 @@ impl Reader {
                 .into_iter()
                 .find_map(|key| text(cad, key).filter(|f| key == "model_step_url" || !is_web(f)));
                 if let Some(file) = file {
+                    // CAD placement can differ from the pad envelope's center and angle.
+                    // Express its frame relative to the neutral component frame.
+                    let position = point(cad, "position").unwrap_or(part.at);
+                    let rotation = cad.get("rotation");
+                    let rz = rotation
+                        .and_then(|r| angle(r, "z"))
+                        .unwrap_or(part.rotation_deg);
+                    let (sin, cos) = part.rotation_deg.to_radians().sin_cos();
+                    let dx = position.x - part.at.x;
+                    let dy = position.y - part.at.y;
+                    let side = if part.side == Side::Bottom { -1.0 } else { 1.0 };
+                    let origin = cad.get("model_origin_position");
+                    let ox = origin.and_then(|p| length(p, "x")).unwrap_or(0.0);
+                    let oy = origin.and_then(|p| length(p, "y")).unwrap_or(0.0);
+                    let oz = origin.and_then(|p| length(p, "z")).unwrap_or(0.0);
+                    let rx = rotation.and_then(|r| angle(r, "x")).unwrap_or(0.0);
+                    let ry = rotation.and_then(|r| angle(r, "y")).unwrap_or(
+                        if part.side == Side::Bottom {
+                            180.0
+                        } else {
+                            0.0
+                        },
+                    );
+                    // The viewer rotates in its Y-up scene after swapping circuit Y/Z.
+                    // In board coordinates that is Ry(-ry) Rz(-rz) Rx(-rx).
+                    let mut columns = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+                    for column in &mut columns {
+                        for (axis, degrees) in
+                            [(0, -rx), (2, -rz), (1, -ry), (2, -part.rotation_deg)]
+                        {
+                            let (s, c) = degrees.to_radians().sin_cos();
+                            let [x, y, z] = *column;
+                            *column = match axis {
+                                0 => [x, c * y - s * z, s * y + c * z],
+                                1 => [c * x + s * z, y, -s * x + c * z],
+                                _ => [c * x - s * y, s * x + c * y, z],
+                            };
+                        }
+                        column[1] *= side;
+                        column[2] *= side;
+                    }
+                    let [x, y, z] = columns;
+                    let horizontal = x[0].hypot(x[1]);
+                    let local_rotation = if horizontal > 1e-10 {
+                        [
+                            y[2].atan2(z[2]).to_degrees(),
+                            (-x[2]).atan2(horizontal).to_degrees(),
+                            x[1].atan2(x[0]).to_degrees(),
+                        ]
+                    } else {
+                        [
+                            0.0,
+                            (-x[2]).atan2(horizontal).to_degrees(),
+                            (-y[0]).atan2(y[1]).to_degrees(),
+                        ]
+                    };
+                    let mut origin = [ox, oy, oz];
+                    for (axis, degrees) in local_rotation.into_iter().enumerate() {
+                        let (s, c) = degrees.to_radians().sin_cos();
+                        let [x, y, z] = origin;
+                        origin = match axis {
+                            0 => [x, c * y - s * z, s * y + c * z],
+                            1 => [c * x + s * z, y, -s * x + c * z],
+                            _ => [c * x - s * y, s * x + c * y, z],
+                        };
+                    }
+                    let face = side * thickness.unwrap_or(1.6) / 2.0;
+                    let elevation = cad
+                        .get("position")
+                        .and_then(|p| length(p, "z"))
+                        .map_or(0.0, |z| side * (z - face));
                     part.models.push(board_model::ModelRef {
                         name: file.into(),
                         source: board_model::ModelSource::External {
                             file: file.strip_prefix("file://").unwrap_or(file).into(),
                             checksum: None,
                         },
-                        offset: [0.0; 3],
-                        rotation_deg: [0.0; 3],
+                        offset: [
+                            cos * dx + sin * dy - origin[0],
+                            side * (-sin * dx + cos * dy) - origin[1],
+                            elevation - origin[2],
+                        ],
+                        rotation_deg: local_rotation,
                         scale: [1.0; 3],
                         color: None,
                         opacity: None,
@@ -726,6 +822,22 @@ impl Reader {
                         String::new()
                     }
                 ),
+            });
+        }
+        if reused_vias > 0 {
+            self.notes.push(Note {
+                severity: Severity::Info,
+                message: format!("{reused_vias} trace-route via reference(s) reuse an explicit pcb_via and its drill dimensions"),
+            });
+        }
+        let open_vias = copper
+            .iter()
+            .filter(|item| matches!(item, CopperItem::Via { .. }))
+            .count();
+        if open_vias > 0 {
+            self.notes.push(Note {
+                severity: Severity::Info,
+                message: format!("{open_vias} Circuit JSON via(s) drawn with exposed drills; the file gives no solder mask coverage"),
             });
         }
         let modelled = components
@@ -1180,8 +1292,10 @@ fn traces(e: &Value, layer_of: &dyn Fn(Option<&str>) -> Option<usize>) -> Option
                 vias.push(CopperItem::Via {
                     at,
                     diameter: length(p, "via_diameter").unwrap_or(0.6),
-                    drill: length(p, "hole_diameter").unwrap_or(0.3),
-                    tented: [None, None],
+                    drill: length(p, "via_hole_diameter")
+                        .or_else(|| length(p, "hole_diameter"))
+                        .unwrap_or(0.3),
+                    tented: [Some(false), Some(false)],
                     mask_expansion: [None, None],
                     layers: None,
                 });

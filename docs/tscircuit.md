@@ -71,3 +71,192 @@ the bodies is credited in [THIRD-PARTY-tscircuit.md](../THIRD-PARTY-tscircuit.md
 
 A tscircuit board takes the look of tscircuit's own 3D view unless the board names a color: solder mask `#0f4f30`
 (opaque), pads and plating `#ffe066`, silkscreen `#ffffff`, board edge `#386f50`.
+
+## Comparison with tscircuit's STEP export (tsc6)
+
+The comparison uses the locally installed tscircuit exporter and generated test
+boards on gd90-1; no web research or KiCad source was used. The external harness
+is `/tmp/tsc/cmp`; its table and raw measurements are retained under
+`/var/tmp/cxde/tsc-cmp`. A failure below remains a failure in the table unless
+only its color differs and that color is in the measured viewer palette.
+
+Linked models now use the CAD component's position, three rotation angles,
+model origin, and elevation. These can differ from the PCB pad envelope's
+center and angle. The neutral component frame still follows the PCB placement;
+the model carries the difference. Bottom CAD frames turn about Y; the neutral
+frame turns about X, so the reader explicitly converts between them. Tests
+cover a model with a displaced origin and a bottom model with elevation.
+
+Vias now expose their explicit drills in the surface copper. Previously an
+unspecified tenting value made the package writer fill the surface copper over
+the drill. Both explicit vias and vias in trace routes use the same rule, and
+an Info note identifies the assumed mask coverage. The board and plated barrel
+already had the correct drilled geometry. Via copper now uses the same
+96-side minimum as round pads and their drills; 32 sides lost too much area
+on a small annulus. A package regression checks both the annulus area and the
+0.3 mm bottom via drill of the traces-vias fixture.
+
+The harness now includes `pins`, `marking`, and `lens` material groups in the
+same component as its body, as it already did for `leads`. Comparing just a
+header's plastic body with the complete reference header falsely reported an
+8.5 mm height difference and a separate extra pins component. Viewer colors
+are accepted only for the measured pairs: board edge `#386f50` versus STEP
+`#339933`, and chip body `#856c4d` or `#333333` versus STEP `#cccccc`.
+Other colors and all geometry discrepancies still fail.
+
+### Mesh-only models
+
+The 11 missing reference components have OBJ URLs, no STEP URL, and no generic
+body recognized from their footprint. They are not failed STEP downloads.
+The converter currently downloads STEP only. Converting OBJ to a trustworthy
+closed solid, with its material groups and registration, is still unsupported;
+these parts remain missing and are named in Dropped notes. The microphone
+board's U1 is also OBJ-only, but gets a standard approximation, so it is present
+with a different shape. No claim is made that its approximation matches the
+viewer. Reference sizes and volumes are listed below; they are measurements
+of existing reference exports, not new fixture definitions.
+
+| Board | Part | Reference size x/y/z (mm) | Reference volume (mm³) |
+|---|---|---|---|
+| sf-qwiic-shield-thing-plus | J1 | 6.0000 / 4.9500 / 2.9100 | 38.8742 |
+| sf-qwiic-shield-thing-plus | J2 | 6.0000 / 4.9500 / 2.9100 | 38.8742 |
+| sf-qwiic-shield-thing-plus | J3 | 6.0000 / 4.9500 / 2.9100 | 38.8742 |
+| sf-qwiic-shield-thing-plus | J4 | 6.0000 / 4.9500 / 2.9100 | 38.8742 |
+| sf-audio-jack | U1 | 14.2000 / 12.0000 / 8.5000 | 679.4666 |
+| sf-de9-female | P1 | 18.5000 / 30.9000 / 15.8118 | 3591.6395 |
+| sf-qwiic-multiport | JP1 | 6.0000 / 4.9500 / 2.9100 | 38.8742 |
+| sf-qwiic-multiport | JP4 | 6.0000 / 4.9500 / 2.9100 | 38.8742 |
+| sf-qwiic-multiport | JP2 | 4.9500 / 6.0000 / 2.9100 | 38.8742 |
+| sf-qwiic-multiport | JP3 | 4.9500 / 6.0000 / 2.9100 | 38.8742 |
+| sf-electret-microphone | U1 | 3.0126 / 2.9000 / 1.2491 | 5.1142 |
+| sf-electret-microphone | MIC | 9.6809 / 9.7000 / 7.5000 | 326.0249 |
+
+The eight Qwiic connectors share model UUID
+`96ff162c26934a308e7bbf01d083d593` (C160404). The other mesh-only models are
+C16684 (audio jack U1), C75749 (DE9 P1), C233955 (MIC), and C131974
+(microphone U1). Merely matching a connector by pad count would invent its
+body dimensions and would not restore these models.
+
+### Reference geometry and remaining differences
+
+A reference volume can be unreliable even when its bounding box is correct.
+For synth-4layer-thick C1, the 3.2 × 1.6 × 0.9 mm chip has a box volume of
+4.6080 mm³; the sewn reference reports 4.9873 mm³ and a center of mass displaced
+0.0610 mm in X. The exact body plus terminals total 4.6080 mm³. The MIT
+jscad-electronics A1206 definition uses these same three adjacent boxes.
+This is evidence of an invalid reference measurement, not evidence that the
+viewer uses a larger capacitor. Attempting OpenCascade shell orientation repair
+also failed to recover a trustworthy solid; it is not applied to the table.
+
+The installed MIT renderer (`circuit-json-to-gltf` 0.0.169,
+`COORDINATE_TRANSFORMS`, `loadCadComponentBox`) swaps circuit Y/Z into its
+scene frame and applies CAD rotations there. Back in board coordinates this
+is Ry(−CAD y) Rz(−CAD z) Rx(−CAD x). In particular a positive top-side CAD Z
+angle turns clockwise. The model transform now follows that renderer; PCB
+pads still retain their counterclockwise neutral placement. Generic bottom
+bodies also keep the viewer's Y flip. A package regression checks the actual
+matrix at 30 degrees on both sides. Before this correction,
+synth-rotated-both-sides R2 had identical 2.3571 × 2.0825 × 0.5500 mm bounds
+and 1.3750 mm³ volume, but its module XY inertia term was −0.120939 rather
+than the reference +0.120939 mm⁵. This was a real rotation error.
+The SOIC lead profile formerly mistook separate collinear edges for an
+intersection and substituted a thinner strip. The intersection check now tests
+the segment bounds first. Native jscad-electronics measures each default lead
+at 0.2648697873 mm³; the repaired module matches that value (eight leads total
+2.1189582978 mm³, formerly 1.5600 mm³). The SOIC generator deliberately moves the pin-1 pit into the flat top
+rather than cutting the sloped edge. This approximation is reported by the
+body generator and remains a geometry limitation. The resulting module volume is 14.3053672 mm³ versus native/reference
+14.3363421 mm³ (0.2161% smaller), within the comparison's 0.5% limit.
+This is an explicit small shape approximation, not a different model source.
+
+The sf-qwiic-multiport Circuit JSON outline has area 328.6759 mm², the same as
+the module; the reference's filled top face has area 332.9193 mm², a 1.2746%
+difference with identical 25.4 × 25.4 mm bounds. Two cutouts touch the edge and
+are explicitly reported as not cut. The reference board volume is 549.2305 mm³
+versus 523.9588 mm³ before fixing duplicate route drills. This outline discrepancy remains unexplained beyond the measured
+difference between the supplied polygon and the export; no replacement outline
+was inferred from the exporter.
+
+Extra drilled holes are retained. tscircuit's STEP omits vias and rectangular-pad
+plated drills that are explicitly present in Circuit JSON. For example,
+traces-vias has a 0.3 mm drill at (0,8), components has a 1 mm drill at
+(11.19,−10), and synth-holes-cutout has a 1 mm drill at (−21.35,10).
+Removing these holes to match STEP would discard input geometry. The table
+keeps the mismatch visible. The per-board measurements below enumerate it.
+
+Via route points use `via_hole_diameter`; explicit via elements use
+`hole_diameter`. The reader now reads both names in their appropriate records.
+When a trace-route point references an explicit via at the same coordinates,
+it reuses that via instead of cutting a second default-sized drill. An Info
+note counts these references. The Qwiic boards had 0.2 mm drills with duplicate
+0.3 mm route defaults before this fix, explaining the remaining copper-area
+shortfall after opening the drills. A regression covers the reference before
+the explicit via in the input, so input order cannot change its diameter.
+
+### STEP versus the renderer's own GLB models
+
+A second local harness export to GLB confirms that the renderer prefers OBJ
+when a component links both OBJ and STEP. The model URLs can therefore have
+different geometry or registration even for the same component. GLB node
+transforms and vertex positions were measured in board coordinates (undoing
+the export's common X mirror and swapping its Y/Z). These measurements expose
+remaining differences; they are not used to mark a failed geometry row PASS.
+
+| Board / part | Viewer GLB center x/y/z (mm) | Module center x/y/z (mm, board midplane frame) | Remaining cause |
+|---|---|---|---|
+| buck / U1 | 2.540013 / 0.635127 / 1.324602 | 2.539987 / 0.634873 / 1.325103 | Viewer agreement within 0.001 mm; STEP comparison's 0.0508 mm Z discrepancy follows the explicit model origin |
+| buck / L1 | 4.556000 / -4.191000 / 1.705000 | 4.556000 / -4.191000 / 1.710000 | OBJ height 1.8100 mm versus STEP height 1.8200 mm; same 4 × 4 mm footprint |
+| buck / J1 | -9.200000 / 1.090005 / 3.300007 | -9.200000 / 1.409495 / 3.300007 | 0.31949 mm OBJ/STEP registration difference remains after applying the model origin |
+| fuse / J1 | -28.138500 / 2.840012 / 6.050007 | -29.138500 / 2.240488 / 6.050007 | OBJ/STEP registration differs by 1.0000 mm X and 0.59952 mm Y |
+| fuse / J3 | 28.011500 / -2.840012 / 6.050007 | 29.011500 / -2.240488 / 6.050007 | Same registration difference, rotated 180 degrees |
+| fuse / F1 | 5.651487 / 0.099999 / 4.050008 | 5.651513 / -0.100000 / 4.050008 | OBJ/STEP registration differs by 0.2000 mm Y |
+| fuse / F2 | 5.651500 / 0.000000 / 5.874849 | 5.651500 / -0.000500 / 5.874850 | Viewer agreement within 0.001 mm; STEP comparison's 3.1497 mm Z discrepancy follows the explicit model origin |
+
+These linked STEP parts cannot all be made to match the viewer by just copying
+the CAD position or changing an angle: the preferred OBJ and available STEP
+have different local registrations. The reader now applies the documented
+origin and CAD frame; it does not hard-code corrections for individual URLs.
+OBJ support or separate STEP registration metadata is needed to remove the
+remaining model-source differences. The new STEP-table offsets on buck U1
+and fuse F1/F2 are deliberately reported; they have not been hidden to improve
+the score. F1 remains wrong against the viewer as well; U1 and F2 agree with
+the viewer within the comparison's position tolerance.
+
+### Remaining numerical discrepancies in the STEP table
+
+These rows remain FAIL; a measured source difference or reference problem does
+not silently turn into a geometry pass. Native chip volumes below come from
+the installed jscad-electronics generator, measured with JSCAD.
+
+| Board / part | Module volume (mm³) | Sewn STEP volume (mm³) | Native chip volume (mm³) |
+|---|---|---|---|
+| sf-electret-microphone / R2 | 0.816000 | 0.871000 | 0.816000 |
+| sf-electret-microphone / R4 | 0.816000 | 0.875500 | 0.816000 |
+| synth-4layer-thick / C1 | 4.608000 | 4.987294 | 4.608000 |
+| synth-4layer-thick / R1 | 0.816000 | 0.850000 | 0.816000 |
+| synth-rotated-both-sides / C2 | 0.816000 | 0.875500 | 0.816000 |
+
+| Board | STEP holes / module holes | Worst matched center/size difference (mm) |
+|---|---|---|
+| components | 3 / 4 | 0.0000 / 0.0000 |
+| sf-electret-microphone | 4 / 5 | 0.0000 / 0.0000 |
+| sf-qwiic-multiport | 0 / 17 | 0.0000 / 0.0000 |
+| sf-qwiic-shield-thing-plus | 32 / 47 | 0.0000 / 0.0000 |
+| synth-4layer-thick | 0 / 1 | 0.0000 / 0.0000 |
+| synth-holes-cutout | 12 / 13 | 0.0000 / 0.0000 |
+| traces-vias | 0 / 1 | 0.0000 / 0.0000 |
+
+After fixing duplicate route drills, multiport has module filled-outline
+area 328.6759 mm² versus reference 332.9193 mm² (1.2746% symmetric difference),
+and substrate volume 525.0269 mm³ versus 549.2305 mm³. Its remaining outline
+failure is independent of the now-passing copper cross-check.
+
+The extra generic female headers are buck J3, DE9 J2, and microphone J1.
+They remain present for the viewer even though the STEP exporter supplies no
+reference component for them. The fuse board body also retains a bounding-box
+discrepancy caused by two tiny detached reference islands: its filled main
+outline passes, but the full STEP body extends 9.4236 mm farther in Y.
+
+The approximate microphone U1 has 1.7175% volume difference and 0.2126 mm
+maximum extent difference from the OBJ-derived reference (center difference
+0.4754 mm). It remains a standard approximation until its OBJ can be used.

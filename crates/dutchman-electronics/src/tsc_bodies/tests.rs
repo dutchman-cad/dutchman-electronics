@@ -464,6 +464,7 @@ fn a_dimple_moves_into_the_top_face_or_is_left_out_with_a_note() -> Result<(), S
         })
         .sum();
     assert_eq!(pits, 1);
+    assert!(body.notes.iter().any(|n| n.contains("dimple was moved")));
     // A body too small for its dimple has none, and says so.
     let mut small = ChipBody::new([0.0; 3], 0.4, 0.4, 0.5);
     small.notch_radius = Some(0.3);
@@ -471,4 +472,30 @@ fn a_dimple_moves_into_the_top_face_or_is_left_out_with_a_note() -> Result<(), S
     small.solid(&mut notes).ok_or("small")?;
     assert!(notes.iter().any(|n| n.contains("dimple")));
     Ok(())
+}
+
+#[test]
+fn soic_lead_keeps_the_normal_width_of_its_bent_strip() {
+    // Native jscad-electronics 0.0.243 SmdChipLead volume, measured locally:
+    // 0.26486978732874683 mm³, with these SOIC defaults.
+    let profile = geometry::lead_profile(&Lead {
+        width: 0.6,
+        thickness: 0.25,
+        contact: 0.5,
+        distance: 1.3,
+        height: 0.8,
+        curve: None,
+    });
+    let area = profile
+        .iter()
+        .zip(profile.iter().cycle().skip(1))
+        .take(profile.len())
+        .map(|(a, b)| a.0 * b.1 - b.0 * a.1)
+        .sum::<f64>()
+        .abs()
+        / 2.0;
+    assert!(
+        (area * 0.6 - 0.26486978732874683).abs() < 0.000001,
+        "{area}"
+    );
 }

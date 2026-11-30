@@ -618,6 +618,15 @@ fn crosses_itself(points: &[(f64, f64)]) -> bool {
             else {
                 return true;
             };
+            // Collinear edges on separate stretches of a flat contact do not
+            // intersect. Orientation tests alone cannot distinguish them.
+            if a0.0.max(a1.0) < b0.0.min(b1.0) - 1e-9
+                || b0.0.max(b1.0) < a0.0.min(a1.0) - 1e-9
+                || a0.1.max(a1.1) < b0.1.min(b1.1) - 1e-9
+                || b0.1.max(b1.1) < a0.1.min(a1.1) - 1e-9
+            {
+                continue;
+            }
             let (d1, d2) = (side(b0, b1, a0), side(b0, b1, a1));
             let (d3, d4) = (side(a0, a1, b0), side(a0, a1, b1));
             // As the STEP writer judges it: edges that touch count as crossing.

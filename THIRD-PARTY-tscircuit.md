@@ -10,6 +10,7 @@ footprinter. Both are MIT licensed. Their notices follow, as the licenses requir
 | Source | Repository | Version used | License |
 |---|---|---|---|
 | jscad-electronics | https://github.com/tscircuit/jscad-electronics | commit `92900cbe9f8ca21981c398da21d1e744cdef3b1d` (`lib/*.tsx`, `lib/materials.ts`, `lib/utils/*`) | MIT, Copyright (c) 2024 tscircuit Inc. |
+| circuit-json-to-gltf | https://github.com/tscircuit/circuit-json-to-gltf | 0.0.169 (CAD-to-scene rotations and model origin registration) | MIT, Copyright (c) 2024 tscircuit Inc. |
 | footprinter | https://github.com/tscircuit/footprinter | 0.0.451 (default sizes of the footprint strings, read as data) | MIT, Copyright (c) 2024 tscircuit Inc. |
 
 What comes from them: the dimensions and construction of the chip bodies (01005 to 2512), SOIC, TSSOP, MSOP, SOT-23,
@@ -71,3 +72,8 @@ SOFTWARE.
 A tscircuit board may link 3D models by URL (usually `modelcdn.tscircuit.com` and `modules.easyeda.com`). We download
 such a model once, with the rules in `docs/privacy.md`, and use it in the package. We do not redistribute those
 models, and nothing downloaded is added to this repository.
+
+The CAD frame conversion also follows observations of the installed MIT-licensed
+`circuit-json-to-gltf` renderer (`loadCadComponentBox`, `getMeshOrigin`, and
+`COORDINATE_TRANSFORMS`). Its MIT notice is identical to the tscircuit Inc.
+notice reproduced above and applies to that source as well.

@@ -914,12 +914,18 @@ fn build_outcome_selected(
     })?;
 
     let kicad_geometry = format.id() == "kicad_pcb";
+    #[cfg(feature = "tscircuit")]
+    let tscircuit_geometry = format.id() == "tscircuit_circuit_json";
     let overlay_thickness = step.thickness;
     let board_ref = &board;
     let fonts = &outcome.fonts;
     std::thread::scope(|scope| {
         let render = || {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                #[cfg(feature = "tscircuit")]
+                if tscircuit_geometry {
+                    return crate::overlay::tscircuit_overlays(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask);
+                }
                 if kicad_geometry {
                     crate::overlay::kicad_overlays(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
                 } else {
@@ -1957,7 +1963,14 @@ fn generic_parts(
         Side::Top => GROUP_TOP,
         Side::Bottom => GROUP_BOTTOM,
     };
-    let transform = part_frame(p, thickness);
+    // Match the viewer's CAD rotation in its Y-up scene, including the Y flip
+    // of bottom bodies. The PCB placement itself remains counterclockwise.
+    let mut viewer_placement = p.clone();
+    viewer_placement.rotation_deg = match p.side {
+        Side::Top => -p.rotation_deg,
+        Side::Bottom => 180.0 - p.rotation_deg,
+    };
+    let transform = part_frame(&viewer_placement, thickness);
     for (k, (g, model)) in found.groups.iter().zip(&ids).enumerate() {
         let part = if k == 0 {
             name.to_string()
@@ -4996,6 +5009,79 @@ mod model_resolution_tests {
 #[cfg(all(test, feature = "tscircuit"))]
 mod tscircuit_fidelity_tests {
     use super::*;
+    #[test]
+    fn generic_bodies_follow_the_viewers_scene_rotation_on_both_sides(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let root = std::env::temp_dir().join(format!("de-tsc-viewer-angle-{}", std::process::id()));
+        std::fs::create_dir_all(&root)?;
+        for (side, sign) in [("top", 1.0), ("bottom", -1.0)] {
+            let path = root.join(format!("viewer-{side}.circuit.json"));
+            let bytes = serde_json::to_vec(&json!([
+                {"type":"pcb_board","width":20,"height":20,"thickness":1.6},
+                {"type":"source_component","source_component_id":"s","name":"R1","ftype":"simple_resistor"},
+                {"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{"x":0,"y":0},"rotation":30,"layer":side},
+                {"type":"cad_component","source_component_id":"s","pcb_component_id":"p","footprinter_string":"res0805"}
+            ]))?;
+            std::fs::write(&path, &bytes)?;
+            let package = build(&path, &bytes, &[], &[], crate::overlay::Copper::default())?;
+            let part = package.manifest["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == "R1")
+                .unwrap();
+            let t = &part["transform"];
+            assert!((t[0][0].as_f64().unwrap() - sign * 3.0_f64.sqrt() / 2.0).abs() < 1e-12);
+            assert!((t[1][0].as_f64().unwrap() + sign * 0.5).abs() < 1e-12);
+            assert!((t[2][2].as_f64().unwrap() - sign).abs() < 1e-12);
+        }
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn circuit_json_via_drills_cut_the_surface_copper() -> Result<(), Box<dyn std::error::Error>> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tscircuit-json/tests/boards/traces-vias.circuit.json");
+        let bytes = std::fs::read(&path)?;
+        let package = build(&path, &bytes, &[], &[], crate::overlay::Copper::default())?;
+        let copper = package.manifest["overlays"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["name"] == "Copper bottom")
+            .unwrap();
+        let areas = copper["areas"].as_array().unwrap();
+        assert_eq!(areas.len(), 1);
+        let holes = areas[0]["holes"].as_array().unwrap();
+        assert_eq!(holes.len(), 1);
+        // traces-vias README: the bottom via is centered at (0,8), drill 0.3 mm.
+        let ring_area = |ring: &Value| {
+            let points = ring.as_array().unwrap();
+            points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .take(points.len())
+                .map(|(a, b)| {
+                    a[0].as_f64().unwrap() * b[1].as_f64().unwrap()
+                        - b[0].as_f64().unwrap() * a[1].as_f64().unwrap()
+                })
+                .sum::<f64>()
+                .abs()
+                / 2.0
+        };
+        let area = ring_area(&areas[0]["outer"]) - ring_area(&holes[0]);
+        let exact = std::f64::consts::PI * (0.3_f64.powi(2) - 0.15_f64.powi(2));
+        assert!((area - exact).abs() / exact < 0.003, "{area} vs {exact}");
+        let ring = holes[0].as_array().unwrap();
+        for point in ring {
+            let x = point[0].as_f64().unwrap();
+            let y = point[1].as_f64().unwrap();
+            assert!((x.hypot(y - 8.0) - 0.15).abs() < 0.001);
+        }
+        Ok(())
+    }
+
     #[test]
     fn linked_step_mesh_and_remote_missing_use_the_shared_fidelity_path(
     ) -> Result<(), Box<dyn std::error::Error>> {

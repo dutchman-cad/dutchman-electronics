@@ -320,6 +320,12 @@ impl ChipBody {
             // jscad's dimple is a cylinder 0.25 mm tall about its middle.
             if !pit(&mut body, (at[0], at[1]), radius, at[2] - 0.125) {
                 notes.push("a pin-1 dimple did not fit in the flat top and was left out".into());
+            } else if body
+                .pits
+                .last()
+                .is_some_and(|p| (p.center[0] - at[0]).hypot(p.center[1] - at[1]) > 1e-7)
+            {
+                notes.push("the pin-1 dimple was moved into the flat top instead of cutting the sloped edge".into());
             }
         }
         let by = [self.center[0], self.center[1], self.center[2] + self.above];

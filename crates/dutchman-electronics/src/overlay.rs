@@ -1137,6 +1137,36 @@ pub fn overlays_with_mask(
     )
 }
 
+/// Circuit JSON's small exposed via annuli need pad-level circle resolution.
+#[cfg(feature = "tscircuit")]
+pub fn tscircuit_overlays(
+    board: &Board,
+    fonts: &[EmbeddedFont],
+    thickness: f64,
+    board_part: &str,
+    copper: Copper,
+    mask: Mask,
+) -> (Vec<Value>, Vec<Value>) {
+    overlays_with_system_fonts_and_budget(
+        board,
+        fonts,
+        thickness,
+        board_part,
+        copper,
+        mask,
+        MAX_TEXT_SEGMENTS,
+        MAX_HOLE_VERTICES,
+        MAX_SOLID_FACES,
+        false,
+        true,
+        &if cfg!(test) {
+            SystemFonts::default()
+        } else {
+            SystemFonts::native()
+        },
+    )
+}
+
 /// Matches the planar geometry observed in KiCad 10.0.8 STEP exports of our CC0 boards.
 /// Ink crosses pads; copper has open plated bores even beneath tented mask.
 pub fn kicad_overlays(
@@ -1158,6 +1188,7 @@ pub fn kicad_overlays(
         MAX_HOLE_VERTICES,
         MAX_SOLID_FACES,
         true,
+        false,
         &if cfg!(test) {
             SystemFonts::default()
         } else {
@@ -1217,6 +1248,7 @@ fn overlays_within_mask(
         hole_budget,
         face_budget,
         false,
+        false,
         &if cfg!(test) {
             SystemFonts::default()
         } else {
@@ -1245,6 +1277,7 @@ pub fn overlays_with_system_fonts(
         MAX_HOLE_VERTICES,
         MAX_SOLID_FACES,
         false,
+        false,
         system,
     )
 }
@@ -1261,6 +1294,7 @@ fn overlays_with_system_fonts_and_budget(
     hole_budget: usize,
     face_budget: usize,
     kicad: bool,
+    fine_vias: bool,
     system: &SystemFonts,
 ) -> (Vec<Value>, Vec<Value>) {
     let mut local_fonts = Vec::new();
@@ -1456,10 +1490,12 @@ fn overlays_with_system_fonts_and_budget(
                     mask_expansion,
                     layers: span,
                 } => {
-                    match circle(*at, diameter / 2.0) {
+                    let via_circle: fn(Point, f64) -> Option<Polygon> =
+                        if fine_vias { pad_circle } else { circle };
+                    match via_circle(*at, diameter / 2.0) {
                         Some(ring) => {
                             // The drill, counted once if it cannot be drawn (no diameter).
-                            let hole = circle(*at, drill / 2.0);
+                            let hole = via_circle(*at, drill / 2.0);
                             if hole.is_none() {
                                 unusable = unusable.saturating_add(1);
                             }

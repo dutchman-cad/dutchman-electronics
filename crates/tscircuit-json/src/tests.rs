@@ -670,3 +670,94 @@ fn the_look_is_tscircuits_own_unless_the_board_names_colors() {
     let s = named.board.appearance.top_silkscreen.unwrap();
     assert_eq!((s.r, s.g, s.b), (255, 255, 0));
 }
+
+#[test]
+fn cad_models_use_the_cad_center_angle_and_origin_in_the_component_frame() {
+    // A CAD model's origin at (1, 2, 0.5), rotated clockwise 90 degrees and placed at
+    // (12, 23), needs translation (10, 24, -0.5). The PCB frame is (10,20).
+    let o = with(
+        r#"
+        {"type":"source_component","source_component_id":"s","name":"U1"},
+        {"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{"x":10,"y":20},"rotation":0,"layer":"top"},
+        {"type":"cad_component","source_component_id":"s","pcb_component_id":"p","model_step_url":"https://example.test/model.step","position":{"x":12,"y":23},"rotation":{"z":90},"model_origin_position":{"x":1,"y":2,"z":0.5}}
+    "#,
+    );
+    let model = &o.board.components[0].models[0];
+    assert!(close(model.rotation_deg[2], -90.0));
+    assert!(close(model.offset[0], 0.0));
+    assert!(close(model.offset[1], 4.0));
+    assert!(close(model.offset[2], -0.5));
+}
+
+#[test]
+fn a_bottom_cad_model_keeps_its_y_flip_and_elevation() {
+    let o = with(
+        r#"
+        {"type":"source_component","source_component_id":"s","name":"U1"},
+        {"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{"x":10,"y":20},"rotation":90,"layer":"bottom"},
+        {"type":"cad_component","source_component_id":"s","pcb_component_id":"p","model_step_url":"https://example.test/model.step","position":{"x":10,"y":20,"z":-1.3},"rotation":{"x":0,"y":180,"z":270}}
+    "#,
+    );
+    let model = &o.board.components[0].models[0];
+    // These local turns, after the component's Rz(90) Rx(180), give the
+    // viewer frame Ry(180) Rz(-270), with the body 0.5 mm below the bottom face.
+    assert!(model.rotation_deg.iter().all(|v| close(*v, 0.0)));
+    assert!(close(model.offset[0], 0.0));
+    assert!(close(model.offset[1], 0.0));
+    assert!(close(model.offset[2], 0.5));
+}
+
+#[test]
+fn explicit_and_routed_vias_keep_their_drills_open_in_the_surface_copper() {
+    let o = with(
+        r#"
+        {"type":"pcb_via","x":0,"y":0,"outer_diameter":0.6,"hole_diameter":0.3},
+        {"type":"pcb_trace","route":[{"route_type":"via","x":1,"y":2}]}
+    "#,
+    );
+    let vias: Vec<_> = o
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via { tented, drill, .. } => Some((tented, drill)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(vias.len(), 2);
+    for (tented, drill) in vias {
+        assert_eq!(*tented, [Some(false), Some(false)]);
+        assert!(close(*drill, 0.3));
+    }
+    assert!(has_note(
+        &o,
+        "2 Circuit JSON via(s) drawn with exposed drills"
+    ));
+}
+
+#[test]
+fn route_vias_reuse_explicit_drills_and_read_the_route_hole_dimension() {
+    let o = with(
+        r#"
+        {"type":"pcb_trace","route":[{"route_type":"via","x":0,"y":0,"via_diameter":0.3,"via_hole_diameter":0.2},{"route_type":"via","x":1,"y":0,"via_diameter":0.4,"via_hole_diameter":0.25}]},
+        {"type":"pcb_via","x":0,"y":0,"outer_diameter":0.3,"hole_diameter":0.2}
+    "#,
+    );
+    let mut vias: Vec<_> = o
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via {
+                diameter, drill, ..
+            } => Some((*diameter, *drill)),
+            _ => None,
+        })
+        .collect();
+    vias.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(vias, [(0.3, 0.2), (0.4, 0.25)]);
+    assert!(has_note(
+        &o,
+        "1 trace-route via reference(s) reuse an explicit pcb_via"
+    ));
+}
