@@ -1,6 +1,6 @@
 # KiCad ink and custom-pad boundary measurements
 
-These observations use the existing original CC0 fixtures and KiCad 10 STEP
+We use the existing original CC0 fixtures and KiCad 10 STEP
 and Gerber exports as tools. No KiCad source or web material was used.
 Distances below are in millimeters, in the neutral model's board coordinates.
 They describe exported geometry, not an inferred file layout or an assertion
@@ -56,10 +56,8 @@ because it increased Hausdorff distance. Its 247 PASS / 55 FAIL totals over
 302 rows are not final retained-code results. All 70 silk rim-count failures
 remain in that run, despite the package now carrying arc annotations.
 
-The final retained-code run and clean baseline were interrupted when gd90-1
-restarted and its temporary harness directory disappeared. The OCP tool is
-not installed outside that directory and no matching wheel was found in the
-worker or local offline pip caches. The new custom-pad mask precision path
-passes its regression test, but its full layer comparison is unverified.
+We have not completed the final comparison for this change.
+The new custom-pad mask precision path passes its regression test,
+but its full layer comparison is unverified.
 All five requested Rust checks pass on the retained work. The full requested
 STEP parity goal is unfinished.

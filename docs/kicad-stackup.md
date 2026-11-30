@@ -1,6 +1,6 @@
 # KiCad 10.0.8 STEP: thickness rule for every case (observed)
 
-Observed only from kicad-cli 10.0.8 STEP exports of our own boards in `/var/tmp/cxde/kcmp/thick/<name>/` (generator `make_stack_boards.py`, measured by `stk_measure.py`, raw numbers `thick/measure.json`; also fixtures in `run_all.sh`). No KiCad source. All numbers mm. Each board has R1 top, R2 bottom (model box.step, z 0.02..0.47), a track and a filled zone on every copper layer.
+We observed these measurements only from kicad-cli 10.0.8 STEP exports of our own CC0 test boards. No KiCad source. All numbers mm. Each board has R1 top, R2 bottom (model box.step, z 0.02..0.47), a track and a filled zone on every copper layer.
 
 ## The rule (covers all 15 boards below)
 
@@ -19,7 +19,7 @@ Observed only from kicad-cli 10.0.8 STEP exports of our own boards in `/var/tmp/
    - without stack-up: all inner coppers are 0.035 thick and the copper layers (bottom faces of B.Cu, In_n .., F.Cu) are evenly spaced: with n copper layers numbered from the bottom i = 0..n-1, the bottom face of layer i is z_i = -0.035 + i * (D + 0.035) / (n - 1) (4-layer, D 1.51: -0.035, 0.48, 0.995, 1.51).
 5. **Mask faces** (`--include-soldermask`, flat faces; only the copper thickness matters, not the mask thickness): top at D + cuF + 0.015, bottom at -(cuB + 0.015).
 6. **Part model plane** (model z = 0 before the model's own offset): top parts at z = D + cuF + 0.05, bottom parts at z = -(cuB + 0.05), and a bottom part's model is mirrored (model point z lands at -(cuB + 0.05 + offset z + z_model)). The 0.05 is a constant, independent of the mask and of the extra pad flag.
-7. Mask and silkscreen heights seen earlier (flat faces): silkscreen faces at D + cuF + 0.04 (top) and -(cuB + 0.04) (bottom), see LAYERS.md.
+7. Mask and silkscreen heights seen earlier (flat faces): silkscreen faces at D + cuF + 0.04 (top) and -(cuB + 0.04) (bottom), see [our layer comparison](kicad-layer-comparison.md).
 
 What the module (0.1.3) does instead: body 0 .. general T, top plane = T, bottom plane 0, copper top at T.
 
@@ -55,7 +55,7 @@ Case map: 1 = stk-nostack-T*; 2 = stk-asym-cu; 3 = stk-4layer, stk-6layer; 4a = 
 
 # Earlier measurements (first experiment)
 
-Observed only from kicad-cli 10.0.8 STEP output of our own boards (`/tmp/kcmp/thick*/`, script `/var/tmp/cxde/kcmp/thick.py`, `thick2.sh`). No KiCad source read. Model z in the table is the model's own z (generated test box: min z 0.02, model offset z 0.1 on one-resistor/one-bottom-resistor; stock R_0603 min z 0.0 on user-like). All numbers mm.
+We observed these measurements only from kicad-cli 10.0.8 STEP output of our own CC0 test boards. No KiCad source read. Model z in the table is the model's own z (generated test box: min z 0.02, model offset z 0.1 on one-resistor/one-bottom-resistor; stock R_0603 min z 0.0 on user-like). All numbers mm.
 
 ## Formulas (symmetric stack-ups only were tested: same copper thickness on both sides)
 

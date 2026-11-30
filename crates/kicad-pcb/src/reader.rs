@@ -143,6 +143,7 @@ struct TextSpot {
 }
 
 struct Reader {
+    step: bool,
     layers: Vec<Layer>,
     by_name: HashMap<String, usize>,
     nets: HashMap<i64, String>,
@@ -1119,6 +1120,10 @@ impl Reader {
                 }
                 // KiCad writes a footprint's zones, outline and fill, in board coordinates, as it
                 // does the board's own (k10-footprint-zone).
+                "zone" if self.step && item.child("keepout").is_none() => self.tally.add(
+                    Severity::Dropped,
+                    "footprint zone(s) omitted to match KiCad STEP export",
+                ),
                 "zone" => self.zone(item),
                 _ => {}
             }
@@ -1499,52 +1504,45 @@ impl Reader {
         (shape, polygon)
     }
 
-    /// The back copper's shape of a pad whose KiCad 10 pad stack (`(padstack (mode
-    /// front_inner_back) ...)` or `(mode custom)`) gives it one that differs from the front's, with
-    /// its size; inner layers of their own are counted in a note and drawn with the front shape.
-    fn pad_stack(&mut self, pad: &Node, shape_name: &str, sx: f64, sy: f64) -> Option<PadBack> {
+    /// Shape override from the saved pad stack for one copper layer.
+    fn pad_stack(
+        &mut self,
+        pad: &Node,
+        shape_name: &str,
+        sx: f64,
+        sy: f64,
+        layer: &str,
+    ) -> Option<PadBack> {
         let stack = pad.child("padstack")?;
         let mode = stack.child("mode").and_then(|m| m.str_at(0));
         if !matches!(mode, Some("front_inner_back") | Some("custom")) {
             return None;
         }
-        let mut back = None;
-        let mut inner_own = false;
-        for entry in stack.children("layer") {
-            let Some(name) = entry.str_at(0) else {
-                continue;
-            };
-            let entry_shape = entry
-                .child("shape")
-                .and_then(|n| n.str_at(0))
-                .unwrap_or(shape_name)
-                .to_string();
-            let (esx, esy) = entry.child("size").and_then(Node::pair).unwrap_or((sx, sy));
-            let own = entry_shape != shape_name
-                || (esx - sx).abs() > 1e-9
-                || (esy - sy).abs() > 1e-9
-                || entry.child("primitives").is_some();
-            if name == "B.Cu" {
-                if own && esx > 0.0 && esy > 0.0 && esx.is_finite() && esy.is_finite() {
-                    let (shape, polygon) = self.pad_outline(entry, &entry_shape, esx, esy);
-                    back = Some(PadBack {
-                        shape,
-                        size_x: esx,
-                        size_y: esy,
-                        polygon,
-                    });
-                }
-            } else if own {
-                inner_own = true;
-            }
-        }
-        if inner_own {
+        let key = if mode == Some("front_inner_back") && layer != "B.Cu" {
+            "Inner"
+        } else {
+            layer
+        };
+        let entry = stack.children("layer").find(|e| e.str_at(0) == Some(key))?;
+        let name = entry
+            .child("shape")
+            .and_then(|n| n.str_at(0))
+            .unwrap_or(shape_name);
+        let (w, h) = entry.child("size").and_then(Node::pair).unwrap_or((sx, sy));
+        if !(w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite()) {
             self.tally.add(
-                Severity::Info,
-                "pad(s) have a shape of their own on inner layers (KiCad pad stack); inner layers are drawn with the front shape",
+                Severity::Warning,
+                "pad stack layer(s) with invalid size use the front shape",
             );
+            return None;
         }
-        back
+        let (shape, polygon) = self.pad_outline(entry, name, w, h);
+        Some(PadBack {
+            shape,
+            size_x: w,
+            size_y: h,
+            polygon,
+        })
     }
 
     fn pad(&mut self, pad: &Node, f: &Frame, owner: Option<&str>, footprint_margin: Option<f64>) {
@@ -1570,7 +1568,7 @@ impl Reader {
         let center = f.point(ax, ay);
         let (shape, polygon) = self.pad_outline(pad, shape_name, sx, sy);
         // KiCad 10's pad stack: a shape of the pad's own on the back copper, and on inner layers.
-        let stack = self.pad_stack(pad, shape_name, sx, sy);
+        let stack = self.pad_stack(pad, shape_name, sx, sy, "B.Cu");
         // The drill, as KiCad's file-format documentation gives it ("Pad Drill Definition",
         // https://dev-docs.kicad.org/en/file-formats/sexpr-intro/#_pad_drill_definition):
         // `(drill [oval] DIAMETER [WIDTH] [(offset X Y)])`, WIDTH being the slot's width for an
@@ -1676,6 +1674,27 @@ impl Reader {
             size_y: sy,
             polygon,
         };
+        let mut inner_layers: Vec<(usize, String)> = self
+            .by_name
+            .iter()
+            .filter(|(name, _)| name.starts_with("In") && name.ends_with(".Cu"))
+            .map(|(name, &index)| (index, name.clone()))
+            .collect();
+        inner_layers.sort_by_key(|(layer, _)| *layer);
+        let inner: Vec<(usize, Vec<Contour>)> = inner_layers
+            .into_iter()
+            .filter_map(|(layer, name)| {
+                let shape = self.pad_stack(pad, shape_name, sx, sy, &name)?;
+                Some((
+                    layer,
+                    shape
+                        .contours()
+                        .iter()
+                        .map(|c| padshape::placed(c, copper_center, rotation_deg))
+                        .collect(),
+                ))
+            })
+            .collect();
         let all = self.layer_index(ALL_COPPER);
         let back_copper = self.layer_index("B.Cu");
         for layer in targets {
@@ -1700,6 +1719,7 @@ impl Reader {
                 // hole's own.
                 let hole = hole.map(|h| h.turned(rotation_deg));
                 self.copper.push(CopperItem::PolygonPad {
+                    inner: inner.clone(),
                     bottom: bottom.map(place),
                     layer,
                     at: center,
@@ -1713,6 +1733,7 @@ impl Reader {
                 continue;
             }
             self.copper.push(CopperItem::Pad {
+                inner: inner.clone(),
                 bottom: bottom.map(|b| (b.shape, b.size_x, b.size_y)),
                 layer,
                 at: center,
@@ -2202,6 +2223,7 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
         .and_then(|c| c.num(0))
         .filter(|c| *c >= 0.0);
     let mut r = Reader {
+        step,
         layers,
         by_name,
         nets,

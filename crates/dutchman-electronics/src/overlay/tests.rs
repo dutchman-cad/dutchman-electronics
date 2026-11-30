@@ -160,6 +160,7 @@ fn the_mask_is_the_outline_less_cutouts_openings_and_drills() {
     let mut b = board(
         vec![
             CopperItem::Pad {
+                inner: Vec::new(),
                 bottom: None,
                 layer: 0,
                 at: p(5.0, 5.0),
@@ -236,6 +237,7 @@ fn pads_on_the_bottom_only_open_the_bottom_mask() {
     // 0.1 mm a side: 1.2^2 = 1.44 mm2, so 200 - 1.44 = 198.56.
     let mut b = board(
         vec![CopperItem::Pad {
+            inner: Vec::new(),
             bottom: None,
             layer: 1,
             at: p(5.0, 5.0),
@@ -363,6 +365,7 @@ fn a_via_is_a_tented_disc_on_both_faces() {
 fn a_plated_pad_is_bare_copper_on_both_faces_with_its_hole() {
     // one-plated-pad's numbers: round 2 x 2, hole 1, on Multi-Layer.
     let pad = CopperItem::Pad {
+        inner: Vec::new(),
         bottom: None,
         layer: 2,
         at: p(25.0, 15.0),
@@ -391,6 +394,7 @@ fn a_plated_pad_is_bare_copper_on_both_faces_with_its_hole() {
 fn copper_is_one_unit_and_the_finish_follows_the_opening() {
     // A track running into the middle of a 2 x 2 square pad: its last 1 mm is under the pad.
     let pad = CopperItem::Pad {
+        inner: Vec::new(),
         bottom: None,
         layer: 0,
         at: p(10.0, 0.0),
@@ -423,6 +427,7 @@ fn copper_is_one_unit_and_the_finish_follows_the_opening() {
 #[test]
 fn a_rotated_rectangle_pad_keeps_its_area() {
     let pad = CopperItem::Pad {
+        inner: Vec::new(),
         bottom: None,
         layer: 0,
         at: p(25.0, 15.0),
@@ -712,6 +717,7 @@ fn a_whole_circle_arc_is_a_ring_with_its_hole_open() {
 fn a_tall_slot_turned_a_quarter_lies_along_x() {
     // An oval 1 wide and 3 tall, turned 90 degrees, reaches x = +-1.5 and y = +-0.5.
     let pad = CopperItem::Pad {
+        inner: Vec::new(),
         bottom: None,
         layer: 0,
         at: p(0.0, 0.0),
@@ -758,6 +764,7 @@ fn silkscreen_is_not_printed_over_holes_or_pads() {
 /// A bare 1 x 1 SMD pad at (5, 0) on `layer`.
 fn square_pad(layer: usize) -> CopperItem {
     CopperItem::Pad {
+        inner: Vec::new(),
         bottom: None,
         layer,
         at: p(5.0, 0.0),
@@ -780,6 +787,7 @@ fn the_mask_opening_is_the_pad_grown_by_the_boards_expansion() {
     // 196.25. With an expansion of 0 it is the pad itself: 200 - 2 = 198.
     let mut b = board(
         vec![CopperItem::Pad {
+            inner: Vec::new(),
             bottom: None,
             layer: 0,
             at: p(5.0, 5.0),
@@ -1213,6 +1221,7 @@ fn holes_past_the_cap_are_noted_not_cut() {
 /// y = 2.
 fn stacked_board(copper: usize, silk: usize) -> Board {
     let pad = CopperItem::Pad {
+        inner: Vec::new(),
         bottom: None,
         layer: copper,
         at: p(15.0, 5.0),
@@ -1977,6 +1986,7 @@ fn the_mask_face_holds_the_true_outline_and_its_holes_stay_open() {
 fn a_rounded_rectangle_pad_has_its_corners_cut_round() {
     // 3 x 2 with a radius of a quarter of the short side: 0.5 mm.
     let pad = CopperItem::Pad {
+        inner: Vec::new(),
         bottom: None,
         layer: 0,
         at: p(10.0, 5.0),
@@ -2017,6 +2027,7 @@ fn a_polygon_pad_is_the_union_of_its_pieces_with_its_hole_and_a_grown_opening() 
             .collect(),
     };
     let pad = CopperItem::PolygonPad {
+        inner: Vec::new(),
         bottom: None,
         layer: 0,
         at: p(10.0, 5.0),
@@ -2060,6 +2071,7 @@ fn a_rounded_rectangle_opening_is_the_true_offset_of_the_pad() {
     // pi/4) = 5.7854 and P = 2 * (3 + 2) - 8 * 0.5 + 2 * pi * 0.5 = 9.1416, so 8.2671; the 20 x 10
     // board's mask is 200 less that.
     let pad = CopperItem::Pad {
+        inner: Vec::new(),
         bottom: None,
         layer: 0,
         at: p(10.0, 5.0),
@@ -2312,6 +2324,7 @@ fn mask_pad(
 ) -> Board {
     let mut b = board(
         vec![CopperItem::Pad {
+            inner: Vec::new(),
             bottom: None,
             layer: 0,
             at: p(5.0, 5.0),
@@ -2569,6 +2582,7 @@ fn bottom_pad_geometry_controls_copper_finish_and_openings() {
     for polygon in [false, true] {
         if polygon {
             b.copper = vec![CopperItem::PolygonPad {
+                inner: Vec::new(),
                 layer: 2,
                 at: p(5.0, 5.0),
                 shapes: vec![square(4.0, 3.5, 6.0, 6.5)],
@@ -2657,6 +2671,7 @@ fn filled_ink_is_cut_by_pad_openings_and_drills() {
         *at = p(2.0, 2.0);
     }
     let drill = CopperItem::Pad {
+        inner: Vec::new(),
         layer: 2,
         at: p(7.0, 7.0),
         shape: PadShape::Rectangle,
@@ -2751,7 +2766,14 @@ fn curved_areas_charge_their_flattened_points() {
     let mut budget = 32;
     let mut counts = HoleCounts::default();
     let opening = &b.mask_openings[0];
-    assert!(drawn_region(&opening.contour, &[], &mut budget, &mut counts).is_empty());
+    assert!(drawn_region(
+        &Geometry { chord: CHORD },
+        &opening.contour,
+        &[],
+        &mut budget,
+        &mut counts
+    )
+    .is_empty());
     assert_eq!(counts.budget_dropped, 1);
     assert_eq!(budget, 32);
 }
@@ -2806,6 +2828,7 @@ fn single_face_pads_ignore_bottom_overrides_and_keep_position_and_rotation() {
             }
             if polygon {
                 item = CopperItem::PolygonPad {
+                    inner: Vec::new(),
                     layer,
                     at: p(5.0, 4.0),
                     shapes: vec![square(4.5, 2.0, 5.5, 6.0)],
@@ -3227,6 +3250,7 @@ fn undrilled_pads_report_unused_bottom_geometry_on_every_layer() {
             }
             if polygon {
                 item = CopperItem::PolygonPad {
+                    inner: Vec::new(),
                     layer,
                     at: p(5.0, 5.0),
                     shapes: vec![square(4.0, 4.0, 6.0, 6.0)],
@@ -3519,6 +3543,7 @@ fn flat_mask_covers_copper_with_one_coat_and_one_ink_height() {
 #[test]
 fn slot_and_square_holes_are_cut_from_the_copper_by_their_outline() {
     let pad = |x: f64, w: f64, h: f64, turn: f64, hole: board_model::Hole| CopperItem::Pad {
+        inner: Vec::new(),
         bottom: None,
         layer: 2,
         at: p(x, 5.0),
@@ -3571,6 +3596,7 @@ fn slot_and_square_holes_are_cut_from_the_copper_by_their_outline() {
 fn a_shrunk_opening_covers_a_slot_hole() {
     let mut b = board(
         vec![CopperItem::Pad {
+            inner: Vec::new(),
             bottom: None,
             layer: 2,
             at: p(5.0, 5.0),
@@ -4294,5 +4320,119 @@ fn custom_pad_mask_uses_the_selected_chord_budget() {
             let reach = ((a.x + b.x) / 2.0).hypot((a.y + b.y) / 2.0);
             assert!((reach - 1.35 - by).abs() < 0.001, "{reach}");
         }
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_filled_graphic_circles_keep_true_circle_precision() {
+    use board_model::InputFormat;
+    for (bytes, name) in [
+        (
+            include_bytes!("../../../kicad-pcb/tests/boards/k10-copper-shapes.kicad_pcb")
+                .as_slice(),
+            "Copper top",
+        ),
+        (
+            include_bytes!("../../../kicad-pcb/tests/boards/k10-silk-filled.kicad_pcb").as_slice(),
+            "Silkscreen top",
+        ),
+    ] {
+        let outcome = kicad_pcb::KiCad.read(bytes).unwrap();
+        let (list, _) = super::kicad_overlays(
+            &outcome.board,
+            &outcome.fonts,
+            1.51,
+            "Board",
+            Copper::All,
+            Mask::Conformal,
+        );
+        let overlay = named(&list, name);
+        let ring = overlay["areas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["outer"].as_array().unwrap())
+            .find(|r| {
+                r.iter().all(|p| {
+                    let x = p[0].as_f64().unwrap();
+                    let y = p[1].as_f64().unwrap();
+                    (x - 136.0).hypot(y + 108.5) < 3.001
+                })
+            })
+            .unwrap();
+        for i in 0..ring.len() {
+            let a = &ring[i];
+            let b = &ring[(i + 1) % ring.len()];
+            let x = (a[0].as_f64().unwrap() + b[0].as_f64().unwrap()) / 2.0;
+            let y = (a[1].as_f64().unwrap() + b[1].as_f64().unwrap()) / 2.0;
+            assert!((3.0 - (x - 136.0).hypot(y + 108.5)).abs() < 0.001);
+        }
+        assert!(overlay["areas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a.get("outer_arcs").is_some()));
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_inner_padstack_area_matches_the_export() {
+    let outcome = kicad_pcb::read_for_step(
+        include_bytes!("../../../kicad-pcb/tests/boards/k10-padstack.kicad_pcb"),
+        &Default::default(),
+    )
+    .unwrap();
+    let (list, _) = super::kicad_overlays(
+        &outcome.board,
+        &outcome.fonts,
+        1.51,
+        "Board",
+        Copper::All,
+        Mask::Conformal,
+    );
+    let inner: Vec<_> = list
+        .iter()
+        .filter(|o| o["kind"] == "copper" && o["side"] == "inner")
+        .collect();
+    assert_eq!(inner.len(), 2);
+    for overlay in inner {
+        assert!((area(overlay) - 11.669).abs() < 0.01);
+        assert!((overlay["thickness"].as_f64().unwrap() - 0.035).abs() < 0.001);
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn joined_copper_line_caps_retain_their_three_source_circles() {
+    use board_model::InputFormat;
+    let outcome = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/k10-copper-shapes.kicad_pcb"
+        ))
+        .unwrap();
+    let (list, _) = super::kicad_overlays(
+        &outcome.board,
+        &outcome.fonts,
+        1.51,
+        "Board",
+        Copper::All,
+        Mask::Conformal,
+    );
+    let circles: Vec<_> = named(&list, "Copper bottom")["areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|a| a["outer_arcs"].as_array().into_iter().flatten())
+        .collect();
+    // KiCad's STEP keeps one 0.15 mm cap circle at each corner of the stroked triangle.
+    assert_eq!(circles.len(), 3);
+    for (x, y) in [(142.0, -104.0), (147.0, -104.0), (144.5, -110.0)] {
+        assert!(circles
+            .iter()
+            .any(|a| (a["center"][0].as_f64().unwrap() - x).abs() < 0.001
+                && (a["center"][1].as_f64().unwrap() - y).abs() < 0.001
+                && (a["radius"].as_f64().unwrap() - 0.15).abs() < 0.001));
     }
 }

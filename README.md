@@ -69,8 +69,10 @@ We keep a pad's existing shape and dimensions as its top shape. `CopperItem::Pad
 is an optional `(PadShape, size_x, size_y)` override using the same center and rotation.
 `CopperItem::PolygonPad.bottom` is an optional list of closed contours in board coordinates,
 just like its existing `shapes`. `None` means the same shape on both faces. The bottom
-copper, surface finish, and mask opening use the bottom geometry; inner layers keep the
-existing top geometry. These overrides apply only to pads on both copper faces
+copper, surface finish, and mask opening use the bottom geometry; inner layers use the
+existing top geometry unless the pad supplies an entry in its `inner` list. Each
+entry pairs a layer index with closed contours in board coordinates. It changes
+only the copper shape; the original pad retains its drill and plating. These overrides apply only to pads on both copper faces
 (through pads on multi-layer or inner copper). For a single-face pad, we use its existing
 geometry on its own face and ignore `bottom`, with one Info note counting those pads.
 Side-specific tenting and expansion still apply.

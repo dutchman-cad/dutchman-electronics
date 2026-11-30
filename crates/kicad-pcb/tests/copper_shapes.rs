@@ -495,3 +495,39 @@ fn shapes_on_the_mask_layers_open_the_mask() {
         assert_eq!(n, 2, "{len}: {areas:?}");
     }
 }
+
+#[test]
+fn step_omits_only_footprint_owned_zone_copper() {
+    for (name, regions) in [
+        ("zone-owner-board", 1),
+        ("zone-owner-footprint", 0),
+        ("k10-footprint-zone", 0),
+    ] {
+        let bytes = std::fs::read(format!(
+            "{}/tests/boards/{name}.kicad_pcb",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let normal = KiCad.read(&bytes).unwrap();
+        assert!(normal
+            .board
+            .copper
+            .iter()
+            .any(|c| matches!(c, CopperItem::Region { .. })));
+        let step = kicad_pcb::read_for_step(&bytes, &Default::default()).unwrap();
+        assert_eq!(
+            step.board
+                .copper
+                .iter()
+                .filter(|c| matches!(c, CopperItem::Region { .. }))
+                .count(),
+            regions
+        );
+        assert_eq!(
+            step.notes
+                .iter()
+                .any(|n| n.message.contains("omitted to match KiCad STEP")),
+            regions == 0
+        );
+    }
+}
