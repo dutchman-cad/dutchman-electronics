@@ -5203,6 +5203,34 @@ mod tscircuit_look_tests {
     }
 
     #[test]
+    fn tscircuit_does_not_invent_a_header_from_pads() -> Result<(), Box<dyn std::error::Error>> {
+        // Original synthetic board: two 1 mm plated drills, 2.54 mm apart, no CAD
+        // body or footprint string. These pads alone used to produce an extra header.
+        let bytes = br#"[
+            {"type":"pcb_board","pcb_board_id":"b","center":{"x":0,"y":0},"width":20,"height":10,"thickness":1.6,"num_layers":2},
+            {"type":"source_component","source_component_id":"s","name":"J1","ftype":"simple_chip"},
+            {"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{"x":0,"y":0},"rotation":0,"layer":"top"},
+            {"type":"pcb_plated_hole","pcb_plated_hole_id":"h1","pcb_component_id":"p","shape":"circle","x":0,"y":0,"hole_diameter":1,"outer_diameter":1.8,"layers":["top","bottom"]},
+            {"type":"pcb_plated_hole","pcb_plated_hole_id":"h2","pcb_component_id":"p","shape":"circle","x":2.54,"y":0,"hole_diameter":1,"outer_diameter":1.8,"layers":["top","bottom"]}
+        ]"#;
+        let path = on_disk("no-guessed-header", bytes)?;
+        let package = build(&path, bytes, &[], &[], crate::overlay::Copper::default())?;
+        assert!(part(&package.manifest, "J1").is_none());
+        let notes = package.manifest["notes"].as_array().ok_or("notes")?;
+        assert!(notes.iter().any(|n| n["severity"] == "Dropped"
+            && n["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("J1") && m.contains("not in the package"))));
+        // The same pads still get the ordinary standard fallback on other formats.
+        let board = board_model::InputFormat::read(&tscircuit_json::CircuitJson, bytes)?.board;
+        assert!(Recognizer::new(&board)
+            .recognize(&board.components[0])
+            .is_some());
+        std::fs::remove_dir_all(path.parent().ok_or("parent")?)?;
+        Ok(())
+    }
+
+    #[test]
     fn parts_with_no_model_get_the_bodies_tscircuit_draws_and_the_board_its_look(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let bytes = circuit(&[

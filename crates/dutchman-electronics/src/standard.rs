@@ -115,8 +115,7 @@ const MAX_PADS: usize = 512;
 
 /// Finds each part's pads on the board, by the designator they are owned by.
 pub struct Recognizer<'a> {
-    /// The board is a tscircuit board: its parts' generic bodies come first.
-    #[cfg_attr(not(feature = "tscircuit"), allow(dead_code))]
+    /// The board is a tscircuit board: only its renderer's generic bodies are used.
     tscircuit: bool,
     pads: BTreeMap<&'a str, Vec<&'a CopperItem>>,
     /// Designators that more than one part has: their pads cannot be told apart.
@@ -150,8 +149,8 @@ impl<'a> Recognizer<'a> {
         }
     }
 
-    /// Sets whether the board is a tscircuit board, whose parts get tscircuit's generic bodies
-    /// (see [`Recognizer::generic`]) before any body recognized from the pads.
+    /// Sets whether the board is a tscircuit board, whose parts use its supported generic
+    /// bodies (see [`Recognizer::generic`]) instead of bodies inferred from pads.
     pub fn with_tscircuit(mut self, enabled: bool) -> Self {
         self.tscircuit = enabled;
         self
@@ -169,6 +168,11 @@ impl<'a> Recognizer<'a> {
 
     /// The standard body of a part, when its pads are a package we know.
     pub fn recognize(&self, part: &Placement) -> Option<Standard> {
+        // The tscircuit viewer does not infer bodies from pad spacing. Its supported
+        // footprint bodies are handled by generic(); guessing here adds invisible parts.
+        if self.tscircuit {
+            return None;
+        }
         let designator = part.designator.as_str();
         if designator.trim().is_empty() || self.shared.contains(designator) {
             return None;

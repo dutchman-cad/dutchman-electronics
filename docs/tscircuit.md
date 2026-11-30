@@ -362,3 +362,106 @@ are present. All seven STEP-omitted-drill rows pass the explicit-input check.
 Raw results and Circuit JSON evidence are retained in
 `/var/tmp/cxde/tsc-cmp/results-tsc7`; table generation and its regression tests
 remain in the external harness, outside the repository.
+
+## tsc8: comparing the viewer scene as a second reference
+
+The external harness now runs both `tsci export <board> -f step` and
+`tsci export <board> -f glb`. The GLB is the viewer scene, including the
+renderer’s preferred OBJ models and generated bodies. STEP remains a separate
+reference; its measurements are retained in the table’s original columns.
+A failed STEP row becomes `PASS (viewer)` only when the GLB comparison passes
+all applicable geometry tolerances: center and each extent below 0.01 mm,
+volume below 0.5%, filled-outline symmetric difference below 0.5% with bounds
+below 0.01 mm, and hole centers and sizes below 0.01 mm with equal counts.
+The note records both comparisons. Unknown color differences still fail.
+For multi-material models, all RGB groups must match within 0.03 per channel
+and their surface-area shares within 0.5 percentage points.
+
+The Python measurement uses pygltflib, NumPy, and trimesh on gd90-1. It follows
+the complete node hierarchy, applies each node’s matrix or translation,
+quaternion and scale, and combines all material primitives for each named
+component before measuring its bounds and mesh volume. Signed triangle volumes
+are summed before taking the absolute value; taking each material’s absolute
+volume separately would give incorrect results for open material boundaries.
+Scene coordinates become board coordinates as `(-X, Z, Y)`. The package’s
+Z coordinates are shifted by half its board thickness to use the viewer’s
+board midplane. There is no position fit to either the board bounds or the
+components, so a misplaced part cannot pass through alignment.
+
+Board outline and hole measurements come from the union of the GLB board’s
+top triangles, with coordinates rounded to 0.000001 mm to join floating-point
+seams. The outline fills internal rings; holes are measured separately.
+The external regression tests reject center, extent, and volume errors,
+unverified alternate-reference passes, and unknown color errors, and check
+an independently constructed nested scene with known dimensions and placement.
+
+The following former STEP failures all pass against GLB. STEP differences
+remain in `TABLE-tsc8.md`; values below compare the unchanged module geometry
+with the newly exported viewer scene. Center and extent differences are mm.
+
+| Board / part | STEP center / extent / volume % difference | GLB center / extent / volume % difference |
+|---|---|---|
+| synth-4layer-thick / C1 | 0.0000 / 0.0000 / -7.605 | 0.0000000 / 0.0000000 / -0.0000003 |
+| synth-4layer-thick / R1 | 0.0000 / 0.0000 / -4.000 | 0.0000000 / 0.0000000 / -0.0000083 |
+| synth-rotated-both-sides / C2 | 0.0000 / 0.0000 / -6.796 | 0.0000000 / 0.0000000 / -0.0000051 |
+| sf-audio-jack / U1 | 1.2000 / 0.0000 / 0.000 | 0.0000001 / 0.0000002 / 0.0000049 |
+| sf-buck-regulator / J1 | 0.3132 / 0.0010 / 0.083 | 0.0000002 / 0.0000004 / 0.0000028 |
+| sf-buck-regulator / L1 | 0.2684 / 0.0100 / -0.106 | 0.0000000 / 0.0000001 / 0.0000023 |
+| sf-buck-regulator / U1 | 0.0513 / 0.0010 / -0.010 | 0.0000000 / 0.0000001 / 0.0000037 |
+| sf-de9-female / P1 | 15.9943 / 0.0000 / 0.000 | 0.0000003 / 0.0000005 / -0.0000052 |
+| sf-electret-microphone / R2 | 0.0000 / 0.0000 / -6.315 | 0.0000000 / 0.0000000 / -0.0000083 |
+| sf-electret-microphone / R4 | 0.0000 / 0.0000 / -6.796 | 0.0000000 / 0.0000000 / -0.0000083 |
+| sf-fuse-breakout / F1 | 0.1000 / 0.0000 / -0.001 | 0.0000004 / 0.0000005 / -0.0000048 |
+| sf-fuse-breakout / F2 | 3.1497 / 0.0010 / -0.121 | 0.0000001 / 0.0000003 / 0.0000016 |
+| sf-fuse-breakout / J1 | 0.3103 / 0.0010 / 0.040 | 0.0000002 / 0.0000002 / 0.0000006 |
+| sf-fuse-breakout / J3 | 0.3103 / 0.0010 / 0.040 | 0.0000002 / 0.0000002 / 0.0000006 |
+| sf-qwiic-multiport / JP2 | 3.0806 / 0.0000 / 0.000 | 0.0000001 / 0.0000001 / -0.0000041 |
+| sf-qwiic-multiport / JP3 | 3.0806 / 0.0000 / 0.000 | 0.0000001 / 0.0000001 / -0.0000041 |
+
+Buck J1 also illustrates why a single dominant color is insufficient for a
+multi-solid model. GLB’s largest total colored surface is green `#5ede96`;
+the STEP loader’s largest-volume-solid summary chooses metal `#a59e96`.
+The full material comparison finds the same four colors on both models:
+white 53.046750 / 53.046751 mm², green 829.357503 / 829.357502 mm²,
+metal 681.908515 / 681.908541 mm², and dark gray 0.732848 / 0.732848 mm²
+(GLB / module). Their normalized surface-area shares differ by at most
+0.000000966 percentage points. This measured agreement permits a viewer pass;
+an unknown color or unmatched material still fails.
+
+The three remaining substrate rows also pass against GLB:
+
+| Board / measurement | Module | Viewer GLB | Difference |
+|---|---|---|---|
+| Fuse / body Y extent (mm) | 13.176400 | 13.1764002 | 0.0000002 mm; STEP extent differs by 9.4236 mm |
+| Fuse / body volume (mm³) | 1306.187684 | 1306.313060 | −0.009598% |
+| Multiport / body volume (mm³) | 508.469988 | 509.520660 | −0.206208%; STEP difference −7.421389% |
+| Multiport / filled outline (mm²) | 318.332427 | 318.450407 | 0.037067% symmetric difference; STEP 4.381510% |
+
+The GLB board uses polygonal drill walls; the module keeps exact circular
+cuts, which explains the small remaining area and volume differences. The
+DE9 center and Multiport outline therefore need no further code correction.
+The earlier claims that extra female headers are visible in the viewer were
+incorrect: fresh GLB exports contain no buck J3, DE9 J2, or microphone J1.
+They were standard bodies inferred from pads after tscircuit’s own generic
+body lookup failed. That fallback is now disabled for tscircuit boards.
+Supported footprint bodies and linked models remain; omitted components
+receive Dropped notes. A package regression uses two 1 mm plated drills at
+2.54 mm pitch to verify omission and the note, and verifies that the same
+pads still receive a standard header outside tscircuit mode.
+
+Seven explicit-input drill exceptions remain, with the counts listed in the
+historical table above. GLB also omits some of these drills: Multiport has
+0 internal viewer rings versus 17 module drills, and traces-vias has 0 versus
+1. Those rows keep `PASS (viewer: drilled)` only under the existing explicit
+Circuit JSON validation rule, rather than claiming a GLB geometry match.
+Matched ring dimensions, any missing rings, and both reference counts remain
+in each table note. Preserving these input drills is deliberate.
+
+The final tsc8 table covers 19 boards with zero FAIL rows: 19 former failures
+pass against the independently measured viewer scene, and three extra parts
+were removed. This is agreement within the stated tolerances, not identical
+meshes. It does not remove the recorded open OBJ shells, SOIC dimple
+approximation, or STEP/viewer export limitations. All requested Rust checks
+pass; external harness regression tests cover the alternate-reference rules.
+The harness, results, GLB scene archive, and `TABLE-tsc8.md` are retained in
+`/var/tmp/cxde/tsc-cmp`; the runnable harness is `/tmp/tsc/cmp` on gd90-1.
