@@ -1,9 +1,10 @@
 //! Copper, silkscreen and solder mask as thin overlays for the parts package (`overlays` in
 //! `dutchman.parts/1`, agreed on dutchman-cad/dutchman#1005).
 //!
-//! Dutchman only draws polygons, so all the geometry happens here: every item becomes a polygon
+//! We build the fallback geometry here: every item becomes a polygon
 //! (a track a stroke with round ends, a pad its shape, a via its ring), the polygons of one
-//! overlay are united and every drill is cut out. Arcs are polylines within [`CHORD`] mm. Up to
+//! overlay are united and every drill is cut out. Arcs are polylines within [`CHORD`] mm,
+//! with optional source-circle annotations for loaders that draw exact curved edges. Up to
 //! fourteen overlays come out, for each side, from the board face outward: an opaque `laminate` sheet
 //! (the board face less its cutouts and drills, [`LAMINATE_THICKNESS`] thick), all copper as one
 //! overlay ([`COPPER_THICKNESS`] thick from the face), the surface finish (the copper inside the
@@ -32,7 +33,8 @@ use board_model::{
     Side, TextFont, DEFAULT_SOLDER_MASK_EXPANSION,
 };
 use geo::buffer::Buffer;
-use geo::orient::{Direction, Orient};
+use geo::winding_order::{Winding, WindingOrder};
+mod arcs;
 mod spatial;
 mod validity;
 use spatial::LocalOps;
@@ -247,6 +249,7 @@ fn polygon(mut ring: Vec<Coord>) -> Option<Polygon> {
     if twice_area.abs() < 1e-12 {
         return None;
     }
+    arcs::contour(&ring);
     if twice_area < 0.0 {
         ring.reverse();
     }
@@ -467,6 +470,7 @@ fn arc_points_covering(
     let steps = exact.len() - 1;
     let d = sweep_deg / steps as f64;
     let reach = radius / (d.to_radians() / 2.0).cos();
+    arcs::record_reach(center, radius, reach);
     out.push(first);
     for k in 0..steps {
         let a = (start_deg + d * (k as f64 + 0.5)).to_radians();
@@ -771,12 +775,25 @@ fn fit_faces(built: &mut [Built], budget: usize) -> Vec<String> {
 
 /// The area of a multipolygon's rings as the package carries them: `outer` counter-clockwise,
 /// `holes` clockwise, each ring open (its first point not repeated), in mm to 1 nm.
+#[cfg(test)]
 fn areas(shape: &MultiPolygon) -> Vec<Value> {
-    let ring = |l: &LineString| -> Vec<[f64; 2]> {
+    areas_with_arcs(shape, None)
+}
+
+#[cfg(test)]
+thread_local! { static SERIAL_EXPORT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+fn areas_with_arcs(shape: &MultiPolygon, sources: Option<&arcs::Sources>) -> Vec<Value> {
+    let ring = |l: &LineString, want: WindingOrder| -> Vec<[f64; 2]> {
         let mut pts: Vec<[f64; 2]> = l
             .coords()
             .map(|c| [(c.x * 1e6).round() / 1e6, (c.y * 1e6).round() / 1e6])
             .collect();
+        // Orient the output buffer directly; cloning the whole multipolygon first
+        // doubles the live coordinate storage on large drilled boards.
+        if l.winding_order().is_some_and(|order| order != want) {
+            pts.reverse();
+        }
         pts.dedup();
         while pts.len() > 1 && pts.first() == pts.last() {
             pts.pop();
@@ -784,20 +801,50 @@ fn areas(shape: &MultiPolygon) -> Vec<Value> {
         pts
     };
     shape
-        .orient(Direction::Default)
         .iter()
         .filter_map(|p| {
-            let outer = ring(p.exterior());
+            let mut outer = ring(p.exterior(), WindingOrder::CounterClockwise);
             if outer.len() < 3 {
                 return None;
             }
-            let holes: Vec<Vec<[f64; 2]>> = p
+            let mut holes: Vec<Vec<[f64; 2]>> = p
                 .interiors()
                 .iter()
-                .map(ring)
+                .map(|h| ring(h, WindingOrder::Clockwise))
                 .filter(|h| h.len() >= 3)
                 .collect();
-            Some(json!({ "outer": outer, "holes": holes }))
+            #[cfg(test)]
+            let original = (outer.clone(), holes.clone());
+            let outer_arcs = sources.map(|s| s.rim(&mut outer)).unwrap_or_default();
+            let holes_arcs: Vec<_> = holes
+                .iter_mut()
+                .map(|h| sources.map(|s| s.rim(h)).unwrap_or_default())
+                .collect();
+            #[cfg(test)]
+            {
+                let checked_outer: Vec<_> = outer_arcs.clone().values();
+                let checked_holes: Vec<Vec<_>> = holes_arcs
+                    .iter()
+                    .map(|arcs| arcs.clone().values())
+                    .collect();
+                arcs::tests::check_snaps(&original, &outer, &holes, &checked_outer, &checked_holes);
+            }
+            let mut area = json!({ "outer": outer, "holes": holes });
+            if !outer_arcs.is_empty() || holes_arcs.iter().any(|h| !h.is_empty()) {
+                if let Some(map) = area.as_object_mut() {
+                    map.insert("outer_arcs".into(), Value::Array(outer_arcs.values()));
+                    map.insert(
+                        "holes_arcs".into(),
+                        Value::Array(
+                            holes_arcs
+                                .into_iter()
+                                .map(|arcs| Value::Array(arcs.values()))
+                                .collect(),
+                        ),
+                    );
+                }
+            }
+            Some(area)
         })
         .collect()
 }
@@ -1103,6 +1150,7 @@ fn overlays_with_system_fonts_and_budget(
     let geometry = Geometry {
         chord: if kicad { KICAD_CHORD } else { CHORD },
     };
+    let arc_scope = arcs::Scope::new();
     let mut local_fonts = Vec::new();
     let mut local_notes = Vec::new();
     // Resolve each distinct family/style once, within a small total memory budget.
@@ -1585,6 +1633,7 @@ fn overlays_with_system_fonts_and_budget(
     // Texts on a face's copper or silkscreen, drawn as pen strokes.
     let mut texts = TextCounts::default();
     let mut budget = text_budget;
+    let boolean_text = arcs::BooleanContours::new();
     for t in board.texts.iter().take(MAX_ITEMS) {
         let pile = match board.layers.get(t.layer).map(|x| (x.kind, x.side)) {
             Some((LayerKind::Silkscreen, Some(Side::Top))) => &mut top.silk,
@@ -1711,6 +1760,7 @@ fn overlays_with_system_fonts_and_budget(
             unusable = unusable.saturating_add(1);
         }
     }
+    drop(boolean_text);
     for g in board.graphics.iter().take(shown_graphics) {
         let l = match g {
             Graphic::Area { layer, .. }
@@ -2201,6 +2251,10 @@ fn overlays_with_system_fonts_and_budget(
         }
         (built, slivers)
     }));
+    let (arc_sources, arc_limit) = arc_scope.finish();
+    if arc_limit {
+        notes.push(json!({"severity": "Degraded", "message": "overlay arc annotations past the source circle budget are omitted; polygon geometry is retained"}));
+    }
     match built {
         Ok((mut built, slivers)) => {
             for (name, n) in slivers {
@@ -2232,7 +2286,7 @@ fn overlays_with_system_fonts_and_budget(
                     }
                 }
             }
-            for b in built {
+            let export = |b: &Built| {
                 let mut o = json!({
                     "name": b.name,
                     "part": board_part,
@@ -2247,7 +2301,10 @@ fn overlays_with_system_fonts_and_budget(
                 if let Some(map) = o.as_object_mut() {
                     // The areas are already JSON values; move them instead of serializing
                     // and cloning the complete coordinate tree through the outer object.
-                    map.insert("areas".into(), Value::Array(areas(&b.shape)));
+                    map.insert(
+                        "areas".into(),
+                        Value::Array(areas_with_arcs(&b.shape, Some(&arc_sources))),
+                    );
                     if let Some(finish) = b.finish {
                         map.insert("finish".into(), json!(finish));
                     }
@@ -2258,7 +2315,40 @@ fn overlays_with_system_fonts_and_budget(
                         map.insert("opacity".into(), json!(opacity));
                     }
                 }
-                out.push(o);
+                o
+            };
+            let parallel = built.len() > 1;
+            #[cfg(test)]
+            let parallel = parallel && !SERIAL_EXPORT.with(|s| s.get());
+            if parallel {
+                // Face overlays are independent. Preserve their existing order while
+                // exporting two bounded chunks; failure uses the same serial work.
+                let (first, second) = built.split_at(built.len() / 2);
+                let (first, second) = std::thread::scope(|scope| {
+                    let export_second = || {
+                        let values: Vec<_> = second.iter().map(&export).collect();
+                        #[cfg(test)]
+                        let recognized = arcs::take_recognition_count();
+                        #[cfg(not(test))]
+                        let recognized = 0;
+                        (values, recognized)
+                    };
+                    let worker = std::thread::Builder::new()
+                        .stack_size(16 << 20)
+                        .spawn_scoped(scope, export_second);
+                    let first: Vec<_> = first.iter().map(&export).collect();
+                    let (second, _recognized) = match worker {
+                        Ok(worker) => worker.join().unwrap_or_else(|_| export_second()),
+                        Err(_) => export_second(),
+                    };
+                    #[cfg(test)]
+                    arcs::add_recognition_count(_recognized);
+                    (first, second)
+                });
+                out.extend(first);
+                out.extend(second);
+            } else {
+                out.extend(built.iter().map(export));
             }
         }
         Err(_) => notes.push(json!({
@@ -2462,6 +2552,8 @@ impl Geometry {
         sweep_deg: f64,
         out: &mut Vec<Coord>,
     ) {
+        arcs::record(center, radius);
+        let begin = out.len();
         let steps = self.arc_steps(radius, sweep_deg);
         for k in 0..=steps {
             let a = (start_deg + sweep_deg * (k as f64) / (steps as f64)).to_radians();
@@ -2469,6 +2561,9 @@ impl Geometry {
                 x: center.x + radius * a.cos(),
                 y: center.y + radius * a.sin(),
             });
+        }
+        if let Some(points) = out.get(begin..) {
+            arcs::run(center, radius, sweep_deg, points);
         }
     }
     fn hole_polygon(&self, at: Point, pad_rotation_deg: f64, hole: Hole) -> Option<Polygon> {
