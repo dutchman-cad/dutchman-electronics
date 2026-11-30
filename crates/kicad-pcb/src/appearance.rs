@@ -127,5 +127,10 @@ pub fn read(root: &Node, notes: &mut Vec<Note>) -> Appearance {
         bottom_silkscreen: layer_color("B.SilkS", false, notes),
         top_finish: finish.clone(),
         bottom_finish: finish,
+        top_mask_over_copper: None,
+        bottom_mask_over_copper: None,
+        top_mask_over_pour: None,
+        bottom_mask_over_pour: None,
+        board_edge: None,
     }
 }

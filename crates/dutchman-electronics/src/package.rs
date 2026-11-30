@@ -952,11 +952,17 @@ fn build_outcome_selected(
             "name": BOARD_PART,
             "model": BOARD_MODEL,
             "transform": IDENTITY,
-            "color": match format.id() {
-                "kicad_pcb" => "#adb393",
-                "tscircuit_circuit_json" => TSCIRCUIT_EDGE_COLOR,
-                _ => BOARD_COLOR,
-            },
+            "color": board.appearance.board_edge.as_ref().map_or_else(
+                || {
+                    match format.id() {
+                        "kicad_pcb" => "#adb393",
+                        "tscircuit_circuit_json" => TSCIRCUIT_EDGE_COLOR,
+                        _ => BOARD_COLOR,
+                    }
+                    .to_string()
+                },
+                hex,
+            ),
             "metallic": BOARD_FINISH.metallic,
             "roughness": BOARD_FINISH.roughness,
             "notes": board_notes,

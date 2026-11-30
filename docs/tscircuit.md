@@ -74,16 +74,38 @@ the bodies is credited in [THIRD-PARTY-tscircuit.md](../THIRD-PARTY-tscircuit.md
 ## Look
 
 A tscircuit board takes the look of tscircuit's own 3D view unless the board names a color: solder mask `#0f4f30`
-(opaque), pads and plating `#ffe066`, silkscreen `#ffffff`, board edge `#386f50`.
+(opaque), `#17613b` over copper and `#22663d` over a copper pour (the view lets a pour show through a little), pads
+and plating `#ffe066`, bare board in mask openings `#c9a26e`, silkscreen `#ffffff`, board edge `#386f50`. A
+board-named mask (`solder_mask_color`) is read as the view reads it: its own names (`green` is the default; `red`,
+`blue`, `purple`, `black`, `white`, `yellow`, `gray`), `#rgb`, `#rrggbb` or `rgb(...)`. Over copper such a mask is
+mixed 0.32 toward white, or 0.28 toward black on a light mask (luminance 0.6 or more), the board edge 0.24 (light:
+0.14) toward black, and the silkscreen defaults to white, or near-black `#111827` on a light mask. A flex board with
+no mask color is amber `#cc9c33`. Copper pours may be rectangles, polygons or boundary representations (an outer ring
+and inner rings, edges bulging into arcs); a pour not covered with mask is bare copper.
 
-## Earlier comparison with tscircuit's STEP export (tsc6)
+The mask is opened as the view opens it. An uncovered pad, plated hole or via is opened by itself (no fab margin). A
+covered SMT pad with no `soldermask_margin` stays under the mask; a covered pad or plated hole with a margin is opened
+by the pad grown by it, so a fiducial (a 1 mm dot with a 1 mm margin) shows its dot inside a 3 mm ring of bare board.
+A rectangle's per-side margins (`soldermask_margin_left` and so on) open a rectangle of their own. A covered hole with
+a margin gets the same ring. A via is open unless it or the board tents it (`tented_on_top`, `is_tented`,
+`default_via_tented_on_top` and the bottom equivalents).
 
-The tsc7 changes and measurements below supersede the mesh and board-edge limitations recorded in this historical section.
+Silkscreen text is drawn as the view draws it: the stroke glyphs of tscircuit's own alphabet (`@tscircuit/alphabet`,
+credited in [THIRD-PARTY-tscircuit.md](../THIRD-PARTY-tscircuit.md)), the pen 0.09 of the font size, each character
+0.692 of it apart, the ink's bounds placed on the anchor by `anchor_alignment`, mirrored on the bottom. A character
+the alphabet lacks is left blank and counted in a note. Silkscreen is printed over pads, as in the view; only drills
+cut it.
 
-The comparison uses the locally installed tscircuit exporter and generated test
-boards on gd90-1; no web research or KiCad source was used. The external harness
-is `/tmp/tsc/cmp`; its table and raw measurements are retained under
-`/var/tmp/cxde/tsc-cmp`. A failure below remains a failure in the table unless
+In SolidCraft's default display style (shaded with edges) every body is outlined in black. Silkscreen strokes are
+0.04 to 0.15 mm wide, so at a whole-board zoom the outline covers the white ink and the text reads black; zoomed in,
+or in the shaded style, it is white.
+
+## Earlier comparison with tscircuit's STEP export
+
+The OBJ-model and board-edge changes and measurements below supersede the mesh and board-edge limitations recorded in this historical section.
+
+The comparison uses the installed tscircuit exporter and generated test
+boards; no KiCad source was used. A failure below remains a failure in the table unless
 only its color differs and that color is in the measured viewer palette.
 
 Linked models now use the CAD component's position, three rotation angles,
@@ -102,7 +124,7 @@ already had the correct drilled geometry. Via copper now uses the same
 on a small annulus. A package regression checks both the annulus area and the
 0.3 mm bottom via drill of the traces-vias fixture.
 
-The harness now includes `pins`, `marking`, and `lens` material groups in the
+Our comparison now includes `pins`, `marking`, and `lens` material groups in the
 same component as its body, as it already did for `leads`. Comparing just a
 header's plastic body with the complete reference header falsely reported an
 8.5 mm height difference and a separate extra pins component. Viewer colors
@@ -201,7 +223,7 @@ the explicit via in the input, so input order cannot change its diameter.
 
 ### STEP versus the renderer's own GLB models
 
-A second local harness export to GLB confirms that the renderer prefers OBJ
+A second comparison, against tscircuit's 3D-view (GLB) export, confirms that the renderer prefers OBJ
 when a component links both OBJ and STEP. The model URLs can therefore have
 different geometry or registration even for the same component. GLB node
 transforms and vertex positions were measured in board coordinates (undoing
@@ -267,7 +289,7 @@ The approximate microphone U1 has 1.7175% volume difference and 0.2126 mm
 maximum extent difference from the OBJ-derived reference (center difference
 0.4754 mm). It remains a standard approximation until its OBJ can be used.
 
-## tsc7: OBJ models and board-edge drills
+## OBJ models and board-edge drills
 
 The reader now prefers the OBJ URL, matching the installed MIT
 circuit-json-to-gltf 0.0.169 renderer. OBJ follows the renderer’s mesh rotation path: board Z, Y, then X, with positive angles.
@@ -298,11 +320,11 @@ Multiport's two 3.048 mm circular holes have centers (3.9, 3.9) and
 (−3.9, −3.9) mm at concave corners of its cross-shaped outline. The input
 polygon area is 328.6759 mm². The STEP export adds 4.24341860 mm² outside
 that polygon, forming round lobes, and reports three substrate solids and
-549.23052064 mm³. Our former output skipped the edge holes; tsc7 cuts them
+549.23052064 mm³. Our former output skipped the edge holes; we now cut them
 as notches. The reference outline and body failures remain visible because
 adding material where a drill belongs would change the board incorrectly.
 
-The external table generator accepts a STEP-omitted drill only when every
+Our table generator accepts a STEP-omitted drill only when every
 extra module hole matches an explicit Circuit JSON via or rectangular-pad
 plated drill in center and diameter within 0.001 mm, all reference holes
 remain present, and matched reference holes have no position or size error
@@ -321,7 +343,7 @@ STEP-to-OBJ registration explanation alone was incomplete: OBJ also needs
 the viewer's mesh rotation path. The corrected centers below use the board
 midplane frame, the same as the GLB measurements above.
 
-| Board / part | tsc7 center x / y / z (mm) |
+| Board / part | center x / y / z (mm) |
 |---|---|
 | buck / U1 | 2.54001270 / 0.63512700 / 1.32460250 |
 | buck / L1 | 4.55600000 / −4.19100000 / 1.70500000 |
@@ -353,19 +375,17 @@ the measured STEP mismatch rather than calling it an implementation pass.
 | multiport / JP2 | −10.750000 / −2.000000 / 2.245000 | 3.0806 |
 | multiport / JP3 | 7.750000 / 1.000000 / 2.245000 | 3.0806 |
 
-The final tsc7 table has 22 geometry/component FAIL rows, down from 37:
+The final table has 22 geometry/component FAIL rows, down from 37:
 five sewn-reference chip volumes, three generic headers missing only from
 STEP, eleven linked-model registration or model-content differences (all
 verified against viewer geometry), and three substrate body/outline rows
 explained by the edge-hole artifacts above. All 11 formerly missing parts
 are present. All seven STEP-omitted-drill rows pass the explicit-input check.
-Raw results and Circuit JSON evidence are retained in
-`/var/tmp/cxde/tsc-cmp/results-tsc7`; table generation and its regression tests
-remain in the external harness, outside the repository.
 
-## tsc8: comparing the viewer scene as a second reference
 
-The external harness now runs both `tsci export <board> -f step` and
+## Comparing the viewer scene as a second reference
+
+Our comparison now runs both `tsci export <board> -f step` and
 `tsci export <board> -f glb`. The GLB is the viewer scene, including the
 renderer’s preferred OBJ models and generated bodies. STEP remains a separate
 reference; its measurements are retained in the table’s original columns.
@@ -377,7 +397,7 @@ The note records both comparisons. Unknown color differences still fail.
 For multi-material models, all RGB groups must match within 0.03 per channel
 and their surface-area shares within 0.5 percentage points.
 
-The Python measurement uses pygltflib, NumPy, and trimesh on gd90-1. It follows
+The Python measurement uses pygltflib, NumPy, and trimesh in our comparison. It follows
 the complete node hierarchy, applies each node’s matrix or translation,
 quaternion and scale, and combines all material primitives for each named
 component before measuring its bounds and mesh volume. Signed triangle volumes
@@ -391,12 +411,12 @@ components, so a misplaced part cannot pass through alignment.
 Board outline and hole measurements come from the union of the GLB board’s
 top triangles, with coordinates rounded to 0.000001 mm to join floating-point
 seams. The outline fills internal rings; holes are measured separately.
-The external regression tests reject center, extent, and volume errors,
+Our comparison's regression tests reject center, extent, and volume errors,
 unverified alternate-reference passes, and unknown color errors, and check
 an independently constructed nested scene with known dimensions and placement.
 
 The following former STEP failures all pass against GLB. STEP differences
-remain in `TABLE-tsc8.md`; values below compare the unchanged module geometry
+are recorded separately; values below compare the unchanged module geometry
 with the newly exported viewer scene. Center and extent differences are mm.
 
 | Board / part | STEP center / extent / volume % difference | GLB center / extent / volume % difference |
@@ -457,11 +477,9 @@ Circuit JSON validation rule, rather than claiming a GLB geometry match.
 Matched ring dimensions, any missing rings, and both reference counts remain
 in each table note. Preserving these input drills is deliberate.
 
-The final tsc8 table covers 19 boards with zero FAIL rows: 19 former failures
+The final table covers 19 boards with zero FAIL rows: 19 former failures
 pass against the independently measured viewer scene, and three extra parts
 were removed. This is agreement within the stated tolerances, not identical
 meshes. It does not remove the recorded open OBJ shells, SOIC dimple
 approximation, or STEP/viewer export limitations. All requested Rust checks
-pass; external harness regression tests cover the alternate-reference rules.
-The harness, results, GLB scene archive, and `TABLE-tsc8.md` are retained in
-`/var/tmp/cxde/tsc-cmp`; the runnable harness is `/tmp/tsc/cmp` on gd90-1.
+pass; regression tests cover the alternate-reference rules.

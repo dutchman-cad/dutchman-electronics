@@ -12,11 +12,12 @@ footprinter. Both are MIT licensed. Their notices follow, as the licenses requir
 | jscad-electronics | https://github.com/tscircuit/jscad-electronics | commit `92900cbe9f8ca21981c398da21d1e744cdef3b1d` (`lib/*.tsx`, `lib/materials.ts`, `lib/utils/*`); installed 0.0.243 for the lead-profile fix and native volume checks | MIT, Copyright (c) 2024 tscircuit Inc. |
 | circuit-json-to-gltf | https://github.com/tscircuit/circuit-json-to-gltf | 0.0.169 (CAD-to-scene rotations, model origin registration, OBJ preference and inline material dialect) | MIT, Copyright (c) 2024 tscircuit Inc. |
 | footprinter | https://github.com/tscircuit/footprinter | 0.0.451 (default sizes of the footprint strings, read as data) | MIT, Copyright (c) 2024 tscircuit Inc. |
+| alphabet | https://github.com/tscircuit/alphabet | 0.0.25 (the silkscreen font's stroke glyphs and metrics, `crates/tscircuit-json/src/alphabet.rs`) | MIT, Copyright (c) 2024 tscircuit Inc. |
 
 What comes from them: the dimensions and construction of the chip bodies (01005 to 2512), SOIC, TSSOP, MSOP, SOT-23,
 SOT-23-5, SOT-223, SOD-123 and its flat variants, DIP, QFN, QFP, TQFP, LQFP, pin headers, female headers and
 SMD LEDs; the colors; the S-shaped gull-wing lead; the roughness of each material; and the footprint strings'
-default sizes. What is ours: the Rust code, the exact convex-hull and plane-cut solids, the STEP writer, the
+default sizes; the silkscreen font's glyphs, pen width, advance and line pitch. What is ours: the Rust code, the exact convex-hull and plane-cut solids, the STEP writer, the
 checks against tscircuit's own export. Where we drew a body differently from the source, the part's notes say so.
 
 ### jscad-electronics
@@ -77,3 +78,27 @@ The CAD frame conversion also follows observations of the installed MIT-licensed
 `circuit-json-to-gltf` renderer (`loadCadComponentBox`, `getMeshOrigin`, and
 `COORDINATE_TRANSFORMS`). Its MIT notice is identical to the tscircuit Inc.
 notice reproduced above and applies to that source as well.
+
+### alphabet
+
+MIT License
+
+Copyright (c) 2024 tscircuit Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -16,10 +16,12 @@ use std::collections::BTreeMap;
 
 use board_model::{
     Appearance, Board, Contour, CopperItem, Detection, Graphic, Hole, InputFormat, Layer,
-    LayerKind, Note, Outline, PadShape, Placement, Point, ReadError, ReadOutcome, Segment,
-    Severity, Side, StrokeFont, SurfaceFinish, Text, TextFont, MAX_INPUT_BYTES,
+    LayerKind, MaskOpening, Note, Outline, PadShape, Placement, Point, ReadError, ReadOutcome,
+    Segment, Severity, Side, SurfaceFinish, MAX_INPUT_BYTES,
 };
 use serde_json::Value;
+
+mod alphabet;
 
 /// The most elements one file may hold before it is refused as hostile.
 const MAX_ELEMENTS: usize = 2_000_000;
@@ -29,6 +31,10 @@ const MAX_POINTS: usize = 1_000_000;
 const MAX_LAYERS: u64 = 64;
 /// The most tscircuit errors copied into notes one by one; the rest are counted.
 const MAX_LISTED_ERRORS: usize = 20;
+/// The most pen strokes all silkscreen texts of a board are drawn with; the rest are counted.
+const MAX_TEXT_STROKES: usize = 2_000_000;
+/// The most characters one silkscreen text may hold.
+const MAX_TEXT_CHARS: usize = 100_000;
 /// Lengths larger than this (mm) are refused as not a real board.
 const MAX_LENGTH: f64 = 100_000.0;
 
@@ -38,6 +44,28 @@ const VIEW_MASK: board_model::Color = board_model::Color {
     g: 0x4f,
     b: 0x30,
     opacity: Some(1.0),
+};
+/// The solder mask over copper (masked traces and pours) in tscircuit's own 3D view: a lighter
+/// green (`#17613b`).
+const VIEW_MASK_OVER_COPPER: board_model::Color = board_model::Color {
+    r: 0x17,
+    g: 0x61,
+    b: 0x3b,
+    opacity: Some(1.0),
+};
+/// The copper of tscircuit's view (`#ffe066`), which shows through the mask over a pour.
+const VIEW_COPPER: board_model::Color = board_model::Color {
+    r: 0xff,
+    g: 0xe0,
+    b: 0x66,
+    opacity: None,
+};
+/// The silkscreen tscircuit's view prints on a light mask: near-black.
+const VIEW_SILKSCREEN_ON_LIGHT: board_model::Color = board_model::Color {
+    r: 0x11,
+    g: 0x18,
+    b: 0x27,
+    opacity: None,
 };
 /// The silkscreen of tscircuit's own 3D view: white.
 const VIEW_SILKSCREEN: board_model::Color = board_model::Color {
@@ -412,7 +440,7 @@ impl Reader {
             });
         }
         self.notes.push(Note { severity: Severity::Info, message: "Circuit JSON stack: copper depths spread evenly through the board; unspecified copper weight uses 0.035 mm copper".into() });
-        self.notes.push(Note { severity: Severity::Info, message: "Circuit JSON unspecified or unrecognized appearance uses the look of tscircuit's own 3D view: solder mask #0f4f30 (opaque), pads #ffe066, silkscreen #ffffff, board edge #386f50; stroke text uses Default metrics pending measurement".into() });
+        self.notes.push(Note { severity: Severity::Info, message: "Circuit JSON unspecified or unrecognized appearance uses the look of tscircuit's own 3D view: solder mask #0f4f30 (opaque, #17613b over copper), pads #ffe066, bare board #c9a26e, silkscreen #ffffff, board edge #386f50; silkscreen text in tscircuit's own stroke alphabet".into() });
         if let Some(material) = text(board, "material") {
             self.notes.push(Note { severity: Severity::Info, message: format!("Circuit JSON board material: {material}; substrate uses the default FR4 appearance") });
         }
@@ -420,7 +448,12 @@ impl Reader {
 
         let mut cutouts = Vec::new();
         let mut copper = Vec::new();
-        let mut texts = Vec::new();
+        // Mask openings that are not a pad grown evenly: uneven SMT pad margins and the bare
+        // ring tscircuit's view draws round a covered hole with a margin.
+        let mut mask_openings = Vec::new();
+        let texts = Vec::new();
+        // Pen strokes drawn for silkscreen texts so far (see [`MAX_TEXT_STROKES`]).
+        let mut text_strokes = 0usize;
         let mut graphics = Vec::new();
         let mut components = Vec::new();
 
@@ -460,8 +493,24 @@ impl Reader {
             };
             match kind {
                 "pcb_board" | "pcb_port" => {}
-                "pcb_hole" => match hole_contour(e) {
-                    Some(c) => cutouts.push(c),
+                "pcb_hole" => match hole_contour(e, 0.0) {
+                    Some(c) => {
+                        cutouts.push(c);
+                        // tscircuit's view leaves a ring of bare board `soldermask_margin`
+                        // wide round a hole that is covered with mask, on both faces.
+                        if let Some(ring) = covered_margin(e)
+                            .filter(|m| *m > 0.0)
+                            .and_then(|m| hole_contour(e, m))
+                        {
+                            for side in [Side::Top, Side::Bottom] {
+                                mask_openings.push(MaskOpening {
+                                    side,
+                                    contour: ring.clone(),
+                                    holes: Vec::new(),
+                                });
+                            }
+                        }
+                    }
                     None => self.bad(kind),
                 },
                 "pcb_cutout" => match cutout_contour(e) {
@@ -481,16 +530,30 @@ impl Reader {
                         at,
                         diameter,
                         drill,
-                        // Keep the explicit drill visible in the surface copper too.
-                        // Circuit JSON has no mask-coverage field for vias.
-                        tented: [Some(false), Some(false)],
-                        mask_expansion: [None, None],
+                        // Open (drill visible) unless the via or the board tents it, as in
+                        // tscircuit's view; an open via's opening is the via itself.
+                        tented: via_tenting(e, board),
+                        mask_expansion: [Some(0.0), Some(0.0)],
                         layers: None,
                     }),
                     _ => self.bad(kind),
                 },
                 "pcb_smtpad" => match smt_pad(e, copper_layer(text(e, "layer"))) {
-                    Some(pad) => copper.push(pad),
+                    Some((pad, opening)) => {
+                        copper.push(pad);
+                        let side = match text(e, "layer") {
+                            Some("top") => Some(Side::Top),
+                            Some("bottom") => Some(Side::Bottom),
+                            _ => None,
+                        };
+                        if let (Some(contour), Some(side)) = (opening, side) {
+                            mask_openings.push(MaskOpening {
+                                side,
+                                contour,
+                                holes: Vec::new(),
+                            });
+                        }
+                    }
                     None => self.bad(kind),
                 },
                 "pcb_trace" => match traces(e, &copper_layer) {
@@ -509,53 +572,51 @@ impl Reader {
                 },
                 "pcb_copper_pour" => {
                     match (pour_contour(e), copper_layer(text(e, "layer"))) {
-                        (Some(contour), Some(layer)) => {
+                        (Some((contour, holes)), Some(layer)) => {
+                            // A pour not covered with mask is bare copper, as in tscircuit's view.
+                            let side = match text(e, "layer") {
+                                Some("top") => Some(Side::Top),
+                                Some("bottom") => Some(Side::Bottom),
+                                _ => None,
+                            };
+                            if let (Some(side), Some(false)) = (
+                                side,
+                                e.get("covered_with_solder_mask").and_then(Value::as_bool),
+                            ) {
+                                mask_openings.push(MaskOpening {
+                                    side,
+                                    contour: contour.clone(),
+                                    holes: holes.clone(),
+                                });
+                            }
                             copper.push(CopperItem::Region {
                                 layer,
                                 contour,
-                                // Circuit JSON pours carry no cut-outs around other copper.
-                                holes: Vec::new(),
+                                holes,
                             })
                         }
                         _ => self.bad(kind),
                     }
                 }
                 "pcb_silkscreen_text" => {
-                    let layer = if text(e, "layer") == Some("bottom") {
-                        silk_bottom
-                    } else {
-                        silk_top
-                    };
-                    match (point(e, "anchor_position"), text(e, "text")) {
-                        (Some(at), Some(content)) => {
-                            if text(e, "anchor_alignment").is_some_and(|a| a != "center") {
-                                self.skip("silkscreen text anchors other than the center (placed by their anchor point)");
+                    let bottom = text(e, "layer") == Some("bottom");
+                    let layer = if bottom { silk_bottom } else { silk_top };
+                    match silk_text(e, layer, bottom) {
+                        Some((strokes, missing)) => {
+                            if e.get("is_knockout").and_then(Value::as_bool) == Some(true) {
+                                self.skip("knockout silkscreen texts (drawn as plain ink)");
                             }
-                            let height = length(e, "font_size").unwrap_or(1.0);
-                            texts.push(Text {
-                                layer,
-                                at,
-                                content: content.to_string(),
-                                height,
-                                rotation_deg: angle(e, "ccw_rotation").unwrap_or(0.0),
-                                mirrored: layer == silk_bottom
-                                    || e.get("is_mirrored").and_then(Value::as_bool) == Some(true),
-                                // tscircuit names no font for silkscreen text; its pen width
-                                // is not in Circuit JSON either, so a default stroke is used.
-                                font: TextFont::Stroke {
-                                    width: height / 8.0,
-                                    font: StrokeFont::Default,
-                                },
-                                component: None,
-                                anchor: board_model::TextAnchor {
-                                    horizontal: board_model::HorizontalAnchor::Center,
-                                    vertical: board_model::VerticalAnchor::Center,
-                                },
-                                line_pitch: None,
-                                knockout: false,
-                            });
+                            for _ in 0..missing {
+                                self.skip("text characters tscircuit's alphabet has no glyph for (left blank)");
+                            }
+                            text_strokes = text_strokes.saturating_add(strokes.len());
+                            if text_strokes > MAX_TEXT_STROKES {
+                                self.skip("silkscreen texts past the stroke budget");
+                            } else {
+                                graphics.extend(strokes);
+                            }
                         }
-                        _ => self.bad(kind),
+                        None => self.bad(kind),
                     }
                 }
                 "pcb_silkscreen_line"
@@ -845,12 +906,12 @@ impl Reader {
         }
         let open_vias = copper
             .iter()
-            .filter(|item| matches!(item, CopperItem::Via { .. }))
+            .filter(|item| matches!(item, CopperItem::Via { tented, .. } if tented.contains(&Some(false))))
             .count();
         if open_vias > 0 {
             self.notes.push(Note {
                 severity: Severity::Info,
-                message: format!("{open_vias} Circuit JSON via(s) drawn with exposed drills; the file gives no solder mask coverage"),
+                message: format!("{open_vias} Circuit JSON via(s) drawn with exposed drills on a face that neither the via nor the board tents, as tscircuit's view draws them"),
             });
         }
         let modelled = components
@@ -888,18 +949,17 @@ impl Reader {
                 layers,
                 outline: Outline { outer, cutouts },
                 copper,
+                mask_openings,
                 graphics,
                 texts,
                 components,
                 appearance: {
                     // tscircuit's own 3D view: a dark green mask (opaque, over the board),
                     // white silkscreen and yellow-gold pads, unless the board names its own.
-                    let mask = text(board, "solder_mask_color")
-                        .and_then(color)
-                        .unwrap_or(VIEW_MASK);
-                    let silk = text(board, "silkscreen_color")
-                        .and_then(color)
-                        .unwrap_or(VIEW_SILKSCREEN);
+                    let look = view_look(board);
+                    let (mask, over_copper, over_pour) =
+                        (look.mask, look.over_copper, look.over_pour);
+                    let silk = look.silkscreen;
                     let finish = SurfaceFinish {
                         process: VIEW_FINISH.into(),
                         material: String::new(),
@@ -913,9 +973,15 @@ impl Reader {
                         bottom_silkscreen: Some(silk),
                         top_finish: Some(finish.clone()),
                         bottom_finish: Some(finish),
+                        top_mask_over_copper: Some(over_copper),
+                        bottom_mask_over_copper: Some(over_copper),
+                        top_mask_over_pour: Some(over_pour),
+                        bottom_mask_over_pour: Some(over_pour),
+                        board_edge: look.edge,
                     }
                 },
-                solder_mask_expansion: None,
+                // tscircuit's view opens the mask exactly over an uncovered pad or via.
+                solder_mask_expansion: Some(0.0),
                 ..Board::default()
             },
             notes: self.notes,
@@ -925,29 +991,66 @@ impl Reader {
     }
 }
 
-fn hole_contour(e: &Value) -> Option<Contour> {
+/// A hole's outline, grown by `by` mm on every side (0 for the hole itself).
+fn hole_contour(e: &Value, by: f64) -> Option<Contour> {
     let at = xy(e)?;
+    let grow = 2.0 * by;
     match text(e, "hole_shape").unwrap_or("circle") {
-        "circle" => Some(circle(at, length(e, "hole_diameter")? / 2.0)),
+        "circle" => Some(circle(at, length(e, "hole_diameter")? / 2.0 + by)),
         "square" => {
-            let d = length(e, "hole_diameter")?;
-            Some(rect(at, d, d, 0.0, 0.0))
+            let d = length(e, "hole_diameter")? + grow;
+            Some(rect(at, d, d, 0.0, by))
         }
         "rect" => Some(rect(
             at,
-            length(e, "hole_width")?,
-            length(e, "hole_height")?,
+            length(e, "hole_width")? + grow,
+            length(e, "hole_height")? + grow,
             angle(e, "ccw_rotation").unwrap_or(0.0),
-            0.0,
+            by,
         )),
         "oval" | "pill" | "rotated_pill" => Some(pill(
             at,
-            length(e, "hole_width")?,
-            length(e, "hole_height")?,
+            length(e, "hole_width")? + grow,
+            length(e, "hole_height")? + grow,
             angle(e, "ccw_rotation").unwrap_or(0.0),
         )),
         _ => None,
     }
+}
+
+/// The largest solder mask margin used, in mm; a larger one is taken as a mistake.
+const MAX_MASK_MARGIN: f64 = 2.0;
+
+/// `soldermask_margin` of an element covered with solder mask (`is_covered_with_solder_mask`),
+/// which is what tscircuit's own view reads it for; `None` for an uncovered element.
+fn covered_margin(e: &Value) -> Option<f64> {
+    covered(e).then(|| margin(e, "soldermask_margin").unwrap_or(0.0))
+}
+
+fn covered(e: &Value) -> bool {
+    e.get("is_covered_with_solder_mask")
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+/// A mask margin field, within the usable range.
+fn margin(e: &Value, key: &str) -> Option<f64> {
+    length(e, key).filter(|m| m.abs() <= MAX_MASK_MARGIN)
+}
+
+/// Whether each face (top, bottom) of a via is tented: the via's own `tented_on_top` /
+/// `tented_on_bottom`, else its `is_tented`, else the board's `default_via_tented_on_top` /
+/// `default_via_tented_on_bottom`, else open, as tscircuit's view decides.
+fn via_tenting(e: &Value, board: &Value) -> [Option<bool>; 2] {
+    let flag = |v: &Value, key: &str| v.get(key).and_then(Value::as_bool);
+    ["top", "bottom"].map(|side| {
+        Some(
+            flag(e, &format!("tented_on_{side}"))
+                .or_else(|| flag(e, "is_tented"))
+                .or_else(|| flag(board, &format!("default_via_tented_on_{side}")))
+                .unwrap_or(false),
+        )
+    })
 }
 
 fn cutout_contour(e: &Value) -> Option<Contour> {
@@ -966,6 +1069,143 @@ fn cutout_contour(e: &Value) -> Option<Contour> {
         }
         _ => None,
     }
+}
+
+/// A glyph's pen paths in its unit box (X right, Y down); `None` for a character the alphabet
+/// does not have.
+fn glyph(c: char) -> Option<Vec<Vec<Point>>> {
+    let (_, path) = alphabet::GLYPHS.iter().find(|(g, _)| *g == c)?;
+    Some(
+        path.split('M')
+            .filter_map(|run| {
+                let points: Option<Vec<Point>> = run
+                    .split('L')
+                    .map(|pair| {
+                        let mut n = pair.split_whitespace().map(str::parse::<f64>);
+                        Some(Point {
+                            x: n.next()?.ok()?,
+                            y: n.next()?.ok()?,
+                        })
+                    })
+                    .collect();
+                points.filter(|p| !p.is_empty())
+            })
+            .collect(),
+    )
+}
+
+/// Silkscreen text as tscircuit's view draws it: the pen strokes of [`alphabet`], the pen
+/// [`alphabet::STROKE_WIDTH_RATIO`] of `font_size` wide, every character
+/// [`alphabet::ADVANCE_RATIO`] of it apart, lines [`alphabet::LINE_HEIGHT_RATIO`] of it apart
+/// (each line placed by `anchor_alignment` within the widest), the ink's bounds placed on the
+/// anchor by `anchor_alignment`, turned `ccw_rotation` about it and mirrored on the bottom.
+/// Also the number of characters with no glyph (left blank).
+fn silk_text(e: &Value, layer: usize, bottom: bool) -> Option<(Vec<Graphic>, usize)> {
+    let at = point(e, "anchor_position")?;
+    let content = text(e, "text")?.replace("\\n", "\n");
+    if content.chars().count() > MAX_TEXT_CHARS {
+        return None;
+    }
+    let size = length(e, "font_size").unwrap_or(1.0);
+    if size <= 0.0 {
+        return None;
+    }
+    let pen = size * alphabet::STROKE_WIDTH_RATIO;
+    let advance = size * alphabet::ADVANCE_RATIO;
+    let line_pitch = size * alphabet::LINE_HEIGHT_RATIO;
+    let align = text(e, "anchor_alignment").unwrap_or("center");
+    let lines: Vec<Vec<char>> = content.split('\n').map(|l| l.chars().collect()).collect();
+    let width = |l: &Vec<char>| l.len() as f64 * advance;
+    let widest = lines.iter().map(width).fold(0.0, f64::max);
+    // Strokes in the text's own frame: X right, Y down from the first line's top.
+    let mut strokes: Vec<(Point, Point)> = Vec::new();
+    let mut missing = 0usize;
+    for (row, line) in lines.iter().enumerate() {
+        let start = if align.ends_with("left") {
+            0.0
+        } else if align.ends_with("right") {
+            widest - width(line)
+        } else {
+            (widest - width(line)) / 2.0
+        };
+        let top = row as f64 * line_pitch;
+        for (i, c) in line.iter().enumerate() {
+            let left = start + pen / 2.0 + i as f64 * advance;
+            match glyph(*c) {
+                Some(runs) => {
+                    for run in runs {
+                        let at = |p: &Point| Point {
+                            x: left + p.x * size,
+                            y: top + p.y * size,
+                        };
+                        match run.as_slice() {
+                            [only] => strokes.push((at(only), at(only))),
+                            _ => strokes.extend(run.windows(2).filter_map(|w| match w {
+                                [a, b] => Some((at(a), at(b))),
+                                _ => None,
+                            })),
+                        }
+                    }
+                }
+                None if c.is_whitespace() => {}
+                None => missing = missing.saturating_add(1),
+            }
+        }
+    }
+    // The ink's bounds (the pen included), or the text box when there is no ink.
+    let (x0, y0, x1, y1) = if strokes.is_empty() {
+        let height = size + lines.len().saturating_sub(1) as f64 * line_pitch;
+        (0.0, 0.0, widest + pen, height + pen)
+    } else {
+        strokes.iter().flat_map(|(a, b)| [a, b]).fold(
+            (f64::MAX, f64::MAX, f64::MIN, f64::MIN),
+            |(x0, y0, x1, y1), p| {
+                (
+                    x0.min(p.x - pen / 2.0),
+                    y0.min(p.y - pen / 2.0),
+                    x1.max(p.x + pen / 2.0),
+                    y1.max(p.y + pen / 2.0),
+                )
+            },
+        )
+    };
+    let dx = if align.ends_with("left") {
+        -x0
+    } else if align.ends_with("right") {
+        -x1
+    } else {
+        -(x0 + x1) / 2.0
+    };
+    let dy = if align.starts_with("top") {
+        -y0
+    } else if align.starts_with("bottom") {
+        -y1
+    } else {
+        -(y0 + y1) / 2.0
+    };
+    let turn = angle(e, "ccw_rotation").unwrap_or(0.0);
+    let place = |p: Point| {
+        let x = p.x + dx;
+        rotate(
+            Point {
+                x: at.x + if bottom { -x } else { x },
+                y: at.y - (p.y + dy),
+            },
+            at,
+            turn,
+        )
+    };
+    let lines = strokes
+        .into_iter()
+        .map(|(a, b)| Graphic::Line {
+            layer,
+            from: place(a),
+            to: place(b),
+            width: pen,
+            owner: None,
+        })
+        .collect();
+    Some((lines, missing))
 }
 
 /// A closed contour as silkscreen lines and arcs.
@@ -1077,20 +1317,90 @@ fn silk_graphics(e: &Value, kind: &str, layer: usize) -> Option<Vec<Graphic>> {
     }
 }
 
-fn pour_contour(e: &Value) -> Option<Contour> {
+/// A copper pour's outline and the holes cut from it: a rectangle, a polygon, or a boundary
+/// representation (`brep_shape`: an outer ring and inner rings of vertices, an edge bulging
+/// into an arc where its start vertex gives a `bulge`).
+fn pour_contour(e: &Value) -> Option<(Contour, Vec<Contour>)> {
     match text(e, "shape")? {
-        "rect" => Some(rect(
-            point(e, "center")?,
-            length(e, "width")?,
-            length(e, "height")?,
-            angle(e, "rotation").unwrap_or(0.0),
-            0.0,
+        "rect" => Some((
+            rect(
+                point(e, "center")?,
+                length(e, "width")?,
+                length(e, "height")?,
+                angle(e, "rotation").unwrap_or(0.0),
+                0.0,
+            ),
+            Vec::new(),
         )),
         "polygon" => {
             let p = points(e, "points")?;
-            (p.len() >= 3).then(|| polygon(&p))
+            (p.len() >= 3).then(|| (polygon(&p), Vec::new()))
+        }
+        "brep" => {
+            let shape = e.get("brep_shape")?;
+            let outer = ring(shape.get("outer_ring")?)?;
+            let inner = match shape.get("inner_rings") {
+                Some(list) => {
+                    let list = list.as_array()?;
+                    if list.len() > MAX_POINTS {
+                        return None;
+                    }
+                    list.iter().map(ring).collect::<Option<Vec<_>>>()?
+                }
+                None => Vec::new(),
+            };
+            Some((outer, inner))
         }
         _ => None,
+    }
+}
+
+/// A closed ring of `vertices`, each edge a line, or an arc where its start vertex gives a
+/// `bulge` (the tangent of a quarter of the arc's sweep, counter-clockwise when positive).
+fn ring(r: &Value) -> Option<Contour> {
+    let vertices = r.get("vertices")?.as_array()?;
+    if vertices.len() < 3 || vertices.len() > MAX_POINTS {
+        return None;
+    }
+    let points: Vec<(Point, f64)> = vertices
+        .iter()
+        .map(|v| {
+            Some((
+                point_of(v)?,
+                v.get("bulge").and_then(Value::as_f64).unwrap_or(0.0),
+            ))
+        })
+        .collect::<Option<_>>()?;
+    let segments = points
+        .iter()
+        .zip(points.iter().cycle().skip(1))
+        .map(|(&(from, bulge), &(to, _))| bulged(from, to, bulge))
+        .collect();
+    Some(Contour { segments })
+}
+
+/// The edge from `from` to `to`: a line, or the arc of the given bulge.
+fn bulged(from: Point, to: Point, bulge: f64) -> Segment {
+    let chord = (to.x - from.x).hypot(to.y - from.y);
+    if !bulge.is_finite() || bulge.abs() < 1e-10 || chord < 1e-12 {
+        return Segment::Line { from, to };
+    }
+    let sweep = 4.0 * bulge.atan();
+    let radius = chord / (2.0 * (sweep / 2.0).sin().abs());
+    // From the chord's middle to the center, along the chord's left normal.
+    let along = chord / 2.0 * (1.0 - bulge * bulge) / (2.0 * bulge);
+    let (ux, uy) = ((to.x - from.x) / chord, (to.y - from.y) / chord);
+    let center = Point {
+        x: (from.x + to.x) / 2.0 - uy * along,
+        y: (from.y + to.y) / 2.0 + ux * along,
+    };
+    let start_deg = (from.y - center.y).atan2(from.x - center.x).to_degrees();
+    Segment::Arc {
+        center,
+        radius,
+        start_deg,
+        end_deg: start_deg + sweep.to_degrees(),
+        clockwise: sweep < 0.0,
     }
 }
 
@@ -1106,15 +1416,11 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
         length(e, "hole_offset_x").unwrap_or(0.0),
         length(e, "hole_offset_y").unwrap_or(0.0),
     );
-    let tented = if e
-        .get("is_covered_with_solder_mask")
-        .and_then(Value::as_bool)
-        == Some(true)
-    {
-        [Some(true), Some(true)]
-    } else {
-        [None, None]
-    };
+    // tscircuit's view always opens the mask over a plated hole's pad: by the pad itself, or,
+    // when the hole is covered with mask, by the pad grown by `soldermask_margin` (bare board in
+    // the ring; a negative margin leaves mask over the pad's rim).
+    let tented = [Some(false), Some(false)];
+    let by = covered_margin(e).unwrap_or(0.0);
     // The pad, its turn and its hole (the hole's own turn is relative to the pad's).
     let (pad_shape, size_x, size_y, rotation, hole, contour) = match shape {
         "circle" => {
@@ -1183,7 +1489,7 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
             bottom: None,
             inner: Vec::new(),
             tented,
-            mask_expansion: [None, None],
+            mask_expansion: [Some(by), Some(by)],
             plated: true,
             owner: None,
         });
@@ -1201,7 +1507,7 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
         bottom: None,
         inner: Vec::new(),
         tented,
-        mask_expansion: [None, None],
+        mask_expansion: [Some(by), Some(by)],
         plated: true,
         owner: None,
     })
@@ -1223,7 +1529,86 @@ fn rect_shape(e: &Value, width: f64, height: f64) -> PadShape {
     }
 }
 
-fn smt_pad(e: &Value, layer: Option<usize>) -> Option<CopperItem> {
+/// How tscircuit's own view opens the solder mask over an SMT pad, as the board model's
+/// tenting and mask expansion of the pad, or as a mask opening of its own.
+struct PadMask {
+    tented: Option<bool>,
+    expansion: Option<f64>,
+    /// An opening that is not the pad grown evenly (a rectangle with uneven margins); the pad
+    /// itself is then tented and this opening is cut from the mask.
+    opening: Option<Contour>,
+}
+
+/// An uncovered pad is opened by itself. A covered pad with no margin stays under the mask; one
+/// with a margin is opened by the pad grown by it (bare board in the ring; a negative margin
+/// leaves mask over the pad's rim). A rectangle may give each side its own margin
+/// (`soldermask_margin_left` and so on, each defaulting to `soldermask_margin`).
+fn pad_mask(e: &Value, at: Point, size: (f64, f64), rotation: f64, corner: f64) -> PadMask {
+    let Some(m) = covered_margin(e) else {
+        return PadMask {
+            tented: Some(false),
+            expansion: Some(0.0),
+            opening: None,
+        };
+    };
+    let rectangular = matches!(text(e, "shape"), Some("rect" | "rotated_rect"));
+    let side = |key: &str| {
+        if rectangular {
+            margin(e, key).unwrap_or(m)
+        } else {
+            m
+        }
+    };
+    let (left, right, top, bottom) = (
+        side("soldermask_margin_left"),
+        side("soldermask_margin_right"),
+        side("soldermask_margin_top"),
+        side("soldermask_margin_bottom"),
+    );
+    let even = [right, top, bottom].iter().all(|v| (v - left).abs() < 1e-9);
+    if even && left.abs() < 1e-9 {
+        return PadMask {
+            tented: Some(true),
+            expansion: None,
+            opening: None,
+        };
+    }
+    if even {
+        return PadMask {
+            tented: Some(false),
+            expansion: Some(left),
+            opening: None,
+        };
+    }
+    // The opening's center moves toward the wider margins, in the pad's own turn.
+    let (w, h) = (size.0 + left + right, size.1 + top + bottom);
+    let shift = rotate(
+        Point {
+            x: (right - left) / 2.0,
+            y: (top - bottom) / 2.0,
+        },
+        Point::default(),
+        rotation,
+    );
+    let center = Point {
+        x: at.x + shift.x,
+        y: at.y + shift.y,
+    };
+    // A rounded corner grows by `soldermask_margin`, as in tscircuit's view.
+    let radius = if corner > 0.0 {
+        (corner + m).max(0.0)
+    } else {
+        0.0
+    };
+    PadMask {
+        tented: Some(true),
+        expansion: None,
+        opening: (w > 0.0 && h > 0.0).then(|| rect(center, w, h, rotation, radius)),
+    }
+}
+
+/// An SMT pad, and the mask opening of its own it needs (see [`PadMask`]).
+fn smt_pad(e: &Value, layer: Option<usize>) -> Option<(CopperItem, Option<Contour>)> {
     let layer = layer?;
     if text(e, "shape") == Some("polygon") {
         let p = points(e, "points")?;
@@ -1237,18 +1622,23 @@ fn smt_pad(e: &Value, layer: Option<usize>) -> Option<CopperItem> {
             x: (xs.clone().fold(f64::MAX, f64::min) + xs.fold(f64::MIN, f64::max)) / 2.0,
             y: (ys.clone().fold(f64::MAX, f64::min) + ys.fold(f64::MIN, f64::max)) / 2.0,
         };
-        return Some(CopperItem::PolygonPad {
-            layer,
-            at: xy(e).unwrap_or(middle),
-            shapes: vec![polygon(&p)],
-            hole: None,
-            bottom: None,
-            inner: Vec::new(),
-            tented: [None, None],
-            mask_expansion: [None, None],
-            plated: false,
-            owner: None,
-        });
+        let at = xy(e).unwrap_or(middle);
+        let mask = pad_mask(e, at, (0.0, 0.0), 0.0, 0.0);
+        return Some((
+            CopperItem::PolygonPad {
+                layer,
+                at,
+                shapes: vec![polygon(&p)],
+                hole: None,
+                bottom: None,
+                inner: Vec::new(),
+                tented: [mask.tented; 2],
+                mask_expansion: [mask.expansion; 2],
+                plated: false,
+                owner: None,
+            },
+            mask.opening,
+        ));
     }
     let at = xy(e)?;
     let (shape, size_x, size_y, rotation) = match text(e, "shape")? {
@@ -1273,21 +1663,28 @@ fn smt_pad(e: &Value, layer: Option<usize>) -> Option<CopperItem> {
         ),
         _ => return None,
     };
-    Some(CopperItem::Pad {
-        layer,
-        at,
-        shape,
-        size_x,
-        size_y,
-        rotation_deg: rotation,
-        hole: None,
-        bottom: None,
-        inner: Vec::new(),
-        tented: [None, None],
-        mask_expansion: [None, None],
-        plated: false,
-        owner: None,
-    })
+    let corner = length(e, "corner_radius")
+        .or_else(|| length(e, "rect_border_radius"))
+        .unwrap_or(0.0);
+    let mask = pad_mask(e, at, (size_x, size_y), rotation, corner);
+    Some((
+        CopperItem::Pad {
+            layer,
+            at,
+            shape,
+            size_x,
+            size_y,
+            rotation_deg: rotation,
+            hole: None,
+            bottom: None,
+            inner: Vec::new(),
+            tented: [mask.tented; 2],
+            mask_expansion: [mask.expansion; 2],
+            plated: false,
+            owner: None,
+        },
+        mask.opening,
+    ))
 }
 
 type Tracks = (Vec<CopperItem>, Vec<CopperItem>);
@@ -1342,25 +1739,144 @@ fn traces(e: &Value, layer_of: &dyn Fn(Option<&str>) -> Option<usize>) -> Option
 #[cfg(test)]
 mod tests;
 
-fn color(name: &str) -> Option<board_model::Color> {
-    let hex = match name {
-        "green" => "008000",
-        "red" => "ff0000",
-        "blue" => "0000ff",
-        "black" => "000000",
-        "white" => "ffffff",
-        "yellow" => "ffff00",
-        "purple" => "800080",
-        _ => name.strip_prefix('#')?,
+/// The look of tscircuit's own 3D view for one board: the colors its board textures are painted
+/// with.
+struct ViewLook {
+    mask: board_model::Color,
+    over_copper: board_model::Color,
+    over_pour: board_model::Color,
+    silkscreen: board_model::Color,
+    /// The board's edge; `None` for the view's default green edge.
+    edge: Option<board_model::Color>,
+}
+
+/// The view's colors for the board's `solder_mask_color` (or `soldermask_color`),
+/// `silkscreen_color` and `material`. No mask color is the view's green; a named or given one
+/// is used as the view reads it, with the mask over copper mixed toward white (a dark mask, by
+/// 0.32) or black (a light one, luminance 0.6 or more, by 0.28), the edge toward black (by 0.24,
+/// or 0.14 for a light mask) and a default silkscreen of white, or near-black on a light mask. A
+/// flex board with no mask color is amber. A pour under the mask shows its copper at half
+/// opacity under the mask over copper at 0.9.
+fn view_look(board: &Value) -> ViewLook {
+    let given = |key: &str| {
+        text(board, key)
+            .map(str::trim)
+            .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("not_specified"))
     };
-    if hex.len() != 6 {
-        return None;
+    let opaque = |c: board_model::Color| board_model::Color {
+        opacity: Some(1.0),
+        ..c
+    };
+    let mask_given = given("solder_mask_color")
+        .or_else(|| given("soldermask_color"))
+        .and_then(view_color);
+    let flex = text(board, "material") == Some("flex");
+    let mask = mask_given.or_else(|| flex.then(|| view_color("#cc9c33")).flatten());
+    let (mask, over_copper, edge, light) = match mask {
+        Some(m) if (m.r, m.g, m.b) != (VIEW_MASK.r, VIEW_MASK.g, VIEW_MASK.b) => {
+            let luminance =
+                (f64::from(m.r) * 0.299 + f64::from(m.g) * 0.587 + f64::from(m.b) * 0.114) / 255.0;
+            let light = luminance >= 0.6;
+            let mix = |toward: f64, by: f64| {
+                let channel = |c: u8| {
+                    let c = f64::from(c);
+                    (c + (toward - c) * by).round().clamp(0.0, 255.0) as u8
+                };
+                board_model::Color {
+                    r: channel(m.r),
+                    g: channel(m.g),
+                    b: channel(m.b),
+                    opacity: Some(1.0),
+                }
+            };
+            let over = if light {
+                mix(0.0, 0.28)
+            } else {
+                mix(255.0, 0.32)
+            };
+            let edge = if flex && mask_given.is_none() {
+                m
+            } else {
+                mix(0.0, if light { 0.14 } else { 0.24 })
+            };
+            (opaque(m), over, Some(edge), light)
+        }
+        _ => (VIEW_MASK, VIEW_MASK_OVER_COPPER, None, false),
+    };
+    let silkscreen = given("silkscreen_color")
+        .and_then(view_color)
+        .unwrap_or(if light {
+            VIEW_SILKSCREEN_ON_LIGHT
+        } else {
+            VIEW_SILKSCREEN
+        });
+    // Copper at half opacity over the mask, then the mask over copper at 0.9 over that.
+    let pour = |m: u8, c: u8, o: u8| {
+        let under = 0.5 * f64::from(c) + 0.5 * f64::from(m);
+        (0.9 * f64::from(o) + 0.1 * under).round().clamp(0.0, 255.0) as u8
+    };
+    let over_pour = board_model::Color {
+        r: pour(mask.r, VIEW_COPPER.r, over_copper.r),
+        g: pour(mask.g, VIEW_COPPER.g, over_copper.g),
+        b: pour(mask.b, VIEW_COPPER.b, over_copper.b),
+        opacity: Some(1.0),
+    };
+    ViewLook {
+        mask,
+        over_copper,
+        over_pour,
+        silkscreen,
+        edge,
     }
-    let n = u32::from_str_radix(hex, 16).ok()?;
-    Some(board_model::Color {
-        r: (n >> 16) as u8,
-        g: (n >> 8) as u8,
-        b: n as u8,
+}
+
+/// A color as tscircuit's view reads one: its own names (`green` is its mask green), `#rgb`,
+/// `#rgba`, `#rrggbb`, `#rrggbbaa`, or `rgb(...)` / `rgba(...)` with numbers or percentages.
+fn view_color(name: &str) -> Option<board_model::Color> {
+    let name = name.trim().to_ascii_lowercase();
+    let named = match name.as_str() {
+        "green" => "#0f4f30",
+        "red" => "#8b1e1e",
+        "blue" => "#173f68",
+        "purple" => "#562b7c",
+        "black" => "#111111",
+        "white" => "#ffffff",
+        "yellow" => "#d1a800",
+        "gray" | "grey" => "#808080",
+        other => other,
+    };
+    let rgb = |r: u8, g: u8, b: u8| board_model::Color {
+        r,
+        g,
+        b,
         opacity: None,
-    })
+    };
+    if let Some(hex) = named.strip_prefix('#') {
+        let digit = |i: usize| {
+            hex.get(i..i + 1)
+                .and_then(|d| u8::from_str_radix(d, 16).ok())
+        };
+        let pair = |i: usize| {
+            hex.get(i..i + 2)
+                .and_then(|d| u8::from_str_radix(d, 16).ok())
+        };
+        return match hex.len() {
+            3 | 4 => Some(rgb(digit(0)? * 17, digit(1)? * 17, digit(2)? * 17)),
+            6 | 8 => Some(rgb(pair(0)?, pair(2)?, pair(4)?)),
+            _ => None,
+        };
+    }
+    let inner = named
+        .strip_prefix("rgba(")
+        .or_else(|| named.strip_prefix("rgb("))?
+        .strip_suffix(')')?;
+    let mut parts = inner.split(',').map(|p| {
+        let p = p.trim();
+        let v = match p.strip_suffix('%') {
+            Some(pct) => pct.trim().parse::<f64>().ok()? / 100.0 * 255.0,
+            None => p.parse::<f64>().ok()?,
+        };
+        v.is_finite().then(|| v.round().clamp(0.0, 255.0) as u8)
+    });
+    Some(rgb(parts.next()??, parts.next()??, parts.next()??))
 }

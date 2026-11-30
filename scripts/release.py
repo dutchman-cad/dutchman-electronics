@@ -46,11 +46,14 @@ def smoke(binary):
 NOTICE_GLOBS = ("LICENSE*", "LICENCE*", "COPYING*", "NOTICE*", "UNLICENSE*")
 
 
-# The generic 3D bodies of tscircuit parts are a port of jscad-electronics, which asks for its notice.
+# The generic 3D bodies of tscircuit parts are a port of jscad-electronics, and the tscircuit
+# silkscreen font comes from alphabet; both ask for their notice.
 JSCAD_ELECTRONICS_NOTICE = """\
-jscad-electronics and footprinter (3D bodies and default sizes of tscircuit footprint strings)
+jscad-electronics, footprinter and alphabet (3D bodies and default sizes of tscircuit footprint
+strings, and the tscircuit silkscreen font)
 https://github.com/tscircuit/jscad-electronics at commit 92900cbe9f8ca21981c398da21d1e744cdef3b1d
 https://github.com/tscircuit/footprinter 0.0.451
+https://github.com/tscircuit/alphabet 0.0.25
 License: MIT
 
 MIT License
