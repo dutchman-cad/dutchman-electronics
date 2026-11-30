@@ -1097,6 +1097,35 @@ pub fn overlays_with_mask(
     )
 }
 
+/// Matches the planar geometry observed in KiCad 10.0.8 STEP exports of our CC0 boards.
+/// Ink crosses pads; copper has open plated bores even beneath tented mask.
+pub fn kicad_overlays(
+    board: &Board,
+    fonts: &[EmbeddedFont],
+    thickness: f64,
+    board_part: &str,
+    copper: Copper,
+    mask: Mask,
+) -> (Vec<Value>, Vec<Value>) {
+    overlays_with_system_fonts_and_budget(
+        board,
+        fonts,
+        thickness,
+        board_part,
+        copper,
+        mask,
+        MAX_TEXT_SEGMENTS,
+        MAX_HOLE_VERTICES,
+        MAX_SOLID_FACES,
+        true,
+        &if cfg!(test) {
+            SystemFonts::default()
+        } else {
+            SystemFonts::native()
+        },
+    )
+}
+
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn overlays_within(
@@ -1147,6 +1176,7 @@ fn overlays_within_mask(
         text_budget,
         hole_budget,
         face_budget,
+        false,
         &if cfg!(test) {
             SystemFonts::default()
         } else {
@@ -1174,6 +1204,7 @@ pub fn overlays_with_system_fonts(
         MAX_TEXT_SEGMENTS,
         MAX_HOLE_VERTICES,
         MAX_SOLID_FACES,
+        false,
         system,
     )
 }
@@ -1189,6 +1220,7 @@ fn overlays_with_system_fonts_and_budget(
     text_budget: usize,
     hole_budget: usize,
     face_budget: usize,
+    kicad: bool,
     system: &SystemFonts,
 ) -> (Vec<Value>, Vec<Value>) {
     let mut local_fonts = Vec::new();
@@ -1268,6 +1300,8 @@ fn overlays_with_system_fonts_and_budget(
     };
     let mut inner_piles: Vec<Pile> = inner_layers.iter().map(|_| Pile::default()).collect();
     // The drills of the vias that reach each inner layer, cut from it.
+    let mut copper_holes = Pile::default();
+    let mut copper_via_holes: [Pile; 2] = [Pile::default(), Pile::default()];
     let mut inner_via_drills: Vec<Pile> = inner_layers.iter().map(|_| Pile::default()).collect();
     // Vias and drilled pads have a pad on each inner signal layer, but none on a plane, which
     // has its clearances and reliefs instead.
@@ -1389,6 +1423,12 @@ fn overlays_with_system_fonts_and_budget(
                             if hole.is_none() {
                                 unusable = unusable.saturating_add(1);
                             }
+                            // Observed STEP bore: 0.374508 mm for a 0.4 mm via drill.
+                            let copper_hole = if kicad {
+                                circle(*at, (drill / 2.0 - 0.012746).max(0.0))
+                            } else {
+                                hole.clone()
+                            };
                             for (((pile, drills), takes), &layer) in inner_piles
                                 .iter_mut()
                                 .zip(&mut inner_via_drills)
@@ -1401,7 +1441,7 @@ fn overlays_with_system_fonts_and_budget(
                                 if *takes {
                                     pile.polygons.push(ring.clone());
                                 }
-                                drills.polygons.extend(hole.clone());
+                                drills.polygons.extend(copper_hole.clone());
                             }
                             // A via's own expansion may be negative (a smaller opening), but the
                             // opening never shrinks below the drill.
@@ -1420,6 +1460,11 @@ fn overlays_with_system_fonts_and_budget(
                                     Side::Top => &mut faces.0,
                                     Side::Bottom => &mut faces.1,
                                 };
+                                if let Some(pile) =
+                                    copper_via_holes.get_mut(usize::from(side == Side::Bottom))
+                                {
+                                    pile.polygons.extend(copper_hole.clone());
+                                }
                                 f.masked.polygons.push(ring.clone());
                                 f.via_drill.polygons.extend(hole.clone());
                                 match flag {
@@ -1628,6 +1673,21 @@ fn overlays_with_system_fonts_and_budget(
         }
         let bad_drill = drill.is_some_and(|hole| {
             let bad = hole.is_none();
+            if kicad {
+                let plated = match item {
+                    CopperItem::Pad { plated, .. } | CopperItem::PolygonPad { plated, .. } => {
+                        *plated
+                    }
+                    _ => false,
+                };
+                if let Some(p) = &hole {
+                    if plated {
+                        copper_holes.polygons.extend(p.buffer(-0.025).0);
+                    } else {
+                        copper_holes.polygons.push(p.clone());
+                    }
+                }
+            }
             holes.polygons.extend(hole);
             bad
         });
@@ -1873,6 +1933,11 @@ fn overlays_with_system_fonts_and_budget(
     // A failure inside the polygon library must not take the whole package down with it.
     let built = catch_unwind(AssertUnwindSafe(|| {
         let all_drilled = holes.union();
+        let copper_drilled = if kicad {
+            copper_holes.union()
+        } else {
+            all_drilled.clone()
+        };
         let face = outline.map(|o| o.difference_fast(&cutouts.union()));
         let process_side = |side: &'static str, f: &SideFaces, sign: f64| {
             let mut built = Vec::new();
@@ -1914,11 +1979,21 @@ fn overlays_with_system_fonts_and_budget(
                 Some(f.via_drill.union())
             };
             let drilled = all_drilled.union_fast(&open_drill);
+            let copper_cuts = if kicad {
+                copper_drilled.union_fast(
+                    &copper_via_holes
+                        .get(usize::from(sign < 0.0))
+                        .map(Pile::union)
+                        .unwrap_or_else(|| MultiPolygon::new(Vec::new())),
+                )
+            } else {
+                drilled.clone()
+            };
             let copper_all = f
                 .masked
                 .union()
                 .union_fast(&f.bare.union())
-                .difference_fast(&drilled);
+                .difference_fast(&copper_cuts);
             let opening_all = f.opening.union();
             let finish = copper_all.intersection_fast(&opening_all);
             // Silkscreen is not printed over holes, via caps, or the mask openings.
@@ -1926,10 +2001,13 @@ fn overlays_with_system_fonts_and_budget(
             // Both passes precede the split, so its shared mask edges stay exact.
             let text = f.silk.outlined_union();
             let (silk, before) = thin::thin_keeping(&f.silk.union(), thin::THIN, &text);
-            let silk = silk
-                .difference_fast(&drilled)
-                .difference_fast(via_drill.as_ref().unwrap_or(&open_drill))
-                .difference_fast(&opening_all);
+            let silk = if kicad {
+                silk
+            } else {
+                silk.difference_fast(&drilled)
+                    .difference_fast(via_drill.as_ref().unwrap_or(&open_drill))
+                    .difference_fast(&opening_all)
+            };
             let (silk, after) = thin::thin_keeping(&silk, thin::THIN, &text);
             let mut silk_slivers = before.saturating_add(after);
             // It lies on the mask coat, so over copper it sits higher than over bare laminate.
@@ -2144,7 +2222,7 @@ fn overlays_with_system_fonts_and_budget(
                 thickness: Some(t),
                 shape: pile
                     .union()
-                    .difference_fast(&all_drilled)
+                    .difference_fast(&copper_drilled)
                     .difference_fast(&via_drills.union()),
                 text: pile.outlined_union(),
                 color: COPPER_COLOR.to_string(),

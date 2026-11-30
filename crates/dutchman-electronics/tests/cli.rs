@@ -2122,3 +2122,64 @@ fn multiple_models_and_scaled_linked_files_reach_the_package(
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_packages_keep_ink_over_pads_and_open_tented_copper_bores(
+) -> Result<(), Box<dyn std::error::Error>> {
+    fn ring_area(r: &serde_json::Value) -> f64 {
+        let points = r.as_array().unwrap();
+        points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .map(|(a, b)| {
+                a[0].as_f64().unwrap() * b[1].as_f64().unwrap()
+                    - b[0].as_f64().unwrap() * a[1].as_f64().unwrap()
+            })
+            .sum::<f64>()
+            .abs()
+            / 2.0
+    }
+    for (name, kind, side, reference, bound) in [
+        // KiCad export areas; ink bounds allow the separately tracked glyph differences.
+        ("via-default-open", "copper", "bottom", 0.784113, 0.001),
+        ("k10-one-resistor", "silkscreen", "top", 1.002554, 0.05),
+        ("pad-shapes-turned", "silkscreen", "bottom", 1.813883, 0.01),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../kicad-pcb/tests/boards")
+            .join(format!("{name}.kicad_pcb"));
+        let out =
+            std::env::temp_dir().join(format!("de-layer-evidence-{}-{name}", std::process::id()));
+        let (ok, value) = run(&[
+            "read",
+            &path.to_string_lossy(),
+            "--out",
+            &out.to_string_lossy(),
+            "--json",
+        ])?;
+        std::fs::remove_dir_all(out)?;
+        assert!(ok, "{value}");
+        let area: f64 = value["overlays"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|o| o["kind"] == kind && o["side"] == side && o["finish"] != "bare")
+            .flat_map(|o| o["areas"].as_array().unwrap())
+            .map(|a| {
+                ring_area(&a["outer"])
+                    - a["holes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(ring_area)
+                        .sum::<f64>()
+            })
+            .sum();
+        assert!(
+            (area - reference).abs() < bound,
+            "{name}: {area} versus {reference}"
+        );
+    }
+    Ok(())
+}
