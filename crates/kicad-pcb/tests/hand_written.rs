@@ -989,3 +989,24 @@ fn text_defaults_and_file_thickness_survive_reading() {
         }
     }
 }
+
+#[test]
+fn legacy_via_overrides_remain_covered_in_step() {
+    for flags in ["none", "front", "back", "front back", ""] {
+        let text = format!(
+            r#"{HEAD}(via (at 1 2) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (tenting {flags}) (net 0)))"#
+        );
+        let o = KiCad.read(text.as_bytes()).unwrap();
+        assert!(matches!(
+            o.board.copper.as_slice(),
+            [board_model::CopperItem::Via {
+                tented: [Some(true), Some(true)],
+                ..
+            }]
+        ));
+        assert!(o
+            .notes
+            .iter()
+            .any(|n| n.message.contains("legacy via tenting")));
+    }
+}

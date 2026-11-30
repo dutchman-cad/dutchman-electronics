@@ -40,13 +40,11 @@ Remaining differences must not be hidden by changing the rim-count test:
   at (125, -150) even where our union absorbs it into surrounding copper.
   A copper arc there also uses radius 4.879644 mm versus our 4.875 mm.
 - The old via-tenting-spans file uses bare-word tenting overrides. KiCad 10's
-  STEP export has no openings; our reader honors those explicit old flags.
-  The new controlled pair uses nested front/back yes/no flags: KiCad exports
-  zero openings when tented and one radius 0.4 mm opening per side when open.
-  A variant that changes only the open probe's nested flags to
-  `(tenting none)` exports zero mask circles from KiCad, while the reader
-  retains one per side. We preserve the older reader behavior for now
-  instead of ignoring all via flags.
+  STEP export has no openings. Via overrides now honor nested front/back
+  yes/no flags only, with an absent side covered. Legacy bare words, including
+  `(tenting none)`, leave both sides covered and produce an Info note.
+  Board setup defaults retain their existing interpretation. The controlled
+  nested yes/no pair still supplies the open-via case.
 - k10-text-vars copper text has fitted curves in KiCad's exported glyphs
   (including radii 0.224896, 0.230883, and 0.463067 mm). Our stroke outlines
   retain their primitive circles, including radius 0.1 mm ends. This is a copper
