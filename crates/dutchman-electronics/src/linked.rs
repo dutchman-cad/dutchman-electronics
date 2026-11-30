@@ -2706,6 +2706,7 @@ END-ISO-10303-21;"
             out.board.copper = [0.0, 3.5]
                 .into_iter()
                 .map(|x| CopperItem::Pad {
+                    inner: Vec::new(),
                     bottom: None,
                     layer: 0,
                     at: Point { x, y: 0.0 },
@@ -2746,6 +2747,7 @@ END-ISO-10303-21;"
         std::fs::write(dir.join("big.step"), points(40.0))?;
         std::fs::write(dir.join("fits.step"), points(2.0))?;
         let pad = |owner: &str, x: f64| CopperItem::Pad {
+            inner: Vec::new(),
             bottom: None,
             layer: 0,
             at: Point { x, y: 0.0 },

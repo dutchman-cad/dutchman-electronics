@@ -2021,6 +2021,7 @@ mod tests {
             }],
             copper: (0..20_000)
                 .map(|i| CopperItem::Pad {
+                    inner: Vec::new(),
                     bottom: None,
                     layer: 0,
                     at: Point {

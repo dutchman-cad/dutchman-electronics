@@ -34,5 +34,5 @@ What the reader gives:
 - Each pad on `*.Cu` with its F.Cu shape and size as the pad's shape, and its B.Cu shape and size as the pad's bottom:
   - pads 1 to 3 and U2's are plain pads with a plain bottom;
   - pad 4's front and back are not both plain shapes, so it is a polygon pad: its front outline (3.063 mm2) and a bottom outline (the trapezoid, 3.2 mm2).
-- Inner layers are drawn with the F.Cu shape. Two pads have inner layers of their own (U1's pad 1, and U2's, whose inner circle differs from its F.Cu rectangle). The note: "2 pad(s) have a shape of their own on inner layers (KiCad pad stack); inner layers are drawn with the front shape" (Info).
-- Before, the reader drew every layer with the F.Cu shape, without a note.
+- Each pad retains its inner-layer contours separately, in board coordinates. U1 pad 1 uses a 1.2 mm circle and U2 uses a 2 mm circle on both inner layers. The remaining inner shapes repeat their front geometry.
+- The single pad still owns its drill and plating; inner contours do not create additional holes.

@@ -892,6 +892,7 @@ pub(crate) fn pads(
         if !own_regions.is_empty() {
             used_regions.extend(own_regions.iter().map(|(i, _)| *i));
             items.push(CopperItem::PolygonPad {
+                inner: Vec::new(),
                 bottom: None,
                 layer,
                 at: at_point,
@@ -935,6 +936,7 @@ pub(crate) fn pads(
             Some(2) => PadShape::Rectangle,
             Some(3) => {
                 items.push(CopperItem::PolygonPad {
+                    inner: Vec::new(),
                     bottom: match (bottom_differs, bottom_code) {
                         (false, _) => None,
                         (true, Some(3)) => {
@@ -969,6 +971,7 @@ pub(crate) fn pads(
             }
         };
         items.push(CopperItem::Pad {
+            inner: Vec::new(),
             bottom: bottom_shape.map(|s| (s, bottom_x, bottom_y)),
             layer,
             at: at_point,

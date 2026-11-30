@@ -64,6 +64,7 @@ struct Circle {
     radius: f64,
     reach: f64,
     fitted: bool,
+    text: bool,
 }
 impl RTreeObject for Circle {
     type Envelope = AABB<[f64; 2]>;
@@ -77,7 +78,7 @@ impl RTreeObject for Circle {
 #[derive(Default)]
 struct Capture {
     circles: Vec<Circle>,
-    seen: HashSet<[u64; 5]>,
+    seen: HashSet<[u64; 6]>,
     over: bool,
     boolean_only: bool,
     pending: Vec<Run>,
@@ -98,7 +99,7 @@ impl Scope {
         let capture = CAPTURE.with(|slot| slot.take()).unwrap_or_default();
         let over = capture.over;
         (
-            Sources(RTree::bulk_load(capture.circles), capture.contours),
+            Sources(RTree::bulk_load(capture.circles), capture.contours, 1e-6),
             over,
         )
     }
@@ -151,6 +152,7 @@ fn capture_circle(center: Point, radius: f64, reach: f64, fitted: bool) {
             radius.to_bits(),
             reach.to_bits(),
             u64::from(fitted),
+            u64::from(c.boolean_only),
         ];
         if c.circles.len() >= MAX_CIRCLES {
             c.over = true;
@@ -160,6 +162,7 @@ fn capture_circle(center: Point, radius: f64, reach: f64, fitted: bool) {
                 radius,
                 reach,
                 fitted,
+                text: c.boolean_only,
             });
         }
     });
@@ -237,6 +240,7 @@ pub(super) fn filled_contour(contour: &board_model::Contour) {
             radius,
             reach: radius,
             fitted: true,
+            text: false,
         };
         let mut count = 1;
         let mut direction = 0.0_f64;
@@ -349,6 +353,7 @@ pub(super) fn run(center: Point, radius: f64, sweep: f64, points: &[geo::Coord])
                     radius,
                     reach: radius,
                     fitted: false,
+                    text: false,
                 },
                 ccw: sweep > 0.0,
             });
@@ -464,7 +469,7 @@ pub(super) fn contour(points: &[geo::Coord]) {
         }
     });
 }
-pub(super) struct Sources(RTree<Circle>, HashMap<[i64; 4], Vec<Template>>);
+pub(super) struct Sources(RTree<Circle>, HashMap<[i64; 4], Vec<Template>>, f64);
 #[cfg(test)]
 thread_local! { static RECOGNIZED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
@@ -491,9 +496,15 @@ impl Circle {
         let b = [b[0] - self.center[0], b[1] - self.center[1]];
         (a[0] * b[1] - a[1] * b[0]).atan2(a[0] * b[0] + a[1] * b[1])
     }
-    fn edge(self, a: [f64; 2], b: [f64; 2]) -> Option<(f64, bool)> {
+    fn edge(self, a: [f64; 2], b: [f64; 2], source_tolerance: f64) -> Option<(f64, bool)> {
         let radial = |p: [f64; 2]| (p[0] - self.center[0]).hypot(p[1] - self.center[1]);
-        let tolerance = if self.fitted { 1e-5 } else { 1e-6 };
+        let tolerance = if self.fitted {
+            1e-5
+        } else if self.text {
+            1e-6
+        } else {
+            source_tolerance
+        };
         let fits = |r: f64| (r - self.radius).abs().min((r - self.reach).abs()) <= tolerance;
         let ra = radial(a);
         let rb = radial(b);
@@ -546,6 +557,12 @@ pub(super) fn add_recognition_count(count: usize) {
     RECOGNIZED.with(|n| n.set(n.get() + count));
 }
 impl Sources {
+    // Fine capsule unions insert intersections inside a known source circle.
+    // Recover only that source circle within the selected chord budget plus
+    // coordinate rounding; fitted fill circles keep their stricter test.
+    pub(super) fn allow_fine_union_vertices(&mut self) {
+        self.2 = super::KICAD_CHORD + 1e-6;
+    }
     // The coat's exact offsets share a source circle. Expand them only when a
     // changed contour needs candidates, rather than tripling capture and index work.
     fn candidates(&self, point: [f64; 2], filled: bool) -> impl Iterator<Item = Circle> + '_ {
@@ -620,6 +637,7 @@ impl Sources {
                         radius: 0.0,
                         reach: 0.0,
                         fitted: false,
+                        text: false,
                     };
                     let mut storage = [(0.0, empty); MAX_CANDIDATES];
                     let mut count = 0;
@@ -700,13 +718,14 @@ impl Sources {
         let mut edges = Vec::with_capacity(n);
         let mut previous: Option<Circle> = None;
         for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)).take(n) {
-            if let Some((c, (_, ccw))) = previous.and_then(|c| c.edge(a, b).map(|e| (c, e))) {
+            if let Some((c, (_, ccw))) = previous.and_then(|c| c.edge(a, b, self.2).map(|e| (c, e)))
+            {
                 edges.push(Some((c, ccw)));
                 continue;
             }
             let mut best: Option<(f64, Circle, bool)> = None;
             for c in self.candidates(a, filled) {
-                let Some((error, ccw)) = c.edge(a, b) else {
+                let Some((error, ccw)) = c.edge(a, b, self.2) else {
                     continue;
                 };
                 if best.as_ref().is_none_or(|v| error < v.0) {
@@ -1056,8 +1075,10 @@ pub(super) mod tests {
                 radius: 2.0,
                 reach: 2.0,
                 fitted: false,
+                text: false,
             }]),
             HashMap::new(),
+            1e-6,
         )
     }
     fn points(start: f64, sweep: f64, count: usize) -> Vec<[f64; 2]> {
@@ -1082,6 +1103,7 @@ pub(super) mod tests {
                 radius: a["radius"].as_f64().unwrap(),
                 reach: 2.0,
                 fitted: false,
+                text: false,
             };
             assert!(c.error(ring[from]) <= 1e-6);
             assert!(c.error(ring[to]) <= 1e-6);
@@ -1316,6 +1338,7 @@ pub(super) mod tests {
                 radius,
                 reach: radius,
                 fitted: false,
+                text: false,
             };
             assert!(c.within_chord([radius, 0.0]));
             assert!(!c.within_chord([radius * 2.0, 0.0]));
@@ -1325,6 +1348,7 @@ pub(super) mod tests {
             radius: 2.0,
             reach: 2.0,
             fitted: false,
+            text: false,
         };
         for offset in [-0.02001_f64, -0.01999, 0.01999, 0.02001] {
             assert_eq!(c.within_chord([2.0 + offset, 0.0]), offset.abs() < CHORD);
@@ -1372,15 +1396,18 @@ pub(super) mod tests {
                     radius: 2.0,
                     reach: 2.0,
                     fitted: false,
+                    text: false,
                 },
                 Circle {
                     center: [-5.0, 0.0],
                     radius: 2.0,
                     reach: 2.0,
                     fitted: false,
+                    text: false,
                 },
             ]),
             HashMap::new(),
+            1e-6,
         );
         let arcs = sources.ring(&mut ring);
         assert_eq!(arcs.len(), 2);
@@ -1434,8 +1461,10 @@ pub(super) mod tests {
                 radius: 2.0,
                 reach: 2.01,
                 fitted: false,
+                text: false,
             }]),
             HashMap::new(),
+            1e-6,
         );
         let arcs = sources.ring(&mut ring);
         assert_eq!(arcs.len(), 1);
@@ -1476,8 +1505,10 @@ pub(super) mod tests {
                 radius: 2.0,
                 reach: 2.01,
                 fitted: false,
+                text: false,
             }]),
             HashMap::new(),
+            1e-6,
         );
         let arcs = sources.ring(&mut ring);
         assert!(arcs.is_empty());

@@ -1,6 +1,6 @@
 # KiCad 10.0.8 stroke-font text metrics (observed)
 
-Measured from `kicad-cli pcb export step --include-silkscreen` of our own boards (`/var/tmp/cxde/kcmp/text/`): the default font (no `(face ...)`), `gr_text` on F.SilkS/B.SilkS, size w = h = s, thickness th. Nothing from KiCad source. Reproduce: `text_run.sh` on gd90-1 (builds the boards with `make_text_board.py`, exports, measures with `text_metrics.py`), then `analyze_text.py` writes this file.
+We measured `kicad-cli pcb export step --include-silkscreen` output from our own CC0 test boards: the default font (no `(face ...)`), `gr_text` on F.SilkS/B.SilkS, size w = h = s, thickness th. Nothing from KiCad source. We reproduce these measurements with our own CC0 test boards.
 Text frame used below: origin = the text's `(at)` anchor, x along the text, y up, text rotation undone. KiCad's STEP y is the board y negated, which gives exactly this frame. Lengths in mm. w = stroke width as drawn.
 
 ## Formulas (H and the other glyphs scale with s; thickness acts through w and, for left-justify, through th)
@@ -212,7 +212,7 @@ text frame; glyph x intervals are [xmin, xmax] of each glyph face; knockout box 
 
 ## Boards used
 
-In `/var/tmp/cxde/kcmp/text/`: `text-plain.kicad_pcb` and `text-knockout.kicad_pcb` (98 texts, 30 mm cells, id = cell index in `cells.json`: 80 F.SilkS texts H/HH/HHHH/Hg/| x s 1,2 x th 0.15,0.3 x left/center x rot 0,30; then bold, italic and B.SilkS-mirrored H/HH/Hg at s 1,2), `sweep/text-plain.kicad_pcb` and `sweep/text-knockout.kicad_pcb` (H and Hg, s 0.8,1,1.27,1.5,2,3 x th 0.1..0.5, center and left), the STEP exports next to them, `metrics.json` (raw numbers). Generator: `make_text_board.py` (the board header comes from our fixture k10-silkscreen).
+We used our own CC0 test boards: `text-plain.kicad_pcb` and `text-knockout.kicad_pcb` (98 texts, 30 mm cells, id = cell index in `cells.json`: 80 F.SilkS texts H/HH/HHHH/Hg/| x s 1,2 x th 0.15,0.3 x left/center x rot 0,30; then bold, italic and B.SilkS-mirrored H/HH/Hg at s 1,2), `sweep/text-plain.kicad_pcb` and `sweep/text-knockout.kicad_pcb` (H and Hg, s 0.8,1,1.27,1.5,2,3 x th 0.1..0.5, center and left), the STEP exports next to them, `metrics.json` (raw numbers). We use the board header from our fixture k10-silkscreen.
 
 ## Renderer application and scope
 
@@ -349,10 +349,8 @@ worst distances in mm are 0.002237 / 0.002456, 0.002647 / 0.002902,
 0.002266 / 0.002427, and 0.002232 / 0.002567, respectively. All H cells
 in that sweep pass after preserving zero layout thickness.
 
-Local reproduction records: `/var/tmp/cxde/text-fixes-final/`, including
-measurement scripts, full per-cell JSON, and the measured reference/package
-polygons. The script uses the original boards already on the measurement
-worker and our built module, and never accesses KiCad source.
+We reproduce these measurements with our own CC0 test boards and our built
+module, comparing reference and package polygons. No KiCad source was used.
 
 The broader layer comparison found that asymmetric strings center on advance
 width, not ink bounds; see [the layer measurements](kicad-layer-comparison.md).

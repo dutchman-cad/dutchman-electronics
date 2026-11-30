@@ -108,6 +108,7 @@ for board in "${boards[@]}"; do
     kicad-text-knockout) width=30; height=20; thickness=1.51 ;;
     kicad-k10-text-vars) width=100; height=80; thickness=1.51 ;;
     kicad-k10-all-features) width=100; height=70; thickness=1.51 ;;
+    kicad-zone-owner-*) width=50; height=30; thickness=1.51 ;;
     kicad-rims-*) width=20; height=20; thickness=1.51 ;;
     kicad-silk-*) width=50; height=40; thickness=1.51 ;;
     open-GB-CARTPP-XC) width=80; height=55; thickness=0.91 ;;

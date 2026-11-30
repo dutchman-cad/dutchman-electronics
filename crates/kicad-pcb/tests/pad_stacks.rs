@@ -166,16 +166,18 @@ fn the_back_shape_of_a_pad_stack_is_the_pads_bottom() {
         .segments
         .iter()
         .all(|s| matches!(s, Segment::Line { .. })));
-    // The inner layers of U1's pad 1 (a circle of 1.2) and of U2's pad (a circle of 2.0 under its
-    // rectangle) are their own: one note, the inner layers drawn with the front shape.
-    let notes: Vec<&str> = o
-        .notes
-        .iter()
-        .filter(|n| n.severity != Severity::Info || n.message.contains("pad stack"))
-        .map(|n| n.message.as_str())
-        .collect();
-    assert_eq!(
-        notes,
-        ["2 pad(s) have a shape of their own on inner layers (KiCad pad stack); inner layers are drawn with the front shape"]
-    );
+    // Inner geometry is retained separately, with no duplicate drills.
+    for (x, y, diameter) in [(10.0, 12.0, 1.2), (25.0, 22.0, 2.0)] {
+        let CopperItem::Pad { inner, .. } = pad_at(&o, x, y) else {
+            panic!("plain pad")
+        };
+        assert_eq!(inner.len(), 2);
+        assert!(inner.windows(2).all(|w| w[0].0 < w[1].0));
+        for (layer, contours) in inner {
+            assert!(o.board.layers[*layer].side.is_none());
+            let actual: f64 = contours.iter().map(area).sum();
+            assert!((actual - std::f64::consts::PI * diameter * diameter / 4.0).abs() < 0.001);
+        }
+    }
+    assert!(o.notes.iter().all(|n| n.severity == Severity::Info));
 }
