@@ -2164,7 +2164,8 @@ mod tests {
             .env
             .insert("KIPRJMOD".into(), board_dir.to_string_lossy().into_owned());
         let search = Search::new(&board, &[], None, Some(&system));
-        assert_eq!(search.project, root.canonicalize()?);
+        // Windows canonical paths carry a verbatim prefix; compare canonical forms.
+        assert_eq!(search.project.canonicalize()?, root.canonicalize()?);
         let (direct, source) = search
             .lookup("${KIPRJMOD}/3dmodels/parts.3dshapes/part.wrl", &mut {
                 MAX_INPUT_BYTES

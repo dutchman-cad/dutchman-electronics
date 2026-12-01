@@ -184,7 +184,7 @@ mod tests {
             let entry = root.join("sub").join(name);
             // Follow mode must not inspect unresolved source imports.
             std::fs::write(&entry, "import './missing'")?;
-            let dist = root.join("dist/sub/b/circuit.json");
+            let dist = root.join("dist").join("sub").join("b").join("circuit.json");
             let error =
                 load_with(&entry, Some(FollowBuild), |_| panic!("must not compile")).unwrap_err();
             assert!(error.contains(&dist.display().to_string()));

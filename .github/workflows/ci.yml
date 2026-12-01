@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Runs the Windows and macOS jobs on a branch before it merges.
+  workflow_dispatch:
 
 jobs:
   test:
@@ -20,8 +22,8 @@ jobs:
 
   # Altium runs on Windows, so the reader must work there too.
   test-windows:
-    # On main only: hosted Windows and macOS runners are slow, so pull requests test on Linux.
-    if: github.event_name == 'push'
+    # On main (or run by hand): hosted Windows and macOS runners are slow, so pull requests test on Linux.
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,9 +36,11 @@ jobs:
 
   # Board files live anywhere, so the reader must work on macOS too.
   test-macos:
-    # On main only: hosted Windows and macOS runners are slow, so pull requests test on Linux.
-    if: github.event_name == 'push'
+    # On main (or run by hand): hosted Windows and macOS runners are slow, so pull requests test on Linux.
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
+    env:
+      ALTIUM_DUMP_DIR: ${{ github.workspace }}/altium-manifests
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -45,6 +49,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: altium-manifests-macos
+          path: altium-manifests
+          if-no-files-found: ignore
 
   # The board STEP must open in the readers people will use: SolidCraft (the current release
   # most people have, and the newest one) and cadmpeg. Every test board is opened: the Altium
