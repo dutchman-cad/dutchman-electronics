@@ -193,7 +193,9 @@ circle over the seam at the chord pass's start (rule 6), fixed the silkscreen of
 k10-padstack bottom and of user-like and user-like-edge (both sides): 335 PASS /
 7 FAIL. The worst points of k10-text-vars dropped from 0.035 and 0.025 mm to
 0.011 and 0.012 mm; what is left there is a small glyph outline (see
-[the residuals](kicad-layer-residuals.md)).
+[the residuals](kicad-layer-residuals.md)). With text placed in KiCad's own text box
+([text metrics](kicad-text-metrics.md)), text-justify top passes too: 336 PASS /
+6 FAIL.
 
 ## Knockout texts
 

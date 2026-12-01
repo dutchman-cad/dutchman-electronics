@@ -359,10 +359,8 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
         pen_x += cell.unwrap_or_else(|| width * tightness.map_or(1.0, |t| t.of(c)));
     }
     widths.push(pen_x);
-    let rise = if kicad && text.anchor.vertical == VerticalAnchor::Center {
-        -0.4626 * text.height
-            + 0.0522 * thickness
-            + widths.len().saturating_sub(1) as f64 * line_units * scale / 2.0
+    let rise = if kicad {
+        kicad_rise(text, thickness, widths.len(), line_units * scale)
     } else {
         baseline_rise(text, widths.len(), line_units * scale)
     };
@@ -443,6 +441,32 @@ fn baseline_rise(text: &Text, lines: usize, pitch: f64) -> f64 {
         VerticalAnchor::Center => box_height / 2.0 - first_baseline_below_top,
         VerticalAnchor::Bottom => TEXT_BASELINE_GAP * h + below_first,
     }
+}
+
+/// KiCad's stroke-text box, in text heights: a capital's top lies 1/21 below the box top
+/// and the box is 1.17 tall, so the baseline lies 0.17 - 1/21 above its bottom. Measured on
+/// KiCad's STEP export of our CC0 justify probes (sizes 1 to 3 mm, pens 0.1 to 0.6 mm, top,
+/// center and bottom); see docs/kicad-text-metrics.md, "Vertical justification".
+const KICAD_CAP_GAP: f64 = 1.0 / 21.0;
+const KICAD_BOX_HEIGHT: f64 = 1.17;
+/// Every KiCad stroke text, whatever its justification, stands this many times its file
+/// thickness higher than its box says (also where the pen is drawn thinner than the file says).
+const KICAD_PEN_RISE: f64 = 0.052;
+
+/// [`baseline_rise`] for KiCad's stroke font: its own box and the pen's rise.
+fn kicad_rise(text: &Text, thickness: f64, lines: usize, pitch: f64) -> f64 {
+    let h = text.height;
+    let below_first = lines.saturating_sub(1) as f64 * pitch;
+    let first_baseline_below_top = (KICAD_CAP_GAP + 1.0) * h;
+    let rise = match text.anchor.vertical {
+        VerticalAnchor::Baseline => return 0.0,
+        VerticalAnchor::Top => -first_baseline_below_top,
+        VerticalAnchor::Center => {
+            (KICAD_BOX_HEIGHT * h + below_first) / 2.0 - first_baseline_below_top
+        }
+        VerticalAnchor::Bottom => (KICAD_BOX_HEIGHT - 1.0 - KICAD_CAP_GAP) * h + below_first,
+    };
+    rise + KICAD_PEN_RISE * thickness
 }
 
 /// The most points one glyph may flatten to; a glyph with more is not drawn.
@@ -1701,10 +1725,13 @@ mod kicad_gerber {
     /// bottom edge (the middle) of one anchored at the top or bottom (middle). A turned text's
     /// box edges all follow from the corners of its first and last H, so all four are compared.
     ///
-    /// The tolerance, 0.02 mm, is the largest residual of the constants fitted to this board
-    /// (0.015 mm, vertically at 3 mm with a 0.15 mm pen, where the pen's small share in the
-    /// text box is not modelled), plus the Gerber's own rounding (1 nm). Every turned text lands
-    /// within 0.003 mm of KiCad's; every horizontal edge within 0.001 mm.
+    /// The tolerance, 0.02 mm, covers the side-gap constants fitted to this board, plus the
+    /// Gerber's own rounding (1 nm). The vertical edges follow KiCad's stroke-text box measured
+    /// on our justify probes ([`kicad_rise`]): the top of the 3 mm text with a 0.15 mm pen lands
+    /// within 0.0001 mm of this Gerber's (it was 0.015 mm off before). Cell 59 (1 mm, file
+    /// thickness 0.3) stays 0.0026 mm off: this KiCad 9 Gerber raises it by the drawn 0.25 mm
+    /// pen, KiCad 10's STEP by the file thickness. Every turned text lands within 0.003 mm of
+    /// KiCad's; every horizontal edge within 0.001 mm.
     const TOLERANCE: f64 = 0.02;
 
     #[test]
