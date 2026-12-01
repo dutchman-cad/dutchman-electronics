@@ -57,13 +57,17 @@ def windows_program(imports, delayed=()):
 
 
 class ReleaseTests(unittest.TestCase):
-    def test_tags_match_the_final_cargo_version(self):
-        for tag in ["v0.1.0", "v0.1.0-rc.1", "v0.1.0-rc.12"]:
-            release.check_tag(tag, "0.1.0")
-        for tag in ["v0.2.0", "v0.2.0-rc.1", "0.1.0", "v0.1.0-rc.x",
-                    "v0.1.0-rc.1-extra", "v0.1.0-beta.1"]:
-            with self.subTest(tag=tag), self.assertRaises(ValueError):
-                release.check_tag(tag, "0.1.0")
+    def test_tags_name_the_cargo_version_exactly(self):
+        release.check_tag("v0.1.0", "0.1.0")
+        release.check_tag("v0.2.0-rc.1", "0.2.0-rc.1")
+        release.check_tag("v0.2.0-rc.12", "0.2.0-rc.12")
+        # A candidate's version says -rc.N, so its tag and the final's are never mixed up.
+        for tag, version in [("v0.1.0-rc.1", "0.1.0"), ("v0.1.0", "0.1.0-rc.1"),
+                             ("v0.2.0-rc.2", "0.2.0-rc.1"), ("v0.2.0", "0.1.0"),
+                             ("0.1.0", "0.1.0"), ("v0.1.0-beta.1", "0.1.0-beta.1"),
+                             ("v0.1.0-rc.x", "0.1.0-rc.x"), ("v0.1.0-rc.1-extra", "0.1.0-rc.1-extra")]:
+            with self.subTest(tag=tag, version=version), self.assertRaises(ValueError):
+                release.check_tag(tag, version)
 
     def test_windows_program_needs_no_runtime_dlls(self):
         clean = windows_program(["KERNEL32.dll", "ntdll.dll"], delayed=["bcrypt.dll"])
