@@ -27,8 +27,71 @@ def check_tag(tag, expected):
         raise ValueError(f"Tag {tag} must name Cargo.toml version {expected} (vX.Y.Z or vX.Y.Z-rc.N)")
 
 
+# DLLs that come with the Visual C++ Redistributable or the Universal C Runtime, not with every
+# Windows. Our Windows program links the C runtime statically (.cargo/config.toml) instead.
+RUNTIME_DLL = re.compile(r"(vcruntime|msvcp|concrt|ucrtbase|api-ms-win-crt-).*", re.IGNORECASE)
+
+
+def windows_imports(data):
+    """The DLL names a Windows program imports, directly or delay-loaded."""
+
+    def u16(at):
+        return int.from_bytes(data[at:at + 2], "little")
+
+    def u32(at):
+        return int.from_bytes(data[at:at + 4], "little")
+
+    if data[:2] != b"MZ":
+        raise ValueError("Not a Windows program")
+    pe = u32(0x3C)
+    if data[pe:pe + 4] != b"PE\0\0":
+        raise ValueError("Not a Windows program")
+    sections, optional_size = u16(pe + 6), u16(pe + 20)
+    optional = pe + 24
+    magic = u16(optional)
+    if magic not in (0x10B, 0x20B):
+        raise ValueError(f"Unknown optional header {magic:#x}")
+    directories = optional + (112 if magic == 0x20B else 96)
+    table = optional + optional_size
+    spans = [(u32(table + 40 * k + 12), max(u32(table + 40 * k + 8), u32(table + 40 * k + 16)),
+              u32(table + 40 * k + 20)) for k in range(sections)]
+
+    def offset(rva):
+        for start, size, raw in spans:
+            if start <= rva < start + size:
+                return raw + rva - start
+        raise ValueError(f"Address {rva:#x} is in no section")
+
+    def name(rva):
+        at = offset(rva)
+        return data[at:data.index(b"\0", at)].decode("ascii")
+
+    names = []
+    # The import directory (entry 1, 20-byte descriptors, name at 12) and the delay-load
+    # directory (entry 13, 32-byte descriptors, name at 4); each ends with a zero descriptor.
+    for entry, step, field in ((1, 20, 12), (13, 32, 4)):
+        rva = u32(directories + 8 * entry)
+        if rva == 0:
+            continue
+        at = offset(rva)
+        while any(data[at:at + step]):
+            names.append(name(u32(at + field)))
+            at += step
+    return names
+
+
+def check_windows_runtime(binary):
+    names = windows_imports(Path(binary).read_bytes())
+    missing = [n for n in names if RUNTIME_DLL.fullmatch(n)]
+    if missing:
+        raise ValueError(f"{binary} needs runtime DLLs a clean Windows lacks: {missing}")
+    return names
+
+
 def smoke(binary):
     binary = str(Path(binary).resolve())
+    if binary.lower().endswith(".exe"):
+        print("Windows imports:", ", ".join(check_windows_runtime(binary)))
     output = subprocess.check_output([binary, "--version"], text=True)
     if output.splitlines() != [f"dutchman-electronics {version()}"]:
         raise ValueError(f"Unexpected --version output: {output!r}")
@@ -176,6 +239,8 @@ if __name__ == "__main__":
         print(f"version={value}")
     elif command == "smoke":
         smoke(sys.argv[2])
+    elif command == "imports":
+        print("\n".join(check_windows_runtime(sys.argv[2])))
     elif command == "package":
         package(sys.argv[2], sys.argv[3], notices=third_party(sys.argv[3]))
     elif command == "manifest":
