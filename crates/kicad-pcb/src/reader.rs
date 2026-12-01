@@ -142,6 +142,18 @@ struct TextSpot {
     angle: f64,
 }
 
+/// The angle a footprint's text is drawn at: KiCad keeps it readable, so an angle in (90, 270]
+/// (taken modulo 360) is turned a half turn, to one in (-90, 90]. An angle that is not a finite
+/// number is left as it is.
+fn upright_angle(angle: f64) -> f64 {
+    let a = angle.rem_euclid(360.0);
+    if a > 90.0 && a <= 270.0 {
+        a - 180.0
+    } else {
+        angle
+    }
+}
+
 struct Reader {
     step: bool,
     layers: Vec<Layer>,
@@ -742,7 +754,14 @@ impl Reader {
             },
         };
         let line_pitch = Some(KICAD_LINE_PITCH);
-        let rotation_deg = spot.angle;
+        // A footprint's text is drawn readable: KiCad's STEP export turns one whose angle lies in
+        // (90, 270] a half turn about its anchor, justification unchanged. A board text is drawn
+        // at its angle as stored (docs/kicad-text-metrics.md, "Footprint texts read upright").
+        let rotation_deg = if owner.is_some() {
+            upright_angle(spot.angle)
+        } else {
+            spot.angle
+        };
         let at = frame.point(spot.x, spot.y);
         self.texts.push(Text {
             layer,
@@ -2379,5 +2398,35 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
         notes,
         models: Vec::new(),
         fonts: r.fonts_used,
+    }
+}
+
+#[cfg(test)]
+mod upright_tests {
+    use super::upright_angle;
+
+    #[test]
+    fn footprint_text_angles_turn_readable() {
+        // What KiCad's STEP export draws for footprint texts (docs/kicad-text-metrics.md).
+        for (stored, drawn) in [
+            (0.0, 0.0),
+            (45.0, 45.0),
+            (90.0, 90.0),
+            (91.0, -89.0),
+            (150.0, -30.0),
+            (180.0, 0.0),
+            (225.0, 45.0),
+            (270.0, 90.0),
+            (271.0, 271.0),
+            (315.0, 315.0),
+            (-30.0, -30.0),
+            (-90.0, 90.0),
+            (-150.0, 30.0),
+            (510.0, -30.0),
+        ] {
+            let got = upright_angle(stored);
+            assert!((got - drawn).abs() < 1e-9, "{stored}: {got} != {drawn}");
+        }
+        assert!(upright_angle(f64::NAN).is_nan());
     }
 }
