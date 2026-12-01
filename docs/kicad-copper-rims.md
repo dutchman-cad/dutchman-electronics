@@ -58,3 +58,6 @@ not identical to KiCad STEP; the remaining differences above are explicit.
 The controlled [glyph rim probes](kicad-rim-glyph-probes.md) distinguish true
 stroke caps from fitted glyph curves, including negative width-pair cases.
 Their rejected reconstruction does not change the exporter or these residuals.
+The [ring probes](kicad-ring-fit-probes.md) do the same for the custom-pad
+ring on pad-arcs: KiCad's STEP replaces its outer edge with a smaller,
+off-center circle, while its solder mask keeps the whole ring.

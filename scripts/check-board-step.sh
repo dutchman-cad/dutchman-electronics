@@ -111,6 +111,7 @@ for board in "${boards[@]}"; do
     kicad-k10-text-upright) width=50; height=30; thickness=1.51 ;;
     kicad-zone-owner-*) width=50; height=30; thickness=1.51 ;;
     kicad-rim-glyph-*) width=50; height=30; thickness=1.51 ;;
+    kicad-ring-fit-*) width=50; height=30; thickness=1.51 ;;
     kicad-rims-*) width=20; height=20; thickness=1.51 ;;
     kicad-silk-*) width=50; height=40; thickness=1.51 ;;
     open-GB-CARTPP-XC) width=80; height=55; thickness=0.91 ;;
