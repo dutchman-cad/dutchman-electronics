@@ -1,0 +1,90 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Original synthetic board written by fixtures/kicad/text_justify_probe.py.
+72 by 168 mm rectangle from (100,100) to (172,268); thickness 1.6 mm.
+Coordinates are KiCad page coordinates, Y down; the ink values below are relative to the
+text's position with Y up, read from KiCad 10.0.8's STEP export on December 1, 2026 (the
+silkscreen faces, clipped to the cell; -6 or +6 is the cell's edge). One "H" per cell,
+centered horizontally, on F.SilkS; cells differ in one of: vertical justification, size,
+pen width, or two lines.
+
+- Cell 0: "H" at (106, 106), size 1 mm, thickness 0.1 mm, justify top. KiCad's ink: bottom -1.09242, top +0.00758.
+- Cell 1: "H" at (118, 106), size 1 mm, thickness 0.15 mm, justify top. KiCad's ink: bottom -1.11481, top +0.03517.
+- Cell 2: "H" at (130, 106), size 1 mm, thickness 0.2 mm, justify top. KiCad's ink: bottom -1.13722, top +0.06278.
+- Cell 3: "H" at (142, 106), size 1 mm, thickness 0.25 mm, justify top. KiCad's ink: bottom -1.15962, top +0.09038.
+- Cell 4: "H" at (154, 106), size 1 mm, thickness 0.3 mm, justify top. KiCad's ink: bottom -1.15702, top +0.09298.
+- Cell 5: "H" at (166, 106), size 1 mm, thickness 0.4 mm, justify top. KiCad's ink: bottom -1.15182, top +0.09818.
+- Cell 6: "H" at (106, 118), size 1 mm, thickness 0.5 mm, justify top. KiCad's ink: bottom -1.14662, top +0.10338.
+- Cell 7: "H" at (118, 118), size 1 mm, thickness 0.6 mm, justify top. KiCad's ink: bottom -1.14142, top +0.10858.
+- Cell 8: "H" at (130, 118), size 2 mm, thickness 0.1 mm, justify top. KiCad's ink: bottom -2.14004, top -0.04004.
+- Cell 9: "H" at (142, 118), size 2 mm, thickness 0.15 mm, justify top. KiCad's ink: bottom -2.16243, top -0.01245.
+- Cell 10: "H" at (154, 118), size 2 mm, thickness 0.2 mm, justify top. KiCad's ink: bottom -2.18484, top +0.01516.
+- Cell 11: "H" at (166, 118), size 2 mm, thickness 0.25 mm, justify top. KiCad's ink: bottom -2.20724, top +0.04276.
+- Cell 12: "H" at (106, 130), size 2 mm, thickness 0.3 mm, justify top. KiCad's ink: bottom -2.22915, top +0.07034.
+- Cell 13: "H" at (118, 130), size 2 mm, thickness 0.4 mm, justify top. KiCad's ink: bottom -2.27397, top +0.12510.
+- Cell 14: "H" at (130, 130), size 2 mm, thickness 0.5 mm, justify top. KiCad's ink: bottom -2.31874, top +0.18027.
+- Cell 15: "H" at (142, 130), size 2 mm, thickness 0.6 mm, justify top. KiCad's ink: bottom -2.31354, top +0.18547.
+- Cell 16: "H" at (154, 130), size 3 mm, thickness 0.1 mm, justify top. KiCad's ink: bottom -3.18766, top -0.08766.
+- Cell 17: "H" at (166, 130), size 3 mm, thickness 0.15 mm, justify top. KiCad's ink: bottom -3.21005, top -0.06007.
+- Cell 18: "H" at (106, 142), size 3 mm, thickness 0.2 mm, justify top. KiCad's ink: bottom -3.23246, top -0.03246.
+- Cell 19: "H" at (118, 142), size 3 mm, thickness 0.25 mm, justify top. KiCad's ink: bottom -3.25486, top -0.00486.
+- Cell 20: "H" at (130, 142), size 3 mm, thickness 0.3 mm, justify top. KiCad's ink: bottom -3.27677, top +0.02273.
+- Cell 21: "H" at (142, 142), size 3 mm, thickness 0.4 mm, justify top. KiCad's ink: bottom -3.32159, top +0.07748.
+- Cell 22: "H" at (154, 142), size 3 mm, thickness 0.5 mm, justify top. KiCad's ink: bottom -3.36636, top +0.13265.
+- Cell 23: "H" at (166, 142), size 3 mm, thickness 0.6 mm, justify top. KiCad's ink: bottom -3.41116, top +0.18785.
+- Cell 24: "H" at (106, 154), size 1 mm, thickness 0.1 mm, justify bottom. KiCad's ink: bottom +0.07758, top +1.17758.
+- Cell 25: "H" at (118, 154), size 1 mm, thickness 0.15 mm, justify bottom. KiCad's ink: bottom +0.05519, top +1.20517.
+- Cell 26: "H" at (130, 154), size 1 mm, thickness 0.2 mm, justify bottom. KiCad's ink: bottom +0.03278, top +1.23278.
+- Cell 27: "H" at (142, 154), size 1 mm, thickness 0.25 mm, justify bottom. KiCad's ink: bottom +0.01038, top +1.26038.
+- Cell 28: "H" at (154, 154), size 1 mm, thickness 0.3 mm, justify bottom. KiCad's ink: bottom +0.01298, top +1.26298.
+- Cell 29: "H" at (166, 154), size 1 mm, thickness 0.4 mm, justify bottom. KiCad's ink: bottom +0.01818, top +1.26818.
+- Cell 30: "H" at (106, 166), size 1 mm, thickness 0.5 mm, justify bottom. KiCad's ink: bottom +0.02338, top +1.27338.
+- Cell 31: "H" at (118, 166), size 1 mm, thickness 0.6 mm, justify bottom. KiCad's ink: bottom +0.02858, top +1.27858.
+- Cell 32: "H" at (130, 166), size 2 mm, thickness 0.1 mm, justify bottom. KiCad's ink: bottom +0.19996, top +2.29996.
+- Cell 33: "H" at (142, 166), size 2 mm, thickness 0.15 mm, justify bottom. KiCad's ink: bottom +0.17757, top +2.32755.
+- Cell 34: "H" at (154, 166), size 2 mm, thickness 0.2 mm, justify bottom. KiCad's ink: bottom +0.15516, top +2.35516.
+- Cell 35: "H" at (166, 166), size 2 mm, thickness 0.25 mm, justify bottom. KiCad's ink: bottom +0.13276, top +2.38276.
+- Cell 36: "H" at (106, 178), size 2 mm, thickness 0.3 mm, justify bottom. KiCad's ink: bottom +0.11085, top +2.41034.
+- Cell 37: "H" at (118, 178), size 2 mm, thickness 0.4 mm, justify bottom. KiCad's ink: bottom +0.06603, top +2.46510.
+- Cell 38: "H" at (130, 178), size 2 mm, thickness 0.5 mm, justify bottom. KiCad's ink: bottom +0.02126, top +2.52027.
+- Cell 39: "H" at (142, 178), size 2 mm, thickness 0.6 mm, justify bottom. KiCad's ink: bottom +0.02646, top +2.52547.
+- Cell 40: "H" at (154, 178), size 3 mm, thickness 0.1 mm, justify bottom. KiCad's ink: bottom +0.32234, top +3.42234.
+- Cell 41: "H" at (166, 178), size 3 mm, thickness 0.15 mm, justify bottom. KiCad's ink: bottom +0.29995, top +3.44993.
+- Cell 42: "H" at (106, 190), size 3 mm, thickness 0.2 mm, justify bottom. KiCad's ink: bottom +0.27754, top +3.47754.
+- Cell 43: "H" at (118, 190), size 3 mm, thickness 0.25 mm, justify bottom. KiCad's ink: bottom +0.25514, top +3.50514.
+- Cell 44: "H" at (130, 190), size 3 mm, thickness 0.3 mm, justify bottom. KiCad's ink: bottom +0.23323, top +3.53273.
+- Cell 45: "H" at (142, 190), size 3 mm, thickness 0.4 mm, justify bottom. KiCad's ink: bottom +0.18841, top +3.58748.
+- Cell 46: "H" at (154, 190), size 3 mm, thickness 0.5 mm, justify bottom. KiCad's ink: bottom +0.14364, top +3.64265.
+- Cell 47: "H" at (166, 190), size 3 mm, thickness 0.6 mm, justify bottom. KiCad's ink: bottom +0.09884, top +3.69785.
+- Cell 48: "H" at (106, 202), size 1 mm, thickness 0.1 mm, justify center. KiCad's ink: bottom -0.50742, top +0.59258.
+- Cell 49: "H" at (118, 202), size 1 mm, thickness 0.15 mm, justify center. KiCad's ink: bottom -0.52981, top +0.62017.
+- Cell 50: "H" at (130, 202), size 1 mm, thickness 0.2 mm, justify center. KiCad's ink: bottom -0.55222, top +0.64778.
+- Cell 51: "H" at (142, 202), size 1 mm, thickness 0.25 mm, justify center. KiCad's ink: bottom -0.57462, top +0.67538.
+- Cell 52: "H" at (154, 202), size 1 mm, thickness 0.3 mm, justify center. KiCad's ink: bottom -0.57202, top +0.67798.
+- Cell 53: "H" at (166, 202), size 1 mm, thickness 0.4 mm, justify center. KiCad's ink: bottom -0.56682, top +0.68318.
+- Cell 54: "H" at (106, 214), size 1 mm, thickness 0.5 mm, justify center. KiCad's ink: bottom -0.56162, top +0.68838.
+- Cell 55: "H" at (118, 214), size 1 mm, thickness 0.6 mm, justify center. KiCad's ink: bottom -0.55642, top +0.69358.
+- Cell 56: "H" at (130, 214), size 2 mm, thickness 0.1 mm, justify center. KiCad's ink: bottom -0.97004, top +1.12996.
+- Cell 57: "H" at (142, 214), size 2 mm, thickness 0.15 mm, justify center. KiCad's ink: bottom -0.99243, top +1.15755.
+- Cell 58: "H" at (154, 214), size 2 mm, thickness 0.2 mm, justify center. KiCad's ink: bottom -1.01484, top +1.18516.
+- Cell 59: "H" at (166, 214), size 2 mm, thickness 0.25 mm, justify center. KiCad's ink: bottom -1.03724, top +1.21276.
+- Cell 60: "H" at (106, 226), size 2 mm, thickness 0.3 mm, justify center. KiCad's ink: bottom -1.05915, top +1.24034.
+- Cell 61: "H" at (118, 226), size 2 mm, thickness 0.4 mm, justify center. KiCad's ink: bottom -1.10397, top +1.29510.
+- Cell 62: "H" at (130, 226), size 2 mm, thickness 0.5 mm, justify center. KiCad's ink: bottom -1.14874, top +1.35027.
+- Cell 63: "H" at (142, 226), size 2 mm, thickness 0.6 mm, justify center. KiCad's ink: bottom -1.14354, top +1.35547.
+- Cell 64: "H" at (154, 226), size 3 mm, thickness 0.1 mm, justify center. KiCad's ink: bottom -1.43266, top +1.66734.
+- Cell 65: "H" at (166, 226), size 3 mm, thickness 0.15 mm, justify center. KiCad's ink: bottom -1.45505, top +1.69493.
+- Cell 66: "H" at (106, 238), size 3 mm, thickness 0.2 mm, justify center. KiCad's ink: bottom -1.47746, top +1.72254.
+- Cell 67: "H" at (118, 238), size 3 mm, thickness 0.25 mm, justify center. KiCad's ink: bottom -1.49986, top +1.75014.
+- Cell 68: "H" at (130, 238), size 3 mm, thickness 0.3 mm, justify center. KiCad's ink: bottom -1.52177, top +1.77773.
+- Cell 69: "H" at (142, 238), size 3 mm, thickness 0.4 mm, justify center. KiCad's ink: bottom -1.56659, top +1.83248.
+- Cell 70: "H" at (154, 238), size 3 mm, thickness 0.5 mm, justify center. KiCad's ink: bottom -1.61136, top +1.88765.
+- Cell 71: "H" at (166, 238), size 3 mm, thickness 0.6 mm, justify center. KiCad's ink: bottom -1.65616, top +1.94285.
+- Cell 72: "H over H" at (106, 250), size 1 mm, thickness 0.1 mm, justify top. KiCad's ink: bottom -6.00000, top +0.00758.
+- Cell 73: "H over H" at (118, 250), size 1 mm, thickness 0.25 mm, justify top. KiCad's ink: bottom -6.00000, top +0.09038.
+- Cell 74: "H over H" at (130, 250), size 3 mm, thickness 0.1 mm, justify top. KiCad's ink: bottom -6.00000, top -0.08766.
+- Cell 75: "H over H" at (142, 250), size 3 mm, thickness 0.25 mm, justify top. KiCad's ink: bottom -6.00000, top -0.00486.
+- Cell 76: "H over H" at (154, 250), size 1 mm, thickness 0.1 mm, justify bottom. KiCad's ink: bottom +0.07758, top +2.78752.
+- Cell 77: "H over H" at (166, 250), size 1 mm, thickness 0.25 mm, justify bottom. KiCad's ink: bottom +0.01038, top +2.87032.
+- Cell 78: "H over H" at (106, 262), size 3 mm, thickness 0.1 mm, justify bottom. KiCad's ink: bottom +0.32234, top +6.00000.
+- Cell 79: "H over H" at (118, 262), size 3 mm, thickness 0.25 mm, justify bottom. KiCad's ink: bottom +0.25514, top +6.00000.

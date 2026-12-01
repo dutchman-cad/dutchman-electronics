@@ -9,7 +9,7 @@ Text frame used below: origin = the text's `(at)` anchor, x along the text, y up
 - **Cap height** (stroke center line, H bottom to H top) = 1.0016 * s (range 0.9995..1.0040; i.e. exactly s). Ink height of H = s + w.
 - **H width**: the two stem center lines are 0.5715 * s apart (12/21 = 0.5714); ink width = 0.5714 s + w.
 - **Advance** per character (H to H): 1.0476 * s (22/21 = 1.0476), independent of th: s=1 th=0.15: 1.0476, s=1 th=0.3: 1.0476, s=2 th=0.15: 1.0476, s=2 th=0.3: 1.0476.
-- **Vertical position (default vertical justify = center)**: the H baseline (bottom stroke center) is at y = -0.4626*s + 0.0522*th and the cap top at baseline + s, so the anchor sits near the middle of the cap height but not exactly (max fit residual 0.0004 mm).
+- **Vertical position (default vertical justify = center)**: the H baseline (bottom stroke center) is at y = -0.4626*s + 0.0522*th and the cap top at baseline + s, so the anchor sits near the middle of the cap height but not exactly (max fit residual 0.0004 mm). The justify probes below refine this to -0.462619*s + 0.052*th, which is the middle of KiCad's text box (see "Vertical justification").
 - **Horizontal, center justify**: the ink bbox is centerd on the anchor (checked for H, HH, HHHH, Hg, |: both ends symmetric to <= 0.002). First stem center of one H = -0.2856*s + 0.0029*th (th term is 0; residual 0.0019).
 - **Horizontal, left justify**: first stem center = 0.2382*s + 0.6608*th from the anchor (5/21 s + ~0.66 th; residual 0.0019), so ink left edge = that - w/2. The text does not start at the anchor: it is pushed right by a thickness-dependent amount.
 - **Rotation**: after undoing the rotation, every measured box/ink coordinate for rot 30 equals rot 0 (<= 0.0005). The anchor is the rotation center.
@@ -228,8 +228,9 @@ The left offset preserves each glyph's library bearing, adding
 (maximum residual 0.0019 mm); it is a fitted rule, not a claimed exact KiCad
 formula. Right justification reflects the same advance-box rule; no right
 sweep was supplied. Default vertical centering uses the baseline fit above,
-with maximum residual 0.0004 mm. Explicit top/bottom justification and multiline
-pitch retain the earlier Gerber-fitted rules.
+with maximum residual 0.0004 mm. Explicit top and bottom justification follow
+KiCad's text box ("Vertical justification" below); the multiline pitch keeps the
+earlier Gerber-fitted rule.
 
 Geometry tests enforce the specified formulas to 0.002 mm. The exported STEP
 polygons themselves have faceting residuals: the margin fit differs by up to
@@ -354,6 +355,32 @@ module, comparing reference and package polygons. No KiCad source was used.
 
 The broader layer comparison found that asymmetric strings center on advance
 width, not ink bounds; see [the layer measurements](kicad-layer-comparison.md).
+
+## Vertical justification
+
+Our CC0 probe board `text-justify-probe` (written by `fixtures/kicad/text_justify_probe.py`;
+its README.txt lists every cell and KiCad's numbers) holds one centered "H" per cell, top,
+bottom or center justified, at sizes 1, 2 and 3 mm with pens 0.1, 0.15, 0.2, 0.25, 0.3, 0.4,
+0.5 and 0.6 mm, and two-line texts. We read the top and bottom of each cell's ink from KiCad
+10.0.8's STEP export. Every cell follows one box, in the text frame (Y up, s the size, th the
+file thickness):
+
+- A line's box is 1.17 s tall; a capital's top lies s/21 below the box top, so the baseline
+  lies (0.17 - 1/21) s = 0.122381 s above the box bottom.
+- Top justify hangs the box from the anchor, bottom justify stands it on the anchor, center
+  justify centers it (baseline -0.462619 s); a text of several lines adds one line pitch per
+  further line, as before.
+- Every text then stands 0.052 th higher, whatever its justification. th is the thickness the
+  file gives, also where KiCad draws a thinner pen: at 1 mm the pen stops at 0.25 mm, and the
+  rise keeps growing by 0.0052 mm per 0.1 mm of thickness up to 0.6 mm.
+
+The rule fits every cell to 0.0005 mm. Our earlier top and bottom constants (a capital 0.04 s
+below the box top, the baseline 0.13 s above its bottom, no pen term) were fitted to KiCad 9's
+Gerber of the text-justify board with 2 mm and 0.25 mm pens, where they agree; they put a
+3 mm text with a 0.15 mm pen 0.015 mm too high, which was the text-justify board's whole
+silkscreen difference. The Gerber of that board agrees with the box above too (the top of that
+3 mm text: -0.1351 mm in the Gerber, -0.13506 mm by the rule), except where KiCad 9 raised a
+1 mm text with a 0.3 mm file thickness by its drawn 0.25 mm pen (0.0026 mm).
 
 ## Footprint texts read upright
 

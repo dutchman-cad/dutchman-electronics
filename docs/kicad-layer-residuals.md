@@ -5,12 +5,11 @@ We retain the failures below under the unchanged comparison limits. We summarize
 | Board | Layer | Hausdorff mm | Net area difference % | Worst direction | Worst reference/package boundary points |
 |---|---|---:|---:|---|---|
 | embedded-font | silkscreen top | 0.014991 | 0.045 | module to reference | (117.611161, -108.689147) → (117.610240, -108.704110) |
-| k10-text-vars | copper top | 0.016955 | 0.991 | reference to module | (109.316416, -159.800415) → (109.316416, -159.783460) |
-| k10-text-vars | silkscreen bottom | 0.012087 | 0.012 | reference to module | (140.978810, -174.370948) → (140.970263, -174.362401) |
-| k10-text-vars | silkscreen top | 0.011473 | 0.016 | reference to module | (111.161679, -152.367711) → (111.169791, -152.359598) |
+| k10-text-vars | copper top | 0.016886 | 0.991 | reference to module | (109.316416, -159.800415) → (109.316416, -159.783529) |
+| k10-text-vars | silkscreen bottom | 0.012039 | 0.012 | reference to module | (140.978810, -174.370948) → (140.970297, -174.362435) |
+| k10-text-vars | silkscreen top | 0.011426 | 0.016 | reference to module | (111.161678, -152.142202) → (111.169758, -152.150281) |
 | pad-arcs | copper top | 1.100482 | 14.182 | module to reference | (118.928394, -108.980094) → (118.175063, -108.177877) |
-| text-justify | silkscreen top | 0.015542 | 0.001 | module to reference | (167.106816, -448.045361) → (167.105293, -448.060828) |
-| text-strings | silkscreen top | 0.011943 | 0.004 | reference to module | (131.550793, -184.727333) → (131.542348, -184.718887) |
+| text-strings | silkscreen top | 0.011895 | 0.004 | reference to module | (131.550793, -184.727333) → (131.542382, -184.718922) |
 
 Silkscreen text follows KiCad's STEP outline simplification
 ([its rules](kicad-step-outline.md)): the united stroke ink loses the vertices
@@ -35,19 +34,30 @@ rules all three knockout rows pass. Starting the circle pass two kept vertices
 before the end of the kept ring's top row, or at a corner after that vertex,
 and stopping the circle over the seam at the chord pass's start (measured on
 our CC0 silk-start boards), fixed the silkscreen of k10-padstack bottom and of
-user-like and user-like-edge (both sides). No passing row fails now: 335 PASS /
-7 FAIL over 342 rows, from 310 / 32.
+user-like and user-like-edge (both sides). Placing top- and bottom-justified texts in
+KiCad's own text box ([text metrics](kicad-text-metrics.md), "Vertical
+justification") fixed text-justify top. No passing row fails now: 336 PASS /
+6 FAIL over 342 rows, from 310 / 32.
 
 The remaining silkscreen text rows have these causes:
 
-- **Glyph outlines** (text-justify top, text-strings top, k10-text-vars top and
+- **KiCad's union vertices** (text-strings top, k10-text-vars top and
   bottom). Started from KiCad's own polygon, the rules reproduce every STEP
   edge of the rings at these worst points, so the difference is in our united
-  stroke outline: on text-justify the top of one stroke end lies 0.015 mm
-  above KiCad's; on text-strings and both sides of k10-text-vars the worst
-  point is on the same small closed glyph, 0.34 mm across, whose outline
-  KiCad writes as four broad circles (radius 0.22 to 0.23 mm) and ours as
-  straight sides with round corners, 0.011 to 0.012 mm apart.
+  stroke outline. Each worst point is on the same small closed glyph, 0.34 mm
+  across: the "." of "0.1uF" on text-strings, which KiCad draws as five strokes
+  whose round caps meet at the corners of a small diamond. KiCad writes its
+  outline as four broad circles (radius 0.22 to 0.23 mm), ours as straight
+  sides with round corners, 0.011 to 0.012 mm apart. Our united outline of the
+  dot has KiCad's shape (within 0.0001 mm) but 28 vertices where KiCad's has
+  36: KiCad's union adds vertices partway along straight edges, and pairs a few
+  nanometers apart, where the coinciding cap edges of different strokes cross.
+  Those vertices change which vertices the chord pass keeps, and so where the
+  circles over the dot start and end. Where KiCad adds them depends on how its
+  stroke ends round to whole nanometers: uniting five plain graphic segments of
+  the same diamond in KiCad gives 32 vertices, and moving one stroke end by
+  1 nm gives 24. Our placement is not exact to the nanometer, so we do not
+  reproduce these vertices.
 - **embedded-font** is TrueType outline shaping, not stroke text. KiCad's
   regular "l" glyph is 0.7 % shorter than the font's outline, which looks like
   hinting; we keep the font's outline (see

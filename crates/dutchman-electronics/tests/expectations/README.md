@@ -29,3 +29,9 @@ later vertices within 0.001 mm of the circle through its first three, chords
 within five times the first, and the drills cut after the chord pass rather
 than before it): again only its silkscreen top areas changed, and
 `via-default-open-overlays.json` came out byte for byte the same.
+
+It was regenerated once more when KiCad stroke texts started following KiCad's
+measured text box (`docs/kicad-text-metrics.md`, "Vertical justification"):
+the board's centered texts moved by 0.00005 mm, so again only its silkscreen
+top areas changed, and `via-default-open-overlays.json` came out byte for byte
+the same.

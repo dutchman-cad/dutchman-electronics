@@ -426,7 +426,7 @@ mod measured_tests {
                         font: StrokeFont::KiCadItalic,
                     };
                     let italic = text::draw(&t).unwrap();
-                    let baseline = -0.4626 * size + 0.0522 * thickness;
+                    let baseline = -0.4626 * size + 0.052 * thickness;
                     for (a, b) in plain
                         .strokes
                         .iter()
@@ -453,6 +453,53 @@ mod measured_tests {
         close(a.x, 0.0);
         close(b.x, 0.0);
         close(d.pen, 0.3);
+    }
+    #[test]
+    fn top_center_and_bottom_justification_match_the_step_probes() {
+        // KiCad 10.0.8 STEP of our CC0 justify probe board (one centered "H" per cell): the top
+        // of the ink (top justify) or its bottom (bottom and center), less the pen's half width
+        // (the caps come back as circles), in the text frame. (size, file thickness, value).
+        let top = [
+            (1.0, 0.15, 0.03517 - 0.075),
+            (1.0, 0.4, 0.09818 - 0.125),
+            (2.0, 0.25, 0.04276 - 0.125),
+            (3.0, 0.1, -0.08766 - 0.05),
+            (3.0, 0.15, -0.06007 - 0.075),
+        ];
+        let bottom = [
+            (1.0, 0.4, 0.01818 + 0.125),
+            (2.0, 0.25, 0.13276 + 0.125),
+            (3.0, 0.15, 0.29995 + 0.075),
+        ];
+        let center = [
+            (1.0, 0.1, -0.50742 + 0.05),
+            (2.0, 0.3, -1.05915 + 0.15),
+            (3.0, 0.15, -1.45505 + 0.075),
+        ];
+        for (vertical, cases, cap_top) in [
+            (VerticalAnchor::Top, &top[..], true),
+            (VerticalAnchor::Bottom, &bottom[..], false),
+            (VerticalAnchor::Center, &center[..], false),
+        ] {
+            for &(size, thickness, expected) in cases {
+                let mut t = sample("H", size, thickness);
+                t.anchor = TextAnchor {
+                    horizontal: HorizontalAnchor::Center,
+                    vertical,
+                };
+                let d = text::draw(&t).unwrap();
+                let ys = d.strokes.iter().flatten().map(|p| p.y);
+                let y = if cap_top {
+                    ys.fold(f64::NEG_INFINITY, f64::max)
+                } else {
+                    ys.fold(f64::INFINITY, f64::min)
+                };
+                assert!(
+                    (y - expected).abs() <= 0.0005,
+                    "{vertical:?} {size} {thickness}: {y} against {expected}"
+                );
+            }
+        }
     }
     #[test]
     fn automatic_pen_keeps_zero_layout_thickness() {
