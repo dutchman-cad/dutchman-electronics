@@ -2227,7 +2227,22 @@ fn kicad_packages_keep_ink_over_pads_and_open_tented_copper_bores(
             0.492290,
             0.492290 * 0.005,
         ),
-        ("k10-one-resistor", "silkscreen", "top", 1.002554, 0.05),
+        // KiCad's STEP writer turns concyclic glyph vertices into circles that bulge past
+        // the strokes; text ink follows that outline (docs/kicad-step-outline.md).
+        (
+            "k10-one-resistor",
+            "silkscreen",
+            "top",
+            1.002554,
+            1.002554 * 0.005,
+        ),
+        (
+            "k10-pad-shapes",
+            "silkscreen",
+            "top",
+            0.894119,
+            0.894119 * 0.005,
+        ),
         ("pad-shapes-turned", "silkscreen", "bottom", 1.813883, 0.01),
     ] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

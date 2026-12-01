@@ -598,6 +598,9 @@ struct Pile {
     polygons: Vec<Polygon>,
     /// Letter outlines of TrueType texts: drawn like `polygons`, but not thinned.
     outlined: Vec<Polygon>,
+    /// Raw KiCad silkscreen text strokes, united and then simplified as KiCad's STEP
+    /// writer does (`step_outline`) before they join `polygons`.
+    strokes: Vec<Polygon>,
 }
 
 impl Pile {
@@ -1859,13 +1862,18 @@ fn overlays_with_system_fonts_and_budget(
         texts.cut = texts.cut.saturating_add(drawn.cut);
         let (mut added, mut failed) = (0usize, 0usize);
         let mut glyph_ink = Vec::new();
+        let kicad_silk = kicad
+            && board
+                .layers
+                .get(t.layer)
+                .is_some_and(|l| l.kind == LayerKind::Silkscreen);
+        // KiCad unites a text's raw strokes with the rest of the layer; its STEP writer then
+        // simplifies the united outline. Knockout boxes keep the per-stroke model.
+        let raw = kicad_silk && !t.knockout;
         let ink_stroke = |a, b| {
-            if kicad
-                && board
-                    .layers
-                    .get(t.layer)
-                    .is_some_and(|l| l.kind == LayerKind::Silkscreen)
-            {
+            if raw {
+                silk::raw_stroke(a, b, drawn.pen)
+            } else if kicad_silk {
                 silk::stroke(&geometry, a, b, drawn.pen)
             } else {
                 geometry.stroke(a, b, drawn.pen)
@@ -1875,6 +1883,8 @@ fn overlays_with_system_fonts_and_budget(
             Some(p) => {
                 if t.knockout {
                     glyph_ink.push(p);
+                } else if raw {
+                    pile.strokes.push(p);
                 } else {
                     pile.polygons.push(p);
                 }
@@ -2187,11 +2197,23 @@ fn overlays_with_system_fonts_and_budget(
             // We thin ink before clipping, then remove any extra points the cuts leave.
             // Both passes precede the split, so its shared mask edges stay exact.
             let text = f.silk.outlined_union();
-            let (silk, before) = thin::thin_keeping(
-                &f.silk.union(),
-                if kicad { KICAD_THIN } else { thin::THIN },
-                &text,
-            );
+            let united = if kicad && !f.silk.strokes.is_empty() {
+                // KiCad clips the united text ink by the drills; its STEP writer then
+                // simplifies the clipped outline (drill edges become drill circles where
+                // four of their vertices run in a row). The other silkscreen shapes keep
+                // their own models.
+                let strokes = spatial::union(&MultiPolygon::new(f.silk.strokes.clone()))
+                    .difference_fast(&ink_holes.union());
+                f.silk.union().union_fast(&step_outline::step_outline(
+                    &strokes,
+                    sign < 0.0,
+                    &geometry,
+                ))
+            } else {
+                f.silk.union()
+            };
+            let (silk, before) =
+                thin::thin_keeping(&united, if kicad { KICAD_THIN } else { thin::THIN }, &text);
             let silk = if kicad {
                 // The STEP ink is clipped by pad drills, not by mask openings.
                 silk.difference_fast(&ink_holes.union())
@@ -2778,6 +2800,7 @@ mod newstroke;
 mod system_fonts;
 pub use system_fonts::SystemFonts;
 mod silk;
+mod step_outline;
 mod text;
 mod thin;
 

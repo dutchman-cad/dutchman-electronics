@@ -62,18 +62,31 @@ pub(super) fn drill(center: Point, radius: f64) -> Option<Polygon> {
     )
 }
 
-pub(super) fn stroke(geometry: &Geometry, a: Point, b: Point, width: f64) -> Option<Polygon> {
+/// KiCad's stroke polygon before any cleanup: both tangent points of each side, and the
+/// round caps sampled half a step from them (`sides()` per circle). A zero-length stroke
+/// is its own full circle, sampled the same way.
+fn raw_points(a: Point, b: Point, width: f64) -> Option<Vec<Coord>> {
     if !(width.is_finite() && width > 0.0 && finite(a) && finite(b)) {
         return None;
     }
     let radius = width / 2.0;
     let (dx, dy) = (b.x - a.x, b.y - a.y);
-    if dx.hypot(dy) < 1e-9 {
-        return geometry.circle(a, radius);
-    }
-    let heading = dy.atan2(dx);
     let count = sides(radius);
     let step = 2.0 * PI / count as f64;
+    if dx.hypot(dy) < 1e-9 {
+        return Some(
+            (0..count)
+                .map(|k| {
+                    let angle = (k as f64 + 0.5) * step;
+                    Coord {
+                        x: a.x + radius * angle.cos(),
+                        y: a.y + radius * angle.sin(),
+                    }
+                })
+                .collect(),
+        );
+    }
+    let heading = dy.atan2(dx);
     let mut points = Vec::new();
     for (center, start) in [(b, heading + PI / 2.0), (a, heading - PI / 2.0)] {
         for k in 0..count / 2 {
@@ -94,6 +107,24 @@ pub(super) fn stroke(geometry: &Geometry, a: Point, b: Point, width: f64) -> Opt
             y: other.y + radius * angle.sin(),
         });
     }
+    Some(points)
+}
+
+/// The raw stroke polygon, for strokes that KiCad unites before its STEP writer simplifies
+/// the united outline (see `step_outline`).
+pub(super) fn raw_stroke(a: Point, b: Point, width: f64) -> Option<Polygon> {
+    polygon(raw_points(a, b, width)?)
+}
+
+pub(super) fn stroke(geometry: &Geometry, a: Point, b: Point, width: f64) -> Option<Polygon> {
+    if !(width.is_finite() && width > 0.0 && finite(a) && finite(b)) {
+        return None;
+    }
+    let radius = width / 2.0;
+    if (b.x - a.x).hypot(b.y - a.y) < 1e-9 {
+        return geometry.circle(a, radius);
+    }
+    let mut points = raw_points(a, b, width)?;
     cleanup(&mut points);
     // STEP recovers circles through surviving cap vertices. Follow those circles
     // finely, but retain the straight chords between the two caps.
