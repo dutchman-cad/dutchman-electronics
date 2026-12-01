@@ -16,3 +16,10 @@ arc annotations or drawing properties are removed or rounded by the test.
 The inputs are the repository's original CC0 `via-default-open` and
 `one-thru-hole-pads` test boards; their dimensions and provenance are in the
 adjacent README.txt files under `crates/kicad-pcb/tests/boards/`.
+
+`one-thru-hole-pads-overlays.json` was regenerated when KiCad silkscreen text
+began following KiCad's STEP outline simplification
+(`docs/kicad-step-outline.md`): only its silkscreen text areas changed. We
+serialized the package's `overlays` array the same way, from the library
+rather than stdout. Regenerating `via-default-open-overlays.json` the same way
+reproduced it byte for byte, so that file is unchanged.

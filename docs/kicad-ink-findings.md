@@ -61,3 +61,12 @@ The new custom-pad mask precision path passes its regression test,
 but its full layer comparison is unverified.
 All five requested Rust checks pass on the retained work. The full requested
 STEP parity goal is unfinished.
+
+## The STEP writer's outline simplification
+
+The broad g circle above, and the 0.017 mm bulge over the "2" on the stk
+boards, come from KiCad's STEP writer simplifying the united silkscreen
+outline: chords within 0.003 mm, then circles through short runs of the
+surviving vertices. We describe the rules we measured, how closely they
+reproduce KiCad's exports, and the cases they still miss (including this g) in
+[the STEP outline measurements](kicad-step-outline.md).

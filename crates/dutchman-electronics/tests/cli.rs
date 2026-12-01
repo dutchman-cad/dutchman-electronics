@@ -2227,7 +2227,22 @@ fn kicad_packages_keep_ink_over_pads_and_open_tented_copper_bores(
             0.492290,
             0.492290 * 0.005,
         ),
-        ("k10-one-resistor", "silkscreen", "top", 1.002554, 0.05),
+        // KiCad's STEP writer turns concyclic glyph vertices into circles that bulge past
+        // the strokes; text ink follows that outline (docs/kicad-step-outline.md).
+        (
+            "k10-one-resistor",
+            "silkscreen",
+            "top",
+            1.002554,
+            1.002554 * 0.005,
+        ),
+        (
+            "k10-pad-shapes",
+            "silkscreen",
+            "top",
+            0.894119,
+            0.894119 * 0.005,
+        ),
         ("pad-shapes-turned", "silkscreen", "bottom", 1.813883, 0.01),
     ] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2361,7 +2376,30 @@ fn kicad_overlays_are_byte_identical_to_main() -> Result<(), Box<dyn std::error:
         )?;
         let manifest = package.manifest;
         let bytes = serde_json::to_vec(&manifest["overlays"])?;
-        assert_eq!(bytes, expected.trim_end().as_bytes(), "{name}");
+        let want = expected.trim_end().as_bytes();
+        // Name the first differing place in readable text; the full byte arrays are too long
+        // for a CI log.
+        if let Some(at) = bytes
+            .iter()
+            .zip(want)
+            .position(|(a, b)| a != b)
+            .or((bytes.len() != want.len()).then_some(bytes.len().min(want.len())))
+        {
+            let window = |b: &[u8]| {
+                String::from_utf8_lossy(
+                    b.get(at.saturating_sub(160)..(at + 80).min(b.len()))
+                        .unwrap_or(&[]),
+                )
+                .into_owned()
+            };
+            panic!(
+                "{name}: overlays differ at byte {at} (lengths {} and {})\nactual:   {}\nexpected: {}",
+                bytes.len(),
+                want.len(),
+                window(&bytes),
+                window(want)
+            );
+        }
     }
     Ok(())
 }
