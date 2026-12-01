@@ -1,0 +1,35 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Original synthetic board written by fixtures/kicad/silk_arc_probe.py.
+50 by 40 mm rectangle from (100,100) to (150,140); thickness 1.6 mm.
+Coordinates are KiCad page coordinates, Y down; neutral model negates Y.
+A vertex after the first three moved off the circle by a few microns.
+Each polygon is filled on F.SilkS with no stroke: its chain runs from right to
+left along the bottom of a circle, vertex 1 first, with the circle's lowest point on the
+center's vertical; two corners 1.2 mm above the circle's top close it. A vertex moved
+off the circle moves along its radius (+ outward).
+Measured with KiCad 10.0.8 STEP export on December 1, 2026.
+
+- Polygon 1: circle center (104.0, 104.5), radius 0.5 mm; 4 chain vertices, steps 12, 12, 12 degrees; vertex 3 +0.200 um off the circle. KiCad wrote: circle.
+- Polygon 2: circle center (109.0, 104.5), radius 0.5 mm; 4 chain vertices, steps 12, 12, 12 degrees; vertex 3 +0.300 um off the circle. KiCad wrote: circle.
+- Polygon 3: circle center (114.0, 104.5), radius 0.5 mm; 4 chain vertices, steps 12, 12, 12 degrees; vertex 3 +0.320 um off the circle. KiCad wrote: circle.
+- Polygon 4: circle center (119.0, 104.5), radius 0.5 mm; 4 chain vertices, steps 12, 12, 12 degrees; vertex 3 +0.338 um off the circle. KiCad wrote: circle.
+- Polygon 5: circle center (124.0, 104.5), radius 0.5 mm; 4 chain vertices, steps 12, 12, 12 degrees; vertex 3 +0.340 um off the circle. KiCad wrote: lines.
+- Polygon 6: circle center (129.0, 104.5), radius 0.5 mm; 4 chain vertices, steps 12, 12, 12 degrees; vertex 3 +0.360 um off the circle. KiCad wrote: lines.
+- Polygon 7: circle center (134.0, 104.5), radius 0.5 mm; 4 chain vertices, steps 12, 12, 12 degrees; vertex 3 +0.400 um off the circle. KiCad wrote: lines.
+- Polygon 8: circle center (139.0, 104.5), radius 0.5 mm; 4 chain vertices, steps 12, 12, 12 degrees; vertex 3 +0.500 um off the circle. KiCad wrote: lines.
+- Polygon 9: circle center (144.0, 104.5), radius 0.5 mm; 4 chain vertices, steps 12, 12, 6 degrees; vertex 3 +0.500 um off the circle. KiCad wrote: circle.
+- Polygon 10: circle center (104.0, 109.5), radius 0.5 mm; 4 chain vertices, steps 12, 12, 6 degrees; vertex 3 +0.700 um off the circle. KiCad wrote: lines.
+- Polygon 11: circle center (109.0, 109.5), radius 0.5 mm; 4 chain vertices, steps 12, 12, 3 degrees; vertex 3 +0.700 um off the circle. KiCad wrote: circle.
+- Polygon 12: circle center (114.0, 109.5), radius 0.5 mm; 4 chain vertices, steps 12, 12, 3 degrees; vertex 3 +1.000 um off the circle. KiCad wrote: lines.
+- Polygon 13: circle center (119.0, 109.5), radius 0.5 mm; 4 chain vertices, steps 12, 12, 24 degrees; vertex 3 +0.200 um off the circle. KiCad wrote: lines.
+- Polygon 14: circle center (124.0, 109.5), radius 0.5 mm; 4 chain vertices, steps 12, 24, 12 degrees; vertex 3 +0.500 um off the circle. KiCad wrote: circle.
+- Polygon 15: circle center (129.0, 109.5), radius 0.5 mm; 4 chain vertices, steps 12, 24, 12 degrees; vertex 3 +0.700 um off the circle. KiCad wrote: lines.
+- Polygon 16: circle center (134.0, 109.5), radius 0.5 mm; 4 chain vertices, steps 12, 6, 12 degrees; vertex 3 +0.200 um off the circle. KiCad wrote: circle.
+- Polygon 17: circle center (139.0, 109.5), radius 0.5 mm; 4 chain vertices, steps 12, 6, 12 degrees; vertex 3 +0.300 um off the circle. KiCad wrote: lines.
+- Polygon 18: circle center (144.0, 109.5), radius 0.5 mm; 5 chain vertices, steps 12, 12, 12, 12 degrees; vertex 2 +0.250 um off the circle. KiCad wrote: circle over the first four vertices.
+- Polygon 19: circle center (104.0, 114.5), radius 0.5 mm; 5 chain vertices, steps 12, 12, 12, 12 degrees; vertex 2 +0.300 um off the circle. KiCad wrote: circle over the first four vertices.
+- Polygon 20: circle center (109.0, 114.5), radius 0.5 mm; 5 chain vertices, steps 12, 12, 12, 12 degrees; vertex 4 +0.250 um off the circle. KiCad wrote: circle.
+- Polygon 21: circle center (114.0, 114.5), radius 0.5 mm; 5 chain vertices, steps 12, 12, 12, 12 degrees; vertex 4 +0.300 um off the circle. KiCad wrote: circle.
+- Polygon 22: circle center (119.0, 114.5), radius 0.5 mm; 5 chain vertices, steps 12, 12, 12, 12 degrees; vertex 5 +0.500 um off the circle. KiCad wrote: circle.
+- Polygon 23: circle center (124.0, 114.5), radius 0.5 mm; 5 chain vertices, steps 12, 12, 12, 12 degrees; vertex 5 +1.000 um off the circle. KiCad wrote: circle over the first four vertices.

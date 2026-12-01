@@ -2205,20 +2205,19 @@ fn overlays_with_system_fonts_and_budget(
             // Both passes precede the split, so its shared mask edges stay exact.
             let mut text = f.silk.outlined_union();
             let united = if kicad && !(f.silk.strokes.is_empty() && f.silk.knockouts.is_empty()) {
-                // KiCad clips the united text ink by the drills; its STEP writer then
-                // simplifies the clipped outline (drill edges become drill circles where
-                // four of their vertices run in a row). Knockout texts are cut from their
-                // boxes before that and go through the same writer. The other silkscreen
-                // shapes keep their own models.
+                // KiCad's STEP writer drops the straight-run vertices of the united text
+                // ink, cuts the drills from what is left, and then writes runs of
+                // concyclic vertices as circles (drill edges become drill circles).
+                // Knockout texts are cut from their boxes before that and go through the
+                // same writer. The other silkscreen shapes keep their own models.
                 let holes = ink_holes.union();
                 let mut united = f.silk.union();
                 for (knockout, pile) in [(false, &f.silk.strokes), (true, &f.silk.knockouts)] {
                     if pile.is_empty() {
                         continue;
                     }
-                    let ink =
-                        spatial::union(&MultiPolygon::new(pile.clone())).difference_fast(&holes);
-                    let written = step_outline::step_outline(&ink, knockout, sign < 0.0, &geometry);
+                    let ink = spatial::union(&MultiPolygon::new(pile.clone()));
+                    let written = step_outline::step_outline(&ink, knockout, &holes, &geometry);
                     if knockout {
                         text = text.union_fast(&written);
                     }
