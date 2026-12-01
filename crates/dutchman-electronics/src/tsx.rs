@@ -1,6 +1,6 @@
 //! A tscircuit source file (`.tsx`) into Circuit JSON, by running the tscircuit CLI:
-//! `tsci export <file> -f circuit-json -o <tmp>`. The CLI is found on the PATH, or at the path
-//! in `DUTCHMAN_TSCI`. Follow-build mode reads saved Circuit JSON without the CLI.
+//! `tsci export <file> -f circuit-json -o <tmp>`. The CLI is found on the PATH (on Windows also
+//! as npm's `tsci.cmd`), or at the path in `DUTCHMAN_TSCI`. Follow-build mode reads saved Circuit JSON without the CLI.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -34,7 +34,38 @@ pub fn compile(path: &Path) -> Result<Vec<u8>, String> {
     let tsci = std::env::var_os("DUTCHMAN_TSCI")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("tsci"));
+    let tsci = if cfg!(windows) {
+        std::env::var_os("PATH")
+            .and_then(|paths| on_path(&tsci, std::env::split_paths(&paths), WINDOWS_LAUNCHERS))
+            .unwrap_or(tsci)
+    } else {
+        tsci
+    };
     compile_with(path, &tsci)
+}
+
+/// What npm installs a command line tool as on Windows: an `.exe` launcher from some
+/// installers, `.cmd` and `.ps1` scripts from npm itself. Windows starts a bare name only as an
+/// `.exe`, so the `.cmd` is looked up on the PATH here.
+const WINDOWS_LAUNCHERS: &[&str] = &["exe", "cmd", "bat"];
+
+/// The first `<dir>/<name>.<extension>` that exists, trying each folder of `dirs` in order and
+/// each extension in order. `None` when `name` already has a folder or an extension, or when
+/// nothing is found.
+fn on_path(
+    name: &Path,
+    dirs: impl IntoIterator<Item = PathBuf>,
+    extensions: &[&str],
+) -> Option<PathBuf> {
+    if name.extension().is_some() || name.components().count() != 1 {
+        return None;
+    }
+    dirs.into_iter().find_map(|dir| {
+        extensions
+            .iter()
+            .map(|extension| dir.join(name).with_extension(extension))
+            .find(|candidate| candidate.is_file())
+    })
 }
 
 fn compile_with(path: &Path, tsci: &Path) -> Result<Vec<u8>, String> {
@@ -185,6 +216,57 @@ mod tests {
         let error = compile_with(Path::new("entry.tsx"), &path).unwrap_err();
         assert!(error.contains("cannot run the tscircuit CLI"));
         assert!(error.contains(".circuit.json"));
+    }
+    #[test]
+    fn a_cmd_launcher_on_the_path_is_found() -> Result<(), Box<dyn std::error::Error>> {
+        let root = std::env::temp_dir().join(format!("de-tsci-path-{}", std::process::id()));
+        let (first, second) = (root.join("first"), root.join("second"));
+        std::fs::create_dir_all(&first)?;
+        std::fs::create_dir_all(&second)?;
+        std::fs::write(second.join("tsci.cmd"), "")?;
+        std::fs::write(second.join("tsci.ps1"), "")?;
+        let dirs = || vec![first.clone(), second.clone()];
+        let tsci = Path::new("tsci");
+        assert_eq!(
+            on_path(tsci, dirs(), WINDOWS_LAUNCHERS),
+            Some(second.join("tsci.cmd"))
+        );
+        // An .exe wins over a .cmd, and an earlier folder over a later one.
+        std::fs::write(first.join("tsci.exe"), "")?;
+        assert_eq!(
+            on_path(tsci, dirs(), WINDOWS_LAUNCHERS),
+            Some(first.join("tsci.exe"))
+        );
+        // A name with a folder or an extension is used as given.
+        assert_eq!(
+            on_path(Path::new("tsci.cmd"), dirs(), WINDOWS_LAUNCHERS),
+            None
+        );
+        assert_eq!(
+            on_path(&first.join("tsci"), dirs(), WINDOWS_LAUNCHERS),
+            None
+        );
+        assert_eq!(on_path(Path::new("other"), dirs(), WINDOWS_LAUNCHERS), None);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+    /// npm's Windows launcher is a `.cmd` script; Windows runs it with our arguments.
+    #[cfg(windows)]
+    #[test]
+    fn a_cmd_launcher_runs_with_the_export_arguments() -> Result<(), Box<dyn std::error::Error>> {
+        let root = std::env::temp_dir().join(format!("de-tsci-cmd-{}", std::process::id()));
+        std::fs::create_dir_all(&root)?;
+        let launcher = root.join("tsci.cmd");
+        // Arguments: export <entry> -f circuit-json -o <out>.
+        let script = concat!(
+            "@echo off\r\n",
+            "if \"%1\"==\"export\" echo [\"%~nx2\"]> \"%~6\"\r\n"
+        );
+        std::fs::write(&launcher, script)?;
+        let bytes = compile_with(Path::new("board.tsx"), &launcher)?;
+        assert_eq!(String::from_utf8(bytes)?.trim(), r#"["board.tsx"]"#);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
     }
     #[test]
     fn windows_verbatim_prefixes_are_not_shown() {
