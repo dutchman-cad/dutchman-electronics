@@ -1,0 +1,28 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Original synthetic board written by fixtures/kicad/silk_arc_probe.py.
+50 by 40 mm rectangle from (100,100) to (150,140); thickness 1.6 mm.
+Coordinates are KiCad page coordinates, Y down; neutral model negates Y.
+Chords of different lengths on one circle.
+Each polygon is filled on F.SilkS with no stroke: its chain runs from right to
+left along the bottom of a circle, vertex 1 first, with the circle's lowest point on the
+center's vertical; two corners 1.2 mm above the circle's top close it. A vertex moved
+off the circle moves along its radius (+ outward).
+Measured with KiCad 10.0.8 STEP export on December 1, 2026.
+
+- Polygon 1: circle center (104.0, 104.5), radius 0.8 mm; 4 chain vertices, steps 4, 16, 4 degrees. KiCad wrote: circle.
+- Polygon 2: circle center (109.0, 104.5), radius 0.8 mm; 4 chain vertices, steps 4, 19.6, 4 degrees. KiCad wrote: circle.
+- Polygon 3: circle center (114.0, 104.5), radius 0.8 mm; 4 chain vertices, steps 4, 20, 4 degrees. KiCad wrote: circle.
+- Polygon 4: circle center (119.0, 104.5), radius 0.8 mm; 4 chain vertices, steps 4, 20.4, 4 degrees. KiCad wrote: lines.
+- Polygon 5: circle center (124.0, 104.5), radius 0.8 mm; 4 chain vertices, steps 4, 24, 4 degrees. KiCad wrote: lines.
+- Polygon 6: circle center (129.0, 104.5), radius 0.8 mm; 4 chain vertices, steps 19.6, 4, 19.6 degrees. KiCad wrote: circle.
+- Polygon 7: circle center (134.0, 104.5), radius 0.8 mm; 4 chain vertices, steps 20, 4, 20 degrees. KiCad wrote: circle.
+- Polygon 8: circle center (139.0, 104.5), radius 0.8 mm; 4 chain vertices, steps 20.4, 4, 20.4 degrees. KiCad wrote: lines.
+- Polygon 9: circle center (144.0, 104.5), radius 0.7805 mm; 4 chain vertices, steps 9.282, 41.504, 2.151 degrees. KiCad wrote: circle.
+- Polygon 10: circle center (104.0, 109.5), radius 0.7805 mm; 4 chain vertices, steps 2.151, 41.504, 9.282 degrees. KiCad wrote: lines.
+- Polygon 11: circle center (109.0, 109.5), radius 0.8 mm; 4 chain vertices, steps 25, 5, 5 degrees. KiCad wrote: circle.
+- Polygon 12: circle center (114.0, 109.5), radius 0.8 mm; 4 chain vertices, steps 25, 4.9, 25 degrees. KiCad wrote: lines.
+- Polygon 13: circle center (119.0, 109.5), radius 0.8 mm; 5 chain vertices, steps 5, 25, 25, 25 degrees. KiCad wrote: circle.
+- Polygon 14: circle center (124.0, 109.5), radius 0.8 mm; 5 chain vertices, steps 4, 8, 16, 32 degrees. KiCad wrote: circle over the first four vertices.
+- Polygon 15: circle center (129.0, 109.5), radius 0.8 mm; 5 chain vertices, steps 32, 16, 8, 4 degrees. KiCad wrote: circle over the first four vertices.
+- Polygon 16: circle center (134.0, 109.5), radius 0.8 mm; 5 chain vertices, steps 4, 24, 20, 20 degrees. KiCad wrote: line, then a circle over the last four vertices.

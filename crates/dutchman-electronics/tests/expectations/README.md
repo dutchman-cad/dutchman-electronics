@@ -23,3 +23,9 @@ began following KiCad's STEP outline simplification
 serialized the package's `overlays` array the same way, from the library
 rather than stdout. Regenerating `via-default-open-overlays.json` the same way
 reproduced it byte for byte, so that file is unchanged.
+
+It was regenerated again when that simplification was remeasured (a run's
+later vertices within 0.001 mm of the circle through its first three, chords
+within five times the first, and the drills cut after the chord pass rather
+than before it): again only its silkscreen top areas changed, and
+`via-default-open-overlays.json` came out byte for byte the same.
