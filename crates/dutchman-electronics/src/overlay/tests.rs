@@ -4059,6 +4059,60 @@ fn kicad_filled_silk_keeps_its_interior() {
     assert!(covers(&whole(&list, "Silkscreen bottom"), 144.5, -106.));
 }
 
+/// KiCad 10.0.8 STEP export of our CC0 silk-knockout-O board (its README): the box is the
+/// bounds of the polygonal stroke ink grown by a ninth of the text height, and the ink cut
+/// from it goes through the same outline simplification as plain text.
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_knockout_box_grows_the_polygonal_ink_and_matches_the_step_area() {
+    use board_model::InputFormat;
+    let outcome = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/silk-knockout-O.kicad_pcb"
+        ))
+        .unwrap();
+    let (list, _) = super::kicad_overlays(
+        &outcome.board,
+        &[],
+        1.6,
+        "Board",
+        Copper::Outer,
+        Mask::Conformal,
+    );
+    let top = whole(&list, "Silkscreen top");
+    let areas = top["areas"].as_array().unwrap();
+    let mut b = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for q in areas.iter().flat_map(|a| a["outer"].as_array().unwrap()) {
+        let (x, y) = (q[0].as_f64().unwrap(), q[1].as_f64().unwrap());
+        b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+    }
+    for (ours, kicad) in b
+        .into_iter()
+        .zip([124.036111, -111.214660, 125.963888, -108.620216])
+    {
+        // Our text stands 0.00007 mm higher than KiCad's (its placement, not the box).
+        assert!((ours - kicad).abs() < 1e-4, "{ours} versus {kicad}");
+    }
+    // The box with the O cut out, and the filled island in the O's counter.
+    assert_eq!(areas.len(), 2);
+    let holes: usize = areas
+        .iter()
+        .map(|a| a["holes"].as_array().unwrap().len())
+        .sum();
+    assert_eq!(holes, 1);
+    let kicad_area = 4.192317;
+    assert!(
+        (area(&top) - kicad_area).abs() < kicad_area * 0.005,
+        "{}",
+        area(&top)
+    );
+}
+
 /// KiCad 10.0.8 STEP measurements from our CC0 one-resistor board. The
 /// substrate is 1.510 mm, the pad top 1.550, mask 1.560, and ink 1.585.
 #[cfg(feature = "kicad")]

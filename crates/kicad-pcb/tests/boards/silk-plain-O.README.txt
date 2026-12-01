@@ -1,0 +1,9 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Original synthetic board written by fixtures/kicad/silk_knockout_probe.py.
+50 by 40 mm rectangle from (100,100) to (150,140); thickness 1.6 mm.
+Coordinates are KiCad page coordinates, Y down; neutral model negates Y.
+One centered default-font O at (125,110), size 2 by 2 mm, pen 0.15 mm, on F.SilkS.
+silk-plain-O and silk-knockout-O differ only in the knockout flag.
+KiCad 10.0.8 STEP export: top silkscreen face area 0.809193 mm2. The ink outline runs from (124.258333, -110.250771) to (125.741666, -109.584104) (model coordinates, Y up); circles of radius 0.721513 mm close it at the top and bottom, and the counter has two circles of radius 2.069610 mm on its sides.
+Measured with KiCad 10.0.8 STEP export, December 1, 2026.

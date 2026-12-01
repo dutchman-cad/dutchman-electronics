@@ -601,6 +601,9 @@ struct Pile {
     /// Raw KiCad silkscreen text strokes, united and then simplified as KiCad's STEP
     /// writer does (`step_outline`) before they join `polygons`.
     strokes: Vec<Polygon>,
+    /// KiCad silkscreen knockout texts: each box with its raw stroke ink cut out. They are
+    /// united and simplified like `strokes`, and are not thinned, like `outlined`.
+    knockouts: Vec<Polygon>,
 }
 
 impl Pile {
@@ -1867,9 +1870,9 @@ fn overlays_with_system_fonts_and_budget(
                 .layers
                 .get(t.layer)
                 .is_some_and(|l| l.kind == LayerKind::Silkscreen);
-        // KiCad unites a text's raw strokes with the rest of the layer; its STEP writer then
-        // simplifies the united outline. Knockout boxes keep the per-stroke model.
-        let raw = kicad_silk && !t.knockout;
+        // KiCad unites a text's raw strokes with the rest of the layer (a knockout text cuts
+        // them from its box first); its STEP writer then simplifies the united outline.
+        let raw = kicad_silk;
         let ink_stroke = |a, b| {
             if raw {
                 silk::raw_stroke(a, b, drawn.pen)
@@ -1905,7 +1908,11 @@ fn overlays_with_system_fonts_and_budget(
             }
         }
         if t.knockout && added > 0 {
-            pile.outlined.extend(knockout(t, glyph_ink));
+            if kicad_silk {
+                pile.knockouts.extend(knockout(t, glyph_ink));
+            } else {
+                pile.outlined.extend(knockout(t, glyph_ink));
+            }
         }
         budget = budget.saturating_sub(added.saturating_add(failed));
         if added > 0 {
@@ -2196,19 +2203,28 @@ fn overlays_with_system_fonts_and_budget(
             // Silkscreen is not printed over holes, via caps, or the mask openings.
             // We thin ink before clipping, then remove any extra points the cuts leave.
             // Both passes precede the split, so its shared mask edges stay exact.
-            let text = f.silk.outlined_union();
-            let united = if kicad && !f.silk.strokes.is_empty() {
+            let mut text = f.silk.outlined_union();
+            let united = if kicad && !(f.silk.strokes.is_empty() && f.silk.knockouts.is_empty()) {
                 // KiCad clips the united text ink by the drills; its STEP writer then
                 // simplifies the clipped outline (drill edges become drill circles where
-                // four of their vertices run in a row). The other silkscreen shapes keep
-                // their own models.
-                let strokes = spatial::union(&MultiPolygon::new(f.silk.strokes.clone()))
-                    .difference_fast(&ink_holes.union());
-                f.silk.union().union_fast(&step_outline::step_outline(
-                    &strokes,
-                    sign < 0.0,
-                    &geometry,
-                ))
+                // four of their vertices run in a row). Knockout texts are cut from their
+                // boxes before that and go through the same writer. The other silkscreen
+                // shapes keep their own models.
+                let holes = ink_holes.union();
+                let mut united = f.silk.union();
+                for (knockout, pile) in [(false, &f.silk.strokes), (true, &f.silk.knockouts)] {
+                    if pile.is_empty() {
+                        continue;
+                    }
+                    let ink =
+                        spatial::union(&MultiPolygon::new(pile.clone())).difference_fast(&holes);
+                    let written = step_outline::step_outline(&ink, knockout, sign < 0.0, &geometry);
+                    if knockout {
+                        text = text.union_fast(&written);
+                    }
+                    united = united.union_fast(&written);
+                }
+                united
             } else {
                 f.silk.union()
             };
@@ -2385,7 +2401,7 @@ fn overlays_with_system_fonts_and_budget(
             ] {
                 let Some(shape) = shape else { continue };
                 built.push(Built {
-                    text: f.silk.outlined_union(),
+                    text: text.clone(),
                     ..plain(
                         name,
                         "silkscreen",

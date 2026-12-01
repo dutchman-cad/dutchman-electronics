@@ -25,12 +25,11 @@ We retain the failures below under the unchanged comparison limits. We summarize
 | pad-shapes-turned | silkscreen bottom | 0.020003 | 0.134 | reference to module | (138.672614, -119.399832) → (138.652612, -119.399743) |
 | silkscreen | silkscreen top | 0.018112 | 0.074 | reference to module | (132.697144, -121.265348) → (132.697144, -121.283460) |
 | text-justify | silkscreen top | 0.015542 | 0.001 | module to reference | (167.106816, -448.045361) → (167.105293, -448.060828) |
-| text-knockout | silkscreen bottom | 0.010814 | 0.171 | reference to module | (324.208409, -385.955815) → (324.203634, -385.946112) |
-| text-knockout | silkscreen top | 0.019795 | 0.277 | reference to module | (328.428362, -264.958311) → (328.418547, -264.941122) |
+| text-knockout | silkscreen top | 0.012325 | 0.005 | module to reference | (265.791665, -354.545780) → (265.797156, -354.556814) |
 | text-plain | silkscreen bottom | 0.021031 | 0.027 | reference to module | (324.061170, -386.678078) → (324.061251, -386.657046) |
 | text-plain | silkscreen top | 0.015362 | 0.000 | reference to module | (115.614550, -384.699810) → (115.614453, -384.715172) |
 | text-strings | silkscreen top | 0.050189 | 0.296 | reference to module | (112.423871, -136.070955) → (112.474060, -136.070955) |
-| text-sweep-knockout | silkscreen top | 0.071643 | 0.253 | reference to module | (175.664071, -385.390568) → (175.735714, -385.390568) |
+| text-sweep-knockout | silkscreen top | 0.029675 | 0.011 | module to reference | (176.436666, -387.460089) → (176.436666, -387.430414) |
 | text-sweep-plain | silkscreen top | 0.030876 | 0.002 | reference to module | (266.424839, -387.483791) → (266.424920, -387.452915) |
 | user-like-edge | silkscreen bottom | 0.020494 | 0.384 | reference to module | (139.507260, -132.931242) → (139.507168, -132.951736) |
 | user-like-edge | silkscreen top | 0.020595 | 0.006 | reference to module | (110.463682, -127.361159) → (110.463590, -127.381754) |
@@ -48,8 +47,16 @@ text-justify bottom). The bottom silkscreen of k10-copper-shapes,
 k10-oval-drills, k10-footprint-zone and k10-mask-shapes held one footprint
 Reference at 150 on a flipped footprint; with footprint texts turned upright
 as KiCad draws them ([text metrics](kicad-text-metrics.md), "Footprint texts
-read upright") and this simplification, those four pass too. No passing row
-fails now: 310 PASS / 32 FAIL over 342 rows, from 279 / 63.
+read upright") and this simplification, those four pass too. That gave
+310 PASS / 32 FAIL over 342 rows, from 279 / 63.
+
+Knockout texts now go through the same simplification after their raw stroke
+ink is cut out of the box, and the box grows the raw ink's bounds
+([knockout texts](kicad-step-outline.md#knockout-texts)). That fixed
+text-knockout's bottom silkscreen (Hausdorff 0.010814 to 0.007459 mm, area
+0.171 to 0.001 %) and brought the other two knockout rows' areas to 0.005 and
+0.011 % (from 0.277 and 0.253 %); 14 fewer per-text cells of the knockout
+boards fail their area check. No passing row fails: 311 PASS / 31 FAIL.
 
 The remaining silkscreen text rows have these causes:
 
@@ -68,9 +75,23 @@ The remaining silkscreen text rows have these causes:
   The drill cuts match KiCad's vertex for vertex, but the J's hook circle
   starts at a different kept vertex next to the cut, so a circle KiCad writes
   is missing.
-- **Knockout text** keeps its per-stroke model (text-knockout rows,
-  text-sweep-knockout).
-- **embedded-font** is TrueType outline shaping, not stroke text.
+- **Knockout text** (text-knockout top, text-sweep-knockout) now fails only
+  where the plain text does, by the circles the rules choose. On
+  text-sweep-knockout our rules write one circle (radius 0.866 mm) across the
+  bottom of the size-3 g that KiCad writes as three lines, 0.0297 mm below
+  them; the same g on text-sweep-plain is a circle in KiCad's export, but the
+  knockout walks it the other way round and keeps a different vertex at its
+  end. Applied to KiCad's own polygon, the rules reproduce this ring's other
+  edges. On text-knockout's top, our circle through the bold g's upper bowl
+  stands 0.012 mm off KiCad's two lines there; KiCad's own polygon gives the
+  lines, so our raw polygon of that bold g differs from KiCad's near the
+  run's end.
+- **embedded-font** is not the STEP writer's simplification: KiCad's glyph
+  of the regular "l" is 0.7 % shorter than the font's outline (its top at the
+  font's ascender, 1556 units, instead of the glyph's 1567), which is the
+  whole 0.015 mm worst point ([TrueType glyph
+  outlines](kicad-step-outline.md#truetype-glyph-outlines)). It looks like the
+  font's hinting, which we do not reproduce.
 - **k10 bottom silkscreen at 0.33 to 0.37 mm** (copper-shapes, oval-drills,
   footprint-zone, mask-shapes) is text placement, tracked separately.
 

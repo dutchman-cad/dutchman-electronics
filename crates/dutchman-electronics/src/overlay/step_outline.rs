@@ -2,8 +2,9 @@
 //!
 //! KiCad unites the raw stroke polygons of a silkscreen layer. Its STEP writer then
 //! simplifies every ring: a greedy chord pass, then circles through short runs of the
-//! surviving vertices. We measured these rules on KiCad 10 STEP exports of our own test
-//! boards only; see docs/kicad-step-outline.md.
+//! surviving vertices. Knockout texts go through the same writer after their ink is cut from
+//! the box. We measured these rules on KiCad 10 STEP exports of our own test boards only; see
+//! docs/kicad-step-outline.md.
 use super::{arcs, Coord, Geometry, LineString, MultiPolygon, Point, Polygon};
 use geo::Validation;
 use std::f64::consts::PI;
@@ -332,8 +333,15 @@ fn signed_area(points: &[Coord]) -> f64 {
 }
 
 /// One ring as KiCad's STEP writes it. Outlines run clockwise and holes counter-clockwise
-/// (Y up), starting next to the topmost vertex. `None` leaves the ring as it was.
-fn written(ring: &LineString, hole: bool, bottom: bool, geometry: &Geometry) -> Option<Vec<Coord>> {
+/// (Y up), starting next to the topmost vertex. `knockout` marks a knockout text's shape,
+/// whose holes are the ink. `None` leaves the ring as it was.
+fn written(
+    ring: &LineString,
+    hole: bool,
+    knockout: bool,
+    bottom: bool,
+    geometry: &Geometry,
+) -> Option<Vec<Coord>> {
     let mut points: Vec<Coord> = ring.0.clone();
     if points.len() > 1 && points.first() == points.last() {
         points.pop();
@@ -364,8 +372,9 @@ fn written(ring: &LineString, hole: bool, bottom: bool, geometry: &Geometry) -> 
         last_top = (last_top + 1) % n;
         steps += 1;
     }
-    // Measured: outlines start two vertices before the end of the top row, holes at it.
-    let first = if hole {
+    // Measured: a ring around ink (an outline, or a knockout's hole) starts two vertices
+    // before the end of the top row; a ring around a gap in the ink starts at it.
+    let first = if hole != knockout {
         last_top
     } else {
         (last_top + n - 2) % n
@@ -396,9 +405,11 @@ fn written(ring: &LineString, hole: bool, bottom: bool, geometry: &Geometry) -> 
     Some(out)
 }
 
-/// The united silkscreen stroke ink as KiCad's STEP writer simplifies it.
+/// The united silkscreen stroke ink, or the united knockout boxes with their ink cut out
+/// (`knockout`), as KiCad's STEP writer simplifies it.
 pub(super) fn step_outline(
     shape: &MultiPolygon,
+    knockout: bool,
     bottom: bool,
     geometry: &Geometry,
 ) -> MultiPolygon {
@@ -414,14 +425,14 @@ pub(super) fn step_outline(
         .0
         .iter()
         .map(|p| {
-            let exterior = written(p.exterior(), false, bottom, geometry)
+            let exterior = written(p.exterior(), false, knockout, bottom, geometry)
                 .map(LineString::from)
                 .unwrap_or_else(|| p.exterior().clone());
             let holes = p
                 .interiors()
                 .iter()
                 .map(|h| {
-                    written(h, true, bottom, geometry)
+                    written(h, true, knockout, bottom, geometry)
                         .map(|mut r| {
                             r.reverse();
                             LineString::from(r)
@@ -479,7 +490,7 @@ mod tests {
             (109.2, -124.9),
             (109.9, -124.9),
         ];
-        let out = written(&ring(&hook), false, false, &geometry()).unwrap();
+        let out = written(&ring(&hook), false, false, false, &geometry()).unwrap();
         let (cx, cy, r) = (109.523809, -124.824919, 0.317422);
         assert!(on_circle(&out, cx, cy, r) >= 8, "{out:?}");
         // KiCad's highest exported point there is (109.540898, -124.507957); the straight
@@ -489,10 +500,38 @@ mod tests {
     }
 
     #[test]
+    fn a_knockout_hole_is_written_like_the_ink_outline_it_cuts() {
+        // Our CC0 silk-plain-O and silk-knockout-O boards differ only in the knockout flag;
+        // KiCad 10.0.8 writes the knockout's ink hole with the plain text outline's circles.
+        let hook = ring(&[
+            (109.741519, -124.602051),
+            (109.701073, -124.561605),
+            (109.628101, -124.525119),
+            (109.419516, -124.525119),
+            (109.346544, -124.561605),
+            (109.313271, -124.594878),
+            (109.2, -124.9),
+            (109.9, -124.9),
+        ]);
+        let same = |a: &[Coord], b: &[Coord]| {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|p| b.iter().any(|q| (p.x - q.x).hypot(p.y - q.y) < 1e-9))
+        };
+        let outline = written(&hook, false, false, false, &geometry()).unwrap();
+        let hole = written(&hook, true, true, false, &geometry()).unwrap();
+        assert!(same(&outline, &hole), "{outline:?} {hole:?}");
+        // A plain text's hole starts at the end of the top row and keeps no circle here.
+        let plain_hole = written(&hook, true, false, false, &geometry()).unwrap();
+        assert!(!same(&outline, &plain_hole));
+        assert_eq!(plain_hole.len(), 8);
+    }
+
+    #[test]
     fn corners_and_long_sides_stay_lines() {
         // A rectangle's corners are concyclic too, but turn 90 degrees.
         let square = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)];
-        let out = written(&ring(&square), false, false, &geometry()).unwrap();
+        let out = written(&ring(&square), false, false, false, &geometry()).unwrap();
         assert_eq!(out.len(), 4, "{out:?}");
         // A line's long side with one cap facet at each end: concyclic, gentle turns,
         // but the chords differ by far more than four times.
@@ -504,7 +543,7 @@ mod tests {
             (5.0, -0.35),
             (0.0, -0.35),
         ];
-        let out = written(&ring(&side), false, false, &geometry()).unwrap();
+        let out = written(&ring(&side), false, false, false, &geometry()).unwrap();
         assert_eq!(out.len(), 6, "{out:?}");
     }
 
@@ -518,7 +557,7 @@ mod tests {
             (1.0, 0.0),
             (0.5, -0.0031),
         ];
-        let out = written(&ring(&points), false, false, &geometry()).unwrap();
+        let out = written(&ring(&points), false, false, false, &geometry()).unwrap();
         assert!(!out.iter().any(|p| (p.y - 1.0029).abs() < 1e-9));
         assert!(out.iter().any(|p| (p.y + 0.0031).abs() < 1e-9));
     }
@@ -530,7 +569,7 @@ mod tests {
             vec![(0.0, 0.0), (1.0, 1.0)],
         ] {
             let shape = MultiPolygon::new(vec![Polygon::new(ring(&bad), vec![])]);
-            let out = step_outline(&shape, false, &geometry());
+            let out = step_outline(&shape, false, false, &geometry());
             assert!(out.0.len() <= shape.0.len());
         }
     }

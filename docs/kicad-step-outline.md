@@ -117,9 +117,57 @@ the k10 text rows whose ink was 0.7 to 1.2 % small. Silkscreen circular-edge
 failures drop from 80 to 72. The remaining rows are listed in
 [the residuals](kicad-layer-residuals.md).
 
+## Knockout texts
+
+A knockout text goes through the same writer after its ink is cut out of its
+box. Our CC0 boards silk-plain-O and silk-knockout-O differ only in the
+knockout flag of one default-font O (size 2 mm, pen 0.15 mm). In KiCad 10.0.8's
+STEP export of the knockout board:
+
+- The box runs from (124.036111, -111.214660) to (125.963888, -108.620216):
+  the bounds of the raw ink polygon grown by the knockout margin (a ninth of
+  the text height here; see [text metrics](kicad-text-metrics.md)). On
+  our knockout text boards the box we grew from round pen ends stood 0.0038
+  to 0.005 mm too far out where a stroke end bounds the text, because the raw
+  polygon's half-step cap vertices stop short of the round end.
+- The ink hole is written like the plain board's ink outline: the same
+  circles of radius 0.721513 mm at the top and bottom, the same lines on the
+  sides. Its kept vertices are the mirror image of the plain outline's (from
+  (124.571763, -108.954924) to (125.420789, -108.949557) instead of from
+  (124.579209, -108.949557) to (125.428233, -108.954922)), because a hole runs
+  the other way round. The filled island in the O's counter has exactly the
+  edges of the plain board's counter (two circles of radius 2.069610 mm). So
+  the simplification runs after the subtraction, on the rings of the knockout
+  shape.
+- The start rule follows what a ring bounds, not whether it is an outline or
+  a hole: a ring around ink (the knockout's ink holes) starts two vertices
+  before the end of its top row, and a ring around a gap in the ink (the box,
+  the counter islands) starts at that end.
+
+Applied to KiCad's own polygon of our knockout text boards, the rules
+reproduce every STEP edge of 257 of the 288 rings of text-sweep-knockout, 270
+of 292 on text-knockout's top and 16 of 18 on its bottom. The rings they miss
+are the cases listed under "What the rules do not reproduce", as for plain
+text.
+
+## TrueType glyph outlines
+
+KiCad's STEP writer simplifies the outline of an embedded TrueType font's
+glyphs too (our CC0 embedded-font board: 42 circles among 719 edges on the
+top silkscreen), but the glyph polygon it starts from is not the font's
+outline. Its curves are flattened into far fewer vertices than ours (22
+against 44 for the "l" of DejaVu Sans Mono), and the regular "l" is 0.7 %
+shorter than its outline in the font: its top is at 1556 font units (the
+font's ascender, where the "d" ends) instead of the glyph's 1567, and every
+other height of that glyph shrinks by the same ratio (the serif at 1413
+instead of 1423). The bold "l", whose outline ends at 1556, is not changed.
+That is the whole 0.015 mm worst point of the embedded-font row. It looks
+like the font's hinting, which we do not reproduce; the package keeps the
+font's own outline.
+
 ## Scope in the package
 
 The package applies these rules to KiCad stroke-font text on the silkscreen
-layers (not to knockout texts, whose boxes keep their own model). Silkscreen
-lines, arcs, circles and filled shapes keep their earlier measured models;
-they already matched KiCad within the comparison limits.
+layers, plain and knockout. Silkscreen lines, arcs, circles and filled shapes,
+and TrueType glyph outlines, keep their earlier measured models; the shapes
+already matched KiCad within the comparison limits.
