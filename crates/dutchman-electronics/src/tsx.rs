@@ -129,7 +129,7 @@ pub(crate) fn source(
             if !dist.is_file() {
                 return Err(format!(
                     "expected Circuit JSON at {}; run `tsci build` to create it",
-                    dist.display()
+                    plain_display(&dist)
                 ));
             }
             Ok((
@@ -162,6 +162,18 @@ fn load_with(
     Ok((bytes, source, Vec::new()))
 }
 
+/// A path as people type it: Windows canonical paths drop their `\\?\` verbatim prefix.
+fn plain_display(path: &Path) -> String {
+    let text = path.display().to_string();
+    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{share}")
+    } else if let Some(local) = text.strip_prefix(r"\\?\") {
+        local.to_string()
+    } else {
+        text
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,6 +187,12 @@ mod tests {
         assert!(error.contains(".circuit.json"));
     }
     #[test]
+    fn windows_verbatim_prefixes_are_not_shown() {
+        assert_eq!(plain_display(Path::new(r"\\?\C:\p\x.json")), r"C:\p\x.json");
+        assert_eq!(plain_display(Path::new(r"\\?\UNC\srv\s\x")), r"\\srv\s\x");
+        assert_eq!(plain_display(Path::new("/a/b")), "/a/b");
+    }
+    #[test]
     fn modes_choose_one_source_and_never_write_dist() -> Result<(), Box<dyn std::error::Error>> {
         use crate::package::TscircuitMode::{Build, FollowBuild};
         let root = std::env::temp_dir().join(format!("de-tsci-modes-{}", std::process::id()));
@@ -185,9 +203,13 @@ mod tests {
             // Follow mode must not inspect unresolved source imports.
             std::fs::write(&entry, "import './missing'")?;
             let dist = root.join("dist").join("sub").join("b").join("circuit.json");
+            let dist_tail = Path::new("dist").join("sub").join("b").join("circuit.json");
             let error =
                 load_with(&entry, Some(FollowBuild), |_| panic!("must not compile")).unwrap_err();
-            assert!(error.contains(&dist.display().to_string()));
+            // The entry is canonicalized (a different temp prefix on macOS, a verbatim
+            // prefix on Windows), so check the project-relative tail and the plain form.
+            assert!(error.contains(&format!("{}; run", dist_tail.display())));
+            assert!(!error.contains(r"\\?\"));
             assert!(error.contains("run `tsci build`"));
             for mode in [None, Some(Build)] {
                 let (bytes, source, _) = load_with(&entry, mode, |_| Ok(b"exported".to_vec()))?;

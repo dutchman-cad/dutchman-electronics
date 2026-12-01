@@ -790,6 +790,14 @@ thread_local! { static SERIAL_EXPORT: std::cell::Cell<bool> = const { std::cell:
 fn areas_with_arcs(shape: &MultiPolygon, sources: Option<&arcs::Sources>) -> Vec<Value> {
     areas_with_fill_arcs(shape, sources, false)
 }
+fn to_nanometers(points: &mut [[f64; 2]]) {
+    for p in points {
+        for v in p.iter_mut() {
+            *v = (*v * 1e9).round() / 1e9;
+        }
+    }
+}
+
 fn areas_with_fill_arcs(
     shape: &MultiPolygon,
     sources: Option<&arcs::Sources>,
@@ -846,6 +854,11 @@ fn areas_with_fill_arcs(
                     .collect();
                 arcs::tests::check_snaps(&original, &outer, &holes, &checked_outer, &checked_holes);
             }
+            // Snapped rim points come from sin/cos, whose last bit differs between
+            // platform math libraries; a 1 nm grid keeps the package bytes the same on
+            // every platform. Points already on the 1 µm grid are unchanged.
+            to_nanometers(&mut outer);
+            holes.iter_mut().for_each(|h| to_nanometers(h));
             let mut area = json!({ "outer": outer, "holes": holes });
             if !outer_arcs.is_empty() || holes_arcs.iter().any(|h| !h.is_empty()) {
                 if let Some(map) = area.as_object_mut() {
