@@ -5,17 +5,12 @@ We retain the failures below under the unchanged comparison limits. We summarize
 | Board | Layer | Hausdorff mm | Net area difference % | Worst direction | Worst reference/package boundary points |
 |---|---|---:|---:|---|---|
 | embedded-font | silkscreen top | 0.014991 | 0.045 | module to reference | (117.611161, -108.689147) → (117.610240, -108.704110) |
-| k10-padstack | silkscreen bottom | 0.025272 | 0.511 | reference to module | (124.347245, -121.214380) → (124.347245, -121.239652) |
 | k10-text-vars | copper top | 0.016955 | 0.991 | reference to module | (109.316416, -159.800415) → (109.316416, -159.783460) |
-| k10-text-vars | silkscreen bottom | 0.025272 | 0.056 | reference to module | (169.528673, -149.214380) → (169.528673, -149.239652) |
-| k10-text-vars | silkscreen top | 0.035031 | 0.023 | reference to module | (164.563360, -125.761353) → (164.528329, -125.761353) |
+| k10-text-vars | silkscreen bottom | 0.012087 | 0.012 | reference to module | (140.978810, -174.370948) → (140.970263, -174.362401) |
+| k10-text-vars | silkscreen top | 0.011473 | 0.016 | reference to module | (111.161679, -152.367711) → (111.169791, -152.359598) |
 | pad-arcs | copper top | 1.100482 | 14.182 | module to reference | (118.928394, -108.980094) → (118.175063, -108.177877) |
 | text-justify | silkscreen top | 0.015542 | 0.001 | module to reference | (167.106816, -448.045361) → (167.105293, -448.060828) |
 | text-strings | silkscreen top | 0.011943 | 0.004 | reference to module | (131.550793, -184.727333) → (131.542348, -184.718887) |
-| user-like-edge | silkscreen bottom | 0.019969 | 0.310 | reference to module | (139.507260, -132.931242) → (139.507260, -132.951211) |
-| user-like-edge | silkscreen top | 0.020052 | 0.012 | reference to module | (110.463682, -127.361159) → (110.463682, -127.381211) |
-| user-like | silkscreen bottom | 0.019969 | 0.310 | reference to module | (139.507260, -132.931242) → (139.507260, -132.951211) |
-| user-like | silkscreen top | 0.020052 | 0.012 | reference to module | (110.463682, -127.361159) → (110.463682, -127.381211) |
 
 Silkscreen text follows KiCad's STEP outline simplification
 ([its rules](kicad-step-outline.md)): the united stroke ink loses the vertices
@@ -36,25 +31,23 @@ a flipped footprint; with footprint texts turned upright as KiCad draws them
 pass too. Knockout texts go through the same writer after their raw stroke ink
 is cut out of a box grown from the raw ink's bounds
 ([knockout texts](kicad-step-outline.md#knockout-texts)); with the remeasured
-rules all three knockout rows pass. No passing row fails now: 330 PASS / 12 FAIL
-over 342 rows, from 310 / 32.
+rules all three knockout rows pass. Starting the circle pass two kept vertices
+before the end of the kept ring's top row, or at a corner after that vertex,
+and stopping the circle over the seam at the chord pass's start (measured on
+our CC0 silk-start boards), fixed the silkscreen of k10-padstack bottom and of
+user-like and user-like-edge (both sides). No passing row fails now: 335 PASS /
+7 FAIL over 342 rows, from 310 / 32.
 
 The remaining silkscreen text rows have these causes:
 
-- **The start of the circle over a ring's top** (k10-padstack bottom,
-  k10-text-vars top and bottom, user-like and user-like-edge). Each worst point
-  is on the circle KiCad writes across the start of a round glyph's ring (at
-  the glyph's top, or at its side where the text is turned). Our circle there starts one or two kept
-  vertices from KiCad's, so it ends elsewhere and lies 0.020 to 0.035 mm off.
-  KiCad starts it at different distances before the ring's start on different
-  glyphs, and no rule we tried picks all of them (see
-  [the outline rules](kicad-step-outline.md), "What the rules do not
-  reproduce").
-- **Glyph outlines** (text-justify top, text-strings top). Started from KiCad's own
-  polygon, the rules reproduce every STEP edge of the rings at these worst
-  points, so the difference is in our united stroke outline: on text-justify
-  the top of one stroke end lies 0.015 mm above KiCad's, on text-strings one
-  small round glyph differs by 0.012 mm.
+- **Glyph outlines** (text-justify top, text-strings top, k10-text-vars top and
+  bottom). Started from KiCad's own polygon, the rules reproduce every STEP
+  edge of the rings at these worst points, so the difference is in our united
+  stroke outline: on text-justify the top of one stroke end lies 0.015 mm
+  above KiCad's; on text-strings and both sides of k10-text-vars the worst
+  point is on the same small closed glyph, 0.34 mm across, whose outline
+  KiCad writes as four broad circles (radius 0.22 to 0.23 mm) and ours as
+  straight sides with round corners, 0.011 to 0.012 mm apart.
 - **embedded-font** is TrueType outline shaping, not stroke text. KiCad's
   regular "l" glyph is 0.7 % shorter than the font's outline, which looks like
   hinting; we keep the font's outline (see

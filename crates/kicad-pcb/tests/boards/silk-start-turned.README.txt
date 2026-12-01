@@ -1,0 +1,16 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Original synthetic board written by fixtures/kicad/silk_start_probe.py.
+50 by 40 mm rectangle from (100,100) to (150,140); thickness 1.6 mm.
+Coordinates are KiCad page coordinates, Y down; neutral model negates Y.
+The 62 glyphs 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz of KiCad's default stroke font, one per text,
+in that order on F.SilkS (turned 90 degrees), size 1 mm, pen 0.15 mm, ten to a
+row from (103, 103), 3.5 mm apart in both directions.
+Measured with KiCad 10.0.8 STEP export on December 1, 2026.
+
+On the turned a, h, m and n the kept top row ends at the vertex where the chord pass
+starts, and that vertex is a corner (a long straight side meets a short cap chord):
+KiCad starts the circle pass there, so the cap after it is one circle and the two
+edges before it stay lines. Every other ring gets KiCad's edges with the circle pass
+started two kept vertices before the end of its top row, except the a's counter,
+where KiCad's STEP export has a vertex that KiCad's own polygon of the layer lacks.
