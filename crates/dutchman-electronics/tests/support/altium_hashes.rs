@@ -53,10 +53,16 @@ pub fn hashes() -> Result<BTreeMap<String, BTreeMap<String, String>>, Box<dyn st
         ] {
             let mut pkg = package::build_selected(&path, &bytes, &[], &[], &selection)
                 .map_err(|e| format!("{relative}/{mode}: {e}"))?;
-            pkg.files.push((
-                package::MANIFEST_FILE.into(),
-                serde_json::to_vec_pretty(&pkg.manifest)?,
-            ));
+            let manifest = serde_json::to_vec_pretty(&pkg.manifest)?;
+            // ALTIUM_DUMP_DIR keeps each manifest so a platform difference can be read, not
+            // only seen as a changed hash (CI uploads it when the identity test fails).
+            if let Some(dir) = std::env::var_os("ALTIUM_DUMP_DIR") {
+                let file =
+                    Path::new(&dir).join(format!("{}-{mode}.json", relative.replace('/', "_")));
+                std::fs::create_dir_all(&dir)?;
+                std::fs::write(file, &manifest)?;
+            }
+            pkg.files.push((package::MANIFEST_FILE.into(), manifest));
             let files = pkg
                 .files
                 .into_iter()

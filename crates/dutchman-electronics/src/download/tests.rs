@@ -359,22 +359,34 @@ fn the_cache_folder_follows_the_platform() {
         }
     };
     let linux = cache_dir_in("linux", &env(&[("HOME", "/home/u")]));
-    assert_eq!(linux, Some(PathBuf::from("/home/u/.cache/dutchman/models")));
-    let xdg = cache_dir_in(
-        "linux",
-        &env(&[("HOME", "/home/u"), ("XDG_CACHE_HOME", "/x/c")]),
-    );
-    assert_eq!(xdg, Some(PathBuf::from("/x/c/dutchman/models")));
+    // Expected paths are joined so the host's separator is used, as the code does.
+    let under = |base: &str, parts: &[&str]| {
+        let mut p = PathBuf::from(base);
+        for part in parts {
+            p.push(part);
+        }
+        Some(p)
+    };
+    let home_cache = under("/home/u", &[".cache", "dutchman", "models"]);
+    assert_eq!(linux, home_cache);
+    // "/x/c" is absolute only on Unix hosts; Windows needs a drive or share.
+    if cfg!(unix) {
+        let xdg = cache_dir_in(
+            "linux",
+            &env(&[("HOME", "/home/u"), ("XDG_CACHE_HOME", "/x/c")]),
+        );
+        assert_eq!(xdg, under("/x/c", &["dutchman", "models"]));
+    }
     // A relative XDG_CACHE_HOME is ignored, as the specification says.
     let rel = cache_dir_in(
         "linux",
         &env(&[("HOME", "/home/u"), ("XDG_CACHE_HOME", "c")]),
     );
-    assert_eq!(rel, Some(PathBuf::from("/home/u/.cache/dutchman/models")));
+    assert_eq!(rel, home_cache);
     let mac = cache_dir_in("macos", &env(&[("HOME", "/Users/u")]));
     assert_eq!(
         mac,
-        Some(PathBuf::from("/Users/u/Library/Caches/dutchman/models"))
+        under("/Users/u", &["Library", "Caches", "dutchman", "models"])
     );
     let win = cache_dir_in(
         "windows",
