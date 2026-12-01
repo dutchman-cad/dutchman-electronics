@@ -23,8 +23,9 @@ const SHARP_TURN_DEG: f64 = 30.0;
 const LONG_CHORD: f64 = 0.1;
 /// Fewest surviving vertices on one circle.
 const MIN_VERTICES: usize = 4;
-/// The circle pass starts this many raw vertices before the chord pass's start.
-const CIRCLE_LEAD: usize = 3;
+/// The circle pass starts at most this many kept vertices before the end of the kept ring's top
+/// row.
+const CIRCLE_LEAD: usize = 2;
 /// Rings with more vertices are left as they are; runs are bounded too.
 const MAX_RING: usize = 20_000;
 const MAX_RUN: usize = 256;
@@ -73,6 +74,33 @@ fn off(c: Circle, q: Coord) -> f64 {
 
 fn length(a: Coord, b: Coord) -> f64 {
     (b.x - a.x).hypot(b.y - a.y)
+}
+
+/// How far the ring turns at `v`, coming from `u` and going on to `w`, in degrees (unsigned).
+fn turn_deg(u: Coord, v: Coord, w: Coord) -> f64 {
+    let turn = ((w.y - v.y).atan2(w.x - v.x) - (v.y - u.y).atan2(v.x - u.x) + PI)
+        .rem_euclid(2.0 * PI)
+        - PI;
+    turn.abs().to_degrees()
+}
+
+/// Whether no circle can run through kept vertex `k` (its neighbors wrap round the ring): the
+/// ring goes straight there, turns too sharply, or one of its two chords is more than
+/// `MAX_RATIO` times the other.
+fn corner(points: &[Coord], k: usize) -> bool {
+    let m = points.len();
+    let at = |i: usize| i.checked_rem(m).and_then(|i| points.get(i)).copied();
+    let (Some(u), Some(v), Some(w)) = (at(k + m - 1), at(k), at(k + 1)) else {
+        return true;
+    };
+    let (a, b) = (length(u, v), length(v, w));
+    let cross = (v.x - u.x) * (w.y - v.y) - (v.y - u.y) * (w.x - v.x);
+    let turn = turn_deg(u, v, w);
+    cross == 0.0
+        || b > MAX_RATIO * a
+        || a > MAX_RATIO * b
+        || turn > MAX_TURN_DEG
+        || (turn >= SHARP_TURN_DEG && a.max(b) >= LONG_CHORD)
 }
 
 /// One written edge, as indices into the ring (they may run past its length, wrapping).
@@ -166,10 +194,7 @@ impl Ring<'_> {
                     return None;
                 }
                 sign = cross;
-                let turn = ((w.y - v.y).atan2(w.x - v.x) - (v.y - u.y).atan2(v.x - u.x) + PI)
-                    .rem_euclid(2.0 * PI)
-                    - PI;
-                let turn = turn.abs().to_degrees();
+                let turn = turn_deg(*u, *v, *w);
                 if turn > MAX_TURN_DEG {
                     return None;
                 }
@@ -189,8 +214,9 @@ impl Ring<'_> {
 
     /// KiCad's written edges for the kept vertices, in order, closing the ring. A circle is
     /// grown as far as it qualifies; the edge after a circle is always a line. A circle that
-    /// reaches the end of the ring may run on over the lines the ring began with.
-    fn edges(&self, kept: &[usize]) -> Option<Vec<Edge>> {
+    /// reaches the end of the ring may run on over the lines the ring began with, but not past
+    /// the kept position `seam` (where the chord pass started) when it is known.
+    fn edges(&self, kept: &[usize], seam: Option<usize>) -> Option<Vec<Edge>> {
         let last = kept.len().checked_sub(1)?;
         let n = self.points.len();
         // Kept position `i` as a ring index; past `last` it wraps onto the ring's start.
@@ -209,7 +235,8 @@ impl Ring<'_> {
                 Edge::Arc { .. } => Some(*s),
                 Edge::Line(_) => None,
             });
-            let limit = last + first_arc.unwrap_or(0);
+            let over = first_arc.unwrap_or(0);
+            let limit = last + seam.map_or(over, |s| over.min(s));
             let mut best = None;
             let mut b = a + MIN_VERTICES - 1;
             while b <= limit && b - a <= MAX_RUN {
@@ -350,11 +377,50 @@ fn chord_start(points: &[Coord], hole: bool) -> Option<usize> {
     Some(if hole && row >= 2 { end } else { (end + 1) % n })
 }
 
+/// Where KiCad's circle pass starts in a ring of kept vertices: `CIRCLE_LEAD` kept vertices
+/// before the end of the ring's top row (the row `chord_start` picks), or, when no circle can
+/// run through one of the vertices after that one up to the row's end, at the last such
+/// vertex. (Measured on our CC0 boards; see docs/kicad-step-outline.md.)
+fn circle_start(kept: &[Coord]) -> usize {
+    let m = kept.len();
+    if m < 3 {
+        return 0;
+    }
+    let Some(end) = chord_start(kept, false).map(|after| (after + m - 1) % m) else {
+        return 0;
+    };
+    let mut start = (end + m - CIRCLE_LEAD) % m;
+    for back in (0..CIRCLE_LEAD).rev() {
+        let k = (end + m - back) % m;
+        if corner(kept, k) {
+            start = k;
+        }
+    }
+    start
+}
+
+/// A ring after KiCad's chord pass, starting where the circle pass starts, and the position in
+/// it of the vertex where the chord pass started (`None` when unknown).
+struct Chorded {
+    points: Vec<Coord>,
+    seam: Option<usize>,
+}
+
+/// A ring of kept vertices that begins where the chord pass started, turned to begin where the
+/// circle pass starts.
+fn from_seam(mut points: Vec<Coord>) -> Chorded {
+    let m = points.len();
+    let start = circle_start(&points);
+    points.rotate_left(start);
+    let seam = m.checked_sub(start).and_then(|s| s.checked_rem(m));
+    Chorded { points, seam }
+}
+
 /// A ring after KiCad's chord pass: outlines clockwise and holes counter-clockwise (Y up),
 /// starting where the circle pass starts. `knockout` marks a knockout text's shape, whose
 /// holes are the ink: a ring around ink starts as an outline does, a ring around a gap in
 /// the ink as a hole does. `None` leaves the ring as it was.
-fn chorded(ring: &LineString, hole: bool, knockout: bool) -> Option<Vec<Coord>> {
+fn chorded(ring: &LineString, hole: bool, knockout: bool) -> Option<Chorded> {
     let mut points: Vec<Coord> = ring.0.clone();
     if points.len() > 1 && points.first() == points.last() {
         points.pop();
@@ -371,30 +437,25 @@ fn chorded(ring: &LineString, hole: bool, knockout: bool) -> Option<Vec<Coord>> 
     let start = chord_start(&points, hole != knockout)?;
     points.rotate_left(start);
     let kept = chords(&points)?;
-    // The circle pass starts at the first kept vertex at most `CIRCLE_LEAD` raw vertices
-    // before the chord pass's start.
-    let lead = n.saturating_sub(CIRCLE_LEAD);
     let inner = kept.get(..kept.len().saturating_sub(1))?;
-    let shift = inner.iter().position(|&k| k >= lead).unwrap_or(0);
-    inner
+    let ring = inner
         .iter()
-        .cycle()
-        .skip(shift)
-        .take(inner.len())
         .map(|&k| points.get(k).copied())
-        .collect()
+        .collect::<Option<Vec<_>>>()?;
+    Some(from_seam(ring))
 }
 
 /// A chorded ring (every vertex kept, starting where the circle pass starts) as KiCad's STEP
-/// writer writes it, counter-clockwise. `None` when it is degenerate.
-fn circled(points: &[Coord], geometry: &Geometry) -> Option<Vec<Coord>> {
+/// writer writes it, counter-clockwise. `seam` is where the chord pass started in it, when
+/// known. `None` when it is degenerate.
+fn circled(points: &[Coord], seam: Option<usize>, geometry: &Geometry) -> Option<Vec<Coord>> {
     let n = points.len();
     if !(3..=MAX_RING).contains(&n) {
         return None;
     }
     let kept: Vec<usize> = (0..=n).collect();
     let ring = Ring { points };
-    let edges = ring.edges(&kept)?;
+    let edges = ring.edges(&kept, seam)?;
     let mut out = draw(&ring, &edges, geometry)?;
     // A ring that its circles would make cross itself (a drill leaving a sliver of a stroke)
     // is written with straight edges only (the drilled "J" of our CC0 silk-clip-drill board).
@@ -419,18 +480,21 @@ fn written(
     knockout: bool,
     geometry: &Geometry,
 ) -> Option<Vec<Coord>> {
-    circled(&chorded(ring, hole, knockout)?, geometry)
+    let c = chorded(ring, hole, knockout)?;
+    circled(&c.points, c.seam, geometry)
 }
 
 /// A ring of a drill-cut piece in KiCad's direction, starting at the circle-pass start of the
-/// ring it was cut from (`starts`). A piece without one starts as an uncut ring would, counting
-/// every vertex as kept.
+/// ring it was cut from (`starts`), with that ring's chord-pass start (`seams`) when the piece
+/// kept it. A piece without a circle-pass start starts as an uncut ring would, counting every
+/// vertex as kept.
 fn restarted(
     ring: &LineString,
     hole: bool,
     knockout: bool,
     starts: &[Coord],
-) -> Option<Vec<Coord>> {
+    seams: &[Coord],
+) -> Option<Chorded> {
     let mut points: Vec<Coord> = ring.0.clone();
     if points.len() > 1 && points.first() == points.last() {
         points.pop();
@@ -444,15 +508,21 @@ fn restarted(
     }
     let same =
         |a: &Coord, b: &Coord| (a.x - b.x).abs() < SAME_VERTEX && (a.y - b.y).abs() < SAME_VERTEX;
-    let first = match points
+    match points
         .iter()
         .position(|p| starts.iter().any(|s| same(p, s)))
     {
-        Some(k) => k,
-        None => (chord_start(&points, hole != knockout)? + n - CIRCLE_LEAD.min(n - 1)) % n,
-    };
-    points.rotate_left(first);
-    Some(points)
+        Some(first) => {
+            points.rotate_left(first);
+            let seam = points.iter().position(|p| seams.iter().any(|s| same(p, s)));
+            Some(Chorded { points, seam })
+        }
+        None => {
+            let start = chord_start(&points, hole != knockout)?;
+            points.rotate_left(start);
+            Some(from_seam(points))
+        }
+    }
 }
 
 fn overlaps(a: Rect, b: Rect) -> bool {
@@ -484,7 +554,7 @@ pub(super) fn step_outline(
     let mut polygons = Vec::new();
     for p in &shape.0 {
         let exterior = chorded(p.exterior(), false, knockout);
-        let holes: Vec<Option<Vec<Coord>>> = p
+        let holes: Vec<Option<Chorded>> = p
             .interiors()
             .iter()
             .map(|h| chorded(h, true, knockout))
@@ -498,8 +568,8 @@ pub(super) fn step_outline(
                 .collect(),
             None => Vec::new(),
         };
-        let written = |ring: Option<Vec<Coord>>, original: &LineString, hole: bool| {
-            ring.and_then(|r| circled(&r, geometry))
+        let written = |ring: Option<Chorded>, original: &LineString, hole: bool| {
+            ring.and_then(|r| circled(&r.points, r.seam, geometry))
                 .map(|mut r| {
                     if hole {
                         r.reverse();
@@ -520,10 +590,16 @@ pub(super) fn step_outline(
         let starts: Vec<Coord> = exterior
             .iter()
             .chain(holes.iter().flatten())
-            .filter_map(|r| r.first().copied())
+            .filter_map(|r| r.points.first().copied())
             .collect();
-        let ring = |r: Option<Vec<Coord>>, original: &LineString| {
-            r.map(LineString::from).unwrap_or_else(|| original.clone())
+        let seams: Vec<Coord> = exterior
+            .iter()
+            .chain(holes.iter().flatten())
+            .filter_map(|r| r.seam.and_then(|s| r.points.get(s)).copied())
+            .collect();
+        let ring = |r: Option<Chorded>, original: &LineString| {
+            r.map(|r| LineString::from(r.points))
+                .unwrap_or_else(|| original.clone())
         };
         let chorded_polygon = Polygon::new(
             ring(exterior, p.exterior()),
@@ -538,10 +614,10 @@ pub(super) fn step_outline(
             let holes = piece
                 .interiors()
                 .iter()
-                .map(|h| written(restarted(h, true, knockout, &starts), h, true))
+                .map(|h| written(restarted(h, true, knockout, &starts, &seams), h, true))
                 .collect();
             let exterior = written(
-                restarted(piece.exterior(), false, knockout, &starts),
+                restarted(piece.exterior(), false, knockout, &starts, &seams),
                 piece.exterior(),
                 false,
             );
@@ -843,6 +919,221 @@ mod tests {
         assert!(near(124.650470, -114.812248, 2e-6));
         // Where the drill crosses the uncut side.
         assert!(!near(124.651667, -115.189805, 1e-4));
+    }
+
+    /// The two ends of a written circle.
+    type Ends = ((f64, f64), (f64, f64));
+
+    /// Kept rings of our CC0 silk-start boards as KiCad 10 unites and chords them (KiCad's own
+    /// polygon, Y up), each beginning where the chord pass started, and the ends of the circles
+    /// KiCad's STEP export writes for them.
+    const UPRIGHT_N: [(f64, f64); 34] = [
+        (134.586060, -116.714593),
+        (134.712650, -116.776521),
+        (134.733748, -116.802230),
+        (134.787844, -116.916377),
+        (134.787844, -117.469451),
+        (134.776645, -117.496487),
+        (134.755953, -117.517179),
+        (134.728917, -117.528378),
+        (134.699653, -117.528378),
+        (134.672617, -117.517179),
+        (134.651925, -117.496487),
+        (134.639285, -117.454819),
+        (134.639285, -116.948714),
+        (134.610764, -116.891672),
+        (134.553723, -116.863152),
+        (134.446276, -116.863152),
+        (134.377760, -116.897410),
+        (134.360714, -116.914456),
+        (134.359273, -117.469451),
+        (134.348074, -117.496487),
+        (134.327382, -117.517179),
+        (134.300346, -117.528378),
+        (134.271082, -117.528378),
+        (134.244046, -117.517179),
+        (134.223354, -117.496487),
+        (134.210714, -117.454819),
+        (134.212155, -116.773520),
+        (134.223354, -116.746484),
+        (134.244046, -116.725792),
+        (134.271082, -116.714593),
+        (134.300346, -116.714593),
+        (134.327382, -116.725792),
+        (134.346783, -116.745193),
+        (134.413939, -116.714593),
+    ];
+    const UPRIGHT_N_CIRCLES: [Ends; 4] = [
+        ((134.346783, -116.745193), (134.244046, -116.725792)),
+        ((134.210714, -117.454819), (134.359273, -117.469451)),
+        ((134.639285, -117.454819), (134.755953, -117.517179)),
+        ((134.776645, -117.496487), (134.733748, -116.802230)),
+    ];
+    const UPRIGHT_8: [(f64, f64); 26] = [
+        (131.109870, -102.381260),
+        (131.237759, -102.444686),
+        (131.301212, -102.510216),
+        (131.359273, -102.630663),
+        (131.358051, -102.712724),
+        (131.295846, -102.835435),
+        (131.248923, -102.883390),
+        (131.305177, -102.945087),
+        (131.359273, -103.059234),
+        (131.358051, -103.284152),
+        (131.295846, -103.406863),
+        (131.230316, -103.470317),
+        (131.109870, -103.528378),
+        (130.884952, -103.527156),
+        (130.762239, -103.464950),
+        (130.698786, -103.399417),
+        (130.640727, -103.278974),
+        (130.641949, -103.054057),
+        (130.704153, -102.931344),
+        (130.751077, -102.883390),
+        (130.694823, -102.821693),
+        (130.640727, -102.707546),
+        (130.641949, -102.625486),
+        (130.704153, -102.502773),
+        (130.769683, -102.439320),
+        (130.890130, -102.381260),
+    ];
+    const UPRIGHT_8_CIRCLES: [Ends; 4] = [
+        ((131.237759, -102.444686), (130.769683, -102.439320)),
+        ((130.704153, -102.931344), (130.698786, -103.399417)),
+        ((130.762239, -103.464950), (131.230316, -103.470317)),
+        ((131.295846, -103.406863), (131.305177, -102.945087)),
+    ];
+    const TURNED_N: [(f64, f64); 34] = [
+        (134.969451, -116.712155),
+        (134.996487, -116.723354),
+        (135.017179, -116.744046),
+        (135.028378, -116.771082),
+        (135.028378, -116.800346),
+        (135.017179, -116.827382),
+        (134.996487, -116.848074),
+        (134.954819, -116.860714),
+        (134.448714, -116.860714),
+        (134.391672, -116.889234),
+        (134.363152, -116.946276),
+        (134.363152, -117.053723),
+        (134.397410, -117.122239),
+        (134.414456, -117.139285),
+        (134.969451, -117.140726),
+        (134.996487, -117.151925),
+        (135.017179, -117.172617),
+        (135.028378, -117.199653),
+        (135.028378, -117.228917),
+        (135.017179, -117.255953),
+        (134.996487, -117.276645),
+        (134.954819, -117.289285),
+        (134.273520, -117.287844),
+        (134.246484, -117.276645),
+        (134.225792, -117.255953),
+        (134.214593, -117.228917),
+        (134.214593, -117.199653),
+        (134.225792, -117.172617),
+        (134.245193, -117.153215),
+        (134.214593, -117.086060),
+        (134.215815, -116.908762),
+        (134.276521, -116.787349),
+        (134.302230, -116.766251),
+        (134.416377, -116.712155),
+    ];
+    const TURNED_N_CIRCLES: [Ends; 3] = [
+        ((134.245193, -117.153215), (134.273520, -117.287844)),
+        ((134.954819, -117.289285), (134.969451, -117.140726)),
+        ((134.954819, -116.860714), (134.969451, -116.712155)),
+    ];
+
+    /// The ends of the circles our writer makes for a kept ring that begins where the chord pass
+    /// started, with the circle pass started at kept position `start` (`None`: where KiCad starts
+    /// it).
+    fn circles_of(kept: &[(f64, f64)], start: Option<usize>) -> Vec<Ends> {
+        let points: Vec<Coord> = kept.iter().map(|&(x, y)| Coord { x, y }).collect();
+        let chorded = match start {
+            None => from_seam(points),
+            Some(s) => {
+                let mut points = points;
+                points.rotate_left(s);
+                let seam = Some((kept.len() - s) % kept.len());
+                Chorded { points, seam }
+            }
+        };
+        let ring = Ring {
+            points: &chorded.points,
+        };
+        let all: Vec<usize> = (0..=chorded.points.len()).collect();
+        let edges = ring.edges(&all, chorded.seam).unwrap();
+        let first = |e: &Edge| match e {
+            Edge::Line(k) | Edge::Arc { from: k, .. } => ring.at(*k).unwrap(),
+        };
+        (0..edges.len())
+            .filter_map(|i| match edges[i] {
+                Edge::Arc { from, .. } => {
+                    let (a, b) = (ring.at(from).unwrap(), first(&edges[(i + 1) % edges.len()]));
+                    Some(((a.x, a.y), (b.x, b.y)))
+                }
+                Edge::Line(_) => None,
+            })
+            .collect()
+    }
+
+    /// Whether two lists of circles have the same ends, either way round.
+    fn same_circles(ours: &[Ends], kicad: &[Ends]) -> bool {
+        let near =
+            |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).abs() < 1e-6 && (p.1 - q.1).abs() < 1e-6;
+        ours.len() == kicad.len()
+            && kicad.iter().all(|&(a, b)| {
+                ours.iter()
+                    .any(|&(c, d)| (near(a, c) && near(b, d)) || (near(a, d) && near(b, c)))
+            })
+    }
+
+    #[test]
+    fn the_circle_pass_starts_two_kept_vertices_before_the_top_row_ends() {
+        // The upright "n" of our CC0 silk-start-upright board: its kept top rows are the round
+        // cap of the left stem and the two ends of the arch's flat top; KiCad takes the
+        // leftmost and starts two kept vertices before its end, so the cap's circle begins one
+        // vertex before the cap's top pair.
+        let m = UPRIGHT_N.len();
+        let start = circle_start(&UPRIGHT_N.map(|(x, y)| Coord { x, y }));
+        assert_eq!(start, m - 6);
+        assert!(same_circles(
+            &circles_of(&UPRIGHT_N, None),
+            &UPRIGHT_N_CIRCLES
+        ));
+        // Started where the chord pass started, the circles differ.
+        assert!(!same_circles(
+            &circles_of(&UPRIGHT_N, Some(0)),
+            &UPRIGHT_N_CIRCLES
+        ));
+        // The upright "8": one top row at the chord pass's start; the circle over the top runs
+        // from two kept vertices before the row's end.
+        let m = UPRIGHT_8.len();
+        assert_eq!(circle_start(&UPRIGHT_8.map(|(x, y)| Coord { x, y })), m - 2);
+        assert!(same_circles(
+            &circles_of(&UPRIGHT_8, None),
+            &UPRIGHT_8_CIRCLES
+        ));
+    }
+
+    #[test]
+    fn the_circle_pass_starts_at_a_corner_at_the_top_row_end() {
+        // The "n" turned a quarter turn on our CC0 silk-start-turned board: the kept top row
+        // ends where the chord pass started, at the corner between the long side of the right
+        // stroke and its round end. KiCad starts the circle pass at that corner, so the end is
+        // one circle (radius 0.075 mm about (134.954819, -116.785714)); started two kept
+        // vertices earlier, a circle would run through the corner instead.
+        assert_eq!(circle_start(&TURNED_N.map(|(x, y)| Coord { x, y })), 0);
+        assert!(same_circles(
+            &circles_of(&TURNED_N, None),
+            &TURNED_N_CIRCLES
+        ));
+        let m = TURNED_N.len();
+        assert!(!same_circles(
+            &circles_of(&TURNED_N, Some(m - 2)),
+            &TURNED_N_CIRCLES
+        ));
     }
 
     #[test]

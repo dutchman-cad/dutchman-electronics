@@ -43,11 +43,15 @@ millimeters.
    a hole it starts at the end of the top row, or right after it when the row
    is one vertex. (The top row is the run of topmost vertices; where several
    runs are equally high, it is the one that holds the leftmost of them,
-   except that of several one-vertex tops it is the rightmost.) The circle
-   pass starts at the first kept vertex that is at most three raw vertices
-   before the chord pass's start; on an outline whose top row is a round
-   cap, that is two vertices before the end of the row. The chord pass's start
-   is where KiCad's own polygon begins on almost every text ring we compared.
+   except that of several one-vertex tops it is the rightmost.) The chord
+   pass's start is where KiCad's own polygon begins on almost every text ring
+   we compared. The circle pass starts on the ring of kept vertices, two kept
+   vertices before the end of that ring's own top row (picked the same way,
+   for outlines and holes alike), unless no circle can run through one of the
+   two vertices after it: then it starts at the last such vertex. No circle
+   runs through a vertex where the ring turns by more than 46 degrees, by 30
+   degrees or more next to a chord of 0.1 mm or more, or where one of its two
+   chords is more than five times the other (rule 4).
 2. **Chords.** From the start, each kept vertex reaches as far along the ring
    as it can while every skipped vertex lies less than 0.003 mm from the chord.
 3. **Drills.** The drills are cut from the rings of kept vertices, so where a
@@ -77,9 +81,10 @@ millimeters.
    next circle can start one kept vertex later at the earliest. Of the 5202
    circles in our boards' STEP exports, 15 are followed directly by another.
 6. **The seam.** A circle that reaches the end of the ring may run on over the
-   straight edges the ring began with, up to the first circle; those edges are
-   then not written. A circle that runs into the start and the one that runs
-   out of it are written as one circle when the two together still qualify.
+   straight edges the ring began with, up to the first circle and no further
+   than the chord pass's start; those edges are then not written. A circle
+   that runs into the start and the one that runs out of it are written as one
+   circle when the two together still qualify.
 7. **Crossing.** A ring that its circles would make cross itself is written
    with straight edges only. On our silk-clip-drill board the drill leaves a
    0.004 mm sliver of the J's stem; KiCad writes that J without any circle,
@@ -111,34 +116,64 @@ distance from the circle through the first three predicts. Five-vertex probes
 confirm the order: moving the second vertex 0.00025 mm stops the circle after
 four vertices, moving the fourth 0.0003 mm does not.
 
+Our CC0 boards silk-start-upright, silk-start-turned and silk-start-mirrored
+(written by `fixtures/kicad/silk_start_probe.py`) show where the circle pass
+starts. Each holds the 62 letters and digits of KiCad's default stroke font,
+one glyph per text, 1 mm high with a 0.15 mm pen; they differ only in whether
+the glyphs stand upright, are turned a quarter turn, or are mirrored on the
+bottom silkscreen.
+
+- The upright "n" has two equally high kept top rows: the top pair of its left
+  stem's round cap and the two ends of the arch's flat top. The cap is the
+  leftmost, and KiCad's circle over it starts one vertex before the pair, two
+  kept vertices before the row's end and six before the chord pass's start.
+  The rule we used before (the first kept vertex at most three raw vertices
+  before the chord pass's start) put that circle on other vertices.
+- The upright "8" has one top row, the two ends of its flat top, the second
+  of which is the chord pass's start. KiCad's circle over the top starts two
+  kept vertices before it, at the end of the left curve.
+- On the turned a, h, m and n and the mirrored P and R the top row ends at the
+  chord pass's start, where a straight side of 0.41 to 0.55 mm meets a cap
+  chord of 0.029 mm: no circle runs through that vertex, and KiCad starts the
+  circle pass there. The round end after it becomes one circle and the two
+  edges before it stay lines. Started two vertices earlier, a circle would run
+  through the corner; we find that circle on other rings with the same three
+  chords, where it does not cross a circle-pass start.
+- On the upright "N" (as on rings of text-strings and k10-text-vars) the
+  circle that reaches the end of the ring stops at the chord pass's start,
+  although the two edges after it are lines (rule 6).
+
 ## How well the rules reproduce KiCad
 
 Starting from KiCad's own united polygon, the rules reproduce every STEP edge
-(same vertices, same lines and circles) of 1421 of the 1457 text rings on the
-43 board sides we compared, including every ring of text-sweep-plain and
-text-justify, 199 of 200 on text-plain's top, 86 of 90 on text-strings and 339
-of 354 on k10-text-vars' top; all 8 drilled rings of our one-thru-hole-pads and
-zone-thermal boards and their k10 versions, cut as rule 3 says; and 506 of the
-507 probe rings. The rules of our first version (circles through four vertices
-that each lie within 0.003 mm, chords within four times each other, every
-three-vertex circle within 0.006 mm of the run's) reproduced 894 of the 1457.
+(same vertices, same lines and circles) of 1454 of the 1457 rings on the 43
+board sides we compared, including every text ring of text-plain,
+text-sweep-plain, text-justify, text-strings and k10-text-vars; 254 of the 255
+rings of the three silk-start boards; all 8 drilled rings of our
+one-thru-hole-pads and zone-thermal boards and their k10 versions, cut as rule 3
+says; and 506 of the 507 probe rings, as before. The three rings left are not
+text: they are silkscreen arcs whose round ends have twelve steps per circle.
+The ring left on the silk-start boards is the counter of the turned "a", where
+KiCad's STEP export has a vertex that its polygon does not. With our previous
+circle-pass start (the first kept vertex at most three raw vertices before the
+chord pass's start, and no limit at the seam) the rules reproduced 1421 of the
+1457 and 219 of the 255. The rules of our first version (circles through four
+vertices that each lie within 0.003 mm, chords within four times each other,
+every three-vertex circle within 0.006 mm of the run's) reproduced 894 of the
+1457.
 
 ## What the rules do not reproduce
 
-- **Where the circle pass starts.** The 36 rings we miss write the same
-  circles as KiCad except the one that runs over the start of the ring, which
-  starts one or two kept vertices away from KiCad's. Starting the circle pass
-  three *kept* vertices before the chord pass (instead of at most three raw
-  vertices) reproduces 1433 rings, but not the same ones: on the "0" of our
-  pad-arcs board KiCad's seam circle starts one kept vertex before the chord
-  pass's start, on the round tops of the k10 boards two or three, and on the
-  round caps of every board exactly three raw (and kept) vertices before it. We
-  found no rule that picks the right start on all of them. Where it is wrong
-  the seam circle lies 0.020 to 0.035 mm off KiCad's (the residual
-  rows of k10-padstack, k10-text-vars and user-like).
+- **The circle's middle vertex.** KiCad writes most circles through the run's
+  first, middle (the earlier of two) and last vertices, as we do, but about 90
+  of the 6000 circles in our boards' STEP exports go through the later of two
+  middle vertices instead, most of them where that vertex is the chord pass's
+  start. The two circles have the same ends and differ by about 0.0001 mm in
+  between; we found no rule for the choice.
 - **Ties at the top.** Where a ring has several equally high top rows, the
   start rule (rule 1) matches KiCad on all 355 such rings we found (322 with
-  two-vertex rows, 33 with one-vertex tops), but we have no explanation for
+  two-vertex rows, 33 with one-vertex tops), and the circle-pass start picks
+  among the kept ring's top rows the same way, but we have no explanation for
   the difference between the two kinds.
 
 ## Result in the layer comparison
@@ -153,8 +188,12 @@ pad-shapes-turned bottom, silkscreen, text-plain (both sides) and
 text-sweep-plain. The text-strings row drops from 0.050 to 0.012 mm (its "J"
 now has KiCad's broad circle). Together with knockout texts going through the
 same writer (below), text-knockout top and text-sweep-knockout pass too: 330
-PASS / 12 FAIL. The remaining rows are listed in
-[the residuals](kicad-layer-residuals.md).
+PASS / 12 FAIL. Starting the circle pass as rule 1 now says, and stopping the
+circle over the seam at the chord pass's start (rule 6), fixed the silkscreen of
+k10-padstack bottom and of user-like and user-like-edge (both sides): 335 PASS /
+7 FAIL. The worst points of k10-text-vars dropped from 0.035 and 0.025 mm to
+0.011 and 0.012 mm; what is left there is a small glyph outline (see
+[the residuals](kicad-layer-residuals.md)).
 
 ## Knockout texts
 
