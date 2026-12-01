@@ -7,18 +7,18 @@ We retain the failures below under the unchanged comparison limits. We summarize
 | embedded-font | silkscreen top | 0.014991318 | 0.045282 | module to reference | (117.611161, -108.689147) → (117.610240, -108.704110) |
 | k10-all-features | silkscreen bottom | 0.020832059 | 0.061274 | reference to module | (132.374520, -158.604761) → (132.395352, -158.604761) |
 | k10-all-features | silkscreen top | 0.027079101 | 0.269695 | reference to module | (170.553765, -164.536731) → (170.553765, -164.509652) |
-| k10-copper-shapes | silkscreen bottom | 0.365009503 | 0.400899 | module to reference | (137.781995, -121.738086) → (137.429283, -121.832032) |
+| k10-copper-shapes | silkscreen bottom | 0.020832916 | 0.400899 | reference to module | (137.762814, -121.140817) → (137.752397, -121.158859) |
 | k10-copper-shapes | silkscreen top | 0.007991575 | 0.842183 | reference to module | (119.177765, -122.635216) → (119.181339, -122.628068) |
 | k10-dnp | silkscreen top | 0.027079101 | 0.744731 | reference to module | (130.553765, -110.536731) → (130.553765, -110.509652) |
-| k10-footprint-zone | silkscreen bottom | 0.328982361 | 0.017619 | reference to module | (135.435645, -114.855919) → (135.150738, -114.691428) |
+| k10-footprint-zone | silkscreen bottom | 0.020832916 | 0.017619 | reference to module | (135.762814, -114.140817) → (135.752397, -114.158859) |
 | k10-footprint-zone | silkscreen top | 0.019422925 | 1.172022 | reference to module | (112.390372, -115.684775) → (112.390372, -115.665352) |
-| k10-mask-shapes | silkscreen bottom | 0.328108476 | 0.760537 | reference to module | (140.226288, -121.936165) → (139.942138, -121.772111) |
+| k10-mask-shapes | silkscreen bottom | 0.007991934 | 0.760537 | reference to module | (140.017795, -122.743758) → (140.024464, -122.739355) |
 | k10-model-placements | silkscreen bottom | 0.020832059 | 0.703201 | reference to module | (124.374520, -115.634999) → (124.395352, -115.634999) |
 | k10-model-placements | silkscreen top | 0.027079101 | 0.602802 | reference to module | (138.584003, -115.536731) → (138.584003, -115.509652) |
 | k10-one-bottom-resistor | silkscreen bottom | 0.007990530 | 0.934812 | reference to module | (125.030454, -114.642947) → (125.023307, -114.639374) |
 | k10-one-resistor | silkscreen top | 0.013665390 | 1.013503 | reference to module | (124.879848, -114.651880) → (124.866183, -114.651880) |
 | k10-one-thru-hole-pads | silkscreen top | 0.013281413 | 1.082370 | reference to module | (124.342003, -115.640831) → (124.337803, -115.628232) |
-| k10-oval-drills | silkscreen bottom | 0.365009503 | 0.397421 | module to reference | (124.781995, -121.738086) → (124.429283, -121.832032) |
+| k10-oval-drills | silkscreen bottom | 0.020832916 | 0.397421 | reference to module | (124.762814, -121.140817) → (124.752397, -121.158859) |
 | k10-oval-drills | silkscreen top | 0.007991575 | 0.725259 | reference to module | (124.177765, -110.635216) → (124.181339, -110.628068) |
 | k10-pad-shapes-turned | silkscreen bottom | 0.019422159 | 0.888674 | reference to module | (138.684774, -119.400100) → (138.665352, -119.400100) |
 | k10-pad-shapes-turned | silkscreen top | 0.007991575 | 0.779839 | reference to module | (109.177765, -108.635216) → (109.181339, -108.628068) |
@@ -67,6 +67,8 @@ We retain the failures below under the unchanged comparison limits. We summarize
 | user-like | silkscreen bottom | 0.019112426 | 0.301156 | reference to module | (139.507260, -132.931242) → (139.507151, -132.950354) |
 | user-like | silkscreen top | 0.019218582 | 0.004696 | reference to module | (110.463682, -127.361159) → (110.463572, -127.380377) |
 | zone-thermal | silkscreen top | 0.012390754 | 0.449924 | reference to module | (114.340570, -115.628896) → (114.336734, -115.617114) |
+
+The bottom silkscreen rows of k10-copper-shapes, k10-oval-drills, k10-footprint-zone and k10-mask-shapes hold one text each: the Reference "U2" or "U1" at 150 on a flipped footprint. KiCad draws a footprint text past a quarter turn turned upright ([text metrics](kicad-text-metrics.md), "Footprint texts read upright"); we now do the same, which brought these rows from 0.33 to 0.37 mm down to the glyph residuals left: 0.0208 mm at the same place in the glyph as the bottom rows of k10-all-features and k10-model-placements, and on k10-mask-shapes a net ink area 0.76 % low, as on the KiCad 10 top rows with the same text. The smaller KiCad 10 bottom rows (k10-padstack, k10-text-vars, k10-model-placements, k10-pad-shapes-turned, k10-one-bottom-resistor) are glyph shape too, not placement: on k10-padstack, for example, every glyph sits where KiCad puts it and only one arm of the mirrored "U" ends 0.024 mm lower than KiCad's.
 
 We still see fitted glyph-join curves, custom-pad ring fragments, offset fits, and outer pad rims counted at two package heights. See [the geometry measurements](kicad-padstack-zone.md), [ink findings](kicad-ink-findings.md), and [copper rims](kicad-copper-rims.md) for their measured causes.
 

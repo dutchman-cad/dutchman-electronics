@@ -1,0 +1,23 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-text-upright: the same text "L1" at five angles, as board texts and as footprint texts, on the top and the bottom, to check which texts KiCad draws turned a half turn so they stay readable.
+
+Made with KiCad 10.0.8 (file version 20260206) by fixtures/kicad/build_k10_text_upright.py. Every number below was read back with KiCad's own scripting. KiCad shows coordinates in millimeters with Y pointing down; the board's top-left corner is at page position (100, 100), and every number below is relative to that corner (so add 100 to x and y for the page position). The reader gives Y up: model x = 100 + X, model y = -(100 + Y).
+
+- Outline: rectangle (0,0) to (50,30) on Edge.Cuts, line width 0.1; two copper layers, 1.6 mm.
+- Every text is "L1", size 1.27, stroke 0.15, KiCad's stroke font, centered on its position both ways.
+- Columns: x = 5, 15, 25, 35, 45 hold the angles 90, 91, 150, 270, 271.
+
+Rows:
+- y = 3.5: board texts (gr_text) on F.SilkS, not mirrored.
+- y = 9: board texts on B.SilkS, mirrored.
+- y = 15: the Reference field of a footprint on the top, not turned (orientation 0), on F.SilkS, not mirrored.
+- y = 21: the Reference field of a footprint flipped to the bottom (orientation 180 after the flip), on B.SilkS, mirrored.
+- y = 26.5: a footprint text (fp_text user) of a footprint on the top turned to the same angle (orientation 90, 91, 150, -90, -89), on F.SilkS, not mirrored; the Reference field is hidden.
+
+What KiCad draws (its STEP export with --include-silkscreen, KiCad 10.0.8, compared text by text with the reader's silkscreen):
+- Every board text is drawn at its angle as stored.
+- A footprint text (field or fp_text) at 90 or 271 is drawn at its angle as stored. At 91, 150 or 270 it is drawn turned a half turn about its position, so at -89, -30 or 90, its justification unchanged.
+
+What the reader gives:
+- 25 silkscreen texts. The 15 footprint texts sit at their positions; those at 91, 150 and 270 carry the angles -89, -30 and 90, the others their angles as stored. The 10 board texts carry their angles as stored.

@@ -354,3 +354,24 @@ module, comparing reference and package polygons. No KiCad source was used.
 
 The broader layer comparison found that asymmetric strings center on advance
 width, not ink bounds; see [the layer measurements](kicad-layer-comparison.md).
+
+## Footprint texts read upright
+
+KiCad's STEP export draws a footprint's text (a shown field such as the Reference, or an
+`fp_text`) readable: when its stored angle, taken modulo 360, lies in (90, 270], the text is drawn
+turned a half turn about its position, so at an angle in (-90, 90], with its justification and
+mirroring unchanged. A board text (`gr_text`) is always drawn at its stored angle. The reader
+applies the half turn to footprint texts only.
+
+We found this from our own CC0 probe boards, exported with KiCad 10.0.8 and compared text by text
+with the reader's silkscreen: the text "L1" at 0, 45, 89, 90, 91, 135, 150, 180, 225, 269, 270, 271
+and 315 degrees, as board texts and footprint texts, top and bottom, mirrored and not, with left,
+right, top and bottom justification, in footprints turned and not, and in files saved with the
+KiCad 9 and the KiCad 10 file versions. Every footprint text at 91 through 270 matched the reader's
+text turned a half turn about its anchor; every other text matched as stored. The test board
+`k10-text-upright` keeps the boundary cases (90, 91, 150, 270 and 271) and its README.txt lists
+what KiCad draws.
+
+Before this, every footprint Reference at 150 on a flipped footprint (k10-copper-shapes,
+k10-oval-drills, k10-footprint-zone and k10-mask-shapes) was drawn upside down, a third of a
+millimeter from KiCad's outline.
