@@ -11,10 +11,7 @@ We retain the failures below under the unchanged comparison limits. We summarize
 | k10-text-vars | silkscreen top | 0.035031 | 0.023 | reference to module | (164.563360, -125.761353) → (164.528329, -125.761353) |
 | pad-arcs | copper top | 1.100482 | 14.182 | module to reference | (118.928394, -108.980094) → (118.175063, -108.177877) |
 | text-justify | silkscreen top | 0.015542 | 0.001 | module to reference | (167.106816, -448.045361) → (167.105293, -448.060828) |
-| text-knockout | silkscreen bottom | 0.010814 | 0.171 | reference to module | (324.208409, -385.955815) → (324.203634, -385.946112) |
-| text-knockout | silkscreen top | 0.019795 | 0.277 | reference to module | (328.428362, -264.958311) → (328.418547, -264.941122) |
 | text-strings | silkscreen top | 0.011943 | 0.004 | reference to module | (131.550793, -184.727333) → (131.542348, -184.718887) |
-| text-sweep-knockout | silkscreen top | 0.071643 | 0.253 | reference to module | (175.664071, -385.390568) → (175.735714, -385.390568) |
 | user-like-edge | silkscreen bottom | 0.019969 | 0.310 | reference to module | (139.507260, -132.931242) → (139.507260, -132.951211) |
 | user-like-edge | silkscreen top | 0.020052 | 0.012 | reference to module | (110.463682, -127.361159) → (110.463682, -127.381211) |
 | user-like | silkscreen bottom | 0.019969 | 0.310 | reference to module | (139.507260, -132.931242) → (139.507260, -132.951211) |
@@ -36,8 +33,11 @@ text-sweep-plain. The bottom silkscreen of k10-copper-shapes, k10-oval-drills,
 k10-footprint-zone and k10-mask-shapes held one footprint Reference at 150 on
 a flipped footprint; with footprint texts turned upright as KiCad draws them
 ([text metrics](kicad-text-metrics.md), "Footprint texts read upright") they
-pass too. No passing row fails now: 327 PASS / 15 FAIL over 342 rows, from
-310 / 32.
+pass too. Knockout texts go through the same writer after their raw stroke ink
+is cut out of a box grown from the raw ink's bounds
+([knockout texts](kicad-step-outline.md#knockout-texts)); with the remeasured
+rules all three knockout rows pass. No passing row fails now: 330 PASS / 12 FAIL
+over 342 rows, from 310 / 32.
 
 The remaining silkscreen text rows have these causes:
 
@@ -55,9 +55,10 @@ The remaining silkscreen text rows have these causes:
   points, so the difference is in our united stroke outline: on text-justify
   the top of one stroke end lies 0.015 mm above KiCad's, on text-strings one
   small round glyph differs by 0.012 mm.
-- **Knockout text** keeps its per-stroke model (text-knockout rows,
-  text-sweep-knockout).
-- **embedded-font** is TrueType outline shaping, not stroke text.
+- **embedded-font** is TrueType outline shaping, not stroke text. KiCad's
+  regular "l" glyph is 0.7 % shorter than the font's outline, which looks like
+  hinting; we keep the font's outline (see
+  [TrueType glyph outlines](kicad-step-outline.md#truetype-glyph-outlines)).
 
 The two copper rows, pad-arcs top and k10-text-vars top, come from KiCad's STEP export fitting its own polygons back into circles: on pad-arcs it replaces the top rings' 1.35 mm outer edge with a smaller, off-center circle (its solder mask keeps the whole ring), and on k10-text-vars it joins the straight strokes of a "u" into one 0.433996 mm circle. [The ring probes](kicad-ring-fit-probes.md) isolate the first and record the second; we keep the geometry the file describes.
 

@@ -2,7 +2,8 @@
 //!
 //! KiCad unites the raw stroke polygons of a silkscreen layer. Its STEP writer then
 //! simplifies every ring: a greedy chord pass, then circles through runs of the surviving
-//! vertices. We measured these rules on KiCad 10 STEP exports of our own test boards and of
+//! vertices. Knockout texts go through the same writer after their ink is cut from the box.
+//! We measured these rules on KiCad 10 STEP exports of our own test boards and of
 //! CC0 probe polygons that differ by one number; see docs/kicad-step-outline.md.
 use super::{arcs, Coord, Geometry, LineString, MultiPolygon, Point, Polygon};
 use geo::{BooleanOps, BoundingRect, Rect, Validation};

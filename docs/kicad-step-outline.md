@@ -151,7 +151,9 @@ k10-one-thru-hole-pads, k10-pad-shapes-turned bottom, k10-silkscreen,
 k10-zone-thermal, model-placements (both sides), pad-arcs bottom,
 pad-shapes-turned bottom, silkscreen, text-plain (both sides) and
 text-sweep-plain. The text-strings row drops from 0.050 to 0.012 mm (its "J"
-now has KiCad's broad circle). The remaining rows are listed in
+now has KiCad's broad circle). Together with knockout texts going through the
+same writer (below), text-knockout top and text-sweep-knockout pass too: 330
+PASS / 12 FAIL. The remaining rows are listed in
 [the residuals](kicad-layer-residuals.md).
 
 ## Knockout texts
@@ -176,13 +178,14 @@ STEP export of the knockout board:
   edges of the plain board's counter (two circles of radius 2.069610 mm). So
   the simplification runs after the subtraction, on the rings of the knockout
   shape.
-- The start rule follows what a ring bounds, not whether it is an outline or
-  a hole: a ring around ink (the knockout's ink holes) starts two vertices
-  before the end of its top row, and a ring around a gap in the ink (the box,
-  the counter islands) starts at that end.
+- The start rule (rule 1) follows what a ring bounds, not whether it is an
+  outline or a hole: a ring around ink (the knockout's ink holes) starts as an
+  outline does, and a ring around a gap in the ink (the box, the counter
+  islands) starts as a hole does. The ring's direction still follows whether
+  it is an outline or a hole.
 
-Applied to KiCad's own polygon of our knockout text boards, the rules
-reproduce every STEP edge of 257 of the 288 rings of text-sweep-knockout, 270
+Applied to KiCad's own polygon of our knockout text boards, the first version
+of the rules reproduced every STEP edge of 257 of the 288 rings of text-sweep-knockout, 270
 of 292 on text-knockout's top and 16 of 18 on its bottom. The rings they miss
 are the cases listed under "What the rules do not reproduce", as for plain
 text.
