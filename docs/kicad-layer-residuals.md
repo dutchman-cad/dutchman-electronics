@@ -7,14 +7,10 @@ We retain the failures below under the unchanged comparison limits. We summarize
 | embedded-font | silkscreen top | 0.014991 | 0.045 | module to reference | (117.611161, -108.689147) → (117.610240, -108.704110) |
 | k10-all-features | silkscreen bottom | 0.018112 | 0.023 | reference to module | (158.197143, -139.265348) → (158.197143, -139.283460) |
 | k10-all-features | silkscreen top | 0.025754 | 0.195 | reference to module | (171.100892, -164.176680) → (171.075139, -164.176581) |
-| k10-copper-shapes | silkscreen bottom | 0.364535 | 0.292 | module to reference | (137.781217, -121.737005) → (137.428962, -121.830829) |
 | k10-dnp | silkscreen top | 0.025841 | 0.125 | reference to module | (120.587007, -109.214379) → (120.586908, -109.240220) |
-| k10-footprint-zone | silkscreen bottom | 0.328242 | 0.251 | module to reference | (136.564319, -115.144014) → (136.848340, -115.308558) |
-| k10-mask-shapes | silkscreen bottom | 0.328108 | 0.225 | reference to module | (140.226288, -121.936165) → (139.942138, -121.772111) |
 | k10-model-placements | silkscreen bottom | 0.020079 | 0.189 | reference to module | (112.684774, -114.400100) → (112.664696, -114.400007) |
 | k10-model-placements | silkscreen top | 0.025754 | 0.379 | reference to module | (139.131130, -115.176680) → (139.105377, -115.176581) |
 | k10-one-thru-hole-pads | silkscreen top | 0.013646 | 0.750 | reference to module | (124.342003, -115.640831) → (124.337734, -115.627870) |
-| k10-oval-drills | silkscreen bottom | 0.364535 | 0.292 | module to reference | (124.781217, -121.737005) → (124.428962, -121.830829) |
 | k10-pad-shapes-turned | silkscreen bottom | 0.020079 | 0.093 | reference to module | (138.684774, -119.400100) → (138.664696, -119.400007) |
 | k10-padstack | silkscreen bottom | 0.025841 | 0.494 | reference to module | (124.347245, -121.214380) → (124.347146, -121.240220) |
 | k10-silkscreen | silkscreen top | 0.018112 | 0.074 | reference to module | (132.697144, -121.265348) → (132.697144, -121.283460) |
