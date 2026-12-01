@@ -1,0 +1,86 @@
+# KiCad custom-pad ring probes
+
+The two copper rows that fail our layer comparison, pad-arcs top and
+k10-text-vars top, come from how KiCad's STEP export turns its own
+polygons back into curves, not from a pad or primitive we read wrongly.
+We isolated the pad-arcs case with two original CC0 boards that differ by
+one number, and we measured them with KiCad 10's STEP export (tracks, pads,
+zones, silkscreen and solder mask). We consulted no KiCad source or web
+material.
+
+## The probe pair
+
+`ring-fit-30` and `ring-fit-20` hold one surface-mount custom pad on F.Cu at
+(125, -115): a circle anchor of diameter 0.5 mm and an unfilled circle
+primitive of radius 1.2 mm. The width is 0.3 mm on the first board (a ring
+from 1.05 to 1.35 mm) and 0.2 mm on the second (1.1 to 1.3 mm); nothing else
+changes. The 50 by 30 mm boards set `pad_to_mask_clearance 0`, as pad-arcs
+does. `fixtures/kicad/ring_fit_probe.py` writes them; their READMEs record
+the inputs. The reader test checks that both read as the anchor plus the
+whole ring, centered on the pad, with the documented radii and area.
+
+## What KiCad's STEP export contains
+
+Coordinates are relative to the pad center, X right and Y up, in mm.
+
+| Board | Ring edge | KiCad STEP | The file |
+|---|---|---|---|
+| ring-fit-30 | outer | one circle, center (-0.25269, 0.10467), radius 1.09315, closed by a 0.0025 mm line at x = -1.34584 | radius 1.35 about (0, 0) |
+| ring-fit-30 | inner | circle about (0, 0), radius 1.05508 | radius 1.05 |
+| ring-fit-20 | outer | circle about (0, 0), radius 1.3, with a 0.015 mm notch of lines at x = -1.29599 | radius 1.3 |
+| ring-fit-20 | inner | circle about (0, 0), radius 1.10340 | radius 1.1 |
+
+On ring-fit-30 the outer circle shares one point and its tangent with the
+true 1.35 mm edge but is far smaller, so it crosses the hole. The copper
+face that results has an area of 0.25692 mm2, against 2.26195 mm2 for the
+ring in the file. On ring-fit-20 the same construction lands on the true
+circle. KiCad's solder-mask opening for the same pad is not affected: our
+full ring matches it on both boards (Hausdorff 0.005579 and 0.003884 mm,
+area 0.002 %).
+
+The broken outer edge does not depend on where the circle starts: ending
+the primitive at (1.2, 0), (-1.2, 0) or (0, -1.2) gives the same STEP
+circle. Moving the pad, shrinking the anchor to 0.1 mm or putting the
+footprint on the bottom layer unflipped does not change it either. A
+footprint turned 30 degrees gives a different wrong circle (center
+(-0.23050, -0.01208), radius 1.14018). Other combinations break the same
+way: radius 1.0 with width 0.3 (fitted radius 0.93649), radius 1.2 with
+width 0.4 (1.14422). Radius 2.0 with width 0.3 keeps its 2.15 mm circle.
+On pad-arcs, the flipped bottom footprint U3 keeps its ring (area 2.22680
+mm2), while both top rings break.
+
+## Layer comparison of the pair
+
+| Board | Copper top area KiCad / ours mm2 | Area difference % | Hausdorff mm | Mask top |
+|---|---:|---:|---:|---|
+| ring-fit-30 | 0.916 / 2.457 | 168.318 | 1.100482 | PASS |
+| ring-fit-20 | 1.679 / 1.703 | 1.428 | 0.004007 | PASS |
+
+The 1.100482 mm distance is the same one pad-arcs top reports, from the
+point (0.928394, -0.980094) on our outer edge to the anchor at
+(0.175063, -0.177877). On ring-fit-20 the outline is within 0.004 mm, and
+the area difference comes from KiCad's inner radius: it passes its circle
+through the corners of its polygon, which lie outside the true 1.1 mm edge.
+The same inflation gives inner radii 1.05508 and 1.004549 mm on pad-arcs
+(the ring and the stroked arc), and is why pad-arcs bottom copper differs
+by 0.479 % while it passes.
+
+## Why we keep the whole ring
+
+The broken circle is not in the file and not in KiCad's own mask layer or
+Gerber output (see the pad-arcs README). Reproducing it would mean
+inventing KiCad's internal curve fit from its output, and it would remove
+copper the board really has. We keep the ring the file describes. Matching
+the inner-edge inflation would need KiCad's segment count for each radius;
+we have five measured radii and no rule we can state, so we do not change
+the inner edges either.
+
+## Copper text
+
+k10-text-vars top copper is the same kind of difference. Its worst point is
+on the bottom of the "u" in its copper text. There KiCad's STEP replaces
+several straight stroke pieces and their round joins with one circle,
+center (109.31028, -159.36646), radius 0.433996 mm, that bulges 0.017 mm
+past our stroke outline. Our outline keeps the font's strokes and their
+0.1 mm round ends. [The glyph probes](kicad-rim-glyph-probes.md) show these
+fitted curves on silkscreen as well, and why we do not reconstruct them.

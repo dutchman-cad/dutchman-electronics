@@ -24,14 +24,13 @@ construction, rather than adjusting the underlying font grid.
 
 The pad-arcs top copper worst package point is (118.928394, -108.980094).
 Its nearest reference boundary point is (118.175062561, -108.177877497),
-1.100481520 mm away. This lies on U1's ring primitive. The STEP export's
-outer ring geometry is fragmented on top, while the bottom ring remains a
-closed region with a hole. For example, the unturned top fragment has bounds
-(116.654162, -108.979225) to (118.415374, -106.802183) and area 0.719937 mm2;
-the corresponding bottom ring has area 2.226305 mm2 and one hole. The ring
-anchor is a separate region in both cases. The package retains the complete
-ring from the file. This discrepancy remains unresolved; deleting arbitrary
-parts of a ring is not supported by the board's documented primitive numbers.
+1.100481520 mm away. This lies on U1's ring primitive. KiCad's STEP export
+replaces the ring's 1.35 mm outer edge with one smaller, off-center circle
+that crosses the hole, so only a fragment of the ring is left; the flipped
+bottom footprint keeps its ring. [The ring probes](kicad-ring-fit-probes.md)
+reproduce this on a single pad that differs only in width, show that KiCad's
+own solder-mask opening keeps the whole ring, and explain why the package
+keeps the complete ring from the file.
 
 ## Mask precision
 

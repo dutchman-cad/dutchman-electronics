@@ -74,6 +74,8 @@ The remaining silkscreen text rows have these causes:
 - **k10 bottom silkscreen at 0.33 to 0.37 mm** (copper-shapes, oval-drills,
   footprint-zone, mask-shapes) is text placement, tracked separately.
 
+The two copper rows, pad-arcs top and k10-text-vars top, come from KiCad's STEP export fitting its own polygons back into circles: on pad-arcs it replaces the top rings' 1.35 mm outer edge with a smaller, off-center circle (its solder mask keeps the whole ring), and on k10-text-vars it joins the straight strokes of a "u" into one 0.433996 mm circle. [The ring probes](kicad-ring-fit-probes.md) isolate the first and record the second; we keep the geometry the file describes.
+
 We still see custom-pad ring fragments, offset fits, and outer pad rims counted
 at two package heights. See [the geometry measurements](kicad-padstack-zone.md),
 [ink findings](kicad-ink-findings.md), and [copper rims](kicad-copper-rims.md)

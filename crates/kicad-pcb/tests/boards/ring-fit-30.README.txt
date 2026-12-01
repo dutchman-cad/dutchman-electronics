@@ -1,0 +1,9 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Original synthetic board written by fixtures/kicad/ring_fit_probe.py.
+50 by 30 mm rectangle from (100,100) to (150,130), thickness 1.6 mm.
+One surface-mount custom pad on F.Cu at (125,115): a circle anchor of diameter 0.5 mm
+and an unfilled gr_circle primitive centered on the pad, radius 1.2 mm, width 0.3 mm:
+a ring from radius 1.05 to 1.35 mm. Its partner changes only the width.
+The mask opens at the pad's edge (pad_to_mask_clearance 0).
+Coordinates use KiCad page coordinates, Y down; the reader gives the pad center (125,-115).
