@@ -325,5 +325,5 @@ generic body tscircuit draws for its footprint string, as exact STEP solids, and
 board takes the look of tscircuit's own 3D view; see
 [linking a tscircuit board](docs/tscircuit.md) and
 [THIRD-PARTY-tscircuit.md](THIRD-PARTY-tscircuit.md). Notes identify assumed
-dimensions and appearance defaults; tscircuit-specific font measurements remain
-future work. The public PcbBoard type gives no copper-weight field or units, so a `copper_weight` extension is reported rather than interpreted.
+dimensions and appearance defaults. Silkscreen text uses the stroke glyphs of
+tscircuit's own alphabet, placed as its 3D view places them. The public PcbBoard type gives no copper-weight field or units, so a `copper_weight` extension is reported rather than interpreted.
