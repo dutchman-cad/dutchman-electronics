@@ -22,9 +22,11 @@ def version():
 
 
 def check_tag(tag, expected):
-    match = re.fullmatch(r"v(\d+\.\d+\.\d+)(?:-rc\.\d+)?", tag)
-    if match is None or match[1] != expected:
-        raise ValueError(f"Tag {tag} must name Cargo.toml version {expected} (vX.Y.Z or vX.Y.Z-rc.N)")
+    """A release tag is `v` and Cargo.toml's version, which is X.Y.Z or, for a release
+    candidate, X.Y.Z-rc.N. A candidate reports its -rc.N everywhere (the program's --version,
+    the archive names, release.json), so an updater orders it before the final X.Y.Z."""
+    if re.fullmatch(r"\d+\.\d+\.\d+(?:-rc\.\d+)?", expected) is None or tag != f"v{expected}":
+        raise ValueError(f"Tag {tag} must be v and Cargo.toml version {expected} (vX.Y.Z or vX.Y.Z-rc.N)")
 
 
 # DLLs that come with the Visual C++ Redistributable or the Universal C Runtime, not with every

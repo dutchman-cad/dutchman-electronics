@@ -136,6 +136,7 @@ jobs:
           python3 scripts/release.py manifest dist "$VERSION"
           args=(--repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Dutchman Electronics $VERSION")
           if [[ "$TAG" == *-rc.* ]]; then args+=(--prerelease); fi
-          notes="docs/release-notes/$VERSION.md"
+          # A candidate (X.Y.Z-rc.N) carries the notes of the release it leads to.
+          notes="docs/release-notes/${VERSION%%-rc.*}.md"
           if [[ -f "$notes" ]]; then args+=(--notes-file "$notes"); else args+=(--notes ""); fi
           gh release create "$TAG" "${args[@]}" dist/*
