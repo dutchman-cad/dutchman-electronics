@@ -8,7 +8,7 @@ Reads circuit boards into [SolidCraft](https://github.com/tangency-labs/solidcra
 |---|---|
 | Altium (`.PcbDoc`) | In progress |
 | Altium project (`.PrjPcb`) | In progress: reads the project's board and fills in the texts that refer to project parameters |
-| tscircuit | In progress |
+| tscircuit (`.circuit.json`, `.tsx`) | Supported: Circuit JSON directly, or a `.tsx` board through the tscircuit CLI ([tscircuit boards](#tscircuit-boards)) |
 | KiCad (`.kicad_pcb`, KiCad 9 and 10) | In progress: reader in `crates/kicad-pcb` (scope: issue 75); more scope depends on the SolidCraft maintainers' answer on [tangency-labs/solidcraft#21320](https://github.com/tangency-labs/solidcraft/issues/21320) |
 | Fusion Electronics | TBD |
 
