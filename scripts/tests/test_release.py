@@ -16,6 +16,46 @@ release = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(release)
 
 
+def windows_program(imports, delayed=()):
+    """A minimal 64-bit Windows program image whose import tables name these DLLs."""
+    section_rva, raw = 0x1000, 0x200
+    body = bytearray(0x400)
+    names_at = 0x200
+    rvas = {}
+    for dll in [*imports, *delayed]:
+        rvas[dll] = section_rva + names_at
+        body[names_at:names_at + len(dll) + 1] = dll.encode() + b"\0"
+        names_at += len(dll) + 1
+    for k, dll in enumerate(imports):
+        body[20 * k + 12:20 * k + 16] = rvas[dll].to_bytes(4, "little")
+    delay_at = 0x100
+    for k, dll in enumerate(delayed):
+        at = delay_at + 32 * k
+        body[at:at + 4] = (1).to_bytes(4, "little")
+        body[at + 4:at + 8] = rvas[dll].to_bytes(4, "little")
+    head = bytearray(raw)
+    head[:2] = b"MZ"
+    pe = 0x40
+    head[0x3C:0x40] = pe.to_bytes(4, "little")
+    head[pe:pe + 4] = b"PE\0\0"
+    head[pe + 6:pe + 8] = (1).to_bytes(2, "little")
+    optional_size = 240
+    head[pe + 20:pe + 22] = optional_size.to_bytes(2, "little")
+    optional = pe + 24
+    head[optional:optional + 2] = (0x20B).to_bytes(2, "little")
+    directories = optional + 112
+    head[directories + 8:directories + 12] = section_rva.to_bytes(4, "little")
+    if delayed:
+        head[directories + 104:directories + 108] = (section_rva + delay_at).to_bytes(4, "little")
+    table = optional + optional_size
+    head[table:table + 8] = b".idata\0\0"
+    head[table + 8:table + 12] = len(body).to_bytes(4, "little")
+    head[table + 12:table + 16] = section_rva.to_bytes(4, "little")
+    head[table + 16:table + 20] = len(body).to_bytes(4, "little")
+    head[table + 20:table + 24] = raw.to_bytes(4, "little")
+    return bytes(head + body)
+
+
 class ReleaseTests(unittest.TestCase):
     def test_tags_match_the_final_cargo_version(self):
         for tag in ["v0.1.0", "v0.1.0-rc.1", "v0.1.0-rc.12"]:
@@ -24,6 +64,24 @@ class ReleaseTests(unittest.TestCase):
                     "v0.1.0-rc.1-extra", "v0.1.0-beta.1"]:
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 release.check_tag(tag, "0.1.0")
+
+    def test_windows_program_needs_no_runtime_dlls(self):
+        clean = windows_program(["KERNEL32.dll", "ntdll.dll"], delayed=["bcrypt.dll"])
+        self.assertEqual(release.windows_imports(clean),
+                         ["KERNEL32.dll", "ntdll.dll", "bcrypt.dll"])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "clean.exe"
+            path.write_bytes(clean)
+            release.check_windows_runtime(path)
+            for imports, delayed in [(["KERNEL32.dll", "VCRUNTIME140.dll"], []),
+                                     (["api-ms-win-crt-runtime-l1-1-0.dll"], []),
+                                     (["KERNEL32.dll"], ["MSVCP140.dll"])]:
+                with self.subTest(imports=imports, delayed=delayed):
+                    path.write_bytes(windows_program(imports, delayed))
+                    with self.assertRaises(ValueError):
+                        release.check_windows_runtime(path)
+        with self.assertRaises(ValueError):
+            release.windows_imports(b"\x7fELF" + bytes(100))
 
     def test_smoke_requires_version_interface_extension_and_manifest(self):
         good_version = f"dutchman-electronics {release.version()}\n"

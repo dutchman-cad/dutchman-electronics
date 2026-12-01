@@ -1,0 +1,8 @@
+# Windows builds link the C runtime into the program, so dutchman-electronics.exe starts on a
+# Windows without the Visual C++ Redistributable (the archive ships no runtime DLLs).
+# scripts/release.py checks the built program's imports.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
