@@ -2376,7 +2376,30 @@ fn kicad_overlays_are_byte_identical_to_main() -> Result<(), Box<dyn std::error:
         )?;
         let manifest = package.manifest;
         let bytes = serde_json::to_vec(&manifest["overlays"])?;
-        assert_eq!(bytes, expected.trim_end().as_bytes(), "{name}");
+        let want = expected.trim_end().as_bytes();
+        // Name the first differing place in readable text; the full byte arrays are too long
+        // for a CI log.
+        if let Some(at) = bytes
+            .iter()
+            .zip(want)
+            .position(|(a, b)| a != b)
+            .or((bytes.len() != want.len()).then_some(bytes.len().min(want.len())))
+        {
+            let window = |b: &[u8]| {
+                String::from_utf8_lossy(
+                    b.get(at.saturating_sub(160)..(at + 80).min(b.len()))
+                        .unwrap_or(&[]),
+                )
+                .into_owned()
+            };
+            panic!(
+                "{name}: overlays differ at byte {at} (lengths {} and {})\nactual:   {}\nexpected: {}",
+                bytes.len(),
+                want.len(),
+                window(&bytes),
+                window(want)
+            );
+        }
     }
     Ok(())
 }
