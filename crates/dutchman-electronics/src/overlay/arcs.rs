@@ -20,8 +20,11 @@ pub(super) struct RimArc {
 }
 impl RimArc {
     pub(super) fn value(self) -> Value {
-        json!({"from": self.from, "to": self.to, "center": self.center,
-            "radius": self.radius, "ccw": self.ccw})
+        // Centers and radii come from sin/cos, hypot and circle fits, whose last bit can differ
+        // between platform math libraries; a 1 nm grid writes the same bytes everywhere.
+        let nm = |v: f64| (v * 1e9).round() / 1e9;
+        json!({"from": self.from, "to": self.to, "center": [nm(self.center[0]), nm(self.center[1])],
+            "radius": nm(self.radius), "ccw": self.ccw})
     }
 }
 /// Most rims have exactly one arc. Keep that descriptor inline, with no

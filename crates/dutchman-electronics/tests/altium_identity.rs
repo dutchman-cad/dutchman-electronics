@@ -1,6 +1,7 @@
 //! Frozen package bytes from main 94bdaf228106681ea7db5162dfe614094dbaab32 (before the stack change),
 //! with `manifest.json` regenerated for the overlay arc annotations (`outer_arcs`, `holes_arcs`) and
-//! again when snapped rim points moved to a 1 nm grid so every platform writes the same bytes.
+//! again when snapped rim points and arc centers and radii moved to a 1 nm grid so every platform
+//! writes the same bytes.
 //! When an Altium output change is intended, regenerate with
 //! `cargo test -p dutchman-electronics --test altium_identity -- --ignored --nocapture`.
 #![cfg(feature = "altium")]
