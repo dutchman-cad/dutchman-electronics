@@ -48,8 +48,12 @@ writer does. That fixed 27 rows (all fifteen stk boards' bottom silkscreen, the
 k10 top silkscreen of pad-shapes, pad-shapes-turned, padstack, oval-drills and
 copper-shapes, k10-footprint-zone top, the k10 and plain one-resistor tops,
 k10-one-bottom-resistor bottom, one-thru-hole-pads and zone-thermal top, and
-text-justify bottom). No passing row fails now: 306 PASS / 36 FAIL over 342
-rows, from 279 / 63.
+text-justify bottom). The bottom silkscreen of k10-copper-shapes,
+k10-oval-drills, k10-footprint-zone and k10-mask-shapes held one footprint
+Reference at 150 on a flipped footprint; with footprint texts turned upright
+as KiCad draws them ([text metrics](kicad-text-metrics.md), "Footprint texts
+read upright") and this simplification, those four pass too. No passing row
+fails now: 310 PASS / 32 FAIL over 342 rows, from 279 / 63.
 
 The remaining silkscreen text rows have these causes:
 
