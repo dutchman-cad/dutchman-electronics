@@ -1394,7 +1394,12 @@ fn profile_with_filter(
                     .iter()
                     .all(|h| relation(*h, hole) == Relation::Clear);
             if clear && hole.shape.is_none() && hole.span.is_none() && !hole.unplaced {
-                if let Some(notched) = notch::circular_notch(&outer, &hole_edges(hole)) {
+                if let Some(notched) = notch::subtract(&outer, &hole_edges(hole)).filter(|edges| {
+                    edges.iter().any(|e| {
+                        matches!(e.kind, Kind2::Arc { center, radius, ccw: false }
+                            if center == hole.at && radius == hole.radius)
+                    })
+                }) {
                     edge_holes.push(EdgeHole {
                         at: hole.at,
                         radius: hole.radius,

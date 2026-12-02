@@ -244,12 +244,34 @@ pub(super) fn lining(clip: &[Edge2], at: Point, radius: f64, wall: f64) -> Optio
     if !wall.is_finite() || wall <= TOLERANCE || radius - wall <= TOLERANCE {
         return None;
     }
-    let outer = circular_notch(clip, &circle_edges(at, radius))?;
-    let inner = circular_notch(clip, &circle_edges(at, radius - wall))?;
+    let outer = subtract(clip, &circle_edges(at, radius))?;
+    let inner = subtract(clip, &circle_edges(at, radius - wall))?;
     let arc = |edges: Vec<Edge2>, r: f64| {
-        edges.into_iter().find(
-            |e| matches!(e.kind, Kind2::Arc { center, radius, .. } if center == at && radius == r),
-        )
+        let mut arcs: Vec<_> = edges
+            .into_iter()
+            .filter(|e| {
+                matches!(e.kind, Kind2::Arc { center, radius, ccw: false }
+                    if center == at && radius == r)
+            })
+            .collect();
+        // Subtraction can split the exposed wall at the circle's original vertices.
+        // We join one connected chain, including when it wraps around the outline.
+        let start = arcs.iter().position(|e| {
+            !arcs
+                .iter()
+                .any(|previous| distance(previous.end, e.start) < TOLERANCE)
+        })?;
+        arcs.rotate_left(start);
+        for pair in arcs.windows(2) {
+            let [a, b] = pair else { return None };
+            if distance(a.end, b.start) >= TOLERANCE {
+                return None;
+            }
+        }
+        Some(Edge2 {
+            end: arcs.last()?.end,
+            ..*arcs.first()?
+        })
     };
     let mut outside = arc(outer, radius)?;
     let inside = arc(inner, radius - wall)?;
@@ -430,7 +452,7 @@ mod castellation_tests {
         let mut notched = outer.clone();
         for x in [10.0, 15.0, 20.0, 25.0] {
             let at = Point { x, y: 0.0 };
-            notched = circular_notch(&notched, &circle_edges(at, 0.5)).unwrap();
+            notched = subtract(&notched, &circle_edges(at, 0.5)).unwrap();
             let lining = lining(&outer, at, 0.5, 0.025).unwrap();
             // Half an annulus: pi*(R^2-r^2)/2.
             assert!(
@@ -439,6 +461,35 @@ mod castellation_tests {
         }
         // Four semicircular notches, each pi*0.5^2/2.
         assert!((area(&notched) - (1500.0 - PI / 2.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn split_circle_arcs_join_on_every_straight_board_edge() {
+        let outer = contour_edges(&crate::tests::rect(0.0, 0.0, 50.0, 30.0)).unwrap();
+        for depth in [-0.2, 0.0, 0.2] {
+            // The same circular segment, rotated onto each side of the rectangle.
+            let cap = |r: f64| r * r * (depth / r).acos() - depth * (r * r - depth * depth).sqrt();
+            let expected = PI * (0.5_f64.powi(2) - 0.475_f64.powi(2)) - cap(0.5) + cap(0.475);
+            for at in [
+                Point { x: 10.0, y: depth },
+                Point {
+                    x: 10.0,
+                    y: 30.0 - depth,
+                },
+                Point { x: depth, y: 15.0 },
+                Point {
+                    x: 50.0 - depth,
+                    y: 15.0,
+                },
+            ] {
+                let edges = lining(&outer, at, 0.5, 0.025).unwrap();
+                assert_eq!(edges.len(), 4);
+                assert!((area(&edges) - expected).abs() < 1e-10, "{at:?}");
+                for (a, b) in edges.iter().zip(edges.iter().cycle().skip(1)) {
+                    assert!(distance(a.end, b.start) < TOLERANCE);
+                }
+            }
+        }
     }
 
     #[test]

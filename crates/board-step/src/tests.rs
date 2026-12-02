@@ -2339,3 +2339,46 @@ fn edge_cutouts_keep_closed_step_topology_for_lines_and_arcs() {
         check_topology(&out.text);
     }
 }
+
+#[test]
+fn offset_castellations_keep_board_and_plating_topology_on_every_edge() {
+    for depth in [-0.2, 0.0, 0.2] {
+        for (x, y) in [
+            (10.0, depth),
+            (10.0, 30.0 - depth),
+            (depth, 15.0),
+            (50.0 - depth, 15.0),
+        ] {
+            let b = board(
+                rect(0.0, 0.0, 50.0, 30.0),
+                vec![],
+                vec![plated_hole(x, y, 1.0)],
+            );
+            let out = write(&b, "offset castellation").unwrap();
+            assert_eq!(out.edge_holes.len(), 1);
+            assert!(out.notes.is_empty(), "{:?}", out.notes);
+            check_topology(&out.text);
+            let lining =
+                tubes_unions_and_edges(&[], &[], &out.edge_holes, 0.025, 0.0, 1.6, "Plating")
+                    .unwrap();
+            assert!(lining.notes.is_empty(), "{:?}", lining.notes);
+            check_topology(&lining.text);
+        }
+    }
+}
+
+#[test]
+fn outside_drills_do_not_become_castellations_when_subtraction_is_unchanged() {
+    for y in [-1.0, -0.5] {
+        let b = board(
+            rect(0.0, 0.0, 50.0, 30.0),
+            vec![],
+            vec![plated_hole(10.0, y, 1.0)],
+        );
+        let out = write(&b, "outside drill").unwrap();
+        assert!(out.edge_holes.is_empty());
+        assert_eq!(out.plated_holes_cut(), 0);
+        assert!(out.notes.iter().any(|n| n.severity == Severity::Dropped));
+        check_topology(&out.text);
+    }
+}
