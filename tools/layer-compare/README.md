@@ -1,8 +1,8 @@
-# Layer comparison
+# Package, body and layer comparison
 
 We compare only our own CC0 test boards. We use STEP exports as observations;
-we do not use exporter source code. No Altium STEP export is available yet.
-The Altium classifier is provisional and must be checked against the first export.
+we do not use exporter source code. Altium 26.12.2 exports board and component bodies without layers. We use body
+mode for those exports; the older Altium layer classifier remains provisional.
 
 ## Install
 
@@ -103,3 +103,77 @@ Keeping the project file changes variable text and therefore these areas.
 Hausdorff failure. Both boards' nine layer rows also match the original harness
 numerically on identical inputs. These checks used the recorded package writer
 build `12c37c1`; they establish tool parity rather than a new reader baseline.
+
+## Board and component bodies
+
+```sh
+python3 tools/layer-compare/layers.py one-resistor.PcbDoc --mode body --package output/one-resistor --ref-step reference.step --markdown bodies.md --json bodies.json
+python3 tools/layer-compare/body_reference.py output/one-resistor self-body.step
+python3 tools/layer-compare/layers.py --dump-tree --ref-step self-body.step
+```
+
+We read the package's Board model and every placed body except Plating. We
+compare top and bottom horizontal cap boundaries (outer outlines and every
+opening, including slots and square holes) by two-sided Hausdorff <= 0.01 mm.
+Thickness, each opening's area-centroid position and axis-aligned XY size must
+agree within 0.01 mm; opening counts must agree exactly. Cutouts and drills are
+both openings: geometry alone does not distinguish manufacturing purpose.
+
+Component names match exactly, including additional bodies such as `R1 leads`.
+Only unnamed reference bodies fall back to one-to-one nearest bounding-box
+center. Named missing/extra bodies fail; ambiguous nearest matches are errors.
+We find the reference board by Board/PCB name (including a `_PCB` suffix), or
+nearest six-coordinate bounding box when unnamed. We never realign the board.
+We retain nested STEP instance locations, composing parent transforms, and compare
+translation within 0.01 mm, full 3D relative rotation within 0.1 degree, and all
+six placed bounding-box coordinates within 0.01 mm. Tables include both boxes;
+JSON includes measured deltas. Multipart bodies are compared individually.
+
+Placement measurements require matching local model frames: an exporter that
+bakes placement into vertices or changes model origins may have equivalent world
+geometry but different instance transforms. Such an export can fail the pose
+checks; inspect the tree and local frames before interpreting a failure. We do
+not infer an unambiguous rotation from a symmetric body's bounding box. The
+stand-in writer preserves our model frames and names; it is a plumbing check,
+not Altium validation. Generic named products are treated as named bodies; use
+an export with designators rather than guessing names from product strings.
+
+Altium exports should use our file bodies, not standard replacements. See
+[CONTRIBUTING.md](../../CONTRIBUTING.md#compare-an-altium-step-export) for the
+26.12.2 export limitation and what to record from its dialog.
+
+## Two packages of the same board
+
+```sh
+python3 tools/layer-compare/layers.py board.PcbDoc --mode packages --package output/new --ref-package output/reference --markdown packages.md --json packages.json
+```
+
+We compare board/component bodies as above, and all overlay unions by kind and
+side, using the inner copper layer's name as a third key. Surface finish is kept
+separate from base copper, as in the original tool. Split conformal coats are
+combined. PASS requires Hausdorff <= 0.01 mm and net area difference <= 0.5%
+of the reference union area. Missing/extra keys fail, including renamed inner
+layers; two empty unions agree, while empty/nonempty fails. Both packages must
+use the same coordinate frame and drawing options. No source-board conversion
+runs in this mode; the positional board argument supplies the report label.
+
+Both modes retain exit codes 0 (all PASS), 1 (differences), 2 (input/geometry
+errors). Body mode also supports the existing batch paths. Package mode accepts
+one pair at a time. Optional `test_geometry.py` checks a synthetic substrate with
+a drill, slot and square hole, plus package identity, moved-part failure and
+inner-name mismatches when OCP is installed; other tests need only Python.
+
+On the CC0 `one-resistor` package self-check, the named STEP stand-in's tree is:
+
+```text
+ASSEMBLY
+  Board       z 0.0000..1.6000  xy 0.000,0.000..50.000,30.000
+  R1          z 1.6000..2.0500  xy 24.500,14.600..25.500,15.400
+  R1 leads    z 1.6000..2.0500  xy 24.200,14.600..25.800,15.400
+```
+
+Body and package self-comparisons pass with zero displayed distance, rotation and
+area differences. Moving only R1's transform by 0.1 mm in X fails R1's position
+and bounding-box checks; Board and R1 leads still pass. These are self-checks,
+not measurements of an Altium export. The synthetic opening regression also
+moves the square hole 0.1 mm and checks that cap boundaries and hole centers fail.

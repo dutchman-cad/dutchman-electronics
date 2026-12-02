@@ -512,7 +512,7 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
                             .next()
                             .unwrap_or(url)
                             .to_ascii_lowercase();
-                        let obj = if path.ends_with(".wrl")
+                        let mut obj = if path.ends_with(".wrl")
                             || path.ends_with(".wrz")
                             || bytes.starts_with(b"#VRML")
                         {
@@ -544,9 +544,9 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
                             crate::obj::parse(&bytes)?
                         };
                         let mut colors = obj.colors.clone();
-                        for library in &obj.libraries {
+                        for library in obj.libraries.clone() {
                             let target =
-                                redirect_target(url, library).ok_or("invalid material URL")?;
+                                redirect_target(url, &library).ok_or("invalid material URL")?;
                             let material =
                                 downloader.resource(&target, |b| crate::obj::materials(b).is_ok());
                             match material {
@@ -557,6 +557,28 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
                                     }
                                     let (loaded, skipped) = crate::obj::materials(&data)?;
                                     colors.extend(loaded);
+                                    for (name, mut texture) in crate::obj::texture_maps(&data)? {
+                                        texture.uri = texture
+                                            .uri
+                                            .as_deref()
+                                            .and_then(|uri| redirect_target(&target, uri));
+                                        if texture.uri.is_some() {
+                                            if obj.textures.len() < 16
+                                                || obj.textures.contains_key(&name)
+                                            {
+                                                obj.textures.insert(name, texture);
+                                            } else {
+                                                obj.texture_notes.push(
+                                                    "Texture omitted: resource limit (16)".into(),
+                                                );
+                                            }
+                                        } else {
+                                            obj.texture_notes.push(
+                                                "Texture omitted: invalid material texture URL"
+                                                    .into(),
+                                            );
+                                        }
+                                    }
                                     if skipped > 0 {
                                         notes.push(Note { severity: Severity::Warning, message: format!("OBJ material: {skipped} unsupported properties (including textures or opacity) omitted") });
                                     }
@@ -570,6 +592,25 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
                                 }),
                             }
                         }
+                        obj.colors = colors;
+                        crate::texture::bake(&mut obj, |uri| {
+                            let target = redirect_target(url, uri).ok_or("invalid texture URL")?;
+                            let data = downloader
+                                .resource(&target, |_| true)
+                                .map_err(|why| format!("texture unavailable: {why}"))?;
+                            total = total.saturating_add(data.len());
+                            if total > MAX_TOTAL_BYTES {
+                                return Err("texture byte budget exceeded".into());
+                            }
+                            Ok(data)
+                        });
+                        for message in &obj.texture_notes {
+                            notes.push(Note {
+                                severity: Severity::Warning,
+                                message: message.clone(),
+                            });
+                        }
+                        let colors = obj.colors.clone();
                         if obj.skipped > 0 {
                             notes.push(Note {
                                 severity: Severity::Dropped,
@@ -654,3 +695,61 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod texture_tests {
+    use super::*;
+    use std::{cell::Cell, io::Cursor, rc::Rc};
+    struct Images(Rc<Cell<usize>>);
+    impl Transport for Images {
+        fn get(&self, _: &str, _: Duration) -> Result<Reply, Why> {
+            self.0.set(self.0.get() + 1);
+            Ok(Reply {
+                status: 200,
+                location: None,
+                body: Box::new(Cursor::new(crate::texture::fixture(
+                    image::ImageFormat::Png,
+                ))),
+            })
+        }
+    }
+    #[test]
+    fn texture_resources_share_cache_offline_and_https_rules() {
+        let cache = std::env::temp_dir().join(format!("de-texture-cache-{}", std::process::id()));
+        let calls = Rc::new(Cell::new(0));
+        let online = Downloader::new(
+            Box::new(Images(calls.clone())),
+            Some(cache.clone()),
+            true,
+            Limits::default(),
+        );
+        let url = redirect_target(
+            "https://example.test/models/material.mtl",
+            "textures/split.png",
+        )
+        .unwrap();
+        assert_eq!(url, "https://example.test/models/textures/split.png");
+        let image = online.resource(&url, |_| true).unwrap();
+        let offline = Downloader::new(
+            Box::new(Images(calls.clone())),
+            Some(cache.clone()),
+            false,
+            Limits::default(),
+        );
+        assert_eq!(offline.resource(&url, |_| true).unwrap(), image);
+        assert_eq!(calls.get(), 1);
+        assert_eq!(
+            offline.resource("https://example.test/missing.png", |_| true),
+            Err(Why::Off)
+        );
+        assert_eq!(
+            online.resource("http://example.test/image.png", |_| true),
+            Err(Why::NotHttps)
+        );
+        assert_eq!(
+            online.resource("https://user@example.test/image.png", |_| true),
+            Err(Why::Credentials)
+        );
+        std::fs::remove_dir_all(cache).unwrap();
+    }
+}

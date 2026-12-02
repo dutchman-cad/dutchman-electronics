@@ -88,7 +88,7 @@ value, including zero. Unknown mask opacity uses 0.75; known mask opacity retain
 package silkscreen is always opaque and carries no opacity field. Without laminate negotiation, mask opacity remains 1.0.
 These are neutral model and drawing capabilities. The Altium reader fills them: regions and
 fills on an overlay layer as silkscreen areas, a top-middle-bottom pad's bottom size and shape,
-a solid region on Top or Bottom Solder as a mask opening, and a missing `…COLOROPACITY` as an
+tracks, arcs (with round ends), fills, and solid regions on Top or Bottom Solder as mask openings, and a missing `…COLOROPACITY` as an
 unknown opacity; the KiCad reader still fills the new fields with defaults.
 The package schema remains `dutchman.parts/1`: areas and optional opacity use the existing
 manifest fields, with no new overlay kinds.
@@ -100,6 +100,12 @@ and pad copper stands 0.005 mm above tracks. The `--mask` shape choice applies
 to the default drawing policy; KiCad keeps its STEP sheets with either option.
 See [the measured layer comparison](docs/kicad-layer-comparison.md) for remaining
 text and custom-pad differences.
+
+For tscircuit OBJ, GLB/glTF and WRL parts, we approximate PNG/JPEG textures with
+one averaged color per UV triangle and at most 64 shared texture colors per
+model. External images follow the model download/cache/offline rules; bounded
+image decoding failures keep the base color and receive a note. See
+[tscircuit texture colors](docs/tscircuit.md#texture-colors) and [privacy](docs/privacy.md).
 
 ## Module interface
 
