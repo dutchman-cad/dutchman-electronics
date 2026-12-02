@@ -4778,3 +4778,104 @@ fn a_tscircuit_fiducial_opens_a_ring_of_tan_board_and_masked_copper_is_lighter()
     let silk = area(&whole(&list, "Silkscreen top"));
     assert!(silk > 0.2 && silk < 0.2 + PI * 0.05 * 0.05, "{silk}");
 }
+
+#[test]
+fn overlapping_slot_drills_leave_one_opening_with_exact_end_arcs() {
+    let pad = |x| CopperItem::Pad {
+        inner: Vec::new(),
+        bottom: None,
+        layer: 2,
+        at: p(x, 5.0),
+        shape: PadShape::Rectangle,
+        size_x: 5.0,
+        size_y: 4.0,
+        rotation_deg: 0.0,
+        hole: Some(Hole::Slot {
+            width: 1.0,
+            length: 3.0,
+            rotation_deg: 0.0,
+        }),
+        plated: true,
+        owner: None,
+        tented: [None, None],
+        mask_expansion: [None, None],
+    };
+    let b = board(vec![pad(5.0), pad(6.0)], vec![]);
+    let (list, notes) = overlays(&b, 1.6, "Board");
+    assert!(notes.is_empty(), "{notes:?}");
+    for name in ["Copper top", "Copper bottom", "Finish top", "Finish bottom"] {
+        let layer = named(&list, name);
+        // The two pads unite to 6 x 4. The drills unite to a capsule of total
+        // length 4 and width 1: 3 x 1 plus a circle of radius 0.5.
+        let expected = 24.0 - (3.0 + PI / 4.0);
+        assert!((area(layer) - expected).abs() < 0.01, "{name}");
+        assert!(!covers(layer, 3.6, 5.0) && !covers(layer, 7.4, 5.0));
+        let rims: Vec<_> = layer["areas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|a| a["holes_arcs"].as_array().into_iter().flatten())
+            .flat_map(|h| h.as_array().into_iter().flatten())
+            .collect();
+        assert!(!rims.is_empty(), "{name}");
+        assert!(rims
+            .iter()
+            .all(|a| (a["radius"].as_f64().unwrap() - 0.5).abs() < 1e-6));
+    }
+}
+
+#[test]
+fn every_overlay_stays_out_of_touching_slot_drills() {
+    for (dx, dy) in [(1.0, 0.0), (0.0, 1.0), (3.0, 0.0)] {
+        let pad = |x, y| CopperItem::Pad {
+            inner: vec![],
+            bottom: None,
+            layer: 2,
+            at: p(x, y),
+            shape: PadShape::Rectangle,
+            size_x: 5.0,
+            size_y: 4.0,
+            rotation_deg: 0.0,
+            hole: Some(Hole::Slot {
+                width: 1.0,
+                length: 3.0,
+                rotation_deg: 0.0,
+            }),
+            plated: true,
+            owner: None,
+            tented: [Some(true), Some(true)],
+            mask_expansion: [None, None],
+        };
+        let mut b = board(
+            vec![pad(5.0, 5.0), pad(5.0 + dx, 5.0 + dy)],
+            vec![Graphic::Area {
+                layer: 3,
+                contour: square(1.0, 1.0, 12.0, 9.0),
+                holes: vec![],
+                owner: None,
+            }],
+        );
+        b.outline.outer = square(0.0, 0.0, 15.0, 10.0);
+        let (list, notes) = overlays(&b, 1.6, "Board");
+        assert!(notes.is_empty(), "{notes:?}");
+        for overlay in &list {
+            let name = overlay["name"].as_str().unwrap();
+            assert!(!covers(overlay, 5.0, 5.0), "{name}: first drill");
+            assert!(!covers(overlay, 5.0 + dx, 5.0 + dy), "{name}: second drill");
+            // Annotations belong to the ring they describe, including point contacts
+            // where a boolean operation can choose an outer rather than an inner ring.
+            for a in overlay["areas"].as_array().unwrap() {
+                if let Some(holes_arcs) = a["holes_arcs"].as_array() {
+                    assert_eq!(
+                        holes_arcs.len(),
+                        a["holes"].as_array().unwrap().len(),
+                        "{name}"
+                    );
+                }
+            }
+        }
+        assert!(list.iter().any(|o| o["kind"] == "silkscreen"));
+        assert!(list.iter().any(|o| o["kind"] == "mask"));
+        assert!(list.iter().any(|o| o["kind"] == "copper"));
+    }
+}
