@@ -20,6 +20,15 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
+  layer-compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m unittest discover -s tools/layer-compare -p 'test_*.py' -v
+
   # Altium runs on Windows, so the reader must work there too.
   test-windows:
     # On main (or run by hand): hosted Windows and macOS runners are slow, so pull requests test on Linux.
