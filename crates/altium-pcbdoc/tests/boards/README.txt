@@ -1075,6 +1075,28 @@ scripts, every scripted change read back and logged:
    and wrote the two body MODELIDs of step 13 back (the same random values as before the
    zeroing); all three were set to zero again. Arial was removed again as before; DejaVu Sans
    Mono stays, byte for byte the same.
+15. On 2026-12-02, from the board as described so far, opened through a copy of
+   all-features.PrjPcb, in Altium Designer 26.12.2. Free spots were found as for step 13 (each
+   new pad at least 0.346 from any other copper but the GND pour, which flows round it). By my
+   own script, read back and logged: three free pads, no net, no component, simple pad stack,
+   Multi-Layer, plated:
+        pad  at             pad                               hole
+        OCT  28.300, 8.700  octagon 1.800 x 1.800, turned 30  slot, width 0.600, length 1.400,
+                                                              turned 15
+        RND  34.100, 6.700  round 1.800 x 1.800, turned 30    slot, width 0.600, length 1.400,
+                                                              turned 15
+        SQH  39.600, 4.900  rectangle 1.400 x 1.400           square, side 0.700
+   The script set each hole's turn in its own field (HoleRotation 15, the pad's Rotation 30),
+   and Altium logged them back as set. Then, in the 2D view, Tools > Polygon Pours > Repour All
+   and Tools > Split Planes > Rebuild Split Planes on All Layers (no message), the board saved
+   and closed and the project copy closed (not saved). No Gerber was made: ../gerber still holds
+   the planes of step 14, without these three holes.
+   On saving, Altium gave every 3D body a new MODELID (the embedded models in /Models/Data kept
+   theirs), the file a new FileHeaderSix GUID and the three new pad stacks new
+   TEMPLATE.TEMPLATEIDs. Each body's MODELID was set back to the value it had before (zero for
+   the two bodies of step 13); the other four were set to
+   {00000000-0000-0000-0000-000000000000}. FILENAME and 2DCONFIGFULLFILENAME were blanked as
+   before. Altium embedded no Arial this time; DejaVu Sans Mono stays, byte for byte the same.
 A first try put the TrueType text and the free copper over "DUTCHMAN NODE 1"; a second script
 removed them and placed them as above before the board was first saved with the cutout.
 
