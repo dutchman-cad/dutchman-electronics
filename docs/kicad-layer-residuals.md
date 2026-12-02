@@ -64,7 +64,7 @@ adaptive quadratic sampling. Its worst boundary difference falls from
 to 0.117895%. The full comparison is 337 PASS / 5 FAIL over 342 rows, without losing a
 passing row. We record the derivation and the unresolved stricter probe target in the [font sweep](kicad-embedded-font-probes.md).
 
-The two copper rows, pad-arcs top and k10-text-vars top, come from KiCad's STEP export fitting its own polygons back into circles: on pad-arcs it replaces the top rings' 1.35 mm outer edge with a smaller, off-center circle (its solder mask keeps the whole ring), and on k10-text-vars it joins the straight strokes of a "u" into one 0.433996 mm circle. [The ring probes](kicad-ring-fit-probes.md) isolate the first and record the second; we keep the geometry the file describes.
+The two copper rows, pad-arcs top and k10-text-vars top, come from KiCad's STEP export fitting its own polygons back into circles: on pad-arcs it replaces the top rings' 1.35 mm outer edge with a smaller, off-center circle (its solder mask keeps the whole ring), and on k10-text-vars it joins the straight strokes of a "u" into one 0.433996 mm circle. [The ring probes](kicad-ring-fit-probes.md) isolate the first and record the second. Our [copper writer measurements](kicad-copper-outline.md) show that the silkscreen rules reproduce the text circle but cannot reproduce the pad rings: copper STEP retains a seam vertex that the silkscreen chord pass removes. We keep production copper unchanged until a measured rule preserves the passing rows.
 
 We still see custom-pad ring fragments, offset fits, and outer pad rims counted
 at two package heights. See [the geometry measurements](kicad-padstack-zone.md),

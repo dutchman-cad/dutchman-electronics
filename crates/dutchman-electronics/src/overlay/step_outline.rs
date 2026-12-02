@@ -1136,6 +1136,94 @@ mod tests {
         ));
     }
 
+    // KiCad 10.0.8 tool output from our CC0 boards; capture and selection are documented in
+    // docs/kicad-copper-outline.md. These are raw copper polygons, not font strokes we drew.
+    fn copper_rings() -> std::collections::BTreeMap<String, Points> {
+        serde_json::from_str(include_str!("../../tests/data/kicad-copper-outlines.json")).unwrap()
+    }
+
+    #[test]
+    fn copper_text_u_uses_the_measured_silkscreen_circle_rule() {
+        let raw = copper_rings();
+        let input = &raw["k10-text-vars-u"];
+        assert_eq!(input.len(), 61);
+        let c = chorded(&ring(input), false, false).unwrap();
+        assert_eq!(c.points.len(), 36);
+        let r = Ring { points: &c.points };
+        let edges = r
+            .edges(&(0..=c.points.len()).collect::<Vec<_>>(), c.seam)
+            .unwrap();
+        // The broad lower circle in KiCad's STEP: measured center, radius, and both ends.
+        assert!(edges.iter().enumerate().any(|(i, edge)| {
+            let Edge::Arc { from, circle, .. } = edge else {
+                return false;
+            };
+            let next = match &edges[(i + 1) % edges.len()] {
+                Edge::Line(k) | Edge::Arc { from: k, .. } => *k,
+            };
+            let (a, b) = (r.at(*from).unwrap(), r.at(next).unwrap());
+            (circle.x - 109.31028158511).abs() < 1e-5
+                && (circle.y + 159.3664622548).abs() < 1e-5
+                && (circle.r - 0.433995762377).abs() < 1e-5
+                && length(
+                    a,
+                    Coord {
+                        x: 109.545231,
+                        y: -159.731361,
+                    },
+                ) < 1e-6
+                && length(
+                    b,
+                    Coord {
+                        x: 109.158285,
+                        y: -159.772971,
+                    },
+                ) < 1e-6
+        }));
+    }
+
+    #[test]
+    fn copper_ring_refits_cannot_come_from_the_silkscreen_writer() {
+        let raw = copper_rings();
+        for name in ["pad-arcs-u1", "pad-arcs-u2"] {
+            let input = &raw[name];
+            assert_eq!(input.len(), 41);
+            let c = chorded(&ring(input), false, false).unwrap();
+            assert_eq!(c.points.len(), 40);
+            let r = Ring { points: &c.points };
+            // Test every possible cyclic run, including runs over a seam. This rules out a
+            // different circle-pass start as the explanation for the smaller STEP circles.
+            let mut candidates = 0;
+            for start in 0..c.points.len() {
+                for count in MIN_VERTICES..=c.points.len() + 1 {
+                    let run: Vec<usize> = (start..start + count).collect();
+                    if let Some(circle) = r.arc(&run) {
+                        candidates += 1;
+                        assert!((circle.r - 1.35).abs() < 0.0001);
+                    }
+                }
+            }
+            assert_eq!(candidates, 1480);
+        }
+        let input = &raw["pad-arcs-u1"];
+        let seam = Coord {
+            x: 116.654162,
+            y: -107.896584,
+        };
+        let c = chorded(&ring(input), false, false).unwrap();
+        assert!(!c.points.iter().any(|&p| length(p, seam) < 1e-7));
+        // KiCad retains this seam as one end of its long circle. Its circle also passes
+        // through raw vertices 30 and 34; the chord pass removed vertex 29 (the seam).
+        let coord = |i: usize| Coord {
+            x: input[i].0,
+            y: input[i].1,
+        };
+        let measured = circle(coord(29), coord(30), coord(34)).unwrap();
+        assert!((measured.x - 117.74731066139).abs() < 1e-5);
+        assert!((measured.y + 107.895332).abs() < 1e-5);
+        assert!((measured.r - 1.093149378358).abs() < 1e-5);
+    }
+
     #[test]
     fn hostile_rings_are_left_alone() {
         for bad in [
