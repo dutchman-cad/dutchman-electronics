@@ -739,26 +739,32 @@ fn a_tall_slot_turned_a_quarter_lies_along_x() {
 }
 
 #[test]
-fn silkscreen_is_not_printed_over_holes_or_pads() {
-    let line = Graphic::Line {
-        layer: 3,
-        from: p(0.0, 0.0),
-        to: p(10.0, 0.0),
-        width: 0.2,
-        owner: None,
-    };
-    let via = CopperItem::Via {
-        at: p(5.0, 0.0),
-        diameter: 1.0,
-        drill: 0.5,
-        tented: [None, None],
-        mask_expansion: [None, None],
-        layers: None,
-    };
-    let (list, _) = overlays(&board(vec![via], vec![line]), 1.6, "Board");
-    let o = &whole(&list, "Silkscreen top");
-    assert!(!covers(o, 5.0, 0.0), "the drill is open");
-    assert!(covers(o, 1.0, 0.0));
+fn silkscreen_is_cut_only_over_open_vias() {
+    for tented in [None, Some(true), Some(false)] {
+        let line = Graphic::Line {
+            layer: 3,
+            from: p(0.0, 0.0),
+            to: p(10.0, 0.0),
+            width: 0.2,
+            owner: None,
+        };
+        let via = CopperItem::Via {
+            at: p(5.0, 0.0),
+            diameter: 1.0,
+            drill: 0.5,
+            tented: [tented; 2],
+            mask_expansion: [None, None],
+            layers: None,
+        };
+        let (list, _) = overlays(&board(vec![via], vec![line]), 1.6, "Board");
+        let o = &whole(&list, "Silkscreen top");
+        // Unspecified tenting defaults to covered. Only an explicitly open side
+        // cuts ink, both at the drill and at the surrounding mask opening.
+        for x in [5.0, 5.4] {
+            assert_eq!(covers(o, x, 0.0), tented != Some(false), "{tented:?} x={x}");
+        }
+        assert!(covers(o, 1.0, 0.0));
+    }
 }
 
 /// A bare 1 x 1 SMD pad at (5, 0) on `layer`.
@@ -2255,9 +2261,9 @@ fn inner_rings_are_only_on_the_layers_in_the_span() {
 fn a_blind_via_drill_cuts_only_the_faces_and_inner_layers_its_span_reaches() {
     // Four copper layers (top, In1 at depth 0.5, In2 at 1.0, bottom) and a blind via from the top
     // to In1 at (5, 5), drill 0.5. A copper pour covers In2 (a 10 x 10 square, 100 mm2) and a
-    // silkscreen line along y = 5 runs on both faces (bottom silkscreen on layer 4). The via's
-    // drill must not punch In2 (area stays 100) and must not cut the bottom silkscreen, which the
-    // via does not reach, but cuts the top silkscreen (0.5 mm of the line, 0.2 wide: 0.1 less).
+    // silkscreen line along y = 5 runs on both faces (layers 4 and 5). The drill must not
+    // punch In2 (area stays 100) or cut bottom ink. A tented top keeps its ink too; an open top
+    // cuts it. Expansion -0.4 is clamped to the drill radius (0.25), isolating the drill cut.
     let layer = |name: &str, kind, side, depth: Option<f64>| Layer {
         name: name.into(),
         kind,
@@ -2289,14 +2295,48 @@ fn a_blind_via_drill_cuts_only_the_faces_and_inner_layers_its_span_reaches() {
         contour: square(0.0, 0.0, 10.0, 10.0),
         holes: vec![],
     });
-    let (list, _) = super::overlays(&b, &[], 1.6, "Board", Copper::All);
-    let in2 = area(named(&list, "Copper In2.Cu"));
-    assert!((in2 - 100.0).abs() < 1e-5, "{in2}");
-    let top = area(&whole(&list, "Silkscreen top"));
-    let bottom = area(&whole(&list, "Silkscreen bottom"));
-    // The line is 10 x 0.2 = 2 mm2 (round ends add pi * 0.01 = 0.0314 each pair); the drill, 0.5
-    // wide, takes about 0.5 * 0.2 = 0.1 from the top one only.
-    assert!((bottom - top - 0.1).abs() < 0.02, "{top} {bottom}");
+    for tented in [true, false] {
+        if let CopperItem::Via {
+            tented: flags,
+            mask_expansion,
+            ..
+        } = &mut b.copper[0]
+        {
+            *flags = [Some(tented); 2];
+            *mask_expansion = [Some(-0.4); 2];
+        }
+        for mode in [Mask::Flat, Mask::Conformal] {
+            let (list, _) = super::overlays_with_mask(&b, &[], 1.6, "Board", Copper::All, mode);
+            let in2 = area(named(&list, "Copper In2.Cu"));
+            assert!((in2 - 100.0).abs() < 1e-5, "{in2}");
+            let top_silk = whole(&list, "Silkscreen top");
+            let bottom_silk = whole(&list, "Silkscreen bottom");
+            let top = area(&top_silk);
+            let bottom = area(&bottom_silk);
+            assert_eq!(covers(&top_silk, 5.0, 5.0), tented, "{mode:?}");
+            assert!(covers(&bottom_silk, 5.0, 5.0), "{mode:?}");
+            // Each whole line is 10 * 0.2 + pi * 0.1^2 mm2, before chord approximation.
+            assert!((bottom - (2.0 + PI * 0.01)).abs() < 0.002, "{bottom}");
+            if tented {
+                if mode == Mask::Flat {
+                    // With no copper split, the two rings are identical.
+                    assert_eq!(top_silk["areas"], bottom_silk["areas"]);
+                }
+                // Conformal top ink is split over the via cap; bottom ink is one ring.
+                // Shared split edges cancel in shoelace, but summing the pieces changes
+                // floating-point operation order (about 2e-15 mm2), not the covered area.
+                assert!((top - bottom).abs() < 1e-12, "{mode:?}: {top} {bottom}");
+            } else {
+                // A radius-0.25 disc crossing a 0.2-wide strip removes
+                // 2 * (0.1 * sqrt(0.25^2 - 0.1^2) + 0.25^2 * asin(0.1/0.25))
+                // = 0.097265 mm2, with a 0.02 mm2 chord approximation allowance.
+                assert!(
+                    (bottom - top - 0.097265).abs() < 0.02,
+                    "{mode:?}: {top} {bottom}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
