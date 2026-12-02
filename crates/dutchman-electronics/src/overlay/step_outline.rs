@@ -308,6 +308,7 @@ impl Ring<'_> {
 fn draw(ring: &Ring, edges: &[Edge], geometry: &Geometry) -> Option<Vec<Coord>> {
     let mut out = Vec::new();
     let count = edges.len();
+    let mut runs = Vec::new();
     for (i, edge) in edges.iter().enumerate() {
         match *edge {
             Edge::Line(from) => out.push(ring.at(from)?),
@@ -328,6 +329,9 @@ fn draw(ring: &Ring, edges: &[Edge], geometry: &Geometry) -> Option<Vec<Coord>> 
                 let sweep = if through < ccw { ccw } else { ccw - 2.0 * PI };
                 let center = Point { x: c.x, y: c.y };
                 arcs::record(center, c.r);
+                // Keep the writer's edge ownership instead of recovering it from
+                // nearby circles after the polygon has been flattened.
+                runs.push((center, c.r, sweep.to_degrees(), [p, to]));
                 let steps = geometry.arc_steps(c.r, sweep.to_degrees());
                 out.push(p);
                 for k in 1..steps {
@@ -340,6 +344,11 @@ fn draw(ring: &Ring, edges: &[Edge], geometry: &Geometry) -> Option<Vec<Coord>> 
             }
         }
     }
+    // Register only a complete ring: an early failure must not leave pending runs.
+    for (center, radius, sweep, ends) in runs {
+        arcs::run(center, radius, sweep, &ends);
+    }
+    arcs::written_contour(&out);
     Some(out)
 }
 
@@ -461,6 +470,7 @@ fn circled(points: &[Coord], seam: Option<usize>, geometry: &Geometry) -> Option
     // is written with straight edges only (the drilled "J" of our CC0 silk-clip-drill board).
     if !Polygon::new(LineString::from(out.clone()), vec![]).is_valid() {
         out = points.to_vec();
+        arcs::written_contour(&out);
     }
     if out.len() < 3 {
         return None;
@@ -1087,6 +1097,85 @@ mod tests {
                 ours.iter()
                     .any(|&(c, d)| (near(a, c) && near(b, d)) || (near(a, d) && near(b, c)))
             })
+    }
+
+    #[test]
+    fn written_straight_edges_do_not_inherit_a_nearby_circle() {
+        let scope = arcs::Scope::new();
+        let center = Point { x: 0.0, y: 0.0 };
+        arcs::record(center, 2.0);
+        // A 32-sided polygon with all vertices on a candidate circle still
+        // consists of lines when the writer explicitly chose those edges.
+        let points: Vec<_> = (0..32)
+            .map(|i| {
+                let angle = (f64::from(i) * 360.0 / 32.0).to_radians();
+                Coord {
+                    x: 2.0 * angle.cos(),
+                    y: 2.0 * angle.sin(),
+                }
+            })
+            .collect();
+        let edges: Vec<_> = (0..32).map(Edge::Line).collect();
+        let out = draw(&Ring { points: &points }, &edges, &geometry()).unwrap();
+        assert_eq!(out, points);
+        let (sources, over) = scope.finish();
+        assert!(!over);
+        let mut ring: Vec<_> = out.iter().map(|p| [p.x, p.y]).collect();
+        let original = ring.clone();
+        assert!(sources.ring(&mut ring).is_empty());
+        assert_eq!(ring, original);
+    }
+
+    #[test]
+    fn written_ink_keeps_edge_ownership_on_both_threads() {
+        // These kept glyph rings and circle ends are measured on our CC0
+        // silk-start boards above. Transferring ownership must leave every
+        // fallback coordinate unchanged and use the writer's three/four arcs.
+        for (kept, expected) in [
+            (UPRIGHT_N.as_slice(), UPRIGHT_N_CIRCLES.as_slice()),
+            (UPRIGHT_8.as_slice(), UPRIGHT_8_CIRCLES.as_slice()),
+            (TURNED_N.as_slice(), TURNED_N_CIRCLES.as_slice()),
+        ] {
+            for worker in [false, true] {
+                let scope = arcs::Scope::new();
+                let draw = || {
+                    let c = from_seam(kept.iter().map(|&(x, y)| Coord { x, y }).collect());
+                    circled(&c.points, c.seam, &geometry()).unwrap()
+                };
+                let points = if worker {
+                    let (points, capture) = std::thread::scope(|threads| {
+                        threads
+                            .spawn(|| {
+                                let scope = arcs::Scope::new();
+                                (draw(), scope.finish_worker())
+                            })
+                            .join()
+                            .unwrap()
+                    });
+                    capture.merge();
+                    points
+                } else {
+                    draw()
+                };
+                let (sources, over) = scope.finish();
+                assert!(!over);
+                let mut ring: Vec<_> = points.iter().map(|p| [p.x, p.y]).collect();
+                let original = ring.clone();
+                arcs::take_recognition_count();
+                let annotations = sources.ring(&mut ring);
+                assert_eq!(arcs::take_recognition_count(), 0, "must use edge ownership");
+                assert_eq!(ring, original);
+                let ends: Vec<Ends> = annotations
+                    .iter()
+                    .map(|a| {
+                        let from = a["from"].as_u64().unwrap() as usize;
+                        let to = a["to"].as_u64().unwrap() as usize;
+                        ((ring[from][0], ring[from][1]), (ring[to][0], ring[to][1]))
+                    })
+                    .collect();
+                assert!(same_circles(&ends, expected), "{ends:?} {expected:?}");
+            }
+        }
     }
 
     #[test]
