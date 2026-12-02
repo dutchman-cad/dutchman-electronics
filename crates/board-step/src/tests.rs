@@ -1660,9 +1660,10 @@ fn unequal_drills_form_a_closed_union_with_clockwise_hole_loops() {
 }
 
 #[test]
-fn three_circles_through_one_point_fall_back_with_a_loss_note() {
-    // Three unit circles through (0, 0), centered 120 degrees apart. Their boundary
-    // meets at the origin, so chaining has multiple choices and cannot form one loop.
+fn three_circles_through_one_point_are_cut_as_one_exact_opening() {
+    // Three unit circles through (0, 0), centered 120 degrees apart. The origin
+    // is inside their union; only the three other pairwise crossings are on its
+    // boundary. The general union routine handles what the circle-only one declines.
     let height = 3f64.sqrt() / 2.0;
     let circles = [
         (p(1.0, 0.0), 1.0),
@@ -1679,8 +1680,24 @@ fn three_circles_through_one_point_fall_back_with_a_loss_note() {
             .collect(),
     );
     let out = write(&b, "triple").unwrap();
-    assert_eq!(out.holes.len(), 1);
-    assert!(out.notes.iter().any(|n| n.severity == Severity::Dropped));
+    assert!(out.holes.is_empty());
+    assert_eq!(out.merged.len(), 1);
+    assert_eq!(out.merged[0].circles.len(), 3);
+    assert_eq!(out.merged[0].also, 0);
+    assert!(out.merged[0].outline.is_some());
+    assert!(out.merged[0].islands.is_empty());
+    assert_eq!(out.stats.openings, 1);
+    assert!(out.notes.iter().all(|n| n.severity == Severity::Info));
+
+    let mut notes = Vec::new();
+    let profile = profile(&b, 1.6, &mut notes).unwrap();
+    assert_eq!(profile.openings.len(), 1);
+    assert!(profile.islands.is_empty());
+    // Centers are sqrt(3) apart. Each pair overlaps by pi/3 - sqrt(3)/2;
+    // the triple intersection is just the origin, with zero area. Subtracting
+    // the three lenses from 3*pi gives 2*pi + 3*sqrt(3)/2 square millimeters.
+    let expected_area = 2.0 * PI + 3.0 * height;
+    assert!((exact_area(&profile.openings[0]) + expected_area).abs() < 1e-9);
     check_topology(&out.text);
 }
 
