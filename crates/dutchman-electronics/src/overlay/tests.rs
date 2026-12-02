@@ -4879,3 +4879,38 @@ fn every_overlay_stays_out_of_touching_slot_drills() {
         assert!(list.iter().any(|o| o["kind"] == "copper"));
     }
 }
+
+#[test]
+fn neutral_castellated_pad_copper_ends_at_the_outline() {
+    let mut b = board(
+        vec![CopperItem::Pad {
+            layer: 2,
+            at: p(10.0, 0.0),
+            shape: PadShape::Round,
+            size_x: 1.6,
+            size_y: 1.6,
+            bottom: None,
+            inner: vec![],
+            rotation_deg: 0.0,
+            hole: Some(Hole::Round { diameter: 1.0 }),
+            plated: true,
+            owner: None,
+            tented: [None, None],
+            mask_expansion: [None, None],
+        }],
+        vec![],
+    );
+    b.outline.outer = square(0.0, 0.0, 50.0, 30.0);
+    let (list, _) = overlays(&b, 1.6, "board");
+    for side in ["top", "bottom"] {
+        let copper = named(&list, &format!("Copper {side}"));
+        // Half an annular pad: pi*(0.8^2 - 0.5^2)/2 = 0.195*pi mm2.
+        // The neutral overlay uses sampled arcs, with a coarser chord than KiCad.
+        assert!((area(copper) - 0.195 * PI).abs() < 0.005);
+        for a in copper["areas"].as_array().unwrap() {
+            for point in a["outer"].as_array().unwrap() {
+                assert!(point[1].as_f64().unwrap() >= -1e-6);
+            }
+        }
+    }
+}

@@ -1649,6 +1649,30 @@ fn overlays_with_system_fonts_and_budget(
             }
             continue;
         }
+        // Only pads whose drill crosses the outline need edge clipping. Keeping this
+        // local preserves the existing geometry of ordinary pads and other copper.
+        let edge_clip = drill.as_ref().and_then(|d| d.as_ref()).and_then(|d| {
+            outline.as_ref().filter(|o| {
+                MultiPolygon::new(vec![d.clone()])
+                    .difference_fast(o)
+                    .unsigned_area()
+                    > 1e-10
+            })
+        });
+        let clip_pad = |shapes: Vec<Polygon>| -> Vec<Polygon> {
+            match edge_clip {
+                Some(clip) => MultiPolygon::new(shapes).intersection_fast(clip).0,
+                None => shapes,
+            }
+        };
+        let shapes = if edge_clip.is_some() {
+            clip_pad(shapes)
+        } else {
+            shapes
+        };
+        if edge_clip.is_some() {
+            bottom_shapes = bottom_shapes.map(clip_pad);
+        }
         let sides: &[Side] = match (on(layer), bare && drill.is_some()) {
             (On::Face(Side::Top), _) => &[Side::Top],
             (On::Face(Side::Bottom), _) => &[Side::Bottom],
@@ -1669,8 +1693,12 @@ fn overlays_with_system_fonts_and_budget(
                     if let Some((_, contours)) =
                         overrides.and_then(|v| v.iter().find(|(i, _)| *i == layer))
                     {
-                        pile.polygons
-                            .extend(contours.iter().filter_map(|c| geometry.contour(c)));
+                        pile.polygons.extend(clip_pad(
+                            contours
+                                .iter()
+                                .filter_map(|c| geometry.contour(c))
+                                .collect(),
+                        ));
                     } else {
                         pile.polygons.extend(shapes.iter().cloned());
                     }

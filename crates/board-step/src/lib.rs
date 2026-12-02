@@ -67,6 +67,8 @@ pub struct BoardStep {
     pub holes: Vec<CutHole>,
     /// Overlapping drilled holes cut as one opening each, so a plating can follow the union.
     pub merged: Vec<MergedHole>,
+    /// Round through drills cut into the board edge.
+    pub edge_holes: Vec<EdgeHole>,
 }
 
 impl BoardStep {
@@ -83,8 +85,19 @@ impl BoardStep {
             .iter()
             .map(|m| m.plated_count)
             .fold(0usize, usize::saturating_add);
-        single.saturating_add(merged)
+        single
+            .saturating_add(merged)
+            .saturating_add(self.edge_holes.iter().filter(|h| h.plated).count())
     }
+}
+
+/// A circular edge opening and the outline used to clip its lining.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EdgeHole {
+    pub at: Point,
+    pub radius: f64,
+    pub plated: bool,
+    pub clip: Contour,
 }
 
 /// A drilled hole that was cut through the board solid.
@@ -1246,6 +1259,7 @@ struct Profile {
     pockets: Vec<Pocket>,
     holes: Vec<CutHole>,
     merged: Vec<MergedHole>,
+    edge_holes: Vec<EdgeHole>,
     islands: Vec<Vec<Edge2>>,
 }
 
@@ -1347,13 +1361,54 @@ fn profile_with_filter(
     let mut kept: Vec<Drill> = Vec::new();
     let (mut at_edge, mut in_cutout, mut touching, mut mixed) = (0usize, 0usize, 0usize, 0usize);
     let mut crowded = 0usize;
+    let mut edge_holes = Vec::new();
     for hole in holes {
+        let left = hole.at.x - hole.radius;
+        let start = kept.partition_point(|k| k.at.x - k.radius < left - widest - TOLERANCE);
+        let neighbors = kept.get(start..).unwrap_or_default();
         let clear_of_edge = (inside(&outer_poly, hole.at)
             && outer
                 .iter()
                 .all(|o| distance_to_edge(o, hole.at) > hole.radius + TOLERANCE))
             || (hole.shape.is_some() && shape_clear(hole, &outer, &outer_poly, true));
         if !clear_of_edge {
+            let clear = opening_polys
+                .iter()
+                .zip(&openings)
+                .all(|(poly, edges)| clear_of_opening(hole, poly, edges))
+                && neighbors.len() <= MAX_MERGED_HOLES
+                && neighbors
+                    .iter()
+                    .all(|h| relation(*h, hole) == Relation::Clear);
+            if clear && hole.shape.is_none() && hole.span.is_none() && !hole.unplaced {
+                if let Some(notched) = notch::circular_notch(&outer, &hole_edges(hole)) {
+                    edge_holes.push(EdgeHole {
+                        at: hole.at,
+                        radius: hole.radius,
+                        plated: hole.plated,
+                        clip: union::contour(&outer),
+                    });
+                    outer = notched;
+                    outer_poly = polygon(&outer);
+                    continue;
+                }
+            }
+            let reason = if hole.shape.is_some() {
+                "square and slotted edge drills are not supported"
+            } else if hole.span.is_some() || hole.unplaced {
+                "partial-depth or unplaced-span edge drills are not supported"
+            } else if !clear {
+                "the edge drill interacts with a cutout or another drill, or exceeds the neighboring-hole limit"
+            } else {
+                "the round edge drill does not form an isolated two-crossing notch (tangent, curved-wall, and wholly outside cases are not supported)"
+            };
+            notes.push(Note {
+                severity: Severity::Dropped,
+                message: format!(
+                    "the drilled hole at ({}, {}) was not cut: {reason}",
+                    hole.at.x, hole.at.y
+                ),
+            });
             at_edge = at_edge.saturating_add(1);
             continue;
         }
@@ -1367,11 +1422,6 @@ fn profile_with_filter(
         }
         // Kept holes are sorted by their left edge, and none is wider than `widest`, so only
         // those whose left edge is within `widest` of this one can reach it.
-        let left = hole.at.x - hole.radius;
-        // We preserve the original X-neighbor budget, including holes far apart in Y.
-        // A binary search counts the same suffix without scanning every hole in a column.
-        let start = kept.partition_point(|k| k.at.x - k.radius < left - widest - TOLERANCE);
-        let neighbors = kept.get(start..).unwrap_or_default();
         if neighbors.len() > MAX_MERGED_HOLES {
             crowded = crowded.saturating_add(1);
             continue;
@@ -1391,7 +1441,7 @@ fn profile_with_filter(
             crowded,
             "exceed the bounded neighboring-hole comparison limit",
         ),
-        (at_edge, "touch or cross the board edge"),
+        (at_edge, "touch or cross the board edge with unsupported geometry (non-round or partial-depth drill, tangency, curved wall, interacting opening, or other than two crossings)"),
         (in_cutout, "touch or fall inside a cutout"),
         (mixed, "overlap a hole with a different layer span"),
     ] {
@@ -1516,6 +1566,7 @@ fn profile_with_filter(
         openings,
         pockets,
         holes: cut,
+        edge_holes,
         merged,
         islands: material_islands,
     })
@@ -2002,6 +2053,7 @@ pub fn write(board: &Board, name: &str) -> Result<BoardStep, StepError> {
         thickness,
         holes: profile.holes,
         merged: profile.merged,
+        edge_holes: profile.edge_holes,
     })
 }
 
@@ -2051,6 +2103,7 @@ pub fn prism(outline: &Contour, z0: f64, z1: f64, name: &str) -> Result<BoardSte
         thickness: z1 - z0,
         holes: Vec::new(),
         merged: Vec::new(),
+        edge_holes: Vec::new(),
     })
 }
 
@@ -2134,20 +2187,41 @@ pub fn tubes_and_unions(
     z1: f64,
     name: &str,
 ) -> Result<BoardStep, StepError> {
+    tubes_unions_and_edges(list, unions, &[], 0.025, z0, z1, name)
+}
+
+/// Writes ordinary tubes and the partial linings of circular edge openings.
+/// Unsupported partial linings are reported individually without losing other tubes.
+pub fn tubes_unions_and_edges(
+    list: &[Tube],
+    unions: &[UnionTube],
+    edges: &[EdgeHole],
+    wall: f64,
+    z0: f64,
+    z1: f64,
+    name: &str,
+) -> Result<BoardStep, StepError> {
     if !(z0.is_finite() && z1.is_finite() && z1 - z0 > TOLERANCE) {
         return Err(StepError::Size(format!(
             "tubes need their top above their bottom (from {z0} to {z1})"
         )));
     }
-    if list.is_empty() && unions.is_empty() {
+    if list.is_empty() && unions.is_empty() && edges.is_empty() {
         return Err(StepError::Size("no tubes were given".into()));
     }
-    if list.len().saturating_add(unions.len()) > MAX_TUBES {
+    if list
+        .len()
+        .saturating_add(unions.len())
+        .saturating_add(edges.len())
+        > MAX_TUBES
+    {
         return Err(StepError::TooLarge(format!("more than {MAX_TUBES} tubes")));
     }
-    let bodies = unions.iter().fold(list.len(), |n, u| {
-        n.saturating_add(u.islands.len()).saturating_add(1)
-    });
+    let bodies = unions
+        .iter()
+        .fold(list.len().saturating_add(edges.len()), |n, u| {
+            n.saturating_add(u.islands.len()).saturating_add(1)
+        });
     if bodies > MAX_TUBES {
         return Err(StepError::TooLarge(format!(
             "more than {MAX_TUBES} boundary linings"
@@ -2254,14 +2328,36 @@ pub fn tubes_and_unions(
             ));
         }
     }
+    let mut notes = Vec::new();
+    for edge in edges.iter().filter(|h| h.plated) {
+        let lining = contour_edges(&edge.clip)
+            .ok()
+            .and_then(|clip| notch::lining(&clip, edge.at, edge.radius, wall));
+        if let Some(outline) = lining {
+            breps.push(body(
+                &mut w,
+                outline,
+                vec![],
+                vec![],
+                (z0, z1),
+                name,
+                &mut stats,
+            ));
+        } else {
+            notes.push(Note { severity: Severity::Dropped, message: format!(
+                "the edge-hole plating at ({}, {}) cannot be clipped exactly: the inner bore must cross the same straight edge twice and leave room for {} mm of plating",
+                edge.at.x, edge.at.y, wall) });
+        }
+    }
     stats.openings = breps.len();
     Ok(BoardStep {
         text: finish(w, &breps, name, "Plating of plated holes"),
-        notes: Vec::new(),
+        notes,
         stats,
         thickness: z1 - z0,
         holes: Vec::new(),
         merged: Vec::new(),
+        edge_holes: Vec::new(),
     })
 }
 
@@ -2318,6 +2414,7 @@ pub fn sphere(radius: f64, name: &str) -> Result<BoardStep, StepError> {
         thickness: 2.0 * radius,
         holes: Vec::new(),
         merged: Vec::new(),
+        edge_holes: Vec::new(),
     })
 }
 
@@ -2401,6 +2498,7 @@ pub fn solids(list: &[Solid], name: &str, description: &str) -> Result<BoardStep
         thickness,
         holes: Vec::new(),
         merged: Vec::new(),
+        edge_holes: Vec::new(),
     })
 }
 

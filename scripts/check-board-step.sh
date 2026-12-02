@@ -110,6 +110,7 @@ for board in "${boards[@]}"; do
     kicad-k10-text-vars) width=100; height=80; thickness=1.51 ;;
     kicad-k10-all-features) width=100; height=70; thickness=1.51 ;;
     kicad-k10-holes-overlap|kicad-k10-holes-turned-overlap|kicad-k10-holes-edge-touch|kicad-k10-holes-point-touch) width=50; height=30; thickness=1.51 ;;
+    kicad-k10-castellated) width=50; height=30; thickness=1.51 ;;
     kicad-k10-text-upright) width=50; height=30; thickness=1.51 ;;
     kicad-k10-windows-stock) width=40; height=25; thickness=1.51 ;;
     kicad-zone-owner-*) width=50; height=30; thickness=1.51 ;;
@@ -217,6 +218,15 @@ if name == "kicad-overlapping-holes plating":
     pair = [b for b in bodies if abs(b["bbox"]["min"][0] - 124.1) < 0.001]
     if len(pair) != 1 or abs(pair[0].get("volume_mm3", 0) - want) > want * 0.005:
         problems.append(f"merged pair plating volume differs from {want:.9f} mm3")
+if name == "kicad-k10-castellated plating":
+    import math
+    # Four half annuli: each pi*(R^2-r^2)/2, extruded through the 1.51 mm core.
+    want = math.pi * (0.5**2 - 0.475**2) / 2 * 1.51
+    if len(bodies) != 4:
+        problems.append(f"{len(bodies)} partial tubes, expected 4")
+    for b in bodies:
+        if abs(b.get("volume_mm3", 0) - want) > want * 0.005:
+            problems.append(f"partial tube volume differs from {want:.9f} mm3")
 for b in bodies:
     if not b.get("closed"):
         problems.append("a body is not closed")

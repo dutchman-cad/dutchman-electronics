@@ -1239,11 +1239,23 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
             ),
         }));
     }
-    if list.is_empty() && unions.is_empty() {
+    if list.is_empty() && unions.is_empty() && !step.edge_holes.iter().any(|h| h.plated) {
         return Plating { text: None, notes };
     }
-    match board_step::tubes_and_unions(&list, &unions, 0.0, thickness, PLATING_PART) {
+    match board_step::tubes_unions_and_edges(
+        &list,
+        &unions,
+        &step.edge_holes,
+        PLATING_THICKNESS,
+        0.0,
+        thickness,
+        PLATING_PART,
+    ) {
         Ok(step) => {
+            notes.extend(step.notes.iter().map(note));
+            if step.stats.faces == 0 {
+                return Plating { text: None, notes };
+            }
             notes.push(json!({
                 "severity": "Info",
                 "message": format!(
@@ -3724,6 +3736,78 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kicad")]
+    #[test]
+    fn castellated_fixture_has_four_partial_tubes_and_clipped_copper() {
+        let bytes = include_bytes!("../../kicad-pcb/tests/boards/k10-castellated.kicad_pcb");
+        let package = build(
+            Path::new("castellated.kicad_pcb"),
+            bytes,
+            &[],
+            &[],
+            crate::overlay::Copper::Outer,
+        )
+        .unwrap();
+        let plating = &package
+            .files
+            .iter()
+            .find(|(name, _)| name == "plating.step")
+            .unwrap()
+            .1;
+        assert_eq!(
+            std::str::from_utf8(plating)
+                .unwrap()
+                .matches("MANIFOLD_SOLID_BREP(")
+                .count(),
+            4
+        );
+        let notes = package.manifest["notes"].as_array().unwrap();
+        assert!(
+            !notes.iter().any(|n| n["severity"] == "Dropped"
+                && (n["message"].as_str().unwrap().contains("drilled hole")
+                    || n["message"].as_str().unwrap().contains("edge-hole plating"))),
+            "{notes:?}"
+        );
+        let ring_area = |ring: &Value| {
+            let points = ring.as_array().unwrap();
+            points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .map(|(a, b)| {
+                    a[0].as_f64().unwrap() * b[1].as_f64().unwrap()
+                        - b[0].as_f64().unwrap() * a[1].as_f64().unwrap()
+                })
+                .sum::<f64>()
+                / 2.0
+        };
+        for side in ["top", "bottom"] {
+            // KiCad copper extends to the plated bore: four half annuli,
+            // 4*pi*(0.8^2 - (0.5-0.025)^2)/2 = 0.82875*pi mm2.
+            let overlays = package.manifest["overlays"].as_array().unwrap();
+            let area: f64 = overlays
+                .iter()
+                .filter(|o| o["name"] == format!("Copper {side}"))
+                .flat_map(|o| o["areas"].as_array().unwrap())
+                .map(|a| {
+                    for point in a["outer"].as_array().unwrap() {
+                        assert!(point[1].as_f64().unwrap() <= -100.0 + 1e-6);
+                    }
+                    ring_area(&a["outer"])
+                        + a["holes"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(ring_area)
+                            .sum::<f64>()
+                })
+                .sum();
+            assert!(
+                (area - 0.82875 * std::f64::consts::PI).abs() < 0.001,
+                "{side}: {area}"
+            );
+        }
+    }
+
     /// A board solid that was cut with exactly these holes, 1.6 mm thick.
     fn solid_with(holes: Vec<board_step::CutHole>) -> board_step::BoardStep {
         board_step::BoardStep {
@@ -3733,6 +3817,7 @@ mod tests {
             thickness: 1.6,
             holes,
             merged: Vec::new(),
+            edge_holes: Vec::new(),
         }
     }
 
@@ -3763,10 +3848,8 @@ mod tests {
                     .unwrap()
                     .contains("2 overlapping drilled hole(s)")
         }));
-        assert!(notes
-            .iter()
-            .any(|n| n["severity"] == "Dropped"
-                && n["message"].as_str().unwrap().contains("board edge")));
+        assert!(notes.iter().any(|n| n["severity"] == "Dropped"
+            && n["message"].as_str().unwrap().contains("edge-hole plating")));
     }
 
     #[test]
@@ -3917,7 +4000,7 @@ mod tests {
         };
         // A 20 x 10 board with a 4 x 4 cutout from (8, 3). Via 1 is clear; via 2 touches the
         // board edge (its center is 0.1 from x = 0, less than its 0.25 radius); via 3 is inside
-        // the cutout. board-step cuts only the first, so only it is plated.
+        // the cutout. We cut and plate the first two; the third stays reported.
         let board = Board {
             thickness: Some(1.6),
             outline: Outline {
@@ -3931,22 +4014,22 @@ mod tests {
         assert_eq!(step.holes.len(), 1);
         let p = plating(&board, &step);
         let text = p.text.unwrap();
-        assert_eq!(text.matches("MANIFOLD_SOLID_BREP(").count(), 1);
+        assert_eq!(text.matches("MANIFOLD_SOLID_BREP(").count(), 2);
         let said = p.notes.iter().any(|n| {
             n["severity"] == "Dropped"
                 && n["message"]
-                    == "2 plated drilled hole(s) were not cut into the board, so have no plating"
+                    == "1 plated drilled hole(s) were not cut into the board, so have no plating"
         });
         assert!(said, "{:?}", p.notes);
-        // A board whose only plated hole is not cut has no plating at all.
+        // An edge-only plated board still gets its partial tube.
         let edge = Board {
             copper: vec![via(0.1, 5.0)],
             ..board
         };
         let step = board_step::write(&edge, "t").unwrap();
         let p = plating(&edge, &step);
-        assert!(p.text.is_none());
-        assert_eq!(p.notes.len(), 1);
+        assert_eq!(p.text.unwrap().matches("MANIFOLD_SOLID_BREP(").count(), 1);
+        assert!(p.notes.iter().all(|n| n["severity"] != "Dropped"));
     }
 
     /// The bounding box of an overlay's outer rings: (min x, min y, max x, max y).

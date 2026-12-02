@@ -1,0 +1,17 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We wrote this original KiCad 10 test board using our CC0 fixture conventions.
+No third-party board or program source was used.
+Outline: rectangle (100,100) to (150,130) mm; 50 x 30 mm.
+Thickness: 1.6 mm; two copper layers; core thickness 1.51 mm.
+Four plated round pads: diameter 1.6 mm, drill diameter 1.0 mm.
+Centers (KiCad page coordinates, Y down): (110,100), (115,100),
+(120,100), (125,100) mm. All rotations are zero.
+Each drill center is on the top edge, leaving a semicircular notch.
+We derive substrate area as 1500 - 4*pi*0.5^2/2 = 1500 - pi/2 mm2.
+With 0.025 mm plating, each lining area is
+pi*(0.5^2 - 0.475^2)/2 mm2, and volume is that area times 1.51 mm.
+Default neutral pad copper per face has area
+4*pi*(0.8^2 - 0.5^2)/2 = 0.78*pi mm2.
+The KiCad overlay policy leaves the plated bore radius 0.475 mm;
+its copper area is 4*pi*(0.8^2 - 0.475^2)/2 = 0.82875*pi mm2.

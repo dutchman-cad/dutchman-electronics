@@ -32,7 +32,7 @@ fn polyline(points: &[(f64, f64)]) -> Contour {
     Contour { segments }
 }
 
-fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Contour {
+pub(super) fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Contour {
     polyline(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
 }
 
@@ -302,7 +302,7 @@ fn holes_that_cannot_be_cut_are_reported() {
         .all(|n| n.severity == Severity::Dropped || n.severity == Severity::Info));
     assert!(messages
         .iter()
-        .any(|m| m.starts_with("2 drilled hole(s) touch or cross the board edge")));
+        .any(|m| m.starts_with("1 drilled hole(s) touch or cross the board edge")));
     assert!(messages
         .iter()
         .any(|m| m.starts_with("1 drilled hole(s) touch or fall inside a cutout")));
@@ -1935,7 +1935,8 @@ fn a_slot_is_kept_clear_of_the_edge_and_cutouts_by_its_own_outline() {
     assert_eq!(
         messages,
         [
-            "1 drilled hole(s) touch or cross the board edge and were not cut",
+            "the drilled hole at (15, 0.3) was not cut: square and slotted edge drills are not supported",
+            "1 drilled hole(s) touch or cross the board edge with unsupported geometry (non-round or partial-depth drill, tangency, curved wall, interacting opening, or other than two crossings) and were not cut",
             "1 drilled hole(s) touch or fall inside a cutout and were not cut",
         ]
     );
@@ -2249,4 +2250,29 @@ fn island_linings_share_the_total_tube_budget() {
         tubes_and_unions(&[], &[tube], 0.0, 1.6, "too many islands"),
         Err(StepError::TooLarge(_))
     ));
+}
+
+#[test]
+fn castellated_drills_cut_the_outer_wall_and_line_as_partial_tubes() {
+    let pads = [10.0, 15.0, 20.0, 25.0].map(|x| {
+        let mut pad = hole(x, 0.0, 1.0);
+        if let CopperItem::Pad { plated, .. } = &mut pad {
+            *plated = true;
+        }
+        pad
+    });
+    let b = board(rect(0.0, 0.0, 50.0, 30.0), vec![], pads.to_vec());
+    let out = write(&b, "castellated").unwrap();
+    assert_eq!(out.edge_holes.len(), 4);
+    assert_eq!(out.plated_holes_cut(), 4);
+    assert_eq!(out.stats.openings, 0, "notches are part of the outer wire");
+    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    check_topology(&out.text);
+    let lining =
+        tubes_unions_and_edges(&[], &[], &out.edge_holes, 0.025, 0.0, 1.6, "Plating").unwrap();
+    assert!(lining.notes.is_empty());
+    assert_eq!(lining.text.matches("MANIFOLD_SOLID_BREP(").count(), 4);
+    check_topology(&lining.text);
+    export_step("castellated-board", &out.text);
+    export_step("castellated-plating", &lining.text);
 }

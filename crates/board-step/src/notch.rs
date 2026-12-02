@@ -111,6 +111,45 @@ pub(super) fn circular_notch(outer: &[Edge2], cut: &[Edge2]) -> Option<Vec<Edge2
     (distance(ordered.first()?.start, ordered.last()?.end) < TOLERANCE).then_some(ordered)
 }
 
+/// Clip an annular band to one straight board edge, retaining exact cylinders.
+pub(super) fn lining(clip: &[Edge2], at: Point, radius: f64, wall: f64) -> Option<Vec<Edge2>> {
+    if !wall.is_finite() || wall <= TOLERANCE || radius - wall <= TOLERANCE {
+        return None;
+    }
+    let outer = circular_notch(clip, &circle_edges(at, radius))?;
+    let inner = circular_notch(clip, &circle_edges(at, radius - wall))?;
+    let arc = |edges: Vec<Edge2>, r: f64| {
+        edges.into_iter().find(
+            |e| matches!(e.kind, Kind2::Arc { center, radius, .. } if center == at && radius == r),
+        )
+    };
+    let mut outside = arc(outer, radius)?;
+    let inside = arc(inner, radius - wall)?;
+    // Both intersections must lie on the same straight segment. Corner crossings
+    // need a different closing contour and remain explicitly reported.
+    clip.iter().find(|e| {
+        matches!(e.kind, Kind2::Line)
+            && [outside.start, outside.end, inside.start, inside.end]
+                .iter()
+                .all(|p| distance_to_edge(e, *p) < TOLERANCE)
+    })?;
+    reverse(std::slice::from_mut(&mut outside));
+    Some(vec![
+        outside,
+        Edge2 {
+            start: outside.end,
+            end: inside.start,
+            kind: Kind2::Line,
+        },
+        inside,
+        Edge2 {
+            start: inside.end,
+            end: outside.start,
+            kind: Kind2::Line,
+        },
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,5 +188,59 @@ mod tests {
             2
         );
         assert!(circular_notch(&outer, &circle_edges(Point { x: 10.0, y: 10.0 }, 1.0)).is_none());
+    }
+}
+
+#[cfg(test)]
+mod castellation_tests {
+    use super::*;
+
+    fn area(edges: &[Edge2]) -> f64 {
+        edges
+            .iter()
+            .map(|e| {
+                let chord = e.start.x * e.end.y - e.end.x * e.start.y;
+                match e.kind {
+                    Kind2::Line => chord / 2.0,
+                    Kind2::Arc { radius, ccw, .. } => {
+                        let angle = sweep(e) * if ccw { 1.0 } else { -1.0 };
+                        (chord + radius * radius * (angle - angle.sin())) / 2.0
+                    }
+                }
+            })
+            .sum()
+    }
+
+    #[test]
+    fn half_holes_have_exact_substrate_and_plating_areas() {
+        let outer = contour_edges(&crate::tests::rect(0.0, 0.0, 50.0, 30.0)).unwrap();
+        let mut notched = outer.clone();
+        for x in [10.0, 15.0, 20.0, 25.0] {
+            let at = Point { x, y: 0.0 };
+            notched = circular_notch(&notched, &circle_edges(at, 0.5)).unwrap();
+            let lining = lining(&outer, at, 0.5, 0.025).unwrap();
+            // Half an annulus: pi*(R^2-r^2)/2.
+            assert!(
+                (area(&lining) - PI * (0.5_f64.powi(2) - 0.475_f64.powi(2)) / 2.0).abs() < 1e-10
+            );
+        }
+        // Four semicircular notches, each pi*0.5^2/2.
+        assert!((area(&notched) - (1500.0 - PI / 2.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn offset_crossings_clip_both_arcs_at_the_edge() {
+        let outer = contour_edges(&crate::tests::rect(0.0, 0.0, 50.0, 30.0)).unwrap();
+        for y in [-0.2, 0.2] {
+            let edges = lining(&outer, Point { x: 10.0, y }, 0.5, 0.025).unwrap();
+            let segment = |r: f64| r * r * (y / r).acos() - y * (r * r - y * y).sqrt();
+            // Area above y=0 is disk area less the circular cap below it.
+            let expected =
+                PI * (0.5_f64.powi(2) - 0.475_f64.powi(2)) - segment(0.5) + segment(0.475);
+            assert!((area(&edges) - expected).abs() < 1e-10);
+            assert!(edges.iter().all(|e| e.start.y >= -TOLERANCE));
+        }
+        assert!(lining(&outer, Point { x: 0.1, y: 0.1 }, 0.5, 0.025).is_none());
+        assert!(lining(&outer, Point { x: 10.0, y: 0.0 }, 0.02, 0.025).is_none());
     }
 }
