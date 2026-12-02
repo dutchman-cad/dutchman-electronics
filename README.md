@@ -101,6 +101,12 @@ to the default drawing policy; KiCad keeps its STEP sheets with either option.
 See [the measured layer comparison](docs/kicad-layer-comparison.md) for remaining
 text and custom-pad differences.
 
+For tscircuit OBJ, GLB/glTF and WRL parts, we approximate PNG/JPEG textures with
+one averaged color per UV triangle and at most 64 shared texture colors per
+model. External images follow the model download/cache/offline rules; bounded
+image decoding failures keep the base color and receive a note. See
+[tscircuit texture colors](docs/tscircuit.md#texture-colors) and [privacy](docs/privacy.md).
+
 ## Module interface
 
 Dutchman runs this program as `dutchman electronics ...` and reads one JSON object from stdout per call:

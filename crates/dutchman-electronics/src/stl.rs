@@ -89,6 +89,7 @@ pub fn parse(bytes: &[u8]) -> Result<Obj, String> {
         libraries: Vec::new(),
         skipped: 1,
         colors: BTreeMap::from([(String::new(), [0.7; 3])]),
+        ..Default::default()
     })
 }
 #[cfg(test)]

@@ -54,14 +54,14 @@ The limits are 3 redirects, 50 MB and 30 seconds for one model, with no cookies 
 be had gets the generic body of its footprint string and a note.
 OBJ geometry becomes faceted STEP solids; non-closed pieces remain surface shells with a Degraded note.
 Diffuse colors come from inline materials or referenced MTL files, downloaded under the same rules.
-Textures, opacity, and unsupported records are reported when omitted. Geometry is limited to 100000 vertices,
-100000 faces, 256 corners per face, and 600000 corners in total. No new dependency is needed.
+Opacity and unsupported records are reported when omitted. Geometry is limited to 100000 vertices,
+100000 faces, 256 corners per face, and 600000 corners in total.
 GLB and JSON glTF 2.0 support triangle primitives, float positions, unsigned 8/16/32-bit
 indices, non-indexed geometry, scene node matrices and TRS, and baseColorFactor colors.
 Buffers may be embedded base64 data URIs or external resources (at most 16, 50 MB combined).
-External buffers use the same HTTPS/cache/offline rules as MTL files. We never fetch textures.
+External buffers use the same HTTPS/cache/offline rules as MTL files. Texture files use the same rules.
 Required extensions (including Draco and meshopt) and sparse accessors cause fallback with a note;
-non-triangle primitives are omitted with a note. Textures, vertex colors, animation,
+non-triangle primitives are omitted with a note. Vertex colors, animation,
 skinning, morph targets and opacity are reported when omitted. Binary and ASCII STL use gray
 with a note. All meshes share OBJ's vertex/triangle limits and faceted STEP/shell conversion.
 We follow the installed MIT `circuit-json-to-gltf` 0.0.169 frame: GLB/glTF coordinates
@@ -93,14 +93,14 @@ Raw WRL coordinates use that model scale (default 1 mm per model unit), rather
 than imposing VRML's world-meter convention on circuit model assets. We apply
 no additional axis swap or 2.54 scale assumption.
 
-We report omitted nodes and fields: textures, transparency and other material
-properties, normals, texture coordinates, per-vertex colors, PROTO/EXTERNPROTO,
+We report omitted nodes and fields: transparency and other material
+properties, normals, per-vertex colors, PROTO/EXTERNPROTO,
 Inline, IndexedLineSet, PointSet, and Box/Cylinder/Sphere/Cone primitives.
-We never fetch WRL external references. Non-convex IndexedFaceSet geometry
+We fetch only ImageTexture images among WRL external references. Non-convex IndexedFaceSet geometry
 (`convex FALSE`) cannot be converted and keeps the generic body with a reason.
 Gzip-compressed WRL (`.wrz`) also keeps the generic body with a reason: our
 existing direct dependencies provide no enabled inflate interface. We add no
-dependency for this reader.
+dependency for WRL geometry.
 
 Alongside the shared mesh limits above, we bound WRL to 100000 nodes,
 100000 expanded scene visits, 100000 stored vertices, 100000 faces,
@@ -109,6 +109,31 @@ Alongside the shared mesh limits above, we bound WRL to 100000 nodes,
 indices, incomplete input, cyclic or unknown USE references, and non-finite or
 out-of-range positions. Unsupported features receive Dropped notes; geometry
 conversion failures receive a reason and use the existing fallback.
+
+### Texture colors
+
+We decode PNG and JPEG textures for OBJ MTL `map_Kd`, glTF/GLB
+`baseColorTexture` (embedded buffer views, base64 data URIs, or external images),
+and WRL `ImageTexture` with `TextureCoordinate` and optional `texCoordIndex`.
+We average 64 equal-area triangle samples in UV space, then quantize each RGB
+channel to four levels. We share the resulting materials across faces: at most
+64 texture colors per model, with a note explaining the approximation. We keep
+the original triangles; lettering and detail within a triangle become one color.
+OBJ multiplies by `Kd`; glTF converts sRGB texels to linear values before
+averaging and multiplying by `baseColorFactor`, then returns to sRGB. VRML97 RGB
+textures replace `diffuseColor`. OBJ and WRL use bottom-left UV origins; glTF uses
+top-left. We support repeat, glTF mirrored-repeat and clamp, and WRL repeat flags.
+Texture alpha, MTL map options and texture transforms are omitted with notes.
+
+We allow at most 16 textured materials, 50 MB of encoded texture data, 4096×4096
+pixels per image and 128 MiB of decoder allocations. Invalid, oversized or
+unavailable images keep the base material color and produce a note. Missing UVs
+also keep that color with a note. External images use the existing HTTPS,
+redirect, timeout, cache, offline and board-wide byte-budget rules. We never
+upload images or boards. WRL Inline and EXTERNPROTO remain unfetched.
+
+We add `image` (MIT OR Apache-2.0), with only its PNG and JPEG features, because
+the workspace lockfile had no image decoder. Its decoders run in pure Rust.
 
 ## Generic bodies
 
