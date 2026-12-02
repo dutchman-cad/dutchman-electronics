@@ -2825,6 +2825,7 @@ fn overlays_with_system_fonts_and_budget(
 mod newstroke;
 mod system_fonts;
 pub use system_fonts::SystemFonts;
+mod quadratic;
 mod silk;
 mod step_outline;
 mod text;
