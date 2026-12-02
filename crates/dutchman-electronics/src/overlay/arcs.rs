@@ -106,6 +106,37 @@ impl Scope {
             over,
         )
     }
+
+    /// Side workers generate ink circles but no primitive contour templates.
+    /// Transfer those candidates back to the caller instead of dropping its TLS.
+    pub(super) fn finish_worker(self) -> WorkerCircles {
+        let capture = CAPTURE.with(|slot| slot.take()).unwrap_or_default();
+        WorkerCircles(capture.circles, capture.over)
+    }
+}
+
+pub(super) struct WorkerCircles(Vec<Circle>, bool);
+impl WorkerCircles {
+    pub(super) fn merge(self) {
+        for circle in self.0 {
+            capture_circle(
+                Point {
+                    x: circle.center[0],
+                    y: circle.center[1],
+                },
+                circle.radius,
+                circle.reach,
+                circle.fitted,
+            );
+        }
+        if self.1 {
+            CAPTURE.with(|slot| {
+                if let Some(capture) = slot.borrow_mut().as_mut() {
+                    capture.over = true;
+                }
+            });
+        }
+    }
 }
 impl Drop for Scope {
     fn drop(&mut self) {
@@ -1129,6 +1160,39 @@ pub(super) mod tests {
         )
         .is_valid());
     }
+    #[test]
+    fn worker_transfers_exact_stroke_caps_and_budget_overflow() {
+        let scope = Scope::new();
+        let (polygon, circles) = std::thread::spawn(|| {
+            let worker = Scope::new();
+            let polygon = super::super::silk::stroke(
+                &super::super::Geometry::for_format(true, false),
+                Point { x: 10.0, y: -10.0 },
+                Point { x: 15.0, y: -10.0 },
+                0.2,
+            )
+            .unwrap();
+            (polygon, worker.finish_worker())
+        })
+        .join()
+        .unwrap();
+        circles.merge();
+        WorkerCircles(Vec::new(), true).merge();
+        let (sources, over) = scope.finish();
+        assert!(over);
+        let mut ring: Vec<_> = polygon.exterior().coords().map(|p| [p.x, p.y]).collect();
+        ring.pop();
+        let arcs = sources.ring(&mut ring);
+        // A 0.2 mm stroke has two 0.1 mm cap circles, centered at its ends.
+        assert_eq!(arcs.len(), 2);
+        for x in [10.0, 15.0] {
+            assert!(arcs
+                .iter()
+                .any(|a| a["center"] == json!([x, -10.0]) && a["radius"] == 0.1));
+        }
+        check(&ring, &arcs);
+    }
+
     #[test]
     fn shared_source_patterns_keep_opposite_model_arc_directions() {
         use board_model::{Contour, Segment};

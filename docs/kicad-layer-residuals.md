@@ -74,7 +74,47 @@ for their measured causes.
 |---|---:|
 | copper | 29 |
 | mask | 3 |
-| silkscreen | 46 |
+| silkscreen | 15 |
+
+## Circular-edge cause audit
+
+We grouped all 78 failing rows from `union-final-1008` before changing
+annotations. [The row inventory](kicad-rim-count-audit.md) records each
+board/layer and its KiCad/package counts. Groups are exclusive primary
+causes; a row can contain several geometric differences.
+
+| Primary cause | Rows | Evidence and disposition |
+|---|---:|---|
+| Worker circle loss | 34 | 32 rows have zero annotations; two retain only four graphic circles. The bottom worker loses circles generated while preparing text ink. |
+| Repeated pad heights | 20 | The package draws pad rims at both heights. We retain the valid circles on both solids. |
+| Other ink outlines | 12 | Graphic arc ends, union vertices, fitted glyph curves, and embedded font outlines; these need separate geometric evidence. |
+| Custom-pad and glyph refits | 5 | Four pad-arcs copper/mask rows and k10-text-vars copper: retain file primitives rather than invent KiCad polygon refits. |
+| Thermal refits and pad heights | 4 | Two thermal boards, both copper sides: short fitted circles near drills coexist with repeated pad rims. |
+| Combined unions and offset fits | 3 | Two all-features copper rows and its top mask combine pad heights, absorbed via rims, and offset fits. |
+
+The largest annotation loss comes from thread-local circle capture: the
+bottom worker builds the right ink outline but does not return its generated
+circles to the exporter. We transfer those candidates under the existing
+source-circle budget, preserving the polygon coordinates. This also retains
+annotations for circles already used by the ink outline; it adds no polygon
+refitting rule.
+
+## Worker-circle correction result
+
+We measured `rims-worker-1428` against `union-final-1008` with unchanged
+comparison drivers and limits. Circular-edge failures fall from 78 to 47:
+29 copper, three mask, and 15 silkscreen. We fix 31 of the 34 bottom-ink
+rows without introducing any new rim failure. Area/distance results remain
+336 PASS / 6 FAIL, with exactly the same passing and failing rows.
+The Altium fixture package byte-identity test passes.
+
+Three bottom-ink rows still differ: k10-model-placements has 17 reference
+circles / 18 annotations, k10-text-vars has 266 / 267, and k10-all-features
+has 92 / 90. These now retain their generated circles; their residuals are
+in outline unions and fitted glyph curves, rather than worker capture.
+The 12 other ink rows, 29 copper rows and three mask rows retain their
+baseline status. We preserve valid pad rims at both heights and the file's
+primitive circles instead of imitating the documented polygon refits.
 
 ## Nanometer union follow-up
 

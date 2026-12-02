@@ -4701,6 +4701,43 @@ fn kicad_inner_padstack_area_matches_the_export() {
 
 #[cfg(feature = "kicad")]
 #[test]
+fn bottom_ink_worker_returns_its_circle_annotations() {
+    let outcome = kicad_pcb::read_for_step(
+        include_bytes!("../../../kicad-pcb/tests/boards/one-bottom-resistor.kicad_pcb"),
+        &Default::default(),
+    )
+    .unwrap();
+    let (list, _) = super::kicad_overlays(
+        &outcome.board,
+        &outcome.fonts,
+        1.6,
+        "Board",
+        Copper::All,
+        Mask::Conformal,
+    );
+    let ink = named(&list, "Silkscreen bottom");
+    let count: usize = ink["areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|area| {
+            area["outer_arcs"].as_array().map_or(0, Vec::len)
+                + area["holes_arcs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|hole| hole.as_array().map_or(0, Vec::len))
+                    .sum::<usize>()
+        })
+        .sum();
+    // The fixture's bottom Reference R1: KiCad's cap has eleven circular edges.
+    // These circles already describe the generated outline; none may be lost
+    // when that outline is prepared on the bottom-side worker.
+    assert_eq!(count, 11);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
 fn joined_copper_line_caps_retain_their_three_source_circles() {
     use board_model::InputFormat;
     let outcome = kicad_pcb::KiCad

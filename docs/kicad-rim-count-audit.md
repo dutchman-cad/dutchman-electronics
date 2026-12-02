@@ -1,0 +1,127 @@
+# Circular-edge baseline inventory
+
+We inspected the per-board layer reports from `union-final-1008`. These
+are the 78 failing rows before the worker-circle correction. Counts are
+KiCad STEP circular edges / package arc annotations; repeated heights count
+separately in the package. No threshold or counting rule changes.
+
+## Worker circle loss: 34 rows
+
+32 rows have zero annotations; two retain only four graphic circles. The bottom worker loses circles generated while preparing text ink.
+
+| Board | Layer | KiCad / package |
+|---|---|---:|
+| k10-all-features | silkscreen bottom | 92 / 0 |
+| k10-copper-shapes | silkscreen bottom | 11 / 0 |
+| k10-footprint-zone | silkscreen bottom | 9 / 0 |
+| k10-mask-shapes | silkscreen bottom | 10 / 0 |
+| k10-model-placements | silkscreen bottom | 17 / 0 |
+| k10-one-bottom-resistor | silkscreen bottom | 10 / 0 |
+| k10-oval-drills | silkscreen bottom | 11 / 0 |
+| k10-pad-shapes-turned | silkscreen bottom | 24 / 0 |
+| k10-padstack | silkscreen bottom | 11 / 0 |
+| k10-text-vars | silkscreen bottom | 266 / 0 |
+| model-placements | silkscreen bottom | 19 / 0 |
+| one-bottom-resistor | silkscreen bottom | 11 / 0 |
+| pad-arcs | silkscreen bottom | 24 / 0 |
+| pad-shapes-turned | silkscreen bottom | 24 / 0 |
+| stk-4layer-nostack | silkscreen bottom | 11 / 0 |
+| stk-4layer | silkscreen bottom | 11 / 0 |
+| stk-6layer | silkscreen bottom | 11 / 0 |
+| stk-asym-cu | silkscreen bottom | 11 / 0 |
+| stk-mismatch-sum1.2-gen1.6 | silkscreen bottom | 11 / 0 |
+| stk-mismatch-sum1.6-gen2.0 | silkscreen bottom | 11 / 0 |
+| stk-nostack-T0.4 | silkscreen bottom | 11 / 0 |
+| stk-nostack-T0.6 | silkscreen bottom | 11 / 0 |
+| stk-nostack-T0.8 | silkscreen bottom | 11 / 0 |
+| stk-nostack-T1.0 | silkscreen bottom | 11 / 0 |
+| stk-nostack-T1.2 | silkscreen bottom | 11 / 0 |
+| stk-nostack-T1.6 | silkscreen bottom | 11 / 0 |
+| stk-nostack-T2.0 | silkscreen bottom | 11 / 0 |
+| stk-nostack-T2.4 | silkscreen bottom | 11 / 0 |
+| stk-nostack-T3.2 | silkscreen bottom | 11 / 0 |
+| text-justify | silkscreen bottom | 250 / 0 |
+| text-knockout | silkscreen bottom | 48 / 0 |
+| text-plain | silkscreen bottom | 47 / 0 |
+| user-like-edge | silkscreen bottom | 15 / 4 |
+| user-like | silkscreen bottom | 15 / 4 |
+
+## Repeated pad heights: 20 rows
+
+The package draws pad rims at both heights. We retain the valid circles on both solids.
+
+| Board | Layer | KiCad / package |
+|---|---|---:|
+| k10-one-thru-hole-pads | copper bottom | 5 / 10 |
+| k10-one-thru-hole-pads | copper top | 5 / 10 |
+| k10-oval-drills | copper bottom | 26 / 52 |
+| k10-oval-drills | copper top | 26 / 52 |
+| k10-pad-shapes-turned | copper bottom | 2 / 4 |
+| k10-pad-shapes-turned | copper top | 4 / 8 |
+| k10-pad-shapes | copper bottom | 2 / 4 |
+| k10-pad-shapes | copper top | 12 / 24 |
+| k10-padstack | copper bottom | 12 / 24 |
+| k10-padstack | copper top | 11 / 22 |
+| one-thru-hole-pads | copper bottom | 5 / 10 |
+| one-thru-hole-pads | copper top | 5 / 10 |
+| pad-shapes-turned | copper bottom | 2 / 4 |
+| pad-shapes-turned | copper top | 4 / 8 |
+| pad-shapes | copper bottom | 2 / 4 |
+| pad-shapes | copper top | 12 / 24 |
+| user-like-edge | copper bottom | 36 / 72 |
+| user-like-edge | copper top | 56 / 112 |
+| user-like | copper bottom | 36 / 72 |
+| user-like | copper top | 56 / 112 |
+
+## Other ink outlines: 12 rows
+
+Graphic arc ends, union vertices, fitted glyph curves, and embedded font outlines; these need separate geometric evidence.
+
+| Board | Layer | KiCad / package |
+|---|---|---:|
+| embedded-font | silkscreen top | 42 / 0 |
+| k10-all-features | silkscreen top | 252 / 220 |
+| k10-oval-drills | silkscreen top | 10 / 11 |
+| k10-silkscreen | silkscreen top | 30 / 27 |
+| k10-text-vars | silkscreen top | 1050 / 1045 |
+| silkscreen | silkscreen top | 30 / 27 |
+| text-knockout | silkscreen top | 745 / 743 |
+| text-strings | silkscreen top | 326 / 325 |
+| text-sweep-knockout | silkscreen top | 637 / 636 |
+| text-sweep-plain | silkscreen top | 646 / 645 |
+| user-like-edge | silkscreen top | 106 / 155 |
+| user-like | silkscreen top | 106 / 155 |
+
+## Custom-pad and glyph refits: 5 rows
+
+Four pad-arcs copper/mask rows and k10-text-vars copper: retain file primitives rather than invent KiCad polygon refits.
+
+| Board | Layer | KiCad / package |
+|---|---|---:|
+| k10-text-vars | copper top | 26 / 20 |
+| pad-arcs | copper bottom | 15 / 30 |
+| pad-arcs | copper top | 20 / 40 |
+| pad-arcs | mask bottom | 16 / 14 |
+| pad-arcs | mask top | 23 / 20 |
+
+## Thermal refits and pad heights: 4 rows
+
+Two thermal boards, both copper sides: short fitted circles near drills coexist with repeated pad rims.
+
+| Board | Layer | KiCad / package |
+|---|---|---:|
+| k10-zone-thermal | copper bottom | 4 / 6 |
+| k10-zone-thermal | copper top | 17 / 18 |
+| zone-thermal | copper bottom | 4 / 6 |
+| zone-thermal | copper top | 17 / 18 |
+
+## Combined unions and offset fits: 3 rows
+
+Two all-features copper rows and its top mask combine pad heights, absorbed via rims, and offset fits.
+
+| Board | Layer | KiCad / package |
+|---|---|---:|
+| k10-all-features | copper bottom | 17 / 21 |
+| k10-all-features | copper top | 50 / 67 |
+| k10-all-features | mask top | 23 / 22 |
+
