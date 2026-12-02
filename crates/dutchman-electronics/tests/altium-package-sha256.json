@@ -298,21 +298,24 @@
   },
   "body-two-extruded.PcbDoc/default": {
     "board.step": "878419a5d0b6d2481399a010a71f75695c882bf16432d38c70a2a12621a79f20",
-    "manifest.json": "f9f86d1063d3cec070b8c7e4b19208f511b23a5c7b5b91f3aee455aab982979f",
+    "manifest.json": "9dea40bfc767fc86bb7effdd9bb02cb9787e14baeff865cc83bea96794dc3926",
     "model-1.step": "68e1314f0d4cf07298c12ee15ce5fe59813727dd3a48b4149b817182acc6ac17",
-    "model-2.step": "4ad18e10be9b07624bf221d46cc69bcd9e21ea6377149d4e2c9db7aa7bbb5ef6"
+    "model-2.step": "4ad18e10be9b07624bf221d46cc69bcd9e21ea6377149d4e2c9db7aa7bbb5ef6",
+    "model-3.step": "d3dcf122c054dbbcef1a5e8bebe353c4684744544a6f165b52ef71fe0d2d53a3"
   },
   "body-two-extruded.PcbDoc/laminate-all-conformal": {
     "board.step": "878419a5d0b6d2481399a010a71f75695c882bf16432d38c70a2a12621a79f20",
-    "manifest.json": "ae6de231e0d3a3491881d8331e94f71325de1e8f25464e5583c0812e4e125ca6",
+    "manifest.json": "271eb77f0f5bc62241c45930569d9797139c1a1a2966a27e82e02a588560d188",
     "model-1.step": "68e1314f0d4cf07298c12ee15ce5fe59813727dd3a48b4149b817182acc6ac17",
-    "model-2.step": "4ad18e10be9b07624bf221d46cc69bcd9e21ea6377149d4e2c9db7aa7bbb5ef6"
+    "model-2.step": "4ad18e10be9b07624bf221d46cc69bcd9e21ea6377149d4e2c9db7aa7bbb5ef6",
+    "model-3.step": "d3dcf122c054dbbcef1a5e8bebe353c4684744544a6f165b52ef71fe0d2d53a3"
   },
   "body-two-extruded.PcbDoc/laminate-all-flat": {
     "board.step": "878419a5d0b6d2481399a010a71f75695c882bf16432d38c70a2a12621a79f20",
-    "manifest.json": "d5fd4ac0e533d57d3fab97cde9865297a82df56741295549c44996f60746f32e",
+    "manifest.json": "95cf656cd4415d90777600f668bba63e268781d6873f625d31f75ca07d57ab0a",
     "model-1.step": "68e1314f0d4cf07298c12ee15ce5fe59813727dd3a48b4149b817182acc6ac17",
-    "model-2.step": "4ad18e10be9b07624bf221d46cc69bcd9e21ea6377149d4e2c9db7aa7bbb5ef6"
+    "model-2.step": "4ad18e10be9b07624bf221d46cc69bcd9e21ea6377149d4e2c9db7aa7bbb5ef6",
+    "model-3.step": "d3dcf122c054dbbcef1a5e8bebe353c4684744544a6f165b52ef71fe0d2d53a3"
   },
   "dense-board.PcbDoc/default": {
     "board.step": "dbe7f6c0f733a3b708cbfd6b56a2f009370f62de6761e31629fdff70ee8e622a",
