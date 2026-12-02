@@ -41,6 +41,13 @@ optional = true
 version = "0.10"
 default-features = false
 
+# Applies embedded TrueType instructions in pure Rust; MIT or Apache-2.0.
+# KiCad renders at a fixed nominal size before scaling text to board units.
+[dependencies.skrifa]
+version = "0.44"
+default-features = false
+features = ["std"]
+
 [features]
 default = ["altium", "kicad", "tscircuit"]
 # One feature per input format, so a build can leave a format out.
