@@ -9,7 +9,7 @@ The complete list. Everything not on it runs offline.
 
 | When | What is requested | What is sent | How to turn it off |
 |---|---|---|---|
-| Reading a tscircuit board whose parts link a 3D model by URL (`model_obj_url`, `model_step_url`, `model_glb_url`, `model_gltf_url`, `model_stl_url`, `model_wrl_url`) | The model and its referenced OBJ material libraries or glTF binary buffers at that `https` address, from whatever host the board names (usually `modelcdn.tscircuit.com` or `modules.easyeda.com`) | The address itself and a client name (`Dutchman-Electronics`). No cookies, no credentials, no board data. | `--no-downloads` on `read`, or `DUTCHMAN_NO_DOWNLOADS=1` in the environment. Dutchman's setting "Download 3D models linked from boards" passes `--no-downloads` when it is off. |
+| Reading a tscircuit board whose parts link a 3D model by URL (`model_obj_url`, `model_step_url`, `model_glb_url`, `model_gltf_url`, `model_stl_url`, `model_wrl_url`) | The model and its referenced OBJ material libraries glTF binary buffers, or referenced PNG/JPEG texture images at that `https` address, from whatever host the board names (usually `modelcdn.tscircuit.com` or `modules.easyeda.com`) | The address itself and a client name (`Dutchman-Electronics`). No cookies, no credentials, no board data. | `--no-downloads` on `read`, or `DUTCHMAN_NO_DOWNLOADS=1` in the environment. Dutchman's setting "Download 3D models linked from boards" passes `--no-downloads` when it is off. |
 
 The rules for that download, all enforced in `crates/dutchman-electronics/src/download.rs`:
 
@@ -20,7 +20,7 @@ The rules for that download, all enforced in `crates/dutchman-electronics/src/do
   `~/.cache` or `$XDG_CACHE_HOME` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows), in a file named
   by the SHA-256 of its address, and read from there afterward. Delete the folder to forget them;
 - with downloads off, a model already in the cache is still used and nothing else is requested;
-- STEP, OBJ, GLB, glTF, STL and WRL resources are cached. Referenced MTL files and external glTF buffers use the same rules, including cache use with downloads off. Embedded glTF data URIs stay local. Textures are never downloaded. WRL external references (including Inline, EXTERNPROTO and textures) are never fetched and receive omission notes;
+- STEP, OBJ, GLB, glTF, STL and WRL resources are cached. Referenced MTL files and external glTF buffers use the same rules, including cache use with downloads off. Embedded glTF data URIs stay local. PNG/JPEG textures referenced by OBJ MTL, GLB/glTF or WRL ImageTexture use these same rules and byte budgets. Images embedded in GLB or data URIs stay local. WRL Inline and EXTERNPROTO references are never fetched and receive omission notes;
 - when a model cannot be had (offline, refused, too big, an error), the part gets its generic body and a note says
   `model at <host> couldn't be downloaded`, with the reason.
 
