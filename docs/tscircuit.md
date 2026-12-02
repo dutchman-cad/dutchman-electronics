@@ -191,11 +191,19 @@ The SOIC lead profile formerly mistook separate collinear edges for an
 intersection and substituted a thinner strip. The intersection check now tests
 the segment bounds first. Native jscad-electronics measures each default lead
 at 0.2648697873 mm³; the repaired module matches that value (eight leads total
-2.1189582978 mm³, formerly 1.5600 mm³). The SOIC generator deliberately moves the pin-1 pit into the flat top
-rather than cutting the sloped edge. This approximation is reported by the
-body generator and remains a geometry limitation. The resulting module volume is 14.3053672 mm³ versus native/reference
-14.3363421 mm³ (0.2161% smaller), within the comparison's 0.5% limit.
-This is an explicit small shape approximation, not a different model source.
+2.1189582978 mm³, formerly 1.5600 mm³). We now cut the pin-1 pit at the native position on the sloped edge. The MIT
+jscad-electronics 0.0.243 `ChipBody` subtracts a 0.25 mm high cylinder with
+32 sides; we reproduce those planes as an exact closed STEP solid, including
+the clipped floor and walls, without relocating the cutter. SOIC-8's cutter
+has radius 0.3498 mm and local center (0, 2.21755, 1) mm, before the
+0.275 mm body lift. Its plastic volume is 12.2173838067 mm³; with the eight
+leads the total is 14.3363421045 mm³ (formerly 14.3053672 mm³).
+The shared construction also fixes MSOP, SOT-23, and SOT-23-5 edge pits and
+preserves the original positions in TSSOP, DIP, QFP, TQFP, and LQFP bodies.
+Regressions compare four independently generated native surfaces in both
+directions at corners and barycentric samples, within 0.001 mm, and volumes
+within 0.0001 mm³. The STEP writer checks edge closure for every supported
+body. The fixture README records the source, dimensions, and derivation.
 
 The sf-qwiic-multiport Circuit JSON outline has area 328.6759 mm², the same as
 the module; the reference's filled top face has area 332.9193 mm², a 1.2746%
@@ -480,6 +488,5 @@ in each table note. Preserving these input drills is deliberate.
 The final table covers 19 boards with zero FAIL rows: 19 former failures
 pass against the independently measured viewer scene, and three extra parts
 were removed. This is agreement within the stated tolerances, not identical
-meshes. It does not remove the recorded open OBJ shells, SOIC dimple
-approximation, or STEP/viewer export limitations. All requested Rust checks
+meshes. It does not remove the recorded open OBJ shells or STEP/viewer export limitations. All requested Rust checks
 pass; regression tests cover the alternate-reference rules.
