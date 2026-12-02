@@ -29,6 +29,33 @@ jobs:
           python-version: '3.12'
       - run: python3 -m unittest discover -s tools/layer-compare -p 'test_*.py' -v
 
+  altium-bodies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: cargo build --release -p dutchman-electronics
+      - run: python3 -m pip install cadquery-ocp==8.0.1.1.0 'shapely>=2,<3' numpy
+      - run: python3 -m unittest discover -s tools/layer-compare -p 'test_*.py' -v
+      - name: Measure Altium board and component bodies
+        run: python3 tools/layer-compare/altium_bodies.py target/release/dutchman-electronics --output altium-body-results
+      - name: Publish comparison table
+        if: always()
+        run: |
+          if [ -f altium-body-results/results.md ]; then
+            cat altium-body-results/results.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: altium-bodies
+          path: altium-body-results
+          if-no-files-found: warn
+
   # Altium runs on Windows, so the reader must work there too.
   test-windows:
     # On main (or run by hand): hosted Windows and macOS runners are slow, so pull requests test on Linux.

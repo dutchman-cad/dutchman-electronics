@@ -309,21 +309,23 @@ def dump_tree(step_path):
     ref = c.Step(step_path)
     lines = []
 
-    def walk(label, depth):
-        n = c.label_name(label)
-        if not n or n.startswith("=>"):
-            n = "%s -> %r" % (n, c.label_name(ref.referred(label)))
-        try:
-            b = bbox(ref.shape(label))
-            box = " z %.4f..%.4f  xy %.3f,%.3f..%.3f,%.3f  faces %d" % (b[2], b[5], b[0], b[1], b[3], b[4], len(faces_of(ref.shape(label))))
-        except Exception as e:  # noqa: BLE001
-            box = " (no shape: %s)" % e
+    from OCP.TopLoc import TopLoc_Location
+    def walk(label, parent, depth):
+        if depth > 64:
+            raise ValueError('STEP assembly nesting exceeds 64')
+        referred = ref.referred(label) if ref.st.IsReference_s(label) else label
+        location = parent.Multiplied(ref.st.GetLocation_s(label))
+        name = c.label_name(label)
+        target = c.label_name(referred)
+        n = name if label == referred else f'{name} -> {target}'
+        shape = ref.shape(referred).Located(location)
+        b = bbox(shape)
+        box = " z %.4f..%.4f  xy %.3f,%.3f..%.3f,%.3f  faces %d" % (b[2], b[5], b[0], b[1], b[3], b[4], len(faces_of(shape)))
         lines.append("  " * depth + repr(n) + box)
-        if depth < 6:
-            for ch in ref.children(label):
-                walk(ch, depth + 1)
+        for child in ref.children(referred):
+            walk(child, location, depth + 1)
     for top in ref.free():
-        walk(top, 0)
+        walk(top, TopLoc_Location(), 0)
     return "\n".join(lines)
 
 
@@ -493,30 +495,29 @@ def package_bodies(package):
 
 
 def reference_bodies(path):
-    """Walk instance labels with accumulated locations, retaining assembly names."""
+    """We retain names from designator assemblies and accumulate instance locations."""
     from OCP.TopLoc import TopLoc_Location
+    from bodies import product_name
     ref = c.Step(path)
-    result = []
+    result, counts = [], defaultdict(int)
 
-    def walk(label, parent, depth):
+    def walk(label, parent, depth, inherited=''):
         if depth > 64:
             raise ValueError('STEP assembly nesting exceeds 64')
         referred = ref.referred(label) if ref.st.IsReference_s(label) else label
         location = parent.Multiplied(ref.st.GetLocation_s(label))
+        name = product_name(c.label_name(label), c.label_name(referred), inherited)
         children = ref.children(referred)
         if children:
             for child in children:
-                walk(child, location, depth + 1)
+                walk(child, location, depth + 1, name)
             return
         shape = ref.shape(referred).Located(location)
         if not c.solids(shape):
             raise ValueError('non-solid reference body: ' + c.label_name(label))
-        name = c.label_name(label)
-        if not name or name.startswith('=>'):
-            name = c.label_name(referred)
-        # STEP-generated numeric/product names carry no designator information.
-        if name.isdigit() or name.lower() in ('open cascade step translator', 'opencascade'):
-            name = ''
+        counts[name] += 1
+        if name and counts[name] > 1:
+            name = f'{name} body {counts[name]}'
         trsf = location.Transformation()
         pose = [trsf.Value(i, j) for i in range(1, 4) for j in range(1, 5)]
         result.append(dict(name=name, shape=shape, bbox=bbox(shape), pose=pose))
@@ -568,7 +569,7 @@ def board_rows(a, b):
         zindex = 2 if side == 'bottom' else 5
         add(side + ' face Z', abs(a['bbox'][zindex]-b['bbox'][zindex]), a['bbox'][zindex], b['bbox'][zindex])
         distance, _ = edge_distances(ga, gb)
-        add(side + ' boundaries (outline, cutouts, drills)', distance)
+        add(side + ' boundaries (outline, cutouts, drills)', distance, ga.area, gb.area)
         def holes(geom):
             result = []
             for poly in shapely.get_parts(geom):
@@ -605,9 +606,29 @@ def compare_body_items(board, package, reference):
     return dict(board=os.path.splitext(os.path.basename(board))[0], rows=[], body_rows=rows, notes=[])
 
 
-def compare_bodies(board, package, reference):
+def compare_bodies(board, package, reference, altium_top_origin=False):
     _, items = package_bodies(package)
-    return compare_body_items(board, items, reference_bodies(reference))
+    refs = reference_bodies(reference)
+    if altium_top_origin:
+        from OCP.gp import gp_Trsf, gp_Vec
+        from OCP.TopLoc import TopLoc_Location
+        boards = [item for item in items if item['name'] == 'Board']
+        if len(boards) != 1:
+            raise ValueError('package must have exactly one Board part')
+        package_board = boards[0]
+        reference_board, _ = select_board(refs, package_board)
+        if abs(reference_board['bbox'][5]) > 0.00001:
+            raise ValueError('Altium top-origin requires reference Board top at Z=0')
+        top = package_board['bbox'][5]
+        transform = gp_Trsf()
+        transform.SetTranslation(gp_Vec(0, 0, top))
+        for item in refs:
+            item['shape'] = item['shape'].Moved(TopLoc_Location(transform))
+            item['bbox'] = bbox(item['shape'])
+            item['pose'][11] += top
+    result = compare_body_items(board, items, refs)
+    result['reference_z_shift_mm'] = top if altium_top_origin else 0
+    return result
 
 
 def compare_packages(board, package, reference):

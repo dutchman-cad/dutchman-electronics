@@ -75,6 +75,43 @@ class GeometryTests(unittest.TestCase):
             self.assertEqual(row['result'], 'FAIL')
             self.assertAlmostEqual(row['position_mm'], .1)
 
+    def test_altium_export_hierarchy_and_top_origin(self):
+        import geometry as g
+        from pathlib import Path
+        from unittest.mock import patch
+        root = Path(__file__).resolve().parents[2]
+        refs = root/'crates/altium-pcbdoc/tests/boards/altium-step'
+        resistor = g.reference_bodies(str(refs/'one-resistor.step'))
+        self.assertEqual([b['name'] for b in resistor], ['Board', 'R1'])
+        tree = g.dump_tree(str(refs/'one-resistor.step'))
+        self.assertIn('R1', tree)
+        self.assertIn('Extruded', tree)
+        all_features = g.reference_bodies(str(refs/'all-features.step'))
+        self.assertEqual([b['name'] for b in all_features if b['name'].startswith('D1')],
+                         ['D1', 'D1 body 2', 'D1 body 3'])
+        from OCP.gp import gp_Trsf, gp_Vec
+        from OCP.TopLoc import TopLoc_Location
+        from bodies import IDENTITY
+        substrate = self.board()
+        substrate['pose'] = IDENTITY.copy()
+        transform = gp_Trsf()
+        transform.SetTranslation(gp_Vec(0, 0, -1.6))
+        reference = dict(substrate, shape=substrate['shape'].Moved(TopLoc_Location(transform)),
+                         pose=IDENTITY.copy())
+        reference['bbox'] = g.bbox(reference['shape'])
+        reference['pose'][11] = -1.6
+        with patch.object(g, 'package_bodies', return_value=({}, [substrate])), patch.object(
+                g, 'reference_bodies', side_effect=lambda _: [dict(reference, pose=reference['pose'].copy())]):
+            raw = g.compare_bodies('test', '.', '.')
+            aligned = g.compare_bodies('test', '.', '.', True)
+        self.assertTrue(any(r['result'] == 'FAIL' for r in raw['body_rows']))
+        self.assertTrue(all(r['result'] == 'PASS' for r in aligned['body_rows']))
+        self.assertAlmostEqual(aligned['reference_z_shift_mm'], 1.6)
+        with patch.object(g, 'package_bodies', return_value=({}, [substrate])), patch.object(
+                g, 'reference_bodies', return_value=[substrate]):
+            with self.assertRaisesRegex(ValueError, 'top at Z=0'):
+                g.compare_bodies('test', '.', '.', True)
+
     def test_nested_instance_locations(self):
         import geometry as g
         from OCP.TDocStd import TDocStd_Document

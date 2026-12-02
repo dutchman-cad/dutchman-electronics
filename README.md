@@ -32,6 +32,9 @@ Open an Altium board in SolidCraft and see what SolidCraft already shows for a K
 | Silkscreen | Text and lines as outlines, in white (TrueType text with its real letter outlines, followed to a four-hundredth of its height; Altium stroke text in the Hershey font nearest the one it names: Sans Serif in Roman Simplex, Serif in Times Roman, and Default in Roman Simplex letters on Default's own fixed character advance; the spacing of all three is fitted to the line widths of our own `stroke-fonts` test board (per kind of character for Sans Serif and Serif: capitals, lower case, and digits with punctuation, which Altium sets tighter than Hershey does), so a line's width and placement match Altium's to within about 3% at the heights we measured, but the letter shapes are Hershey's, not Altium's), clipped away from the mask openings (pads and their ring of laminate) and the drills, as a fab does; it lies on the mask coat under it, 0.015 mm thick from face + 0.015 over bare laminate and from face + 0.045 over copper (two overlays, `Silkscreen top` and `Silkscreen top over copper`) |
 | Components | Each one placed on the board with its 3D model (STEP) |
 
+We record Altium STEP export observations and the comparison status in
+[the STEP body comparison](docs/altium-step-comparison.md).
+
 It reads `.PcbDoc` files on Windows, macOS and Linux. Altium itself is only needed to make test boards. Pull requests are tested on Linux; every change on `main` is also tested on Windows and macOS.
 
 ## How it plugs into Dutchman
