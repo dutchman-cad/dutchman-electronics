@@ -2477,12 +2477,22 @@ fn overlays_with_system_fonts_and_budget(
             std::thread::scope(|scope| {
                 let worker = std::thread::Builder::new()
                     .stack_size(16 << 20)
-                    .spawn_scoped(scope, || process_side("bottom", &bottom, -1.0));
+                    .spawn_scoped(scope, || {
+                        let capture = arcs::Scope::new();
+                        let result = process_side("bottom", &bottom, -1.0);
+                        (result, capture.finish_worker())
+                    });
                 let top_result = process_side("top", &top, 1.0);
                 let bottom_result = match worker {
-                    Ok(worker) => worker
-                        .join()
-                        .unwrap_or_else(|_| process_side("bottom", &bottom, -1.0)),
+                    Ok(worker) => match worker.join() {
+                        Ok((result, circles)) => {
+                            if kicad {
+                                circles.merge();
+                            }
+                            result
+                        }
+                        Err(_) => process_side("bottom", &bottom, -1.0),
+                    },
                     Err(_) => process_side("bottom", &bottom, -1.0),
                 };
                 (top_result, bottom_result)
