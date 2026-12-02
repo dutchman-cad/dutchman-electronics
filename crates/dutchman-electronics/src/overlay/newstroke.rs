@@ -570,3 +570,76 @@ mod measured_tests {
             .any(|p| p.contains(&geo::Point::from(bounds.center()))));
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+mod nanometer_tests {
+    use super::super::text;
+    use board_model::{
+        HorizontalAnchor, Point, StrokeFont, Text, TextAnchor, TextFont, VerticalAnchor,
+    };
+    #[test]
+    fn measured_effective_stroke_ends_match_to_the_nanometer() {
+        // Observations from our CC0 text-strings board and controlled copies of its text.
+        // Each expected integer is an endpoint returned by KiCad 10.0.8 as a tool.
+        let rows: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/data/kicad-stroke-ends.json")).unwrap();
+        for r in rows.as_array().unwrap() {
+            let n = |key: &str| r[key].as_f64().unwrap();
+            let t = Text {
+                layer: 0,
+                at: Point {
+                    x: r["at"][0].as_f64().unwrap() / 1e6,
+                    y: -r["at"][1].as_f64().unwrap() / 1e6,
+                },
+                content: r["text"].as_str().unwrap().into(),
+                height: n("size") / 1e6,
+                rotation_deg: n("angle"),
+                mirrored: r["mirror"].as_bool().unwrap_or(false),
+                anchor: TextAnchor {
+                    horizontal: match r["h"].as_i64().unwrap() {
+                        -1 => HorizontalAnchor::Left,
+                        1 => HorizontalAnchor::Right,
+                        _ => HorizontalAnchor::Center,
+                    },
+                    vertical: match r["v"].as_i64().unwrap() {
+                        -1 => VerticalAnchor::Top,
+                        1 => VerticalAnchor::Bottom,
+                        _ => VerticalAnchor::Center,
+                    },
+                },
+                line_pitch: None,
+                font: TextFont::Stroke {
+                    width: n("pen") / 1e6,
+                    font: match (
+                        r["italic"].as_bool().unwrap_or(false),
+                        r["bold"].as_bool().unwrap_or(false),
+                    ) {
+                        (true, true) => StrokeFont::KiCadBoldItalic,
+                        (true, false) => StrokeFont::KiCadItalic,
+                        (false, true) => StrokeFont::KiCadBold,
+                        (false, false) => StrokeFont::KiCad,
+                    },
+                },
+                knockout: false,
+                component: None,
+            };
+            let d = text::draw(&t).unwrap();
+            let actual: Vec<_> = d
+                .strokes
+                .iter()
+                .flat_map(|s| s.windows(2))
+                // Effective text shapes omit repeated points in the CC0 slash glyph.
+                .filter(|s| s[0] != s[1])
+                .map(|s| {
+                    s.iter()
+                        .map(|p| [(p.x * 1e6).round() as i64, (-p.y * 1e6).round() as i64])
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            let expected: Vec<Vec<[i64; 2]>> =
+                serde_json::from_value(r["segments"].clone()).unwrap();
+            assert_eq!(actual, expected, "text observation: {r}");
+        }
+    }
+}

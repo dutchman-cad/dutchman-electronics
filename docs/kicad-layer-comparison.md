@@ -320,3 +320,11 @@ via-tenting-spans (a missing hole boundary is 15 mm from the nearest retained
 edge), and both masks on pad-arcs (0.010137 mm Hausdorff). Those real
 differences are **unresolved**, along with the remaining silk glyph joins.
 The full requested identical-STEP goal is not achieved.
+
+## Nanometer union follow-up
+
+The established result remains **336 PASS / 6 FAIL over 342 rows**. The
+three stroke-text rows remain unresolved. Our [nanometer measurements](kicad-union-nm.md)
+record stroke ends, cap rounding differences and crossing vertices confirmed
+in the reference STEP. Final coordinate rounding alone does not establish
+KiCad's placement or union behavior.
