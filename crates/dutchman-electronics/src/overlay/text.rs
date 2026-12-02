@@ -302,9 +302,16 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     let mirror = if text.mirrored { -1.0 } else { 1.0 };
     let place = |x: f64, y: f64| {
         let x = x * mirror;
-        Point {
-            x: text.at.x + x * cos - y * sin,
-            y: text.at.y + x * sin + y * cos,
+        if kicad {
+            Point {
+                x: (text.at.x * 1_000_000.0 + x * cos - y * sin).trunc() / 1_000_000.0,
+                y: (text.at.y * 1_000_000.0 + x * sin + y * cos).trunc() / 1_000_000.0,
+            }
+        } else {
+            Point {
+                x: text.at.x + x * cos - y * sin,
+                y: text.at.y + x * sin + y * cos,
+            }
         }
     };
     let mut drawn = Drawn {
@@ -356,7 +363,11 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
             None => (1.0, 0.0),
         };
         placed.push((glyph, pen_x + inset, squeeze, line));
-        pen_x += cell.unwrap_or_else(|| width * tightness.map_or(1.0, |t| t.of(c)));
+        pen_x += if kicad {
+            (width * (text.height * 1_000_000.0 / cap)).round()
+        } else {
+            cell.unwrap_or_else(|| width * tightness.map_or(1.0, |t| t.of(c)))
+        };
     }
     widths.push(pen_x);
     let rise = if kicad {
@@ -376,38 +387,58 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
             horizontal_share(text.anchor.horizontal) * (w + 2.0 * gap) - gap
         });
         if kicad {
-            // H's library bearing is 250/1050 = 5/21 heights. Preserve each
-            // glyph's bearing; the extra offset is fitted to our left-H sweep
-            // (maximum residual 0.0019 mm). Right uses the reflected rule;
-            // no right-justified sweep was supplied. See the metrics document.
-            let offset = ((0.2382 - 5.0 / 21.0) * text.height + 0.661 * thickness) / scale;
+            // Whole-nanometer advances and justification, measured from our CC0 boards.
+            // Stroke points remain fractional until transformed to board coordinates.
+            // See docs/kicad-union-nm.md.
+            let width_nm = widths.get(line).copied().unwrap_or(0.0);
+            let offset_nm = (thickness * 1_000_000.0 / 1.52).trunc();
             shift = match text.anchor.horizontal {
-                HorizontalAnchor::Center => widths.get(line).copied().unwrap_or(0.0) / 2.0,
-                HorizontalAnchor::Left => -offset,
-                HorizontalAnchor::Right => widths.get(line).copied().unwrap_or(0.0) + offset,
+                HorizontalAnchor::Center => (width_nm / 2.0).trunc(),
+                HorizontalAnchor::Left => -offset_nm,
+                HorizontalAnchor::Right => width_nm + offset_nm,
             };
         }
         for s in &glyph.strokes {
             drawn.strokes.push(
                 s.iter()
                     .map(|&(x, y)| {
-                        place(
-                            (x0 - shift
-                                + (x - glyph.left) * squeeze
-                                + if kicad
-                                    && (matches!(
-                                        text.font,
-                                        TextFont::TrueType { italic: true, .. }
-                                    ) || matches!(
-                                        which,
-                                        StrokeFont::KiCadItalic | StrokeFont::KiCadBoldItalic
-                                    ))
+                        if kicad {
+                            let unit = text.height * 1_000_000.0 / cap;
+                            let slant =
+                                if matches!(
+                                    which,
+                                    StrokeFont::KiCadItalic | StrokeFont::KiCadBoldItalic
+                                ) || matches!(text.font, TextFont::TrueType { italic: true, .. })
                                 {
                                     (-y - super::newstroke::SLANT_PIVOT) * super::newstroke::SLANT
                                 } else {
                                     0.0
-                                })
-                                * scale,
+                                };
+                            let local_y = if widths.len() == 1
+                                && text.anchor.vertical != VerticalAnchor::Baseline
+                            {
+                                // Evaluate from the box origin before division. Splitting this
+                                // into a baseline and a glyph offset loses exact integer ends
+                                // near zero; the signed-anchor observations cover that case.
+                                let share = match text.anchor.vertical {
+                                    VerticalAnchor::Top => 0.0,
+                                    VerticalAnchor::Bottom => 1.0,
+                                    _ => 0.5,
+                                };
+                                -(y + cap + 50.0) * (text.height * 1_000_000.0) / cap
+                                    + share * KICAD_BOX_HEIGHT * (text.height * 1_000_000.0)
+                                    + KICAD_PEN_RISE * (thickness * 1_000_000.0)
+                            } else {
+                                rise * 1_000_000.0
+                                    + (baseline - y - line as f64 * line_units) * unit
+                            };
+                            return place(
+                                x0 - shift + ((x - glyph.left) * squeeze + slant) * unit,
+                                local_y,
+                            );
+                        }
+                        place(
+                            (x0 - shift + (x - glyph.left) * squeeze) * scale,
                             rise + (baseline - y - line as f64 * line_units) * scale,
                         )
                     })
@@ -1762,11 +1793,12 @@ mod kicad_gerber {
                 pairs.push(match t.anchor.horizontal {
                     HorizontalAnchor::Left => {
                         // Cell 59's KiCad 9 Gerber uses clamped thickness for placement.
-                        // Our KiCad 10 STEP cell 4 measures the left H stem at 0.4379
-                        // for size 1, file thickness 0.3. Use that newer observation.
+                        // Our KiCad 10.0.8 effective-shape probe measures the left H
+                        // stem at 0.435463 for size 1, file thickness 0.3.
+                        // See docs/kicad-h-geometry-derivation.md.
                         let expected = if matches!(t.font, TextFont::Stroke { width, .. } if width > t.height / 4.0) {
                             assert_eq!((t.height, t.rotation_deg, t.mirrored), (1.0, 0.0, false));
-                            t.at.x + 0.4379
+                            t.at.x + 0.435463
                         } else { theirs[start] };
                         ("start", mine[start], expected)
                     },

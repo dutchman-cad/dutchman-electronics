@@ -533,7 +533,7 @@ fn project_board(path: &Path, bytes: &[u8], choice: Option<&str>) -> Result<Inpu
             return Err(format!(
                 "{} holds {n} boards ({listed}); choose one with --board NAME",
                 path.display()
-            ))
+            ));
         }
         (Some(wanted), _) => {
             let matches: Vec<usize> = project
@@ -549,7 +549,7 @@ fn project_board(path: &Path, bytes: &[u8], choice: Option<&str>) -> Result<Inpu
                     return Err(format!(
                         "{} holds no board named {wanted} (it holds {listed})",
                         path.display()
-                    ))
+                    ));
                 }
                 _ => {
                     return Err(format!(
@@ -557,7 +557,7 @@ fn project_board(path: &Path, bytes: &[u8], choice: Option<&str>) -> Result<Inpu
                          give the board's folder too, as the project lists it",
                         path.display(),
                         matches.len()
-                    ))
+                    ));
                 }
             }
         }
@@ -670,7 +670,7 @@ impl Accept {
                 return Err(format!(
                     "--accept-overlay {other}: not a kind we can negotiate; accepted: {}",
                     Self::KINDS.join(", ")
-                ))
+                ));
             }
         }
         Ok(())
@@ -969,8 +969,9 @@ fn build_outcome_selected(
         })];
         let plated = plating(&board, &step);
         let mut files = vec![(BOARD_FILE.to_string(), step.text.into_bytes())];
-        let recognizer =
-            Recognizer::new(&board).with_tscircuit(format.id() == "tscircuit_circuit_json");
+        let recognizer = Recognizer::new(&board)
+            .with_tscircuit(format.id() == "tscircuit_circuit_json")
+            .with_kicad(format.id() == "kicad_pcb");
         let mut placed = components_with(
             &board.components,
             &outcome.models,
@@ -1690,6 +1691,11 @@ fn components_with_limit(
             }
         }
         if let (true, Some((recognizer, _))) = (wants_standard, standard) {
+            if let Some(message) = recognizer.rejection_note(p) {
+                placed
+                    .notes
+                    .push(json!({"severity": "Degraded", "message": message}));
+            }
             if let Some(found) = recognizer.recognize(p) {
                 match standard_parts(
                     &name,
@@ -3247,10 +3253,12 @@ mod tests {
         assert_eq!(silver["roughness"], 0.4);
         assert_eq!(silver["metallic"], 0.0);
         let notes = hasl.manifest["notes"].as_array().unwrap();
-        assert!(notes.iter().all(|n| !n["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("surface finish")));
+        assert!(notes.iter().all(|n| {
+            !n["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("surface finish")
+        }));
     }
 
     fn finish(process: &str) -> Option<board_model::SurfaceFinish> {
@@ -3746,11 +3754,13 @@ mod tests {
         )
         .unwrap();
         let notes = package.manifest["notes"].as_array().unwrap();
-        assert!(notes.iter().any(|n| n["severity"] == "Info"
-            && n["message"]
-                .as_str()
-                .unwrap()
-                .contains("2 overlapping drilled hole(s)")));
+        assert!(notes.iter().any(|n| {
+            n["severity"] == "Info"
+                && n["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("2 overlapping drilled hole(s)")
+        }));
         assert!(notes
             .iter()
             .any(|n| n["severity"] == "Dropped"
@@ -3835,11 +3845,13 @@ mod tests {
         });
         let p = plating(&board, &step);
         assert_eq!(p.text.unwrap().matches("MANIFOLD_SOLID_BREP(").count(), 2);
-        assert!(p.notes.iter().any(|n| n["severity"] == "Dropped"
-            && n["message"]
-                .as_str()
-                .unwrap()
-                .starts_with("2 plated drilled")));
+        assert!(p.notes.iter().any(|n| {
+            n["severity"] == "Dropped"
+                && n["message"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("2 plated drilled")
+        }));
     }
 
     #[test]
@@ -4216,6 +4228,74 @@ mod tests {
             owner: Some(owner.into()),
             tented: [None, None],
             mask_expansion: [None, None],
+        }
+    }
+
+    #[test]
+    fn jst_names_generate_manifest_sources_on_both_sides_and_refuse_mismatches() {
+        for (family, suffix, pitch) in [("XH", "XH-A", 2.5), ("PH", "PH-K", 2.0)] {
+            for (prefix, entry) in [("B", "Vertical"), ("S", "Horizontal")] {
+                for side in [Side::Top, Side::Bottom] {
+                    let mut p = without_model(part("J1", 12.0, 9.0, 37.0, side));
+                    p.footprint = format!(
+                        "Connector_JST:JST_{family}_{prefix}6B-{suffix}_1x06_P{pitch:.2}mm_{entry}"
+                    );
+                    let (sin, cos) = p.rotation_deg.to_radians().sin_cos();
+                    let copper = (0..6)
+                        .map(|i| {
+                            let x = f64::from(i) * pitch;
+                            let mut pad = smd_pad("J1", p.at.x + x * cos, p.at.y + x * sin);
+                            if let CopperItem::Pad { hole, plated, .. } = &mut pad {
+                                *hole = Some(board_model::Hole::Round { diameter: 1.0 });
+                                *plated = true;
+                            }
+                            pad
+                        })
+                        .collect();
+                    let mut board = Board {
+                        components: vec![p.clone()],
+                        copper,
+                        ..Board::default()
+                    };
+                    let r = Recognizer::new(&board).with_kicad(true);
+                    let found = r.recognize(&p).unwrap();
+                    assert!(found.package.starts_with(&format!("JST {family} 6-pin")));
+                    let placed = components_with(
+                        &board.components,
+                        &[],
+                        1.6,
+                        &[],
+                        Some((&r, Bodies::Standard)),
+                    );
+                    assert_eq!(placed.parts.len(), 2);
+                    assert!(placed.parts.iter().all(|v| v["model_source"] == "standard"));
+                    assert!(placed.parts[0]["notes"].to_string().contains("approximate"));
+                    assert_eq!(
+                        placed.parts[0]["group"],
+                        if side == Side::Top {
+                            GROUP_TOP
+                        } else {
+                            GROUP_BOTTOM
+                        }
+                    );
+                    // Recognition without the KiCad opt-in cannot alter Altium packages.
+                    assert!(Recognizer::new(&board).recognize(&p).is_none());
+                    board.copper.pop();
+                    let r = Recognizer::new(&board).with_kicad(true);
+                    assert!(r.recognize(&p).is_none());
+                    let placed = components_with(
+                        &board.components,
+                        &[],
+                        1.6,
+                        &[],
+                        Some((&r, Bodies::Standard)),
+                    );
+                    assert!(placed.notes.iter().any(|v| v["message"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .contains("JST standard body refused")));
+                }
+            }
         }
     }
 
@@ -5232,10 +5312,12 @@ mod tscircuit_look_tests {
         let package = build(&path, bytes, &[], &[], crate::overlay::Copper::default())?;
         assert!(part(&package.manifest, "J1").is_none());
         let notes = package.manifest["notes"].as_array().ok_or("notes")?;
-        assert!(notes.iter().any(|n| n["severity"] == "Dropped"
-            && n["message"]
-                .as_str()
-                .is_some_and(|m| m.contains("J1") && m.contains("not in the package"))));
+        assert!(notes.iter().any(|n| {
+            n["severity"] == "Dropped"
+                && n["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("J1") && m.contains("not in the package"))
+        }));
         // The same pads still get the ordinary standard fallback on other formats.
         let board = board_model::InputFormat::read(&tscircuit_json::CircuitJson, bytes)?.board;
         assert!(Recognizer::new(&board)

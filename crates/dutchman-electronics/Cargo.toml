@@ -9,6 +9,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+# Pure-Rust bounded PNG/JPEG decoding for face texture colors; MIT OR Apache-2.0.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # Spatial candidate filtering for geometry checks; MIT or Apache-2.0.
 rstar = "0.12"
 board-model = { path = "../board-model" }

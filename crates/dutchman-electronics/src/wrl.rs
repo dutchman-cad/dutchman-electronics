@@ -1,5 +1,5 @@
 //! VRML97 subset derived from ISO/IEC 14772-1:1997, clauses 4, 5, 6 and Annex A.
-//! No external resources are opened. Definitions reference an arena, never copied subtrees.
+//! ImageTexture resources use the shared downloader. Definitions reference an arena.
 use crate::obj::Obj;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -153,6 +153,8 @@ impl<'a> Parser<'a> {
                 | "Material"
                 | "IndexedFaceSet"
                 | "Coordinate"
+                | "TextureCoordinate"
+                | "ImageTexture"
         );
         let mut fields = BTreeMap::new();
         if !supported {
@@ -183,10 +185,19 @@ impl<'a> Parser<'a> {
                             | "children"
                     ) | ("Group", "children")
                         | ("Shape", "geometry" | "appearance")
-                        | ("Appearance", "material")
+                        | ("Appearance", "material" | "texture")
                         | ("Material", "diffuseColor")
-                        | ("IndexedFaceSet", "coord" | "coordIndex" | "ccw" | "convex")
-                        | ("Coordinate", "point")
+                        | (
+                            "IndexedFaceSet",
+                            "coord"
+                                | "coordIndex"
+                                | "ccw"
+                                | "convex"
+                                | "texCoord"
+                                | "texCoordIndex"
+                        )
+                        | ("Coordinate" | "TextureCoordinate", "point")
+                        | ("ImageTexture", "url" | "repeatS" | "repeatT")
                 );
                 if !kept {
                     self.note(format!("{kind}.{field}"))?;
@@ -228,8 +239,9 @@ impl<'a> Parser<'a> {
         let mut nodes = Vec::new();
         if matches!(self.peek(), "TRUE" | "FALSE") || self.peek().starts_with('"') {
             if list {
+                let first = self.peek();
                 self.balanced_value_list()?;
-                return Ok(Value::Word(""));
+                return Ok(Value::Word(first));
             }
             return Ok(Value::Word(self.take()?));
         }
@@ -416,9 +428,26 @@ impl Scene<'_, '_> {
     }
     fn shape(&mut self, id: usize, chain: &[usize]) -> Result<(), String> {
         let mut color = [0.8; 3];
+        let mut texture = None;
         if let Some(app) = self.parser.child(id, "appearance")? {
             if self.parser.get(app)?.kind != "Appearance" {
                 return Err("WRL invalid appearance".into());
+            }
+            if let Some(tex) = self.parser.child(app, "texture")? {
+                let tex = self.parser.get(tex)?;
+                if tex.kind == "ImageTexture" {
+                    if let Some(Value::Word(url)) = tex.fields.get("url") {
+                        let mut src =
+                            crate::texture::Source::url(url.trim_matches('"').to_string(), true);
+                        src.replace_color = true;
+                        for (wrap, key) in src.wrap.iter_mut().zip(["repeatS", "repeatT"]) {
+                            if matches!(tex.fields.get(key), Some(Value::Word("FALSE"))) {
+                                *wrap = 33071;
+                            }
+                        }
+                        texture = Some(src);
+                    }
+                }
             }
             if let Some(mat) = self.parser.child(app, "material")? {
                 let mat = self.parser.get(mat)?;
@@ -469,7 +498,29 @@ impl Scene<'_, '_> {
         let points = points.as_chunks::<3>().0;
         let material = format!("wrl-{}", self.out.colors.len());
         self.out.colors.insert(material.clone(), color);
+        let textured = texture.is_some();
+        if let Some(texture) = texture {
+            if self.out.textures.len() >= 16 {
+                return Err("WRL texture resource limit (16)".into());
+            }
+            self.out.textures.insert(material.clone(), texture);
+        }
+        let uv = self
+            .parser
+            .child(id, "geometry")?
+            .and_then(|_| geo.nodes("texCoord").ok()?.first().copied())
+            .and_then(|id| self.parser.get(id).ok())
+            .and_then(|n| match n.fields.get("point") {
+                Some(Value::Numbers(p)) => Some(p.as_chunks::<2>().0),
+                _ => None,
+            });
+        let tex_indices = match geo.fields.get("texCoordIndex") {
+            Some(Value::Numbers(v)) => v,
+            _ => indices,
+        };
         let mut face = Vec::new();
+        let mut face_uv = Vec::new();
+        let mut offset = 0usize;
         for &i in indices.iter().chain(std::iter::once(&-1.0)) {
             if i == -1. {
                 if face.is_empty() {
@@ -480,13 +531,42 @@ impl Scene<'_, '_> {
                 }
                 if matches!(geo.fields.get("ccw"), Some(Value::Word("FALSE"))) {
                     face.reverse();
+                    face_uv.reverse();
                 }
                 if self.out.faces.len() >= 100_000 {
                     return Err("WRL exceeds 100000 faces".into());
                 }
-                self.out
-                    .faces
-                    .push((std::mem::take(&mut face), material.clone()));
+                if textured {
+                    let first = *face.first().ok_or("WRL short face")?;
+                    for (k, pair) in face
+                        .get(1..)
+                        .ok_or("WRL short face")?
+                        .windows(2)
+                        .enumerate()
+                    {
+                        let [b, c] = pair else {
+                            return Err("WRL triangle".into());
+                        };
+                        if face_uv.len() == face.len() {
+                            if let (Some(a), Some(b), Some(c)) =
+                                (face_uv.first(), face_uv.get(k + 1), face_uv.get(k + 2))
+                            {
+                                self.out.uvs.insert(self.out.faces.len(), vec![*a, *b, *c]);
+                            }
+                        }
+                        if self.out.faces.len() >= 100_000 {
+                            return Err("WRL triangle limit".into());
+                        }
+                        self.out.faces.push((vec![first, *b, *c], material.clone()));
+                    }
+                    face.clear();
+                    face_uv.clear();
+                } else {
+                    self.out
+                        .faces
+                        .push((std::mem::take(&mut face), material.clone()));
+                }
+                offset = offset.saturating_add(1);
             } else {
                 if i < 0. || i.fract() != 0. {
                     return Err("WRL invalid coordIndex".into());
@@ -505,6 +585,14 @@ impl Scene<'_, '_> {
                 if face.len() >= 256 || self.corners > 600_000 {
                     return Err("WRL face corner limit".into());
                 }
+                if let (Some(uv), Some(i)) = (uv, tex_indices.get(offset)) {
+                    if *i >= 0. && i.fract() == 0. {
+                        if let Some(p) = uv.get(*i as usize) {
+                            face_uv.push(*p);
+                        }
+                    }
+                }
+                offset = offset.saturating_add(1);
                 face.push(p);
             }
         }
@@ -555,6 +643,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Obj, Vec<String>), String> {
             libraries: Vec::new(),
             skipped: 0,
             colors: BTreeMap::new(),
+            ..Default::default()
         },
     };
     for id in roots {
@@ -572,6 +661,15 @@ mod tests {
     const TRIANGLE: &str = "Shape { appearance Appearance { material DEF red Material { diffuseColor 1 0 0 transparency 0.25 } } geometry DEF tri IndexedFaceSet { coord DEF pts Coordinate { point [0 0 0, 1 0 0, 0 1 0] } coordIndex [0 1 2 -1] } }";
     fn read(body: &str) -> Result<(Obj, Vec<String>), String> {
         parse(format!("#VRML V2.0 utf8\n{body}").as_bytes())
+    }
+    #[test]
+    fn image_texture_split_faces() {
+        for format in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {
+            let (mut obj,_) = read(r#"Shape { appearance Appearance { texture ImageTexture { url ["split.png"] repeatS FALSE } } geometry IndexedFaceSet { coord Coordinate { point [0 0 0,1 0 0,0 1 0,1 1 0] } coordIndex [0 1 2 -1 1 3 2 -1] texCoord TextureCoordinate { point [0.1 0.1,0.4 0.1,0.1 0.9,0.6 0.1,0.9 0.1,0.9 0.9] } texCoordIndex [0 1 2 -1 3 4 5 -1] } }"#).unwrap();
+            crate::texture::bake(&mut obj, |_| Ok(crate::texture::fixture(format)));
+            assert_eq!(obj.colors[&obj.faces[0].1], [1., 0., 0.]);
+            assert_eq!(obj.colors[&obj.faces[1].1], [0., 0., 1.]);
+        }
     }
     #[test]
     fn nested_transforms_reuse_and_colors() {
@@ -644,9 +742,7 @@ mod tests {
             "Cone",
             "IndexedLineSet",
             "PointSet",
-            "texture",
             "normal",
-            "texCoord",
         ] {
             assert!(
                 notes.iter().any(|n| n.contains(feature)),
