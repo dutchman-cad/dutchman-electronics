@@ -635,7 +635,7 @@ impl Pile {
 const KNOCKOUT_MARGIN: f64 = 1.0 / 9.0;
 
 /// Build in the text's local frame, then transform the rectangle with its glyphs.
-fn knockout(text: &board_model::Text, ink: Vec<Polygon>) -> Vec<Polygon> {
+fn knockout(text: &board_model::Text, mut ink: Vec<Polygon>) -> Vec<Polygon> {
     let (sin, cos) = text.rotation_deg.to_radians().sin_cos();
     let mirror = if text.mirrored { -1.0 } else { 1.0 };
     let mut bounds = [
@@ -644,7 +644,15 @@ fn knockout(text: &board_model::Text, ink: Vec<Polygon>) -> Vec<Polygon> {
         f64::NEG_INFINITY,
         f64::NEG_INFINITY,
     ];
-    for c in ink.iter().flat_map(|p| p.exterior().coords()) {
+    let backing = text
+        .knockout_shape
+        .as_ref()
+        .and_then(|s| contour(&s.bounds));
+    for c in ink
+        .iter()
+        .chain(backing.iter())
+        .flat_map(|p| p.exterior().coords())
+    {
         let dx = c.x - text.at.x;
         let dy = c.y - text.at.y;
         let x = (dx * cos + dy * sin) * mirror;
@@ -663,7 +671,13 @@ fn knockout(text: &board_model::Text, ink: Vec<Polygon>) -> Vec<Polygon> {
         board_model::TextFont::Stroke { width, .. } => width.min(text.height / 4.0),
         _ => text.height * 0.1,
     };
-    let margin = (text.height * KNOCKOUT_MARGIN).max(pen / 2.0);
+    let margin = text
+        .knockout_shape
+        .as_ref()
+        .map_or((text.height * KNOCKOUT_MARGIN).max(pen / 2.0), |s| s.margin);
+    if let Some(shape) = &text.knockout_shape {
+        ink.extend(shape.holes.iter().filter_map(contour));
+    }
     let world = |x: f64, y: f64| Coord {
         x: text.at.x + x * mirror * cos - y * sin,
         y: text.at.y + x * mirror * sin + y * cos,
@@ -1910,7 +1924,7 @@ fn overlays_with_system_fonts_and_budget(
                 }
             }
         }
-        if t.knockout && added > 0 {
+        if t.knockout && (added > 0 || t.knockout_shape.is_some()) {
             if kicad_silk {
                 pile.knockouts.extend(knockout(t, glyph_ink));
             } else {
@@ -1941,7 +1955,7 @@ fn overlays_with_system_fonts_and_budget(
                 *n = n.saturating_add(1);
             }
         }
-        if added == 0 || failed > 0 {
+        if (added == 0 && t.knockout_shape.is_none()) || failed > 0 {
             unusable = unusable.saturating_add(1);
         }
     }

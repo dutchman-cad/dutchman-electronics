@@ -217,6 +217,7 @@ pub(crate) fn read(
                     anchor,
                     line_pitch: None,
                     font,
+                    knockout_shape: None,
                     knockout: false,
                     component,
                 });

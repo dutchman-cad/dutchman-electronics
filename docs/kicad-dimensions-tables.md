@@ -26,13 +26,48 @@ as ordinary board items. Tables become border segments and cell texts.
 Mask cell texts cut openings rather than adding ink. This rendering policy
 is confined to KiCad; the other readers retain their drawing policy.
 
-Barcode rendering remains unfinished: the current reader reports it as
-Dropped. The measured QR encoding, caption placement and mask differences
-must be implemented before this change is complete. We must not
-label barcodes as omitted by KiCad.
+We read QR barcode text, size, position, rotation, layer, error correction,
+caption height and caption visibility. Modules become filled rectangles on
+silkscreen and copper, and openings on mask. Captions use the existing KiCad
+stroke-text renderer. We use the MIT-licensed `qrcodegen` encoder with the
+stored error correction level, without automatically increasing correction.
 
-We still need a comparison of the completed reader against these reference
-areas and boundaries, including merged cells, header-only borders, text wrapping,
-noncentered text, rotated items and other barcode types. The initial full
-comparison built successfully but reached an occupied comparison lock; we
-canceled it rather than waiting. It did not validate the final reader.
+The measured CC0 symbol is 21 by 21 modules, with 224 dark modules and pitch
+8/21 mm. Its bounds are exactly the stored 8 by 8 mm square. There is no added
+quiet zone or outline. The saved format bits specify L correction and mask 0.
+The row-major STEP sample is in `k10-dims-tables.qr.txt`, beside the board;
+the regression compares all 441 generated cells on each of the six layers,
+reflecting bottom layers as the independent STEP cell probes show. The caption
+starts 1 mm below the symbol and uses the stored 1.27 mm height with the
+default size/8 pen. The board README records the measured ink bounds.
+
+Knockout QR codes cut the dark modules and visible caption out of one backing.
+We measured its margin as one tenth of the square symbol size (0.8 mm for
+our 8 mm probe) around the combined symbol and caption ink
+bounds. Hiding the caption leaves a 9.6 by 9.6 mm backing around the 8 mm symbol.
+The neutral text model can carry additional cutout contours and backing bounds;
+ordinary text keeps its existing knockout behavior. Touching module cutouts are
+united before subtraction so connected QR cells remain valid polygons.
+
+We verified automatic mask 0 and correction L against every cell of the STEP
+sample. Barcode rotation turns both modules and caption about the stored center,
+with no automatic upright text adjustment. KiCad program-output probes at 0,
+90, 180, 270 and 37 degrees independently confirm the direction and bounds.
+The board README records the measurements and count derivations.
+
+Unsupported barcode kinds and invalid encoding settings receive Dropped notes.
+The probe uses QR; Code 39, Code 128, Data Matrix and Micro QR remain outside
+this measurement. Caption strokes use our existing KiCad approximation, so
+complete caption boundaries and mask/silk outline simplification retain that
+renderer's small differences. We have not validated broader table styles such
+as merged cells, wrapping, noncentered text, or rotated tables.
+
+The STEP layer check also exposes a reference difference: the top mask opens
+232 cells, including eight light cells in the intended 224-dark-cell QR matrix.
+We keep the encoded matrix on that layer. Bottom copper, silk, and mask match
+the horizontally reflected matrix exactly; top copper and silk match it directly.
+The board README lists the eight extra top-mask cells and measured areas.
+Our ordinary mask opening area is about 33.849723 mm2 per face; STEP gives
+35.005235 on top and 33.844100 on bottom. Full top-mask boundary parity is
+therefore not claimed. Caption outline areas retain small stroke-renderer
+differences on copper and mask; the symbol's geometry is checked cell by cell.

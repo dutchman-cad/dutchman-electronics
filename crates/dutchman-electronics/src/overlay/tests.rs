@@ -981,6 +981,7 @@ fn text_on(layer: usize, content: &str, height: f64, at: Point) -> board_model::
             width: 0.2,
             font: board_model::StrokeFont::Default,
         },
+        knockout_shape: None,
         knockout: false,
         component: None,
     }
@@ -3641,6 +3642,7 @@ fn missing_local_face_is_noted_when_drawing_with_lookup_disabled() {
             bold: false,
             italic: false,
         },
+        knockout_shape: None,
         knockout: false,
         component: None,
     });
@@ -5007,7 +5009,7 @@ fn kicad_table_text_on_mask_cuts_an_opening() {
         .board;
     board
         .texts
-        .retain(|t| board.layers[t.layer].kind == LayerKind::SolderMask);
+        .retain(|t| board.layers[t.layer].kind == LayerKind::SolderMask && t.content != "CC0");
     assert_eq!(board.texts.len(), 8);
     let draw = |b: &Board, kicad| {
         overlays_with_system_fonts_and_budget(
@@ -5040,5 +5042,95 @@ fn kicad_table_text_on_mask_cuts_an_opening() {
             named(&legacy_with_ink, &name),
             named(&legacy_without_ink, &name)
         );
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn qr_knockout_combines_modules_and_caption_on_all_faces() {
+    use board_model::InputFormat;
+    let source = include_str!("../../../kicad-pcb/tests/boards/k10-dims-tables.kicad_pcb");
+    for hide in [false, true] {
+        let source = source.replace("(knockout no)", "(knockout yes)");
+        let source = if hide {
+            source.replace("(hide no)", "(hide yes)")
+        } else {
+            source
+        };
+        let mut b = kicad_pcb::KiCad.read(source.as_bytes()).unwrap().board;
+        b.graphics.clear();
+        b.copper.clear();
+        b.mask_openings.clear();
+        b.texts.retain(|t| t.knockout_shape.is_some());
+        assert_eq!(b.texts.len(), 6);
+        let (list, _) = super::kicad_overlays(&b, &[], 1.51, "Board", Copper::Outer, Mask::Flat);
+        for side in ["top", "bottom"] {
+            for kind in ["Silkscreen", "Copper", "Solder mask"] {
+                let overlay = whole(&list, &format!("{kind} {side}"));
+                let actual = if kind == "Solder mask" {
+                    180.0 * 100.0 - area(&overlay)
+                } else {
+                    area(&overlay)
+                };
+                let expected = if hide {
+                    9.6 * 9.6 - 224.0 * (8.0 / 21.0_f64).powi(2)
+                } else {
+                    81.627004
+                };
+                assert!(
+                    (actual - expected).abs() < 0.03,
+                    "{kind} {side} hide={hide}: {actual} vs {expected}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn qr_rotated_bounds_match_independent_kicad_polygon_probes() {
+    use board_model::InputFormat;
+    let source = include_str!("../../../kicad-pcb/tests/boards/k10-dims-tables.kicad_pcb");
+    for (angle, expected) in [
+        (0, [166.0, -188.428750, 174.0, -178.0]),
+        (90, [166.0, -186.0, 176.428750, -178.0]),
+        (180, [166.0, -186.0, 174.0, -175.571250]),
+        (270, [163.571250, -186.0, 174.0, -178.0]),
+        (37, [164.398198, -187.938882, 175.601802, -176.398198]),
+    ] {
+        let source = source.replace("(at 170 182 0)", &format!("(at 170 182 {angle})"));
+        let mut b = kicad_pcb::KiCad.read(source.as_bytes()).unwrap().board;
+        b.copper.retain(|c| matches!(c, CopperItem::Region { .. }));
+        b.texts.retain(|t| t.content == "CC0");
+        let (list, _) = super::kicad_overlays(&b, &[], 1.51, "Board", Copper::Outer, Mask::Flat);
+        let copper = whole(&list, "Copper top");
+        let mut bounds = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for q in copper["areas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|a| a["outer"].as_array().unwrap())
+        {
+            let (x, y) = (q[0].as_f64().unwrap(), q[1].as_f64().unwrap());
+            bounds = [
+                bounds[0].min(x),
+                bounds[1].min(y),
+                bounds[2].max(x),
+                bounds[3].max(y),
+            ];
+        }
+        for (actual, expected) in bounds.into_iter().zip(expected) {
+            // Raw KiCad text polygons and the STEP stroke approximation differ by
+            // about 0.007 mm at this size; module coordinates use 0.001 mm tests.
+            assert!(
+                (actual - expected).abs() < 0.01,
+                "angle {angle}: {actual} vs {expected}"
+            );
+        }
     }
 }

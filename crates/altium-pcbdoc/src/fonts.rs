@@ -338,6 +338,7 @@ mod tests {
                 bold,
                 italic,
             },
+            knockout_shape: None,
             knockout: false,
             component: None,
         }

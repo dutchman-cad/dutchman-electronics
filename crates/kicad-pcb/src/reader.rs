@@ -773,6 +773,7 @@ impl Reader {
             anchor,
             line_pitch,
             font: text_font,
+            knockout_shape: None,
             knockout: node.child("layer").is_some_and(|l| l.has_flag("knockout"))
                 || node.is_yes("knockout"),
             component: None,
@@ -783,6 +784,118 @@ impl Reader {
             .cloned()
             .unwrap_or_else(|| layer_name.to_string());
         self.sources.push((content.to_string(), owner, shown));
+    }
+
+    fn barcode(&mut self, node: &Node) {
+        let Some(layer_name) = node.child("layer").and_then(|l| l.str_at(0)) else {
+            self.tally
+                .add(Severity::Dropped, "barcode(s) without a layer");
+            return;
+        };
+        let Some(layer) = self.layer_index(layer_name) else {
+            self.tally
+                .add(Severity::Dropped, "barcode(s) on an unknown layer");
+            return;
+        };
+        if !matches!(
+            self.layers.get(layer).map(|l| (l.kind, l.side)),
+            Some((LayerKind::Silkscreen | LayerKind::Copper, _))
+                | Some((LayerKind::SolderMask, Some(_)))
+        ) {
+            self.tally
+                .add(Severity::Dropped, "barcode(s) on an unsupported layer");
+            return;
+        }
+        let mirrored = self
+            .layers
+            .get(layer)
+            .is_some_and(|l| l.side == Some(Side::Bottom));
+        let barcode = match crate::barcode::read(node, mirrored) {
+            Ok(b) => b,
+            Err(message) => {
+                self.tally.add(Severity::Dropped, message);
+                return;
+            }
+        };
+        let symbol_bounds = outline::polygon(&[
+            barcode
+                .frame
+                .point(-barcode.width / 2.0, -barcode.height / 2.0),
+            barcode
+                .frame
+                .point(barcode.width / 2.0, -barcode.height / 2.0),
+            barcode
+                .frame
+                .point(barcode.width / 2.0, barcode.height / 2.0),
+            barcode
+                .frame
+                .point(-barcode.width / 2.0, barcode.height / 2.0),
+        ]);
+        let modules = if barcode.knockout {
+            Vec::new()
+        } else {
+            barcode.modules.clone()
+        };
+        for contour in modules {
+            match self.layers.get(layer).map(|l| (l.kind, l.side)) {
+                Some((LayerKind::Silkscreen, _)) => self.graphics.push(Graphic::Area {
+                    layer,
+                    contour,
+                    holes: Vec::new(),
+                    owner: None,
+                }),
+                Some((LayerKind::Copper, _)) => {
+                    self.copper_shape(layer, Shape::Poly(contour), 0.0, true)
+                }
+                Some((LayerKind::SolderMask, Some(side))) => {
+                    self.mask_shape(side, Shape::Poly(contour), 0.0, true)
+                }
+                _ => {
+                    self.tally
+                        .add(Severity::Dropped, "barcode(s) on an unsupported layer");
+                    return;
+                }
+            }
+        }
+        if barcode.show_text || barcode.knockout {
+            // Measured default-pen caption anchor: 1 mm below the symbol,
+            // plus 0.761848 mm at the stored 1.27 mm text height.
+            let at = barcode.frame.point(
+                0.0,
+                barcode.height / 2.0 + 1.0 + barcode.text_height * 0.59988,
+            );
+            let content = if barcode.show_text {
+                barcode.text
+            } else {
+                String::new()
+            };
+            self.sources
+                .push((content.clone(), None, layer_name.to_string()));
+            self.texts.push(Text {
+                layer,
+                at,
+                content,
+                height: barcode.text_height,
+                rotation_deg: barcode.angle,
+                mirrored,
+                anchor: TextAnchor {
+                    horizontal: HorizontalAnchor::Center,
+                    vertical: VerticalAnchor::Center,
+                },
+                line_pitch: Some(KICAD_LINE_PITCH),
+                font: TextFont::Stroke {
+                    width: 0.0,
+                    font: board_model::StrokeFont::KiCad,
+                },
+                knockout: barcode.knockout,
+                knockout_shape: barcode.knockout.then_some(board_model::TextKnockout {
+                    bounds: symbol_bounds,
+                    holes: barcode.modules,
+                    margin: barcode.height / 10.0,
+                }),
+                component: None,
+            });
+        }
     }
 
     /// Tables saved by our CC0 KiCad 10 probe: cells give their own bounds.
@@ -2439,6 +2552,7 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
                 format!("board item(s) of kind \"{head}\" were left out; KiCad 10 STEP export leaves them out too"),
             ),
             "table" => r.table(item),
+            "barcode" => r.barcode(item),
             "segment" => r.segment(item),
             "arc" => r.track_arc(item),
             "via" => r.via(item),
