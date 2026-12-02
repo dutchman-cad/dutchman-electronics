@@ -1,8 +1,9 @@
 //! `read <file> --out <dir> --json`: a board file into a placed-parts package
 //! (`dutchman.parts/1`, dutchman-cad/dutchman#1005) that Dutchman writes into SolidCraft.
 //!
-//! The package is a folder of STEP files plus a small manifest printed on stdout:
+//! The package is a folder of model files (STEP by default) plus a manifest printed on stdout:
 //! - `models`: each geometry file once, `{id, file}` (file names relative to the folder),
+//!   with `format` for a negotiated non-STEP file; absent means STEP,
 //! - `parts`: placed instances, `{name, model, transform, notes}`; `name` is the stable
 //!   identity (the board itself is `Board`, each component its designator),
 //! - `overlays`: copper, silkscreen and solder mask as flat areas on the board's faces (see
@@ -26,6 +27,7 @@ use board_model::{
 use serde_json::{json, Value};
 
 use crate::colors::{hex, pad_look, BOARD_COLOR, BOARD_FINISH, BODY_FINISH, TSCIRCUIT_EDGE_COLOR};
+pub use crate::model_format::AcceptModels;
 pub use crate::standard::Bodies;
 use crate::standard::{Recognizer, Standard};
 
@@ -735,6 +737,8 @@ pub struct Selection<'a> {
     /// Whether solder mask follows copper relief.
     pub mask: crate::overlay::Mask,
     pub accept: Accept,
+    /// Additional model formats the loader converts.
+    pub accept_models: AcceptModels,
     pub variant: Option<&'a str>,
     pub variants: &'a [board_model::Variant],
     /// Where the 3D models a tscircuit board links by URL come from. `None` downloads nothing
@@ -972,12 +976,13 @@ fn build_outcome_selected(
         let recognizer = Recognizer::new(&board)
             .with_tscircuit(format.id() == "tscircuit_circuit_json")
             .with_kicad(format.id() == "kicad_pcb");
-        let mut placed = components_with(
+        let mut placed = components_accepting(
             &board.components,
             &outcome.models,
             step.thickness,
             &board.free_models,
             Some((&recognizer, bodies)),
+            (MAX_BODIES, selection.accept_models),
         );
         if let Some(stack) = &board.stack {
             for part in &mut placed.parts {
@@ -995,12 +1000,13 @@ fn build_outcome_selected(
                 }
             }
         }
-        models.extend(
-            placed
-                .models
-                .iter()
-                .map(|(id, file, _)| json!({ "id": id, "file": file })),
-        );
+        models.extend(placed.models.iter().map(|(id, file, _)| {
+            let mut entry = json!({ "id": id, "file": file });
+            if let Some(format) = placed.formats.get(id) {
+                entry["format"] = json!(format);
+            }
+            entry
+        }));
         files.extend(
             placed
                 .models
@@ -1343,6 +1349,7 @@ fn unique_name(used: &mut std::collections::BTreeSet<String>, base: &str) -> Str
 /// What the bodies of a package share: equal bodies share one model file.
 #[derive(Default)]
 struct Models {
+    accepted: AcceptModels,
     /// Embedded model id to model id in the package.
     unpacked: std::collections::BTreeMap<String, String>,
     /// Extruded body (outline and heights) to model id.
@@ -1371,8 +1378,15 @@ fn body_model(
                 return Ok(model_id.clone());
             }
             match embedded.iter().find(|m| &m.id == id) {
-                Some(m) if crate::linked::is_step(&m.step) => {
+                Some(m)
+                    if crate::linked::is_step(&m.step)
+                        || ctx.accepted.format(&m.name, &m.step).is_some() =>
+                {
                     let model_id = format!("model-{}", placed.models.len().saturating_add(1));
+                    let extra = ctx
+                        .accepted
+                        .format(&m.name, &m.step)
+                        .filter(|_| !crate::linked::is_step(&m.step));
                     let file = match m
                         .id
                         .strip_prefix("scaled:")
@@ -1382,6 +1396,16 @@ fn body_model(
                     {
                         Some(scale) => format!("{model_id}@x{scale}.step"),
                         None => format!("{model_id}.step"),
+                    };
+                    let file = if let Some(format) = extra {
+                        placed.formats.insert(model_id.clone(), format);
+                        let suffix = match format {
+                            "parasolid_text" => "x_t",
+                            other => other,
+                        };
+                        format!("{model_id}.{suffix}")
+                    } else {
+                        file
                     };
                     placed.models.push((model_id.clone(), file, m.step.clone()));
                     ctx.unpacked.insert(m.id.clone(), model_id.clone());
@@ -1517,9 +1541,10 @@ fn body_part(
     Ok(part)
 }
 
-/// The placed components: model files `(id, file, STEP file)`, parts, and package notes.
+/// The placed components: model files `(id, file, bytes)`, parts, and package notes.
 #[derive(Default)]
 struct Placed {
+    formats: std::collections::BTreeMap<String, &'static str>,
     models: Vec<(String, String, Vec<u8>)>,
     parts: Vec<Value>,
     notes: Vec<Value>,
@@ -1592,6 +1617,7 @@ fn components(list: &[Placement], embedded: &[EmbeddedModel], thickness: f64) ->
 /// [`components`], and with `standard` (what recognizes a part's package, and which bodies are
 /// wanted) a part with no model at all gets the standard body of its package; with
 /// [`Bodies::Standard`] so does one whose model is a plain extruded body.
+#[cfg(test)]
 fn components_with(
     list: &[Placement],
     embedded: &[EmbeddedModel],
@@ -1603,6 +1629,7 @@ fn components_with(
 }
 
 /// The package body limit is supplied separately so small tests can reach it.
+#[cfg(test)]
 fn components_with_limit(
     list: &[Placement],
     embedded: &[EmbeddedModel],
@@ -1611,6 +1638,25 @@ fn components_with_limit(
     standard: Option<(&Recognizer<'_>, Bodies)>,
     max_bodies: usize,
 ) -> Placed {
+    components_accepting(
+        list,
+        embedded,
+        thickness,
+        free,
+        standard,
+        (max_bodies, AcceptModels::default()),
+    )
+}
+
+fn components_accepting(
+    list: &[Placement],
+    embedded: &[EmbeddedModel],
+    thickness: f64,
+    free: &[ModelRef],
+    standard: Option<(&Recognizer<'_>, Bodies)>,
+    limits: (usize, AcceptModels),
+) -> Placed {
+    let (max_bodies, accepted) = limits;
     let mut placed = Placed::default();
     // Equal standard bodies share their two model files.
     let mut standard_models: std::collections::BTreeMap<String, String> = Default::default();
@@ -1624,7 +1670,10 @@ fn components_with_limit(
     let mut used =
         std::collections::BTreeSet::from([BOARD_PART.to_string(), PLATING_PART.to_string()]);
     // Equal extruded bodies share one model file; so do parts naming the same embedded model.
-    let mut ctx = Models::default();
+    let mut ctx = Models {
+        accepted,
+        ..Models::default()
+    };
     let (mut no_model, mut missing, mut external, mut failed) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut bodies_placed = 0usize;
@@ -1643,9 +1692,11 @@ fn components_with_limit(
         // were not found; a plain extruded body is replaced when `--bodies standard` asks.
         let all_external = p.models.iter().all(|m| match &m.source {
             ModelSource::External { .. } => true,
-            ModelSource::Embedded { id } => !embedded
-                .iter()
-                .any(|e| &e.id == id && crate::linked::is_step(&e.step)),
+            ModelSource::Embedded { id } => !embedded.iter().any(|e| {
+                &e.id == id
+                    && (crate::linked::is_step(&e.step)
+                        || accepted.format(&e.name, &e.step).is_some())
+            }),
             _ => false,
         });
         let extruded_body = !p.models.is_empty()
@@ -2157,6 +2208,77 @@ pub fn error(message: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "altium")]
+    #[test]
+    fn negotiated_models_keep_bytes_and_step_placement() -> Result<(), Box<dyn std::error::Error>> {
+        use board_model::InputFormat;
+        let bytes = include_bytes!("../../altium-pcbdoc/tests/boards/one-step-resistor.PcbDoc");
+        let outcome = altium_pcbdoc::Altium.read(bytes)?;
+        let selection = Selection {
+            bodies: Bodies::File,
+            ..Selection::default()
+        };
+        let reference =
+            build_outcome_selected(outcome.clone(), &altium_pcbdoc::Altium, "test", &selection)?;
+        // Synthetic signatures test only the package contract, not new Altium layouts.
+        let mut iges = vec![b' '; 80];
+        iges[72..80].copy_from_slice(b"S      1");
+        for (name, format, data) in [
+            (
+                "box.SLDPRT",
+                "sldprt",
+                vec![0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1],
+            ),
+            ("box.IGS", "iges", iges),
+            (
+                "box.X_T",
+                "parasolid_text",
+                b"**ABCDEFGHIJKLMNOPQRSTUVWXYZ".to_vec(),
+            ),
+        ] {
+            let mut modified = outcome.clone();
+            modified.models[0].name = name.into();
+            modified.models[0].step = data.clone();
+            let legacy = components(&modified.board.components, &modified.models, 1.6);
+            assert!(legacy.parts.is_empty());
+            assert!(legacy.notes.iter().any(|n| n["severity"] == "Dropped"
+                && n["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("not a STEP file")));
+            let mut accepted = AcceptModels::default();
+            accepted.accept(format)?;
+            let negotiated = Selection {
+                accept_models: accepted,
+                bodies: Bodies::File,
+                ..Selection::default()
+            };
+            let pkg =
+                build_outcome_selected(modified, &altium_pcbdoc::Altium, "test", &negotiated)?;
+            assert_eq!(pkg.manifest["parts"], reference.manifest["parts"]);
+            let entry = pkg.manifest["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["format"] == format)
+                .unwrap();
+            assert_eq!(
+                pkg.files
+                    .iter()
+                    .find(|(file, _)| file == entry["file"].as_str().unwrap())
+                    .unwrap()
+                    .1,
+                data
+            );
+            assert!(reference.manifest["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|m| m.get("format").is_none()));
+        }
+        Ok(())
+    }
 
     #[test]
     fn saved_version_survives_a_cut_utf8_character() {
