@@ -11,8 +11,8 @@
 //! - a content-addressed cache in the platform cache folder (`dutchman/models`), the file named
 //!   by the SHA-256 of the URL and holding the bytes; a URL is fetched once, then read from the
 //!   cache, which is used even when downloads are off;
-//! - STEP, OBJ, GLB/glTF and STL models are accepted. OBJ materials and glTF buffers
-//!   use the same download rules; open meshes remain shells with a note. WRL keeps generic bodies.
+//! - STEP, OBJ, GLB/glTF, STL and WRL models are accepted. OBJ materials and glTF buffers
+//!   use the same download rules; open meshes remain shells with a note. WRL uses the STEP placement frame.
 //!
 //! Any failure leaves the model unresolved: the part gets its generic body and a note says the
 //! model at that host could not be downloaded. Nothing is cached for a failure.
@@ -512,7 +512,17 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
                             .next()
                             .unwrap_or(url)
                             .to_ascii_lowercase();
-                        let obj = if bytes.starts_with(b"glTF")
+                        let obj = if path.ends_with(".wrl")
+                            || path.ends_with(".wrz")
+                            || bytes.starts_with(b"#VRML")
+                        {
+                            let (obj, omitted) = crate::wrl::parse(&bytes)?;
+                            notes.extend(omitted.into_iter().map(|message| Note {
+                                severity: Severity::Dropped,
+                                message,
+                            }));
+                            obj
+                        } else if bytes.starts_with(b"glTF")
                             || path.ends_with(".gltf")
                             || bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{')
                         {
