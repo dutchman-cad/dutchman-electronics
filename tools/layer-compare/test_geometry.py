@@ -75,6 +75,31 @@ class GeometryTests(unittest.TestCase):
             self.assertEqual(row['result'], 'FAIL')
             self.assertAlmostEqual(row['position_mm'], .1)
 
+    def test_copper_projected_rims_are_opt_in_and_keep_other_layers(self):
+        import geometry as g
+        from test_rims import area
+        overlays = [dict(kind=kind, side=side, name=name, z=z, thickness=.035,
+                         areas=[area()])
+                    for kind, side, name in [('copper', 'top', 'Copper'),
+                                              ('copper', 'bottom', 'Copper bottom'),
+                                              ('copper', 'inner', 'L2'),
+                                              ('mask', 'top', 'Mask'),
+                                              ('silkscreen', 'bottom', 'Silk')]
+                    for z in (0, .035)]
+        overlays += [dict(kind='copper', side='top', name='Finish', finish='gold',
+                          z=z, thickness=.005, areas=[area()]) for z in (0, .035)]
+        manifest = dict(overlays=overlays)
+        raw = g.mod_layers(manifest)
+        projected = g.mod_layers(manifest, physical_copper_rims=True)
+        for key in raw:
+            expected = 1 if key[0] == 'copper' and key[1] in ('top', 'bottom') else 2
+            self.assertEqual(raw[key]['arcs'], 2)
+            self.assertEqual(projected[key]['arcs'], expected)
+            self.assertEqual(projected[key]['raw_arcs'], 2)
+            self.assertEqual(raw[key]['polyline_circles'], projected[key]['polyline_circles'])
+            self.assertEqual(raw[key]['vol'], projected[key]['vol'])
+            self.assertTrue(raw[key]['geom'].equals_exact(projected[key]['geom'], 0))
+
     def test_nested_instance_locations(self):
         import geometry as g
         from OCP.TDocStd import TDocStd_Document
