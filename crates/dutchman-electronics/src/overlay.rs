@@ -1798,6 +1798,8 @@ fn overlays_with_system_fonts_and_budget(
         let pile = match board.layers.get(t.layer).map(|x| (x.kind, x.side)) {
             Some((LayerKind::Silkscreen, Some(Side::Top))) => &mut top.silk,
             Some((LayerKind::Silkscreen, Some(Side::Bottom))) => &mut bottom.silk,
+            Some((LayerKind::SolderMask, Some(Side::Top))) if kicad => &mut top.opening,
+            Some((LayerKind::SolderMask, Some(Side::Bottom))) if kicad => &mut bottom.opening,
             Some((LayerKind::Copper, Some(Side::Top))) => &mut top.masked,
             Some((LayerKind::Copper, Some(Side::Bottom))) => &mut bottom.masked,
             Some((LayerKind::Copper, None)) => {

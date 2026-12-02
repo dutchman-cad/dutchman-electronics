@@ -83,7 +83,7 @@ fn a_newer_version_is_read() {
 #[test]
 fn what_is_not_read_is_named() {
     let text = format!(
-        "{HEAD}(dimension (type aligned))\n\
+        "{HEAD}(unknown_board_item (type aligned))\n\
          (gr_line (start 0 0) (end 1 1) (layer \"Dwgs.User\") (stroke (width 0.1) (type default)))\n\
          (zone (net 0) (net_name \"\") (layer \"F.Cu\") (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))\n\
          (zone (keepout (tracks not_allowed)) (layer \"F.Cu\"))\n)"
@@ -96,7 +96,7 @@ fn what_is_not_read_is_named() {
         .map(|n| n.message.as_str())
         .collect();
     let has = |w: &str| dropped.iter().any(|m| m.contains(w));
-    assert!(has("\"dimension\""), "{dropped:?}");
+    assert!(has("\"unknown_board_item\""), "{dropped:?}");
     assert!(has("layer Dwgs.User"), "{dropped:?}");
     assert!(has("no filled copper"), "{dropped:?}");
     assert!(has("keep-out"), "{dropped:?}");

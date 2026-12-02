@@ -4994,3 +4994,51 @@ fn stroke_and_fill_openings_cut_mask_and_ink_and_finish_copper() {
         }
     }
 }
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_table_text_on_mask_cuts_an_opening() {
+    use board_model::InputFormat;
+    let mut board = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/k10-dims-tables.kicad_pcb"
+        ))
+        .unwrap()
+        .board;
+    board
+        .texts
+        .retain(|t| board.layers[t.layer].kind == LayerKind::SolderMask);
+    assert_eq!(board.texts.len(), 8);
+    let draw = |b: &Board, kicad| {
+        overlays_with_system_fonts_and_budget(
+            b,
+            &[],
+            1.51,
+            "Board",
+            Copper::Outer,
+            Mask::Flat,
+            MAX_TEXT_SEGMENTS,
+            MAX_HOLE_VERTICES,
+            MAX_SOLID_FACES,
+            kicad,
+            false,
+            &SystemFonts::default(),
+        )
+        .0
+    };
+    let with_ink = draw(&board, true);
+    let legacy_with_ink = draw(&board, false);
+    board.texts.clear();
+    let borders_only = draw(&board, true);
+    let legacy_without_ink = draw(&board, false);
+    for side in ["top", "bottom"] {
+        let name = format!("Solder mask {side}");
+        let removed = area(named(&borders_only, &name)) - area(named(&with_ink, &name));
+        assert!(removed > 4.0 && removed < 8.0, "{side}: {removed}");
+        // Other formats keep their existing rendering policy.
+        assert_eq!(
+            named(&legacy_with_ink, &name),
+            named(&legacy_without_ink, &name)
+        );
+    }
+}
