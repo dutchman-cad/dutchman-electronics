@@ -601,6 +601,9 @@ struct Pile {
     /// Raw KiCad silkscreen text strokes, united and then simplified as KiCad's STEP
     /// writer does (`step_outline`) before they join `polygons`.
     strokes: Vec<Polygon>,
+    /// TrueType ink uses exclusive circle stops at the STEP seam.
+    font_ink: Vec<Polygon>,
+    font_knockouts: Vec<Polygon>,
     /// KiCad silkscreen knockout texts: each box with its raw stroke ink cut out. They are
     /// united and simplified like `strokes`, and are not thinned, like `outlined`.
     knockouts: Vec<Polygon>,
@@ -1869,9 +1872,9 @@ fn overlays_with_system_fonts_and_budget(
                                 .is_some_and(|l| l.kind == LayerKind::Silkscreen);
                         if kicad_silk {
                             if t.knockout {
-                                pile.knockouts.extend(knockout(t, o.areas));
+                                pile.font_knockouts.extend(knockout(t, o.areas));
                             } else {
-                                pile.strokes.extend(o.areas);
+                                pile.font_ink.extend(o.areas);
                             }
                         } else if t.knockout {
                             pile.outlined.extend(knockout(t, o.areas));
@@ -2236,7 +2239,12 @@ fn overlays_with_system_fonts_and_budget(
             // We thin ink before clipping, then remove any extra points the cuts leave.
             // Both passes precede the split, so its shared mask edges stay exact.
             let mut text = f.silk.outlined_union();
-            let united = if kicad && !(f.silk.strokes.is_empty() && f.silk.knockouts.is_empty()) {
+            let united = if kicad
+                && !(f.silk.strokes.is_empty()
+                    && f.silk.knockouts.is_empty()
+                    && f.silk.font_ink.is_empty()
+                    && f.silk.font_knockouts.is_empty())
+            {
                 // KiCad's STEP writer drops the straight-run vertices of the united text
                 // ink, cuts the drills from what is left, and then writes runs of
                 // concyclic vertices as circles (drill edges become drill circles).
@@ -2244,12 +2252,21 @@ fn overlays_with_system_fonts_and_budget(
                 // same writer. The other silkscreen shapes keep their own models.
                 let holes = ink_holes.union();
                 let mut united = f.silk.union();
-                for (knockout, pile) in [(false, &f.silk.strokes), (true, &f.silk.knockouts)] {
+                for (knockout, outline_font, pile) in [
+                    (false, false, &f.silk.strokes),
+                    (true, false, &f.silk.knockouts),
+                    (false, true, &f.silk.font_ink),
+                    (true, true, &f.silk.font_knockouts),
+                ] {
                     if pile.is_empty() {
                         continue;
                     }
                     let ink = spatial::union(&MultiPolygon::new(pile.clone()));
-                    let written = step_outline::step_outline(&ink, knockout, &holes, &geometry);
+                    let written = if outline_font {
+                        step_outline::font_outline(&ink, knockout, &holes, &geometry)
+                    } else {
+                        step_outline::step_outline(&ink, knockout, &holes, &geometry)
+                    };
                     if knockout {
                         text = text.union_fast(&written);
                     }

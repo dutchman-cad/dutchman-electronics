@@ -133,30 +133,79 @@ written package to the saved STEP rings using Shapely. The harness samples
 reference circles to a 0.0005 mm chord tolerance. We retain the 0.001 mm
 probe limit and the original layer-comparison limits.
 
-### Follow-up results and remaining work
+### Results before the closed-curve follow-up
 
 All 105 raw effective boundaries pass 0.001 mm; the worst is 0.000611001 mm.
 We verify the raw outlines separately by placing the probe ink on F.Cu in a
 measurement copy, where it bypasses the silkscreen STEP fitter. The source
 probe board and its reference coordinates remain unchanged.
 
-Against STEP, 97 of 105 cases pass the unchanged 0.001 mm probe limit. Four
+Before the closed-curve follow-up below, against STEP, 97 of 105 cases passed the unchanged 0.001 mm probe limit. Four
 upright cases remain: bold o at 0.5, 0.75, 1 and 1.333333 mm, respectively
 0.001084312, 0.001626055, 0.002168547 and 0.002863161 mm. Four italic o
 cases remain: 0.75, 1, 1.333333 and 5 mm, respectively 0.001122515,
-0.001533510, 0.002044816 and 0.002435058 mm. Their small counters select
-different fitted circles. We have not established the remaining rule.
+0.001533510, 0.002044816 and 0.002435058 mm. Their small counters selected
+different fitted circles. The closed-curve follow-up below establishes the seam rule.
 Rounding implicit quadratic endpoints to 26.6 pixels did not improve the
 result and we do not retain that hypothesis in the implementation.
 
-The regression continues to classify those eight cases above 0.001 mm as
-unresolved. It separately bounds their existing error at 0.0034 mm (the
+The earlier regression classified those eight cases above 0.001 mm as
+unresolved. It separately bounded their error at 0.0034 mm (the
 0.002864 mm worst residual plus the reference's 0.0005 mm sampling budget,
-rounded upward); that bound is not a new probe pass limit. Every effective
-boundary and every other STEP case must meet the original 0.001 mm limit.
+rounded upward); that bound was not a new probe pass limit. The closed-curve follow-up removes
+those exceptions and requires every case to meet the original 0.001 mm limit.
 
 The before/after Altium audit matches every file byte for byte in all 321
 fixture/mode cases. No Altium reader, unhinted outline path, reference hash,
 or comparison pass limit changes. Strict Clippy and final Rust tests remain
 for CI because their buildq jobs did not start within the lane's two-minute
 queue limit. Direct rustfmt and diff whitespace checks pass.
+
+## Closed-curve circle stops
+
+We resolve the eight remaining `o` cases by measuring the saved effective
+polygons against the same KiCad 10.0.8 STEP rings. The chord tolerance
+(0.003 mm), circle tolerance (0.001 mm), chord ratio (5), turn limits
+(46 degrees, or 30 degrees beside a chord at least 0.1 mm), and circle-pass
+start remain as in the stroke-text measurements. Changing the start or
+loosening the circle tolerance does not explain the counters.
+
+The difference is at the seam. A TrueType circle can cross the circle-pass
+start over initial straight edges, but its last vertex must be **before**
+both the first circle's start and the chord-pass start. The stroke path's
+inclusive stops let the final circle consume the separating straight edge.
+We retain inclusive stops for stroke text and use exclusive stops only for
+TrueType ink, including its knockout shapes.
+
+For a concrete derivation, we number the 24 kept vertices of the bold 1 mm
+`o` counter from the chord-pass start, counter-clockwise. Vertex 0 is
+(150.376347, -235.800660) mm, vertex 23 is the top,
+(150.420769, -235.793646) mm. The circle pass starts at vertex 21.
+KiCad writes circles 23–2 (through 0) and 8–14 (through 11), and straight
+edges from 14 back to 23. The inclusive stop also accepts 20–23, which
+would meet the first circle directly. Stopping before its start removes
+that extra circle without changing any tolerance.
+
+At 1.333333 mm the same counter instead has circles 11–14 and 20–23.
+The inclusive chord-seam stop grows the latter to vertex 0; stopping at
+23 retains the straight edge 23–0. Both examples are separate assertions
+in the circle-writer regression. The full font regression now requires
+all 105 effective and STEP boundaries to meet 0.001 mm, removing the
+list of eight exceptions and its separate 0.0034 mm residual bound.
+No saved reference coordinate or pass limit changes.
+
+An independent geometric replay on all 21 measured `o` polygons gives:
+
+| Stops over the seam | Cases above 0.001 mm | Maximum distance |
+|---|---:|---:|
+| Both inclusive | 7 | 0.003085486 mm |
+| Before the first circle only | 1 | 0.003085486 mm |
+| Before both stops | 0 | 0.000549410 mm |
+
+This replay starts with KiCad's measured effective polygon, rather than
+our rendered glyph, and samples fitted circles at a finer tolerance than
+the retained STEP rings. It isolates the fitting rule from the remaining
+submicron differences in glyph sampling. The STEP reference itself has a
+0.0005 mm sampling tolerance. The earlier eight-case figures above describe
+the previous package, not this replay. Compiled package and test validation
+are recorded separately in the handoff checks.

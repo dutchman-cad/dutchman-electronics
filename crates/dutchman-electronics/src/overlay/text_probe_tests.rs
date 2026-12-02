@@ -35,7 +35,7 @@ fn deviation(a: &[(Coord, Coord)], b: &[(Coord, Coord)]) -> f64 {
         .fold(0.0, f64::max)
 }
 #[test]
-fn font_probe_effective_boundaries_and_known_step_residuals() {
+fn font_probe_effective_and_step_boundaries() {
     let board = kicad_pcb::KiCad
         .read(include_bytes!(
             "../../../kicad-pcb/tests/boards/embedded-font-probe.kicad_pcb"
@@ -97,7 +97,7 @@ fn font_probe_effective_boundaries_and_known_step_residuals() {
                 text.content, text.height, text.font
             ));
         }
-        let written = step_outline::step_outline(
+        let written = step_outline::font_outline(
             &spatial::union(&MultiPolygon::new(drawn.areas)),
             false,
             &MultiPolygon::new(Vec::new()),
@@ -129,25 +129,10 @@ fn font_probe_effective_boundaries_and_known_step_residuals() {
         let error = deviation(&written, &reference).max(deviation(&reference, &written));
         step_worst = step_worst.max(error);
         if error > 0.001 {
-            // Keep the strict probe classification. These eight measured STEP
-            // residuals remain open; bound them separately rather than call them passes.
-            let bold = row["bold"].as_bool().unwrap();
-            let italic = row["italic"].as_bool().unwrap();
-            let known = text.content == "o"
-                && ((bold && !italic && [0.5, 0.75, 1.0, 1.333333].contains(&text.height))
-                    || (!bold && italic && [0.75, 1.0, 1.333333, 5.0].contains(&text.height)));
-            println!(
-                "unresolved STEP {} {} {:?}: {error:.9} mm",
+            failures.push(format!(
+                "STEP {} {} {:?}: {error:.9} mm",
                 text.content, text.height, text.font
-            );
-            // The retained reference rings have a 0.0005 mm sampling tolerance;
-            // permit that sampling budget in the residual regression only.
-            if !known || error > 0.0034 {
-                failures.push(format!(
-                    "new STEP residual {} {} {:?}: {error:.9} mm",
-                    text.content, text.height, text.font
-                ));
-            }
+            ));
         }
     }
     assert_eq!(checked, 105);
