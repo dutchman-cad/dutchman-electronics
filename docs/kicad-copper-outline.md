@@ -123,3 +123,95 @@ all 336 baseline passing rows to retain their status, with unchanged limits.
 Also verify the Altium package byte-identity test. First isolate the pad
 writer's seam retention with controlled CC0 variants; applying the existing
 silkscreen writer wholesale is already ruled out by the retained endpoint.
+
+## Controlled copper-rule results (KiCad 10.0.8)
+
+We measured all 52 original CC0 boards using `copper_rule_capture.py` and
+`copper_rule_edges.py`. We retain the compact results in
+`crates/dutchman-electronics/tests/data/kicad-copper-rule-evidence.json`:
+source/filled hashes, raw vertex counts and upper-face wire summaries for
+all 52 cases, plus full XY raw rings and measured edges for 20 cases.
+We exclude PCB faces and duplicated lower sheet faces. Pads end at Z=1.55 mm;
+graphics/zones end at Z=1.545 mm. Separate wires may overlap: they are not
+a united copper boundary. No STEP files are retained.
+
+### What the probes establish
+
+* All four custom-pad chord controls keep all five vertices. Graphics keep
+  four at 0.001 and 0.0029 mm, five at 0.0031 and 0.005 mm. The measured
+  0.003 mm graphic chord threshold therefore cannot apply to these pads.
+* Circle raw counts are 16, 24, 40, 48 for diameters 0.5, 1, 2.7, 4.3 mm;
+  oval counts are 20, 28, 44, 52; roundrect counts are 20, 20, 32, 40.
+  STEP gives one full circle, two semicircles plus two lines, and four
+  quarter circles plus four lines, respectively. Rectangles keep four lines.
+  Centered drilling preserves these outer wires. These four sizes do not
+  uniquely establish a general arc-segment count formula.
+* Custom rings of width 0.2, 0.3, 0.4 mm all have 41 raw outer vertices.
+  Width 0.2 exports two seam lines plus a 1.29999798 mm circle spanning
+  6.126105 radians. Widths 0.3 and 0.4 instead export a short line between
+  vertices 29/30 and circles of radius 1.093149378358 and 1.14421610 mm,
+  spanning 6.28089468 and 6.273264 radians. All centered drill pairs keep
+  exactly the same outer edges. The 0.3 mm ring reproduces the original
+  `pad-arcs` U1 center/radius after translation, without requiring a drill.
+* Bypassing the chord pass still fails. We enumerate every cyclic raw run
+  of four through 41 vertices, apply the existing silkscreen circle
+  eligibility rules, and fit first/earlier-middle/last. There are 703,
+  741, 741 eligible candidates for widths 0.2, 0.3, 0.4. Their radius ranges
+  are 1.29998539–1.30002268, 1.34733591–1.35407615, and
+  1.38804297–1.40389362 mm. The last two ranges exclude the measured
+  smaller STEP circles by over 0.2 mm. Changing the run's seam cannot fix
+  this. We have not measured the alternative eligibility/point-selection
+  rule that would explain those circles.
+* Zone-solid raw united copper has only a 12-vertex outer ring, yet STEP
+  retains a separate circular pad sheet. Clearance-zone raw rings have
+  40/13/58 vertices; STEP retains a separate pad plus zone outer/hole
+  wires (12 lines and a circle of radius 1.555294 mm). A writer acting
+  only on the captured united polygon cannot explain all separate sheets.
+* The offset-drill probes translate the exported pad geometry by +1.3 mm
+  or +1.2 mm in X, while the drill stays at (110,-110). The ordinary circle
+  is clipped by the 0.125 mm plated-hole boundary into four circular edges.
+  The custom ring keeps the same erroneous outer fit after translation.
+  These captures contain pre-drill united polygons, separate pad sheets,
+  and additional hole/plating wires; they do not isolate whether a chord
+  pass precedes a drill cut. We cannot infer that order from them.
+
+The proposed universal silkscreen writer fails the pad controls; the
+proposed pad exception (skip chords, use the existing circle rule) fails
+two ring widths. Neither reproduces every probe, let alone both original
+failing rows. The original text `u` agreement and U2 mismatch above still
+stand. We have not established a single complete rule, so we leave
+production unchanged. This is not a claim that no possible rule exists.
+
+### Retained fixtures and reproduction
+
+We keep **20** boards: eight chord controls, six ring/drill controls, four
+zone controls, and two offset-drill controls. Their full geometry supports
+the counterexamples and tests. We omit the 32 ordinary size/shape boards;
+the JSON summaries retain their counts and fitted edges, and the generator
+can recreate their original bytes (all 52 source hashes are tested).
+Default generation writes only the retained subset; use `--all` in a
+separate folder for the complete experiment:
+
+```sh
+python3 fixtures/kicad/copper_rule_probe.py --all --out /tmp/copper-rule-input
+# In KiCad 10.0.8's Python environment:
+python3 fixtures/kicad/copper_rule_capture.py /tmp/copper-rule-input /tmp/copper-rule-output
+# With cadquery-ocp; our STEP helper must be on the import path:
+PYTHONPATH=tools/layer-compare python3 fixtures/kicad/copper_rule_edges.py \
+  /tmp/copper-rule-output --out /tmp/copper-rule-output/edges.json
+python3 fixtures/kicad/copper_rule_evidence.py /tmp/copper-rule-output/edges.json \
+  /tmp/copper-rule-evidence.json
+python3 fixtures/kicad/test_copper_rule_probe.py
+python3 fixtures/kicad/test_copper_rule_evidence.py
+```
+
+The six evidence tests verify all source hashes, threshold controls,
+candidate ranges, drill independence, separate zone/pad sheets and size
+sweeps. The five input checks verify the retained boards and generator.
+We removed the raw measurement folder after reducing and checking it.
+The comparison host was busy on the immediate lock check; we did not run
+`wt-run.sh`. The established baseline remains **336 PASS / 6 FAIL**,
+with no production or existing expectation change and no new harness claim.
+Any future candidate must reproduce all measurements and both original
+copper failures, retain all 336 passing rows under unchanged limits, and
+preserve Altium package byte identity.
