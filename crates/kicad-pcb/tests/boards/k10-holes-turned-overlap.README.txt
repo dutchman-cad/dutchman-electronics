@@ -1,0 +1,11 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We made this board with KiCad 10.0.8 using fixtures/kicad/build_touching_holes.py.
+Outline: rectangle (100,100) to (150,130) mm; 50 x 30 mm.
+Thickness: 1.6 mm; two copper layers; core thickness 1.51 mm.
+Two plated oval pads, 4 x 2 mm; each oval drill is 3 x 1 mm.
+Positions below are relative to (100,100), with KiCad Y down.
+H1: center (10.000000000, 10.000000000) mm, rotation 30 degrees.
+H2: center (10.866025404, 9.500000000) mm, rotation 30 degrees.
+Each slot: straight section 2 x 1 mm plus two radius 0.5 mm semicircles.
+Union area: 3 + pi/4 mm2; the merged capsule is 4 x 1 mm.

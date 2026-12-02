@@ -208,15 +208,28 @@ Other colors and all geometry discrepancies still fail.
 
 ### Mesh-only models
 
-The 11 missing reference components have OBJ URLs, no STEP URL, and no generic
-body recognized from their footprint. They are not failed STEP downloads.
-The converter currently downloads STEP only. Converting OBJ to a trustworthy
-closed solid, with its material groups and registration, is still unsupported;
-these parts remain missing and are named in Dropped notes. The microphone
-board's U1 is also OBJ-only, but gets a standard approximation, so it is present
-with a different shape. No claim is made that its approximation matches the
-viewer. Reference sizes and volumes are listed below; they are measurements
-of existing reference exports, not new fixture definitions.
+The 11 formerly missing reference components below have OBJ URLs and no STEP
+URL. We now select mesh URLs directly and pass them through the shared mesh
+converter, retaining diffuse material groups and colors. A STEP URL is not
+required. We ignore empty URL fields so an empty OBJ or STEP field cannot
+hide a later GLB/glTF URL. Non-closed geometry remains a shell with a note;
+we do not describe it as a closed solid.
+
+We use the already cited MIT `circuit-json-to-gltf` 0.0.169 placement behavior:
+CAD `position` is relative to the board midplane; `rotation`,
+`model_origin_position`, side, and `model_unit_to_mm_scale_factor` register
+the mesh relative to that position. Mesh rotation in board coordinates applies
+Z, then Y, then X with positive angles. GLB node transforms precede that
+registration. The package converts the midplane height to its board-face frame.
+We keep the microphone U1 standard approximation only when its mesh cannot be
+obtained or converted. The existing comparison later in this document records
+its OBJ geometry replacing that approximation.
+
+Our small CC0 mesh-only fixture checks OBJ/MTL and GLB colors, both board sides,
+a displaced model origin, CAD placement different from the footprint, empty URL
+fields, and unavailable-mesh fallback. We leave a fresh 19-board comparison to
+the dispatcher; the reference sizes and volumes below are historical export
+measurements, not new fixture definitions.
 
 | Board | Part | Reference size x/y/z (mm) | Reference volume (mm³) |
 |---|---|---|---|
@@ -369,7 +382,7 @@ outline passes, but the full STEP body extends 9.4236 mm farther in Y.
 
 The approximate microphone U1 has 1.7175% volume difference and 0.2126 mm
 maximum extent difference from the OBJ-derived reference (center difference
-0.4754 mm). It remains a standard approximation until its OBJ can be used.
+0.4754 mm). This historical approximation was replaced when OBJ support became available (see below).
 
 ## OBJ models and board-edge drills
 

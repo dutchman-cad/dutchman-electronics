@@ -1,0 +1,23 @@
+Follow-up #241: blocked at immediate build availability; hashes unchanged.
+Attempted the documented print test through buildq:
+  buildq run dutchman-electronics /var/home/ray/Documents/GitHub/de-issue-241 --max-runtime 3h -- cargo test -p dutchman-electronics --test altium_identity -- --ignored --nocapture
+Job 1796249325.558676-90e02bee stayed queued; canceled without running.
+Eligible workers reported occupied slots, high load or insufficient disk;
+other workers were disabled or incompatible. We used the requested fallback
+and left the frozen hashes for the dispatcher. No local heavy runs.
+Formatting through buildq also queued (1796249344.248923-d9a47e89), canceled.
+No test or lint pass is claimed. No reader, production code or test code changed.
+
+Dispatcher must regenerate all 321 package entries (107 fixtures x 3 modes),
+retain the print output, and compare coverage, file sets and every file hash.
+Use ALTIUM_DUMP_DIR (cargo --config 'env.ALTIUM_DUMP_DIR="..."' for remote
+forwarding) to retain manifests. Compare against the same code with only the
+old Altium via-drill silk subtraction restored; establish that this baseline
+matches the frozen hashes. Enumerate every changed fixture/mode, total and
+affected tented-via counts per side, and exact changed silkscreen overlay
+names. Verify only ink above tented via drills changes, with no other manifest
+fields or board.step, plating.step or model file changes. Replace the pending
+expectation section of COMMIT_MSG with the resulting derivation.
+Then run the identity test, crate formatting, strict clippy and required tests
+through buildq one crate at a time; CI covers workspace-wide validation.
+CI-FAILURE.log removed after recording its evidence in COMMIT_MSG.

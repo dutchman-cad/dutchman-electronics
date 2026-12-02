@@ -1,0 +1,17 @@
+We preserve Altium silkscreen above tented vias and intend to update the frozen package expectations to match.
+
+Closes #241.
+
+The follow-up hash update is pending: the print test could not start immediately,
+so we left all frozen hashes unchanged. We still need the complete 321-package
+comparison and a fixture-by-fixture derivation of affected vias and overlays.
+The reported dense-board/default failure changes only manifest.json; it does
+not establish the complete affected fixture list. See COMMIT_MSG and LANE-TESTS
+for the remaining verification. This handoff does not claim a CI fix.
+
+## Declarations (see LEGAL.md)
+
+- [ ] **Reader or format-spec change.** I derived this contribution solely by analyzing files I am legally entitled to possess and from publicly available information. I did not use vendor SDKs, decompiled binaries, confidential or NDA-covered material, or any source listed as forbidden in LEGAL.md.
+- [ ] **Adds test boards.** Each new board is my own original test board, and its README.txt starts with the CC0 declaration line from CONTRIBUTING.md.
+
+This follow-up changes no reader, format description or test board.

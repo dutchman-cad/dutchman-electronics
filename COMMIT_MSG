@@ -1,0 +1,35 @@
+Refresh Altium package expectations for tented-via silkscreen
+
+We intend to refresh the frozen package hashes for #241, which preserves
+Altium silkscreen above a via tented on that face.
+
+Expectation derivation (PENDING; do not commit this message as complete):
+We have not regenerated or changed any frozen hashes. The print test could
+not start immediately because all eligible build workers were unavailable.
+The reported failure establishes only dense-board.PcbDoc/default: its
+manifest.json differs, while board.step, plating.step and model-1.step
+through model-30.step match the frozen hashes. We have not yet established
+the affected via count or overlay names, or verified the other 320 packages.
+
+Before this expectation commit, we must run the documented ignored
+print_altium_fixture_package_hashes test in altium_identity.rs and retain
+all 107 fixtures in all three modes (321 packages). We must compare every
+file hash with the existing altium-package-sha256.json, require identical
+coverage and file sets, and verify every non-manifest file remains identical,
+including every board.step, plating.step and component model.
+
+We must compare manifests against the same merged code with only the former
+Altium via-drill silkscreen clipping restored. This isolates #241 from
+unrelated changes on main. We must verify that those baseline packages match
+the existing frozen hashes before using them to explain the new hashes.
+For every changed fixture and mode, we must list the total via count, the
+count of tented vias whose drills intersect silkscreen on each face, and the
+exact changed overlay names. We must verify that the changed geometry is ink
+restored above those tented drills and that no other manifest fields change.
+We must derive via positions, spans and tenting from our own CC0 fixtures
+and their documented numbers, and distinguish unchanged vias from those
+actually beneath silkscreen. We must replace this pending section with that
+per-fixture table and measured derivation before committing expectations.
+
+Validation pending: regenerated hashes, full manifest comparison, identity
+regression test, formatting, strict lint checks and remaining required CI.
