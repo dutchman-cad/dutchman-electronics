@@ -75,3 +75,11 @@ for their measured causes.
 | copper | 29 |
 | mask | 3 |
 | silkscreen | 46 |
+
+## Nanometer union follow-up
+
+The established result remains **336 PASS / 6 FAIL over 342 rows**. The
+three stroke-text rows remain unresolved. Our [nanometer measurements](kicad-union-nm.md)
+record stroke ends, cap rounding differences and crossing vertices confirmed
+in the reference STEP. Final coordinate rounding alone does not establish
+KiCad's placement or union behavior.
