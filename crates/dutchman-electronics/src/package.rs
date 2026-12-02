@@ -1002,8 +1002,8 @@ fn build_outcome_selected(
         }
         models.extend(placed.models.iter().map(|(id, file, _)| {
             let mut entry = json!({ "id": id, "file": file });
-            if let Some(format) = placed.formats.get(id) {
-                entry["format"] = json!(format);
+            if let (Some(format), Some(map)) = (placed.formats.get(id), entry.as_object_mut()) {
+                map.insert("format".into(), json!(format));
             }
             entry
         }));
