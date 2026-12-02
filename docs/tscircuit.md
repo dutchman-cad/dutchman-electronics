@@ -539,3 +539,97 @@ pass against the independently measured viewer scene, and three extra parts
 were removed. This is agreement within the stated tolerances, not identical
 meshes. It does not remove the recorded open OBJ shells or STEP/viewer export limitations. All requested Rust checks
 pass; regression tests cover the alternate-reference rules.
+
+## Exact edge openings and the multiport area discrepancy
+
+We now use the shared `board-step` subtraction for every reader. It splits
+line/line, line/circle, and circle/circle intersections analytically, retains
+outer walls outside the opening and reversed opening walls inside the board,
+and joins those walls into the new outline. Circular walls stay circular in
+STEP. This covers rectangular, rotated rectangular, rounded rectangular,
+circular, and polygonal tscircuit cutouts, as well as slot-shaped holes.
+Flush straight edges are removed too. A cut that separates the board into
+multiple pieces, a point junction that cannot form a manifold wall, or a
+subtraction exceeding the 4096-edge budget still receives a Dropped note.
+Interior cutouts retain their existing separate inner loops.
+
+We traced the multiport discrepancy to two different export paths, rather
+than rounded board corners or a hidden border radius. The installed MIT
+[circuit-json-to-gltf 0.0.169](https://github.com/tscircuit/circuit-json-to-gltf)
+(`dist/index.js`, `createBoardMesh`, `createBoardOutlineGeom`, and
+`cutBoardMeshOutsideBoardBoundary`) uses the supplied polygon unchanged,
+detects boundary-crossing hole loops, and subtracts the union of hole solids.
+Our exact subtraction implements that operation with circular arcs rather
+than the viewer's polygonal cylinders. No implementation code was copied.
+
+The MIT [circuit-json-to-step 0.0.63](https://github.com/tscircuit/circuit-json-to-step)
+code bundled under that package's section of `@tscircuit/cli` 0.1.2491
+`dist/cli/main.js` takes a different path for `pcb_hole` records:
+`createCircularHoleGeometry` makes two semicircles, and `circuitJsonToStep`
+attaches their complete loops as `FaceBound`s to the original top and bottom
+faces. Unlike `applyCutoutsToBoardOutline` for `pcb_cutout`, it never clips
+these holes to the outline. Those inner loops extend outside the outer loop.
+They are invalid face boundaries, which explains the reconstructed lobes and
+three solids reported for this STEP export. Adding those lobes would disagree
+with the viewer and with subtraction from the supplied polygon.
+
+We can derive the numbers independently. The cross is two 25.4 by 7.61 mm
+rectangles with their shared 7.61 mm square counted once:
+`2 × 25.4 × 7.61 − 7.61² = 328.6759 mm²`. Both circular holes have
+`r = 1.524 mm`; their centers are displaced outward from the concave corners
+by `a = 3.9 − 3.805 = 0.095 mm` along each axis. The total circular area
+outside the polygon is
+
+```text
+2 × [πr²/4 + a sqrt(r² − a²) + r² asin(a/r) + a²]
+  = 4.245088575911 mm².
+```
+
+Thus the exact polygon after subtracting both holes has area
+`328.6759 − 2πr² + 4.245088575911 = 318.327813177903 mm²`.
+Our regression checks this analytical area, the original polygon area, and
+the preserved concave circular walls. We also check closed STEP topology for
+rectangles, polygons, circles, and rotated slots at an edge.
+
+The older table's **4.24341860 mm²** is a sampled measurement of the invalid
+STEP face repair, not an unexplained change in board dimensions. Our
+comparison's `layers.py::wire_points` samples circular edges with OpenCascade
+`GCPnts_QuasiUniformDeflection` at 0.0005 mm, and `face_poly` repairs invalid
+polygons with Shapely `buffer(0)` before filling their rings. Sampling each
+reference semicircle produces 63 points; independently sampling those two
+semicircles and measuring their exterior lobes gives 4.24341322 mm², within
+0.000006 mm² of the table. The 0.00167 mm² gap from the analytical result
+is the chord approximation. The repaired filled outline is consequently
+`328.6759 + 4.24341860 = 332.91931860 mm²`, with the same 25.4 mm bounds.
+This explains and reproduces the reported difference; the physical board
+continues to follow the viewer's subtraction, rather than the invalid STEP
+face. Earlier sampled module areas in this document are historical values,
+not analytical areas of the exact arcs.
+
+### Verification of the exact notch subtraction
+
+We reran the comparison with exact edge subtraction. For
+`sf-qwiic-multiport`, both boundary openings are reported as successful exact
+notches. The outline retains the 25.4 × 25.4 mm bounds.
+
+| Multiport measurement | Exact module | Sampled module in comparison | Viewer GLB |
+|---|---|---|---|
+| Filled outline (mm²) | 318.327813178 | 318.332326040 | 318.450407477 |
+| Drilled body volume (mm³) | 508.469987883 | 508.469987883 | 509.520659959 |
+
+The comparison samples STEP arcs before measuring outline area; its
+318.332326040 mm² is therefore distinct from the analytical
+318.327813178 mm². The sampled module/viewer outline symmetric difference is
+0.037098863%, with zero bounds difference. The body volume difference is
+−0.206207944%. Both remain within the existing viewer tolerances. We retain
+all 17 explicit internal via drills; the viewer contains zero internal rings,
+so the holes row still uses the existing explicit-input drill validation.
+
+The complete rerun covers 19 boards: 127 part/board rows, 29 applicable layer
+rows, and 225 viewer-look rows pass, with zero failed results. One viewer-look
+row is informational and 162 layer rows are not applicable. We keep the
+reference discrepancies in the notes and use the existing tolerances and
+explicit-input drill exceptions unchanged.
+
+We also reran the shared KiCad comparison after the notch change. Its layer
+baseline remains 336 PASS / 6 FAIL; the existing failures are retained.
