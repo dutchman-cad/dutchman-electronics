@@ -216,6 +216,7 @@ pub(crate) fn read(
                     mirrored,
                     anchor,
                     line_pitch: None,
+                    wrap_width: None,
                     font,
                     knockout: false,
                     component,

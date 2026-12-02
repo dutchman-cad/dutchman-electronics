@@ -214,6 +214,45 @@ pub(super) struct Drawn {
     pub cut: usize,
 }
 
+/// Word wrapping observed in our CC0 KiCad text boxes: spaces separate words; an
+/// overwide word stays whole. Newlines (including empty lines) are preserved.
+/// The advance callback uses the same font and units as the drawing path.
+fn wrapped_content(text: &Text, advance: impl Fn(char) -> f64) -> String {
+    let Some(width) = text.wrap_width.filter(|w| positive(*w)) else {
+        return text.content.chars().take(MAX_CHARS).collect();
+    };
+    let bounded: String = text.content.chars().take(MAX_CHARS).collect();
+    let mut result = String::new();
+    for (i, paragraph) in bounded.split('\n').enumerate() {
+        if i > 0 {
+            result.push('\n');
+        }
+        let mut line_width = 0.0;
+        let mut pending = String::new();
+        for part in paragraph.split_inclusive(' ') {
+            let word = part.trim_end_matches(' ');
+            let spaces = part.len().saturating_sub(word.len());
+            let word_width: f64 = word.chars().filter(|c| *c != '\r').map(&advance).sum();
+            let gap: f64 = pending.chars().map(&advance).sum();
+            if !word.is_empty() {
+                if line_width > 0.0 && line_width + gap + word_width > width {
+                    result.push('\n');
+                    line_width = 0.0;
+                } else {
+                    result.push_str(&pending);
+                    line_width += gap;
+                }
+                result.push_str(word);
+                line_width += word_width;
+                pending.clear();
+            }
+            pending.extend(std::iter::repeat_n(' ', spaces));
+        }
+        result.push_str(&pending);
+    }
+    result
+}
+
 fn positive(v: f64) -> bool {
     v.is_finite() && v > 0.0
 }
@@ -333,7 +372,25 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     let mut placed: Vec<(&Glyph, f64, f64, usize)> = Vec::new();
     let mut widths: Vec<f64> = Vec::new();
     let (mut pen_x, mut line) = (0.0f64, 0usize);
-    for c in text.content.chars().take(MAX_CHARS) {
+    let content = wrapped_content(text, |c| {
+        let glyph = if kicad {
+            newstroke.get(&c)
+        } else {
+            u32::from(c)
+                .checked_sub(FIRST)
+                .and_then(|i| usize::try_from(i).ok())
+                .and_then(|i| glyphs.get(i))
+        }
+        .unwrap_or(question);
+        let width = glyph.right - glyph.left;
+        if kicad {
+            (width * super::newstroke::ADVANCE * text.height * 1_000_000.0 / cap).round()
+                / 1_000_000.0
+        } else {
+            cell.unwrap_or_else(|| width * tightness.map_or(1.0, |t| t.of(c))) * scale
+        }
+    });
+    for c in content.chars() {
         match c {
             '\n' => {
                 widths.push(pen_x);
@@ -926,7 +983,11 @@ pub(super) fn outline_face(
     } else {
         text.height / span
     };
-    let line_step = (span + f64::from(face.line_gap().max(0))) * scale;
+    let line_step = if text.wrap_width.is_some() && kicad {
+        text.line_pitch.unwrap_or(board_model::KICAD_LINE_PITCH) * text.height
+    } else {
+        (span + f64::from(face.line_gap().max(0))) * scale
+    };
     let mut out = Outlined {
         cut: text.content.chars().count().saturating_sub(MAX_CHARS),
         ..Outlined::default()
@@ -935,7 +996,17 @@ pub(super) fn outline_face(
     let mut placed: Vec<(GlyphId, f64, f64)> = Vec::new();
     let mut widths: Vec<f64> = Vec::new();
     let (mut pen_x, mut line) = (0.0f64, 0.0f64);
-    for c in text.content.chars().take(MAX_CHARS) {
+    let content = wrapped_content(text, |c| {
+        let gid = face.glyph_index(c).unwrap_or(GlyphId(0));
+        let advance = face.glyph_hor_advance(gid).map_or(0.0, f64::from);
+        if kicad {
+            let pixels = advance * KICAD_FONT_PPEM / f64::from(face.units_per_em());
+            (pixels * 2.0).round() / 2.0 * f64::from(face.units_per_em()) / KICAD_FONT_PPEM * scale
+        } else {
+            advance * scale
+        }
+    });
+    for c in content.chars() {
         match c {
             '\n' => {
                 widths.push(pen_x);
@@ -1119,6 +1190,7 @@ mod tests {
             mirrored,
             anchor: board_model::TextAnchor::default(),
             line_pitch: None,
+            wrap_width: None,
             font: TextFont::Stroke {
                 width: 0.2,
                 font: board_model::StrokeFont::Default,
@@ -1126,6 +1198,42 @@ mod tests {
             knockout: false,
             component: None,
         }
+    }
+
+    #[test]
+    fn text_box_wrap_matches_explicit_lines_and_spacing() {
+        let mut boxed = text_in("HH HH HH HH HH HH", StrokeFont::KiCad, 2.0);
+        boxed.wrap_width = Some(14.0);
+        boxed.line_pitch = Some(board_model::KICAD_LINE_PITCH);
+        boxed.anchor = board_model::TextAnchor {
+            horizontal: HorizontalAnchor::Center,
+            vertical: VerticalAnchor::Center,
+        };
+        let mut explicit = boxed.clone();
+        explicit.wrap_width = None;
+        explicit.content = "HH HH\nHH HH\nHH HH".into();
+        assert_eq!(
+            draw(&boxed).unwrap().strokes,
+            draw(&explicit).unwrap().strokes
+        );
+        boxed.line_pitch = Some(2.415);
+        explicit.line_pitch = boxed.line_pitch;
+        assert_eq!(
+            draw(&boxed).unwrap().strokes,
+            draw(&explicit).unwrap().strokes
+        );
+    }
+
+    #[test]
+    fn wrapping_preserves_long_words_empty_lines_and_bounded_work() {
+        let mut t = text("abcdef gh\n\nijk", 0.0, false);
+        t.wrap_width = Some(3.0);
+        assert_eq!(wrapped_content(&t, |_| 1.0), "abcdef\ngh\n\nijk");
+        t.content = "a ".repeat(MAX_CHARS);
+        assert!(wrapped_content(&t, |_| 1.0).len() <= 2 * MAX_CHARS);
+        t.wrap_width = None;
+        t.content = "a  b\n\nlongword".into();
+        assert_eq!(wrapped_content(&t, |_| 1.0), t.content);
     }
 
     fn bounds(d: &Drawn) -> (f64, f64, f64, f64) {
@@ -1565,6 +1673,22 @@ mod tests {
             italic: false,
         };
         t
+    }
+
+    #[test]
+    fn true_type_wrapping_uses_font_advances() {
+        let font = font_of(&[square_glyph()]);
+        let mut boxed = text_in_font();
+        boxed.content = "AA AA AA".into();
+        // Each advance is 500 units at 2.1 mm per 1000 units; two words
+        // plus the intervening space occupy 5.25 mm.
+        boxed.wrap_width = Some(5.3);
+        let mut explicit = boxed.clone();
+        explicit.wrap_width = None;
+        explicit.content = "AA AA\nAA".into();
+        let a = outline(&boxed, &font, 10_000).ok().unwrap().unwrap();
+        let b = outline(&explicit, &font, 10_000).ok().unwrap().unwrap();
+        assert_eq!(a.areas, b.areas);
     }
 
     #[test]

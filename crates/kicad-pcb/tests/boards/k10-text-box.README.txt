@@ -1,0 +1,48 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We made this original board with fixtures/kicad/build_k10_text_box.py and KiCad 10.0.8.
+KiCad page coordinates below are in millimeters, Y down.
+Outline: (100,100) to (190,160), 90 by 60 mm; thickness 1.6 mm, default core 1.51 mm.
+All eight boxes are on F.SilkS, 16 by 18 mm before rotation.
+All have margins left/top/right/bottom = 1/1/1/1 mm, giving 14 mm available width.
+Text size: 2 by 2 mm; thickness: 0.2 mm; stroke font; vertical justification: center.
+Every enabled border is solid and 0.3 mm wide, centered on the four box edges.
+
+Cells (index: start, end before rotation; text; horizontal justification):
+0: (104,104), (120,122); H; left; border enabled.
+1: (123,104), (139,122); H; center; border disabled.
+2: (142,104), (158,122); H; right; border enabled; filled background.
+3: (161,114), (177,132); H; left; border enabled; rotated 30 degrees about its start.
+4: (104,129), (120,147); HH HH HH HH HH HH; center; border enabled.
+5: (123,129), (139,147); HH HH HH HH HH HH; right; border enabled.
+6: (142,129), (158,147); HH HH HH HH HH HH; left; border enabled; line_spacing 1.5.
+7: (161,129), (177,147); HH HH HH HH HH HH; center; border enabled;
+   footprint TB1 at (140,140), so saved box corners are (21,-11), (37,7).
+
+Fill limitation: KiCad 10.0.8 does not save PCB_TEXTBOX.SetFillMode in the board file.
+We use a separate filled gr_rect with zero stroke, exactly matching cell 2, so the
+filled background survives saving and loading. We do not claim a native text-box fill
+was measured. Knockout is disabled on all boxes.
+
+KiCad 10.0.8 measurements, December 2, 2026:
+We exported with kicad-cli pcb export step --include-silkscreen and measured planar
+silkscreen faces. Text coordinates below use board coordinates, Y up.
+Cell 0 ink bounds: (105.35969,-114.01484) to (106.69870,-111.81484).
+Cell 1 ink bounds: (130.33049,-114.01484) to (131.66951,-111.81484).
+Before adding the filled background, cell 2 H ink bounds:
+(155.30129,-114.01484) to (156.64031,-111.81484).
+For cells 4,5,6,7, KiCad GetShownText(False) returns HH HH / HH HH / HH HH
+(slashes indicate newlines); border visibility does not change available width.
+Cell 4 three baseline rows have ink Y ranges:
+[-135.79495,-133.59495], [-139.01484,-136.81484], [-142.23473,-140.03473].
+Pitch: 3.21989 mm. Cell 6 pitch: 4.82983 mm (line spacing 1.5).
+Additional controlled wrapping probes, same font/pen/margins:
+HH HH wraps at inner width 9.8 mm, remains one line at 10.0 mm.
+A 15-character word HHHHHHHHHHHHHHH is kept whole even when wider than the box.
+Explicit empty lines are retained; a hyphenated word is kept whole.
+At a wrap boundary spaces are removed from the end/start of the adjacent lines.
+Setting margins to left=1, top=2, right=3, bottom=4 writes (margins 1 2 3 4).
+Measured STEP cell 0 border bounds: X [103.852882,120.147118],
+Y [-122.147118,-103.852882]. The nominal round pen reaches 0.15 mm beyond
+its centerline; exported polygon bounds reach 0.147118 mm (0.002882 mm
+faceting difference per side). The borderless cell has only the H bounds above.

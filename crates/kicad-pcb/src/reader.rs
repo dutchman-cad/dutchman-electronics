@@ -772,6 +772,7 @@ impl Reader {
             mirrored,
             anchor,
             line_pitch,
+            wrap_width: None,
             font: text_font,
             knockout: node.child("layer").is_some_and(|l| l.has_flag("knockout"))
                 || node.is_yes("knockout"),
@@ -821,6 +822,157 @@ impl Reader {
             }
         }
         Some(tf)
+    }
+
+    /// Geometry from our CC0 k10-text-box, saved by KiCad 10.0.8.
+    fn text_box(&mut self, n: &Node, f: &Frame, owner: Option<usize>, name: Option<&str>) {
+        if self.read_text_box(n, f, owner, name).is_none() {
+            self.tally.add(
+                Severity::Dropped,
+                "text box(es) with invalid corners, margins or stroke",
+            );
+        }
+    }
+
+    fn read_text_box(
+        &mut self,
+        n: &Node,
+        f: &Frame,
+        owner: Option<usize>,
+        name: Option<&str>,
+    ) -> Option<()> {
+        let points: Vec<Point> = if let Some(pts) = n.child("pts") {
+            pts.children("xy")
+                .take(5)
+                .map(|p| place(f, p))
+                .collect::<Option<_>>()?
+        } else {
+            let (x0, y0) = n.child("start")?.pair()?;
+            let (x1, y1) = n.child("end")?.pair()?;
+            [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+                .map(|(x, y)| f.point(x, y))
+                .to_vec()
+        };
+        let [a, b, c, d] = points.as_slice() else {
+            return None;
+        };
+        let width = crate::geom::dist(*a, *b);
+        let height = crate::geom::dist(*a, *d);
+        if width <= 0.0 || height <= 0.0 {
+            return None;
+        }
+        let u = Point {
+            x: (b.x - a.x) / width,
+            y: (b.y - a.y) / width,
+        };
+        let v = Point {
+            x: (d.x - a.x) / height,
+            y: (d.y - a.y) / height,
+        };
+        if (u.x * v.x + u.y * v.y).abs() > 1e-6
+            || (c.x - b.x - d.x + a.x).abs() > 0.001
+            || (c.y - b.y - d.y + a.y).abs() > 0.001
+        {
+            return None;
+        }
+        let margins = n.child("margins")?;
+        let [left, top, right, bottom] = [0, 1, 2, 3].map(|i| margins.num(i).filter(|v| *v >= 0.0));
+        let (left, top, right, bottom) = (left?, top?, right?, bottom?);
+        if left + right >= width || top + bottom >= height {
+            return None;
+        }
+        let spacing = match n
+            .child("effects")
+            .and_then(|e| e.child("font"))
+            .and_then(|f| f.child("line_spacing"))
+        {
+            Some(s) => s.num(0).filter(|s| *s > 0.0 && *s <= 100.0)?,
+            None => 1.0,
+        };
+        let pen = Self::stroke_width(n)?;
+        let layer_name = n.child("layer")?.str_at(0)?;
+        let layer = self.layer_index(layer_name)?;
+        let contour = outline::polygon(&points);
+        let border = n.is_yes("border");
+        let filled = n.is_yes("fill")
+            || n.child("fill")
+                .is_some_and(|n| n.str_at(0) == Some("solid"));
+        if border || filled {
+            let shape = Shape::Poly(contour);
+            match self.layers.get(layer)?.kind {
+                LayerKind::Silkscreen => {
+                    if filled {
+                        self.graphics.push(Graphic::Area {
+                            layer,
+                            contour: outline::polygon(&points),
+                            holes: Vec::new(),
+                            owner: name.map(str::to_string),
+                        });
+                    }
+                    if border && pen > 0.0 {
+                        self.silk_shape(layer, shape, pen, name.map(str::to_string));
+                    }
+                }
+                LayerKind::Copper => {
+                    self.copper_shape(layer, shape, if border { pen } else { 0.0 }, filled)
+                }
+                _ => self.tally.add(
+                    Severity::Dropped,
+                    "text box border(s) on an unsupported layer",
+                ),
+            }
+        }
+        if let Some(stroke) = n
+            .child("stroke")
+            .and_then(|s| s.child("type"))
+            .and_then(|s| s.str_at(0))
+        {
+            if !matches!(stroke, "default" | "solid") {
+                self.tally.add(
+                    Severity::Warning,
+                    "text box border(s) drawn solid instead of patterned",
+                );
+            }
+        }
+        let justify = n.child("effects").and_then(|e| e.child("justify"));
+        let has = |s| justify.is_some_and(|j| j.has_flag(s));
+        let x = if has("left") {
+            left
+        } else if has("right") {
+            width - right
+        } else {
+            (width + left - right) / 2.0
+        };
+        let y = if has("top") {
+            top
+        } else if has("bottom") {
+            height - bottom
+        } else {
+            (height + top - bottom) / 2.0
+        };
+        let at = Point {
+            x: a.x + x * u.x + y * v.x,
+            y: a.y + x * u.y + y * v.y,
+        };
+        let angle = u.y.atan2(u.x).to_degrees();
+        let before = self.texts.len();
+        self.text(
+            n.str_at(0)?,
+            n,
+            TextSpot {
+                x: at.x,
+                y: -at.y,
+                angle,
+            },
+            &Frame::IDENTITY,
+            owner,
+        );
+        if let Some(text) = self.texts.get_mut(before) {
+            text.rotation_deg = angle;
+            text.wrap_width = Some(width - left - right);
+            text.line_pitch = Some(KICAD_LINE_PITCH * spacing);
+        }
+        Some(())
     }
 
     fn text_spot(node: &Node) -> Option<TextSpot> {
@@ -1132,7 +1284,7 @@ impl Reader {
                 h if h.starts_with("fp_") => {
                     let kind = h.trim_start_matches("fp_");
                     if kind == "text_box" {
-                        self.tally.add(Severity::Dropped, "text box(es) (not read)");
+                        self.text_box(item, &frame, Some(fields_at), owner);
                     } else {
                         self.graphic_item(kind, item, &frame, owner);
                     }
@@ -2285,6 +2437,7 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
             "arc" => r.track_arc(item),
             "via" => r.via(item),
             "zone" => r.zone(item),
+            "gr_text_box" => r.text_box(item, &Frame::IDENTITY, None, None),
             "gr_text" => {
                 if let (Some(spot), Some(text)) = (Reader::text_spot(item), item.str_at(0)) {
                     r.text(text, item, spot, &Frame::IDENTITY, None);
