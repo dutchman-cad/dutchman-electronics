@@ -5341,7 +5341,7 @@ mod tscircuit_look_tests {
                 "U3",
                 "simple_chip",
                 "soic8",
-                r#""model_glb_url":"https://models.example.test/m/3.glb","#,
+                r#""model_wrl_url":"https://models.example.test/m/3.wrl","#,
             ),
         ]);
         let asked = Rc::new(Cell::new(0));
@@ -5390,7 +5390,7 @@ mod tscircuit_look_tests {
         };
         assert!(notes(m)
             .iter()
-            .any(|n| n.contains("link only to a mesh model")));
+            .any(|n| n.contains("link only to a WRL mesh model")));
         // Downloads off, the cache still serves; nothing is requested.
         let cached = run(&make(false, false))?;
         assert_eq!(asked.get(), 1);
