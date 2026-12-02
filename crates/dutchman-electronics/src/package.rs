@@ -1704,6 +1704,7 @@ fn components_with_limit(
                 }
             }
         }
+        let mut replacement = None;
         if let (true, Some((recognizer, _))) = (wants_standard, standard) {
             if let Some(message) = recognizer.rejection_note(p) {
                 placed
@@ -1725,15 +1726,21 @@ fn components_with_limit(
                         } else {
                             &mut recognized
                         };
-                        list.entry(found.package.clone()).or_default().push(name);
-                        record_component_status(
-                            &mut placed,
-                            p,
-                            Some("standard"),
-                            false,
-                            all_external && !p.models.is_empty(),
-                        );
-                        continue;
+                        list.entry(found.package.clone())
+                            .or_default()
+                            .push(name.clone());
+                        if !extruded_body || p.models.len() == 1 {
+                            record_component_status(
+                                &mut placed,
+                                p,
+                                Some("standard"),
+                                false,
+                                all_external && !p.models.is_empty(),
+                            );
+                            continue;
+                        }
+                        // Altium supplies the lowest body first, also for ordinary file bodies.
+                        replacement = Some(found);
                     }
                     // The file's own extruded body is better than none.
                     Err(why) if extruded_body => placed.notes.push(json!({
@@ -1765,9 +1772,13 @@ fn components_with_limit(
         if p.models.len() > MAX_BODIES_PER_PART {
             over_part.push(format!("{name} ({})", p.models.len()));
         }
-        let mut component_source = None;
-        let mut successful = 0usize;
+        let mut component_source = replacement.as_ref().map(|_| "standard");
+        let mut successful = usize::from(replacement.is_some());
         for (k, model) in p.models.iter().take(MAX_BODIES_PER_PART).enumerate() {
+            if k == 0 && replacement.is_some() {
+                bodies_placed = bodies_placed.saturating_add(1);
+                continue;
+            }
             if bodies_placed >= max_bodies {
                 total_over = total_over
                     .saturating_add(p.models.len().min(MAX_BODIES_PER_PART).saturating_sub(k));
@@ -1785,11 +1796,17 @@ fn components_with_limit(
             } else {
                 unique_name(&mut used, &format!("{name} body {}", k.saturating_add(1)))
             };
+            let source = crate::linked::model_source(model);
+            let adjusted = replacement.as_ref().and_then(|found| {
+                p.models
+                    .first()
+                    .map(|main| retained_body(model, main, found, &body_name, &mut placed.notes))
+            });
+            let model = adjusted.as_ref().unwrap_or(model);
             let outcome = body_model(&mut ctx, model, embedded, &mut placed)
                 .and_then(|id| body_part(model, &body_name, &id, &frame, group, &mut placed.notes));
             match outcome {
                 Ok(mut part) => {
-                    let source = crate::linked::model_source(model);
                     component_source.get_or_insert(source);
                     if let Some(map) = part.as_object_mut() {
                         map.insert(
@@ -2037,6 +2054,104 @@ fn generic_parts(
         }));
     }
     Ok(())
+}
+
+/// The horizontal base and top planes of an upright extrusion in the component frame.
+/// A turn about Z preserves these planes; a tilt does not establish top-surface attachment.
+fn upright_planes(model: &ModelRef) -> Option<(f64, f64)> {
+    let ModelSource::Extruded {
+        standoff, height, ..
+    } = &model.source
+    else {
+        return None;
+    };
+    let [rx, ry, _] = model.rotation_deg;
+    let [_, _, dz] = model.offset;
+    let (base, top) = (standoff + dz, height + dz);
+    (rx == 0.0 && ry == 0.0 && base.is_finite() && top.is_finite() && top > base)
+        .then_some((base, top))
+}
+
+/// An upright body's footprint in the component frame, using the overlay contour sampler.
+fn body_footprint(model: &ModelRef) -> Option<geo::Polygon<f64>> {
+    use geo::{CoordsIter, MapCoords};
+    upright_planes(model)?;
+    let ModelSource::Extruded { outline, .. } = &model.source else {
+        return None;
+    };
+    let polygon = crate::overlay::contour(outline)?;
+    let [_, _, rz] = model.rotation_deg;
+    let [dx, dy, _] = model.offset;
+    if ![rz, dx, dy].iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let (sin, cos) = rz.to_radians().sin_cos();
+    let transformed = polygon.map_coords(|p| geo::Coord {
+        x: p.x * cos - p.y * sin + dx,
+        y: p.x * sin + p.y * cos + dy,
+    });
+    let finite = transformed
+        .coords_iter()
+        .all(|p| p.x.is_finite() && p.y.is_finite());
+    finite.then_some(transformed)
+}
+
+/// Keeps an extra body's geometry and placement, lifting only an upright body whose base
+/// matched the old upright body's top within 0.001 mm and is below the standard body's top.
+/// Both old and new footprints must overlap the extra's footprint.
+fn retained_body(
+    model: &ModelRef,
+    main: &ModelRef,
+    found: &Standard,
+    name: &str,
+    notes: &mut Vec<Value>,
+) -> ModelRef {
+    use geo::Intersects;
+    let mut kept = model.clone();
+    let footprint = body_footprint(model);
+    if let Some(footprint) = &footprint {
+        let overlaps_standard = found
+            .body
+            .iter()
+            .filter(|s| s.axis == board_step::Axis::Z)
+            .filter_map(|s| crate::overlay::contour(&s.outline))
+            .any(|outline| footprint.intersects(&outline));
+        if !overlaps_standard {
+            return kept;
+        }
+    }
+    let on_old_body = footprint
+        .as_ref()
+        .zip(body_footprint(main))
+        .is_some_and(|(extra, main)| extra.intersects(&main));
+    let top = found
+        .body
+        .iter()
+        .filter(|s| s.axis == board_step::Axis::Z)
+        .map(|s| s.from.max(s.to))
+        .filter(|z| z.is_finite())
+        .reduce(f64::max);
+    if let Some(top) = top {
+        match (upright_planes(model), upright_planes(main)) {
+            (Some((base, _)), Some((_, old_top)))
+                if on_old_body && base < top && (base - old_top).abs() <= 0.001 => {
+                let dz = model.offset[2] + (top - base);
+                if dz.is_finite() {
+                    kept.offset[2] = dz;
+                    notes.push(json!({
+                        "severity": "Info",
+                        "message": format!("{name}: lifted onto the standard body's top surface; its base was on the replaced body's top (within 0.001 mm)"),
+                    }));
+                }
+            }
+            (Some((base, _)), _) if base >= top => {}
+            _ => notes.push(json!({
+                "severity": "Degraded",
+                "message": format!("{name}: kept at its original placement; it may overlap the standard body, but attachment to the replaced body's top was not established"),
+            })),
+        }
+    }
+    kept
 }
 
 /// Adds the two models of a standard body (once for equal ones) and its two parts, the body
@@ -4522,6 +4637,172 @@ mod tests {
             assert!(file.ends_with(".step"));
             assert!(bytes.starts_with(b"ISO-10303-21"));
         }
+    }
+
+    #[test]
+    fn standard_qfn_keeps_its_dot_and_only_lifts_a_top_attached_dot() {
+        // Original neutral-model fixture: QFN-24, 4 x 4 mm prism, 0.4 mm white dot.
+        // Standard QFN geometry ends at z = 0.85. Exercise unchanged, lifted,
+        // detached, and already-higher dots on rotated parts on both board sides.
+        for side in [Side::Top, Side::Bottom] {
+            for (old_top, base, expected, warning, dx) in [
+                (0.9, 0.9, 0.9, false, 0.2),
+                (0.6, 0.6, 0.85, false, 0.2),
+                (0.6, 0.6005, 0.85, false, 0.2),
+                (0.6, 0.65, 0.65, true, 0.2),
+                (0.6, 1.1, 1.1, false, 0.2),
+                (0.6, 0.6, 0.6, false, 10.0),
+            ] {
+                let mut p = part("U1", 12.0, 9.0, 90.0, side);
+                p.footprint = "QFN-24".into();
+                p.models[0].source = ModelSource::Extruded {
+                    outline: rect(-2.0, -2.0, 2.0, 2.0),
+                    standoff: 0.1,
+                    height: old_top - 0.1,
+                };
+                p.models[0].offset[2] = 0.1;
+                let mut dot = p.models[0].clone();
+                dot.source = ModelSource::Extruded {
+                    outline: Contour {
+                        segments: vec![Segment::Arc {
+                            center: Point { x: -1.4, y: 1.4 },
+                            radius: 0.2,
+                            start_deg: 0.0,
+                            end_deg: 0.0,
+                            clockwise: false,
+                        }],
+                    },
+                    standoff: 0.0,
+                    height: 0.05,
+                };
+                dot.offset = [dx, -0.1, base];
+                dot.rotation_deg[2] = 30.0;
+                dot.color = Some(board_model::Color {
+                    r: 255,
+                    g: 255,
+                    b: 255,
+                    opacity: Some(0.8),
+                });
+                p.models.push(dot);
+                let frame = part_frame(&p, 1.6);
+                let mut copper = Vec::new();
+                for i in 0..6 {
+                    let along = (f64::from(i) - 2.5) * 0.5;
+                    for (x, y, w, h) in [
+                        (-2.0, along, 0.6, 0.25),
+                        (2.0, along, 0.6, 0.25),
+                        (along, -2.0, 0.25, 0.6),
+                        (along, 2.0, 0.25, 0.6),
+                    ] {
+                        let at = apply(&json!(frame), [x, y, 0.0]);
+                        let mut pad = smd_pad("U1", at[0], at[1]);
+                        if let CopperItem::Pad {
+                            size_x,
+                            size_y,
+                            rotation_deg,
+                            ..
+                        } = &mut pad
+                        {
+                            *size_x = w;
+                            *size_y = h;
+                            *rotation_deg = 90.0;
+                        }
+                        copper.push(pad);
+                    }
+                }
+                let board = Board {
+                    components: vec![p],
+                    copper,
+                    ..Board::default()
+                };
+                let recognizer = Recognizer::new(&board);
+                let run = |mode| {
+                    components_with(&board.components, &[], 1.6, &[], Some((&recognizer, mode)))
+                };
+                let file = run(Bodies::File);
+                let standard = run(Bodies::Standard);
+                assert_eq!(names(&file), ["U1", "U1 body 2"]);
+                assert_eq!(names(&standard), ["U1", "U1 leads", "U1 body 2"]);
+                assert_eq!(standard.sources.get("standard"), Some(&1));
+                assert_eq!(file.sources.get("board"), Some(&1));
+                assert!(standard.missing_models.is_empty());
+                let extra = standard.parts.last().unwrap();
+                assert_eq!(extra["model_source"], "board");
+                assert_eq!(extra["model_source"], file.parts[1]["model_source"]);
+                assert_eq!(extra["color"], "#ffffff");
+                assert_eq!(extra["opacity"], 0.8);
+                assert_eq!(extra["group"], file.parts[1]["group"]);
+                let spot = apply(&extra["transform"], [0.0, 0.0, 0.0]);
+                let want = apply(&json!(frame), [dx, -0.1, expected]);
+                assert!(close(spot, want), "{spot:?} != {want:?}");
+                let geometry = |placed: &Placed, part: &Value| {
+                    let id = part["model"].as_str().unwrap();
+                    let (_, _, bytes) = placed
+                        .models
+                        .iter()
+                        .find(|(model, _, _)| model == id)
+                        .unwrap();
+                    String::from_utf8(bytes.clone())
+                        .unwrap()
+                        .replace(id, "same-model")
+                };
+                assert_eq!(geometry(&standard, extra), geometry(&file, &file.parts[1]));
+                assert_eq!(
+                    standard.notes.iter().any(|n| n["severity"] == "Degraded"),
+                    warning
+                );
+                if base == expected {
+                    assert_eq!(extra["transform"], file.parts[1]["transform"]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_dot_beside_the_old_body_is_not_treated_as_top_attached() {
+        let mut p = part("R1", 0.0, 0.0, 0.0, Side::Top);
+        let board = Board {
+            components: vec![p.clone()],
+            copper: vec![smd_pad("R1", -0.8, 0.0), smd_pad("R1", 0.8, 0.0)],
+            ..Board::default()
+        };
+        let found = Recognizer::new(&board).recognize(&p).unwrap();
+        p.models[0].source = ModelSource::Extruded {
+            outline: rect(4.0, 4.0, 5.0, 5.0),
+            standoff: 0.0,
+            height: 0.1,
+        };
+        let mut extra = p.models[0].clone();
+        extra.source = ModelSource::Extruded {
+            outline: rect(-0.1, -0.1, 0.1, 0.1),
+            standoff: 0.1,
+            height: 0.15,
+        };
+        let mut notes = Vec::new();
+        assert_eq!(
+            retained_body(&extra, &p.models[0], &found, "extra", &mut notes),
+            extra
+        );
+        assert_eq!(notes[0]["severity"], "Degraded");
+    }
+
+    #[test]
+    fn tilted_extras_are_kept_without_guessing_top_attachment() {
+        let p = part("R1", 0.0, 0.0, 0.0, Side::Top);
+        let board = Board {
+            components: vec![p.clone()],
+            copper: vec![smd_pad("R1", -0.8, 0.0), smd_pad("R1", 0.8, 0.0)],
+            ..Board::default()
+        };
+        let found = Recognizer::new(&board).recognize(&p).unwrap();
+        let mut extra = p.models[0].clone();
+        extra.rotation_deg[0] = 45.0;
+        let mut notes = Vec::new();
+        assert_eq!(
+            retained_body(&extra, &p.models[0], &found, "extra", &mut notes),
+            extra
+        );
+        assert_eq!(notes[0]["severity"], "Degraded");
     }
 
     #[test]
