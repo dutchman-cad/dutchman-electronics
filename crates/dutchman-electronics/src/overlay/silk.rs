@@ -288,10 +288,12 @@ mod tests {
     use geo::{Area, BoundingRect};
 
     #[test]
-    fn measured_dot_caps_match_every_nanometer() {
-        let rows: serde_json::Value =
+    fn measured_text_caps_match_every_nanometer() {
+        let dot: serde_json::Value =
             serde_json::from_str(include_str!("../../tests/kicad-caps-nm.json")).unwrap();
-        for row in rows.as_array().unwrap() {
+        let j1: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/kicad-caps-nm-j1.json")).unwrap();
+        for row in dot.as_array().unwrap().iter().chain(j1.as_array().unwrap()) {
             let point = |key: &str| Point {
                 x: row[key][0].as_f64().unwrap() / 1_000_000.0,
                 y: -row[key][1].as_f64().unwrap() / 1_000_000.0,

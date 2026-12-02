@@ -283,3 +283,38 @@ no slot during 60 minutes and was canceled. The earlier measured-cap Rust
 test did execute and pass; all test targets compile under clippy, but we do
 not claim execution of the final full suite. No existing test expectation
 was changed.
+
+## Frozen-overlay follow-up
+
+We checked the CI mismatch on `one-thru-hole-pads` overlay by overlay.
+The byte window ends the `Finish top` object and begins the `Silkscreen top`
+object: the changed ring belongs to the footprint's `J1` reference text.
+All eight other overlays, including both finishes and both copper/pad
+pairs, remain byte-identical. All five `via-default-open` overlays also
+remain byte-identical. The canonical capsule function is already reached
+only for KiCad silkscreen stroke text, so we retain the copper path.
+
+We update only the J1 silkscreen expectation. Its two rings change from
+80/55 to 79/54 vertices; the first now starts at
+(124.019298, -115.565094) mm. The recorded KiCad 10.0.8 STEP comparison
+for this board passes, with silkscreen area difference 0.011814506% and
+worst outline distance 0.000478469 mm. This supports the text update;
+it does not establish a new track or pad cap rule. The regression compares
+each overlay separately so its failure names the geometry that changed.
+
+We also remeasure the board directly with KiCad 10.0.8 using
+`fixtures/kicad/stroke_caps_probe.py <path-to-one-thru-hole-pads.kicad_pcb>`
+inside its Python environment. The probe holds the effective text shape
+alive while reading its segments. J1 has ten segments at 150000 nm pen
+width, each with 20 polygon vertices at 5000 nm inside error. We freeze
+those 200 vertices in `kicad-caps-nm-j1.json` and include them alongside
+the original dot observations in the exact-cap regression. The probe
+also records the three pad copper polygons (33, 33 and 36 vertices).
+We observe the installed program's results without consulting its source.
+
+The baseline J1 comparison had area 0.6044951244529854 mm² and worst
+outline distance 0.000480677 mm. Summing the updated frozen rings gives
+0.6044821113009675 mm², agreeing with the retained caps-only comparison
+to floating precision. Both area and distance move toward the KiCad
+reference. An independent arithmetic reconstruction also matches all
+200 newly recorded J1 cap vertices.
