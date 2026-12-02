@@ -1,6 +1,6 @@
-These overlay expectations were generated from origin/main at
+We generated these overlay expectations from origin/main at
 cc28e1aea985ce10152cbeb7eca3e612e5201e28 (#211 included), using a clean
-`git archive` and a release build on gd90-1. The command was:
+`git archive` and a release build on Linux. We ran:
 
 ```sh
 DUTCHMAN_ELECTRONICS_KICAD=none dutchman-electronics read \

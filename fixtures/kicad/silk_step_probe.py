@@ -29,4 +29,4 @@ for kind in ("line", "text", "arc", "join"):
                 item += f'\n(gr_line (start 115 110) (end 115 115) {stroke})'
                 description += ' A second line from (115,110) to (115,115) forms a right-angle join.'
         (out / f"{name}.kicad_pcb").write_text(head + item + '\n)\n')
-        (out / f"{name}.README.txt").write_text(f'{cc0}\n\nOriginal synthetic board written by fixtures/kicad/silk_step_probe.py.\n50 by 40 mm rectangle from (100,100) to (150,140); thickness 1.6 mm.\nCoordinates are KiCad page coordinates, Y down; neutral model negates Y.\n{description}\nInk on F.SilkS, width {width} mm. Its partner changes only width.\nMeasured with KiCad 10.0.8 STEP export on gd90-1, November 30, 2026.\n')
+        (out / f"{name}.README.txt").write_text(f'{cc0}\n\nOriginal synthetic board written by fixtures/kicad/silk_step_probe.py.\n50 by 40 mm rectangle from (100,100) to (150,140); thickness 1.6 mm.\nCoordinates are KiCad page coordinates, Y down; neutral model negates Y.\n{description}\nInk on F.SilkS, width {width} mm. Its partner changes only width.\nWe measured these values with KiCad 10.0.8 STEP export, November 30, 2026.\n')
