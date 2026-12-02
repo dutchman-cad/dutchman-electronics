@@ -752,12 +752,6 @@ impl Reader {
                 ))
             })
             .collect();
-        // WRL web meshes keep the generic body.
-        let mut mesh_only = Vec::new();
-        let is_web = |file: &str| {
-            let head = file.get(..8).unwrap_or(file).to_ascii_lowercase();
-            head.starts_with("https://") || head.starts_with("http://")
-        };
         for part in &mut components {
             if let Some(cad) = cad_by_name.get(part.designator.as_str()) {
                 // Preserve OBJ then STEP preference; new mesh formats follow.
@@ -770,7 +764,7 @@ impl Reader {
                     "model_wrl_url",
                 ]
                 .into_iter()
-                .find_map(|key| text(cad, key).filter(|f| key != "model_wrl_url" || !is_web(f)));
+                .find_map(|key| text(cad, key));
                 if let Some(file) = file {
                     // CAD placement can differ from the pad envelope's center and angle.
                     // Express its frame relative to the neutral component frame.
@@ -892,31 +886,8 @@ impl Reader {
                         color: None,
                         opacity: None,
                     });
-                } else if ["model_wrl_url"]
-                    .into_iter()
-                    .any(|key| text(cad, key).is_some_and(is_web))
-                {
-                    mesh_only.push(part.designator.clone());
                 }
             }
-        }
-        if !mesh_only.is_empty() {
-            let shown: Vec<&str> = mesh_only.iter().take(8).map(String::as_str).collect();
-            let more = mesh_only.len().saturating_sub(shown.len());
-            self.notes.push(Note {
-                severity: Severity::Info,
-                message: format!(
-                    "{} component(s) link only to a WRL mesh model, which is not \
-                     converted, so each uses its generic body: {}{}",
-                    mesh_only.len(),
-                    shown.join(", "),
-                    if more > 0 {
-                        format!(" and {more} more")
-                    } else {
-                        String::new()
-                    }
-                ),
-            });
         }
         if reused_vias > 0 {
             self.notes.push(Note {
@@ -934,10 +905,7 @@ impl Reader {
                 message: format!("{open_vias} Circuit JSON via(s) drawn with exposed drills on a face that neither the via nor the board tents, as tscircuit's view draws them"),
             });
         }
-        let modelled = components
-            .iter()
-            .filter(|p| p.models.is_empty() && !mesh_only.contains(&p.designator))
-            .count();
+        let modelled = components.iter().filter(|p| p.models.is_empty()).count();
         if modelled > 0 {
             self.notes.push(Note {
                 severity: Severity::Dropped,

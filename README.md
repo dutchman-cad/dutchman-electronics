@@ -319,12 +319,12 @@ for command and Rust examples.
 
 Circuit JSON uses the shared model search, missing-model report, standard bodies,
 colors, stack positions, and stroke-text drawing path. A model linked by an `https`
-URL (OBJ, STEP, GLB/glTF or STL) is downloaded once into the Dutchman cache folder (`--no-downloads` or
+URL (OBJ, STEP, GLB/glTF, STL or WRL) is downloaded once into the Dutchman cache folder (`--no-downloads` or
 `DUTCHMAN_NO_DOWNLOADS=1` turns that off; the cache is still read), see
 [privacy](docs/privacy.md). We convert meshes to faceted STEP, preserving diffuse colors;
 open pieces remain shells with a Degraded note. glTF external binary buffers use the
-same download rules as OBJ material libraries; textures are never fetched. WRL keeps
-a generic body with a note. A part with no model, or none that could be had, gets the
+same download rules as OBJ material libraries; textures are never fetched. We read VRML97 WRL meshes with diffuse colors,
+using the STEP placement frame; unsupported features receive notes. A part with no model, or none that could be had, gets the
 generic body tscircuit draws for its footprint string, as exact STEP solids, and a
 board takes the look of tscircuit's own 3D view; see
 [linking a tscircuit board](docs/tscircuit.md) and
