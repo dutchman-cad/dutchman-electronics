@@ -143,3 +143,6 @@ mod gltf;
 mod obj;
 #[cfg(feature = "tscircuit")]
 mod stl;
+
+#[cfg(feature = "tscircuit")]
+mod wrl;

@@ -5341,7 +5341,7 @@ mod tscircuit_look_tests {
                 "U3",
                 "simple_chip",
                 "soic8",
-                r#""model_wrl_url":"https://models.example.test/m/3.wrl","#,
+                r#""model_step_url":"http://models.example.test/m/3.unsupported","#,
             ),
         ]);
         let asked = Rc::new(Cell::new(0));
@@ -5376,7 +5376,7 @@ mod tscircuit_look_tests {
         let m = &first.manifest;
         assert_eq!(m["model_sources"]["file"], 2, "{}", m["model_sources"]);
         assert_eq!(part(m, "U1").ok_or("U1")?["model_source"], "file");
-        // The mesh-only part has its generic body, and a note says why.
+        // The refused HTTP link keeps its generic body without a request.
         assert_eq!(part(m, "U3").ok_or("U3")?["model_source"], "standard");
         let notes = |m: &Value| -> Vec<String> {
             m["notes"]
@@ -5390,7 +5390,7 @@ mod tscircuit_look_tests {
         };
         assert!(notes(m)
             .iter()
-            .any(|n| n.contains("link only to a WRL mesh model")));
+            .any(|n| n.contains("the address is not https")));
         // Downloads off, the cache still serves; nothing is requested.
         let cached = run(&make(false, false))?;
         assert_eq!(asked.get(), 1);

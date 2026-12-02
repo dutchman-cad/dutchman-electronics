@@ -1105,14 +1105,29 @@ fn new_mesh_links_keep_preference_units_and_stl_origin_frame() {
 }
 
 #[test]
-fn wrl_stays_on_generic_body_with_an_explicit_note() {
-    let o = with(
-        r#"
-        {"type":"source_component","source_component_id":"s","name":"U1"},
-        {"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{"x":0,"y":0},"rotation":0,"layer":"top"},
-        {"type":"cad_component","source_component_id":"s","pcb_component_id":"p","model_wrl_url":"https://example.test/part.wrl","footprinter_string":"soic8"}
-    "#,
-    );
-    assert!(o.board.components[0].models.is_empty());
-    assert!(has_note(&o, "link only to a WRL mesh model"));
+fn wrl_uses_the_step_placement_frame_on_both_sides() {
+    for side in ["top", "bottom"] {
+        let fixture = format!(
+            r#"
+        {{"type":"source_component","source_component_id":"s","name":"U1"}},
+        {{"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{{"x":2,"y":3}},"rotation":35,"layer":"{side}"}},
+        {{"type":"cad_component","source_component_id":"s","pcb_component_id":"p","model_wrl_url":"https://example.test/part.wrl","position":{{"x":4,"y":5,"z":2}},"rotation":{{"x":10,"y":20,"z":30}},"model_origin_position":{{"x":1,"y":2,"z":3}},"model_unit_to_mm_scale_factor":2.54}}
+        "#
+        );
+        let wrl = with(&fixture);
+        let step = with(
+            &fixture
+                .replace("model_wrl_url", "model_step_url")
+                .replace("part.wrl", "part.step"),
+        );
+        let a = &wrl.board.components[0].models[0];
+        let b = &step.board.components[0].models[0];
+        assert_eq!(a.offset, b.offset);
+        assert_eq!(a.rotation_deg, b.rotation_deg);
+        assert_eq!(a.scale, b.scale);
+        assert!(
+            matches!(&a.source, board_model::ModelSource::External { file, .. } if file.ends_with("part.wrl"))
+        );
+        assert!(!has_note(&wrl, "link only to a WRL"));
+    }
 }

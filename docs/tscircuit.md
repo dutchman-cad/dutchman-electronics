@@ -42,7 +42,7 @@ packaging uses those bytes. The CLI does this automatically.
 
 ## Models linked by URL
 
-A part can link OBJ, STEP, GLB, glTF or STL by URL (`model_obj_url`, `model_step_url`, `model_glb_url`, `model_gltf_url`, `model_stl_url`). We preserve OBJ then STEP preference, followed by GLB, glTF and STL. We download it once, over `https` only, into the Dutchman
+A part can link OBJ, STEP, GLB, glTF, STL or WRL by URL (`model_obj_url`, `model_step_url`, `model_glb_url`, `model_gltf_url`, `model_stl_url`, `model_wrl_url`). We preserve OBJ then STEP preference, followed by GLB, glTF, STL and WRL. We download it once, over `https` only, into the Dutchman
 cache folder, and read it from there afterward:
 
 ```sh
@@ -51,7 +51,7 @@ dutchman-electronics read board.circuit.json --out parts --json --no-downloads
 
 `--no-downloads` (or `DUTCHMAN_NO_DOWNLOADS=1`) turns the download off; a model already in the cache is still used.
 The limits are 3 redirects, 50 MB and 30 seconds for one model, with no cookies or credentials. A model that cannot
-be had, and a part that links only WRL, gets the generic body of its footprint string and a note.
+be had gets the generic body of its footprint string and a note.
 OBJ geometry becomes faceted STEP solids; non-closed pieces remain surface shells with a Degraded note.
 Diffuse colors come from inline materials or referenced MTL files, downloaded under the same rules.
 Textures, opacity, and unsupported records are reported when omitted. Geometry is limited to 100000 vertices,
@@ -67,11 +67,48 @@ with a note. All meshes share OBJ's vertex/triangle limits and faceted STEP/shel
 We follow the installed MIT `circuit-json-to-gltf` 0.0.169 frame: GLB/glTF coordinates
 match OBJ; STL reverses model Y. Model units default to millimeters, including glTF
 (the viewer does not apply glTF's standard meter conversion); `model_unit_to_mm_scale_factor`
-overrides that. Node transforms apply before CAD placement. WRL remains unsupported.
+overrides that. Node transforms apply before CAD placement. WRL uses the STEP frame described below.
 The rules are on one page in [privacy](privacy.md).
 
 Rust callers pass a `download::Downloader` in `Selection::downloads`; without one nothing is downloaded and no cache
 is read.
+
+### WRL (VRML97) models
+
+We derive the WRL reader from **ISO/IEC 14772-1:1997**: clauses 4.4.4–4.4.5
+(transformation hierarchy and units), 4.6–4.7 (DEF/USE and fields), clause 5
+(field types), clause 6 (node reference), and Annex A (UTF-8 grammar).
+The source pages are `concepts.html`, `fieldsRef.html`, `nodesRef.html`, and
+`grammar.html` in the public VRML97 specification.
+We support Transform and Group nesting, Shape, Appearance/Material diffuseColor,
+IndexedFaceSet and Coordinate, with DEF/USE reuse. Transform uses the specified
+`T × C × R × SR × S × inverse(SR) × inverse(C)` order; rotations are radians
+inside WRL. We preserve polygon winding, including `ccw FALSE`.
+
+We inspected the MIT package `circuit-json-to-gltf` **0.0.169**, `dist/index.js`,
+functions `loadCadComponentBox` and `getDefaultModelTransform`. Its viewer has
+no WRL loader. We therefore place WRL through the same path as `model_step_url`,
+including CAD rotation, origin, side, and `model_unit_to_mm_scale_factor`.
+Raw WRL coordinates use that model scale (default 1 mm per model unit), rather
+than imposing VRML's world-meter convention on circuit model assets. We apply
+no additional axis swap or 2.54 scale assumption.
+
+We report omitted nodes and fields: textures, transparency and other material
+properties, normals, texture coordinates, per-vertex colors, PROTO/EXTERNPROTO,
+Inline, IndexedLineSet, PointSet, and Box/Cylinder/Sphere/Cone primitives.
+We never fetch WRL external references. Non-convex IndexedFaceSet geometry
+(`convex FALSE`) cannot be converted and keeps the generic body with a reason.
+Gzip-compressed WRL (`.wrz`) also keeps the generic body with a reason: our
+existing direct dependencies provide no enabled inflate interface. We add no
+dependency for this reader.
+
+Alongside the shared mesh limits above, we bound WRL to 100000 nodes,
+100000 expanded scene visits, 100000 stored vertices, 100000 faces,
+600000 total face corners, 256 corners per face, 64 nesting levels,
+4096 definitions, 1000000 tokens, and 65536 bytes per token. We reject invalid
+indices, incomplete input, cyclic or unknown USE references, and non-finite or
+out-of-range positions. Unsupported features receive Dropped notes; geometry
+conversion failures receive a reason and use the existing fallback.
 
 ## Generic bodies
 
