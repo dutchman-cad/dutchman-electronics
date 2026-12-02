@@ -3730,6 +3730,7 @@ mod tests {
             at: Point { x, y: 1.0 },
             radius,
             plated,
+            plated_count: usize::from(plated),
             span: None,
             also: 0,
             shape: None,
@@ -3979,6 +3980,8 @@ mod tests {
     fn unlined_contained_drills_are_all_counted() {
         let mut small = cut(1.0, 0.025, true);
         small.also = 2;
+        // The outer drill and both contained drills are plated.
+        small.plated_count = 3;
         let p = plating(&Board::default(), &solid_with(vec![small]));
         assert!(p.text.is_none());
         assert!(p.notes[0]["message"]

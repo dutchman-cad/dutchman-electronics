@@ -231,16 +231,31 @@ impl InputFormat for Altium {
         let mut copper = Vec::new();
         let mut graphics = Vec::new();
         let mut drills = Vec::new();
+        let mut mask_openings = Vec::new();
         if let Some(data) = &tracks6 {
             copper.extend(
-                copper::tracks(data, &mut layers, &components, &mut graphics, &mut notes)
-                    .map_err(ReadError::Invalid)?,
+                copper::tracks(
+                    data,
+                    &mut layers,
+                    &components,
+                    &mut graphics,
+                    &mut mask_openings,
+                    &mut notes,
+                )
+                .map_err(ReadError::Invalid)?,
             );
         }
         if let Some(data) = &arcs6 {
             copper.extend(
-                copper::arcs(data, &mut layers, &components, &mut graphics, &mut notes)
-                    .map_err(ReadError::Invalid)?,
+                copper::arcs(
+                    data,
+                    &mut layers,
+                    &components,
+                    &mut graphics,
+                    &mut mask_openings,
+                    &mut notes,
+                )
+                .map_err(ReadError::Invalid)?,
             );
         }
         let mut pad_regions = std::collections::BTreeSet::new();
@@ -265,11 +280,17 @@ impl InputFormat for Altium {
         }
         if let Some(data) = &fills6 {
             copper.extend(
-                copper::fills(data, &mut layers, &components, &mut graphics, &mut notes)
-                    .map_err(ReadError::Invalid)?,
+                copper::fills(
+                    data,
+                    &mut layers,
+                    &components,
+                    &mut graphics,
+                    &mut mask_openings,
+                    &mut notes,
+                )
+                .map_err(ReadError::Invalid)?,
             );
         }
-        let mut mask_openings = Vec::new();
         copper.extend(copper::regions(
             &shape.other_regions,
             &pad_regions,

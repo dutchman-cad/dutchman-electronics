@@ -9,6 +9,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+# Pure-Rust bounded PNG/JPEG decoding for face texture colors; MIT OR Apache-2.0.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # Spatial candidate filtering for geometry checks; MIT or Apache-2.0.
 rstar = "0.12"
 board-model = { path = "../board-model" }
@@ -40,6 +42,13 @@ optional = true
 [dependencies.sha2]
 version = "0.10"
 default-features = false
+
+# Applies embedded TrueType instructions in pure Rust; MIT or Apache-2.0.
+# KiCad renders at a fixed nominal size before scaling text to board units.
+[dependencies.skrifa]
+version = "0.44"
+default-features = false
+features = ["std"]
 
 [features]
 default = ["altium", "kicad", "tscircuit"]

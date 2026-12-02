@@ -1,114 +1,242 @@
-//! Exact circular edge cutouts on polygon outlines, retaining the circular wall.
+//! Exact planar subtraction for edge openings. All retained walls remain lines or circles.
 use super::*;
 
-pub(super) fn circular_notch(outer: &[Edge2], cut: &[Edge2]) -> Option<Vec<Edge2>> {
-    if outer.len() > 4096 {
-        return None;
+const MAX_NOTCH_EDGES: usize = 4096;
+
+fn at(e: &Edge2, t: f64) -> Point {
+    match e.kind {
+        Kind2::Line => Point {
+            x: e.start.x + t * (e.end.x - e.start.x),
+            y: e.start.y + t * (e.end.y - e.start.y),
+        },
+        Kind2::Arc {
+            center,
+            radius,
+            ccw,
+        } => {
+            let a = (e.start.y - center.y).atan2(e.start.x - center.x);
+            on_circle(
+                center,
+                radius,
+                a + if ccw { t * sweep(e) } else { -t * sweep(e) },
+            )
+        }
     }
-    let Kind2::Arc { center, radius, .. } = cut.first()?.kind else {
-        return None;
+}
+
+fn parameter(e: &Edge2, p: Point) -> Option<f64> {
+    if distance(p, e.start) < TOLERANCE {
+        return Some(0.0);
+    }
+    if distance(p, e.end) < TOLERANCE {
+        return Some(1.0);
+    }
+    let t = match e.kind {
+        Kind2::Line => {
+            let dx = e.end.x - e.start.x;
+            let dy = e.end.y - e.start.y;
+            ((p.x - e.start.x) * dx + (p.y - e.start.y) * dy) / (dx * dx + dy * dy)
+        }
+        Kind2::Arc { center, ccw, .. } => {
+            let a = (e.start.y - center.y).atan2(e.start.x - center.x);
+            let b = (p.y - center.y).atan2(p.x - center.x);
+            (if ccw { b - a } else { a - b }).rem_euclid(2.0 * PI) / sweep(e)
+        }
     };
-    if cut.iter().any(|e| !matches!(e.kind, Kind2::Arc { center: c, radius: r, .. } if c == center && r == radius))
-        { return None; }
-    let poly = polygon(outer);
-    let mut pieces = Vec::new();
-    let mut crossings = Vec::new();
-    for edge in outer {
-        if let Kind2::Arc {
-            center: other,
-            radius: r,
-            ..
-        } = edge.kind
-        {
-            if distance(center, other) <= radius + r + TOLERANCE {
-                return None;
+    (t.is_finite() && (0.0..=1.0).contains(&t) && distance(at(e, t), p) < TOLERANCE).then_some(t)
+}
+
+fn intersections(a: &Edge2, b: &Edge2) -> Vec<Point> {
+    let mut out = vec![a.start, a.end, b.start, b.end];
+    match (a.kind, b.kind) {
+        (Kind2::Line, Kind2::Line) => {
+            let (dx, dy) = (a.end.x - a.start.x, a.end.y - a.start.y);
+            let (ex, ey) = (b.end.x - b.start.x, b.end.y - b.start.y);
+            let cross = dx * ey - dy * ex;
+            if cross.abs() > 1e-12 {
+                let t = ((b.start.x - a.start.x) * ey - (b.start.y - a.start.y) * ex) / cross;
+                out.push(at(a, t));
             }
-            pieces.push(*edge);
-            continue;
         }
-        let dx = edge.end.x - edge.start.x;
-        let dy = edge.end.y - edge.start.y;
-        let x = edge.start.x - center.x;
-        let y = edge.start.y - center.y;
-        let a = dx * dx + dy * dy;
-        if a < TOLERANCE * TOLERANCE {
-            return None;
+        (Kind2::Arc { .. }, Kind2::Line) => return intersections(b, a),
+        (Kind2::Line, Kind2::Arc { center, radius, .. }) => {
+            let (dx, dy) = (a.end.x - a.start.x, a.end.y - a.start.y);
+            let (x, y) = (a.start.x - center.x, a.start.y - center.y);
+            let aa = dx * dx + dy * dy;
+            let bb = 2.0 * (x * dx + y * dy);
+            let cc = x * x + y * y - radius * radius;
+            let disc = bb * bb - 4.0 * aa * cc;
+            if disc >= 0.0 {
+                for t in [
+                    (-bb - disc.sqrt()) / (2.0 * aa),
+                    (-bb + disc.sqrt()) / (2.0 * aa),
+                ] {
+                    out.push(at(a, t));
+                }
+            }
         }
-        let b = 2.0 * (x * dx + y * dy);
-        let c = x * x + y * y - radius * radius;
-        let discriminant = b * b - 4.0 * a * c;
-        let mut params = vec![0.0, 1.0];
-        if discriminant > TOLERANCE * TOLERANCE {
-            for t in [
-                (-b - discriminant.sqrt()) / (2.0 * a),
-                (-b + discriminant.sqrt()) / (2.0 * a),
-            ] {
-                if t > TOLERANCE && t < 1.0 - TOLERANCE {
-                    params.push(t);
-                    crossings.push(Point {
-                        x: edge.start.x + t * dx,
-                        y: edge.start.y + t * dy,
+        (
+            Kind2::Arc {
+                center: c,
+                radius: r,
+                ..
+            },
+            Kind2::Arc {
+                center: d,
+                radius: s,
+                ..
+            },
+        ) => {
+            let dist = distance(c, d);
+            if dist > 0.0 && dist <= r + s && dist >= (r - s).abs() {
+                let along = (r * r - s * s + dist * dist) / (2.0 * dist);
+                let h = (r * r - along * along).max(0.0).sqrt();
+                let (ux, uy) = ((d.x - c.x) / dist, (d.y - c.y) / dist);
+                for sign in [-1.0, 1.0] {
+                    out.push(Point {
+                        x: c.x + along * ux - sign * h * uy,
+                        y: c.y + along * uy + sign * h * ux,
                     });
                 }
             }
         }
-        params.sort_by(f64::total_cmp);
-        for pair in params.windows(2) {
+    }
+    out.retain(|p| parameter(a, *p).is_some() && parameter(b, *p).is_some());
+    out
+}
+
+// Exact ray test: split arcs at their Y extrema, then each monotone piece crosses at most once.
+fn contains(edges: &[Edge2], p: Point) -> bool {
+    let mut count = 0usize;
+    for e in edges {
+        let mut ts = vec![0.0, 1.0];
+        if let Kind2::Arc { center, radius, .. } = e.kind {
+            for angle in [PI / 2.0, 3.0 * PI / 2.0] {
+                if let Some(t) = parameter(e, on_circle(center, radius, angle)) {
+                    ts.push(t);
+                }
+            }
+        }
+        ts.sort_by(f64::total_cmp);
+        for pair in ts.windows(2) {
             let [lo, hi] = pair else {
-                return None;
+                continue;
             };
-            let mid = (lo + hi) / 2.0;
-            if (x + mid * dx).hypot(y + mid * dy) > radius {
-                pieces.push(Edge2 {
-                    start: Point {
-                        x: edge.start.x + lo * dx,
-                        y: edge.start.y + lo * dy,
-                    },
-                    end: Point {
-                        x: edge.start.x + hi * dx,
-                        y: edge.start.y + hi * dy,
-                    },
-                    kind: Kind2::Line,
-                });
+            let (a, b) = (at(e, *lo), at(e, *hi));
+            if (a.y > p.y) == (b.y > p.y) {
+                continue;
+            }
+            let x = match e.kind {
+                Kind2::Line => a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y),
+                Kind2::Arc { center, radius, .. } => {
+                    let dx = (radius * radius - (p.y - center.y).powi(2)).max(0.0).sqrt();
+                    if at(e, (lo + hi) / 2.0).x >= center.x {
+                        center.x + dx
+                    } else {
+                        center.x - dx
+                    }
+                }
+            };
+            if x > p.x {
+                count = count.saturating_add(1);
             }
         }
     }
-    let [a, b] = crossings.as_slice() else {
+    !count.is_multiple_of(2)
+}
+
+pub(super) fn internal(outer: &[Edge2], cut: &[Edge2]) -> bool {
+    cut.iter().all(|e| {
+        contains(outer, e.start)
+            && contains(outer, at(e, 0.5))
+            && outer.iter().all(|o| intersections(e, o).is_empty())
+    })
+}
+
+pub(super) fn subtract(outer: &[Edge2], cut: &[Edge2]) -> Option<Vec<Edge2>> {
+    if outer.len().saturating_add(cut.len()) > MAX_NOTCH_EDGES {
         return None;
-    };
-    let angle = |p: Point| (p.y - center.y).atan2(p.x - center.x);
-    let start = angle(*a);
-    let sweep = (start - angle(*b)).rem_euclid(2.0 * PI);
-    let mid = start - sweep / 2.0;
-    let (a, b) = if inside(
-        &poly,
-        Point {
-            x: center.x + radius * mid.cos(),
-            y: center.y + radius * mid.sin(),
-        },
-    ) {
-        (*a, *b)
-    } else {
-        (*b, *a)
-    };
-    pieces.push(Edge2 {
-        start: a,
-        end: b,
-        kind: Kind2::Arc {
-            center,
-            radius,
-            ccw: false,
-        },
-    });
-    let mut ordered = vec![pieces.pop()?];
-    while !pieces.is_empty() {
-        let end = ordered.last()?.end;
-        let next = pieces
-            .iter()
-            .position(|e| distance(e.start, end) < TOLERANCE)?;
-        ordered.push(pieces.swap_remove(next));
     }
-    (distance(ordered.first()?.start, ordered.last()?.end) < TOLERANCE).then_some(ordered)
+    let mut cut = cut.to_vec();
+    if signed_area2(&polygon(&cut)) < 0.0 {
+        reverse(&mut cut);
+    }
+    let mut pieces = Vec::new();
+    for (source, other, invert) in [
+        (outer, cut.as_slice(), false),
+        (cut.as_slice(), outer, true),
+    ] {
+        for e in source {
+            let mut ts = vec![0.0, 1.0];
+            for o in other {
+                for p in intersections(e, o) {
+                    ts.push(parameter(e, p)?);
+                }
+            }
+            ts.sort_by(f64::total_cmp);
+            ts.dedup_by(|a, b| (*a - *b).abs() < 1e-10);
+            for pair in ts.windows(2) {
+                let [lo, hi] = pair else {
+                    return None;
+                };
+                let mid = at(e, (lo + hi) / 2.0);
+                // Coincident walls survive only when material remains on their left.
+                let probe = if other.iter().any(|o| distance_to_edge(o, mid) < TOLERANCE) {
+                    let (a, b) = (at(e, (lo + hi) / 2.0 - 1e-5), at(e, (lo + hi) / 2.0 + 1e-5));
+                    let len = distance(a, b);
+                    let sign = if invert { -1.0 } else { 1.0 };
+                    Point {
+                        x: mid.x - sign * (b.y - a.y) / len * TOLERANCE * 4.0,
+                        y: mid.y + sign * (b.x - a.x) / len * TOLERANCE * 4.0,
+                    }
+                } else {
+                    mid
+                };
+                if contains(other, probe) == invert {
+                    let mut piece = [Edge2 {
+                        start: at(e, *lo),
+                        end: at(e, *hi),
+                        kind: e.kind,
+                    }];
+                    if invert {
+                        reverse(&mut piece);
+                    }
+                    pieces.extend(piece);
+                    if pieces.len() > MAX_NOTCH_EDGES {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    // Coincident edges may have contributed the same wall twice.
+    let mut unique: Vec<Edge2> = Vec::new();
+    for e in pieces {
+        if !unique.iter().any(|o| {
+            distance(o.start, e.start) < TOLERANCE
+                && distance(o.end, e.end) < TOLERANCE
+                && distance(at(o, 0.5), at(&e, 0.5)) < TOLERANCE
+        }) {
+            unique.push(e);
+        }
+    }
+    let mut ordered = vec![unique.first().copied()?];
+    unique.remove(0);
+    while !unique.is_empty() {
+        let end = ordered.last()?.end;
+        let mut next = unique
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| distance(e.start, end) < TOLERANCE);
+        let (i, _) = next.next()?;
+        if next.next().is_some() {
+            return None;
+        }
+        ordered.push(unique.swap_remove(i));
+    }
+    (distance(ordered.first()?.start, ordered.last()?.end) < TOLERANCE
+        && signed_area2(&polygon(&ordered)) > 0.0)
+        .then_some(ordered)
 }
 
 /// Clip an annular band to one straight board edge, retaining exact cylinders.
@@ -153,41 +281,126 @@ pub(super) fn lining(clip: &[Edge2], at: Point, radius: f64, wall: f64) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn circle_across_corner_becomes_an_exact_notch() {
-        let points = [
-            Point { x: 0.0, y: 0.0 },
-            Point { x: 4.0, y: 0.0 },
-            Point { x: 4.0, y: 4.0 },
-            Point { x: 0.0, y: 4.0 },
+    fn rectangle(x: f64, y: f64, w: f64, h: f64) -> Vec<Edge2> {
+        let p = [
+            Point { x, y },
+            Point { x: x + w, y },
+            Point { x: x + w, y: y + h },
+            Point { x, y: y + h },
         ];
-        let outer: Vec<_> = points
+        p.iter()
+            .zip(p.iter().cycle().skip(1))
+            .map(|(a, b)| Edge2 {
+                start: *a,
+                end: *b,
+                kind: Kind2::Line,
+            })
+            .collect()
+    }
+    fn area(edges: &[Edge2]) -> f64 {
+        edges
             .iter()
-            .enumerate()
-            .map(|(i, p)| Edge2 {
-                start: *p,
-                end: points[(i + 1) % 4],
+            .map(|e| {
+                let chord = (e.start.x * e.end.y - e.end.x * e.start.y) / 2.0;
+                if let Kind2::Arc { radius, ccw, .. } = e.kind {
+                    let s = sweep(e);
+                    chord + if ccw { 1.0 } else { -1.0 } * radius * radius * (s - s.sin()) / 2.0
+                } else {
+                    chord
+                }
+            })
+            .sum()
+    }
+    #[test]
+    fn rectangle_crossing_and_flush_edge() {
+        let outer = rectangle(0.0, 0.0, 10.0, 10.0);
+        for cut in [rectangle(8.0, 3.0, 4.0, 4.0), rectangle(8.0, 3.0, 2.0, 4.0)] {
+            let result = subtract(&outer, &cut).unwrap();
+            assert!((area(&result) - 92.0).abs() < 1e-9);
+        }
+    }
+    #[test]
+    fn circles_and_slots_keep_exact_arcs_on_curved_outlines() {
+        let outer = circle_edges(Point { x: 0.0, y: 0.0 }, 5.0);
+        let cut = circle_edges(Point { x: 5.0, y: 0.0 }, 5.0);
+        let result = subtract(&outer, &cut).unwrap();
+        // Equal-circle lens: 2 r² acos(1/2) - r² sqrt(3)/2.
+        let expected = 25.0 * PI - (50.0 * PI / 3.0 - 25.0 * 3.0_f64.sqrt() / 2.0);
+        assert!((area(&result) - expected).abs() < 1e-9);
+        assert!(result.iter().all(|e| matches!(e.kind, Kind2::Arc { .. })));
+        let slot = contour_edges(
+            &Hole::Slot {
+                width: 2.0,
+                length: 6.0,
+                rotation_deg: 35.0,
+            }
+            .outline(Point { x: 4.0, y: 0.0 }, 0.0),
+        )
+        .unwrap();
+        assert!(subtract(&outer, &slot).is_some());
+        let rect = rectangle(3.0, -1.0, 4.0, 2.0);
+        assert!(subtract(&outer, &rect).is_some());
+    }
+    #[test]
+    fn multiport_area_derivation() {
+        let p = [
+            (-3.805, 12.7),
+            (3.805, 12.7),
+            (3.805, 3.805),
+            (12.7, 3.805),
+            (12.7, -3.805),
+            (3.805, -3.805),
+            (3.805, -12.7),
+            (-3.805, -12.7),
+            (-3.805, -3.805),
+            (-12.7, -3.805),
+            (-12.7, 3.805),
+            (-3.805, 3.805),
+        ];
+        let mut outer: Vec<_> = p
+            .iter()
+            .zip(p.iter().cycle().skip(1))
+            .map(|(&(x, y), &(u, v))| Edge2 {
+                start: Point { x, y },
+                end: Point { x: u, y: v },
                 kind: Kind2::Line,
             })
             .collect();
-        let result = circular_notch(&outer, &circle_edges(Point { x: 3.9, y: 3.9 }, 1.0)).unwrap();
+        reverse(&mut outer);
+        let r = 1.524_f64;
+        let a = 0.095_f64; // Hole center 3.9 minus concave corner 3.805.
+        let outside =
+            2.0 * (PI * r * r / 4.0 + a * (r * r - a * a).sqrt() + r * r * (a / r).asin() + a * a);
+        assert!((outside - 4.24508857591084).abs() < 1e-8);
+        assert!((area(&outer) - 328.6759).abs() < 1e-8);
+        assert!((area(&outer) + outside - 332.920_988_575_910_8).abs() < 1e-8);
+        for n in [-3.9, 3.9] {
+            outer = subtract(&outer, &circle_edges(Point { x: n, y: n }, r)).unwrap();
+        }
+        let expected = 328.6759 - 2.0 * PI * r * r + outside;
+        assert!((area(&outer) - expected).abs() < 1e-8);
+        assert!((expected - 318.3278131779029).abs() < 1e-8);
         assert_eq!(
-            result
+            outer
                 .iter()
                 .filter(|e| matches!(e.kind, Kind2::Arc { ccw: false, .. }))
                 .count(),
-            1
+            4
         );
-        assert!(signed_area2(&polygon(&result)) < signed_area2(&points));
-        let twice = circular_notch(&result, &circle_edges(Point { x: 0.1, y: 0.1 }, 1.0)).unwrap();
+    }
+
+    #[test]
+    fn polygon_multiple_crossings_and_split_rejection() {
+        let outer = rectangle(0.0, 0.0, 10.0, 10.0);
+        let cut = rectangle(8.0, 3.0, 4.0, 4.0);
+        let once = subtract(&outer, &cut).unwrap();
+        let twice = subtract(&once, &circle_edges(Point { x: 0.0, y: 5.0 }, 1.0)).unwrap();
+        assert!((area(&twice) - (92.0 - PI / 2.0)).abs() < 1e-9);
+        assert!(subtract(&outer, &rectangle(4.0, -1.0, 2.0, 12.0)).is_none());
         assert_eq!(
-            twice
-                .iter()
-                .filter(|e| matches!(e.kind, Kind2::Arc { ccw: false, .. }))
-                .count(),
-            2
+            subtract(&outer, &rectangle(11.0, 0.0, 2.0, 2.0)).unwrap(),
+            outer
         );
-        assert!(circular_notch(&outer, &circle_edges(Point { x: 10.0, y: 10.0 }, 1.0)).is_none());
     }
 }
 

@@ -1323,14 +1323,27 @@ fn profile_with_filter(
             }
         };
         let poly = polygon(&edges);
-        let inside_outer = poly.iter().all(|p| inside(&outer_poly, *p))
-            && edges.iter().all(|e| {
-                outer
-                    .iter()
-                    .all(|o| distance_to_edge(o, e.start) > TOLERANCE)
-            });
+        let inside_outer = notch::internal(&outer, &edges);
         if !inside_outer {
-            if let Some(notched) = notch::circular_notch(&outer, &edges) {
+            if let Some(notched) = notch::subtract(&outer, &edges) {
+                notes.push(Note {
+                    severity: if notched == outer {
+                        Severity::Dropped
+                    } else {
+                        Severity::Info
+                    },
+                    message: if notched == outer {
+                        format!(
+                            "cutout {} lies outside the board and was not cut",
+                            index.saturating_add(1)
+                        )
+                    } else {
+                        format!(
+                            "cutout {} was subtracted from the board edge as an exact notch",
+                            index.saturating_add(1)
+                        )
+                    },
+                });
                 outer = notched;
                 outer_poly = polygon(&outer);
                 continue;

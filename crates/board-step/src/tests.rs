@@ -889,6 +889,26 @@ fn via_on(x: f64, layers: Option<(usize, usize)>) -> CopperItem {
 }
 
 #[test]
+fn overlapping_holes_with_different_depths_report_the_omitted_drill() {
+    // Radius 0.2 mm, centers 0.3 mm apart: finite overlap, but different depths.
+    // The earlier through drill remains; the top-to-inner blind drill is omitted.
+    let b = four_layer(vec![via_on(10.0, None), via_on(10.3, Some((0, 1)))]);
+    let out = write(&b, "different-depth-overlap").unwrap();
+    assert_eq!(out.holes.len(), 1);
+    assert_eq!(out.holes[0].at, p(10.0, 5.0));
+    assert_eq!(out.holes[0].span, None);
+    assert!(out.merged.is_empty());
+    assert_eq!(out.plated_holes_cut(), 1);
+    assert_eq!(out.notes.len(), 1);
+    assert_eq!(out.notes[0].severity, Severity::Dropped);
+    assert_eq!(
+        out.notes[0].message,
+        "1 drilled hole(s) overlap a hole with a different layer span and were not cut"
+    );
+    check_topology(&out.text);
+}
+
+#[test]
 fn a_blind_via_is_a_pocket_open_on_one_face() {
     // Top to In1: a pocket from the top face down to the lower face of In1 (1.6 - 0.535).
     let out = write(&four_layer(vec![via_on(10.0, Some((0, 1)))]), "blind").unwrap();
@@ -1640,9 +1660,10 @@ fn unequal_drills_form_a_closed_union_with_clockwise_hole_loops() {
 }
 
 #[test]
-fn three_circles_through_one_point_fall_back_with_a_loss_note() {
-    // Three unit circles through (0, 0), centered 120 degrees apart. Their boundary
-    // meets at the origin, so chaining has multiple choices and cannot form one loop.
+fn three_circles_through_one_point_are_cut_as_one_exact_opening() {
+    // Three unit circles through (0, 0), centered 120 degrees apart. The origin
+    // is inside their union; only the three other pairwise crossings are on its
+    // boundary. The general union routine handles what the circle-only one declines.
     let height = 3f64.sqrt() / 2.0;
     let circles = [
         (p(1.0, 0.0), 1.0),
@@ -1659,8 +1680,24 @@ fn three_circles_through_one_point_fall_back_with_a_loss_note() {
             .collect(),
     );
     let out = write(&b, "triple").unwrap();
-    assert_eq!(out.holes.len(), 1);
-    assert!(out.notes.iter().any(|n| n.severity == Severity::Dropped));
+    assert!(out.holes.is_empty());
+    assert_eq!(out.merged.len(), 1);
+    assert_eq!(out.merged[0].circles.len(), 3);
+    assert_eq!(out.merged[0].also, 0);
+    assert!(out.merged[0].outline.is_some());
+    assert!(out.merged[0].islands.is_empty());
+    assert_eq!(out.stats.openings, 1);
+    assert!(out.notes.iter().all(|n| n.severity == Severity::Info));
+
+    let mut notes = Vec::new();
+    let profile = profile(&b, 1.6, &mut notes).unwrap();
+    assert_eq!(profile.openings.len(), 1);
+    assert!(profile.islands.is_empty());
+    // Centers are sqrt(3) apart. Each pair overlaps by pi/3 - sqrt(3)/2;
+    // the triple intersection is just the origin, with zero area. Subtracting
+    // the three lenses from 3*pi gives 2*pi + 3*sqrt(3)/2 square millimeters.
+    let expected_area = 2.0 * PI + 3.0 * height;
+    assert!((exact_area(&profile.openings[0]) + expected_area).abs() < 1e-9);
     check_topology(&out.text);
 }
 
@@ -2275,4 +2312,30 @@ fn castellated_drills_cut_the_outer_wall_and_line_as_partial_tubes() {
     check_topology(&lining.text);
     export_step("castellated-board", &out.text);
     export_step("castellated-plating", &lining.text);
+}
+
+#[test]
+fn edge_cutouts_keep_closed_step_topology_for_lines_and_arcs() {
+    let shapes = [
+        rect(8.0, 3.0, 12.0, 7.0),
+        polyline(&[(8.0, 4.0), (12.0, 2.0), (12.0, 8.0)]),
+        Hole::Round { diameter: 4.0 }.outline(p(10.0, 5.0), 0.0),
+        Hole::Slot {
+            width: 2.0,
+            length: 6.0,
+            rotation_deg: 35.0,
+        }
+        .outline(p(9.0, 5.0), 0.0),
+    ];
+    for shape in shapes {
+        let b = board(rect(0.0, 0.0, 10.0, 10.0), vec![shape], vec![]);
+        let out = write(&b, "notch").unwrap();
+        assert!(
+            !out.notes.iter().any(|n| n.severity == Severity::Dropped),
+            "{:?}",
+            out.notes
+        );
+        assert_eq!(out.stats.openings, 0);
+        check_topology(&out.text);
+    }
 }

@@ -54,14 +54,14 @@ The limits are 3 redirects, 50 MB and 30 seconds for one model, with no cookies 
 be had gets the generic body of its footprint string and a note.
 OBJ geometry becomes faceted STEP solids; non-closed pieces remain surface shells with a Degraded note.
 Diffuse colors come from inline materials or referenced MTL files, downloaded under the same rules.
-Textures, opacity, and unsupported records are reported when omitted. Geometry is limited to 100000 vertices,
-100000 faces, 256 corners per face, and 600000 corners in total. No new dependency is needed.
+Opacity and unsupported records are reported when omitted. Geometry is limited to 100000 vertices,
+100000 faces, 256 corners per face, and 600000 corners in total.
 GLB and JSON glTF 2.0 support triangle primitives, float positions, unsigned 8/16/32-bit
 indices, non-indexed geometry, scene node matrices and TRS, and baseColorFactor colors.
 Buffers may be embedded base64 data URIs or external resources (at most 16, 50 MB combined).
-External buffers use the same HTTPS/cache/offline rules as MTL files. We never fetch textures.
+External buffers use the same HTTPS/cache/offline rules as MTL files. Texture files use the same rules.
 Required extensions (including Draco and meshopt) and sparse accessors cause fallback with a note;
-non-triangle primitives are omitted with a note. Textures, vertex colors, animation,
+non-triangle primitives are omitted with a note. Vertex colors, animation,
 skinning, morph targets and opacity are reported when omitted. Binary and ASCII STL use gray
 with a note. All meshes share OBJ's vertex/triangle limits and faceted STEP/shell conversion.
 We follow the installed MIT `circuit-json-to-gltf` 0.0.169 frame: GLB/glTF coordinates
@@ -93,14 +93,14 @@ Raw WRL coordinates use that model scale (default 1 mm per model unit), rather
 than imposing VRML's world-meter convention on circuit model assets. We apply
 no additional axis swap or 2.54 scale assumption.
 
-We report omitted nodes and fields: textures, transparency and other material
-properties, normals, texture coordinates, per-vertex colors, PROTO/EXTERNPROTO,
+We report omitted nodes and fields: transparency and other material
+properties, normals, per-vertex colors, PROTO/EXTERNPROTO,
 Inline, IndexedLineSet, PointSet, and Box/Cylinder/Sphere/Cone primitives.
-We never fetch WRL external references. Non-convex IndexedFaceSet geometry
+We fetch only ImageTexture images among WRL external references. Non-convex IndexedFaceSet geometry
 (`convex FALSE`) cannot be converted and keeps the generic body with a reason.
 Gzip-compressed WRL (`.wrz`) also keeps the generic body with a reason: our
 existing direct dependencies provide no enabled inflate interface. We add no
-dependency for this reader.
+dependency for WRL geometry.
 
 Alongside the shared mesh limits above, we bound WRL to 100000 nodes,
 100000 expanded scene visits, 100000 stored vertices, 100000 faces,
@@ -109,6 +109,31 @@ Alongside the shared mesh limits above, we bound WRL to 100000 nodes,
 indices, incomplete input, cyclic or unknown USE references, and non-finite or
 out-of-range positions. Unsupported features receive Dropped notes; geometry
 conversion failures receive a reason and use the existing fallback.
+
+### Texture colors
+
+We decode PNG and JPEG textures for OBJ MTL `map_Kd`, glTF/GLB
+`baseColorTexture` (embedded buffer views, base64 data URIs, or external images),
+and WRL `ImageTexture` with `TextureCoordinate` and optional `texCoordIndex`.
+We average 64 equal-area triangle samples in UV space, then quantize each RGB
+channel to four levels. We share the resulting materials across faces: at most
+64 texture colors per model, with a note explaining the approximation. We keep
+the original triangles; lettering and detail within a triangle become one color.
+OBJ multiplies by `Kd`; glTF converts sRGB texels to linear values before
+averaging and multiplying by `baseColorFactor`, then returns to sRGB. VRML97 RGB
+textures replace `diffuseColor`. OBJ and WRL use bottom-left UV origins; glTF uses
+top-left. We support repeat, glTF mirrored-repeat and clamp, and WRL repeat flags.
+Texture alpha, MTL map options and texture transforms are omitted with notes.
+
+We allow at most 16 textured materials, 50 MB of encoded texture data, 4096×4096
+pixels per image and 128 MiB of decoder allocations. Invalid, oversized or
+unavailable images keep the base material color and produce a note. Missing UVs
+also keep that color with a note. External images use the existing HTTPS,
+redirect, timeout, cache, offline and board-wide byte-budget rules. We never
+upload images or boards. WRL Inline and EXTERNPROTO remain unfetched.
+
+We add `image` (MIT OR Apache-2.0), with only its PNG and JPEG features, because
+the workspace lockfile had no image decoder. Its decoders run in pure Rust.
 
 ## Generic bodies
 
@@ -539,3 +564,97 @@ pass against the independently measured viewer scene, and three extra parts
 were removed. This is agreement within the stated tolerances, not identical
 meshes. It does not remove the recorded open OBJ shells or STEP/viewer export limitations. All requested Rust checks
 pass; regression tests cover the alternate-reference rules.
+
+## Exact edge openings and the multiport area discrepancy
+
+We now use the shared `board-step` subtraction for every reader. It splits
+line/line, line/circle, and circle/circle intersections analytically, retains
+outer walls outside the opening and reversed opening walls inside the board,
+and joins those walls into the new outline. Circular walls stay circular in
+STEP. This covers rectangular, rotated rectangular, rounded rectangular,
+circular, and polygonal tscircuit cutouts, as well as slot-shaped holes.
+Flush straight edges are removed too. A cut that separates the board into
+multiple pieces, a point junction that cannot form a manifold wall, or a
+subtraction exceeding the 4096-edge budget still receives a Dropped note.
+Interior cutouts retain their existing separate inner loops.
+
+We traced the multiport discrepancy to two different export paths, rather
+than rounded board corners or a hidden border radius. The installed MIT
+[circuit-json-to-gltf 0.0.169](https://github.com/tscircuit/circuit-json-to-gltf)
+(`dist/index.js`, `createBoardMesh`, `createBoardOutlineGeom`, and
+`cutBoardMeshOutsideBoardBoundary`) uses the supplied polygon unchanged,
+detects boundary-crossing hole loops, and subtracts the union of hole solids.
+Our exact subtraction implements that operation with circular arcs rather
+than the viewer's polygonal cylinders. No implementation code was copied.
+
+The MIT [circuit-json-to-step 0.0.63](https://github.com/tscircuit/circuit-json-to-step)
+code bundled under that package's section of `@tscircuit/cli` 0.1.2491
+`dist/cli/main.js` takes a different path for `pcb_hole` records:
+`createCircularHoleGeometry` makes two semicircles, and `circuitJsonToStep`
+attaches their complete loops as `FaceBound`s to the original top and bottom
+faces. Unlike `applyCutoutsToBoardOutline` for `pcb_cutout`, it never clips
+these holes to the outline. Those inner loops extend outside the outer loop.
+They are invalid face boundaries, which explains the reconstructed lobes and
+three solids reported for this STEP export. Adding those lobes would disagree
+with the viewer and with subtraction from the supplied polygon.
+
+We can derive the numbers independently. The cross is two 25.4 by 7.61 mm
+rectangles with their shared 7.61 mm square counted once:
+`2 × 25.4 × 7.61 − 7.61² = 328.6759 mm²`. Both circular holes have
+`r = 1.524 mm`; their centers are displaced outward from the concave corners
+by `a = 3.9 − 3.805 = 0.095 mm` along each axis. The total circular area
+outside the polygon is
+
+```text
+2 × [πr²/4 + a sqrt(r² − a²) + r² asin(a/r) + a²]
+  = 4.245088575911 mm².
+```
+
+Thus the exact polygon after subtracting both holes has area
+`328.6759 − 2πr² + 4.245088575911 = 318.327813177903 mm²`.
+Our regression checks this analytical area, the original polygon area, and
+the preserved concave circular walls. We also check closed STEP topology for
+rectangles, polygons, circles, and rotated slots at an edge.
+
+The older table's **4.24341860 mm²** is a sampled measurement of the invalid
+STEP face repair, not an unexplained change in board dimensions. Our
+comparison's `layers.py::wire_points` samples circular edges with OpenCascade
+`GCPnts_QuasiUniformDeflection` at 0.0005 mm, and `face_poly` repairs invalid
+polygons with Shapely `buffer(0)` before filling their rings. Sampling each
+reference semicircle produces 63 points; independently sampling those two
+semicircles and measuring their exterior lobes gives 4.24341322 mm², within
+0.000006 mm² of the table. The 0.00167 mm² gap from the analytical result
+is the chord approximation. The repaired filled outline is consequently
+`328.6759 + 4.24341860 = 332.91931860 mm²`, with the same 25.4 mm bounds.
+This explains and reproduces the reported difference; the physical board
+continues to follow the viewer's subtraction, rather than the invalid STEP
+face. Earlier sampled module areas in this document are historical values,
+not analytical areas of the exact arcs.
+
+### Verification of the exact notch subtraction
+
+We reran the comparison with exact edge subtraction. For
+`sf-qwiic-multiport`, both boundary openings are reported as successful exact
+notches. The outline retains the 25.4 × 25.4 mm bounds.
+
+| Multiport measurement | Exact module | Sampled module in comparison | Viewer GLB |
+|---|---|---|---|
+| Filled outline (mm²) | 318.327813178 | 318.332326040 | 318.450407477 |
+| Drilled body volume (mm³) | 508.469987883 | 508.469987883 | 509.520659959 |
+
+The comparison samples STEP arcs before measuring outline area; its
+318.332326040 mm² is therefore distinct from the analytical
+318.327813178 mm². The sampled module/viewer outline symmetric difference is
+0.037098863%, with zero bounds difference. The body volume difference is
+−0.206207944%. Both remain within the existing viewer tolerances. We retain
+all 17 explicit internal via drills; the viewer contains zero internal rings,
+so the holes row still uses the existing explicit-input drill validation.
+
+The complete rerun covers 19 boards: 127 part/board rows, 29 applicable layer
+rows, and 225 viewer-look rows pass, with zero failed results. One viewer-look
+row is informational and 162 layer rows are not applicable. We keep the
+reference discrepancies in the notes and use the existing tolerances and
+explicit-input drill exceptions unchanged.
+
+We also reran the shared KiCad comparison after the notch change. Its layer
+baseline remains 336 PASS / 6 FAIL; the existing failures are retained.

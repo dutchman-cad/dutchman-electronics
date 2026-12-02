@@ -67,6 +67,8 @@ def table(results):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=("layers", "body", "packages"), default="layers")
+    parser.add_argument("--ref-package", type=Path, help="second package (reference), for --mode packages")
     parser.add_argument("board", nargs="?", type=Path)
     parser.add_argument("--package", type=Path)
     parser.add_argument("--ref-step", type=Path)
@@ -85,6 +87,10 @@ def main():
         parser.error("supply a board and --package, or --batch")
     if args.batch and (not args.packages or not args.references or args.board):
         parser.error("--batch requires --packages and --references, without a positional board")
+    if args.mode == "packages" and (not args.ref_package or args.batch):
+        parser.error("--mode packages requires --ref-package and a single board")
+    if args.mode == "body" and not args.ref_step and not args.batch:
+        parser.error("--mode body requires --ref-step")
     try:
         import geometry
     except ImportError as error:
@@ -102,6 +108,9 @@ def main():
         classifier = args.classifier or ("kicad" if board.suffix.lower() == ".kicad_pcb" else "altium")
         try:
             with tempfile.TemporaryDirectory(prefix="layer-compare-") as work:
+                if args.mode == "packages":
+                    results.append(geometry.compare_packages(str(board), str(package), str(args.ref_package)))
+                    continue
                 if reference is None:
                     if classifier != "kicad":
                         raise ValueError("Altium comparisons require --ref-step")
@@ -110,16 +119,22 @@ def main():
                     if '"In' in board.read_text(encoding="utf-8"):
                         flags.append("--include-inner-copper")
                     subprocess.run([args.kicad_cli, "pcb", "export", "step", "--subst-models", "--no-dnp", *flags, "-o", str(reference), str(board.resolve())], check=True, capture_output=True, timeout=900)
-                results.append(geometry.compare_layers(str(board), str(package), str(reference), classifier))
+                if args.mode == "body":
+                    results.append(geometry.compare_bodies(str(board), str(package), str(reference)))
+                else:
+                    results.append(geometry.compare_layers(str(board), str(package), str(reference), classifier))
         except Exception as error:
             results.append({"board": board.stem, "error": str(error), "rows": []})
-    output = table(results)
+    output = table(results) if args.mode != "body" else ""
+    if args.mode != "layers":
+        import bodies
+        output += bodies.table(results)
     print(output, end="")
     if args.markdown:
         args.markdown.write_text(output, encoding="utf-8")
     if args.json:
         args.json.write_text(json.dumps(results, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    return 2 if any(r.get("error") or r.get("notes") for r in results) else int(any(row["result"] != "PASS" for r in results for row in r["rows"]))
+    return 2 if any(r.get("error") or r.get("notes") for r in results) else int(any(row["result"] != "PASS" for r in results for row in r.get("rows", []) + r.get("body_rows", [])))
 
 
 if __name__ == "__main__":

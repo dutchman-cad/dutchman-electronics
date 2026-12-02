@@ -146,3 +146,6 @@ mod stl;
 
 #[cfg(feature = "tscircuit")]
 mod wrl;
+
+#[cfg(feature = "tscircuit")]
+mod texture;
