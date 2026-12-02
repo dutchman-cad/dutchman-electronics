@@ -575,3 +575,51 @@ fn obj_and_relative_material_are_cached_and_work_offline() {
     assert!(seen.borrow().is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn gltf_external_buffer_offline_cache_and_credentials() {
+    const GLTF: &[u8] = br#"{"asset":{"version":"2.0"},"buffers":[{"uri":"part.bin","byteLength":36}],"bufferViews":[{"buffer":0,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"type":"VEC3","count":3}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}]}"#;
+    let mut data = Vec::new();
+    for x in [0f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
+        data.extend(x.to_le_bytes());
+    }
+    let (t, seen) = script(vec![
+        ok(GLTF),
+        Step::Reply(
+            200,
+            None,
+            Box::new(move || Box::new(Cursor::new(data.clone()))),
+        ),
+    ]);
+    let dir = temp("gltf-bin");
+    let url = "https://cdn.test/models/part.gltf";
+    let fresh = || ReadOutcome {
+        board: Board {
+            components: vec![part("U1", url)],
+            ..Board::default()
+        },
+        notes: vec![],
+        models: vec![],
+        fonts: vec![],
+    };
+    let d = Downloader::new(Box::new(t), Some(dir.clone()), true, Limits::default());
+    let mut a = fresh();
+    let notes = resolve(&mut a, &d);
+    assert_eq!(a.models.len(), 1);
+    assert!(notes.iter().any(|n| n.severity == Severity::Warning));
+    assert_eq!(seen.borrow()[1].0, "https://cdn.test/models/part.bin");
+    let (t, seen) = script(vec![]);
+    let d = Downloader::new(Box::new(t), Some(dir.clone()), false, Limits::default());
+    let mut b = fresh();
+    resolve(&mut b, &d);
+    assert_eq!(a.models, b.models);
+    assert!(seen.borrow().is_empty());
+    let mut c = fresh();
+    if let ModelSource::External { file, .. } = &mut c.board.components[0].models[0].source {
+        *file = "https://user@cdn.test/part.gltf".into();
+    }
+    let notes = resolve(&mut c, &d);
+    assert!(c.models.is_empty());
+    assert!(notes.iter().any(|n| n.message.contains("user name")));
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -11,8 +11,8 @@
 //! - a content-addressed cache in the platform cache folder (`dutchman/models`), the file named
 //!   by the SHA-256 of the URL and holding the bytes; a URL is fetched once, then read from the
 //!   cache, which is used even when downloads are off;
-//! - STEP and Wavefront OBJ models are accepted. OBJ materials use the same download rules;
-//!   open meshes are retained as shells, with a note. GLB and WRL keep generic bodies.
+//! - STEP, OBJ, GLB/glTF and STL models are accepted. OBJ materials and glTF buffers
+//!   use the same download rules; open meshes remain shells with a note. WRL keeps generic bodies.
 //!
 //! Any failure leaves the model unresolved: the part gets its generic body and a note says the
 //! model at that host could not be downloaded. Nothing is cached for a failure.
@@ -493,23 +493,46 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
             });
             break;
         }
-        let result = downloader
-            .resource(url, |b| is_step(b) || crate::obj::parse(b).is_ok())
-            .and_then(|bytes| {
-                total = total.saturating_add(bytes.len());
-                if total > MAX_TOTAL_BYTES {
-                    Err(Why::TooBig)
-                } else {
-                    Ok(bytes)
-                }
-            });
+        let result = downloader.resource(url, |_| true).and_then(|bytes| {
+            total = total.saturating_add(bytes.len());
+            if total > MAX_TOTAL_BYTES {
+                Err(Why::TooBig)
+            } else {
+                Ok(bytes)
+            }
+        });
         match result {
             Ok(bytes) => {
                 let step = if is_step(&bytes) {
                     bytes
                 } else {
                     let converted = (|| -> Result<_, String> {
-                        let obj = crate::obj::parse(&bytes)?;
+                        let path = url
+                            .split(['?', '#'])
+                            .next()
+                            .unwrap_or(url)
+                            .to_ascii_lowercase();
+                        let obj = if bytes.starts_with(b"glTF")
+                            || path.ends_with(".gltf")
+                            || bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{')
+                        {
+                            crate::gltf::parse(&bytes, |uri| {
+                                let target =
+                                    redirect_target(url, uri).ok_or("invalid glTF buffer URL")?;
+                                let data = downloader
+                                    .resource(&target, |_| true)
+                                    .map_err(|why| format!("glTF buffer unavailable: {why}"))?;
+                                total = total.saturating_add(data.len());
+                                if total > MAX_TOTAL_BYTES {
+                                    return Err("glTF buffer byte budget exceeded".into());
+                                }
+                                Ok(data)
+                            })?
+                        } else if path.ends_with(".stl") {
+                            crate::stl::parse(&bytes)?
+                        } else {
+                            crate::obj::parse(&bytes)?
+                        };
                         let mut colors = obj.colors.clone();
                         for library in &obj.libraries {
                             let target =
@@ -541,7 +564,7 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
                             notes.push(Note {
                                 severity: Severity::Dropped,
                                 message: format!(
-                                    "OBJ: {} unsupported records omitted",
+                                    "Mesh: {} unsupported records/properties omitted (textures, opacity, animations, sparse accessors, extensions, non-triangle modes; STL uses default gray)",
                                     obj.skipped
                                 ),
                             });
@@ -551,7 +574,7 @@ pub fn resolve(outcome: &mut ReadOutcome, downloader: &Downloader) -> Vec<Note> 
                     match converted {
                         Ok((step, open, missing)) => {
                             if open > 0 {
-                                notes.push(Note { severity: Severity::Warning, message: format!("OBJ model at {}: {open} non-closed mesh piece(s) retained as shells", host_of(url)) });
+                                notes.push(Note { severity: Severity::Warning, message: format!("Mesh model at {}: {open} non-closed mesh piece(s) retained as shells", host_of(url)) });
                             }
                             if missing > 0 {
                                 notes.push(Note { severity: Severity::Warning, message: format!("OBJ: {missing} faces reference unavailable diffuse materials") });

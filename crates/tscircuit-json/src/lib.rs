@@ -752,7 +752,7 @@ impl Reader {
                 ))
             })
             .collect();
-        // Unsupported web mesh formats keep the generic body.
+        // WRL web meshes keep the generic body.
         let mut mesh_only = Vec::new();
         let is_web = |file: &str| {
             let head = file.get(..8).unwrap_or(file).to_ascii_lowercase();
@@ -760,24 +760,33 @@ impl Reader {
         };
         for part in &mut components {
             if let Some(cad) = cad_by_name.get(part.designator.as_str()) {
-                // Prefer OBJ as the viewer does; STEP is used when OBJ is absent.
+                // Preserve OBJ then STEP preference; new mesh formats follow.
                 let file = [
                     "model_obj_url",
                     "model_step_url",
-                    "model_wrl_url",
                     "model_glb_url",
+                    "model_gltf_url",
+                    "model_stl_url",
+                    "model_wrl_url",
                 ]
                 .into_iter()
-                .find_map(|key| {
-                    text(cad, key)
-                        .filter(|f| key == "model_step_url" || key == "model_obj_url" || !is_web(f))
-                });
+                .find_map(|key| text(cad, key).filter(|f| key != "model_wrl_url" || !is_web(f)));
                 if let Some(file) = file {
                     // CAD placement can differ from the pad envelope's center and angle.
                     // Express its frame relative to the neutral component frame.
                     let position = point(cad, "position").unwrap_or(part.at);
                     let rotation = cad.get("rotation");
-                    let obj_frame = text(cad, "model_obj_url") == Some(file);
+                    let obj_frame = [
+                        "model_obj_url",
+                        "model_glb_url",
+                        "model_gltf_url",
+                        "model_stl_url",
+                    ]
+                    .into_iter()
+                    .any(|k| text(cad, k) == Some(file));
+                    let gltf_frame = ["model_glb_url", "model_gltf_url"]
+                        .into_iter()
+                        .any(|k| text(cad, k) == Some(file));
                     let rz = rotation
                         .and_then(|r| angle(r, "z"))
                         .unwrap_or(part.rotation_deg);
@@ -787,17 +796,26 @@ impl Reader {
                     let side = if part.side == Side::Bottom { -1.0 } else { 1.0 };
                     let origin = cad.get("model_origin_position");
                     let ox = origin.and_then(|p| length(p, "x")).unwrap_or(0.0);
-                    let oy = origin.and_then(|p| length(p, "y")).unwrap_or(0.0);
+                    let oy = origin.and_then(|p| length(p, "y")).unwrap_or(0.0)
+                        * if text(cad, "model_stl_url") == Some(file) {
+                            -1.0
+                        } else {
+                            1.0
+                        };
                     let oz = origin.and_then(|p| length(p, "z")).unwrap_or(0.0);
                     let rx = rotation.and_then(|r| angle(r, "x")).unwrap_or(
-                        if obj_frame && rotation.is_none() && part.side == Side::Bottom {
+                        if obj_frame
+                            && !gltf_frame
+                            && rotation.is_none()
+                            && part.side == Side::Bottom
+                        {
                             180.0
                         } else {
                             0.0
                         },
                     );
                     let ry = rotation.and_then(|r| angle(r, "y")).unwrap_or(
-                        if part.side == Side::Bottom && !obj_frame {
+                        if part.side == Side::Bottom && (!obj_frame || gltf_frame) {
                             180.0
                         } else {
                             0.0
@@ -868,11 +886,13 @@ impl Reader {
                             elevation - origin[2],
                         ],
                         rotation_deg: local_rotation,
-                        scale: [1.0; 3],
+                        scale: [length(cad, "model_unit_to_mm_scale_factor")
+                            .filter(|s| *s > 0.0)
+                            .unwrap_or(1.0); 3],
                         color: None,
                         opacity: None,
                     });
-                } else if ["model_wrl_url", "model_obj_url", "model_glb_url"]
+                } else if ["model_wrl_url"]
                     .into_iter()
                     .any(|key| text(cad, key).is_some_and(is_web))
                 {
@@ -886,7 +906,7 @@ impl Reader {
             self.notes.push(Note {
                 severity: Severity::Info,
                 message: format!(
-                    "{} component(s) link only to a mesh model (GLB or WRL), which is not \
+                    "{} component(s) link only to a WRL mesh model, which is not \
                      converted, so each uses its generic body: {}{}",
                     mesh_only.len(),
                     shown.join(", "),

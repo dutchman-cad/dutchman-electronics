@@ -629,7 +629,7 @@ fn a_component_carries_the_kind_the_source_gives() {
 }
 
 #[test]
-fn obj_is_preferred_over_step_and_glb_uses_the_generic_body() {
+fn obj_is_preferred_over_step_and_glb_is_linked() {
     let part = |n: u32, cad: &str| {
         format!(
             r#"{{"type":"source_component","source_component_id":"s{n}","name":"U{n}","ftype":"simple_chip"}},
@@ -658,14 +658,11 @@ fn obj_is_preferred_over_step_and_glb_uses_the_generic_body() {
     };
     assert_eq!(link("U1").as_deref(), Some("https://cdn.test/a/1.obj"));
     assert_eq!(link("U2").as_deref(), Some("https://cdn.test/a/2.obj"));
-    assert_eq!(link("U3"), None);
+    assert_eq!(link("U3").as_deref(), Some("https://cdn.test/a/3.glb"));
     // A local mesh is still linked, as before.
     assert_eq!(link("U4").as_deref(), Some("local/4.obj"));
     assert_eq!(link("U5"), None);
-    assert!(has_note(
-        &o,
-        "1 component(s) link only to a mesh model (GLB or WRL), which is not converted"
-    ));
+    assert!(!has_note(&o, "link only to"));
     // U5 has no model at all, and that is the Dropped note's; the mesh-only two are not in it.
     assert!(has_note(
         &o,
@@ -1082,4 +1079,40 @@ fn brep_pours_keep_their_holes_and_arcs_and_an_uncovered_pour_is_bare() {
     assert_eq!(o.board.mask_openings.len(), 1);
     assert_eq!(o.board.mask_openings[0].side, Side::Bottom);
     assert!(!has_note(&o, "pcb_copper_pour"), "{:?}", o.notes);
+}
+
+#[test]
+fn new_mesh_links_keep_preference_units_and_stl_origin_frame() {
+    for (field, url, expected_y) in [
+        ("model_glb_url", "part.glb", -2.),
+        ("model_gltf_url", "part.gltf", -2.),
+        ("model_stl_url", "part.stl", 2.),
+    ] {
+        let o = with(&format!(
+            r#"
+        {{"type":"source_component","source_component_id":"s","name":"U1"}},
+        {{"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{{"x":0,"y":0}},"rotation":0,"layer":"top"}},
+        {{"type":"cad_component","source_component_id":"s","pcb_component_id":"p","{field}":"https://example.test/{url}","model_unit_to_mm_scale_factor":2,"model_origin_position":{{"x":1,"y":2,"z":3}}}}
+        "#
+        ));
+        let m = &o.board.components[0].models[0];
+        assert_eq!(m.scale, [2.; 3]);
+        assert!(close(m.offset[1], expected_y));
+        assert!(close(m.offset[0], -1.));
+        assert!(close(m.offset[2], -3.));
+        assert!(!has_note(&o, "which is not converted"));
+    }
+}
+
+#[test]
+fn wrl_stays_on_generic_body_with_an_explicit_note() {
+    let o = with(
+        r#"
+        {"type":"source_component","source_component_id":"s","name":"U1"},
+        {"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{"x":0,"y":0},"rotation":0,"layer":"top"},
+        {"type":"cad_component","source_component_id":"s","pcb_component_id":"p","model_wrl_url":"https://example.test/part.wrl","footprinter_string":"soic8"}
+    "#,
+    );
+    assert!(o.board.components[0].models.is_empty());
+    assert!(has_note(&o, "link only to a WRL mesh model"));
 }
