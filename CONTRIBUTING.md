@@ -85,24 +85,33 @@ Making boards with a script inside Altium is better than by hand: the script hol
 
 ### Compare an Altium STEP export
 
-We need Altium's own export of our CC0 test boards to check layer geometry.
-Open one of these boards in Altium, choose **File » Export » STEP 3D**, and
-turn on all available layer options (copper, solder mask and overlay/silkscreen
-on both sides, plus inner copper where offered). Keep the board's coordinates
-and record the Altium version and selected options beside the export.
-Save it as `<board>.step` under `crates/altium-pcbdoc/tests/boards/altium-step/`.
-Only export boards we made and released under CC0; never use customer or vendor samples.
+We use Altium's STEP export to check the board solid and placed component
+bodies of our CC0 test boards. In Altium Designer **26.12.2**, the STEP export
+contains the board with drilled holes and component bodies, **no copper, solder
+mask, or silkscreen layers**. We do not ask for layer switches: this dialog does
+not offer the layer export options used by KiCad's STEP exporter.
 
-We can then run:
+Open our board, choose **File » Export » STEP 3D**, and include the board and all
+component bodies. Record the dialog's board/component selection, any component
+filtering or model substitution, coordinate origin, Altium version, and the exact
+option labels/values (or a screenshot) beside the export. Dialog labels can vary
+by version; we have not established an exhaustive option list from a recorded
+26.12.2 dialog. Keep drilled holes, slots, square holes and cutouts; keep the same
+origin as the package and use the board's own bodies (`--bodies file`) when
+making the package. A standard replacement body is not an exporter reference.
+Save the STEP under `crates/altium-pcbdoc/tests/boards/altium-step/` and document
+all expected numbers in its README.txt. Only export boards we made and released
+under CC0; never use customer or vendor samples.
 
 ```sh
-python3 tools/layer-compare/layers.py crates/altium-pcbdoc/tests/boards/one-track.PcbDoc --ref-step crates/altium-pcbdoc/tests/boards/altium-step/one-track.step --package output/one-track
+python3 tools/layer-compare/layers.py crates/altium-pcbdoc/tests/boards/one-resistor.PcbDoc --mode body --ref-step crates/altium-pcbdoc/tests/boards/altium-step/one-resistor.step --package output/one-resistor
 ```
 
-See [the layer comparison tool](tools/layer-compare/README.md) for installation,
-package creation, batch tables and `--dump-tree`. The Altium mapping remains
-provisional until we inspect the first real export; self-comparison is not
-validation against Altium.
+This checks both board faces' outline and opening boundaries, thickness, opening
+counts and centers/sizes, and component placements, rotations and bounding boxes.
+It does not validate layers or certify the original board reader. See
+[the comparison tool](tools/layer-compare/README.md) for package-to-package checks,
+limits, named STEP assemblies, and `--dump-tree` inspection.
 
 ### KiCad test boards
 
