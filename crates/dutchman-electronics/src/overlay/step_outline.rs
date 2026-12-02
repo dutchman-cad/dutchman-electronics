@@ -1266,7 +1266,7 @@ mod tests {
         assert_eq!(c.points.len(), 36);
         let r = Ring { points: &c.points };
         let edges = r
-            .edges(&(0..=c.points.len()).collect::<Vec<_>>(), c.seam)
+            .edges(&(0..=c.points.len()).collect::<Vec<_>>(), c.seam, false)
             .unwrap();
         // The broad lower circle in KiCad's STEP: measured center, radius, and both ends.
         assert!(edges.iter().enumerate().any(|(i, edge)| {
