@@ -526,6 +526,8 @@ pub enum Graphic {
 pub struct Text {
     /// Draw the glyphs as openings in a filled text box (inverted silkscreen).
     pub knockout: bool,
+    /// Explicit background in board coordinates for inverted text. None fits the glyph bounds.
+    pub knockout_frame: Option<Contour>,
     pub layer: usize,
     pub at: Point,
     pub content: String,

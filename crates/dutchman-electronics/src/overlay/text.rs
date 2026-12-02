@@ -1195,6 +1195,7 @@ mod tests {
                 width: 0.2,
                 font: board_model::StrokeFont::Default,
             },
+            knockout_frame: None,
             knockout: false,
             component: None,
         }

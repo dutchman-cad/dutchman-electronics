@@ -138,6 +138,7 @@ fn board(vias: usize) -> Board {
                 width: 0.15,
                 font: StrokeFont::SansSerif,
             },
+            knockout_frame: None,
             knockout: false,
             component: None,
         });

@@ -8,7 +8,7 @@ fn boxes_keep_geometry_and_text_frames() {
     let out = KiCad
         .read(include_bytes!("boards/k10-text-box.kicad_pcb"))
         .unwrap();
-    assert_eq!(out.board.texts.len(), 8);
+    assert_eq!(out.board.texts.len(), 9);
     assert!(
         !out.notes.iter().any(|n| n.message.contains("text box")),
         "{:?}",
@@ -16,7 +16,10 @@ fn boxes_keep_geometry_and_text_frames() {
     );
     for t in &out.board.texts {
         assert!((t.wrap_width.unwrap() - 14.0).abs() < 0.001);
-        assert_eq!(out.board.layers[t.layer].name, "F.SilkS");
+        assert!(matches!(
+            out.board.layers[t.layer].name.as_str(),
+            "F.SilkS" | "F.Cu"
+        ));
     }
     let left = out
         .board
@@ -82,7 +85,7 @@ fn boxes_keep_geometry_and_text_frames() {
             .iter()
             .filter(|g| matches!(g, Graphic::Area { .. }))
             .count(),
-        8
+        7
     );
 }
 
@@ -106,18 +109,45 @@ fn malformed_boxes_are_reported() {
 }
 
 #[test]
-fn explicit_fill_uses_the_existing_area_path() {
-    let source = include_str!("boards/k10-text-box.kicad_pcb");
-    let source = source.replacen("(border no)", "(border no) (fill solid)", 1);
-    let out = KiCad.read(source.as_bytes()).unwrap();
-    assert_eq!(
-        out.board
-            .graphics
+fn native_background_uses_the_full_frame_on_silk_and_copper() {
+    let out = KiCad
+        .read(include_bytes!("boards/k10-text-box.kicad_pcb"))
+        .unwrap();
+    let filled: Vec<_> = out.board.texts.iter().filter(|t| t.knockout).collect();
+    assert_eq!(filled.len(), 2);
+    for (layer, x, y, height) in [
+        ("F.SilkS", 142.0, -104.0, 18.0),
+        ("F.Cu", 104.0, -150.0, 8.0),
+    ] {
+        let t = filled
             .iter()
-            .filter(|g| matches!(g, Graphic::Area { .. }))
-            .count(),
-        9
+            .find(|t| out.board.layers[t.layer].name == layer)
+            .unwrap();
+        let frame = t.knockout_frame.as_ref().unwrap();
+        assert_eq!(frame.segments.len(), 4);
+        assert!(frame
+            .segments
+            .iter()
+            .any(|s| matches!(s, board_model::Segment::Line { from, to }
+            if (from.x-x).abs() < 0.001 && (from.y-y).abs() < 0.001
+            && (to.x-x-16.0).abs() < 0.001 && (to.y-y).abs() < 0.001)));
+        assert!(frame
+            .segments
+            .iter()
+            .any(|s| matches!(s, board_model::Segment::Line { from, .. }
+            if (from.y-y+height).abs() < 0.001)));
+    }
+}
+
+#[test]
+fn unsupported_fill_token_is_reported() {
+    let source = include_str!("boards/k10-text-box.kicad_pcb").replacen(
+        "(border no)",
+        "(border no) (fill solid)",
+        1,
     );
+    let out = KiCad.read(source.as_bytes()).unwrap();
+    assert!(out.notes.iter().any(|n| n.message.contains("fill token")));
 }
 
 #[test]

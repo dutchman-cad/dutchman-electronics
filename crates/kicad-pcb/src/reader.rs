@@ -815,6 +815,7 @@ impl Reader {
             line_pitch,
             wrap_width: None,
             font: text_font,
+            knockout_frame: None,
             knockout: node.child("layer").is_some_and(|l| l.has_flag("knockout"))
                 || node.is_yes("knockout"),
             component: None,
@@ -935,21 +936,17 @@ impl Reader {
         let layer = self.layer_index(layer_name)?;
         let contour = outline::polygon(&points);
         let border = n.is_yes("border");
-        let filled = n.is_yes("fill")
-            || n.child("fill")
-                .is_some_and(|n| n.str_at(0) == Some("solid"));
-        if border || filled {
+        // Native text-box backgrounds are knockout text, not a separate fill token.
+        if n.child("fill").is_some() {
+            self.tally.add(
+                Severity::Dropped,
+                "text box fill token(s) not accepted by KiCad",
+            );
+        }
+        if border {
             let shape = Shape::Poly(contour);
             match self.layers.get(layer)?.kind {
                 LayerKind::Silkscreen => {
-                    if filled {
-                        self.graphics.push(Graphic::Area {
-                            layer,
-                            contour: outline::polygon(&points),
-                            holes: Vec::new(),
-                            owner: name.map(str::to_string),
-                        });
-                    }
                     if border && pen > 0.0 {
                         let (contour, holes) = text_box_border(*a, u, v, width, height, pen);
                         self.graphics.push(Graphic::Area {
@@ -960,9 +957,7 @@ impl Reader {
                         });
                     }
                 }
-                LayerKind::Copper => {
-                    self.copper_shape(layer, shape, if border { pen } else { 0.0 }, filled)
-                }
+                LayerKind::Copper => self.copper_shape(layer, shape, pen, false),
                 _ => self.tally.add(
                     Severity::Dropped,
                     "text box border(s) on an unsupported layer",
@@ -1024,6 +1019,9 @@ impl Reader {
         );
         if let Some(text) = self.texts.get_mut(before) {
             text.rotation_deg = angle;
+            if text.knockout {
+                text.knockout_frame = Some(outline::polygon(&points));
+            }
             text.wrap_width = Some(width - left - right);
             text.line_pitch = Some(KICAD_LINE_PITCH * spacing);
         }

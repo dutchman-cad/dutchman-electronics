@@ -3,7 +3,8 @@ Original test board made for Dutchman Electronics. Released under CC0 1.0 (publi
 We made this original board with fixtures/kicad/build_k10_text_box.py and KiCad 10.0.8.
 KiCad page coordinates below are in millimeters, Y down.
 Outline: (100,100) to (190,160), 90 by 60 mm; thickness 1.6 mm, default core 1.51 mm.
-All eight boxes are on F.SilkS, 16 by 18 mm before rotation.
+Cells 0 through 7 are on F.SilkS, 16 by 18 mm before rotation.
+Cell 8 is on F.Cu, (104,150) to (120,158), 16 by 8 mm, H, right justified.
 All have margins left/top/right/bottom = 1/1/1/1 mm, giving 14 mm available width.
 Text size: 2 by 2 mm; thickness: 0.2 mm; stroke font; vertical justification: center.
 Every enabled border is solid and 0.3 mm wide, centered on the four box edges.
@@ -11,7 +12,7 @@ Every enabled border is solid and 0.3 mm wide, centered on the four box edges.
 Cells (index: start, end before rotation; text; horizontal justification):
 0: (104,104), (120,122); H; left; border enabled.
 1: (123,104), (139,122); H; center; border disabled.
-2: (142,104), (158,122); H; right; border enabled; filled background.
+2: (142,104), (158,122); H; right; border enabled; native knockout background.
 3: (161,114), (177,132); H; left; border enabled; rotated 30 degrees about its start.
 4: (104,129), (120,147); HH HH HH HH HH HH; center; border enabled.
 5: (123,129), (139,147); HH HH HH HH HH HH; right; border enabled.
@@ -19,10 +20,10 @@ Cells (index: start, end before rotation; text; horizontal justification):
 7: (161,129), (177,147); HH HH HH HH HH HH; center; border enabled;
    footprint TB1 at (140,140), so saved box corners are (21,-11), (37,7).
 
-Fill limitation: KiCad 10.0.8 does not save PCB_TEXTBOX.SetFillMode in the board file.
-We use a separate filled gr_rect with zero stroke, exactly matching cell 2, so the
-filled background survives saving and loading. We do not claim a native text-box fill
-was measured. Knockout is disabled on all boxes.
+Native background: cells 2 and 8 store (knockout yes). We write that token
+explicitly in the builder and re-save with kicad-cli pcb upgrade --force.
+KiCad 10.0.8 retains it. The stand-in gr_rect has been removed.
+All other boxes have knockout disabled.
 
 KiCad 10.0.8 measurements, December 2, 2026:
 We exported with kicad-cli pcb export step --include-silkscreen and measured planar
@@ -78,5 +79,25 @@ We keep nominal circular outer corners and full half-pen offsets in the neutral
 area. The isolated export's faceted outer sides differ by 0.002882 mm, within
 the comparison tolerance. Keeping only the isolated faceted extent at crossings
 would instead amplify this difference to 0.011136 mm.
-The seven enabled borders therefore become seven areas with holes, plus one
-filled background area. Enabling a second explicit fill yields nine areas.
+Native background probes, December 2, 2026 (KiCad 10.0.8):
+We removed only the stand-in rectangle and changed only cell 2 knockout no to yes.
+A separate copy changes only that cell's layer to F.Cu. Both copies were opened,
+re-saved with pcb upgrade --force, and exported as STEP with --include-silkscreen,
+--include-tracks, --include-pads and --include-zones.
+With knockout no, cell 2 has 20.1840677734 mm2 of border plus 1.0397090072 mm2
+of H ink. With knockout yes, the silk and copper each have 297.0343587662 mm2,
+bounds (141.852882,-122.147118) to (158.147118,-103.852882), and one H-shaped
+hole with bounds (155.301295,-114.014838) to (156.640310,-111.814838).
+The background occupies the full 16 by 18 mm box, not the text's ink bounds.
+The border overlaps it and extends outward by its half-width; it does not refill
+the H opening. Silk is a flat face at Z=1.585 mm; copper is Z=1.510..1.545 mm.
+We retain seven silk border areas; the native background and cutout travel with
+the neutral text's explicit frame. Cell 8 adds a copper border and native background.
+
+Direct (fill yes) and (fill solid) tokens inside a text box are both rejected by
+KiCad 10.0.8 on load: "Expecting locked, start, pts, angle, width, stroke, border,
+margins, knockout,layer, effects, render_cache, uuid or tstamp. Got 'fill'".
+We therefore report these unrecognized fill tokens instead of inventing support.
+The reader test area count changes from eight to seven because the stand-in
+rectangle is gone; two native backgrounds are now carried by knockout_frame.
+The text count changes from eight to nine because we added the copper probe.
