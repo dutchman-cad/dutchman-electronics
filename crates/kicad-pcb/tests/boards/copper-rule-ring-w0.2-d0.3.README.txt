@@ -1,0 +1,8 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We wrote this synthetic board with fixtures/kicad/copper_rule_probe.py.
+20 by 20 mm outline from (100,100) to (120,120), thickness 1.6 mm.
+Coordinates are millimeters, page Y down. Mask clearance 0 mm.
+Pad at (110,110), rotation 0 degrees, shape custom, size 0.5 by 0.5 mm; plated round drill 0.3 mm.
+Circle anchor diameter 0.5 mm; ring primitive radius 1.2 mm, width 0.2 mm.
+Written for measurement with KiCad 10.0.8; not yet saved or exported by KiCad.
