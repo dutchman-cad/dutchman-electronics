@@ -42,7 +42,7 @@ packaging uses those bytes. The CLI does this automatically.
 
 ## Models linked by URL
 
-A part can link an OBJ or STEP model by URL (`model_obj_url`, `model_step_url`). OBJ takes precedence, as in tscircuit’s viewer. We download it once, over `https` only, into the Dutchman
+A part can link OBJ, STEP, GLB, glTF or STL by URL (`model_obj_url`, `model_step_url`, `model_glb_url`, `model_gltf_url`, `model_stl_url`). We preserve OBJ then STEP preference, followed by GLB, glTF and STL. We download it once, over `https` only, into the Dutchman
 cache folder, and read it from there afterward:
 
 ```sh
@@ -51,11 +51,23 @@ dutchman-electronics read board.circuit.json --out parts --json --no-downloads
 
 `--no-downloads` (or `DUTCHMAN_NO_DOWNLOADS=1`) turns the download off; a model already in the cache is still used.
 The limits are 3 redirects, 50 MB and 30 seconds for one model, with no cookies or credentials. A model that cannot
-be had, and a part that links only GLB or WRL, gets the generic body of its footprint string and a note.
+be had, and a part that links only WRL, gets the generic body of its footprint string and a note.
 OBJ geometry becomes faceted STEP solids; non-closed pieces remain surface shells with a Degraded note.
 Diffuse colors come from inline materials or referenced MTL files, downloaded under the same rules.
 Textures, opacity, and unsupported records are reported when omitted. Geometry is limited to 100000 vertices,
 100000 faces, 256 corners per face, and 600000 corners in total. No new dependency is needed.
+GLB and JSON glTF 2.0 support triangle primitives, float positions, unsigned 8/16/32-bit
+indices, non-indexed geometry, scene node matrices and TRS, and baseColorFactor colors.
+Buffers may be embedded base64 data URIs or external resources (at most 16, 50 MB combined).
+External buffers use the same HTTPS/cache/offline rules as MTL files. We never fetch textures.
+Required extensions (including Draco and meshopt) and sparse accessors cause fallback with a note;
+non-triangle primitives are omitted with a note. Textures, vertex colors, animation,
+skinning, morph targets and opacity are reported when omitted. Binary and ASCII STL use gray
+with a note. All meshes share OBJ's vertex/triangle limits and faceted STEP/shell conversion.
+We follow the installed MIT `circuit-json-to-gltf` 0.0.169 frame: GLB/glTF coordinates
+match OBJ; STL reverses model Y. Model units default to millimeters, including glTF
+(the viewer does not apply glTF's standard meter conversion); `model_unit_to_mm_scale_factor`
+overrides that. Node transforms apply before CAD placement. WRL remains unsupported.
 The rules are on one page in [privacy](privacy.md).
 
 Rust callers pass a `download::Downloader` in `Selection::downloads`; without one nothing is downloaded and no cache

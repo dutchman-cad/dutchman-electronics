@@ -2,6 +2,7 @@
 use board_step::MeshFace;
 use std::collections::BTreeMap;
 
+#[derive(Debug)]
 pub struct Obj {
     pub faces: Vec<(Vec<[f64; 3]>, String)>,
     pub libraries: Vec<String>,
