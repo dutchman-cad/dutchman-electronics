@@ -1782,6 +1782,7 @@ fn components_with_limit(
             } else {
                 unique_name(&mut used, &format!("{name} body {}", k.saturating_add(1)))
             };
+            let source = crate::linked::model_source(model);
             let adjusted = replacement.as_ref().and_then(|found| {
                 p.models
                     .first()
@@ -1792,7 +1793,6 @@ fn components_with_limit(
                 .and_then(|id| body_part(model, &body_name, &id, &frame, group, &mut placed.notes));
             match outcome {
                 Ok(mut part) => {
-                    let source = crate::linked::model_source(model);
                     component_source.get_or_insert(source);
                     if let Some(map) = part.as_object_mut() {
                         map.insert(
@@ -4633,8 +4633,11 @@ mod tests {
                 assert_eq!(names(&file), ["U1", "U1 body 2"]);
                 assert_eq!(names(&standard), ["U1", "U1 leads", "U1 body 2"]);
                 assert_eq!(standard.sources.get("standard"), Some(&1));
+                assert_eq!(file.sources.get("board"), Some(&1));
                 assert!(standard.missing_models.is_empty());
                 let extra = standard.parts.last().unwrap();
+                assert_eq!(extra["model_source"], "board");
+                assert_eq!(extra["model_source"], file.parts[1]["model_source"]);
                 assert_eq!(extra["color"], "#ffffff");
                 assert_eq!(extra["opacity"], 0.8);
                 assert_eq!(extra["group"], file.parts[1]["group"]);
