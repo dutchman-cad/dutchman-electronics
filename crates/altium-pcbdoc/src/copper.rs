@@ -696,12 +696,13 @@ fn keepout_notes(
 }
 
 /// Reads the tracks from `/Tracks6/Data`: those on copper layers as copper, those on the overlay
-/// layers into `graphics`.
+/// layers into `graphics`, and those on solder layers into mask openings.
 pub(crate) fn tracks(
     data: &[u8],
     layers: &mut CopperLayers,
     components: &Components,
     graphics: &mut Vec<Graphic>,
+    mask_openings: &mut Vec<board_model::MaskOpening>,
     notes: &mut Vec<Note>,
 ) -> Result<Vec<CopperItem>, String> {
     let mut items = Vec::new();
@@ -729,6 +730,12 @@ pub(crate) fn tracks(
                 width,
                 net,
             });
+        } else if let Some(side) = solder_mask_side(&layers.name(layer_number)) {
+            skipped.with_net += usize::from(net.is_some());
+            mask_openings.extend(
+                board_model::MaskOpening::stroke(side, Segment::Line { from, to }, width)
+                    .map_err(|e| e.to_string())?,
+            );
         } else if let Some(layer) = layers.overlay_layer(layer_number) {
             graphics.push(Graphic::Line {
                 layer,
@@ -1170,12 +1177,13 @@ impl OwnMasks {
 }
 
 /// Reads the arcs from `/Arcs6/Data`: those on copper layers as track arcs, those on the overlay
-/// layers into `graphics`.
+/// layers into `graphics`, and those on solder layers into mask openings.
 pub(crate) fn arcs(
     data: &[u8],
     layers: &mut CopperLayers,
     components: &Components,
     graphics: &mut Vec<Graphic>,
+    mask_openings: &mut Vec<board_model::MaskOpening>,
     notes: &mut Vec<Note>,
 ) -> Result<Vec<CopperItem>, String> {
     let mut items = Vec::new();
@@ -1194,6 +1202,24 @@ pub(crate) fn arcs(
             None
         });
         if skipped.keepout(layers, layer_number, body) || skipped.on_plane(layers, layer_number) {
+            continue;
+        }
+        if let Some(side) = solder_mask_side(&layers.name(layer_number)) {
+            skipped.with_net += usize::from(net.is_some());
+            mask_openings.extend(
+                board_model::MaskOpening::stroke(
+                    side,
+                    Segment::Arc {
+                        center,
+                        radius,
+                        start_deg,
+                        end_deg,
+                        clockwise: false,
+                    },
+                    width,
+                )
+                .map_err(|e| e.to_string())?,
+            );
             continue;
         }
         let Some(layer) = layers.copper_index(layer_number) else {
@@ -1319,11 +1345,13 @@ pub(crate) fn vias(
 /// Reads the fills from `/Fills6/Data` as rectangular copper regions, and those on an overlay
 /// layer as filled silkscreen areas (`overlay-region-fill`). A rotated fill is the rectangle of
 /// its two corners turned counter-clockwise about its center (`one-rotated-fill`).
+/// Fills on solder layers become mask openings on that side.
 pub(crate) fn fills(
     data: &[u8],
     layers: &mut CopperLayers,
     components: &Components,
     graphics: &mut Vec<Graphic>,
+    mask_openings: &mut Vec<board_model::MaskOpening>,
     notes: &mut Vec<Note>,
 ) -> Result<Vec<CopperItem>, String> {
     let mut items = Vec::new();
@@ -1352,6 +1380,14 @@ pub(crate) fn fills(
             y: center.y + (p.x - center.x) * sin + (p.y - center.y) * cos,
         };
         let corners = [a, Point { x: b.x, y: a.y }, b, Point { x: a.x, y: b.y }].map(turn);
+        if let Some(side) = solder_mask_side(&layers.name(layer_number)) {
+            mask_openings.push(board_model::MaskOpening {
+                side,
+                contour: closed(&corners),
+                holes: Vec::new(),
+            });
+            continue;
+        }
         let Some(layer) = layers.copper_index(layer_number) else {
             match layers.overlay_layer(layer_number) {
                 Some(layer) => graphics.push(Graphic::Area {
@@ -1803,9 +1839,16 @@ mod tests {
         let mut l = top_only();
         let (mut graphics, mut notes) = (Vec::new(), Vec::new());
         let none = Components::default();
-        assert!(tracks(&data, &mut l, &none, &mut graphics, &mut notes)
-            .unwrap()
-            .is_empty());
+        assert!(tracks(
+            &data,
+            &mut l,
+            &none,
+            &mut graphics,
+            &mut Vec::new(),
+            &mut notes
+        )
+        .unwrap()
+        .is_empty());
         let [Graphic::Line { layer, owner, .. }] = graphics.as_slice() else {
             panic!("{graphics:?}");
         };
@@ -1868,7 +1911,15 @@ mod tests {
         }));
         let (mut graphics, mut notes) = (Vec::new(), Vec::new());
         let none = Components::default();
-        let items = arcs(&data, &mut l, &none, &mut graphics, &mut notes).unwrap();
+        let items = arcs(
+            &data,
+            &mut l,
+            &none,
+            &mut graphics,
+            &mut Vec::new(),
+            &mut notes,
+        )
+        .unwrap();
         assert_eq!(items.len(), 1);
         let severities: Vec<Severity> = notes.iter().map(|n| n.severity).collect();
         assert!(severities.contains(&Severity::Dropped), "{notes:?}");
@@ -1891,6 +1942,7 @@ mod tests {
             &mut m,
             &none,
             &mut g,
+            &mut Vec::new(),
             &mut notes
         )
         .is_err());
@@ -1899,6 +1951,7 @@ mod tests {
             &mut m,
             &none,
             &mut g,
+            &mut Vec::new(),
             &mut notes
         )
         .is_err());
@@ -1929,6 +1982,7 @@ mod tests {
             &mut m,
             &none,
             &mut g,
+            &mut Vec::new(),
             &mut notes
         )
         .is_err());
@@ -1944,6 +1998,7 @@ mod tests {
             &mut m,
             &none,
             &mut g,
+            &mut Vec::new(),
             &mut notes
         )
         .is_err());
@@ -1953,6 +2008,7 @@ mod tests {
             &mut m,
             &none,
             &mut g,
+            &mut Vec::new(),
             &mut notes
         )
         .is_err());
@@ -1961,13 +2017,118 @@ mod tests {
             &mut m,
             &none,
             &mut g,
+            &mut Vec::new(),
             &mut notes
         )
         .is_err());
-        assert!(tracks(&[0x42], &mut m, &none, &mut g, &mut notes)
-            .unwrap()
-            .is_empty());
+        assert!(
+            tracks(&[0x42], &mut m, &none, &mut g, &mut Vec::new(), &mut notes)
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(notes.last().map(|n| n.severity), Some(Severity::Dropped));
+    }
+
+    /// We reuse the saved CC0 primitives and change only the layer classification in
+    /// memory. This tests routing, without claiming an Altium-drawn solder track fixture.
+    #[test]
+    fn solder_primitives_become_openings_on_the_named_side(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use std::io::Read;
+        for (file, stream, kind) in [
+            ("one-track.PcbDoc", "/Tracks6/Data", TRACK_RECORD),
+            ("one-arc.PcbDoc", "/Arcs6/Data", ARC_RECORD),
+            ("one-rotated-fill.PcbDoc", "/Fills6/Data", FILL_RECORD),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/boards")
+                .join(file);
+            let mut cf = cfb::open(path)?;
+            let mut data = Vec::new();
+            cf.open_stream(stream)?.read_to_end(&mut data)?;
+            for (name, side) in [("Top Solder", Side::Top), ("Bottom Solder", Side::Bottom)] {
+                let mut layers = top_only();
+                // The primitive remains unchanged; we classify its existing layer as solder.
+                layers.names[1] = Some(name.into());
+                layers.by_number[1] = None;
+                let (mut graphics, mut openings, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+                let components = Components::default();
+                let items = match kind {
+                    TRACK_RECORD => tracks(
+                        &data,
+                        &mut layers,
+                        &components,
+                        &mut graphics,
+                        &mut openings,
+                        &mut notes,
+                    )?,
+                    ARC_RECORD => arcs(
+                        &data,
+                        &mut layers,
+                        &components,
+                        &mut graphics,
+                        &mut openings,
+                        &mut notes,
+                    )?,
+                    _ => fills(
+                        &data,
+                        &mut layers,
+                        &components,
+                        &mut graphics,
+                        &mut openings,
+                        &mut notes,
+                    )?,
+                };
+                assert!(items.is_empty() && graphics.is_empty());
+                assert!(!openings.is_empty(), "{file}");
+                assert!(openings
+                    .iter()
+                    .all(|o| o.side == side && o.holes.is_empty()));
+                assert!(
+                    !notes.iter().any(|n| n.severity == Severity::Dropped),
+                    "{notes:?}"
+                );
+                // We use README numbers, with the saved coordinates allowed 0.001 mm.
+                let near = |a: f64, b: f64| (a - b).abs() < 0.001;
+                match kind {
+                    TRACK_RECORD => {
+                        let caps: Vec<_> = openings[0]
+                            .contour
+                            .segments
+                            .iter()
+                            .filter_map(|s| match s {
+                                Segment::Arc { center, radius, .. } => Some((*center, *radius)),
+                                _ => None,
+                            })
+                            .collect();
+                        assert_eq!(caps.len(), 2);
+                        assert!(caps.iter().all(|(c, r)| near(c.y, 15.0) && near(*r, 0.25)));
+                        assert!(near(caps[0].0.x, 20.0) && near(caps[1].0.x, 10.0));
+                    }
+                    ARC_RECORD => {
+                        assert!(
+                            matches!(openings[0].contour.segments[0], Segment::Arc { center, radius, start_deg, end_deg, clockwise: false } if near(center.x, 25.0) && near(center.y, 15.0) && near(radius, 5.25) && near(start_deg, 0.0) && near(end_deg, 90.0))
+                        );
+                    }
+                    _ => {
+                        // We rotate (20,10)..(30,20) by 30 degrees about (25,15).
+                        let corners = [
+                            (23.169873, 8.169873),
+                            (31.830127, 13.169873),
+                            (26.830127, 21.830127),
+                            (18.169873, 16.830127),
+                        ];
+                        assert_eq!(openings[0].contour.segments.len(), 4);
+                        for (s, (x, y)) in openings[0].contour.segments.iter().zip(corners) {
+                            assert!(
+                                matches!(s, Segment::Line { from, .. } if near(from.x, x) && near(from.y, y))
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The geometry block of every pad on a test board, sorted by x.
