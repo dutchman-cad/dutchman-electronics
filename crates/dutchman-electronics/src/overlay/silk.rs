@@ -231,6 +231,7 @@ pub(super) fn arc_stroke(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
     use geo::{Area, BoundingRect};
@@ -305,6 +306,51 @@ mod tests {
             .map(|p| (p.x - 110.0).hypot(p.y + 110.0))
             .unwrap();
         assert!((radius - 0.904355).abs() < 0.000001);
+    }
+
+    #[test]
+    fn quarter_arc_keeps_band_and_cap_annotations() {
+        // silkscreen.README.txt: radius 3, width 0.2, center (120, -108).
+        // Outer radius = 3 + 0.2/2; cap radius = 0.2/2. The inner
+        // polygon follows the existing half-step expansion of 3 - 0.2/2.
+        let scope = super::super::arcs::Scope::new();
+        let geometry = Geometry {
+            chord: 0.00001,
+            min_sides: super::super::MIN_CIRCLE_SIDES,
+            pad_sides: super::super::MIN_CIRCLE_SIDES,
+        };
+        let ink = arc_stroke(
+            &geometry,
+            Point {
+                x: 120.0,
+                y: -108.0,
+            },
+            3.0,
+            0.0,
+            90.0,
+            0.2,
+        );
+        let (sources, over) = scope.finish();
+        assert!(!over);
+        let areas = super::super::areas_with_arcs(&geo::MultiPolygon(ink), Some(&sources));
+        let arcs = areas[0]["outer_arcs"].as_array().unwrap();
+        assert_eq!(arcs.len(), 4);
+        let expected = [
+            ([120.0, -108.0], 3.1),
+            ([120.0, -108.0], 2.9 / (PI / sides(2.9) as f64).cos()),
+            ([123.0, -108.0], 0.1),
+            ([120.0, -105.0], 0.1),
+        ];
+        for (center, radius) in expected {
+            assert!(
+                arcs.iter().any(|a| {
+                    (a["center"][0].as_f64().unwrap() - center[0]).abs() < 1e-6
+                        && (a["center"][1].as_f64().unwrap() - center[1]).abs() < 1e-6
+                        && (a["radius"].as_f64().unwrap() - radius).abs() < 1e-6
+                }),
+                "missing circle {center:?}, radius {radius}"
+            );
+        }
     }
 
     #[test]
