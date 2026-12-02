@@ -450,28 +450,116 @@ fn a_hull_of_a_box_is_the_box_and_a_cut_corner_is_one_plane() {
         .all(|c| c[0] + c[1] <= 1.0 + 1e-9));
 }
 
-#[test]
-fn a_dimple_moves_into_the_top_face_or_is_left_out_with_a_note() -> Result<(), String> {
-    // SOIC-8's dimple is wanted at the body's edge, where the top face does not reach.
-    let body = body_for("soic8", "").ok_or("soic8")?;
-    let main = body.groups.first().ok_or("group")?;
-    let pits: usize = main
-        .shapes
+fn volume(faces: &[Vec<V3>]) -> f64 {
+    let mut volume = 0.0;
+    for face in faces {
+        for pair in face[1..].windows(2) {
+            let (a, b, c) = (face[0], pair[0], pair[1]);
+            volume += (a[0] * (b[1] * c[2] - b[2] * c[1])
+                + a[1] * (b[2] * c[0] - b[0] * c[2])
+                + a[2] * (b[0] * c[1] - b[1] * c[0]))
+                / 6.0;
+        }
+    }
+    volume
+}
+
+fn surface_distance(p: V3, faces: &[Vec<V3>]) -> f64 {
+    let sub = |a: V3, b: V3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: V3, b: V3| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    let cross = |a: V3, b: V3| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    faces
         .iter()
-        .map(|s| match s {
-            Shape::Polyhedron(p) => p.pits.len(),
-            _ => 0,
+        .map(|f| {
+            let mut n = [0.0; 3];
+            for (a, b) in f.iter().zip(f.iter().cycle().skip(1)) {
+                let c = cross(*a, *b);
+                for (v, delta) in n.iter_mut().zip(c) {
+                    *v += delta;
+                }
+            }
+            let len = dot(n, n).sqrt();
+            if len < 1e-12 {
+                return f64::INFINITY;
+            }
+            let n = n.map(|v| v / len);
+            let h = dot(sub(p, f[0]), n);
+            let q = [p[0] - h * n[0], p[1] - h * n[1], p[2] - h * n[2]];
+            let mut inside = true;
+            let mut edge_distance = f64::INFINITY;
+            for (a, b) in f.iter().zip(f.iter().cycle().skip(1)) {
+                let edge = sub(*b, *a);
+                inside &= dot(cross(edge, sub(q, *a)), n) >= -1e-9;
+                let t = (dot(sub(p, *a), edge) / dot(edge, edge)).clamp(0.0, 1.0);
+                let near = [a[0] + t * edge[0], a[1] + t * edge[1], a[2] + t * edge[2]];
+                edge_distance = edge_distance.min(dot(sub(p, near), sub(p, near)).sqrt());
+            }
+            if inside {
+                h.abs()
+            } else {
+                edge_distance
+            }
         })
-        .sum();
-    assert_eq!(pits, 1);
-    assert!(body.notes.iter().any(|n| n.contains("dimple was moved")));
-    // A body too small for its dimple has none, and says so.
-    let mut small = ChipBody::new([0.0; 3], 0.4, 0.4, 0.5);
-    small.notch_radius = Some(0.3);
-    let mut notes = Vec::new();
-    small.solid(&mut notes).ok_or("small")?;
-    assert!(notes.iter().any(|n| n.contains("dimple")));
-    Ok(())
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn native_pits_match_volume_and_surface_without_moving() {
+    // Independent native source output; dimensions and derivation are beside the fixture.
+    let native: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/tsc-pits/native.json")).unwrap();
+    for case in native.as_array().unwrap() {
+        let footprint = case["footprint"].as_str().unwrap();
+        let expected: Vec<Vec<V3>> = serde_json::from_value(case["faces"].clone()).unwrap();
+        let body = body_for(footprint, "").unwrap();
+        assert!(body.notes.is_empty(), "{footprint}: {:?}", body.notes);
+        let Shape::Polyhedron(actual) = &body.groups[0].shapes[0] else {
+            panic!("body");
+        };
+        assert!(actual.pits.is_empty());
+        assert!(
+            (volume(&actual.faces) - volume(&expected)).abs() < 0.0001,
+            "{footprint}: {} vs {}",
+            volume(&actual.faces),
+            volume(&expected)
+        );
+        // Bidirectional surface samples include all corners and a barycentric grid on
+        // every face. Both surfaces use exactly the native 32 cutter planes.
+        for (from, to) in [(&actual.faces, &expected), (&expected, &actual.faces)] {
+            for face in from {
+                for pair in face[1..].windows(2) {
+                    for i in 0..=8 {
+                        for k in 0..=8 - i {
+                            let (u, v) = (f64::from(i) / 8.0, f64::from(k) / 8.0);
+                            let mut p = [0.0; 3];
+                            for (axis, coordinate) in p.iter_mut().enumerate() {
+                                *coordinate = face[0][axis] * (1.0 - u - v)
+                                    + pair[0][axis] * u
+                                    + pair[1][axis] * v;
+                            }
+                            let d = surface_distance(p, to);
+                            assert!(d < 0.001, "{footprint}: surface distance {d} at {p:?}");
+                        }
+                    }
+                }
+            }
+        }
+        // The writer verifies opposite uses of every shared edge: a closed STEP BREP.
+        board_step::shapes(&body.groups[0].shapes, footprint, "native pit").unwrap();
+    }
+}
+
+#[test]
+fn pit_rejects_nonfinite_dimensions() {
+    let mut b = geometry::hull(&geometry::box_corners([0.0; 3], [2.0; 3])).unwrap();
+    assert!(geometry::pit(&mut b, [f64::NAN, 0.0, 1.0], 0.2).is_none());
+    assert!(geometry::pit(&mut b, [0.0, 0.0, 1.0], f64::INFINITY).is_none());
 }
 
 #[test]
