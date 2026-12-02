@@ -61,3 +61,13 @@ Their rejected reconstruction does not change the exporter or these residuals.
 The [ring probes](kicad-ring-fit-probes.md) do the same for the custom-pad
 ring on pad-arcs: KiCad's STEP replaces its outer edge with a smaller,
 off-center circle, while its solder mask keeps the whole ring.
+
+## Rim-count audit after ink capture
+
+We grouped all 78 baseline rim failures in the
+[row inventory](kicad-rim-count-audit.md). Returning the bottom ink worker's
+circle candidates to the exporter fixes 31 silkscreen rows, leaving 47 rim
+failures (29 copper, three mask, 15 silkscreen). The full comparison remains
+336 PASS / 6 FAIL with no lost passing row, and Altium packages remain
+byte-identical. Copper and mask annotations are unchanged. The repeated
+pad-height counts and polygon refits above remain explicit residuals.
