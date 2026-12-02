@@ -268,7 +268,12 @@ pub fn parse(
         bytes
     };
     let root: Value = serde_json::from_slice(json).map_err(|_| "invalid glTF JSON")?;
-    if root.get("asset").and_then(|a| a.get("version")).and_then(Value::as_str) != Some("2.0") {
+    if root
+        .get("asset")
+        .and_then(|a| a.get("version"))
+        .and_then(Value::as_str)
+        != Some("2.0")
+    {
         return Err("glTF version must be 2.0".into());
     }
     if root
