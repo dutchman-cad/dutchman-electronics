@@ -208,15 +208,28 @@ Other colors and all geometry discrepancies still fail.
 
 ### Mesh-only models
 
-The 11 missing reference components have OBJ URLs, no STEP URL, and no generic
-body recognized from their footprint. They are not failed STEP downloads.
-The converter currently downloads STEP only. Converting OBJ to a trustworthy
-closed solid, with its material groups and registration, is still unsupported;
-these parts remain missing and are named in Dropped notes. The microphone
-board's U1 is also OBJ-only, but gets a standard approximation, so it is present
-with a different shape. No claim is made that its approximation matches the
-viewer. Reference sizes and volumes are listed below; they are measurements
-of existing reference exports, not new fixture definitions.
+The 11 formerly missing reference components below have OBJ URLs and no STEP
+URL. We now select mesh URLs directly and pass them through the shared mesh
+converter, retaining diffuse material groups and colors. A STEP URL is not
+required. We ignore empty URL fields so an empty OBJ or STEP field cannot
+hide a later GLB/glTF URL. Non-closed geometry remains a shell with a note;
+we do not describe it as a closed solid.
+
+We use the already cited MIT `circuit-json-to-gltf` 0.0.169 placement behavior:
+CAD `position` is relative to the board midplane; `rotation`,
+`model_origin_position`, side, and `model_unit_to_mm_scale_factor` register
+the mesh relative to that position. Mesh rotation in board coordinates applies
+Z, then Y, then X with positive angles. GLB node transforms precede that
+registration. The package converts the midplane height to its board-face frame.
+We keep the microphone U1 standard approximation only when its mesh cannot be
+obtained or converted. The existing comparison later in this document records
+its OBJ geometry replacing that approximation.
+
+Our small CC0 mesh-only fixture checks OBJ/MTL and GLB colors, both board sides,
+a displaced model origin, CAD placement different from the footprint, empty URL
+fields, and unavailable-mesh fallback. We leave a fresh 19-board comparison to
+the dispatcher; the reference sizes and volumes below are historical export
+measurements, not new fixture definitions.
 
 | Board | Part | Reference size x/y/z (mm) | Reference volume (mm³) |
 |---|---|---|---|
@@ -369,7 +382,7 @@ outline passes, but the full STEP body extends 9.4236 mm farther in Y.
 
 The approximate microphone U1 has 1.7175% volume difference and 0.2126 mm
 maximum extent difference from the OBJ-derived reference (center difference
-0.4754 mm). It remains a standard approximation until its OBJ can be used.
+0.4754 mm). This historical approximation was replaced when OBJ support became available (see below).
 
 ## OBJ models and board-edge drills
 
@@ -564,3 +577,97 @@ pass against the independently measured viewer scene, and three extra parts
 were removed. This is agreement within the stated tolerances, not identical
 meshes. It does not remove the recorded open OBJ shells or STEP/viewer export limitations. All requested Rust checks
 pass; regression tests cover the alternate-reference rules.
+
+## Exact edge openings and the multiport area discrepancy
+
+We now use the shared `board-step` subtraction for every reader. It splits
+line/line, line/circle, and circle/circle intersections analytically, retains
+outer walls outside the opening and reversed opening walls inside the board,
+and joins those walls into the new outline. Circular walls stay circular in
+STEP. This covers rectangular, rotated rectangular, rounded rectangular,
+circular, and polygonal tscircuit cutouts, as well as slot-shaped holes.
+Flush straight edges are removed too. A cut that separates the board into
+multiple pieces, a point junction that cannot form a manifold wall, or a
+subtraction exceeding the 4096-edge budget still receives a Dropped note.
+Interior cutouts retain their existing separate inner loops.
+
+We traced the multiport discrepancy to two different export paths, rather
+than rounded board corners or a hidden border radius. The installed MIT
+[circuit-json-to-gltf 0.0.169](https://github.com/tscircuit/circuit-json-to-gltf)
+(`dist/index.js`, `createBoardMesh`, `createBoardOutlineGeom`, and
+`cutBoardMeshOutsideBoardBoundary`) uses the supplied polygon unchanged,
+detects boundary-crossing hole loops, and subtracts the union of hole solids.
+Our exact subtraction implements that operation with circular arcs rather
+than the viewer's polygonal cylinders. No implementation code was copied.
+
+The MIT [circuit-json-to-step 0.0.63](https://github.com/tscircuit/circuit-json-to-step)
+code bundled under that package's section of `@tscircuit/cli` 0.1.2491
+`dist/cli/main.js` takes a different path for `pcb_hole` records:
+`createCircularHoleGeometry` makes two semicircles, and `circuitJsonToStep`
+attaches their complete loops as `FaceBound`s to the original top and bottom
+faces. Unlike `applyCutoutsToBoardOutline` for `pcb_cutout`, it never clips
+these holes to the outline. Those inner loops extend outside the outer loop.
+They are invalid face boundaries, which explains the reconstructed lobes and
+three solids reported for this STEP export. Adding those lobes would disagree
+with the viewer and with subtraction from the supplied polygon.
+
+We can derive the numbers independently. The cross is two 25.4 by 7.61 mm
+rectangles with their shared 7.61 mm square counted once:
+`2 × 25.4 × 7.61 − 7.61² = 328.6759 mm²`. Both circular holes have
+`r = 1.524 mm`; their centers are displaced outward from the concave corners
+by `a = 3.9 − 3.805 = 0.095 mm` along each axis. The total circular area
+outside the polygon is
+
+```text
+2 × [πr²/4 + a sqrt(r² − a²) + r² asin(a/r) + a²]
+  = 4.245088575911 mm².
+```
+
+Thus the exact polygon after subtracting both holes has area
+`328.6759 − 2πr² + 4.245088575911 = 318.327813177903 mm²`.
+Our regression checks this analytical area, the original polygon area, and
+the preserved concave circular walls. We also check closed STEP topology for
+rectangles, polygons, circles, and rotated slots at an edge.
+
+The older table's **4.24341860 mm²** is a sampled measurement of the invalid
+STEP face repair, not an unexplained change in board dimensions. Our
+comparison's `layers.py::wire_points` samples circular edges with OpenCascade
+`GCPnts_QuasiUniformDeflection` at 0.0005 mm, and `face_poly` repairs invalid
+polygons with Shapely `buffer(0)` before filling their rings. Sampling each
+reference semicircle produces 63 points; independently sampling those two
+semicircles and measuring their exterior lobes gives 4.24341322 mm², within
+0.000006 mm² of the table. The 0.00167 mm² gap from the analytical result
+is the chord approximation. The repaired filled outline is consequently
+`328.6759 + 4.24341860 = 332.91931860 mm²`, with the same 25.4 mm bounds.
+This explains and reproduces the reported difference; the physical board
+continues to follow the viewer's subtraction, rather than the invalid STEP
+face. Earlier sampled module areas in this document are historical values,
+not analytical areas of the exact arcs.
+
+### Verification of the exact notch subtraction
+
+We reran the comparison with exact edge subtraction. For
+`sf-qwiic-multiport`, both boundary openings are reported as successful exact
+notches. The outline retains the 25.4 × 25.4 mm bounds.
+
+| Multiport measurement | Exact module | Sampled module in comparison | Viewer GLB |
+|---|---|---|---|
+| Filled outline (mm²) | 318.327813178 | 318.332326040 | 318.450407477 |
+| Drilled body volume (mm³) | 508.469987883 | 508.469987883 | 509.520659959 |
+
+The comparison samples STEP arcs before measuring outline area; its
+318.332326040 mm² is therefore distinct from the analytical
+318.327813178 mm². The sampled module/viewer outline symmetric difference is
+0.037098863%, with zero bounds difference. The body volume difference is
+−0.206207944%. Both remain within the existing viewer tolerances. We retain
+all 17 explicit internal via drills; the viewer contains zero internal rings,
+so the holes row still uses the existing explicit-input drill validation.
+
+The complete rerun covers 19 boards: 127 part/board rows, 29 applicable layer
+rows, and 225 viewer-look rows pass, with zero failed results. One viewer-look
+row is informational and 162 layer rows are not applicable. We keep the
+reference discrepancies in the notes and use the existing tolerances and
+explicit-input drill exceptions unchanged.
+
+We also reran the shared KiCad comparison after the notch change. Its layer
+baseline remains 336 PASS / 6 FAIL; the existing failures are retained.

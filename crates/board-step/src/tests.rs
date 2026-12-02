@@ -7,6 +7,15 @@ use board_model::{
 
 use super::*;
 
+/// We optionally retain the exact test solids for checks by independent CAD readers.
+pub(super) fn export_step(name: &str, text: &str) {
+    if let Some(dir) = std::env::var_os("DUTCHMAN_HOLE_STEP_DIR") {
+        let dir = std::path::Path::new(&dir);
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(format!("{name}.step")), text).unwrap();
+    }
+}
+
 fn p(x: f64, y: f64) -> Point {
     Point { x, y }
 }
@@ -79,7 +88,7 @@ fn refs(args: &str) -> Vec<usize> {
 
 /// Checks the solid's topology from the STEP text alone: every edge is used exactly twice, in
 /// opposite directions; every loop is closed head to tail; V - E + F = 2.
-fn check_topology(text: &str) {
+pub(super) fn check_topology(text: &str) {
     let (v, e, f) = check_edges(text);
     // Two for each closed shell: a file may hold several solids.
     let shells = entities(text)
@@ -880,6 +889,26 @@ fn via_on(x: f64, layers: Option<(usize, usize)>) -> CopperItem {
 }
 
 #[test]
+fn overlapping_holes_with_different_depths_report_the_omitted_drill() {
+    // Radius 0.2 mm, centers 0.3 mm apart: finite overlap, but different depths.
+    // The earlier through drill remains; the top-to-inner blind drill is omitted.
+    let b = four_layer(vec![via_on(10.0, None), via_on(10.3, Some((0, 1)))]);
+    let out = write(&b, "different-depth-overlap").unwrap();
+    assert_eq!(out.holes.len(), 1);
+    assert_eq!(out.holes[0].at, p(10.0, 5.0));
+    assert_eq!(out.holes[0].span, None);
+    assert!(out.merged.is_empty());
+    assert_eq!(out.plated_holes_cut(), 1);
+    assert_eq!(out.notes.len(), 1);
+    assert_eq!(out.notes[0].severity, Severity::Dropped);
+    assert_eq!(
+        out.notes[0].message,
+        "1 drilled hole(s) overlap a hole with a different layer span and were not cut"
+    );
+    check_topology(&out.text);
+}
+
+#[test]
 fn a_blind_via_is_a_pocket_open_on_one_face() {
     // Top to In1: a pocket from the top face down to the lower face of In1 (1.6 - 0.535).
     let out = write(&four_layer(vec![via_on(10.0, Some((0, 1)))]), "blind").unwrap();
@@ -1176,7 +1205,7 @@ fn plated_hole(x: f64, y: f64, drill: f64) -> CopperItem {
 
 /// The signed area of a closed loop of lines and arcs, exactly (Green's theorem): counter-
 /// clockwise is positive.
-fn exact_area(edges: &[Edge2]) -> f64 {
+pub(super) fn exact_area(edges: &[Edge2]) -> f64 {
     let mut twice = 0.0;
     for e in edges {
         twice += match e.kind {
@@ -1268,6 +1297,8 @@ fn the_plating_of_a_merged_opening_is_one_closed_tube() {
         assert!((near - wall).abs() < 1e-9, "{near}");
     }
     let union = UnionTube {
+        outline: None,
+        islands: vec![],
         circles: two_circles(),
         wall,
         span: None,
@@ -1293,6 +1324,8 @@ fn the_plating_of_a_merged_opening_is_one_closed_tube() {
             ..union.clone()
         },
         UnionTube {
+            outline: None,
+            islands: vec![],
             circles: vec![(p(0.0, 0.0), 0.5), (p(5.0, 0.0), 0.5)],
             ..union
         },
@@ -1335,6 +1368,8 @@ fn three_holes_in_a_chain_are_one_opening() {
     let outline: Vec<Edge2> = pieces.iter().map(|(e, _)| *e).collect();
     assert!((exact_area(&outline) - 2.192_693_381_2).abs() < 1e-9);
     let union = UnionTube {
+        outline: None,
+        islands: vec![],
         circles,
         wall: 0.025,
         span: None,
@@ -1375,22 +1410,23 @@ fn a_hole_wholly_inside_another_is_redundant() {
 }
 
 #[test]
-fn holes_touching_at_a_point_cannot_both_be_cut() {
+fn holes_touching_at_a_point_keep_both_exact_loops() {
     // Radius 0.5 at 24.5 and 25.5: 1.0 apart, tangent at (25, 15). Two openings meeting at a
-    // point is no solid, and a union with a pinch is no simple loop: the second is skipped.
+    // point has a pinched boundary. We retain both exact loops and report the pinch.
     let b = board(
         rect(0.0, 0.0, 50.0, 30.0),
         vec![],
         vec![hole(24.5, 15.0, 1.0), hole(25.5, 15.0, 1.0)],
     );
     let out = write(&b, "tangent").unwrap();
-    assert_eq!(out.stats.openings, 1);
+    export_step("round-point-board", &out.text);
+    assert_eq!(out.stats.openings, 2);
     assert!(out.merged.is_empty());
     assert_eq!(out.notes.len(), 1, "{:?}", out.notes);
-    assert_eq!(out.notes[0].severity, Severity::Dropped);
+    assert_eq!(out.notes[0].severity, Severity::Warning);
     assert_eq!(
         out.notes[0].message,
-        "1 drilled hole(s) touch another hole at a single point and were not cut"
+        "1 drilled hole(s) meet another at a point; we keep exact separate boundary loops at the pinched contact"
     );
     check_topology(&out.text);
     // A hair apart (1.001 between centers) they are two clean openings.
@@ -1405,21 +1441,22 @@ fn holes_touching_at_a_point_cannot_both_be_cut() {
 }
 
 #[test]
-fn overlapping_holes_of_another_kind_stay_separate_and_say_so() {
+fn mixed_plating_lines_the_entire_merged_boundary_with_a_warning() {
     let b = board(
         rect(0.0, 0.0, 50.0, 30.0),
         vec![],
         vec![plated_hole(24.6, 15.0, 1.0), hole(25.4, 15.0, 1.0)],
     );
-    let out = write(&b, "kinds").unwrap();
+    let out = write(&b, "mixed plating").unwrap();
     assert_eq!(out.stats.openings, 1);
-    assert_eq!(out.holes.len(), 1);
-    assert!(out.holes[0].plated);
-    assert_eq!(out.notes.len(), 1, "{:?}", out.notes);
-    assert_eq!(
-        out.notes[0].message,
-        "1 drilled hole(s) overlap a hole with a different layer span or plating and were not cut"
-    );
+    assert_eq!(out.merged.len(), 1);
+    assert_eq!(out.plated_holes_cut(), 1);
+    assert!(out.merged[0].plated);
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.severity == Severity::Warning && n.message.contains("plated and unplated")));
+    assert!(out.notes.iter().all(|n| n.severity != Severity::Dropped));
     // Spans are compared the same way.
     let drill = |plated, span| Drill {
         at: p(0.0, 0.0),
@@ -1439,7 +1476,7 @@ fn overlapping_holes_of_another_kind_stay_separate_and_say_so() {
         drill(true, Some((0.0, 0.8))),
         drill(true, Some((0.8, 1.6)))
     ));
-    assert!(!same_kind(drill(true, None), drill(false, None)));
+    assert!(same_kind(drill(true, None), drill(false, None)));
 }
 
 #[test]
@@ -1487,10 +1524,31 @@ fn a_group_too_large_or_tangled_to_merge_reports_dropped_holes() {
             .collect(),
     );
     let out = write(&b, "island").unwrap();
-    assert_eq!((out.holes.len(), out.merged.len()), (1, 0));
-    assert!(out.notes.iter().any(|n| n.severity == Severity::Dropped
-        && n.message
-            .starts_with("2 drilled hole(s) in groups of overlapping holes")));
+    assert_eq!((out.holes.len(), out.merged.len()), (0, 1));
+    assert_eq!(out.merged[0].islands.len(), 1);
+    assert!(out.notes.iter().all(|n| n.severity == Severity::Info));
+    assert_eq!(out.text.matches("MANIFOLD_SOLID_BREP(").count(), 2);
+    export_step("round-island-board", &out.text);
+    // Three radius-0.5 circles, less three pair lenses; no triple overlap.
+    let lens = 0.5 * side.acos() - 0.5 * side * (1.0 - side * side).sqrt();
+    let loops = union::boundaries(
+        &triangle
+            .iter()
+            .map(|&(at, radius)| Drill {
+                at,
+                radius,
+                shape: None,
+                plated: false,
+                span: None,
+                unplaced: false,
+            })
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    assert!(
+        (loops.iter().map(|e| exact_area(e)).sum::<f64>() - (3.0 * PI / 4.0 - 3.0 * lens)).abs()
+            < 1e-9
+    );
     check_topology(&out.text);
     // Circles that barely cross (their crossings 0.0063 apart) leave a neck too thin for any
     // lining: no outline either.
@@ -1590,6 +1648,8 @@ fn unequal_drills_form_a_closed_union_with_clockwise_hole_loops() {
     let profile = profile(&b, 1.6, &mut notes).unwrap();
     assert!(profile.openings.iter().all(|e| exact_area(e) < 0.0));
     let tube = UnionTube {
+        outline: None,
+        islands: vec![],
         circles: out.merged[0].circles.clone(),
         wall: 0.025,
         span: None,
@@ -1600,9 +1660,10 @@ fn unequal_drills_form_a_closed_union_with_clockwise_hole_loops() {
 }
 
 #[test]
-fn three_circles_through_one_point_fall_back_with_a_loss_note() {
-    // Three unit circles through (0, 0), centered 120 degrees apart. Their boundary
-    // meets at the origin, so chaining has multiple choices and cannot form one loop.
+fn three_circles_through_one_point_are_cut_as_one_exact_opening() {
+    // Three unit circles through (0, 0), centered 120 degrees apart. The origin
+    // is inside their union; only the three other pairwise crossings are on its
+    // boundary. The general union routine handles what the circle-only one declines.
     let height = 3f64.sqrt() / 2.0;
     let circles = [
         (p(1.0, 0.0), 1.0),
@@ -1619,8 +1680,24 @@ fn three_circles_through_one_point_fall_back_with_a_loss_note() {
             .collect(),
     );
     let out = write(&b, "triple").unwrap();
-    assert_eq!(out.holes.len(), 1);
-    assert!(out.notes.iter().any(|n| n.severity == Severity::Dropped));
+    assert!(out.holes.is_empty());
+    assert_eq!(out.merged.len(), 1);
+    assert_eq!(out.merged[0].circles.len(), 3);
+    assert_eq!(out.merged[0].also, 0);
+    assert!(out.merged[0].outline.is_some());
+    assert!(out.merged[0].islands.is_empty());
+    assert_eq!(out.stats.openings, 1);
+    assert!(out.notes.iter().all(|n| n.severity == Severity::Info));
+
+    let mut notes = Vec::new();
+    let profile = profile(&b, 1.6, &mut notes).unwrap();
+    assert_eq!(profile.openings.len(), 1);
+    assert!(profile.islands.is_empty());
+    // Centers are sqrt(3) apart. Each pair overlaps by pi/3 - sqrt(3)/2;
+    // the triple intersection is just the origin, with zero area. Subtracting
+    // the three lenses from 3*pi gives 2*pi + 3*sqrt(3)/2 square millimeters.
+    let expected_area = 2.0 * PI + 3.0 * height;
+    assert!((exact_area(&profile.openings[0]) + expected_area).abs() < 1e-9);
     check_topology(&out.text);
 }
 
@@ -1635,6 +1712,8 @@ fn merged_blind_drills_keep_their_plating_height_after_write() {
     let profile = profile(&b, 1.6, &mut notes).unwrap();
     assert!(profile.pockets.iter().all(|p| exact_area(&p.edges) < 0.0));
     let tube = UnionTube {
+        outline: None,
+        islands: vec![],
         circles: out.merged[0].circles.clone(),
         wall: 0.025,
         span: out.merged[0].span,
@@ -1901,12 +1980,9 @@ fn a_slot_is_kept_clear_of_the_edge_and_cutouts_by_its_own_outline() {
 }
 
 #[test]
-fn a_slot_or_square_that_meets_another_hole_is_left_out() {
-    // A round hole of 0.6 at (11, 15) overlaps the end of the slot along x at (10, 15) (which
-    // reaches x 11.1): the slot is left out, the round hole cut. A round hole at (20, 15.8), 0.4
-    // from the side of the slot at (20, 15) and 0.3 in radius, is inside its bounding circle but
-    // clear of it: both are cut. Two squares that overlap are both left out, and two round holes
-    // that overlap are still merged.
+fn overlapping_slots_and_squares_are_cut_as_exact_unions() {
+    // The formerly omitted slot/round pair and square pair each add one opening.
+    // The isolated slot and round hole stay separate, as does the existing round union.
     let round = |x: f64, y: f64, d: f64| {
         let mut h = hole(x, y, d);
         if let CopperItem::Pad { plated, .. } = &mut h {
@@ -1934,27 +2010,24 @@ fn a_slot_or_square_that_meets_another_hole_is_left_out() {
         .iter()
         .map(|h| (h.at.x, h.at.y, h.shape.is_some()))
         .collect();
-    assert_eq!(cut.len(), 3, "{cut:?}");
-    for want in [(11.0, 15.0, false), (20.0, 15.0, true), (20.0, 15.8, false)] {
-        assert!(cut.contains(&want), "{cut:?}");
+    assert_eq!(cut.len(), 2, "{cut:?}");
+    assert!(cut.contains(&(20.0, 15.0, true)));
+    assert!(cut.contains(&(20.0, 15.8, false)));
+    assert_eq!(out.merged.len(), 3);
+    assert!(out.notes.iter().all(|n| n.severity == Severity::Info));
+    assert_eq!(out.plated_holes_cut(), 8);
+    for (index, merged) in out.merged.iter().enumerate() {
+        let tube = UnionTube {
+            outline: merged.outline.clone(),
+            islands: merged.islands.clone(),
+            circles: merged.circles.clone(),
+            wall: 0.025,
+            span: None,
+        };
+        let lining = tubes_and_unions(&[], &[tube], 0.0, 1.6, "lining").unwrap();
+        export_step(&format!("mixed-union-lining-{index}"), &lining.text);
+        check_topology(&lining.text);
     }
-    assert_eq!(out.merged.len(), 1);
-    let dropped: Vec<&str> = out
-        .notes
-        .iter()
-        .filter(|n| n.severity == Severity::Dropped)
-        .map(|n| n.message.as_str())
-        .collect();
-    assert_eq!(
-        dropped,
-        [
-            "3 slot or square hole(s) overlap or touch another hole and were not cut (only round \
-          holes are cut as one opening): the slot at (10.000, 15.000), the square hole at \
-          (30.000, 15.000), the square hole at (30.800, 15.000)"
-        ]
-    );
-    // All three still count as plated holes wanted, so the plating says three were not cut.
-    assert_eq!(out.plated_holes_cut(), 3 + 2);
     check_topology(&out.text);
 }
 
@@ -2039,4 +2112,204 @@ fn explicit_body_plane_overrides_the_general_thickness() {
     assert!(step.text.contains("1.51"));
     board.stack.as_mut().unwrap().body_top = -0.01;
     assert!(write(&board, "stack").is_err());
+}
+
+#[test]
+fn shaped_point_contacts_preserve_every_drill() {
+    for (shape, delta) in [
+        (
+            Hole::Square {
+                side: 2.0,
+                rotation_deg: 0.0,
+            },
+            (2.0, 2.0),
+        ),
+        (
+            Hole::Slot {
+                width: 1.0,
+                length: 3.0,
+                rotation_deg: 0.0,
+            },
+            (3.0, 0.0),
+        ),
+    ] {
+        let mut a = hole(10.0, 10.0, 1.0);
+        let mut b = hole(10.0 + delta.0, 10.0 + delta.1, 1.0);
+        for h in [&mut a, &mut b] {
+            if let CopperItem::Pad { hole, plated, .. } = h {
+                *hole = Some(shape);
+                *plated = true;
+            }
+        }
+        let board = board(rect(0.0, 0.0, 50.0, 30.0), vec![], vec![a, b]);
+        let out = write(&board, "point contacts").unwrap();
+        export_step(
+            if matches!(shape, Hole::Square { .. }) {
+                "square-point-board"
+            } else {
+                "slot-point-board"
+            },
+            &out.text,
+        );
+        assert_eq!(out.holes.len(), 2);
+        assert_eq!(out.plated_holes_cut(), 2);
+        assert!(out.notes.iter().all(|n| n.severity != Severity::Dropped));
+        // Interiors are disjoint: the removed area is exactly twice the single-hole area.
+        let mut notes = vec![];
+        let p = profile(&board, 1.6, &mut notes).unwrap();
+        let expected = match shape {
+            Hole::Square { .. } => 8.0,
+            _ => 4.0 + PI / 2.0,
+        };
+        assert!((p.openings.iter().map(|e| -exact_area(e)).sum::<f64>() - expected).abs() < 1e-9);
+        check_edges(&out.text);
+    }
+}
+
+#[test]
+fn square_holes_surround_a_material_island_and_line_both_boundaries() {
+    let shape = Hole::Square {
+        side: 2.0,
+        rotation_deg: 0.0,
+    };
+    let mut copper = vec![];
+    for (x, y) in [(10.0, 11.5), (11.5, 10.0), (10.0, 8.5), (8.5, 10.0)] {
+        let mut h = plated_hole(x, y, 2.0);
+        if let CopperItem::Pad { hole, .. } = &mut h {
+            *hole = Some(shape);
+        }
+        copper.push(h);
+    }
+    let b = board(rect(0.0, 0.0, 20.0, 20.0), vec![], copper);
+    let out = write(&b, "square island").unwrap();
+    assert_eq!(out.merged.len(), 1);
+    let m = &out.merged[0];
+    assert_eq!(m.islands.len(), 1);
+    // Four 2 x 2 squares less four 0.5 x 0.5 overlaps remove 15 mm2.
+    // The one square millimeter enclosed in the center remains laminate.
+    let outer = contour_edges(m.outline.as_ref().unwrap()).unwrap();
+    let island = contour_edges(&m.islands[0]).unwrap();
+    assert!((exact_area(&outer) - 16.0).abs() < 1e-9);
+    assert!((exact_area(&island) + 1.0).abs() < 1e-9);
+    let wall = 0.025;
+    let inset = union::inset(&outer, wall).unwrap();
+    let grown_island = union::inset(&island, wall).unwrap();
+    // We line an outer perimeter of 20 mm (eight mitered convex corners,
+    // four rounded concave corners) and the island's 4 mm perimeter.
+    // Outer lining: 20*w - (8-pi)*w^2; island lining: 4*w + pi*w^2.
+    let lining_area =
+        exact_area(&outer) - exact_area(&inset) + exact_area(&island) - exact_area(&grown_island);
+    assert!((lining_area - (24.0 * wall + (2.0 * PI - 8.0) * wall * wall)).abs() < 1e-9);
+    assert_eq!(out.text.matches("MANIFOLD_SOLID_BREP(").count(), 2);
+    let tube = UnionTube {
+        outline: m.outline.clone(),
+        islands: m.islands.clone(),
+        circles: m.circles.clone(),
+        wall: 0.025,
+        span: None,
+    };
+    let lining = tubes_and_unions(&[], &[tube], 0.0, 1.6, "island plating").unwrap();
+    assert_eq!(lining.text.matches("MANIFOLD_SOLID_BREP(").count(), 2);
+    export_step("square-island-board", &out.text);
+    export_step("square-island-lining", &lining.text);
+    check_topology(&out.text);
+    check_topology(&lining.text);
+}
+
+#[test]
+fn a_blind_opening_keeps_its_material_island_joined_to_the_floor() {
+    for from_top in [true, false] {
+        let mut edge = contour_edges(&rect(8.0, 8.0, 12.0, 12.0)).unwrap();
+        reverse(&mut edge);
+        let mut island = contour_edges(&rect(9.5, 9.5, 10.5, 10.5)).unwrap();
+        reverse(&mut island);
+        let mut stats = Stats::default();
+        let text = solid(
+            contour_edges(&rect(0.0, 0.0, 20.0, 20.0)).unwrap(),
+            vec![],
+            vec![Pocket {
+                edges: edge,
+                islands: vec![island],
+                z: if from_top { (0.8, 1.6) } else { (0.0, 0.8) },
+                from_top,
+            }],
+            (0.0, 1.6),
+            "blind island",
+            "blind island",
+            &mut stats,
+        );
+        // A 4 x 4 pocket, 0.8 deep, leaves its central 1 x 1 column:
+        // volume = 20*20*1.6 - (16 - 1)*0.8 = 628 mm3.
+        // Both the board face and pocket floor have an inner loop.
+        check_topology_blind(&text, 2);
+        assert_eq!(text.matches("MANIFOLD_SOLID_BREP(").count(), 1);
+        export_step(
+            if from_top {
+                "top-blind-island-board"
+            } else {
+                "bottom-blind-island-board"
+            },
+            &text,
+        );
+    }
+}
+
+#[test]
+fn almost_tangent_round_holes_are_not_silently_omitted() {
+    for gap in [-0.000_000_5, 0.000_000_5] {
+        let b = board(
+            rect(0.0, 0.0, 50.0, 30.0),
+            vec![],
+            vec![hole(20.0, 15.0, 1.0), hole(21.0 + gap, 15.0, 1.0)],
+        );
+        let out = write(&b, "almost tangent").unwrap();
+        assert!(out.notes.iter().all(|n| n.severity != Severity::Dropped));
+        if gap > 0.0 {
+            assert_eq!(out.holes.len(), 2);
+        } else {
+            assert_eq!(out.merged.len(), 1);
+            assert_eq!(out.merged[0].circles.len(), 2);
+        }
+    }
+}
+
+#[test]
+fn island_linings_share_the_total_tube_budget() {
+    let tube = UnionTube {
+        outline: None,
+        islands: vec![Contour::default(); MAX_TUBES],
+        circles: vec![],
+        wall: 0.025,
+        span: None,
+    };
+    assert!(matches!(
+        tubes_and_unions(&[], &[tube], 0.0, 1.6, "too many islands"),
+        Err(StepError::TooLarge(_))
+    ));
+}
+
+#[test]
+fn edge_cutouts_keep_closed_step_topology_for_lines_and_arcs() {
+    let shapes = [
+        rect(8.0, 3.0, 12.0, 7.0),
+        polyline(&[(8.0, 4.0), (12.0, 2.0), (12.0, 8.0)]),
+        Hole::Round { diameter: 4.0 }.outline(p(10.0, 5.0), 0.0),
+        Hole::Slot {
+            width: 2.0,
+            length: 6.0,
+            rotation_deg: 35.0,
+        }
+        .outline(p(9.0, 5.0), 0.0),
+    ];
+    for shape in shapes {
+        let b = board(rect(0.0, 0.0, 10.0, 10.0), vec![shape], vec![]);
+        let out = write(&b, "notch").unwrap();
+        assert!(
+            !out.notes.iter().any(|n| n.severity == Severity::Dropped),
+            "{:?}",
+            out.notes
+        );
+        assert_eq!(out.stats.openings, 0);
+        check_topology(&out.text);
+    }
 }

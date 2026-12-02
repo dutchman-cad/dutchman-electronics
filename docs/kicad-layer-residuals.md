@@ -4,7 +4,6 @@ We retain the failures below under the unchanged comparison limits. We summarize
 
 | Board | Layer | Hausdorff mm | Net area difference % | Worst direction | Worst reference/package boundary points |
 |---|---|---:|---:|---|---|
-| embedded-font | silkscreen top | 0.014991 | 0.045 | module to reference | (117.611161, -108.689147) → (117.610240, -108.704110) |
 | k10-text-vars | copper top | 0.016886 | 0.991 | reference to module | (109.316416, -159.800415) → (109.316416, -159.783529) |
 | k10-text-vars | silkscreen bottom | 0.012039 | 0.012 | reference to module | (140.978810, -174.370948) → (140.970297, -174.362435) |
 | k10-text-vars | silkscreen top | 0.011426 | 0.016 | reference to module | (111.161678, -152.142202) → (111.169758, -152.150281) |
@@ -36,8 +35,8 @@ and stopping the circle over the seam at the chord pass's start (measured on
 our CC0 silk-start boards), fixed the silkscreen of k10-padstack bottom and of
 user-like and user-like-edge (both sides). Placing top- and bottom-justified texts in
 KiCad's own text box ([text metrics](kicad-text-metrics.md), "Vertical
-justification") fixed text-justify top. No passing row fails now: 336 PASS /
-6 FAIL over 342 rows, from 310 / 32.
+justification") fixed text-justify top. Before the embedded-font follow-up, this reached 336 PASS /
+6 FAIL over 342 rows, from 310 / 32, without losing a passing row.
 
 The remaining silkscreen text rows have these causes:
 
@@ -58,10 +57,12 @@ The remaining silkscreen text rows have these causes:
   the same diamond in KiCad gives 32 vertices, and moving one stroke end by
   1 nm gives 24. Our placement is not exact to the nanometer, so we do not
   reproduce these vertices.
-- **embedded-font** is TrueType outline shaping, not stroke text. KiCad's
-  regular "l" glyph is 0.7 % shorter than the font's outline, which looks like
-  hinting; we keep the font's outline (see
-  [TrueType glyph outlines](kicad-step-outline.md#truetype-glyph-outlines)).
+
+The embedded-font row now passes with fixed nominal TrueType hinting and
+adaptive quadratic sampling. Its worst boundary difference falls from
+0.014991 to 0.004014 mm, and its symmetric ink difference from 1.366702%
+to 0.117895%. The full comparison is 337 PASS / 5 FAIL over 342 rows, without losing a
+passing row. We record the derivation and the unresolved stricter probe target in the [font sweep](kicad-embedded-font-probes.md).
 
 The two copper rows, pad-arcs top and k10-text-vars top, come from KiCad's STEP export fitting its own polygons back into circles: on pad-arcs it replaces the top rings' 1.35 mm outer edge with a smaller, off-center circle (its solder mask keeps the whole ring), and on k10-text-vars it joins the straight strokes of a "u" into one 0.433996 mm circle. [The ring probes](kicad-ring-fit-probes.md) isolate the first and record the second; we keep the geometry the file describes.
 
@@ -74,11 +75,67 @@ for their measured causes.
 |---|---:|
 | copper | 29 |
 | mask | 3 |
-| silkscreen | 46 |
+| silkscreen | 13 |
+
+## Circular-edge cause audit
+
+We grouped all 78 failing rows from `union-final-1008` before changing
+annotations. [The row inventory](kicad-rim-count-audit.md) records each
+board/layer and its KiCad/package counts. Groups are exclusive primary
+causes; a row can contain several geometric differences.
+
+| Primary cause | Rows | Evidence and disposition |
+|---|---:|---|
+| Worker circle loss | 34 | 32 rows have zero annotations; two retain only four graphic circles. The bottom worker loses circles generated while preparing text ink. |
+| Repeated pad heights | 20 | The package draws pad rims at both heights. We retain the valid circles on both solids. |
+| Other ink outlines | 12 | Graphic arc ends, union vertices, fitted glyph curves, and embedded font outlines; these need separate geometric evidence. |
+| Custom-pad and glyph refits | 5 | Four pad-arcs copper/mask rows and k10-text-vars copper: retain file primitives rather than invent KiCad polygon refits. |
+| Thermal refits and pad heights | 4 | Two thermal boards, both copper sides: short fitted circles near drills coexist with repeated pad rims. |
+| Combined unions and offset fits | 3 | Two all-features copper rows and its top mask combine pad heights, absorbed via rims, and offset fits. |
+
+The largest annotation loss comes from thread-local circle capture: the
+bottom worker builds the right ink outline but does not return its generated
+circles to the exporter. We transfer those candidates under the existing
+source-circle budget, preserving the polygon coordinates. This also retains
+annotations for circles already used by the ink outline; it adds no polygon
+refitting rule.
+
+## Worker-circle correction result
+
+We measured `rims-worker-1428` against `union-final-1008` with unchanged
+comparison drivers and limits. Circular-edge failures fall from 78 to 47:
+29 copper, three mask, and 15 silkscreen. We fix 31 of the 34 bottom-ink
+rows without introducing any new rim failure. Area/distance results remain
+336 PASS / 6 FAIL, with exactly the same passing and failing rows.
+The Altium fixture package byte-identity test passes.
+
+Three bottom-ink rows still differ: k10-model-placements has 17 reference
+circles / 18 annotations, k10-text-vars has 266 / 267, and k10-all-features
+has 92 / 90. These now retain their generated circles; their residuals are
+in outline unions and fitted glyph curves, rather than worker capture.
+The 12 other ink rows, 29 copper rows and three mask rows retain their
+baseline status. We preserve valid pad rims at both heights and the file's
+primitive circles instead of imitating the documented polygon refits.
+
+## Zero-sweep label correction result
+
+We measured `rims2-zero-1504` against `rims-worker-1428` with unchanged
+comparison drivers and limits. Rim failures fall from 47 to 45: 29 copper,
+three mask, and 13 silkscreen. `silkscreen` and `k10-silkscreen` top ink
+now have 30 reference circles / 30 annotations, from 30 / 27. The top ink
+of `k10-all-features` gains the same three annotations (220 to 223), but
+still differs from its 252 reference circles. No other rim count changes.
+All 342 area/distance rows retain their status: 336 PASS / 6 FAIL.
+
+The [audit](kicad-rim-count-audit.md#zero-sweep-contour-labels) explains the
+point-only run that overwrote circular edge labels. Remaining differences
+retain their documented dispositions: valid pad edges at both heights,
+polygon and offset refits, union vertices, and font-outline differences.
 
 ## Nanometer union follow-up
 
-The established result remains **336 PASS / 6 FAIL over 342 rows**. The
+After the embedded-font follow-up, the full comparison is
+**337 PASS / 5 FAIL over 342 rows**, with no passing row lost. The
 three stroke-text rows remain unresolved. Our [nanometer measurements](kicad-union-nm.md)
 record stroke ends, cap rounding differences and crossing vertices confirmed
 in the reference STEP. Final coordinate rounding alone does not establish

@@ -3,9 +3,8 @@
 //! The solid is the board outline extruded from z = 0 to z = thickness, with every cutout and
 //! every drilled hole (through-hole pads and vias) cut through. Straight edges become planar side
 //! faces and arcs become cylindrical faces, so the solid is exact, not tessellated. A pad's slot
-//! (two half circles and two lines) or square hole is cut with its own outline; overlapping round
-//! holes are cut as one opening, but a slot or square hole that overlaps another hole is left
-//! out with a note naming it.
+//! (two half circles and two lines) or square hole is cut with its own outline. We merge
+//! overlapping shaped holes with exact line and arc walls when they form one simple opening.
 //!
 //! This crate knows the neutral board model and nothing about any input format. It never
 //! panics: bad geometry is an error or a [`Note`] saying what was left out.
@@ -77,14 +76,12 @@ impl BoardStep {
         let single = self
             .holes
             .iter()
-            .filter(|h| h.plated)
-            .map(|h| h.also.saturating_add(1))
+            .map(|h| h.plated_count)
             .fold(0usize, usize::saturating_add);
         let merged = self
             .merged
             .iter()
-            .filter(|m| m.plated)
-            .map(|m| m.circles.len().saturating_add(m.also))
+            .map(|m| m.plated_count)
             .fold(0usize, usize::saturating_add);
         single.saturating_add(merged)
     }
@@ -98,6 +95,8 @@ pub struct CutHole {
     pub radius: f64,
     /// Lined with copper: every via, and every pad whose drill is marked plated.
     pub plated: bool,
+    /// Number of original plated drills represented by this opening.
+    pub plated_count: usize,
     /// For a blind or buried via, the heights `(low, high)` in mm the hole covers (the board's
     /// bottom face is at 0, its top at the thickness), so the plating can follow it. `None` when
     /// the hole runs through the whole board.
@@ -110,14 +109,20 @@ pub struct CutHole {
     pub shape: Option<Hole>,
 }
 
-/// Overlapping drilled holes of one kind (same plating, same span) cut as one opening: the union
-/// of their circles, made of exact arcs.
+/// Overlapping drilled holes over one layer span cut as one opening: the union
+/// of their outlines, made of exact lines and arcs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MergedHole {
-    /// The circles that make up the union's wall (center, radius), in mm: a hole wholly inside
+    /// Exact outline for a merged opening containing shaped holes.
+    pub outline: Option<Contour>,
+    /// Material islands inside the opening, with exact boundary arcs.
+    pub islands: Vec<Contour>,
+    /// The circles (bounding circles for shaped members), in mm: a hole wholly inside
     /// another is not listed, it is counted in `also`.
     pub circles: Vec<(Point, f64)>,
     pub plated: bool,
+    /// Number of original plated drills represented by this opening.
+    pub plated_count: usize,
     /// As [`CutHole::span`].
     pub span: Option<(f64, f64)>,
     /// How many holes lie wholly inside one of the `circles`.
@@ -712,57 +717,6 @@ fn shape_clear(hole: Drill, edges: &[Edge2], points: &[Point], within: bool) -> 
     }) && !points.iter().any(|p| inside(&own, *p))
 }
 
-/// True when two holes, one of them a square or a slot, overlap or touch.
-fn shapes_meet(a: Drill, b: Drill) -> bool {
-    if distance(a.at, b.at) > a.radius + b.radius + TOLERANCE {
-        return false;
-    }
-    let (wa, wb) = (hole_edges(a), hole_edges(b));
-    let (pa, pb) = (polygon(&wa), polygon(&wb));
-    let (da, db) = (dense(&wa), dense(&wb));
-    da.iter().any(|p| inside(&pb, *p))
-        || db.iter().any(|p| inside(&pa, *p))
-        || da
-            .iter()
-            .any(|p| wb.iter().any(|e| distance_to_edge(e, *p) <= TOUCH_BAND))
-}
-
-/// The most square or slot holes named one by one in the note on those left out.
-const MAX_NAMED_SHAPES: usize = 20;
-
-/// For holes sorted by their left edge, which square or slot holes overlap or touch another
-/// hole: only round holes are merged, so those are left out. `widest` is the largest bounding
-/// diameter.
-fn shaped_overlaps(holes: &[Drill], widest: f64) -> Vec<bool> {
-    let mut out = vec![false; holes.len()];
-    for (i, a) in holes.iter().enumerate() {
-        if a.shape.is_none() {
-            continue;
-        }
-        let left = a.at.x - a.radius;
-        let from = holes.partition_point(|k| k.at.x - k.radius < left - widest - TOLERANCE);
-        let to = holes.partition_point(|k| k.at.x - k.radius <= a.at.x + a.radius + TOLERANCE);
-        let meets = (from..to)
-            .filter(|&j| j != i)
-            .any(|j| holes.get(j).is_some_and(|b| shapes_meet(*a, *b)));
-        if meets {
-            if let Some(slot) = out.get_mut(i) {
-                *slot = true;
-            }
-        }
-    }
-    out
-}
-
-/// "the slot at (16.000, 15.000)" or "the square hole at ...".
-fn shape_name(hole: Drill) -> String {
-    let what = match hole.shape {
-        Some(Hole::Slot { .. }) => "the slot",
-        _ => "the square hole",
-    };
-    format!("{what} at ({:.3}, {:.3})", hole.at.x, hole.at.y)
-}
-
 // ---------------------------------------------------------------------------------------------
 // Overlapping holes
 // ---------------------------------------------------------------------------------------------
@@ -774,51 +728,59 @@ const MAX_UNION_EDGES: usize = 512;
 /// The shortest arc (mm) a merged opening's outline may have: shorter ones are slivers where two
 /// circles barely cross, and the plating's rounded corners would run into each other.
 const MIN_UNION_ARC: f64 = 0.1;
-/// Circles whose distance is within this (mm) of the sum of their radii touch at a point.
-const TOUCH_BAND: f64 = 1e-4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Relation {
     Clear,
-    /// Touching at a single point (a figure of eight, which no solid can have).
+    /// Touching at a single point: we retain separate loops at the pinched boundary.
     Touching,
     Overlapping,
 }
 
-/// How two holes meet. A square or slot hole is always `Clear` here: one that meets another hole
-/// was left out before (see [`shaped_overlaps`]).
+/// How two holes meet. We test shaped holes with exact line and arc intersections.
 fn relation(a: Drill, b: Drill) -> Relation {
     if a.shape.is_some() || b.shape.is_some() {
-        return Relation::Clear;
+        return if union::meets(a, b) {
+            if union::overlaps(a, b) {
+                Relation::Overlapping
+            } else {
+                Relation::Touching
+            }
+        } else {
+            Relation::Clear
+        };
     }
     let d = distance(a.at, b.at);
     let sum = a.radius + b.radius;
-    if d > sum + TOLERANCE {
+    if d > sum + 1e-9 {
         Relation::Clear
-    } else if d >= sum - TOUCH_BAND {
+    } else if (d - sum).abs() <= 1e-9 {
         Relation::Touching
     } else {
         Relation::Overlapping
     }
 }
 
-/// True when two holes can share an opening: both plated or both not, over the same heights.
+/// True when two holes can share an opening over the same heights.
+/// A mixed-plating opening is lined once, with an explicit policy warning.
 fn same_kind(a: Drill, b: Drill) -> bool {
-    let same_span = match (a.span, b.span) {
+    match (a.span, b.span) {
         (None, None) => true,
         (Some((l0, h0)), Some((l1, h1))) => {
             (l0 - l1).abs() <= TOLERANCE && (h0 - h1).abs() <= TOLERANCE
         }
         _ => false,
-    };
-    a.plated == b.plated && same_span
+    }
 }
 
 /// True when `outer` holds `inner` wholly (up to 0.001 mm); of two equal circles, the first.
 fn contains(outer: (usize, Drill), inner: (usize, Drill)) -> bool {
     let (i, o) = outer;
     let (j, n) = inner;
-    distance(o.at, n.at) + n.radius <= o.radius + 1e-3 && (o.radius > n.radius + TOLERANCE || i < j)
+    o.shape.is_none()
+        && n.shape.is_none()
+        && distance(o.at, n.at) + n.radius <= o.radius + 1e-3
+        && (o.radius > n.radius + TOLERANCE || i < j)
 }
 
 /// A hole, or overlapping holes of one kind, as it is cut.
@@ -827,13 +789,16 @@ enum Cut {
         hole: Drill,
         /// Holes wholly inside it.
         also: usize,
+        plated_count: usize,
         unplaced: usize,
     },
     Merged {
         members: Vec<Drill>,
         /// The union's outline, counter-clockwise.
         outline: Vec<Edge2>,
+        islands: Vec<Vec<Edge2>>,
         also: usize,
+        plated_count: usize,
         unplaced: usize,
     },
 }
@@ -853,7 +818,7 @@ impl Cut {
     }
 }
 
-/// Groups holes that overlap (none touches another at a point, and overlapping ones are of one
+/// Groups holes that overlap over finite area or a shared edge (overlapping ones are of one
 /// kind) and gives each group's opening. A group too large or too tangled for one outline is
 /// cut as far as it goes without overlap, and the rest is said to be left out.
 fn merge_overlapping(kept: Vec<Drill>, notes: &mut Vec<Note>) -> Vec<Cut> {
@@ -913,9 +878,12 @@ fn merge_overlapping(kept: Vec<Drill>, notes: &mut Vec<Note>) -> Vec<Cut> {
     }
     let mut out = Vec::new();
     let (mut merged_holes, mut merged_openings, mut left_out) = (0usize, 0usize, 0usize);
+    let mut mixed_plating = 0usize;
     for group in groups {
         let [only] = group.as_slice() else {
             let total = group.len();
+            let plated_count = group.iter().filter(|h| h.plated).count();
+            let mixes_plating = plated_count > 0 && plated_count < total;
             let unplaced = group.iter().filter(|h| h.unplaced).count();
             if total > MAX_MERGED_HOLES {
                 keep_clear(group, &mut out, &mut left_out);
@@ -937,23 +905,51 @@ fn merge_overlapping(kept: Vec<Drill>, notes: &mut Vec<Note>) -> Vec<Cut> {
             }
             let circles: Vec<(Point, f64)> = rest.iter().map(|h| (h.at, h.radius)).collect();
             if let [hole] = rest.as_slice() {
+                mixed_plating = mixed_plating.saturating_add(usize::from(mixes_plating));
                 merged_holes = merged_holes.saturating_add(total);
                 merged_openings = merged_openings.saturating_add(1);
                 out.push(Cut::Single {
-                    hole: *hole,
+                    hole: Drill {
+                        plated: plated_count > 0,
+                        ..*hole
+                    },
                     also,
+                    plated_count,
                     unplaced,
                 });
                 continue;
             }
-            match union_outline(&circles) {
-                Some(pieces) => {
+            let boundaries = if rest.iter().any(|h| h.shape.is_some()) {
+                union::boundaries(&rest)
+            } else {
+                union_outline(&circles)
+                    .map(|p| vec![p.into_iter().map(|(e, _)| e).collect()])
+                    .or_else(|| union::boundaries(&rest))
+            };
+            let boundaries = boundaries.and_then(|mut loops| {
+                let positive: Vec<_> = loops
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| signed_area2(&polygon(e)) > TOLERANCE)
+                    .map(|(i, _)| i)
+                    .collect();
+                let [index] = positive.as_slice() else {
+                    return None;
+                };
+                let outer = loops.remove(*index);
+                Some((outer, loops))
+            });
+            match boundaries {
+                Some((pieces, islands)) => {
+                    mixed_plating = mixed_plating.saturating_add(usize::from(mixes_plating));
                     merged_holes = merged_holes.saturating_add(total);
                     merged_openings = merged_openings.saturating_add(1);
                     out.push(Cut::Merged {
                         members: rest,
-                        outline: pieces.into_iter().map(|(e, _)| e).collect(),
+                        outline: pieces,
+                        islands,
                         also,
+                        plated_count,
                         unplaced,
                     });
                 }
@@ -966,6 +962,7 @@ fn merge_overlapping(kept: Vec<Drill>, notes: &mut Vec<Note>) -> Vec<Cut> {
         out.push(Cut::Single {
             hole: *only,
             also: 0,
+            plated_count: usize::from(only.plated),
             unplaced: usize::from(only.unplaced),
         });
     }
@@ -976,6 +973,10 @@ fn merge_overlapping(kept: Vec<Drill>, notes: &mut Vec<Note>) -> Vec<Cut> {
                 "{merged_holes} overlapping drilled hole(s) were cut as {merged_openings} merged opening(s)"
             ),
         });
+    }
+    if mixed_plating > 0 {
+        notes.push(Note { severity: Severity::Warning,
+            message: format!("{mixed_plating} merged opening(s) contain plated and unplated drills; we line the entire opening's boundary once") });
     }
     if left_out > 0 {
         notes.push(Note {
@@ -1005,6 +1006,7 @@ fn keep_clear(group: Vec<Drill>, out: &mut Vec<Cut>, left_out: &mut usize) {
     out.extend(clear.into_iter().map(|hole| Cut::Single {
         hole,
         also: 0,
+        plated_count: usize::from(hole.plated),
         unplaced: usize::from(hole.unplaced),
     }));
 }
@@ -1244,11 +1246,13 @@ struct Profile {
     pockets: Vec<Pocket>,
     holes: Vec<CutHole>,
     merged: Vec<MergedHole>,
+    islands: Vec<Vec<Edge2>>,
 }
 
 /// A blind hole: a round pocket open on the top or bottom face. `edges` run clockwise.
 struct Pocket {
     edges: Vec<Edge2>,
+    islands: Vec<Vec<Edge2>>,
     /// Its lowest and highest height.
     z: (f64, f64),
     /// Open on the top face (otherwise the bottom face).
@@ -1305,14 +1309,27 @@ fn profile_with_filter(
             }
         };
         let poly = polygon(&edges);
-        let inside_outer = poly.iter().all(|p| inside(&outer_poly, *p))
-            && edges.iter().all(|e| {
-                outer
-                    .iter()
-                    .all(|o| distance_to_edge(o, e.start) > TOLERANCE)
-            });
+        let inside_outer = notch::internal(&outer, &edges);
         if !inside_outer {
-            if let Some(notched) = notch::circular_notch(&outer, &edges) {
+            if let Some(notched) = notch::subtract(&outer, &edges) {
+                notes.push(Note {
+                    severity: if notched == outer {
+                        Severity::Dropped
+                    } else {
+                        Severity::Info
+                    },
+                    message: if notched == outer {
+                        format!(
+                            "cutout {} lies outside the board and was not cut",
+                            index.saturating_add(1)
+                        )
+                    } else {
+                        format!(
+                            "cutout {} was subtracted from the board edge as an exact notch",
+                            index.saturating_add(1)
+                        )
+                    },
+                });
                 outer = notched;
                 outer_poly = polygon(&outer);
                 continue;
@@ -1335,21 +1352,15 @@ fn profile_with_filter(
     }
 
     // Then drilled holes, skipping any that would touch the edge or a cutout. Holes that overlap
-    // are cut as one opening; those that only touch another hole at a point, or overlap one of
-    // another kind, cannot be and are skipped.
+    // are cut as one opening. Point contacts retain separate exact loops; overlaps of
+    // different kinds are reported as dropped.
     let mut holes = drills(board, thickness, notes)?;
     holes.sort_by(|a, b| (a.at.x - a.radius).total_cmp(&(b.at.x - b.radius)));
     let widest = holes.iter().map(|h| 2.0 * h.radius).fold(0.0, f64::max);
-    let overlapping = shaped_overlaps(&holes, widest);
-    let mut shapes_left_out: Vec<String> = Vec::new();
     let mut kept: Vec<Drill> = Vec::new();
     let (mut at_edge, mut in_cutout, mut touching, mut mixed) = (0usize, 0usize, 0usize, 0usize);
     let mut crowded = 0usize;
-    for (hole, overlaps) in holes.into_iter().zip(overlapping) {
-        if overlaps {
-            shapes_left_out.push(shape_name(hole));
-            continue;
-        }
+    for hole in holes {
         let clear_of_edge = (inside(&outer_poly, hole.at)
             && outer
                 .iter()
@@ -1381,7 +1392,6 @@ fn profile_with_filter(
         let (meets_edge_on, meets_other_kind) = meets_kept(hole, neighbors);
         if meets_edge_on {
             touching = touching.saturating_add(1);
-            continue;
         }
         if meets_other_kind {
             mixed = mixed.saturating_add(1);
@@ -1396,11 +1406,7 @@ fn profile_with_filter(
         ),
         (at_edge, "touch or cross the board edge"),
         (in_cutout, "touch or fall inside a cutout"),
-        (touching, "touch another hole at a single point"),
-        (
-            mixed,
-            "overlap a hole with a different layer span or plating",
-        ),
+        (mixed, "overlap a hole with a different layer span"),
     ] {
         if count > 0 {
             notes.push(Note {
@@ -1409,24 +1415,10 @@ fn profile_with_filter(
             });
         }
     }
-    if !shapes_left_out.is_empty() {
-        let more = shapes_left_out.len().saturating_sub(MAX_NAMED_SHAPES);
-        let mut named = shapes_left_out
-            .iter()
-            .take(MAX_NAMED_SHAPES)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(", ");
-        if more > 0 {
-            named.push_str(&format!(" and {more} more"));
-        }
+    if touching > 0 {
         notes.push(Note {
-            severity: Severity::Dropped,
-            message: format!(
-                "{} slot or square hole(s) overlap or touch another hole and were not cut (only \
-                 round holes are cut as one opening): {named}",
-                shapes_left_out.len()
-            ),
+            severity: Severity::Warning,
+            message: format!("{touching} drilled hole(s) meet another at a point; we keep exact separate boundary loops at the pinched contact"),
         });
     }
     let cuts = merge_overlapping(kept, notes);
@@ -1445,42 +1437,59 @@ fn profile_with_filter(
     }
     let mut cut = Vec::new();
     let mut merged = Vec::new();
+    let mut material_islands = Vec::new();
     let mut pockets = Vec::new();
     let mut buried = 0usize;
     for item in cuts {
         let count = item.count();
-        let (mut edges, kind) = match item {
-            Cut::Single { hole, also, .. } => {
+        let (mut edges, kind, islands) = match item {
+            Cut::Single {
+                hole,
+                also,
+                plated_count,
+                ..
+            } => {
                 cut.push(CutHole {
                     at: hole.at,
                     radius: hole.radius,
                     plated: hole.plated,
+                    plated_count,
                     span: hole.span,
                     also,
                     shape: hole.shape,
                 });
-                (hole_edges(hole), hole)
+                (hole_edges(hole), hole, vec![])
             }
             Cut::Merged {
                 members,
                 outline,
+                islands,
                 also,
+                plated_count,
                 ..
             } => {
                 let Some(first) = members.first().copied() else {
                     continue;
                 };
+                let circles: Vec<_> = members.iter().map(|h| (h.at, h.radius)).collect();
+                let exact = members.iter().any(|h| h.shape.is_some())
+                    || !islands.is_empty()
+                    || union_outline(&circles).is_none();
                 merged.push(MergedHole {
-                    circles: members.iter().map(|h| (h.at, h.radius)).collect(),
-                    plated: first.plated,
+                    outline: exact.then(|| union::contour(&outline)),
+                    islands: islands.iter().map(|e| union::contour(e)).collect(),
+                    circles,
+                    plated: plated_count > 0,
+                    plated_count,
                     span: first.span,
                     also,
                 });
-                (outline, first)
+                (outline, first, islands)
             }
         };
         match kind.span {
             None => {
+                material_islands.extend(islands);
                 reverse(&mut edges);
                 openings.push(edges);
             }
@@ -1488,6 +1497,7 @@ fn profile_with_filter(
                 reverse(&mut edges);
                 pockets.push(Pocket {
                     edges,
+                    islands,
                     z: (low, thickness),
                     from_top: true,
                 });
@@ -1496,6 +1506,7 @@ fn profile_with_filter(
                 reverse(&mut edges);
                 pockets.push(Pocket {
                     edges,
+                    islands,
                     z: (0.0, high),
                     from_top: false,
                 });
@@ -1519,6 +1530,7 @@ fn profile_with_filter(
         pockets,
         holes: cut,
         merged,
+        islands: material_islands,
     })
 }
 
@@ -1798,7 +1810,31 @@ fn body(
         let bound = w.add(format!("FACE_OUTER_BOUND('',#{end},.T.)"));
         let plane = w.placement([0.0, 0.0, end_z], [0.0, 0.0, normal], [1.0, 0.0, 0.0]);
         let surface = w.add(format!("PLANE('',#{plane})"));
-        faces.push(w.add(format!("ADVANCED_FACE('',(#{bound}),#{surface},.T.)")));
+        let mut end_bounds = vec![bound];
+        for mut island in pocket.islands {
+            // Material is on the left of an island wall, opposite the pocket wall.
+            reverse(&mut island);
+            let island = ring(w, island, (p0, p1), stats);
+            side_faces(w, &island, p0, &mut faces);
+            let upper: Vec<_> = island.top.iter().map(|e| (*e, true)).collect();
+            let lower: Vec<_> = island.bottom.iter().rev().map(|e| (*e, false)).collect();
+            let (floor, cap, cap_z, cap_normal) = if pocket.from_top {
+                (&lower, &upper, p1, 1.0)
+            } else {
+                (&upper, &lower, p0, -1.0)
+            };
+            let floor = edge_loop(w, floor);
+            end_bounds.push(w.add(format!("FACE_BOUND('',#{floor},.T.)")));
+            let cap = edge_loop(w, cap);
+            let cap = w.add(format!("FACE_OUTER_BOUND('',#{cap},.T.)"));
+            let frame = w.placement([0.0, 0.0, cap_z], [0.0, 0.0, cap_normal], [1.0, 0.0, 0.0]);
+            let cap_surface = w.add(format!("PLANE('',#{frame})"));
+            faces.push(w.add(format!("ADVANCED_FACE('',(#{cap}),#{cap_surface},.T.)")));
+        }
+        faces.push(w.add(format!(
+            "ADVANCED_FACE('',({}),#{surface},.T.)",
+            ids(&end_bounds)
+        )));
         let rim = edge_loop(w, rim_loop);
         let rim_bound = w.add(format!("FACE_BOUND('',#{rim},.T.)"));
         if pocket.from_top {
@@ -1937,15 +1973,41 @@ pub fn write(board: &Board, name: &str) -> Result<BoardStep, StepError> {
         ..Stats::default()
     };
 
-    let text = solid(
-        profile.outer,
-        profile.openings,
-        profile.pockets,
-        (0.0, thickness),
-        name,
-        "Board substrate",
-        &mut stats,
-    );
+    let text = if profile.islands.is_empty() {
+        solid(
+            profile.outer,
+            profile.openings,
+            profile.pockets,
+            (0.0, thickness),
+            name,
+            "Board substrate",
+            &mut stats,
+        )
+    } else {
+        let mut w = Writer::default();
+        let mut breps = vec![body(
+            &mut w,
+            profile.outer,
+            profile.openings,
+            profile.pockets,
+            (0.0, thickness),
+            name,
+            &mut stats,
+        )];
+        for mut island in profile.islands {
+            reverse(&mut island);
+            breps.push(body(
+                &mut w,
+                island,
+                vec![],
+                vec![],
+                (0.0, thickness),
+                name,
+                &mut stats,
+            ));
+        }
+        finish(w, &breps, name, "Board substrate")
+    };
     Ok(BoardStep {
         text,
         notes,
@@ -2025,6 +2087,10 @@ pub struct Tube {
 /// The lining of one merged opening: a tube following the union of overlapping circles.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnionTube {
+    /// Exact outside of a shaped union, when present.
+    pub outline: Option<Contour>,
+    /// Material islands inside the opening, with exact boundary arcs.
+    pub islands: Vec<Contour>,
     /// The circles (center, radius) whose union is the opening, as in [`MergedHole::circles`];
     /// the tube's outside is the union's outline.
     pub circles: Vec<(Point, f64)>,
@@ -2092,6 +2158,14 @@ pub fn tubes_and_unions(
     if list.len().saturating_add(unions.len()) > MAX_TUBES {
         return Err(StepError::TooLarge(format!("more than {MAX_TUBES} tubes")));
     }
+    let bodies = unions.iter().fold(list.len(), |n, u| {
+        n.saturating_add(u.islands.len()).saturating_add(1)
+    });
+    if bodies > MAX_TUBES {
+        return Err(StepError::TooLarge(format!(
+            "more than {MAX_TUBES} boundary linings"
+        )));
+    }
     let mut w = Writer::default();
     let mut stats = Stats::default();
     let mut breps = Vec::new();
@@ -2153,14 +2227,18 @@ pub fn tubes_and_unions(
             }
         }
         let too_tangled = || {
-            StepError::Size(
-                "overlapping circles that make no single outline, or too thin to line".into(),
-            )
+            StepError::Size("a merged opening has no single outline, or is too thin to line".into())
         };
-        let pieces = union_outline(&u.circles).ok_or_else(too_tangled)?;
-        let mut inner = inset_outline(&pieces, &u.circles, u.wall).ok_or_else(too_tangled)?;
+        let (outer, mut inner) = if let Some(contour) = &u.outline {
+            let outer = contour_edges(contour).map_err(StepError::Outline)?;
+            let inner = union::inset(&outer, u.wall).ok_or_else(too_tangled)?;
+            (outer, inner)
+        } else {
+            let pieces = union_outline(&u.circles).ok_or_else(too_tangled)?;
+            let inner = inset_outline(&pieces, &u.circles, u.wall).ok_or_else(too_tangled)?;
+            (pieces.into_iter().map(|(e, _)| e).collect(), inner)
+        };
         reverse(&mut inner);
-        let outer: Vec<Edge2> = pieces.into_iter().map(|(e, _)| e).collect();
         let z = u.span.unwrap_or((z0, z1));
         breps.push(body(
             &mut w,
@@ -2171,8 +2249,25 @@ pub fn tubes_and_unions(
             name,
             &mut stats,
         ));
+        for island in &u.islands {
+            let mut inner = contour_edges(island).map_err(StepError::Outline)?;
+            if signed_area2(&polygon(&inner)) > 0.0 {
+                reverse(&mut inner);
+            }
+            let mut outer = union::inset(&inner, u.wall).ok_or_else(too_tangled)?;
+            reverse(&mut outer);
+            breps.push(body(
+                &mut w,
+                outer,
+                vec![inner],
+                vec![],
+                z,
+                name,
+                &mut stats,
+            ));
+        }
     }
-    stats.openings = list.len().saturating_add(unions.len());
+    stats.openings = breps.len();
     Ok(BoardStep {
         text: finish(w, &breps, name, "Plating of plated holes"),
         notes: Vec::new(),
@@ -2360,3 +2455,5 @@ mod mesh;
 pub use mesh::{mesh, MeshFace};
 
 mod notch;
+
+mod union;
