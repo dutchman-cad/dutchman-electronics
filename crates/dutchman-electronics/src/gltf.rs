@@ -1,6 +1,6 @@
 //! glTF 2.0 core geometry, from the public Khronos glTF 2.0 specification
 //! (registry.khronos.org/glTF/specs/2.0/glTF-2.0.html), buffers/accessors,
-//! scenes/nodes, materials, and the GLB container. No texture resources are opened.
+//! scenes/nodes, materials, base-color textures, and the GLB container.
 use crate::obj::Obj;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -167,21 +167,22 @@ fn accessor(
         if positions { 100_000 } else { 300_000 },
     )?;
     let kind = number(a, "componentType")?;
-    let (width, n) = if positions && kind == 5126 && a["type"] == "VEC3" {
-        (4, 3)
-    } else if !positions && a["type"] == "SCALAR" {
-        (
-            match kind {
-                5121 => 1,
-                5123 => 2,
-                5125 => 4,
-                _ => return Err("glTF invalid index type".into()),
-            },
-            1,
-        )
-    } else {
-        return Err("glTF positions must be float VEC3".into());
-    };
+    let (width, n) =
+        if positions && kind == 5126 && matches!(a["type"].as_str(), Some("VEC3" | "VEC2")) {
+            (4, if a["type"] == "VEC2" { 2 } else { 3 })
+        } else if !positions && a["type"] == "SCALAR" {
+            (
+                match kind {
+                    5121 => 1,
+                    5123 => 2,
+                    5125 => 4,
+                    _ => return Err("glTF invalid index type".into()),
+                },
+                1,
+            )
+        } else {
+            return Err("glTF positions must be float VEC3".into());
+        };
     let view = item(root, "bufferViews", number(a, "bufferView")?)?;
     let buf = buffers
         .get(number(view, "buffer")?)
@@ -253,7 +254,7 @@ pub fn parse(
             pos = pos.checked_add(8).ok_or("glTF overflow")?;
             let end = pos.checked_add(len).ok_or("glTF overflow")?;
             let chunk = bytes.get(pos..end).ok_or("truncated GLB chunk")?;
-            if len % 4 != 0 {
+            if !len.is_multiple_of(4) {
                 return Err("GLB chunk alignment".into());
             }
             match kind {
@@ -283,7 +284,7 @@ pub fn parse(
     {
         return Err("glTF required extensions unsupported (including Draco/meshopt)".into());
     }
-    for key in ["textures", "animations", "skins", "extensionsUsed"] {
+    for key in ["animations", "skins", "extensionsUsed"] {
         if root
             .get(key)
             .and_then(Value::as_array)
@@ -321,6 +322,7 @@ pub fn parse(
         libraries: Vec::new(),
         skipped,
         colors: BTreeMap::new(),
+        ..Default::default()
     };
     let scene = item(
         &root,
@@ -399,10 +401,84 @@ pub fn parse(
             } else {
                 (0..p.len()).collect()
             };
-            if indices.len() % 3 != 0 {
+            if !indices.len().is_multiple_of(3) {
                 return Err("glTF incomplete triangle".into());
             }
             let name = out.colors.len().to_string();
+            let mut texture_uv = None;
+            if let Some(m) = primitive
+                .get("material")
+                .and_then(Value::as_u64)
+                .and_then(|i| item(&root, "materials", i as usize).ok())
+            {
+                if let Some(info) = m
+                    .get("pbrMetallicRoughness")
+                    .and_then(|p| p.get("baseColorTexture"))
+                {
+                    let result = (|| -> Result<_, String> {
+                        bounded(out.textures.len() + 1, 16)?;
+                        if info.get("extensions").is_some() {
+                            return Err("texture extensions unsupported".into());
+                        }
+                        let tex = item(&root, "textures", number(info, "index")?)?;
+                        let image = item(&root, "images", number(tex, "source")?)?;
+                        let mut source = crate::texture::Source::url(String::new(), false);
+                        source.linear = true;
+                        source.uri = image.get("uri").and_then(Value::as_str).map(str::to_string);
+                        if let Some(uri) = source.uri.as_deref().filter(|s| s.starts_with("data:"))
+                        {
+                            budget = budget.saturating_add(uri.len());
+                            bounded(budget, crate::download::MAX_BYTES)?;
+                            source.bytes = data_uri(uri)?;
+                            source.uri = None;
+                        } else if source.uri.is_none() {
+                            let view = item(&root, "bufferViews", number(image, "bufferView")?)?;
+                            let start = view
+                                .get("byteOffset")
+                                .map_or(Ok(0), |_| number(view, "byteOffset"))?;
+                            let end = start
+                                .checked_add(number(view, "byteLength")?)
+                                .ok_or("image overflow")?;
+                            budget = budget.saturating_add(end.saturating_sub(start));
+                            bounded(budget, crate::download::MAX_BYTES)?;
+                            source.bytes = buffers
+                                .get(number(view, "buffer")?)
+                                .and_then(|b| b.get(start..end))
+                                .ok_or("image buffer range")?
+                                .to_vec();
+                        }
+                        if let Some(i) = tex.get("sampler").and_then(Value::as_u64) {
+                            let sampler = item(&root, "samplers", i as usize)?;
+                            for (dst, key) in source.wrap.iter_mut().zip(["wrapS", "wrapT"]) {
+                                *dst = sampler.get(key).and_then(Value::as_u64).unwrap_or(10497)
+                                    as u32;
+                                if !matches!(*dst, 10497 | 33071 | 33648) {
+                                    return Err("texture sampler wrap".into());
+                                }
+                            }
+                        }
+                        let set = info.get("texCoord").and_then(Value::as_u64).unwrap_or(0);
+                        let uv = accessor(
+                            &root,
+                            &buffers,
+                            number(&primitive["attributes"], &format!("TEXCOORD_{set}"))?,
+                            true,
+                        )?;
+                        Ok((source, uv))
+                    })();
+                    match result {
+                        Ok((source, uv)) => {
+                            if out.textures.len() < 16 {
+                                out.textures.insert(name.clone(), source);
+                                texture_uv = Some(uv);
+                            } else {
+                                out.texture_notes.push("texture resource limit (16)".into());
+                            }
+                        }
+                        Err(e) => out.texture_notes.push(format!("Texture omitted: {e}")),
+                    }
+                }
+            }
             let mut color = [0.7; 3];
             if primitive.get("material").is_some() {
                 let m = item(&root, "materials", number(primitive, "material")?)?;
@@ -445,6 +521,19 @@ pub fn parse(
                     }
                     corners.push(point);
                 }
+                if let Some(uv) = &texture_uv {
+                    let coords = tri
+                        .iter()
+                        .map(|i| {
+                            uv.get(*i)
+                                .and_then(|v| v.as_slice().try_into().ok())
+                                .ok_or("invalid texture UV")
+                        })
+                        .collect::<Result<Vec<[f64; 2]>, _>>();
+                    if let Ok(coords) = coords {
+                        out.uvs.insert(out.faces.len(), coords);
+                    }
+                }
                 out.faces.push((corners, name.clone()));
             }
         }
@@ -452,6 +541,15 @@ pub fn parse(
     if out.faces.is_empty() {
         return Err("glTF has no supported triangles".into());
     }
+    if root
+        .get("textures")
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty())
+        && out.textures.is_empty()
+    {
+        out.skipped += 1;
+    }
+    crate::texture::bake(&mut out, &mut external);
     Ok(out)
 }
 
@@ -514,6 +612,63 @@ mod tests {
         out.extend(0x004e4942u32.to_le_bytes());
         out.extend(bin);
         out
+    }
+    #[test]
+    fn embedded_glb_and_external_gltf_textures() {
+        for format in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {
+            let (mut j, mut b) = cube(5121);
+            let start = b.len();
+            for uv in [
+                [0.1f32, 0.1],
+                [0.4, 0.1],
+                [0.1, 0.9],
+                [0.6, 0.1],
+                [0.9, 0.1],
+                [0.9, 0.9],
+                [0.6, 0.9],
+                [0.9, 0.9],
+            ] {
+                for x in uv {
+                    b.extend(x.to_le_bytes());
+                }
+            }
+            j["bufferViews"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"buffer":0,"byteOffset":start,"byteLength":64}));
+            j["accessors"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"bufferView":2,"componentType":5126,"count":8,"type":"VEC2"}));
+            j["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"] = json!(2);
+            j["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = json!([1, 1, 1, 1]);
+            j["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index":0});
+            j["textures"] = json!([{"source":0}]);
+            j["images"] = json!([{"uri":"split.png"}]);
+            j["buffers"][0]["byteLength"] = json!(b.len());
+            let image = crate::texture::fixture(format);
+            let obj = parse(&serde_json::to_vec(&j).unwrap(), |uri| {
+                Ok(if uri == "cube.bin" {
+                    b.clone()
+                } else {
+                    image.clone()
+                })
+            })
+            .unwrap();
+            assert_eq!(obj.colors[&obj.faces[0].1], [1., 0., 0.]);
+            assert_eq!(obj.colors[&obj.faces[2].1], [0., 0., 1.]);
+            let start = b.len();
+            b.extend(&image);
+            j["bufferViews"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"buffer":0,"byteOffset":start,"byteLength":image.len()}));
+            j["images"] = json!([{"bufferView":3,"mimeType": if format == image::ImageFormat::Png { "image/png" } else { "image/jpeg" }}]);
+            j["buffers"][0]["byteLength"] = json!(b.len());
+            let obj = parse(&glb(&j, &b), |_| panic!("embedded only")).unwrap();
+            assert_eq!(obj.colors[&obj.faces[0].1], [1., 0., 0.]);
+            assert_eq!(obj.colors[&obj.faces[2].1], [0., 0., 1.]);
+        }
     }
     #[test]
     fn colored_cube_node_hierarchy_all_index_widths_and_glb() {

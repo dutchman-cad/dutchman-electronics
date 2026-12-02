@@ -4701,6 +4701,43 @@ fn kicad_inner_padstack_area_matches_the_export() {
 
 #[cfg(feature = "kicad")]
 #[test]
+fn bottom_ink_worker_returns_its_circle_annotations() {
+    let outcome = kicad_pcb::read_for_step(
+        include_bytes!("../../../kicad-pcb/tests/boards/one-bottom-resistor.kicad_pcb"),
+        &Default::default(),
+    )
+    .unwrap();
+    let (list, _) = super::kicad_overlays(
+        &outcome.board,
+        &outcome.fonts,
+        1.6,
+        "Board",
+        Copper::All,
+        Mask::Conformal,
+    );
+    let ink = named(&list, "Silkscreen bottom");
+    let count: usize = ink["areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|area| {
+            area["outer_arcs"].as_array().map_or(0, Vec::len)
+                + area["holes_arcs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|hole| hole.as_array().map_or(0, Vec::len))
+                    .sum::<usize>()
+        })
+        .sum();
+    // The fixture's bottom Reference R1: KiCad's cap has eleven circular edges.
+    // These circles already describe the generated outline; none may be lost
+    // when that outline is prepared on the bottom-side worker.
+    assert_eq!(count, 11);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
 fn joined_copper_line_caps_retain_their_three_source_circles() {
     use board_model::InputFormat;
     let outcome = kicad_pcb::KiCad
@@ -4877,5 +4914,83 @@ fn every_overlay_stays_out_of_touching_slot_drills() {
         assert!(list.iter().any(|o| o["kind"] == "silkscreen"));
         assert!(list.iter().any(|o| o["kind"] == "mask"));
         assert!(list.iter().any(|o| o["kind"] == "copper"));
+    }
+}
+
+#[test]
+fn stroke_and_fill_openings_cut_mask_and_ink_and_finish_copper() {
+    // We open a 3 x 0.5 capsule, a quarter-circle of radius 1 and width 0.5,
+    // and a 2 x 1 fill over laminate. The two strokes expose copper:
+    // 3*0.5 + pi*0.25^2 + (pi/2)*1*0.5 + pi*0.25^2.
+    let exposed = 1.5 + PI / 8.0 + PI / 4.0;
+    for (side, name, other) in [
+        (Side::Top, "top", "bottom"),
+        (Side::Bottom, "bottom", "top"),
+    ] {
+        let mut b = board(
+            (0..2)
+                .map(|layer| CopperItem::Region {
+                    layer,
+                    contour: square(0.0, 0.0, 10.0, 5.0),
+                    holes: vec![],
+                })
+                .collect(),
+            vec![],
+        );
+        b.layers.push(Layer {
+            name: "Bottom Overlay".into(),
+            kind: LayerKind::Silkscreen,
+            side: Some(Side::Bottom),
+            position: None,
+        });
+        for layer in [3, 6] {
+            b.graphics.push(Graphic::Area {
+                layer,
+                contour: square(0.0, 0.0, 10.0, 10.0),
+                holes: vec![],
+                owner: None,
+            });
+        }
+        b.outline.outer = square(0.0, 0.0, 10.0, 10.0);
+        for segment in [
+            Segment::Line {
+                from: p(1.0, 2.0),
+                to: p(4.0, 2.0),
+            },
+            Segment::Arc {
+                center: p(7.0, 2.0),
+                radius: 1.0,
+                start_deg: 0.0,
+                end_deg: 90.0,
+                clockwise: false,
+            },
+        ] {
+            b.mask_openings
+                .extend(board_model::MaskOpening::stroke(side, segment, 0.5).unwrap());
+        }
+        b.mask_openings.push(board_model::MaskOpening {
+            side,
+            contour: square(2.0, 7.0, 4.0, 8.0),
+            holes: vec![],
+        });
+        for mode in [Mask::Conformal, Mask::Flat] {
+            let (list, notes) =
+                super::overlays_with_mask(&b, &[], 1.6, "Board", Copper::Outer, mode);
+            assert!(notes.is_empty(), "{notes:?}");
+            for kind in ["Solder mask", "Silkscreen"] {
+                let remaining = area(&whole(&list, &format!("{kind} {name}")));
+                assert!(
+                    (remaining - (100.0 - exposed - 2.0)).abs() < 0.04,
+                    "{kind}: {remaining}"
+                );
+                assert!((area(&whole(&list, &format!("{kind} {other}"))) - 100.0).abs() < 0.001);
+            }
+            assert!((area(named(&list, &format!("Finish {name}"))) - exposed).abs() < 0.04);
+            let finish = exported_shape(named(&list, &format!("Finish {name}")));
+            // Both round caps extend beyond their centerline endpoints.
+            for (x, y) in [(0.8, 2.0), (4.2, 2.0), (8.2, 2.0), (7.0, 3.2)] {
+                assert!(geo::Contains::contains(&finish, &geo::Point::new(x, y)));
+            }
+        }
     }
 }

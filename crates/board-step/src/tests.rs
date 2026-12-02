@@ -2270,3 +2270,29 @@ fn island_linings_share_the_total_tube_budget() {
         Err(StepError::TooLarge(_))
     ));
 }
+
+#[test]
+fn edge_cutouts_keep_closed_step_topology_for_lines_and_arcs() {
+    let shapes = [
+        rect(8.0, 3.0, 12.0, 7.0),
+        polyline(&[(8.0, 4.0), (12.0, 2.0), (12.0, 8.0)]),
+        Hole::Round { diameter: 4.0 }.outline(p(10.0, 5.0), 0.0),
+        Hole::Slot {
+            width: 2.0,
+            length: 6.0,
+            rotation_deg: 35.0,
+        }
+        .outline(p(9.0, 5.0), 0.0),
+    ];
+    for shape in shapes {
+        let b = board(rect(0.0, 0.0, 10.0, 10.0), vec![shape], vec![]);
+        let out = write(&b, "notch").unwrap();
+        assert!(
+            !out.notes.iter().any(|n| n.severity == Severity::Dropped),
+            "{:?}",
+            out.notes
+        );
+        assert_eq!(out.stats.openings, 0);
+        check_topology(&out.text);
+    }
+}
