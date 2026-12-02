@@ -4,7 +4,6 @@ We retain the failures below under the unchanged comparison limits. We summarize
 
 | Board | Layer | Hausdorff mm | Net area difference % | Worst direction | Worst reference/package boundary points |
 |---|---|---:|---:|---|---|
-| embedded-font | silkscreen top | 0.014991 | 0.045 | module to reference | (117.611161, -108.689147) → (117.610240, -108.704110) |
 | k10-text-vars | copper top | 0.016886 | 0.991 | reference to module | (109.316416, -159.800415) → (109.316416, -159.783529) |
 | k10-text-vars | silkscreen bottom | 0.012039 | 0.012 | reference to module | (140.978810, -174.370948) → (140.970297, -174.362435) |
 | k10-text-vars | silkscreen top | 0.011426 | 0.016 | reference to module | (111.161678, -152.142202) → (111.169758, -152.150281) |
@@ -36,8 +35,8 @@ and stopping the circle over the seam at the chord pass's start (measured on
 our CC0 silk-start boards), fixed the silkscreen of k10-padstack bottom and of
 user-like and user-like-edge (both sides). Placing top- and bottom-justified texts in
 KiCad's own text box ([text metrics](kicad-text-metrics.md), "Vertical
-justification") fixed text-justify top. No passing row fails now: 336 PASS /
-6 FAIL over 342 rows, from 310 / 32.
+justification") fixed text-justify top. Before the embedded-font follow-up, this reached 336 PASS /
+6 FAIL over 342 rows, from 310 / 32, without losing a passing row.
 
 The remaining silkscreen text rows have these causes:
 
@@ -58,10 +57,12 @@ The remaining silkscreen text rows have these causes:
   the same diamond in KiCad gives 32 vertices, and moving one stroke end by
   1 nm gives 24. Our placement is not exact to the nanometer, so we do not
   reproduce these vertices.
-- **embedded-font** is TrueType outline shaping, not stroke text. KiCad's
-  regular "l" glyph is 0.7 % shorter than the font's outline, which looks like
-  hinting; we keep the font's outline (see
-  [TrueType glyph outlines](kicad-step-outline.md#truetype-glyph-outlines)).
+
+The embedded-font row now passes with fixed nominal TrueType hinting and
+adaptive quadratic sampling. Its worst boundary difference falls from
+0.014991 to 0.004014 mm, and its symmetric ink difference from 1.366702%
+to 0.117895%. The full comparison is 337 PASS / 5 FAIL over 342 rows, without losing a
+passing row. We record the derivation and the unresolved stricter probe target in the [font sweep](kicad-embedded-font-probes.md).
 
 The two copper rows, pad-arcs top and k10-text-vars top, come from KiCad's STEP export fitting its own polygons back into circles: on pad-arcs it replaces the top rings' 1.35 mm outer edge with a smaller, off-center circle (its solder mask keeps the whole ring), and on k10-text-vars it joins the straight strokes of a "u" into one 0.433996 mm circle. [The ring probes](kicad-ring-fit-probes.md) isolate the first and record the second. Our [copper writer measurements](kicad-copper-outline.md) show that the silkscreen rules reproduce the text circle but cannot reproduce the pad rings: copper STEP retains a seam vertex that the silkscreen chord pass removes. We keep production copper unchanged until a measured rule preserves the passing rows.
 
@@ -133,7 +134,8 @@ polygon and offset refits, union vertices, and font-outline differences.
 
 ## Nanometer union follow-up
 
-The established result remains **336 PASS / 6 FAIL over 342 rows**. The
+After the embedded-font follow-up, the full comparison is
+**337 PASS / 5 FAIL over 342 rows**, with no passing row lost. The
 three stroke-text rows remain unresolved. Our [nanometer measurements](kicad-union-nm.md)
 record stroke ends, cap rounding differences and crossing vertices confirmed
 in the reference STEP. Final coordinate rounding alone does not establish
