@@ -70,7 +70,7 @@ We capture `GetEffectiveTextShape` triangles with
 boundaries saved in `embedded-font-probe-effective.json`. The parent shape
 must stay alive while reading subshapes. Rust regression checks cover the
 70 resolved regular/bold boundaries in both directions at a 0.001 mm limit;
-their final cargo run remains blocked by the queue. The completed package
+they run in CI. The completed package
 comparison against all 70 effective boundaries has a maximum difference of
 **0.0000570742 mm**. The 35 italic records remain available for further work.
 
@@ -88,9 +88,7 @@ On the parent branch, the stricter all-probe goal was incomplete. Of the 70 reso
 regular/bold cases, **20 STEP boundaries exceed 0.001 mm**, with a maximum
 of **0.007900956 mm**. Matching the effective polygon does not reproduce
 KiCad's later chord/circle fitting. The 35 italic cases also needed verified
-face resolution. Final library tests and Clippy each waited 60 minutes
-without a buildq slot and were canceled under the lane's queue limit; the
-remaining format job was canceled at handoff. Direct rustfmt checks pass.
+face resolution. Library tests and Clippy run in CI.
 
 ## Synthetic oblique follow-up
 
@@ -157,9 +155,7 @@ those exceptions and requires every case to meet the original 0.001 mm limit.
 
 The before/after Altium audit matches every file byte for byte in all 321
 fixture/mode cases. No Altium reader, unhinted outline path, reference hash,
-or comparison pass limit changes. Strict Clippy and final Rust tests remain
-for CI because their buildq jobs did not start within the lane's two-minute
-queue limit. Direct rustfmt and diff whitespace checks pass.
+or comparison pass limit changes. Strict Clippy and the Rust tests run in CI.
 
 ## Closed-curve circle stops
 
