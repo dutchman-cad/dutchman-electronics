@@ -39,6 +39,65 @@ fn every_board_has_a_readme_with_the_declaration() {
     }
 }
 
+fn has_private_context(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "gd90-1",
+        "flyer",
+        "fleet",
+        "buildq",
+        "/var/",
+        "/tmp/",
+        "/home/",
+        "/users/",
+        ":\\",
+        "\\\\",
+        "cxde",
+        "kcmp",
+        "owner-supplied",
+        "owner supplied",
+        "codex",
+        "claude",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+}
+
+#[test]
+fn board_readmes_describe_public_measurements() {
+    let mut readmes: Vec<_> = boards()
+        .into_iter()
+        .map(|board| board.with_extension("README.txt"))
+        .collect();
+    readmes.extend(
+        open_hardware_folders()
+            .into_iter()
+            .map(|folder| folder.join("README.txt")),
+    );
+    for readme in readmes {
+        let text = std::fs::read_to_string(&readme).unwrap();
+        for (n, line) in text.lines().enumerate() {
+            assert!(
+                !has_private_context(line),
+                "{}:{}: describe the public measurement without private context",
+                readme.display(),
+                n + 1
+            );
+        }
+    }
+}
+
+#[test]
+fn private_context_check_preserves_public_measurement_details() {
+    assert!(!has_private_context(
+        "We measured with KiCad 10.0.8 STEP export, November 30, 2026."
+    ));
+    assert!(has_private_context("Measured on GD90-1."));
+    assert!(has_private_context("Reference: /var/tmp/results.json"));
+    assert!(has_private_context("Reference: /home/example/results.json"));
+    assert!(has_private_context("Owner-supplied reference geometry."));
+}
+
 #[test]
 fn no_board_names_a_path_an_address_or_a_computer() {
     for board in boards() {
