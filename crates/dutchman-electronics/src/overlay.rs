@@ -1373,6 +1373,8 @@ fn overlays_with_system_fonts_and_budget(
         .saturating_add(board.graphics.len().saturating_sub(shown_graphics))
         .saturating_add(board.texts.len().saturating_sub(MAX_ITEMS))
         .saturating_add(board.mask_openings.len().saturating_sub(opening_budget));
+    // Share the board outline between drilled-pad clipping and the solder mask.
+    let (outline, cutouts, bad_cutouts, over_cutouts) = mask_outline(board, kicad);
     for item in board.copper.iter().take(MAX_ITEMS) {
         let emptied_before = hole_counts.emptied;
         // The mask opening on each side (top, bottom) of a pad: `None` when that side is tented,
@@ -2075,8 +2077,6 @@ fn overlays_with_system_fonts_and_budget(
     }
     let mut out = Vec::new();
     let mut notes = Vec::new();
-    // The board's face for the solder mask: its outer contour, arcs included, minus its cutouts.
-    let (outline, cutouts, bad_cutouts, over_cutouts) = mask_outline(board, kicad);
     if bad_cutouts > 0 {
         notes.push(json!({
             "severity": "Dropped",

@@ -4914,3 +4914,45 @@ fn neutral_castellated_pad_copper_ends_at_the_outline() {
         }
     }
 }
+
+#[test]
+fn castellated_pad_overrides_use_the_translated_board_outline() {
+    let mut b = board(
+        vec![CopperItem::Pad {
+            layer: 2,
+            at: p(10.0, 7.0),
+            shape: PadShape::Rectangle,
+            size_x: 2.0,
+            size_y: 2.0,
+            bottom: Some((PadShape::Rectangle, 4.0, 2.0)),
+            inner: vec![(4, vec![square(8.5, 6.0, 11.5, 8.0)])],
+            rotation_deg: 0.0,
+            hole: Some(Hole::Round { diameter: 1.0 }),
+            plated: true,
+            owner: None,
+            tented: [None, None],
+            mask_expansion: [None, None],
+        }],
+        vec![],
+    );
+    b.outline.outer = square(0.0, 7.0, 50.0, 37.0);
+    b.layers[4].position = Some(board_model::StackPosition {
+        depth: 0.8,
+        thickness: 0.035,
+    });
+    let (list, _) = super::overlays(&b, &[], 1.6, "board", Copper::All);
+    for (name, half_rectangle) in [
+        ("Copper top", 2.0),
+        ("Copper bottom", 4.0),
+        ("Copper Mid Layer 1", 3.0),
+    ] {
+        let copper = named(&list, name);
+        // Half each rectangle, less half the radius-0.5 drill: pi/8 mm2.
+        assert!((area(copper) - (half_rectangle - PI / 8.0)).abs() < 0.005);
+        for a in copper["areas"].as_array().unwrap() {
+            for point in a["outer"].as_array().unwrap() {
+                assert!(point[1].as_f64().unwrap() >= 7.0 - 1e-6, "{name}");
+            }
+        }
+    }
+}
