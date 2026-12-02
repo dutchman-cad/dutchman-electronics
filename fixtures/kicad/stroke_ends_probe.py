@@ -14,6 +14,8 @@ import pcbnew
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("boards", type=Path)
 parser.add_argument("--sweep", action="store_true")
+parser.add_argument("--geometry-probe", action="store_true",
+                    help="Measure H/Hg geometry with explicit size, pen and anchor controls")
 args = parser.parse_args()
 rows = []
 
@@ -31,14 +33,37 @@ def measure(text, board):
                    [s.GetEnd().x, s.GetEnd().y]] for s in shape.GetSubshapes()],
     ))
 
-for name in ["text-strings", "text-justify", "text-justify-probe",
-             "k10-text-upright", "k10-text-vars"]:
+names = [] if args.geometry_probe else [
+    "text-strings", "text-justify", "text-justify-probe",
+    "k10-text-upright", "k10-text-vars"]
+for name in names:
     board = pcbnew.LoadBoard(str(args.boards / (name + ".kicad_pcb")))
     if board is None:
         raise RuntimeError("Could not load our fixture: " + name)
     for text in board.GetDrawings():
         if text.GetClass() == "PCB_TEXT":
             measure(text, name)
+
+if args.geometry_probe:
+    if pcbnew.Version() != "10.0.8":
+        raise RuntimeError("Geometry observations require KiCad 10.0.8")
+    board = pcbnew.LoadBoard(str(args.boards / "text-strings.kicad_pcb"))
+    text = next(t for t in board.GetDrawings() if t.GetClass() == "PCB_TEXT")
+    text.SetItalic(False)
+    text.SetBold(False)
+    text.SetMirrored(False)
+    text.SetVertJustify(0)
+    text.SetTextAngle(pcbnew.EDA_ANGLE(0, pcbnew.DEGREES_T))
+    text.SetPosition(pcbnew.VECTOR2I(0, 0))
+    for content, size, pen, h in itertools.product(
+            ["H", "Hg", "HH", "HHHH"], [1000000, 2000000],
+            [150000, 300000], [-1, 0]):
+        text.SetText(content)
+        text.SetTextSize(pcbnew.VECTOR2I(size, size))
+        # Set thickness after bold: changing bold can reset the stored pen width.
+        text.SetTextThickness(pen)
+        text.SetHorizJustify(h)
+        measure(text, "text-strings geometry probe")
 
 if args.sweep:
     board = pcbnew.LoadBoard(str(args.boards / "text-strings.kicad_pcb"))

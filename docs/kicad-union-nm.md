@@ -160,3 +160,16 @@ improvement in every metric.
 The frozen binary predates the final arithmetic-order refinement for signed
 anchors near zero and the expanded endpoint test data. The direct endpoint
 reconstruction covers that refinement; final Rust execution remains for CI.
+
+## H geometry verification
+
+We verified the disputed STEP-derived H readings against KiCad 10.0.8's
+`GetEffectiveTextShape()` at sizes 1 and 2 mm, pens 0.15 and 0.3 mm,
+left and center anchors, for H, Hg, HH and HHHH. The program agrees with
+our placement: size 1/pen 0.3 has first-stem X=0.435463 mm, rather than
+the older STEP estimate 0.4379 mm. We correct the test expectations and
+add 656 measured endpoints without changing the original 64,384.
+[The derivation](kicad-h-geometry-derivation.md) records the raw stem ends,
+reproduction command and pen coverage. It also qualifies the earlier sweep:
+setting bold changed its stored pen from 0.15 to 0.2 or 0.3 mm; it was not
+an independent pen-width sweep with explicit thickness held constant.

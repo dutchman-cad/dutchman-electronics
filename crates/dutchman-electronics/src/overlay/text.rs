@@ -1793,11 +1793,12 @@ mod kicad_gerber {
                 pairs.push(match t.anchor.horizontal {
                     HorizontalAnchor::Left => {
                         // Cell 59's KiCad 9 Gerber uses clamped thickness for placement.
-                        // Our KiCad 10 STEP cell 4 measures the left H stem at 0.4379
-                        // for size 1, file thickness 0.3. Use that newer observation.
+                        // Our KiCad 10.0.8 effective-shape probe measures the left H
+                        // stem at 0.435463 for size 1, file thickness 0.3.
+                        // See docs/kicad-h-geometry-derivation.md.
                         let expected = if matches!(t.font, TextFont::Stroke { width, .. } if width > t.height / 4.0) {
                             assert_eq!((t.height, t.rotation_deg, t.mirrored), (1.0, 0.0, false));
-                            t.at.x + 0.4379
+                            t.at.x + 0.435463
                         } else { theirs[start] };
                         ("start", mine[start], expected)
                     },

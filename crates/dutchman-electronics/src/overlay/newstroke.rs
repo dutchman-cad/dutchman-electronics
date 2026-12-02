@@ -336,12 +336,13 @@ mod measured_tests {
     }
     #[test]
     fn measured_h_and_hg_geometry() {
-        // Independent baseline and first-stem readings from the supplied STEP sweep.
+        // KiCad 10.0.8 effective stroke ends, converted from nm/Y down to mm/Y up.
+        // See docs/kicad-h-geometry-derivation.md for the earlier STEP discrepancy.
         for (size, thickness, baseline, stem) in [
-            (1.0, 0.15, -0.4548, 0.3368),
-            (1.0, 0.3, -0.4470, 0.4379),
-            (2.0, 0.15, -0.9174, 0.5749),
-            (2.0, 0.3, -0.9091, 0.6764),
+            (1.0, 0.15, -0.454819, 0.336779),
+            (1.0, 0.3, -0.447019, 0.435463),
+            (2.0, 0.15, -0.917438, 0.574874),
+            (2.0, 0.3, -0.909638, 0.673558),
         ] {
             for content in ["H", "Hg", "HH", "HHHH"] {
                 let t = sample(content, size, thickness);
@@ -584,7 +585,16 @@ mod nanometer_tests {
         // Each expected integer is an endpoint returned by KiCad 10.0.8 as a tool.
         let rows: serde_json::Value =
             serde_json::from_str(include_str!("../../tests/data/kicad-stroke-ends.json")).unwrap();
-        for r in rows.as_array().unwrap() {
+        let geometry: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/data/kicad-h-geometry-stroke-ends.json"
+        ))
+        .unwrap();
+        for r in rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(geometry.as_array().unwrap())
+        {
             let n = |key: &str| r[key].as_f64().unwrap();
             let t = Text {
                 layer: 0,
