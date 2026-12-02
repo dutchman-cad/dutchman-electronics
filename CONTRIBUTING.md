@@ -83,6 +83,27 @@ Making boards with a script inside Altium is better than by hand: the script hol
 - Write the script yourself. Do not copy Altium's example scripts or code from their documentation into this repository; using Altium's scripting to drive Altium is fine. The script is released under CC0 with its board (same line at the top of the README.txt).
 
 
+### Compare an Altium STEP export
+
+We need Altium's own export of our CC0 test boards to check layer geometry.
+Open one of these boards in Altium, choose **File » Export » STEP 3D**, and
+turn on all available layer options (copper, solder mask and overlay/silkscreen
+on both sides, plus inner copper where offered). Keep the board's coordinates
+and record the Altium version and selected options beside the export.
+Save it as `<board>.step` under `crates/altium-pcbdoc/tests/boards/altium-step/`.
+Only export boards we made and released under CC0; never use customer or vendor samples.
+
+We can then run:
+
+```sh
+python3 tools/layer-compare/layers.py crates/altium-pcbdoc/tests/boards/one-track.PcbDoc --ref-step crates/altium-pcbdoc/tests/boards/altium-step/one-track.step --package output/one-track
+```
+
+See [the layer comparison tool](tools/layer-compare/README.md) for installation,
+package creation, batch tables and `--dump-tree`. The Altium mapping remains
+provisional until we inspect the first real export; self-comparison is not
+validation against Altium.
+
 ### KiCad test boards
 
 KiCad boards go in `crates/kicad-pcb/tests/boards/`, each `<name>.kicad_pcb` with a
