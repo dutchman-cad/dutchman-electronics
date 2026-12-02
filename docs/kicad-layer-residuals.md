@@ -74,7 +74,7 @@ for their measured causes.
 |---|---:|
 | copper | 29 |
 | mask | 3 |
-| silkscreen | 15 |
+| silkscreen | 13 |
 
 ## Circular-edge cause audit
 
@@ -115,6 +115,21 @@ in outline unions and fitted glyph curves, rather than worker capture.
 The 12 other ink rows, 29 copper rows and three mask rows retain their
 baseline status. We preserve valid pad rims at both heights and the file's
 primitive circles instead of imitating the documented polygon refits.
+
+## Zero-sweep label correction result
+
+We measured `rims2-zero-1504` against `rims-worker-1428` with unchanged
+comparison drivers and limits. Rim failures fall from 47 to 45: 29 copper,
+three mask, and 13 silkscreen. `silkscreen` and `k10-silkscreen` top ink
+now have 30 reference circles / 30 annotations, from 30 / 27. The top ink
+of `k10-all-features` gains the same three annotations (220 to 223), but
+still differs from its 252 reference circles. No other rim count changes.
+All 342 area/distance rows retain their status: 336 PASS / 6 FAIL.
+
+The [audit](kicad-rim-count-audit.md#zero-sweep-contour-labels) explains the
+point-only run that overwrote circular edge labels. Remaining differences
+retain their documented dispositions: valid pad edges at both heights,
+polygon and offset refits, union vertices, and font-outline differences.
 
 ## Nanometer union follow-up
 

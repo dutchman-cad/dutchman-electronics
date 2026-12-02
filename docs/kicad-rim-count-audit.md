@@ -125,3 +125,46 @@ Two all-features copper rows and its top mask combine pad heights, absorbed via 
 | k10-all-features | copper top | 50 / 67 |
 | k10-all-features | mask top | 23 / 22 |
 
+
+## Zero-sweep contour labels
+
+We traced the quarter-circle graphic in `silkscreen` and `k10-silkscreen`
+to an annotation provenance error. The file supplies a radius of 3 mm and
+stroke width of 0.2 mm. Its band has an outer radius of 3.1 mm and two
+0.1 mm round ends; the existing inner polygon uses the half-step expansion
+of the 2.9 mm inner radius.
+
+The stroke constructor inserts an isolated point between circular runs.
+That point has zero sweep. The contour recorder treated its equal start
+and end indices as a full-ring run, overwriting the labels of earlier
+arcs. We now leave zero-sweep points without edge ownership. A regression
+test checks all four band/cap annotations using the fixture's numbers.
+We retain the existing polygon construction and introduce no circle fit.
+
+### Measurement and remaining rows
+
+`rims2-zero-1504` reduces the 47 failures of `rims-worker-1428` to 45.
+The two simple silkscreen fixtures move from 30 / 27 to 30 / 30; the
+all-features top ink moves from 252 / 220 to 252 / 223. No other rim
+count changes. The same 342 area/distance rows remain 336 PASS / 6 FAIL.
+
+| Remaining primary cause | Rows | Disposition |
+|---|---:|---|
+| Repeated pad heights | 20 | We preserve valid rims on both package solids. |
+| Ink outlines after worker and zero-sweep corrections | 13 | We retain glyph and graphic source circles; remaining union vertices, polygon refits, and embedded font outlines need separate geometric evidence. |
+| Custom-pad and glyph refits | 5 | We retain file primitives rather than reproduce KiCad's polygon fits. |
+| Thermal refits and pad heights | 4 | We retain the actual bores and clearance circles, without shifted short fits. |
+| Combined unions and offset fits | 3 | We retain the surviving union boundaries and source circles. |
+
+The 13 ink rows are embedded-font top; k10-all-features top and bottom;
+k10-model-placements bottom; k10-oval-drills top; k10-text-vars top and
+bottom; text-knockout top; text-strings top; text-sweep-knockout top;
+text-sweep-plain top; user-like top; and user-like-edge top. The earlier
+copper/mask row tables still apply unchanged. There are no new rim failures.
+
+We also compare every output file against the baseline binary for all 107
+Altium fixtures in default, laminate/all/conformal, and laminate/all/flat
+modes: all 321 packages remain byte-identical. Strict Clippy passes,
+including test targets. The crate test suite could not obtain a build slot
+within 60 minutes; it remains required in CI. The new regression test
+compiled but was not executed in that validation window.

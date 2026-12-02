@@ -367,6 +367,10 @@ fn close(a: [f64; 2], b: [f64; 2]) -> bool {
 }
 /// Record provenance before a generated arc is flattened into its enclosing polygon.
 pub(super) fn run(center: Point, radius: f64, sweep: f64, points: &[geo::Coord]) {
+    // A point placed between arc runs owns no edge of the enclosing contour.
+    if sweep == 0.0 {
+        return;
+    }
     CAPTURE.with(|slot| {
         let mut slot = slot.borrow_mut();
         let Some(c) = slot.as_mut() else { return };

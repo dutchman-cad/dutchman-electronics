@@ -71,3 +71,9 @@ failures (29 copper, three mask, 15 silkscreen). The full comparison remains
 336 PASS / 6 FAIL with no lost passing row, and Altium packages remain
 byte-identical. Copper and mask annotations are unchanged. The repeated
 pad-height counts and polygon refits above remain explicit residuals.
+
+The subsequent zero-sweep contour-label correction (`rims2-zero-1504`)
+fixes two more silkscreen rim rows, leaving 45 (29 copper, three mask,
+13 silkscreen). Copper and mask counts stay unchanged. All 342
+area/distance rows keep their status, 336 PASS / 6 FAIL; see the
+[row audit](kicad-rim-count-audit.md#zero-sweep-contour-labels).
