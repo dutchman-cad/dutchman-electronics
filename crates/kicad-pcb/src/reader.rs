@@ -216,6 +216,47 @@ enum Shape {
     Poly(Contour),
 }
 
+/// Closed text-box borders have square inner corners, unlike separately capped
+/// lines. Our STEP export measures the outer arc endpoints half a polygon step
+/// from each tangent (0.147118 mm reach for a 0.15 mm radius).
+fn text_box_border(
+    origin: Point,
+    u: Point,
+    v: Point,
+    width: f64,
+    height: f64,
+    pen: f64,
+) -> (Contour, Vec<Contour>) {
+    let h = pen / 2.0;
+    let place = |x: f64, y: f64| Point {
+        x: origin.x + x * u.x + y * v.x,
+        y: origin.y + x * u.y + y * v.y,
+    };
+    let outer = padshape::rounded_chamfered_rect(
+        width + pen,
+        height + pen,
+        h,
+        0.0,
+        padshape::Corners::default(),
+    );
+    let contour = padshape::placed(
+        &outer,
+        place(width / 2.0, height / 2.0),
+        u.y.atan2(u.x).to_degrees(),
+    );
+    let holes = if width > pen && height > pen {
+        vec![outline::polygon(&[
+            place(h, h),
+            place(width - h, h),
+            place(width - h, height - h),
+            place(h, height - h),
+        ])]
+    } else {
+        Vec::new()
+    };
+    (contour, holes)
+}
+
 impl Reader {
     fn layer_index(&self, name: &str) -> Option<usize> {
         self.by_name.get(name).copied()
@@ -910,7 +951,13 @@ impl Reader {
                         });
                     }
                     if border && pen > 0.0 {
-                        self.silk_shape(layer, shape, pen, name.map(str::to_string));
+                        let (contour, holes) = text_box_border(*a, u, v, width, height, pen);
+                        self.graphics.push(Graphic::Area {
+                            layer,
+                            contour,
+                            holes,
+                            owner: name.map(str::to_string),
+                        });
                     }
                 }
                 LayerKind::Copper => {
@@ -936,10 +983,18 @@ impl Reader {
         }
         let justify = n.child("effects").and_then(|e| e.child("justify"));
         let has = |s| justify.is_some_and(|j| j.has_flag(s));
+        // Our STEP probes with border widths 0, 0.3 and 0.6 mm place start/end
+        // boxes half the stored border width outward at left/right justification,
+        // even with the border disabled. The rotated pts box has no such shift.
+        let side_offset = if n.child("pts").is_none() {
+            pen / 2.0
+        } else {
+            0.0
+        };
         let x = if has("left") {
-            left
+            left - side_offset
         } else if has("right") {
-            width - right
+            width - right + side_offset
         } else {
             (width + left - right) / 2.0
         };

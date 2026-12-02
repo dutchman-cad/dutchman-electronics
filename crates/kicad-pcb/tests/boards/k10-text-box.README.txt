@@ -46,3 +46,37 @@ Measured STEP cell 0 border bounds: X [103.852882,120.147118],
 Y [-122.147118,-103.852882]. The nominal round pen reaches 0.15 mm beyond
 its centerline; exported polygon bounds reach 0.147118 mm (0.002882 mm
 faceting difference per side). The borderless cell has only the H bounds above.
+
+Follow-up STEP measurements, December 2, 2026:
+We changed only the stored border width in copies of this CC0 board, exporting
+silkscreen with KiCad 10.0.8. With widths 0 / 0.3 / 0.6 mm, cell 0 ink minimum X
+is 105.509689 / 105.359689 / 105.209689 mm. Cell 5 ink minimum X is
+128.341771 / 128.491771 / 128.641771 mm on all three rows. Cell 6 ink minimum X
+is 143.509689 / 143.359689 / 143.209689 mm on all three rows. Centered cells
+are unchanged. Cell 3 (rotated pts) ink bounds remain
+(166.250000,-121.882403) to (168.439316,-119.379352) for all three widths.
+Disabling the borders while retaining width 0.3 leaves cell 0 minimum X at
+105.359689 mm. Border visibility therefore does not gate the placement offset.
+
+Derivation of the changed reader test coordinates: ordinary stroke text puts
+cell 0 ink minimum X 0.509689 mm past its anchor. The measured 105.359689 mm
+therefore requires anchor X = 104.850000, or start + left margin - width/2.
+The right-aligned anchor moves outward by width/2 instead: cell 5 anchor X is
+138.150000. Cell 6 anchor X is 142.850000. Centered and rotated anchors, Y
+coordinates, wrapping width and line pitch remain as measured above.
+
+Closed-border measurement: cell 0 inner corners include (104.15,-104.15),
+with straight inner sides inset by exactly 0.15 mm. Outer arc endpoints include
+(103.852882,-103.970736) and (103.970736,-103.852882), a 0.15 mm circle
+sampled 11.25 degrees away from each tangent. The border is one closed area
+with a rectangular hole, not four separately simplified capped lines. The
+latter lose about 0.002882 mm along the inner sides; where the rotated border
+crosses the footprint box, this creates an amplified 0.011136 mm boundary gap.
+At the overlapping rotated and footprint borders, outer straight edges retain
+the full half-pen reach: the exported crossing includes (171.579045,-128.85).
+We keep nominal circular outer corners and full half-pen offsets in the neutral
+area. The isolated export's faceted outer sides differ by 0.002882 mm, within
+the comparison tolerance. Keeping only the isolated faceted extent at crossings
+would instead amplify this difference to 0.011136 mm.
+The seven enabled borders therefore become seven areas with holes, plus one
+filled background area. Enabling a second explicit fill yields nine areas.

@@ -22,7 +22,7 @@ fn boxes_keep_geometry_and_text_frames() {
         .board
         .texts
         .iter()
-        .find(|t| (t.at.x - 105.0).abs() < 0.001)
+        .find(|t| (t.at.x - 104.85).abs() < 0.001)
         .unwrap();
     assert_eq!(left.anchor.horizontal, HorizontalAnchor::Left);
     assert!((left.at.y + 113.0).abs() < 0.001);
@@ -30,7 +30,7 @@ fn boxes_keep_geometry_and_text_frames() {
         .board
         .texts
         .iter()
-        .find(|t| (t.at.x - 138.0).abs() < 0.001)
+        .find(|t| (t.at.x - 138.15).abs() < 0.001)
         .unwrap();
     assert_eq!(right.anchor.horizontal, HorizontalAnchor::Right);
     let rotated = out
@@ -51,7 +51,7 @@ fn boxes_keep_geometry_and_text_frames() {
         .board
         .texts
         .iter()
-        .find(|t| (t.at.x - 143.0).abs() < 0.001)
+        .find(|t| (t.at.x - 142.85).abs() < 0.001)
         .unwrap();
     assert!((spaced.line_pitch.unwrap() - 2.415).abs() < 0.001);
     let borders: Vec<_> = out
@@ -59,23 +59,30 @@ fn boxes_keep_geometry_and_text_frames() {
         .graphics
         .iter()
         .filter_map(|g| match g {
-            Graphic::Line {
-                width, from, to, ..
-            } if (*width - 0.3).abs() < 0.001 => Some((from, to)),
+            Graphic::Area { contour, holes, .. } if !holes.is_empty() => Some((contour, holes)),
             _ => None,
         })
         .collect();
-    assert_eq!(borders.len(), 28);
-    assert!(borders.iter().any(|(a, b)| (a.x - 104.0).abs() < 0.001
-        && (a.y + 104.0).abs() < 0.001
-        && (b.x - 120.0).abs() < 0.001));
+    assert_eq!(borders.len(), 7);
+    assert!(borders.iter().all(|(contour, _)| {
+        contour.segments.iter().filter(|s| {
+            matches!(s, board_model::Segment::Arc { radius, .. } if (*radius - 0.15).abs() < 0.001)
+        }).count() == 4
+    }));
+    // The measured inner border is a rectangle inset by the full half-pen.
+    assert!(borders
+        .iter()
+        .any(|(_, holes)| holes[0].segments.iter().any(|s| {
+            matches!(s, board_model::Segment::Line { from, .. }
+            if (from.x - 104.15).abs() < 0.001 && (from.y + 104.15).abs() < 0.001)
+        })));
     assert_eq!(
         out.board
             .graphics
             .iter()
             .filter(|g| matches!(g, Graphic::Area { .. }))
             .count(),
-        1
+        8
     );
 }
 
@@ -109,6 +116,39 @@ fn explicit_fill_uses_the_existing_area_path() {
             .iter()
             .filter(|g| matches!(g, Graphic::Area { .. }))
             .count(),
-        2
+        9
     );
+}
+
+#[test]
+fn border_width_offsets_only_start_end_side_justification() {
+    // Derivation and exported ink bounds are recorded in the board README.
+    let source = include_str!("boards/k10-text-box.kicad_pcb");
+    for width in [0.0, 0.3, 0.6] {
+        for border in ["yes", "no"] {
+            let source = source
+                .replace("(width 0.3)", &format!("(width {width})"))
+                .replace("(border yes)", &format!("(border {border})"));
+            let out = KiCad.read(source.as_bytes()).unwrap();
+            let at = |x: f64, y: f64| {
+                out.board
+                    .texts
+                    .iter()
+                    .any(|t| (t.at.x - x).abs() < 0.001 && (t.at.y - y).abs() < 0.001)
+            };
+            assert!(at(105.0 - width / 2.0, -113.0));
+            assert!(at(138.0 + width / 2.0, -138.0));
+            assert!(at(143.0 - width / 2.0, -138.0));
+            assert!(at(131.0, -113.0));
+            assert!(at(112.0, -138.0));
+            assert!(at(169.0, -138.0));
+            // (161,-114) + 1*(cos30,sin30) + 9*(sin30,-cos30).
+            assert!(at(166.366025, -121.294229));
+            assert!(out
+                .board
+                .texts
+                .iter()
+                .all(|t| { (t.wrap_width.unwrap() - 14.0).abs() < 0.001 }));
+        }
+    }
 }
