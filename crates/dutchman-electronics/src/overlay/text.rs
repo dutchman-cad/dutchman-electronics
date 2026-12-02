@@ -50,6 +50,11 @@ pub(super) const MAX_CHARS: usize = 1_000;
 /// stroke texts use: 0.2 for 2.0).
 const TRUETYPE_PEN: f64 = 0.1;
 
+/// Fixed nominal rendering measured from our CC0 font sweep, not the requested size.
+/// See docs/kicad-embedded-font-probes.md for the coordinate derivation.
+const KICAD_FONT_PPEM: f64 = 358.0;
+const KICAD_FONT_PIXEL: f64 = 1.4 / 358.25;
+
 /// One glyph: its left and right edges and its strokes, in font units.
 pub(super) struct Glyph {
     pub(super) left: f64,
@@ -551,6 +556,7 @@ fn curve_tolerance(height: f64) -> f64 {
 
 /// Flattens a glyph outline into rings of points (in mm, y up), within `tolerance`.
 struct Flatten {
+    adaptive: bool,
     /// The most a flattened curve may stray from the true one, in mm.
     tolerance: f64,
     /// Font units to mm.
@@ -627,11 +633,16 @@ impl OutlineBuilder for Flatten {
         let (p0, p1, p2) = (self.last, self.at(x1, y1), self.at(x, y));
         let d = (p0.x - 2.0 * p1.x + p2.x).hypot(p0.y - 2.0 * p1.y + p2.y);
         let n = self.steps(d, 0.25);
-        for i in 1..=n {
+        let samples = if self.adaptive {
+            super::quadratic::samples(p0, p1, p2, self.scale * 0.5)
+        } else {
+            None
+        };
+        let samples = samples.unwrap_or_else(|| (1..=n).map(|i| i as f64 / n as f64).collect());
+        for t in samples {
             if self.over {
                 return;
             }
-            let t = i as f64 / n as f64;
             let u = 1.0 - t;
             self.push(Coord {
                 x: u * u * p0.x + 2.0 * u * t * p1.x + t * t * p2.x,
@@ -661,6 +672,27 @@ impl OutlineBuilder for Flatten {
 
     fn close(&mut self) {
         self.finish();
+    }
+}
+
+/// Bridges the hinted pixel outline into the same bounded curve flattener.
+struct HintedPen<'a>(&'a mut Flatten);
+
+impl skrifa::outline::OutlinePen for HintedPen<'_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.0.move_to(x, y);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.0.line_to(x, y);
+    }
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        self.0.quad_to(cx, cy, x, y);
+    }
+    fn curve_to(&mut self, cx: f32, cy: f32, dx: f32, dy: f32, x: f32, y: f32) {
+        self.0.curve_to(cx, cy, dx, dy, x, y);
+    }
+    fn close(&mut self) {
+        self.0.close();
     }
 }
 
@@ -886,11 +918,11 @@ pub(super) fn outline_face(
     if !usable(text) {
         return Ok(None);
     }
-    // KiCad's embedded-font fixture measures an em of about 1.399 text heights.
+    // KiCad scales a fixed hinted outline to the requested text height.
     // Keep the font's bearing: its left anchor is the pen origin, not the ink edge.
     let kicad = text.line_pitch.is_some();
     let scale = if kicad {
-        1.399 * text.height / f64::from(face.units_per_em())
+        KICAD_FONT_PIXEL * KICAD_FONT_PPEM * text.height / f64::from(face.units_per_em())
     } else {
         text.height / span
     };
@@ -919,7 +951,15 @@ pub(super) fn outline_face(
             GlyphId(0)
         });
         placed.push((gid, pen_x, line));
-        pen_x += face.glyph_hor_advance(gid).map_or(0.0, f64::from);
+        let advance = face.glyph_hor_advance(gid).map_or(0.0, f64::from);
+        // The original embedded-font fixture advances by 215.5 nominal pixels
+        // per character, rather than the unrounded 215.5341796875.
+        pen_x += if kicad {
+            let pixels = advance * KICAD_FONT_PPEM / f64::from(face.units_per_em());
+            (pixels * 2.0).round() / 2.0 * f64::from(face.units_per_em()) / KICAD_FONT_PPEM
+        } else {
+            advance
+        };
     }
     widths.push(pen_x);
     // A text anchored by its left end keeps the ink's left edge at x (above); one anchored by its
@@ -964,6 +1004,28 @@ pub(super) fn outline_face(
             y: text.at.y + x * sin + c.y * cos,
         }
     };
+    use skrifa::MetadataProvider;
+    let hint_font = if kicad {
+        Some(skrifa::FontRef::from_index(font, index).map_err(|_| FontError)?)
+    } else {
+        None
+    };
+    let hint_outlines = hint_font.as_ref().map(|f| f.outline_glyphs());
+    let hinter = hint_outlines
+        .as_ref()
+        .map(|outlines| {
+            skrifa::outline::HintingInstance::new(
+                outlines,
+                skrifa::instance::Size::new(KICAD_FONT_PPEM as f32),
+                skrifa::instance::LocationRef::default(),
+                skrifa::outline::HintingOptions {
+                    engine: skrifa::outline::Engine::Interpreter,
+                    target: skrifa::outline::Target::default(),
+                },
+            )
+            .map_err(|_| FontError)
+        })
+        .transpose()?;
     let mut left = budget;
     let mut exhausted = false;
     for (gid, x, line) in placed {
@@ -981,6 +1043,7 @@ pub(super) fn outline_face(
             continue;
         }
         let mut flat = Flatten {
+            adaptive: kicad,
             tolerance: if kicad {
                 super::KICAD_CHORD
             } else {
@@ -999,7 +1062,18 @@ pub(super) fn outline_face(
             points: 0,
             over: false,
         };
-        if face.outline_glyph(gid, &mut flat).is_none() {
+        let drawn = if let (Some(outlines), Some(hinter)) = (&hint_outlines, &hinter) {
+            // The outline coordinates now arrive in nominal pixels. Keep layout
+            // advances in the same frame before the final board-unit scaling.
+            flat.scale = text.height * KICAD_FONT_PIXEL;
+            flat.shift_x *= KICAD_FONT_PPEM / f64::from(face.units_per_em());
+            outlines
+                .get(skrifa::GlyphId::new(u32::from(gid.0)))
+                .is_some_and(|glyph| glyph.draw(hinter, &mut HintedPen(&mut flat)).is_ok())
+        } else {
+            face.outline_glyph(gid, &mut flat).is_some()
+        };
+        if !drawn {
             if ink(gid).is_some() {
                 out.failed = out.failed.saturating_add(1);
                 out.points = out.points.saturating_add(1);
@@ -1120,6 +1194,7 @@ mod tests {
         // the tolerance of the curve, whose points are ((1-t)^2 + 2(1-t)t, 2(1-t)t + t^2).
         let tolerance = 0.003;
         let mut f = Flatten {
+            adaptive: false,
             tolerance,
             scale: 1.0,
             shift_x: 0.0,
@@ -1883,3 +1958,7 @@ mod kicad_gerber {
         }
     }
 }
+
+#[cfg(all(test, feature = "kicad"))]
+#[path = "text_probe_tests.rs"]
+mod probe_tests;
