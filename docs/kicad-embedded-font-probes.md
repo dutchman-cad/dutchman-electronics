@@ -163,8 +163,10 @@ queue limit. Direct rustfmt and diff whitespace checks pass.
 
 ## Closed-curve circle stops
 
-We resolve the eight remaining `o` cases by measuring the saved effective
-polygons against the same KiCad 10.0.8 STEP rings. The chord tolerance
+We investigate the eight remaining `o` cases by measuring the saved effective
+polygons against the same KiCad 10.0.8 STEP rings. The exclusive circle stops
+resolve seven rendered cases; the counter bridge follow-up below resolves the
+last one. The chord tolerance
 (0.003 mm), circle tolerance (0.001 mm), chord ratio (5), turn limits
 (46 degrees, or 30 degrees beside a chord at least 0.1 mm), and circle-pass
 start remain as in the stroke-text measurements. Changing the start or
@@ -209,3 +211,36 @@ submicron differences in glyph sampling. The STEP reference itself has a
 0.0005 mm sampling tolerance. The earlier eight-case figures above describe
 the previous package, not this replay. Compiled package and test validation
 are recorded separately in the handoff checks.
+
+### Counter bridge seam follow-up
+
+The exclusive circle stops alone resolve seven of the eight rendered residuals.
+The 5 mm italic `o` still differs by 0.002435506 mm. Comparing with the commit
+before the exclusive stops shows the same residual: it was previously classified
+as unresolved, rather than introduced by the circle-stop change. The measured
+polygon replay above already contains a triangulation seam that our rendered
+polygon lacks.
+
+The saved effective polygon splits the outer left edge at
+(150.783918, -376.653543) mm, level with the counter's leftmost point. This
+is a straight-edge split, where the counter's leftward bridge meets the outer
+boundary; the doubled bridge cancels when we recover the boundary from triangles.
+The renderer's corresponding counter point is
+(151.437568582, -376.653689450) mm. We insert its leftward intersection before
+the chord pass. That pass then replaces the nearby curve sample
+(150.781428555, -376.670772843) with the seam. Without this split, the retained
+sample is 0.0024355 mm from the reference's chord. No change to circle fitting
+can repair that straight-edge difference.
+
+We preserve these counter bridge seams for TrueType ink before chording,
+including when one counter's bridge meets another boundary. Intersections at
+existing endpoints retain that endpoint. Stroke text uses its existing path.
+A focused regression checks the seam and chord decision; the 105-probe test
+retains its 0.001 mm limit. A separate regression covers the full original
+embedded-font silkscreen row against the saved STEP geometry at the original
+layer limits (0.01 mm boundary, 0.5% net area). We add no reference adjustments.
+
+Compiled validation passes all 56 text tests: all 105 effective and STEP
+boundaries have maximum difference **0.000611437 mm**. The complete original
+embedded-font row retains **0.004013722 mm** boundary difference and
+**0.079875%** net area difference. All 14 STEP-outline tests also pass.

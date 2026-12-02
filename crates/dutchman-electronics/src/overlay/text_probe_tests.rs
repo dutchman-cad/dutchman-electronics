@@ -160,3 +160,79 @@ fn exact_embedded_italic_precedes_synthesis() {
     let fonts = vec![upright, italic];
     assert!(embedded_face(&fonts, text).unwrap().italic);
 }
+
+#[test]
+fn full_embedded_font_text_row_keeps_its_step_boundary_and_area() {
+    use geo::Area;
+    let read = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/embedded-font.kicad_pcb"
+        ))
+        .unwrap();
+    let (overlays, _) = super::super::overlays(
+        &read.board,
+        &read.fonts,
+        read.board.thickness.unwrap(),
+        "Board",
+        super::super::Copper::Outer,
+    );
+    let ring = |value: &serde_json::Value| {
+        LineString::from(
+            value
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| Coord {
+                    x: p[0].as_f64().unwrap(),
+                    y: p[1].as_f64().unwrap(),
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    let ours = MultiPolygon::new(
+        overlays
+            .iter()
+            .filter(|o| o["kind"] == "silkscreen" && o["side"] == "top")
+            .flat_map(|o| o["areas"].as_array().unwrap())
+            .map(|a| {
+                Polygon::new(
+                    ring(&a["outer"]),
+                    a["holes"].as_array().unwrap().iter().map(&ring).collect(),
+                )
+            })
+            .collect(),
+    );
+    let reference: serde_json::Value = serde_json::from_str(include_str!(
+        "../../tests/data/fonts/embedded-font-step.json"
+    ))
+    .unwrap();
+    let reference = MultiPolygon::new(
+        reference
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                let rings = p.as_array().unwrap();
+                Polygon::new(ring(&rings[0]), rings[1..].iter().map(&ring).collect())
+            })
+            .collect(),
+    );
+    let edges = |shape: &MultiPolygon| {
+        shape
+            .0
+            .iter()
+            .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()))
+            .flat_map(|r| r.0.windows(2).map(|w| (w[0], w[1])))
+            .collect::<Vec<_>>()
+    };
+    let (a, b) = (edges(&ours), edges(&reference));
+    let error = deviation(&a, &b).max(deviation(&b, &a));
+    let area_error = (ours.unsigned_area() / reference.unsigned_area() - 1.0).abs();
+    println!(
+        "full embedded-font row: boundary {error:.9} mm; area {:.6}%",
+        area_error * 100.0
+    );
+    // Original layer-harness limits, unchanged from the passing embedded-font row.
+    assert!(error <= 0.01, "boundary {error}");
+    assert!(area_error <= 0.005, "area {area_error}");
+}
