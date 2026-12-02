@@ -1,0 +1,11 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Measured outer copper rings from our pad-arcs and k10-text-vars test boards,
+using KiCad 10.0.8 as a tool. No new board is added. The numbers, board hashes,
+selection indices, capture script and measured STEP circles are documented
+in docs/kicad-copper-outline.md. Coordinates are millimeters, Y up.
+
+pad-arcs-u1: U1 ring center (118, -108), radius 1.2, pen width 0.3.
+pad-arcs-u2: U2 ring center (116.392305, -116), turned 30 degrees, same radii.
+k10-text-vars-u: outer ring of the copper text u near (109.31, -159.8).
+The two ring outlines each have 41 vertices; the u has 61.

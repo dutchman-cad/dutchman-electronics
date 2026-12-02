@@ -308,6 +308,7 @@ impl Ring<'_> {
 fn draw(ring: &Ring, edges: &[Edge], geometry: &Geometry) -> Option<Vec<Coord>> {
     let mut out = Vec::new();
     let count = edges.len();
+    let mut runs = Vec::new();
     for (i, edge) in edges.iter().enumerate() {
         match *edge {
             Edge::Line(from) => out.push(ring.at(from)?),
@@ -328,6 +329,9 @@ fn draw(ring: &Ring, edges: &[Edge], geometry: &Geometry) -> Option<Vec<Coord>> 
                 let sweep = if through < ccw { ccw } else { ccw - 2.0 * PI };
                 let center = Point { x: c.x, y: c.y };
                 arcs::record(center, c.r);
+                // Keep the writer's edge ownership instead of recovering it from
+                // nearby circles after the polygon has been flattened.
+                runs.push((center, c.r, sweep.to_degrees(), [p, to]));
                 let steps = geometry.arc_steps(c.r, sweep.to_degrees());
                 out.push(p);
                 for k in 1..steps {
@@ -340,6 +344,11 @@ fn draw(ring: &Ring, edges: &[Edge], geometry: &Geometry) -> Option<Vec<Coord>> 
             }
         }
     }
+    // Register only a complete ring: an early failure must not leave pending runs.
+    for (center, radius, sweep, ends) in runs {
+        arcs::run(center, radius, sweep, &ends);
+    }
+    arcs::written_contour(&out);
     Some(out)
 }
 
@@ -461,6 +470,7 @@ fn circled(points: &[Coord], seam: Option<usize>, geometry: &Geometry) -> Option
     // is written with straight edges only (the drilled "J" of our CC0 silk-clip-drill board).
     if !Polygon::new(LineString::from(out.clone()), vec![]).is_valid() {
         out = points.to_vec();
+        arcs::written_contour(&out);
     }
     if out.len() < 3 {
         return None;
@@ -1090,6 +1100,85 @@ mod tests {
     }
 
     #[test]
+    fn written_straight_edges_do_not_inherit_a_nearby_circle() {
+        let scope = arcs::Scope::new();
+        let center = Point { x: 0.0, y: 0.0 };
+        arcs::record(center, 2.0);
+        // A 32-sided polygon with all vertices on a candidate circle still
+        // consists of lines when the writer explicitly chose those edges.
+        let points: Vec<_> = (0..32)
+            .map(|i| {
+                let angle = (f64::from(i) * 360.0 / 32.0).to_radians();
+                Coord {
+                    x: 2.0 * angle.cos(),
+                    y: 2.0 * angle.sin(),
+                }
+            })
+            .collect();
+        let edges: Vec<_> = (0..32).map(Edge::Line).collect();
+        let out = draw(&Ring { points: &points }, &edges, &geometry()).unwrap();
+        assert_eq!(out, points);
+        let (sources, over) = scope.finish();
+        assert!(!over);
+        let mut ring: Vec<_> = out.iter().map(|p| [p.x, p.y]).collect();
+        let original = ring.clone();
+        assert!(sources.ring(&mut ring).is_empty());
+        assert_eq!(ring, original);
+    }
+
+    #[test]
+    fn written_ink_keeps_edge_ownership_on_both_threads() {
+        // These kept glyph rings and circle ends are measured on our CC0
+        // silk-start boards above. Transferring ownership must leave every
+        // fallback coordinate unchanged and use the writer's three/four arcs.
+        for (kept, expected) in [
+            (UPRIGHT_N.as_slice(), UPRIGHT_N_CIRCLES.as_slice()),
+            (UPRIGHT_8.as_slice(), UPRIGHT_8_CIRCLES.as_slice()),
+            (TURNED_N.as_slice(), TURNED_N_CIRCLES.as_slice()),
+        ] {
+            for worker in [false, true] {
+                let scope = arcs::Scope::new();
+                let draw = || {
+                    let c = from_seam(kept.iter().map(|&(x, y)| Coord { x, y }).collect());
+                    circled(&c.points, c.seam, &geometry()).unwrap()
+                };
+                let points = if worker {
+                    let (points, capture) = std::thread::scope(|threads| {
+                        threads
+                            .spawn(|| {
+                                let scope = arcs::Scope::new();
+                                (draw(), scope.finish_worker())
+                            })
+                            .join()
+                            .unwrap()
+                    });
+                    capture.merge();
+                    points
+                } else {
+                    draw()
+                };
+                let (sources, over) = scope.finish();
+                assert!(!over);
+                let mut ring: Vec<_> = points.iter().map(|p| [p.x, p.y]).collect();
+                let original = ring.clone();
+                arcs::take_recognition_count();
+                let annotations = sources.ring(&mut ring);
+                assert_eq!(arcs::take_recognition_count(), 0, "must use edge ownership");
+                assert_eq!(ring, original);
+                let ends: Vec<Ends> = annotations
+                    .iter()
+                    .map(|a| {
+                        let from = a["from"].as_u64().unwrap() as usize;
+                        let to = a["to"].as_u64().unwrap() as usize;
+                        ((ring[from][0], ring[from][1]), (ring[to][0], ring[to][1]))
+                    })
+                    .collect();
+                assert!(same_circles(&ends, expected), "{ends:?} {expected:?}");
+            }
+        }
+    }
+
+    #[test]
     fn the_circle_pass_starts_two_kept_vertices_before_the_top_row_ends() {
         // The upright "n" of our CC0 silk-start-upright board: its kept top rows are the round
         // cap of the left stem and the two ends of the arch's flat top; KiCad takes the
@@ -1134,6 +1223,94 @@ mod tests {
             &circles_of(&TURNED_N, Some(m - 2)),
             &TURNED_N_CIRCLES
         ));
+    }
+
+    // KiCad 10.0.8 tool output from our CC0 boards; capture and selection are documented in
+    // docs/kicad-copper-outline.md. These are raw copper polygons, not font strokes we drew.
+    fn copper_rings() -> std::collections::BTreeMap<String, Points> {
+        serde_json::from_str(include_str!("../../tests/data/kicad-copper-outlines.json")).unwrap()
+    }
+
+    #[test]
+    fn copper_text_u_uses_the_measured_silkscreen_circle_rule() {
+        let raw = copper_rings();
+        let input = &raw["k10-text-vars-u"];
+        assert_eq!(input.len(), 61);
+        let c = chorded(&ring(input), false, false).unwrap();
+        assert_eq!(c.points.len(), 36);
+        let r = Ring { points: &c.points };
+        let edges = r
+            .edges(&(0..=c.points.len()).collect::<Vec<_>>(), c.seam)
+            .unwrap();
+        // The broad lower circle in KiCad's STEP: measured center, radius, and both ends.
+        assert!(edges.iter().enumerate().any(|(i, edge)| {
+            let Edge::Arc { from, circle, .. } = edge else {
+                return false;
+            };
+            let next = match &edges[(i + 1) % edges.len()] {
+                Edge::Line(k) | Edge::Arc { from: k, .. } => *k,
+            };
+            let (a, b) = (r.at(*from).unwrap(), r.at(next).unwrap());
+            (circle.x - 109.31028158511).abs() < 1e-5
+                && (circle.y + 159.3664622548).abs() < 1e-5
+                && (circle.r - 0.433995762377).abs() < 1e-5
+                && length(
+                    a,
+                    Coord {
+                        x: 109.545231,
+                        y: -159.731361,
+                    },
+                ) < 1e-6
+                && length(
+                    b,
+                    Coord {
+                        x: 109.158285,
+                        y: -159.772971,
+                    },
+                ) < 1e-6
+        }));
+    }
+
+    #[test]
+    fn copper_ring_refits_cannot_come_from_the_silkscreen_writer() {
+        let raw = copper_rings();
+        for name in ["pad-arcs-u1", "pad-arcs-u2"] {
+            let input = &raw[name];
+            assert_eq!(input.len(), 41);
+            let c = chorded(&ring(input), false, false).unwrap();
+            assert_eq!(c.points.len(), 40);
+            let r = Ring { points: &c.points };
+            // Test every possible cyclic run, including runs over a seam. This rules out a
+            // different circle-pass start as the explanation for the smaller STEP circles.
+            let mut candidates = 0;
+            for start in 0..c.points.len() {
+                for count in MIN_VERTICES..=c.points.len() + 1 {
+                    let run: Vec<usize> = (start..start + count).collect();
+                    if let Some(circle) = r.arc(&run) {
+                        candidates += 1;
+                        assert!((circle.r - 1.35).abs() < 0.0001);
+                    }
+                }
+            }
+            assert_eq!(candidates, 1480);
+        }
+        let input = &raw["pad-arcs-u1"];
+        let seam = Coord {
+            x: 116.654162,
+            y: -107.896584,
+        };
+        let c = chorded(&ring(input), false, false).unwrap();
+        assert!(!c.points.iter().any(|&p| length(p, seam) < 1e-7));
+        // KiCad retains this seam as one end of its long circle. Its circle also passes
+        // through raw vertices 30 and 34; the chord pass removed vertex 29 (the seam).
+        let coord = |i: usize| Coord {
+            x: input[i].0,
+            y: input[i].1,
+        };
+        let measured = circle(coord(29), coord(30), coord(34)).unwrap();
+        assert!((measured.x - 117.74731066139).abs() < 1e-5);
+        assert!((measured.y + 107.895332).abs() < 1e-5);
+        assert!((measured.r - 1.093149378358).abs() < 1e-5);
     }
 
     #[test]
