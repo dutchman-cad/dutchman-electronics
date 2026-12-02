@@ -1178,7 +1178,7 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
             s.inset(PLATING_THICKNESS).map_or(0.0, |b| b.width() / 2.0)
         });
         if room <= board_step::TOLERANCE || list.len() >= board_step::MAX_TUBES {
-            left_out = left_out.saturating_add(hole.also.saturating_add(1));
+            left_out = left_out.saturating_add(hole.plated_count);
             continue;
         }
         list.push(board_step::Tube {
@@ -1195,10 +1195,12 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
             .iter()
             .all(|(_, radius)| radius - PLATING_THICKNESS > board_step::TOLERANCE);
         if !lined || list.len().saturating_add(unions.len()) >= board_step::MAX_TUBES {
-            left_out = left_out.saturating_add(merged.circles.len().saturating_add(merged.also));
+            left_out = left_out.saturating_add(merged.plated_count);
             continue;
         }
         let tube = board_step::UnionTube {
+            outline: merged.outline.clone(),
+            islands: merged.islands.clone(),
             circles: merged.circles.clone(),
             wall: PLATING_THICKNESS,
             span: merged.span,
@@ -1213,7 +1215,7 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
         )
         .is_err()
         {
-            left_out = left_out.saturating_add(merged.circles.len().saturating_add(merged.also));
+            left_out = left_out.saturating_add(merged.plated_count);
             continue;
         }
         unions.push(tube);
@@ -3716,6 +3718,7 @@ mod tests {
             at: Point { x, y: 1.0 },
             radius,
             plated,
+            plated_count: usize::from(plated),
             span: None,
             also: 0,
             shape: None,
@@ -3829,6 +3832,9 @@ mod tests {
 
         // A union whose outline cannot be lined leaves both usable tubes intact.
         step.merged.push(board_step::MergedHole {
+            outline: None,
+            islands: vec![],
+            plated_count: 2,
             circles: vec![
                 (Point { x: 15.0, y: 5.0 }, 0.5),
                 (
@@ -3891,6 +3897,8 @@ mod tests {
     fn unlined_contained_drills_are_all_counted() {
         let mut small = cut(1.0, 0.025, true);
         small.also = 2;
+        // The outer drill and both contained drills are plated.
+        small.plated_count = 3;
         let p = plating(&Board::default(), &solid_with(vec![small]));
         assert!(p.text.is_none());
         assert!(p.notes[0]["message"]
