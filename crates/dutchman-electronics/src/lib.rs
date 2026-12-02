@@ -138,4 +138,11 @@ mod tests {
 }
 
 #[cfg(feature = "tscircuit")]
+mod gltf;
+#[cfg(feature = "tscircuit")]
 mod obj;
+#[cfg(feature = "tscircuit")]
+mod stl;
+
+#[cfg(feature = "tscircuit")]
+mod wrl;

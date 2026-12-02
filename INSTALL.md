@@ -24,6 +24,8 @@ Download the archive for the computer and its matching `.sha256` file from the [
    & "$modules\dutchman-electronics.exe" --version
    ```
 
+On Windows, we find KiCad 10 models in `%ProgramFiles%\KiCad\<version>\share\kicad\3dmodels` and read custom paths from `%APPDATA%\kicad\10.0\kicad_common.json`. A `KICAD10_3DMODEL_DIR` environment variable takes priority over the config and installed library.
+
 ## macOS
 
 1. Download `dutchman-electronics-0.2.0-rc.2-macos-universal.tar.gz` (Apple silicon or Intel) and its `.sha256` file. We also offer `aarch64-apple-darwin.tar.gz` for Apple silicon and `x86_64-apple-darwin.tar.gz` for Intel, with the same `dutchman-electronics-0.2.0-rc.2-` prefix. In Terminal, open the download folder and check the archive before extracting it:

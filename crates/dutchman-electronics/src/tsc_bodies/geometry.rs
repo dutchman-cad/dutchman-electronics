@@ -7,7 +7,7 @@
 //! planar faces, never a mesh.
 
 use board_model::{Contour, Point, Segment};
-use board_step::{Axis, Pit, Polyhedron, Shape, Solid};
+use board_step::{Axis, Polyhedron, Shape, Solid};
 
 pub(crate) type V3 = [f64; 3];
 
@@ -378,80 +378,123 @@ pub(crate) fn cut(solid: &Polyhedron, extra: &[(V3, f64)]) -> Option<Polyhedron>
     hull(&corners)
 }
 
-/// The outline of the highest flat upward face: its corners in x, y, and its z.
-fn top_face(solid: &Polyhedron) -> Option<(Vec<(f64, f64)>, f64)> {
-    solid
-        .faces
-        .iter()
-        .filter(|f| {
-            f.first()
-                .is_some_and(|a| f.iter().all(|c| (c[2] - a[2]).abs() < 1e-9))
-                && plane_of(f).is_some_and(|(n, _)| n[2] > 0.999_999)
-        })
-        .filter_map(|f| {
-            Some((
-                f.iter().map(|c| (c[0], c[1])).collect::<Vec<_>>(),
-                f.first()?[2],
-            ))
-        })
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-}
-
-/// Whether the circle lies wholly inside the convex polygon (counter-clockwise or clockwise),
-/// with `margin` to spare.
-fn circle_inside(polygon: &[(f64, f64)], center: (f64, f64), radius: f64, margin: f64) -> bool {
-    let area: f64 = polygon
-        .iter()
-        .zip(polygon.iter().cycle().skip(1))
-        .map(|(a, b)| a.0 * b.1 - b.0 * a.1)
-        .sum();
-    let sign = if area >= 0.0 { 1.0 } else { -1.0 };
-    polygon
-        .iter()
-        .zip(polygon.iter().cycle().skip(1))
-        .all(|(a, b)| {
-            let (ex, ey) = (b.0 - a.0, b.1 - a.1);
-            let length = ex.hypot(ey);
-            if length < 1e-12 {
-                return true;
-            }
-            // Signed distance of the center from the edge, positive inside.
-            let inward = sign * (ex * (center.1 - a.1) - ey * (center.0 - a.0)) / length;
-            inward >= radius + margin
-        })
-}
-
-/// Sinks a round pit into the solid's top face, `floor` the z of its floor. The wanted center is
-/// moved toward the middle of the top face until the circle fits wholly inside it; `false` when
-/// it never does (or the floor is not below the top).
-pub(crate) fn pit(solid: &mut Polyhedron, wanted: (f64, f64), radius: f64, floor: f64) -> bool {
-    let Some((polygon, top)) = top_face(solid) else {
-        return false;
-    };
-    if !(radius > 0.0 && floor < top - 1e-6) {
-        return false;
-    }
-    let n = polygon.len() as f64;
-    let middle = (
-        polygon.iter().map(|p| p.0).sum::<f64>() / n,
-        polygon.iter().map(|p| p.1).sum::<f64>() / n,
-    );
-    for step in 0..=40 {
-        let t = f64::from(step) / 40.0;
-        let at = (
-            wanted.0 + (middle.0 - wanted.0) * t,
-            wanted.1 + (middle.1 - wanted.1) * t,
-        );
-        if circle_inside(&polygon, at, radius, 0.02) {
-            solid.pits.push(Pit {
-                center: [at.0, at.1],
-                radius,
-                depth: top - floor,
-            });
-            return true;
+/// Clip a convex face to `dot(n, p) <= d`, retaining its winding.
+fn clip(face: &[V3], n: V3, d: f64) -> Vec<V3> {
+    let mut out = Vec::new();
+    for (a, b) in face.iter().zip(face.iter().cycle().skip(1)) {
+        let (da, db) = (dot(n, *a) - d, dot(n, *b) - d);
+        if da <= SAME {
+            out.push(*a);
+        }
+        if (da < -SAME && db > SAME) || (da > SAME && db < -SAME) {
+            out.push(add(*a, scale(sub(*b, *a), da / (da - db))));
         }
     }
-    false
+    out.dedup_by(|a, b| distance(*a, *b) < SAME);
+    if out
+        .first()
+        .zip(out.last())
+        .is_some_and(|(a, b)| distance(*a, *b) < SAME)
+    {
+        out.pop();
+    }
+    if plane_of(&out).is_none() {
+        out.clear();
+    }
+    out
+}
+
+/// Subtract the native ChipBody cutter, without moving it. JSCAD's default cylinder is a
+/// 32-sided prism, 0.25 mm high. These planar faces reproduce that solid exactly in STEP.
+/// We partition faces into convex pieces so even an enclosed pit needs no bridged face loop.
+pub(crate) fn pit(solid: &mut Polyhedron, at: V3, radius: f64) -> Option<()> {
+    if !at.iter().all(|v| v.is_finite()) || !radius.is_finite() || radius <= 0.0 {
+        return None;
+    }
+    let ring: Vec<V3> = (0..32)
+        .map(|i| {
+            let a = f64::from(i) * std::f64::consts::TAU / 32.0;
+            [
+                at[0] + radius * a.cos(),
+                at[1] + radius * a.sin(),
+                at[2] - 0.125,
+            ]
+        })
+        .collect();
+    let top: Vec<V3> = ring.iter().map(|p| [p[0], p[1], at[2] + 0.125]).collect();
+    let mut bottom = ring.clone();
+    bottom.reverse();
+    let mut cutter = vec![bottom, top.clone()];
+    for i in 0..32usize {
+        let j = i.saturating_add(1) % 32;
+        cutter.push(vec![
+            *ring.get(i)?,
+            *ring.get(j)?,
+            *top.get(j)?,
+            *top.get(i)?,
+        ]);
+    }
+    let planes: Vec<_> = cutter.iter().map(|f| plane_of(f)).collect::<Option<_>>()?;
+    let body_planes: Vec<_> = solid
+        .faces
+        .iter()
+        .map(|f| plane_of(f))
+        .collect::<Option<_>>()?;
+    let mut faces = Vec::new();
+    for face in &solid.faces {
+        let mut inside = face.clone();
+        for (n, d) in &planes {
+            let outside = clip(&inside, scale(*n, -1.0), -*d);
+            if !outside.is_empty() {
+                faces.push(outside);
+            }
+            inside = clip(&inside, *n, *d);
+            if inside.is_empty() {
+                break;
+            }
+        }
+    }
+    for face in cutter {
+        let mut face = face;
+        for (n, d) in &body_planes {
+            face = clip(&face, *n, *d);
+            if face.is_empty() {
+                break;
+            }
+        }
+        if !face.is_empty() {
+            face.reverse();
+            faces.push(face);
+        }
+    }
+    // The face partitions create T-junctions; split every shared edge at all its corners.
+    let mut corners: Vec<V3> = Vec::new();
+    for p in faces.iter().flatten() {
+        if !corners.iter().any(|q| distance(*p, *q) < SAME) {
+            corners.push(*p);
+        }
+    }
+    for face in &mut faces {
+        let mut split = Vec::new();
+        for (a, b) in face.iter().zip(face.iter().cycle().skip(1)) {
+            split.push(*a);
+            let edge = sub(*b, *a);
+            let length = dot(edge, edge);
+            let mut between: Vec<_> = corners
+                .iter()
+                .filter_map(|p| {
+                    let t = dot(sub(*p, *a), edge) / length;
+                    (t > SAME && t < 1.0 - SAME && distance(add(*a, scale(edge, t)), *p) < SAME)
+                        .then_some((t, *p))
+                })
+                .collect();
+            between.sort_by(|a, b| a.0.total_cmp(&b.0));
+            split.extend(between.into_iter().map(|(_, p)| p));
+        }
+        *face = split;
+    }
+    solid.faces = faces;
+    Some(())
 }
 
 /// The corners of a solid moved by `at`.
