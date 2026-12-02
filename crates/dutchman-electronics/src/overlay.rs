@@ -630,6 +630,27 @@ impl Pile {
     }
 }
 
+/// Exact embedded style, or KiCad's synthetic oblique of the matching upright face.
+fn embedded_face<'a>(
+    fonts: &'a [EmbeddedFont],
+    text: &board_model::Text,
+) -> Option<&'a EmbeddedFont> {
+    fonts.iter().find(|f| f.serves(&text.font)).or_else(|| {
+        let TextFont::TrueType {
+            name,
+            bold,
+            italic: true,
+        } = &text.font
+        else {
+            return None;
+        };
+        text.line_pitch?;
+        fonts
+            .iter()
+            .find(|f| f.family.eq_ignore_ascii_case(name) && f.bold == *bold && !f.italic)
+    })
+}
+
 /// Knockout box margin in text heights; measured against kicad-cli; see docs/kicad-text-metrics.md.
 const KNOCKOUT_MARGIN: f64 = 1.0 / 9.0;
 
@@ -1240,7 +1261,7 @@ fn overlays_with_system_fonts_and_budget(
     for t in board.texts.iter().take(MAX_ITEMS) {
         if !matches!(t.font, TextFont::TrueType { .. })
             || t.line_pitch.is_none()
-            || fonts.iter().any(|f| f.serves(&t.font))
+            || embedded_face(fonts, t).is_some()
             || requested.contains(&t.font)
         {
             continue;
@@ -1825,7 +1846,7 @@ fn overlays_with_system_fonts_and_budget(
         // whose font is missing or unusable falls back to strokes.
         let mut unreadable = false;
         if let TextFont::TrueType { .. } = &t.font {
-            let embedded = fonts.iter().find(|f| f.serves(&t.font));
+            let embedded = embedded_face(fonts, t);
             let local = local_fonts.iter().find(|(wanted, _)| wanted == &t.font);
             let outlined = embedded
                 .map(|font| text::outline(t, &font.data, budget))
@@ -1841,7 +1862,18 @@ fn overlays_with_system_fonts_and_budget(
                         texts.glyphs_over_budget =
                             texts.glyphs_over_budget.saturating_add(o.over_budget);
                         texts.glyphs_failed = texts.glyphs_failed.saturating_add(o.failed);
-                        if t.knockout {
+                        let kicad_silk = kicad
+                            && board
+                                .layers
+                                .get(t.layer)
+                                .is_some_and(|l| l.kind == LayerKind::Silkscreen);
+                        if kicad_silk {
+                            if t.knockout {
+                                pile.knockouts.extend(knockout(t, o.areas));
+                            } else {
+                                pile.strokes.extend(o.areas);
+                            }
+                        } else if t.knockout {
                             pile.outlined.extend(knockout(t, o.areas));
                         } else {
                             pile.outlined.extend(o.areas);

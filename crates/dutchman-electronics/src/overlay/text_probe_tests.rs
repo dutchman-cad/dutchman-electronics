@@ -1,5 +1,6 @@
 //! Against KiCad 10.0.8's measured boundaries of our CC0 font probe.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
+use super::super::{embedded_face, spatial, step_outline, Geometry, MIN_CIRCLE_SIDES};
 use super::*;
 use board_model::InputFormat;
 
@@ -34,7 +35,7 @@ fn deviation(a: &[(Coord, Coord)], b: &[(Coord, Coord)]) -> f64 {
         .fold(0.0, f64::max)
 }
 #[test]
-fn regular_and_bold_font_probes_match_kicads_effective_boundaries() {
+fn font_probe_effective_boundaries_and_known_step_residuals() {
     let board = kicad_pcb::KiCad
         .read(include_bytes!(
             "../../../kicad-pcb/tests/boards/embedded-font-probe.kicad_pcb"
@@ -46,14 +47,20 @@ fn regular_and_bold_font_probes_match_kicads_effective_boundaries() {
     .unwrap();
     let rows = measured["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 105);
+    let step: serde_json::Value = serde_json::from_str(include_str!(
+        "../../tests/data/fonts/embedded-font-probe-step.json"
+    ))
+    .unwrap();
+    let geometry = Geometry {
+        chord: 0.00005,
+        min_sides: MIN_CIRCLE_SIDES,
+        pad_sides: MIN_CIRCLE_SIDES,
+    };
+    let mut step_worst = 0.0f64;
     let mut worst = 0.0f64;
     let mut failures = Vec::new();
     let mut checked = 0;
     for row in rows {
-        // Retain the 35 italic measurements, but do not assign an unverified face to them.
-        if row["italic"].as_bool().unwrap() {
-            continue;
-        }
         checked += 1;
         let x = row["at"][0].as_f64().unwrap() / 1e6;
         let y = -row["at"][1].as_f64().unwrap() / 1e6;
@@ -63,7 +70,7 @@ fn regular_and_bold_font_probes_match_kicads_effective_boundaries() {
             .iter()
             .find(|t| (t.at.x - x).abs() < 1e-8 && (t.at.y - y).abs() < 1e-8)
             .unwrap();
-        let font = board.fonts.iter().find(|f| f.serves(&text.font)).unwrap();
+        let font = embedded_face(&board.fonts, text).unwrap();
         let drawn = outline(text, &font.data, 100000).ok().flatten().unwrap();
         assert_eq!((drawn.failed, drawn.over_budget), (0, 0));
         let ours: Vec<_> = drawn
@@ -90,8 +97,81 @@ fn regular_and_bold_font_probes_match_kicads_effective_boundaries() {
                 text.content, text.height, text.font
             ));
         }
+        let written = step_outline::step_outline(
+            &spatial::union(&MultiPolygon::new(drawn.areas)),
+            false,
+            &MultiPolygon::new(Vec::new()),
+            &geometry,
+        );
+        let written: Vec<_> = written
+            .0
+            .iter()
+            .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()))
+            .flat_map(|r| r.0.windows(2).map(|w| (w[0], w[1])))
+            .collect();
+        let reference = &step.as_array().unwrap()[checked - 1];
+        assert_eq!(reference["at"][0].as_f64().unwrap(), x);
+        assert_eq!(reference["at"][1].as_f64().unwrap(), -y);
+        let reference: Vec<_> = reference["step_rings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|r| {
+                r.as_array().unwrap().windows(2).map(|w| {
+                    let coord = |p: &serde_json::Value| Coord {
+                        x: p[0].as_f64().unwrap(),
+                        y: p[1].as_f64().unwrap(),
+                    };
+                    (coord(&w[0]), coord(&w[1]))
+                })
+            })
+            .collect();
+        let error = deviation(&written, &reference).max(deviation(&reference, &written));
+        step_worst = step_worst.max(error);
+        if error > 0.001 {
+            // Keep the strict probe classification. These eight measured STEP
+            // residuals remain open; bound them separately rather than call them passes.
+            let bold = row["bold"].as_bool().unwrap();
+            let italic = row["italic"].as_bool().unwrap();
+            let known = text.content == "o"
+                && ((bold && !italic && [0.5, 0.75, 1.0, 1.333333].contains(&text.height))
+                    || (!bold && italic && [0.75, 1.0, 1.333333, 5.0].contains(&text.height)));
+            println!(
+                "unresolved STEP {} {} {:?}: {error:.9} mm",
+                text.content, text.height, text.font
+            );
+            // The retained reference rings have a 0.0005 mm sampling tolerance;
+            // permit that sampling budget in the residual regression only.
+            if !known || error > 0.0034 {
+                failures.push(format!(
+                    "new STEP residual {} {} {:?}: {error:.9} mm",
+                    text.content, text.height, text.font
+                ));
+            }
+        }
     }
-    assert_eq!(checked, 70);
-    println!("70 regular/bold probe boundaries: worst {worst:.9} mm");
+    assert_eq!(checked, 105);
+    println!("105 effective boundaries: worst {worst:.9} mm; STEP worst {step_worst:.9} mm");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn exact_embedded_italic_precedes_synthesis() {
+    let read = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/embedded-font-probe.kicad_pcb"
+        ))
+        .unwrap();
+    let text = read
+        .board
+        .texts
+        .iter()
+        .find(|t| matches!(t.font, TextFont::TrueType { italic: true, .. }))
+        .unwrap();
+    let upright = embedded_face(&read.fonts, text).unwrap().clone();
+    assert!(!upright.bold && !upright.italic);
+    let mut italic = upright.clone();
+    italic.italic = true;
+    let fonts = vec![upright, italic];
+    assert!(embedded_face(&fonts, text).unwrap().italic);
 }

@@ -9,10 +9,9 @@ rectangle, (100,100)–(220,420), and no saved render caches.
 
 The regular and bold fonts are the original fixture's embedded DejaVu Sans
 Mono files. They retain the Bitstream Vera license in `LICENSE-DejaVu.txt`,
-not CC0. The board does not embed an italic face. Our reader reports this and
-substitutes its first embedded face. We retain all 35 KiCad italic measurements
-but do not assign them an unverified font or claim they pass. A Fontconfig
-oblique-file lookup alone did not establish which face KiCad actually used.
+not CC0. The board does not embed an italic face. We preserve the italic
+request and use the matching embedded upright face with the synthetic
+transform measured below. Exact embedded italic faces still take precedence.
 
 ## The resolved regular and bold rule
 
@@ -85,10 +84,79 @@ and its net area difference is 0.079875%. The circular-rim failure count stays
 78. A before/after CLI package audit matches every file byte for byte in all
 **321 Altium fixture/mode cases**. No reference hashes or limits change.
 
-The stricter all-probe goal remains incomplete. Of the 70 resolved
+On the parent branch, the stricter all-probe goal was incomplete. Of the 70 resolved
 regular/bold cases, **20 STEP boundaries exceed 0.001 mm**, with a maximum
 of **0.007900956 mm**. Matching the effective polygon does not reproduce
-KiCad's later chord/circle fitting. The 35 italic cases also need verified
+KiCad's later chord/circle fitting. The 35 italic cases also needed verified
 face resolution. Final library tests and Clippy each waited 60 minutes
 without a buildq slot and were canceled under the lane's queue limit; the
 remaining format job was canceled at handoff. Direct rustfmt checks pass.
+
+## Synthetic oblique follow-up
+
+We distinguish the candidates by their exported geometry, rather than a font
+lookup alone. At 10 mm, italic H bounds relative to its pen and centered
+baseline are x = 0.915300 to 9.444260 mm, y = 0 to 10.199582 mm. Rendering
+the installed DejaVu Sans Mono Oblique instead gives x = -0.054955 to
+8.477669 mm. Its l reaches 10.707606 mm above baseline, whereas KiCad's
+italic l retains regular's 10.629449 mm. The installed oblique face is not
+the face used for this embedded-family request.
+
+The italic H, x and period vertices instead reproduce the regular hinted
+outline with this nominal-pixel transform:
+
+```
+x' = round64(x * 64103 / 65536) + round64(y * 13626 / 65536)
+y' = y
+```
+
+Here round64 rounds to the nearest 1/64 pixel. The coefficients are the
+16.16 representation of cos(12 degrees) and sin(12 degrees). Rounding the
+sum instead of each product moves H's upper-left point and the period's
+upper-left point by one nominal 1/64 pixel. Flattening follows this transform:
+the italic o has 63 boundary edges instead of regular's 60. We use the same
+upright weight for synthetic bold italic, and report synthesis in a note.
+No installed font is required for these embedded-family requests.
+
+We found that the package bypassed the STEP chord/circle writer for all
+TrueType outlines. Sending KiCad silkscreen outlines through that existing
+writer reduces the 20 upright STEP misses to four (small bold o cases),
+maximum 0.002863161 mm, before the midpoint follow-up. The full harness run
+`efont3-fit-1637` retains 337 PASS / 5 FAIL and 45 circular-rim failures.
+Altium does not enter this KiCad-only branch.
+
+We retain all 105 sampled reference STEP rings in
+`crates/dutchman-electronics/tests/data/fonts/embedded-font-probe-step.json`.
+The ordinary Rust probe regression compares both effective and STEP
+boundaries; `fixtures/kicad/compare_font_step.py` independently compares a
+written package to the saved STEP rings using Shapely. The harness samples
+reference circles to a 0.0005 mm chord tolerance. We retain the 0.001 mm
+probe limit and the original layer-comparison limits.
+
+### Follow-up results and remaining work
+
+All 105 raw effective boundaries pass 0.001 mm; the worst is 0.000611001 mm.
+We verify the raw outlines separately by placing the probe ink on F.Cu in a
+measurement copy, where it bypasses the silkscreen STEP fitter. The source
+probe board and its reference coordinates remain unchanged.
+
+Against STEP, 97 of 105 cases pass the unchanged 0.001 mm probe limit. Four
+upright cases remain: bold o at 0.5, 0.75, 1 and 1.333333 mm, respectively
+0.001084312, 0.001626055, 0.002168547 and 0.002863161 mm. Four italic o
+cases remain: 0.75, 1, 1.333333 and 5 mm, respectively 0.001122515,
+0.001533510, 0.002044816 and 0.002435058 mm. Their small counters select
+different fitted circles. We have not established the remaining rule.
+Rounding implicit quadratic endpoints to 26.6 pixels did not improve the
+result and we do not retain that hypothesis in the implementation.
+
+The regression continues to classify those eight cases above 0.001 mm as
+unresolved. It separately bounds their existing error at 0.0034 mm (the
+0.002864 mm worst residual plus the reference's 0.0005 mm sampling budget,
+rounded upward); that bound is not a new probe pass limit. Every effective
+boundary and every other STEP case must meet the original 0.001 mm limit.
+
+The before/after Altium audit matches every file byte for byte in all 321
+fixture/mode cases. No Altium reader, unhinted outline path, reference hash,
+or comparison pass limit changes. Strict Clippy and final Rust tests remain
+for CI because their buildq jobs did not start within the lane's two-minute
+queue limit. Direct rustfmt and diff whitespace checks pass.

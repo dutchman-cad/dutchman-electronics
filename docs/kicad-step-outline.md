@@ -247,7 +247,7 @@ boundaries agree within 0.0000571 mm across
 all seven sizes. The embedded-font row now passes and the full comparison is
 337 PASS / 5 FAIL, with no passing row lost. The stricter probe STEP goal
 remains open: 20 regular/bold cases exceed 0.001 mm, up to 0.007901 mm.
-The 35 italic cases still need a verified face. The probe document records
+The synthetic-oblique follow-up below resolves the 35 italic requests. The probe document records
 these limits and the buildq checks that could not start within 60 minutes.
 
 ## Scope in the package
@@ -265,3 +265,12 @@ After the embedded-font follow-up, the result is
 record stroke ends, cap rounding differences and crossing vertices confirmed
 in the reference STEP. Final coordinate rounding alone does not establish
 KiCad's placement or union behavior.
+
+## Embedded-font STEP follow-up
+
+We send KiCad TrueType silkscreen through the same measured chord/circle
+writer as stroke text, including knockout ink after subtraction from its box.
+Other formats keep their previous TrueType path. The [font probe evidence](kicad-embedded-font-probes.md#synthetic-oblique-follow-up)
+distinguishes synthetic 12 degree oblique from an installed oblique face,
+records the fixed-point rounding, and retains all 105 STEP reference rings.
+The first follow-up harness run retains 337 PASS / 5 FAIL over 342 rows.
