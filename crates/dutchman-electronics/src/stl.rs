@@ -17,12 +17,12 @@ pub fn parse(bytes: &[u8]) -> Result<Obj, String> {
         if n > 33_333 {
             return Err("STL exceeds 100000 vertices".into());
         }
-        for record in bytes.get(84..).ok_or("STL header")?.chunks_exact(50) {
+        for record in bytes.get(84..).ok_or("STL header")?.as_chunks::<50>().0 {
             let mut corners = Vec::new();
-            for v in record.get(12..48).ok_or("STL triangle")?.chunks_exact(12) {
+            for v in record.get(12..48).ok_or("STL triangle")?.as_chunks::<12>().0 {
                 let mut p = [0.; 3];
-                for (x, b) in p.iter_mut().zip(v.chunks_exact(4)) {
-                    *x = f64::from(f32::from_le_bytes(b.try_into().map_err(|_| "STL float")?));
+                for (x, b) in p.iter_mut().zip(v.as_chunks::<4>().0) {
+                    *x = f64::from(f32::from_le_bytes(*b));
                 }
                 corners.push(p);
             }

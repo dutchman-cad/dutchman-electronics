@@ -75,7 +75,7 @@ fn matrix(v: &Value) -> Result<Matrix, String> {
     if v.get("matrix").is_some() {
         let a = array(v.get("matrix"), [0.; 16])?;
         let mut m = [[0.; 4]; 4];
-        for (col, values) in m.iter_mut().zip(a.chunks_exact(4)) {
+        for (col, values) in m.iter_mut().zip(a.as_chunks::<4>().0) {
             col.copy_from_slice(values);
         }
         if m[0][3] != 0. || m[1][3] != 0. || m[2][3] != 0. || m[3][3] != 1. {
@@ -268,7 +268,7 @@ pub fn parse(
         bytes
     };
     let root: Value = serde_json::from_slice(json).map_err(|_| "invalid glTF JSON")?;
-    if root["asset"]["version"] != "2.0" {
+    if root.get("asset").and_then(|a| a.get("version")).and_then(Value::as_str) != Some("2.0") {
         return Err("glTF version must be 2.0".into());
     }
     if root
@@ -420,7 +420,7 @@ pub fn parse(
                 out.skipped += 1;
             }
             out.colors.insert(name.clone(), color);
-            for tri in indices.chunks_exact(3) {
+            for tri in indices.as_chunks::<3>().0 {
                 bounded(out.faces.len() + 1, 100_000)?;
                 let mut corners = Vec::new();
                 for i in tri {
@@ -488,11 +488,11 @@ mod tests {
         let mut j = j.clone();
         j["buffers"][0].as_object_mut().unwrap().remove("uri");
         let mut json = serde_json::to_vec(&j).unwrap();
-        while json.len() % 4 != 0 {
+        while !json.len().is_multiple_of(4) {
             json.push(b' ');
         }
         let mut bin = b.to_vec();
-        while bin.len() % 4 != 0 {
+        while !bin.len().is_multiple_of(4) {
             bin.push(0);
         }
         let mut out = b"glTF".to_vec();
