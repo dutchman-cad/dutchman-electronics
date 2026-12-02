@@ -334,7 +334,7 @@ mod tests {
             2.0 * (PI * r * r / 4.0 + a * (r * r - a * a).sqrt() + r * r * (a / r).asin() + a * a);
         assert!((outside - 4.24508857591084).abs() < 1e-8);
         assert!((area(&outer) - 328.6759).abs() < 1e-8);
-        assert!((area(&outer) + outside - 332.92098857591084).abs() < 1e-8);
+        assert!((area(&outer) + outside - 332.920_988_575_910_8).abs() < 1e-8);
         for n in [-3.9, 3.9] {
             outer = subtract(&outer, &circle_edges(Point { x: n, y: n }, r)).unwrap();
         }
