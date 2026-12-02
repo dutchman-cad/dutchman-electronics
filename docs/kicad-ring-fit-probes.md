@@ -84,3 +84,12 @@ center (109.31028, -159.36646), radius 0.433996 mm, that bulges 0.017 mm
 past our stroke outline. Our outline keeps the font's strokes and their
 0.1 mm round ends. [The glyph probes](kicad-rim-glyph-probes.md) show these
 fitted curves on silkscreen as well, and why we do not reconstruct them.
+
+## Chord and circle writer follow-up
+
+We tested the later silkscreen writer rules against KiCad 10.0.8's raw
+copper polygons. The [copper measurements](kicad-copper-outline.md) show
+that the text circle agrees, but the pad ring retains a seam endpoint
+that the silkscreen chord pass removes. Every eligible circle after that
+pass stays near the original 1.35 mm radius. We have not established the
+complete alternative pad rule, so production geometry remains unchanged.
