@@ -110,10 +110,62 @@ fn raw_points(a: Point, b: Point, width: f64) -> Option<Vec<Coord>> {
     Some(points)
 }
 
+/// Construct in the file frame: rounded canonical capsule, then rounded rotation.
+/// Measurements and endpoint ordering are recorded in docs/kicad-union-nm.md.
+fn nm_points(a: Point, b: Point, width: f64) -> Option<Vec<Coord>> {
+    if !(width.is_finite() && width > 0.0 && finite(a) && finite(b)) {
+        return None;
+    }
+    let nm = |p: Point| ((p.x * 1_000_000.0).round(), (-p.y * 1_000_000.0).round());
+    let (mut a, mut b) = (nm(a), nm(b));
+    if a > b {
+        std::mem::swap(&mut a, &mut b);
+    }
+    let radius = (width * 1_000_000.0 / 2.0).trunc();
+    let count = sides(radius / 1_000_000.0);
+    let step = 2.0 * PI / count as f64;
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let length = dx.hypot(dy).round();
+    if length == 0.0 {
+        return raw_points(
+            Point {
+                x: a.0 / 1_000_000.0,
+                y: -a.1 / 1_000_000.0,
+            },
+            Point {
+                x: b.0 / 1_000_000.0,
+                y: -b.1 / 1_000_000.0,
+            },
+            width,
+        );
+    }
+    let (sin, cos) = dy.atan2(dx).sin_cos();
+    let place = |x: f64, y: f64| Coord {
+        x: (a.0 + (x * cos - y * sin).round()) / 1_000_000.0,
+        y: -(a.1 + (x * sin + y * cos).round()) / 1_000_000.0,
+    };
+    let mut points = Vec::new();
+    for (center, start) in [(length, PI / 2.0), (0.0, -PI / 2.0)] {
+        for k in 0..count / 2 {
+            let angle = start - (k as f64 + 0.5) * step;
+            points.push(place(
+                center + (radius * angle.cos()).round(),
+                (radius * angle.sin()).round(),
+            ));
+        }
+        let angle = start - PI;
+        let x = (radius * angle.cos()).round();
+        let y = (radius * angle.sin()).round();
+        points.push(place(center + x, y));
+        points.push(place(length - center + x, y));
+    }
+    Some(points)
+}
+
 /// The raw stroke polygon, for strokes that KiCad unites before its STEP writer simplifies
 /// the united outline (see `step_outline`).
 pub(super) fn raw_stroke(a: Point, b: Point, width: f64) -> Option<Polygon> {
-    polygon(raw_points(a, b, width)?)
+    polygon(nm_points(a, b, width)?)
 }
 
 pub(super) fn stroke(geometry: &Geometry, a: Point, b: Point, width: f64) -> Option<Polygon> {
@@ -235,6 +287,68 @@ pub(super) fn arc_stroke(
 mod tests {
     use super::*;
     use geo::{Area, BoundingRect};
+
+    #[test]
+    fn measured_text_caps_match_every_nanometer() {
+        let dot: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/kicad-caps-nm.json")).unwrap();
+        let j1: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/kicad-caps-nm-j1.json")).unwrap();
+        for row in dot.as_array().unwrap().iter().chain(j1.as_array().unwrap()) {
+            let point = |key: &str| Point {
+                x: row[key][0].as_f64().unwrap() / 1_000_000.0,
+                y: -row[key][1].as_f64().unwrap() / 1_000_000.0,
+            };
+            let mut actual: Vec<_> = nm_points(
+                point("a"),
+                point("b"),
+                row["w"].as_f64().unwrap() / 1_000_000.0,
+            )
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    (p.x * 1_000_000.0).round() as i64,
+                    (-p.y * 1_000_000.0).round() as i64,
+                )
+            })
+            .collect();
+            let mut expected: Vec<_> = row["points"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| (p[0].as_i64().unwrap(), p[1].as_i64().unwrap()))
+                .collect();
+            actual.sort();
+            expected.sort();
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn canonical_caps_ignore_endpoint_order_and_reject_invalid_input() {
+        let a = Point {
+            x: 131.439850,
+            y: -184.540671,
+        };
+        let b = Point {
+            x: 131.511279,
+            y: -184.612100,
+        };
+        assert_eq!(nm_points(a, b, 0.2), nm_points(b, a, 0.2));
+        for width in [0.0, -0.2, f64::NAN, f64::INFINITY] {
+            assert!(raw_stroke(a, b, width).is_none());
+        }
+        assert!(raw_stroke(
+            Point {
+                x: f64::NAN,
+                y: 0.0
+            },
+            b,
+            0.2
+        )
+        .is_none());
+    }
 
     #[test]
     fn measured_line_sides_and_areas() {
