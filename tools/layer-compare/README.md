@@ -211,3 +211,12 @@ Board's top Z; it does not fit XY, rotate anything, or change reference thicknes
 We require the reference Board top at Z=0 within 0.00001 mm before applying
 this option. The JSON records `reference_z_shift_mm`. Without the option we retain raw coordinates.
 See [our Altium body measurements](../../docs/altium-step-comparison.md).
+
+For the Altium CI comparison we also build the `altium-via-drills` Rust example
+and pass `--via-metadata target/release/examples/altium-via-drills` to
+`altium_bodies.py`. It reads via identities from the neutral model; we never
+classify a pad hole as a via by diameter alone. Only absent reference via
+openings are omitted, with a note and coordinates. Raw measurements retain
+all holes. The normalized Altium comparison also checks Boolean differences
+of placed solids when local model frames differ; original pose deltas remain
+in JSON. See the comparison document for the tolerances and first-run analysis.

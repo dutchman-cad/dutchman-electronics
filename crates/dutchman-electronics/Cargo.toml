@@ -56,3 +56,8 @@ workspace = true
 [dev-dependencies]
 # Freeze package bytes across stack changes; SHA-256, MIT or Apache-2.0.
 sha2 = "0.10"
+
+[[example]]
+name = "altium-via-drills"
+test = true
+required-features = ["altium"]

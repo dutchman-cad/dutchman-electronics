@@ -60,8 +60,8 @@ def summarize(result):
 def table(results):
     def cell(value):
         return str(value).replace('|', '\\|').replace('\r', ' ').replace('\n', ' ')
-    lines = ['| Board | Board solid (worst measure) | Components (PASS / FAIL / missing or extra) | First failure reason |',
-             '|---|---|---|---|']
+    lines = ['| Board | Board solid (worst measure) | Components (PASS / FAIL / missing or extra) | First failure reason | Comparison notes |',
+             '|---|---|---|---|---|']
     for result in results:
         summary = summarize(result)
         counts = summary['components']
@@ -70,7 +70,7 @@ def table(results):
             components += ' (unmeasured)'
         lines.append('| ' + ' | '.join(map(cell, (
             summary['board'], f"{summary['board_solid']}: {summary['worst']}",
-            components, summary['reason'] or '—'))) + ' |')
+            components, summary['reason'] or '—', '; '.join(result.get('notes', [])) or '—'))) + ' |')
     return '\n'.join(lines) + '\n'
 
 
@@ -78,7 +78,7 @@ def write_json(path, value):
     path.write_text(json.dumps(value, indent=2, allow_nan=False) + '\n', encoding='utf-8')
 
 
-def measure(binary, output, boards=BOARDS):
+def measure(binary, output, boards=BOARDS, via_metadata=None):
     # Dependency/import errors are tool errors, never board verdicts.
     import geometry
     pairs = [(board, boards / 'altium-step' / (board.stem + '.step'))
@@ -108,7 +108,13 @@ def measure(binary, output, boards=BOARDS):
                 try:
                     raw = geometry.compare_bodies(str(board), str(package), str(reference))
                     write_json(output / (board.stem + '-raw.json'), raw)
-                    result = geometry.compare_bodies(str(board), str(package), str(reference), True)
+                    vias = []
+                    if via_metadata:
+                        metadata = subprocess.run([str(via_metadata), str(board)],
+                                                  capture_output=True, text=True, check=True)
+                        vias = json.loads(metadata.stdout)
+                        write_json(output / (board.stem + '-via-drills.json'), vias)
+                    result = geometry.compare_bodies(str(board), str(package), str(reference), True, vias)
                 except ValueError as error:
                     # Unsupported/ambiguous board measurements are recorded and we continue.
                     result = dict(board=board.stem, error=str(error))
@@ -123,9 +129,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path, help='built dutchman-electronics module')
     parser.add_argument('--output', type=Path, default=Path('.'), help='report directory (default: current directory)')
+    parser.add_argument('--via-metadata', type=Path, help='reader example that lists via drill centers and diameters')
     args = parser.parse_args(argv)
     try:
-        print(measure(args.binary, args.output), end='')
+        print(measure(args.binary, args.output, via_metadata=args.via_metadata.resolve() if args.via_metadata else None), end='')
     except Exception as error:
         print(f'altium-bodies tool error: {error}', file=sys.stderr)
         return 2

@@ -32,6 +32,8 @@ class ReportTests(unittest.TestCase):
         self.assertIn('tiny\\|board', text)
         self.assertIn('FAIL: top boundaries 0.025000 mm', text)
         self.assertIn('1 / 1 / 2', text)
+        result['notes'] = ["via holes not in Altium's export: 1"]
+        self.assertIn(result['notes'][0], report.table([result]))
 
     def test_passing_empty_components_and_missing_board_measures(self):
         result = dict(board='empty', body_rows=[fake_result()['body_rows'][0]])
@@ -74,7 +76,7 @@ class ReportTests(unittest.TestCase):
         import json
         import types
         calls = []
-        def compare(board, package, reference, normalized=False):
+        def compare(board, package, reference, normalized=False, vias=()):
             calls.append((Path(board).stem, normalized))
             return dict(fake_result(), board=Path(board).stem)
         fake_geometry = types.SimpleNamespace(compare_bodies=compare)

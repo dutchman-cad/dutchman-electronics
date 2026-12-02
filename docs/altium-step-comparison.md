@@ -1,6 +1,6 @@
 # Altium STEP body comparison
 
-We prepare a comparison with Altium Designer 26.12.2's STEP exports of 20 original
+We compare with Altium Designer 26.12.2's STEP exports of 20 original
 CC0 boards contributed by @steven-gineer. We use the committed exports and the
 settings recorded in [their README](../crates/altium-pcbdoc/tests/boards/altium-step/README.txt).
 We observe exported files only; we use no exporter source or vendor SDK.
@@ -34,17 +34,87 @@ agrees. A bounding box alone does not establish equal solid geometry or rotation
 
 ## Results (from CI)
 
-**Placeholder — awaiting the first CI run.** Results come from the
-`altium-bodies` CI job. We leave this section for the dispatcher to fill with
-the first run's Markdown table and per-board failure analysis. No measured
-package-to-Altium PASS/FAIL results are recorded here yet.
+The first run below is the baseline, before the comparison corrections described
+below. We retain these measured verdicts; the next CI run must verify the fixes.
+
+| Board | Board solid (worst measure) | Components (PASS / FAIL / missing or extra) | First failure reason |
+|---|---|---|---|
+| all-features | FAIL: Board: bottom opening count: reference=17, package=63; worst distance: bottom boundaries (outline, cutouts, drills) 11.030146 mm | 22 / 14 / 0 | Board: bottom boundaries (outline, cutouts, drills): 11.030146 mm > 0.01 mm |
+| four-layer | FAIL: Board: bottom opening count: reference=0, package=1; worst distance: bottom boundaries (outline, cutouts, drills) 15.000000 mm | 0 / 0 / 0 | Board: bottom boundaries (outline, cutouts, drills): 15.000000 mm > 0.01 mm |
+| mask-expansion-0-15 | PASS: bottom boundaries (outline, cutouts, drills) 0.000001 mm | 1 / 0 / 0 | — |
+| one-bottom-resistor | PASS: bottom boundaries (outline, cutouts, drills) 0.000001 mm | 0 / 1 / 0 | R1: component: position_mm=0.449998 mm > 0.01, rotation_deg=180.000000 deg > 0.1 |
+| one-fill | PASS: bottom boundaries (outline, cutouts, drills) 0.000001 mm | 0 / 0 / 0 | — |
+| one-oval-pad | PASS: bottom boundaries (outline, cutouts, drills) 0.000001 mm | 0 / 0 / 0 | — |
+| one-pour | PASS: bottom boundaries (outline, cutouts, drills) 0.000001 mm | 0 / 0 / 0 | — |
+| one-region | PASS: bottom boundaries (outline, cutouts, drills) 0.000001 mm | 0 / 0 / 0 | — |
+| one-resistor | PASS: bottom boundaries (outline, cutouts, drills) 0.000001 mm | 1 / 0 / 0 | — |
+| one-text | PASS: bottom boundaries (outline, cutouts, drills) 0.000001 mm | 0 / 0 / 0 | — |
+| one-track | PASS: bottom boundaries (outline, cutouts, drills) 0.000001 mm | 0 / 0 / 0 | — |
+| one-ttf-text | PASS: bottom boundaries (outline, cutouts, drills) 0.000001 mm | 0 / 0 / 0 | — |
+| one-via | FAIL: Board: bottom opening count: reference=0, package=1; worst distance: bottom boundaries (outline, cutouts, drills) 15.000000 mm | 0 / 0 / 0 | Board: bottom boundaries (outline, cutouts, drills): 15.000000 mm > 0.01 mm |
+| outline-with-arcs | PASS: bottom opening 1 XY size 0.000729 mm | 0 / 0 / 0 | — |
+| outline-with-hole | PASS: bottom opening 1 XY size 0.000002 mm | 0 / 0 / 0 | — |
+| pad-mask-overrides | PASS: bottom boundaries (outline, cutouts, drills) 0.000490 mm | 0 / 0 / 0 | — |
+| pad-shapes-custom | PASS: bottom boundaries (outline, cutouts, drills) 0.000001 mm | 0 / 0 / 0 | — |
+| pad-shapes | PASS: bottom opening 1 XY size 0.000498 mm | 0 / 0 / 0 | — |
+| stroke-fonts | PASS: bottom boundaries (outline, cutouts, drills) 0.000001 mm | 0 / 0 / 0 | — |
+| vias-tenting | FAIL: Board: bottom opening count: reference=0, package=5; worst distance: bottom boundaries (outline, cutouts, drills) 15.000000 mm | 0 / 0 / 0 | Board: bottom boundaries (outline, cutouts, drills): 15.000000 mm > 0.01 mm |
+
+We classify every baseline failure as follows:
+
+- **Via openings:** `four-layer` and `one-via` each have one via drill;
+  `vias-tenting` has five. Their references have no openings on either face.
+  `all-features` has 63 openings against 17 on each face, but **not all 46 extras
+  are vias**: the board has 45 vias (40 inherited from `dense-board`, four added
+  in step 11, one in step 13). The remaining extra is pad SQH's 0.700 mm square
+  hole at (39.600, 4.900), recorded in README step 15. The reference's 17 matched
+  centers account for the mounting holes, headers, M3/M4, TMB, DIR, two slots,
+  and the round cutout; SQH is absent. We retain SQH as an export discrepancy,
+  not a reader fix. The original raw reports give no coordinates for unmatched
+  openings; the updated reports retain those bounds and reader-derived via
+  metadata so the next run can verify every individual exclusion.
+- **Export scope:** the contributor used File > Export > STEP 3D in Altium
+  26.12.2, Export Folded Board on (0%), Skip Free / Hidden 3D Bodies off,
+  Export As Single Part off, Components With 3D Bodies: Export All,
+  3D Bodies: Export both, **Pad Holes: Export All**, Component Suffix: None.
+  There is no via-hole option in the recorded dialog. Despite Export All for
+  pad holes, these files omit via drills and SQH. We ignore only isolated
+  circular openings whose center and diameter agree within 0.001 mm with a
+  reader-identified via, and only if no reference opening intersects them.
+  We report these as **“via holes not in Altium's export”**, with side, count,
+  and coordinates. Pad holes, cutouts, and any reference via opening remain
+  measured. We keep all holes in the actual package.
+- **Bottom local frames:** `one-bottom-resistor` R1 and `all-features` R11/R12,
+  C8–C15 (ten bodies) use different model frames. The one-resistor README gives
+  center (25,15), a 1.600 × 0.800 box, zero standoff, height 0.450, then flips
+  R1 to the bottom (Altium rotation 180). With our bottom surface at Z=0, its
+  bounds must be X=24.2..25.8, Y=14.6..15.4, Z=-0.45..0. Both files agree
+  within 0.000002 mm. Altium's local extrusion starts at the bottom of the box
+  and points up; our placement flips its Z axis and starts on the substrate.
+  This explains both the 0.45 mm origin difference and 180-degree frame delta.
+  The ten all-features bottom bodies behave the same way (0.350 or 0.500 mm
+  origin differences); their worst bounding-box difference is 0.000004 mm.
+  We fix the comparison, leaving the correct bottom placement intact.
+- **Top local frames:** the other four `all-features` failures, R1/R2 and C1/C3,
+  are the 90-degree extruded parts listed in the board README. Altium bakes the
+  quarter turn into each shape; our package carries it in the placement matrix.
+  Their bounds agree within 0.000003 mm. We fix this comparison frame mismatch
+  by checking placed solids, without fitting or changing their geometry.
+
+For Altium comparisons only, a frame mismatch can pass when the original
+bounding-box tolerance passes **and** both Boolean solid differences have at
+most 0.01% of the smaller body's volume (minimum allowance 0.000001 mm³),
+allowing export rounding. A matching box alone never passes. JSON keeps the
+original pose deltas, labels the local-frame difference, and records the solid
+check. Regressions cover the README-derived bottom box, a rotated frame, and a
+bored solid with identical bounds that must fail. No baseline component failure
+indicates a placement defect; CI still needs to confirm solid equivalence.
 
 We compare every test board with a same-name STEP export (currently 20 pairs).
-The job summary contains board-solid verdicts and worst measures, component
-PASS/FAIL/missing counts, and the first failure reason. The `altium-bodies`
-artifact contains `results.json`, the Markdown table, raw-coordinate measurements,
-reader replies, and the module binary's SHA-256. Geometry differences do not fail
-the job; tool errors do.
+The artifact retains raw-coordinate measurements, reader replies, via drill
+metadata, normalized results, and the module SHA-256. Geometry differences do
+not fail the job; tool errors do. Copper, solder mask, silkscreen, and plating
+are outside these exports' scope.
 
 ## Initial export observations
 
