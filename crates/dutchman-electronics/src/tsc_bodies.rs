@@ -12,10 +12,9 @@
 //! notices are in `THIRD-PARTY-tscircuit.md`.
 //!
 //! What differs from the source, each said in a note where it applies: a body is a solid of
-//! planar faces and extrusions written to STEP, not a mesh; a pin-1 dimple is a round pit whose
-//! center is moved into the flat top of the body when jscad's lies on the sloped edge; the
-//! entry flare of a female header socket and the 0.02 mm rounding of an LED body are left
-//! square; and the metal finish is as non-metallic as everywhere else in this package (see
+//! planar faces and extrusions written to STEP; the entry flare of a female header socket and
+//! the 0.02 mm rounding of an LED body are left square; and the metal finish is as non-metallic
+//! as everywhere else in this package (see
 //! `colors.rs`), with materials.ts's roughness.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -290,8 +289,8 @@ impl ChipBody {
         }
     }
 
-    /// The solid; a note when a wanted dimple did not fit in the top face.
-    fn solid(&self, notes: &mut Vec<String>) -> Option<Shape> {
+    /// The native molded solid, including its pin-1 cutter.
+    fn solid(&self, _notes: &mut Vec<String>) -> Option<Shape> {
         let (w, l, h) = (self.width, self.length, self.height);
         let straight = h * self.straight;
         let taper_height = h - straight;
@@ -317,16 +316,7 @@ impl ChipBody {
         if self.notch {
             let radius = self.notch_radius.unwrap_or(w.min(l) * 0.12);
             let at = self.notch_at.unwrap_or([0.0, l / 2.0 - radius * 0.25, h]);
-            // jscad's dimple is a cylinder 0.25 mm tall about its middle.
-            if !pit(&mut body, (at[0], at[1]), radius, at[2] - 0.125) {
-                notes.push("a pin-1 dimple did not fit in the flat top and was left out".into());
-            } else if body
-                .pits
-                .last()
-                .is_some_and(|p| (p.center[0] - at[0]).hypot(p.center[1] - at[1]) > 1e-7)
-            {
-                notes.push("the pin-1 dimple was moved into the flat top instead of cutting the sloped edge".into());
-            }
+            pit(&mut body, at, radius)?;
         }
         let by = [self.center[0], self.center[1], self.center[2] + self.above];
         Some(Shape::Polyhedron(moved(body, by)))

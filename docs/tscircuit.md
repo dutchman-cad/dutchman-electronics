@@ -42,7 +42,7 @@ packaging uses those bytes. The CLI does this automatically.
 
 ## Models linked by URL
 
-A part can link an OBJ or STEP model by URL (`model_obj_url`, `model_step_url`). OBJ takes precedence, as in tscircuit’s viewer. We download it once, over `https` only, into the Dutchman
+A part can link OBJ, STEP, GLB, glTF, STL or WRL by URL (`model_obj_url`, `model_step_url`, `model_glb_url`, `model_gltf_url`, `model_stl_url`, `model_wrl_url`). We preserve OBJ then STEP preference, followed by GLB, glTF, STL and WRL. We download it once, over `https` only, into the Dutchman
 cache folder, and read it from there afterward:
 
 ```sh
@@ -51,15 +51,64 @@ dutchman-electronics read board.circuit.json --out parts --json --no-downloads
 
 `--no-downloads` (or `DUTCHMAN_NO_DOWNLOADS=1`) turns the download off; a model already in the cache is still used.
 The limits are 3 redirects, 50 MB and 30 seconds for one model, with no cookies or credentials. A model that cannot
-be had, and a part that links only GLB or WRL, gets the generic body of its footprint string and a note.
+be had gets the generic body of its footprint string and a note.
 OBJ geometry becomes faceted STEP solids; non-closed pieces remain surface shells with a Degraded note.
 Diffuse colors come from inline materials or referenced MTL files, downloaded under the same rules.
 Textures, opacity, and unsupported records are reported when omitted. Geometry is limited to 100000 vertices,
 100000 faces, 256 corners per face, and 600000 corners in total. No new dependency is needed.
+GLB and JSON glTF 2.0 support triangle primitives, float positions, unsigned 8/16/32-bit
+indices, non-indexed geometry, scene node matrices and TRS, and baseColorFactor colors.
+Buffers may be embedded base64 data URIs or external resources (at most 16, 50 MB combined).
+External buffers use the same HTTPS/cache/offline rules as MTL files. We never fetch textures.
+Required extensions (including Draco and meshopt) and sparse accessors cause fallback with a note;
+non-triangle primitives are omitted with a note. Textures, vertex colors, animation,
+skinning, morph targets and opacity are reported when omitted. Binary and ASCII STL use gray
+with a note. All meshes share OBJ's vertex/triangle limits and faceted STEP/shell conversion.
+We follow the installed MIT `circuit-json-to-gltf` 0.0.169 frame: GLB/glTF coordinates
+match OBJ; STL reverses model Y. Model units default to millimeters, including glTF
+(the viewer does not apply glTF's standard meter conversion); `model_unit_to_mm_scale_factor`
+overrides that. Node transforms apply before CAD placement. WRL uses the STEP frame described below.
 The rules are on one page in [privacy](privacy.md).
 
 Rust callers pass a `download::Downloader` in `Selection::downloads`; without one nothing is downloaded and no cache
 is read.
+
+### WRL (VRML97) models
+
+We derive the WRL reader from **ISO/IEC 14772-1:1997**: clauses 4.4.4–4.4.5
+(transformation hierarchy and units), 4.6–4.7 (DEF/USE and fields), clause 5
+(field types), clause 6 (node reference), and Annex A (UTF-8 grammar).
+The source pages are `concepts.html`, `fieldsRef.html`, `nodesRef.html`, and
+`grammar.html` in the public VRML97 specification.
+We support Transform and Group nesting, Shape, Appearance/Material diffuseColor,
+IndexedFaceSet and Coordinate, with DEF/USE reuse. Transform uses the specified
+`T × C × R × SR × S × inverse(SR) × inverse(C)` order; rotations are radians
+inside WRL. We preserve polygon winding, including `ccw FALSE`.
+
+We inspected the MIT package `circuit-json-to-gltf` **0.0.169**, `dist/index.js`,
+functions `loadCadComponentBox` and `getDefaultModelTransform`. Its viewer has
+no WRL loader. We therefore place WRL through the same path as `model_step_url`,
+including CAD rotation, origin, side, and `model_unit_to_mm_scale_factor`.
+Raw WRL coordinates use that model scale (default 1 mm per model unit), rather
+than imposing VRML's world-meter convention on circuit model assets. We apply
+no additional axis swap or 2.54 scale assumption.
+
+We report omitted nodes and fields: textures, transparency and other material
+properties, normals, texture coordinates, per-vertex colors, PROTO/EXTERNPROTO,
+Inline, IndexedLineSet, PointSet, and Box/Cylinder/Sphere/Cone primitives.
+We never fetch WRL external references. Non-convex IndexedFaceSet geometry
+(`convex FALSE`) cannot be converted and keeps the generic body with a reason.
+Gzip-compressed WRL (`.wrz`) also keeps the generic body with a reason: our
+existing direct dependencies provide no enabled inflate interface. We add no
+dependency for this reader.
+
+Alongside the shared mesh limits above, we bound WRL to 100000 nodes,
+100000 expanded scene visits, 100000 stored vertices, 100000 faces,
+600000 total face corners, 256 corners per face, 64 nesting levels,
+4096 definitions, 1000000 tokens, and 65536 bytes per token. We reject invalid
+indices, incomplete input, cyclic or unknown USE references, and non-finite or
+out-of-range positions. Unsupported features receive Dropped notes; geometry
+conversion failures receive a reason and use the existing fallback.
 
 ## Generic bodies
 
@@ -191,11 +240,19 @@ The SOIC lead profile formerly mistook separate collinear edges for an
 intersection and substituted a thinner strip. The intersection check now tests
 the segment bounds first. Native jscad-electronics measures each default lead
 at 0.2648697873 mm³; the repaired module matches that value (eight leads total
-2.1189582978 mm³, formerly 1.5600 mm³). The SOIC generator deliberately moves the pin-1 pit into the flat top
-rather than cutting the sloped edge. This approximation is reported by the
-body generator and remains a geometry limitation. The resulting module volume is 14.3053672 mm³ versus native/reference
-14.3363421 mm³ (0.2161% smaller), within the comparison's 0.5% limit.
-This is an explicit small shape approximation, not a different model source.
+2.1189582978 mm³, formerly 1.5600 mm³). We now cut the pin-1 pit at the native position on the sloped edge. The MIT
+jscad-electronics 0.0.243 `ChipBody` subtracts a 0.25 mm high cylinder with
+32 sides; we reproduce those planes as an exact closed STEP solid, including
+the clipped floor and walls, without relocating the cutter. SOIC-8's cutter
+has radius 0.3498 mm and local center (0, 2.21755, 1) mm, before the
+0.275 mm body lift. Its plastic volume is 12.2173838067 mm³; with the eight
+leads the total is 14.3363421045 mm³ (formerly 14.3053672 mm³).
+The shared construction also fixes MSOP, SOT-23, and SOT-23-5 edge pits and
+preserves the original positions in TSSOP, DIP, QFP, TQFP, and LQFP bodies.
+Regressions compare four independently generated native surfaces in both
+directions at corners and barycentric samples, within 0.001 mm, and volumes
+within 0.0001 mm³. The STEP writer checks edge closure for every supported
+body. The fixture README records the source, dimensions, and derivation.
 
 The sf-qwiic-multiport Circuit JSON outline has area 328.6759 mm², the same as
 the module; the reference's filled top face has area 332.9193 mm², a 1.2746%
@@ -480,6 +537,5 @@ in each table note. Preserving these input drills is deliberate.
 The final table covers 19 boards with zero FAIL rows: 19 former failures
 pass against the independently measured viewer scene, and three extra parts
 were removed. This is agreement within the stated tolerances, not identical
-meshes. It does not remove the recorded open OBJ shells, SOIC dimple
-approximation, or STEP/viewer export limitations. All requested Rust checks
+meshes. It does not remove the recorded open OBJ shells or STEP/viewer export limitations. All requested Rust checks
 pass; regression tests cover the alternate-reference rules.

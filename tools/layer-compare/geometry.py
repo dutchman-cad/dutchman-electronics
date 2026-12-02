@@ -1,0 +1,457 @@
+"""OpenCascade measurements adapted from our layer comparison harness."""
+import json
+import math
+import os
+from collections import defaultdict
+
+import step_support as c
+from shapely.geometry import Polygon
+import numpy as np
+import shapely
+from shapely.ops import unary_union
+from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID, TopAbs_WIRE, TopAbs_EDGE, TopAbs_REVERSED
+from OCP.TopExp import TopExp_Explorer, TopExp
+try:
+    from OCP.collections import IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher as TopTools_IndexedMapOfShape
+except ImportError:
+    from OCP.TopTools import TopTools_IndexedMapOfShape
+from OCP.BRepAdaptor import BRepAdaptor_Surface, BRepAdaptor_Curve
+from OCP.GeomAbs import GeomAbs_Plane, GeomAbs_Circle
+from OCP.BRepTools import BRepTools, BRepTools_WireExplorer
+from OCP.GCPnts import GCPnts_QuasiUniformDeflection
+from OCP.Bnd import Bnd_Box
+from OCP.BRepBndLib import BRepBndLib
+from OCP.TopoDS import TopoDS as _TopoDS, TopoDS_Compound
+
+
+class TopoDS:
+    """OCP exposes downcasts with or without the static-method suffix."""
+    Face = getattr(_TopoDS, "Face", None) or _TopoDS.Face_s
+    Wire = getattr(_TopoDS, "Wire", None) or _TopoDS.Wire_s
+    Edge = getattr(_TopoDS, "Edge", None) or _TopoDS.Edge_s
+
+from OCP.BRep import BRep_Builder
+
+TOL_AREA, TOL_VOL, TOL_Z = 0.5, 0.5, 0.01
+TOL_EDGE = 0.01
+EDGE_STEP = 0.001
+# text cells: mean boundary offset (our unit tests use 0.002 mm) and worst offset
+TOL_TEXT_MEAN, TOL_TEXT_MAX = 0.002, 0.01
+DEFL = 0.0005
+
+
+def edge_distances(a, b):
+    """Two-sided boundary distances, on the tessellated boundaries, including hole rings.
+    The maximum is refined to a certified 0.0000001 mm error bound.
+    P99 uses equal arc-length samples, independently in both directions.
+    Empty/nonempty comparisons have no finite distance (JSON null).
+    """
+    if a is None or b is None or a.is_empty or b.is_empty:
+        return (0.0, 0.0) if (a is None or a.is_empty) and (b is None or b.is_empty) else (None, None)
+    boundaries = (a.boundary, b.boundary)
+    maxima, percentiles, witnesses = [], [], []
+    for source, target in (boundaries, boundaries[::-1]):
+        segments = []
+        for line in shapely.get_parts(target):
+            xy = shapely.get_coordinates(line)
+            segments.extend(shapely.linestrings(np.stack((xy[:-1], xy[1:]), axis=1)))
+        tree = shapely.STRtree(segments)
+        def distances_to_target(points):
+            return tree.query_nearest(points, return_distance=True, all_matches=False)[1]
+        # Certified Lipschitz refinement of the maximum on each boundary segment.
+        # distance-to-a-set is 1-Lipschitz: endpoint distances da, db bound the
+        # maximum on a segment of length l by (da + db + l)/2.
+        coords = shapely.get_coordinates(source)
+        vertex_dist = np.concatenate([
+            distances_to_target(shapely.points(coords[i:i+100000]))
+            for i in range(0, len(coords), 100000)])
+        lower = float(np.max(vertex_dist))
+        witness = coords[int(np.argmax(vertex_dist))]
+        aa, bb, da, db = [], [], [], []
+        offset = 0
+        for line in shapely.get_parts(source):
+            xy = shapely.get_coordinates(line)
+            ds = vertex_dist[offset:offset+len(xy)]
+            offset += len(xy)
+            aa.append(xy[:-1]); bb.append(xy[1:])
+            da.append(ds[:-1]); db.append(ds[1:])
+        aa, bb, da, db = map(np.concatenate, (aa, bb, da, db))
+        while len(aa):
+            length = np.linalg.norm(bb-aa, axis=1)
+            nearest = tree.query_nearest(shapely.points(aa), all_matches=False)[1]
+            # A target line segment is convex, so endpoint distances to that
+            # same segment bound the whole source interval without subdivision.
+            convex_upper = np.maximum(da, shapely.distance(shapely.points(bb), tree.geometries[nearest]))
+            upper = np.minimum((da+db+length)/2, convex_upper)
+            keep = upper > lower + 0.0000001
+            aa, bb, da, db = aa[keep], bb[keep], da[keep], db[keep]
+            if not len(aa):
+                break
+            mid = (aa+bb)/2
+            dm = distances_to_target(shapely.points(mid))
+            if float(np.max(dm)) > lower:
+                lower = float(np.max(dm))
+                witness = mid[int(np.argmax(dm))]
+            aa, bb = np.concatenate((aa, mid)), np.concatenate((mid, bb))
+            da, db = np.concatenate((da, dm)), np.concatenate((dm, db))
+        maxima.append(lower)
+        point = shapely.Point(witness)
+        nearest = tree.query_nearest(point, all_matches=False)[0]
+        foot = shapely.ops.nearest_points(point, tree.geometries[nearest])[1]
+        witnesses.append(dict(direction="reference to module" if not witnesses else "module to reference", source=list(witness), target=list(foot.coords[0]), distance_mm=lower))
+        distances = []
+        for line in shapely.get_parts(source):
+            count = max(1, math.ceil(line.length / EDGE_STEP))
+            for i in range(0, count, 100000):
+                at = (np.arange(i, min(i+100000, count)) + 0.5) * line.length / count
+                distances.append(distances_to_target(shapely.line_interpolate_point(line, at)))
+        percentiles.append(float(np.percentile(np.concatenate(distances), 99)))
+    edge_distances.worst = witnesses[int(np.argmax(maxima))]
+    return max(maxima), max(percentiles)
+
+
+def bbox(shape):
+    b = Bnd_Box()
+    BRepBndLib.AddOptimal_s(shape, b, False, False)
+    a, z = b.CornerMin(), b.CornerMax()
+    return a.X(), a.Y(), a.Z(), z.X(), z.Y(), z.Z()
+
+
+def faces_of(shape):
+    e, out = TopExp_Explorer(shape, TopAbs_FACE), []
+    while e.More():
+        out.append(e.Current())
+        e.Next()
+    return out
+
+
+def wire_points(wire):
+    pts = []
+    we = BRepTools_WireExplorer(wire)
+    while we.More():
+        edge = we.Current()
+        ad = BRepAdaptor_Curve(edge)
+        d = GCPnts_QuasiUniformDeflection(ad, DEFL)
+        p = [(d.Value(i).X(), d.Value(i).Y()) for i in range(1, d.NbPoints() + 1)] if d.IsDone() else []
+        if not p:
+            a, b = ad.Value(ad.FirstParameter()), ad.Value(ad.LastParameter())
+            p = [(a.X(), a.Y()), (b.X(), b.Y())]
+        if edge.Orientation() == TopAbs_REVERSED:
+            p.reverse()
+        pts.extend(p[:-1])
+        we.Next()
+    return pts
+
+
+def face_poly(face):
+    outer = BRepTools.OuterWire_s(TopoDS.Face(face))
+    o, holes = None, []
+    e = TopExp_Explorer(face, TopAbs_WIRE)
+    while e.More():
+        w = TopoDS.Wire(e.Current())
+        pts = wire_points(w)
+        if len(pts) >= 3:
+            if w.IsSame(outer):
+                o = pts
+            else:
+                holes.append(pts)
+        e.Next()
+    if o is None:
+        return None
+    p = Polygon(o, holes)
+    return p if p.is_valid else p.buffer(0)
+
+
+def circle_count(face_list):
+    b, comp = BRep_Builder(), TopoDS_Compound()
+    b.MakeCompound(comp)
+    for f in face_list:
+        b.Add(comp, f)
+    m = TopTools_IndexedMapOfShape()
+    TopExp.MapShapes_s(comp, TopAbs_EDGE, m)
+    n = 0
+    for i in range(1, m.Extent() + 1):
+        try:
+            if BRepAdaptor_Curve(TopoDS.Edge(m.FindKey(i))).GetType() == GeomAbs_Circle:
+                n += 1
+        except Exception:
+            pass
+    return n
+
+
+def is_horizontal_plane(face, z=None):
+    x0, y0, z0, x1, y1, z1 = bbox(face)
+    if abs(z1 - z0) > 1e-6:
+        return None
+    if BRepAdaptor_Surface(TopoDS.Face(face)).GetType() != GeomAbs_Plane:
+        return None
+    return z0
+
+
+def circular_ring(pts):
+    if len(pts) < 12:
+        return False
+    cx = sum(p[0] for p in pts) / len(pts)
+    cy = sum(p[1] for p in pts) / len(pts)
+    rs = [math.hypot(p[0] - cx, p[1] - cy) for p in pts]
+    r = sum(rs) / len(rs)
+    return r > 1e-6 and (max(rs) - min(rs)) / r < 0.01
+
+
+# ------------------------------------------------------------------ reference
+def ref_layers(step_path, stem):
+    ref = c.Step(step_path)
+    comps = defaultdict(list)
+    D = None
+    for top in ref.free():
+        for comp in ref.children(top):
+            n = c.label_name(comp)
+            if not n or n.startswith("=>"):
+                n = c.label_name(ref.referred(comp))
+            if n == stem + "_PCB":
+                D = bbox(ref.shape(comp))[5]
+            elif n.startswith(stem + "_"):
+                comps[n[len(stem) + 1:]].append(ref.shape(comp))
+    if D is None:
+        D = 1.51
+    groups = defaultdict(lambda: {"caps": [], "vol": 0.0, "n": 0, "zmin": 1e9, "zmax": -1e9, "solid": True, "pad_extra": False})
+
+    def add(key, sh, solid, cap_faces, vol=0.0):
+        g = groups[key]
+        g["caps"] += cap_faces
+        g["vol"] += vol
+        g["n"] += 1
+        g["solid"] = solid
+        b = bbox(sh)
+        g["zmin"], g["zmax"] = min(g["zmin"], b[2]), max(g["zmax"], b[5])
+
+    for kind in ("copper", "pad"):
+        for sh in comps.get(kind, []):
+            for so in c.solids(sh):
+                x0, y0, z0, x1, y1, z1 = bbox(so)
+                if z1 - z0 > 0.2:       # barrels (vias, through-hole pad barrels): not a layer
+                    continue
+                if z0 >= D - 1e-6:
+                    key = ("copper", "top", 0)
+                elif z1 <= 1e-6:
+                    key = ("copper", "bottom", 0)
+                else:
+                    key = ("copper", "inner", round(z0, 3))
+                caps = [f for f in faces_of(so) if (is_horizontal_plane(f) is not None and abs(is_horizontal_plane(f) - z1) < 1e-6)]
+                add(key, so, True, caps, abs(c.volume(so).Mass()))
+    for kind, lk in (("silkscreen", "silkscreen"), ("soldermask", "mask")):
+        for sh in comps.get(kind, []):
+            fl = faces_of(sh)
+            if not fl:
+                continue
+            z = bbox(sh)[2]
+            key = (lk, "top" if z > D / 2 else "bottom", 0)
+            add(key, sh, False, [f for f in fl if is_horizontal_plane(f) is not None])
+    out = {}
+    for key, g in groups.items():
+        polys = [p for p in (face_poly(f) for f in g["caps"]) if p is not None and not p.is_empty]
+        u = unary_union(polys) if polys else None
+        out[key] = {"geom": u, "area": u.area if u is not None else 0.0,
+                    "sumarea": sum(p.area for p in polys), "vol": g["vol"] if g["solid"] else None,
+                    "zmin": g["zmin"], "zmax": g["zmax"], "solid": g["solid"], "n": g["n"],
+                    "circles": circle_count(g["caps"]), "kind": "solids" if g["solid"] else "flat faces"}
+    return out, D
+
+
+# ------------------------------------------------------------------ module
+def mod_layers(manifest):
+    groups = defaultdict(list)
+    for o in manifest.get("overlays", []):
+        k = o["kind"]
+        if k == "copper" and "finish" in o:
+            lk = "finish"
+        elif k in ("copper", "mask", "silkscreen", "laminate"):
+            lk = k
+        else:
+            lk = k
+        side = o["side"]
+        if lk == "copper" and side == "inner":
+            key = (lk, side, o["name"])
+        else:
+            key = (lk, side, 0)
+        groups[key].append(o)
+    out = {}
+    for key, ovs in groups.items():
+        polys, vol, zs, rings, circ, arcs = [], 0.0, [], 0, 0, 0
+        for o in ovs:
+            t = o.get("thickness") or 0.0
+            ps = []
+            for a in o["areas"]:
+                # Count only explicit source-arc annotations, never fitted polygon circles.
+                arcs += len(a.get("outer_arcs", []))
+                arcs += sum(len(h) for h in a.get("holes_arcs", []))
+                p = Polygon(a["outer"], a["holes"])
+                p = p if p.is_valid else p.buffer(0)
+                ps.append(p)
+                for ring in [a["outer"]] + a["holes"]:
+                    rings += 1
+                    circ += circular_ring(ring)
+            u = unary_union(ps) if ps else None
+            if u is not None:
+                vol += u.area * t
+                polys.append(u)
+            z = o["z"]
+            zs += [z, z + t] if o["side"] != "bottom" else [z - t, z]
+        u = unary_union(polys) if polys else None
+        out[key] = {"geom": u, "area": u.area if u is not None else 0.0, "vol": vol, "zmin": min(zs), "zmax": max(zs),
+                    "arcs": arcs, "polyline_circles": circ, "thick": max((o.get("thickness") or 0.0) for o in ovs)}
+    return out
+
+
+# ------------------------------------------------------------------ compare
+def dump_tree(step_path):
+    """Names, nesting and bounding boxes of a reference STEP's assembly, to learn how an exporter labels layers."""
+    ref = c.Step(step_path)
+    lines = []
+
+    def walk(label, depth):
+        n = c.label_name(label)
+        if not n or n.startswith("=>"):
+            n = "%s -> %r" % (n, c.label_name(ref.referred(label)))
+        try:
+            b = bbox(ref.shape(label))
+            box = " z %.4f..%.4f  xy %.3f,%.3f..%.3f,%.3f  faces %d" % (b[2], b[5], b[0], b[1], b[3], b[4], len(faces_of(ref.shape(label))))
+        except Exception as e:  # noqa: BLE001
+            box = " (no shape: %s)" % e
+        lines.append("  " * depth + repr(n) + box)
+        if depth < 6:
+            for ch in ref.children(label):
+                walk(ch, depth + 1)
+    for top in ref.free():
+        walk(top, 0)
+    return "\n".join(lines)
+
+
+def compare_layers(board, package, ref_path, classifier):
+    from layers import band_layers
+    with open(os.path.join(package, "manifest.json"), encoding="utf-8") as stream:
+        manifest = json.load(stream)
+    stem = os.path.splitext(os.path.basename(board))[0]
+    res = {"board": stem, "rows": [], "notes": []}
+    if classifier == "kicad":
+        refl, D = ref_layers(ref_path, stem)
+    else:
+        refl, res["notes"] = band_reference(ref_path, band_layers(manifest))
+        D = 0.0
+    modl = mod_layers(manifest)
+    res["ref_body_top"] = D
+
+    # module groups by label; inner layers ordered top to bottom
+    def labelled(d, inner_key_pos):
+        out = {}
+        inner = sorted([k for k in d if k[0] == "copper" and k[1] == "inner"], key=lambda k: -d[k]["zmax"])
+        for i, k in enumerate(inner, 1):
+            out[("copper", "inner %d" % i)] = d[k]
+        for k, v in d.items():
+            if not (k[0] == "copper" and k[1] == "inner"):
+                out[(k[0], k[1])] = v
+        return out
+    inner_ref = sorted([k for k in refl if k[1] == "inner"], key=lambda k: -k[2])
+    rl = {}
+    for i, k in enumerate(inner_ref, 1):
+        rl[("copper", "inner %d" % i)] = refl[k]
+    for k, v in refl.items():
+        if k[1] != "inner":
+            rl[(k[0], k[1])] = v
+    ml = labelled(modl, 0)
+    for key in sorted(set(rl) | {k for k in ml if k[0] in ("copper", "mask", "silkscreen")},
+                      key=lambda k: (["copper", "mask", "silkscreen"].index(k[0]) if k[0] in ("copper", "mask", "silkscreen") else 9, k[1])):
+        a, b = rl.get(key), ml.get(key)
+        if a is None and b is not None and b["area"] <= 0:
+            continue
+        if a is not None and a["area"] <= 0 and (b is None or b["area"] <= 0):
+            continue
+        row = {"layer": f"{key[0]} {key[1]}", "ref_kind": a["kind"] if a else "-", "ref_present": a is not None, "mod_present": b is not None}
+        if a is None or b is None:
+            row.update(result="FAIL", cause="layer missing in module" if a else "layer extra in module (reference has none)",
+                       ref_area=a["area"] if a else None, mod_area=b["area"] if b else None,
+                       hausdorff_mm=None, edge_p99_mm=None, area_diff_pct=None)
+            res["rows"].append(row)
+            continue
+        ga, gb = a["geom"], b["geom"]
+        sd = ga.symmetric_difference(gb).area if (ga is not None and gb is not None) else a["area"] + b["area"]
+        sd_pct = 100 * sd / a["area"] if a["area"] else 0.0
+        area_diff_pct = 100 * abs(b["area"] - a["area"]) / a["area"] if a["area"] else 0.0
+        haus, p99 = edge_distances(ga, gb)
+        area_ok = haus is not None and haus <= TOL_EDGE and area_diff_pct <= TOL_AREA
+        zref, zmod = (a["zmin"], a["zmax"]), (b["zmin"], b["zmax"])
+        if a["solid"]:
+            z_ok = abs(zref[0] - zmod[0]) < TOL_Z and abs(zref[1] - zmod[1]) < TOL_Z
+        else:
+            z_ok = zmod[0] - TOL_Z <= zref[0] <= zmod[1] + TOL_Z
+        vol_diff = None
+        vol_ok = True
+        if a["solid"] and a["vol"]:
+            vol_diff = 100 * (b["vol"] - a["vol"]) / a["vol"]
+            vol_ok = abs(vol_diff) < TOL_VOL
+        rim_ok = a["circles"] == b["arcs"]
+        overlap = 100 * (a["sumarea"] / a["area"] - 1) if a["area"] else 0.0
+        causes = []
+        if not area_ok:
+            causes.append("outline differs (area %.3f %%; Hausdorff %s mm)" % (area_diff_pct, haus))
+        if not z_ok:
+            causes.append("z range differs")
+        if a["solid"] and not vol_ok:
+            ratio = b["vol"] / a["vol"] if a["vol"] else 0
+            if area_ok and a["solid"] and overlap > 0.5 and abs(ratio - 1) < 0.5:
+                causes.append("volume: KiCad solids overlap (not fused), double count %.1f %%" % overlap)
+            else:
+                causes.append("thickness/volume differs (ref %.4f vs module %.4f mm3)" % (a["vol"], b["vol"]))
+        row.update(ref_area=a["area"], mod_area=b["area"], symdiff_pct=sd_pct, area_diff_pct=area_diff_pct, hausdorff_mm=haus, hausdorff_worst=getattr(edge_distances, "worst", None), edge_p99_mm=p99, ref_z=zref, mod_z=zmod,
+                   ref_vol=a["vol"], mod_vol=b["vol"] if a["solid"] else None, vol_diff_pct=vol_diff,
+                   ref_circles=a["circles"], mod_arcs=b["arcs"], mod_polyline_circles=b["polyline_circles"],
+                   area_ok=area_ok, z_ok=z_ok, vol_ok=vol_ok, rim_ok=rim_ok, ref_overlap_pct=overlap, ref_solids=a["n"],
+                   ref_thick=a["zmax"] - a["zmin"], mod_thick=b["thick"],
+                   result="PASS" if area_ok else "FAIL", cause="; ".join(causes))
+        res["rows"].append(row)
+    res["module_overlay_kinds"] = sorted({f"{k[0]} {k[1]}" for k in modl})
+    return res
+
+
+
+def band_reference(path, bands):
+    """Classify individual solids (or standalone planar faces), never names."""
+    from layers import classify_band
+    ref = c.Step(path)
+    groups, notes = defaultdict(list), []
+    for root in ref.free():
+        shape = ref.shape(root)
+        solids = c.solids(shape)
+        loose = TopExp_Explorer(shape, TopAbs_FACE, TopAbs_SOLID)
+        items = [(solid, True) for solid in solids]
+        while loose.More():
+            items.append((loose.Current(), False))
+            loose.Next()
+        for index, (item, solid) in enumerate(items, 1):
+            bounds = bbox(item)
+            try:
+                key = classify_band(bounds[2], bounds[5], bands)
+            except ValueError as error:
+                notes.append(str(error))
+                continue
+            if key is None:
+                notes.append(f"Unclassified reference shape {index}: Z {bounds[2]:.6f}..{bounds[5]:.6f} mm; inspect --dump-tree")
+                continue
+            if key[1] == "inner":
+                key = (key[0], key[1], round(bounds[2], 6))
+            groups[key].append((item, solid, bounds))
+    out = {}
+    for key, items in groups.items():
+        caps, volumes = [], []
+        for item, solid, bounds in items:
+            caps.extend(f for f in faces_of(item) if is_horizontal_plane(f) is not None
+                        and abs(is_horizontal_plane(f) - bounds[5]) < 1e-6)
+            if solid:
+                volumes.append(abs(c.volume(item).Mass()))
+        polys = [p for p in map(face_poly, caps) if p is not None and not p.is_empty]
+        union = unary_union(polys) if polys else None
+        out[key] = dict(geom=union, area=union.area if union is not None else 0.0,
+                        sumarea=sum(p.area for p in polys), vol=sum(volumes) if volumes else None,
+                        zmin=min(b[2] for _, _, b in items), zmax=max(b[5] for _, _, b in items),
+                        solid=bool(volumes), n=len(items), circles=circle_count(caps), kind="Z-band geometry")
+    return out, notes

@@ -575,3 +575,132 @@ fn obj_and_relative_material_are_cached_and_work_offline() {
     assert!(seen.borrow().is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn gltf_external_buffer_offline_cache_and_credentials() {
+    const GLTF: &[u8] = br#"{"asset":{"version":"2.0"},"buffers":[{"uri":"part.bin","byteLength":36}],"bufferViews":[{"buffer":0,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"type":"VEC3","count":3}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}]}"#;
+    let mut data = Vec::new();
+    for x in [0f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
+        data.extend(x.to_le_bytes());
+    }
+    let (t, seen) = script(vec![
+        ok(GLTF),
+        Step::Reply(
+            200,
+            None,
+            Box::new(move || Box::new(Cursor::new(data.clone()))),
+        ),
+    ]);
+    let dir = temp("gltf-bin");
+    let url = "https://cdn.test/models/part.gltf";
+    let fresh = || ReadOutcome {
+        board: Board {
+            components: vec![part("U1", url)],
+            ..Board::default()
+        },
+        notes: vec![],
+        models: vec![],
+        fonts: vec![],
+    };
+    let d = Downloader::new(Box::new(t), Some(dir.clone()), true, Limits::default());
+    let mut a = fresh();
+    let notes = resolve(&mut a, &d);
+    assert_eq!(a.models.len(), 1);
+    assert!(notes.iter().any(|n| n.severity == Severity::Warning));
+    assert_eq!(seen.borrow()[1].0, "https://cdn.test/models/part.bin");
+    let (t, seen) = script(vec![]);
+    let d = Downloader::new(Box::new(t), Some(dir.clone()), false, Limits::default());
+    let mut b = fresh();
+    resolve(&mut b, &d);
+    assert_eq!(a.models, b.models);
+    assert!(seen.borrow().is_empty());
+    let mut c = fresh();
+    if let ModelSource::External { file, .. } = &mut c.board.components[0].models[0].source {
+        *file = "https://user@cdn.test/part.gltf".into();
+    }
+    let notes = resolve(&mut c, &d);
+    assert!(c.models.is_empty());
+    assert!(notes.iter().any(|n| n.message.contains("user name")));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn wrl_is_converted_once_and_reused_offline_with_omission_notes() {
+    let dir = temp("wrl");
+    let url = "https://cdn.test/part.wrl?version=1";
+    let (t, seen) = script(vec![ok(b"#VRML V2.0 utf8\nShape { appearance Appearance { material Material { diffuseColor 1 0.5 0 transparency 0.3 } } geometry IndexedFaceSet { coord Coordinate { point [0 0 0 1 0 0 0 1 0] } coordIndex [0 1 2 -1] } }")]);
+    let fresh = || ReadOutcome {
+        board: Board {
+            components: vec![part("U1", url), part("U2", url)],
+            ..Board::default()
+        },
+        notes: vec![],
+        models: vec![],
+        fonts: vec![],
+    };
+    let d = Downloader::new(Box::new(t), Some(dir.clone()), true, Limits::default());
+    let mut a = fresh();
+    let notes = resolve(&mut a, &d);
+    assert_eq!(a.models.len(), 1);
+    assert_eq!(seen.borrow().len(), 1);
+    assert!(notes
+        .iter()
+        .any(|n| n.message.contains("Material.transparency")));
+    assert!(notes
+        .iter()
+        .any(|n| n.message.contains("retained as shells")));
+    assert!(String::from_utf8(a.models[0].step.clone())
+        .unwrap()
+        .contains("COLOUR_RGB('',1.,0.5,0.)"));
+    assert!(a
+        .board
+        .components
+        .iter()
+        .all(|p| matches!(p.models[0].source, ModelSource::Embedded { .. })));
+    let (t, seen) = script(vec![]);
+    let d = Downloader::new(Box::new(t), Some(dir.clone()), false, Limits::default());
+    let mut b = fresh();
+    resolve(&mut b, &d);
+    assert_eq!(a.models, b.models);
+    assert!(seen.borrow().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn invalid_and_compressed_wrl_keep_the_link_with_a_reason() {
+    for (url, data, reason) in [
+        (
+            "https://cdn.test/bad.wrl",
+            b"#VRML V2.0 utf8\nShape {".as_slice(),
+            "truncated",
+        ),
+        (
+            "https://cdn.test/model.wrz",
+            b"\x1f\x8b\x00".as_slice(),
+            "gzip",
+        ),
+    ] {
+        let (t, seen) = script(vec![ok(data)]);
+        let d = Downloader::new(Box::new(t), None, true, Limits::default());
+        let mut outcome = ReadOutcome {
+            board: Board {
+                components: vec![part("U1", url)],
+                ..Board::default()
+            },
+            notes: vec![],
+            models: vec![],
+            fonts: vec![],
+        };
+        let notes = resolve(&mut outcome, &d);
+        assert!(outcome.models.is_empty());
+        assert!(matches!(
+            outcome.board.components[0].models[0].source,
+            ModelSource::External { .. }
+        ));
+        assert!(
+            notes.iter().any(|n| n.message.contains(reason)),
+            "{notes:?}"
+        );
+        assert_eq!(seen.borrow().len(), 1);
+    }
+}

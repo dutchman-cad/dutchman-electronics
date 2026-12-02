@@ -5,4 +5,4 @@ Original synthetic board written by fixtures/kicad/silk_step_probe.py.
 Coordinates are KiCad page coordinates, Y down; neutral model negates Y.
 One line from (110,110) to (115,110). A second line from (115,110) to (115,115) forms a right-angle join.
 Ink on F.SilkS, width 0.2 mm. Its partner changes only width.
-Measured with KiCad 10.0.8 STEP export on gd90-1, November 30, 2026.
+We measured these values with KiCad 10.0.8 STEP export, November 30, 2026.
