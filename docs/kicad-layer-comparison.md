@@ -328,3 +328,17 @@ three stroke-text rows remain unresolved. Our [nanometer measurements](kicad-uni
 record stroke ends, cap rounding differences and crossing vertices confirmed
 in the reference STEP. Final coordinate rounding alone does not establish
 KiCad's placement or union behavior.
+
+## Castellated pads: an expected copper difference
+
+KiCad's STEP export keeps the whole pad of a castellated hole, including
+the half that lies beyond the board edge. On our CC0 `k10-castellated`
+board its four pads measure 5.207 mm² per side (analytically; the
+comparison samples 5.204), against 2.602 mm² for ours. We clip pad copper
+to the board outline, as a fabricated board has no copper past its edge,
+so the copper rows of this board fail by design. Clipping KiCad's
+reference to the board rectangle leaves 2.602193 mm² against our
+2.602220 mm², with a 0.0005 mm boundary distance. The circular-edge
+column also differs by representation: we write each edge arc in both the
+0.035 mm copper overlay and the 0.005 mm pad cap (16), while KiCad has one
+full circle per pad cap (8).

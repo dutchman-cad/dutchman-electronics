@@ -3896,30 +3896,103 @@ mod tests {
                 .sum::<f64>()
                 / 2.0
         };
+        // Integrate each annotated arc instead of treating its interior samples as lines.
+        let exact_ring = |ring: &Value, arcs: &Value| {
+            let points = ring.as_array().unwrap();
+            let mut exact = ring_area(ring);
+            let mut sampled_bound = 0.0;
+            for arc in arcs.as_array().into_iter().flatten() {
+                let from = arc["from"].as_u64().unwrap() as usize;
+                let to = arc["to"].as_u64().unwrap() as usize;
+                let center = [
+                    arc["center"][0].as_f64().unwrap(),
+                    arc["center"][1].as_f64().unwrap(),
+                ];
+                let radius = arc["radius"].as_f64().unwrap();
+                let direction = if arc["ccw"].as_bool().unwrap() {
+                    1.0
+                } else {
+                    -1.0
+                };
+                let relative = |i: usize| {
+                    let p = &points[i];
+                    let v = [
+                        p[0].as_f64().unwrap() - center[0],
+                        p[1].as_f64().unwrap() - center[1],
+                    ];
+                    assert!((v[0].hypot(v[1]) - radius).abs() < 2e-6);
+                    v
+                };
+                let mut i = from;
+                let mut sweep = 0.0;
+                let mut chord_fan = 0.0;
+                let mut max_angle = 0.0_f64;
+                loop {
+                    let j = (i + 1) % points.len();
+                    let (a, b) = (relative(i), relative(j));
+                    let cross = a[0] * b[1] - a[1] * b[0];
+                    let angle = direction * cross.atan2(a[0] * b[0] + a[1] * b[1]);
+                    assert!(angle > 0.0 && angle < std::f64::consts::PI);
+                    let sagitta = radius * (1.0 - (angle / 2.0).cos());
+                    assert!(sagitta <= 0.02, "interior chord exceeds README tolerance");
+                    max_angle = max_angle.max(2.0 * (1.0 - sagitta / radius).acos());
+                    sweep += angle;
+                    chord_fan += cross / 2.0;
+                    i = j;
+                    if i == to {
+                        break;
+                    }
+                    assert!(sweep < 2.0 * std::f64::consts::PI);
+                }
+                exact += direction * radius * radius * sweep / 2.0 - chord_fan;
+                // For sagitta h, a chord subtends alpha = 2*acos(1-h/r).
+                // Its missing circular segment has area r^2*(alpha-sin(alpha))/2.
+                // Since 1-sin(alpha)/alpha increases on (0, pi), the largest
+                // sagitta on this arc bounds the sum by r^2*sweep/2 times
+                // (1-sin(alpha_max)/alpha_max). Sum absolute errors: convex
+                // and concave arc errors can cancel in the shoelace area.
+                sampled_bound +=
+                    radius * radius * sweep / 2.0 * (1.0 - max_angle.sin() / max_angle);
+            }
+            (exact, sampled_bound)
+        };
         for side in ["top", "bottom"] {
-            // KiCad copper extends to the plated bore: four half annuli,
-            // 4*pi*(0.8^2 - (0.5-0.025)^2)/2 = 0.82875*pi mm2.
+            // README: four half annuli, 4*pi*(0.8^2 - (0.5-0.025)^2)/2.
+            // KiCad's STEP keeps full pads outside the board: 1.3017924293 mm2
+            // each. Only their on-board halves total 2.6035848586 mm2
+            // (export rounding); this expectation checks our clipped policy.
             let overlays = package.manifest["overlays"].as_array().unwrap();
-            let area: f64 = overlays
+            let (mut sampled, mut exact, mut bound) = (0.0, 0.0, 0.0);
+            let areas: Vec<_> = overlays
                 .iter()
                 .filter(|o| o["name"] == format!("Copper {side}"))
                 .flat_map(|o| o["areas"].as_array().unwrap())
-                .map(|a| {
-                    for point in a["outer"].as_array().unwrap() {
-                        assert!(point[1].as_f64().unwrap() <= -100.0 + 1e-6);
-                    }
-                    ring_area(&a["outer"])
-                        + a["holes"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .map(ring_area)
-                            .sum::<f64>()
-                })
-                .sum();
+                .collect();
+            assert_eq!(areas.len(), 4);
+            for a in areas {
+                for point in a["outer"].as_array().unwrap() {
+                    assert!(point[1].as_f64().unwrap() <= -100.0 + 1e-6);
+                }
+                let holes = a["holes"].as_array().unwrap();
+                let (ring_exact, ring_bound) = exact_ring(&a["outer"], &a["outer_arcs"]);
+                sampled += ring_area(&a["outer"]);
+                exact += ring_exact;
+                bound += ring_bound;
+                for (i, hole) in holes.iter().enumerate() {
+                    let (ring_exact, ring_bound) = exact_ring(hole, &a["holes_arcs"][i]);
+                    sampled += ring_area(hole);
+                    exact += ring_exact;
+                    bound += ring_bound;
+                }
+            }
             assert!(
-                (area - 0.82875 * std::f64::consts::PI).abs() < 0.001,
-                "{side}: {area}"
+                (exact - 0.82875 * std::f64::consts::PI).abs() < 0.001,
+                "{side}: exact {exact}"
+            );
+            // 1e-8 mm2 covers the serialized 1 nm coordinate grid and summation.
+            assert!(
+                (sampled - exact).abs() <= bound + 1e-8,
+                "{side}: sampled {sampled}, exact {exact}, bound {bound}"
             );
         }
     }
