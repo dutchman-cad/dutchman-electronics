@@ -248,7 +248,7 @@ all seven sizes. The embedded-font row now passes and the full comparison is
 337 PASS / 5 FAIL, with no passing row lost. The stricter probe STEP goal
 remains open: 20 regular/bold cases exceed 0.001 mm, up to 0.007901 mm.
 The 35 italic cases still need a verified face. The probe document records
-these limits and the buildq checks that could not start within 60 minutes.
+these limits.
 
 ## Scope in the package
 
