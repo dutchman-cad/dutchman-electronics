@@ -889,6 +889,26 @@ fn via_on(x: f64, layers: Option<(usize, usize)>) -> CopperItem {
 }
 
 #[test]
+fn overlapping_holes_with_different_depths_report_the_omitted_drill() {
+    // Radius 0.2 mm, centers 0.3 mm apart: finite overlap, but different depths.
+    // The earlier through drill remains; the top-to-inner blind drill is omitted.
+    let b = four_layer(vec![via_on(10.0, None), via_on(10.3, Some((0, 1)))]);
+    let out = write(&b, "different-depth-overlap").unwrap();
+    assert_eq!(out.holes.len(), 1);
+    assert_eq!(out.holes[0].at, p(10.0, 5.0));
+    assert_eq!(out.holes[0].span, None);
+    assert!(out.merged.is_empty());
+    assert_eq!(out.plated_holes_cut(), 1);
+    assert_eq!(out.notes.len(), 1);
+    assert_eq!(out.notes[0].severity, Severity::Dropped);
+    assert_eq!(
+        out.notes[0].message,
+        "1 drilled hole(s) overlap a hole with a different layer span and were not cut"
+    );
+    check_topology(&out.text);
+}
+
+#[test]
 fn a_blind_via_is_a_pocket_open_on_one_face() {
     // Top to In1: a pocket from the top face down to the lower face of In1 (1.6 - 0.535).
     let out = write(&four_layer(vec![via_on(10.0, Some((0, 1)))]), "blind").unwrap();
