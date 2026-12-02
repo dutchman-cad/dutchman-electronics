@@ -318,3 +318,53 @@ outline distance 0.000480677 mm. Summing the updated frozen rings gives
 to floating precision. Both area and distance move toward the KiCad
 reference. An independent arithmetic reconstruction also matches all
 200 newly recorded J1 cap vertices.
+
+## Exact-intersection counterexample after the cap fixes
+
+We retried the recorded five dot capsules after the endpoint and cap fixes,
+using exact rational arithmetic rather than another integer solver. The
+100 input vertices match the earlier recorded input coordinates exactly.
+We split each input edge at every exact intersection, keep pieces whose
+midpoints are outside every other capsule's strict interior, and compare
+their endpoint sets. We retain collinear splits. This measures a vertex set,
+not an ordered writer ring.
+
+`python3 fixtures/kicad/stroke_union_exact.py` reproduces the calculation
+using only Python's standard library. Its `--test` mode checks signed
+rounding, containment, winding, fractional intersections and the recorded
+counterexample. The reference ring in `fixtures/kicad/stroke_union_dot.json`
+is the existing 36-vertex KiCad 10.0.8 observation described above, retained
+from the original probe output; it is not a newly executed KiCad measurement.
+The inputs remain in `crates/dutchman-electronics/tests/kicad-caps-nm.json`.
+We consulted no KiCad source.
+
+| Construction | Distinct vertices | Shared with the 36-vertex reference |
+|---|---:|---:|
+| Exact exposed-edge endpoints, before rounding | 39 | Not compared on the integer grid |
+| Nearest nm, ties away from zero | 39 | 28 |
+| Truncation toward zero | 39 | 34 |
+
+For example, an exact intersection is
+(131495412.5754231, 184457528.5754231) nm. Nearest rounding gives
+(131495413, 184457529), while truncation gives the recorded
+(131495412, 184457528). Truncation fixes this example but leaves five
+extra vertices and misses these two reference vertices:
+
+- (131283768, 184560180) nm;
+- (131595933, 184560180) nm.
+
+The exact calculation instead exposes crossings near
+(131274716.27759905, 184582033.27759907) and
+(131604984.72240095, 184582033.27759907) nm, respectively.
+This rules out obtaining the measured ring by rounding or truncating
+only the final exact boundary intersections. Intermediate intersection
+or edge-splitting operations remain to be measured; these observations
+do not establish their rule. We do not retain a renderer change or a
+new geometry dependency.
+
+The comparison host was occupied when checked, so we did not start the
+full measurement harness or wait for a slot. We have no new STEP result,
+no reproduction of the earlier 1-nm sensitivity probe, and no new results
+for the two variables-board worst points. The established main baseline
+remains **337 PASS / 5 FAIL**; we claim no target PASS gain. Production
+Rust is unchanged, so this retry introduces no Altium output change.
