@@ -455,3 +455,176 @@ def band_reference(path, bands):
                         zmin=min(b[2] for _, _, b in items), zmax=max(b[5] for _, _, b in items),
                         solid=bool(volumes), n=len(items), circles=circle_count(caps), kind="Z-band geometry")
     return out, notes
+
+
+# ------------------------------------------------------------------ bodies/packages
+
+def package_bodies(package):
+    from pathlib import Path
+    from OCP.gp import gp_Trsf
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from bodies import IDENTITY, pose_delta
+    root = Path(package).resolve()
+    manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
+    models = {model['id']: model['file'] for model in manifest['models']}
+    result, cache = [], {}
+    for part in manifest['parts']:
+        if part['name'] == 'Plating':
+            continue  # Copper barrels are overlays, not substrate or component bodies.
+        path = (root / models[part['model']]).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError('model path escapes package')
+        if path not in cache:
+            step = c.Step(str(path))
+            shapes = [step.shape(label) for label in step.free()]
+            builder, shape = BRep_Builder(), TopoDS_Compound()
+            builder.MakeCompound(shape)
+            for item in shapes:
+                builder.Add(shape, item)
+            cache[path] = shape
+        pose = part.get('transform', [IDENTITY[0:4], IDENTITY[4:8], IDENTITY[8:12]])
+        pose = [value for row in pose for value in row]
+        pose_delta(pose, IDENTITY)
+        transform = gp_Trsf()
+        transform.SetValues(*pose)
+        shape = BRepBuilderAPI_Transform(cache[path], transform, True).Shape()
+        result.append(dict(name=part['name'], shape=shape, bbox=bbox(shape), pose=pose))
+    return manifest, result
+
+
+def reference_bodies(path):
+    """Walk instance labels with accumulated locations, retaining assembly names."""
+    from OCP.TopLoc import TopLoc_Location
+    ref = c.Step(path)
+    result = []
+
+    def walk(label, parent, depth):
+        if depth > 64:
+            raise ValueError('STEP assembly nesting exceeds 64')
+        referred = ref.referred(label) if ref.st.IsReference_s(label) else label
+        location = parent.Multiplied(ref.st.GetLocation_s(label))
+        children = ref.children(referred)
+        if children:
+            for child in children:
+                walk(child, location, depth + 1)
+            return
+        shape = ref.shape(referred).Located(location)
+        if not c.solids(shape):
+            raise ValueError('non-solid reference body: ' + c.label_name(label))
+        name = c.label_name(label)
+        if not name or name.startswith('=>'):
+            name = c.label_name(referred)
+        # STEP-generated numeric/product names carry no designator information.
+        if name.isdigit() or name.lower() in ('open cascade step translator', 'opencascade'):
+            name = ''
+        trsf = location.Transformation()
+        pose = [trsf.Value(i, j) for i in range(1, 4) for j in range(1, 5)]
+        result.append(dict(name=name, shape=shape, bbox=bbox(shape), pose=pose))
+    for label in ref.free():
+        walk(label, TopLoc_Location(), 0)
+    return result
+
+
+def select_board(items, expected):
+    candidates = [i for i, body in enumerate(items)
+                  if body['name'].lower() in ('board', 'pcb', 'board body')
+                  or body['name'].lower().endswith('_pcb')]
+    if not candidates:
+        # Substrate fallback: nearest six bounding-box coordinates, never largest solid.
+        distances = sorted((max(abs(x-y) for x, y in zip(body['bbox'], expected['bbox'])), i)
+                           for i, body in enumerate(items))
+        if not distances or (len(distances) > 1 and abs(distances[0][0]-distances[1][0]) < 1e-9):
+            raise ValueError('missing/ambiguous reference board; inspect --dump-tree')
+        candidates = [distances[0][1]]
+    if len(candidates) != 1:
+        raise ValueError('multiple reference board bodies')
+    index = candidates[0]
+    return items[index], [body for i, body in enumerate(items) if i != index]
+
+
+def board_caps(body):
+    bounds = body['bbox']
+    caps = []
+    for z in (bounds[2], bounds[5]):
+        polygons = [face_poly(f) for f in faces_of(body['shape'])
+                    if is_horizontal_plane(f) is not None and abs(is_horizontal_plane(f)-z) < 1e-6]
+        polygons = [p for p in polygons if p is not None and not p.is_empty]
+        if not polygons:
+            raise ValueError('board has no horizontal cap at Z ' + str(z))
+        caps.append(unary_union(polygons))
+    return caps
+
+
+def board_rows(a, b):
+    from bodies import match_items
+    rows = []
+    def add(label, distance, av=None, bv=None):
+        rows.append(dict(item='Board', measurement=label, distance_mm=distance,
+                         ref_value=av, mod_value=bv,
+                         result='PASS' if distance is not None and distance <= .01 else 'FAIL'))
+    ta, tb = a['bbox'][5]-a['bbox'][2], b['bbox'][5]-b['bbox'][2]
+    add('thickness', abs(ta-tb), ta, tb)
+    for side, ga, gb in zip(('bottom', 'top'), board_caps(a), board_caps(b)):
+        zindex = 2 if side == 'bottom' else 5
+        add(side + ' face Z', abs(a['bbox'][zindex]-b['bbox'][zindex]), a['bbox'][zindex], b['bbox'][zindex])
+        distance, _ = edge_distances(ga, gb)
+        add(side + ' boundaries (outline, cutouts, drills)', distance)
+        def holes(geom):
+            result = []
+            for poly in shapely.get_parts(geom):
+                for ring in poly.interiors:
+                    hole = Polygon(ring)
+                    x0, y0, x1, y1 = hole.bounds
+                    result.append(dict(name='', bbox=(x0, y0, 0, x1, y1, 0), geom=hole))
+            return result
+        ha, hb = holes(ga), holes(gb)
+        rows.append(dict(item='Board', measurement=side + ' opening count', ref_value=len(ha), mod_value=len(hb),
+                         result='PASS' if len(ha) == len(hb) else 'FAIL'))
+        for i, (ah, bh, _) in enumerate(match_items(ha, hb), 1):
+            if ah is None or bh is None:
+                add(f'{side} opening {i}', None, 'present' if ah else 'missing', 'present' if bh else 'missing')
+                continue
+            ac, bc = ah['geom'].centroid, bh['geom'].centroid
+            size_a = [ah['bbox'][j+3]-ah['bbox'][j] for j in (0, 1)]
+            size_b = [bh['bbox'][j+3]-bh['bbox'][j] for j in (0, 1)]
+            add(f'{side} opening {i} center', ac.distance(bc), [ac.x, ac.y], [bc.x, bc.y])
+            add(f'{side} opening {i} XY size', max(abs(x-y) for x, y in zip(size_a, size_b)), size_a, size_b)
+    return rows
+
+
+def compare_body_items(board, package, reference):
+    from bodies import match_items, component_row
+    boards = [item for item in package if item['name'] == 'Board']
+    if len(boards) != 1:
+        raise ValueError('package must have exactly one Board part')
+    pb = boards[0]
+    rb, rc = select_board(reference, pb)
+    rows = board_rows(rb, pb)
+    pc = [item for item in package if item['name'] != 'Board']
+    rows += [component_row(a, b, method) for a, b, method in match_items(rc, pc)]
+    return dict(board=os.path.splitext(os.path.basename(board))[0], rows=[], body_rows=rows, notes=[])
+
+
+def compare_bodies(board, package, reference):
+    _, items = package_bodies(package)
+    return compare_body_items(board, items, reference_bodies(reference))
+
+
+def compare_packages(board, package, reference):
+    manifest, items = package_bodies(package)
+    ref_manifest, ref_items = package_bodies(reference)
+    result = compare_body_items(board, items, ref_items)
+    ml, rl = mod_layers(manifest), mod_layers(ref_manifest)
+    for key in sorted(set(ml) | set(rl)):
+        a, b = rl.get(key), ml.get(key)
+        row = dict(layer=' '.join(str(k) for k in key), result='FAIL')
+        if a is None or b is None:
+            row['cause'] = 'missing package overlay' if b is None else 'extra package overlay'
+        else:
+            haus, _ = edge_distances(a['geom'], b['geom'])
+            pct = 100*abs(a['area']-b['area'])/a['area'] if a['area'] else (0 if not b['area'] else None)
+            ok = haus is not None and haus <= .01 and pct is not None and pct <= .5
+            row.update(ref_area=a['area'], mod_area=b['area'], hausdorff_mm=haus, area_diff_pct=pct,
+                       result='PASS' if ok else 'FAIL', cause='' if ok else 'overlay boundary or net area differs')
+        result['rows'].append(row)
+    return result
