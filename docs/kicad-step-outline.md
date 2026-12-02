@@ -233,30 +233,35 @@ text.
 
 ## TrueType glyph outlines
 
-KiCad's STEP writer simplifies the outline of an embedded TrueType font's
-glyphs too (our CC0 embedded-font board: 42 circles among 719 edges on the
-top silkscreen), but the glyph polygon it starts from is not the font's
-outline. Its curves are flattened into far fewer vertices than ours (22
-against 44 for the "l" of DejaVu Sans Mono), and the regular "l" is 0.7 %
-shorter than its outline in the font: its top is at 1556 font units (the
-font's ascender, where the "d" ends) instead of the glyph's 1567, and every
-other height of that glyph shrinks by the same ratio (the serif at 1413
-instead of 1423). The bold "l", whose outline ends at 1556, is not changed.
-That is the whole 0.015 mm worst point of the embedded-font row. It looks
-like the font's hinting, which we do not reproduce; the package keeps the
-font's own outline.
+KiCad renders an embedded font at a fixed nominal size before the requested
+board text size is applied. Our [105-glyph sweep](kicad-embedded-font-probes.md)
+identifies a 358-pixel em, normal smooth TrueType hinting, and adaptive
+quadratic flattening at a nominal 0.5-pixel tolerance. Pixel coordinates are
+scaled by `height * 1.4 / 358.25`. This explains why regular DejaVu Sans Mono
+l reaches the hinted 272-pixel top rather than its raw 1567-font-unit outline,
+and why the same 22 boundary vertices appear from 0.5 through 10 mm text sizes.
+
+The package now applies these hints and adaptive sampling to KiCad text.
+Altium keeps its existing unhinted font outlines. The 70 regular/bold effective
+boundaries agree within 0.0000571 mm across
+all seven sizes. The embedded-font row now passes and the full comparison is
+337 PASS / 5 FAIL, with no passing row lost. The stricter probe STEP goal
+remains open: 20 regular/bold cases exceed 0.001 mm, up to 0.007901 mm.
+The 35 italic cases still need a verified face. The probe document records
+these limits and the buildq checks that could not start within 60 minutes.
 
 ## Scope in the package
 
 The package applies these rules to KiCad stroke-font text on the silkscreen
-layers, plain and knockout. Silkscreen lines, arcs, circles and filled shapes,
-and TrueType glyph outlines, keep their earlier measured models; the shapes
-already matched KiCad within the comparison limits.
+layers, plain and knockout. Silkscreen lines, arcs, circles and filled shapes
+keep their earlier measured models. TrueType uses the fixed nominal outline
+sampling above; reproducing its later STEP chord/circle fitting to the stricter
+probe limit remains open.
 
 ## Nanometer union follow-up
 
-The established result remains **336 PASS / 6 FAIL over 342 rows**. The
-three stroke-text rows remain unresolved. Our [nanometer measurements](kicad-union-nm.md)
+After the embedded-font follow-up, the result is
+**337 PASS / 5 FAIL over 342 rows**. The three stroke-text rows remain unresolved. Our [nanometer measurements](kicad-union-nm.md)
 record stroke ends, cap rounding differences and crossing vertices confirmed
 in the reference STEP. Final coordinate rounding alone does not establish
 KiCad's placement or union behavior.

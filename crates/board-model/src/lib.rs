@@ -11,6 +11,8 @@
 //!
 //! All lengths are millimeters, all angles degrees, counter-clockwise, Y up.
 
+mod mask_opening;
+
 /// The largest board file this module will open, in bytes. Anything bigger is refused up front.
 pub const MAX_INPUT_BYTES: usize = 256 << 20;
 

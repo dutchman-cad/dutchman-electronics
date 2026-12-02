@@ -18,13 +18,12 @@ fn every_altium_fixture_package_is_byte_identical() -> Result<(), Box<dyn std::e
         expected.keys().collect::<Vec<_>>(),
         "fixture/mode coverage changed"
     );
-    for (board, files) in actual {
-        assert_eq!(
-            Some(&files),
-            expected.get(&board),
-            "package bytes changed: {board}"
-        );
-    }
+    let changed: Vec<_> = actual
+        .into_iter()
+        .filter(|(board, files)| Some(files) != expected.get(board))
+        .map(|(board, _)| board)
+        .collect();
+    assert!(changed.is_empty(), "package bytes changed: {changed:?}");
     Ok(())
 }
 

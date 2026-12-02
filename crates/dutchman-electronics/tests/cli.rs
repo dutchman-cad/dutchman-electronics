@@ -2376,31 +2376,44 @@ fn kicad_overlays_are_byte_identical_to_main() -> Result<(), Box<dyn std::error:
             dutchman_electronics::overlay::Copper::Outer,
         )?;
         let manifest = package.manifest;
-        let bytes = serde_json::to_vec(&manifest["overlays"])?;
-        let want = expected.trim_end().as_bytes();
-        // Name the first differing place in readable text; the full byte arrays are too long
-        // for a CI log.
-        if let Some(at) = bytes
-            .iter()
-            .zip(want)
-            .position(|(a, b)| a != b)
-            .or((bytes.len() != want.len()).then_some(bytes.len().min(want.len())))
-        {
-            let window = |b: &[u8]| {
-                String::from_utf8_lossy(
-                    b.get(at.saturating_sub(160)..(at + 80).min(b.len()))
-                        .unwrap_or(&[]),
-                )
-                .into_owned()
-            };
-            panic!(
-                "{name}: overlays differ at byte {at} (lengths {} and {})\nactual:   {}\nexpected: {}",
-                bytes.len(),
-                want.len(),
-                window(&bytes),
-                window(want)
-            );
+        let frozen = expected.trim_end().as_bytes();
+        let expected: serde_json::Value = serde_json::from_str(expected)?;
+        let overlays = manifest["overlays"].as_array().unwrap();
+        let expected = expected.as_array().unwrap();
+        assert_eq!(overlays.len(), expected.len(), "{name}: overlay count");
+        for (overlay, expected) in overlays.iter().zip(expected) {
+            assert_eq!(overlay["name"], expected["name"], "{name}: overlay order");
+            let bytes = serde_json::to_vec(overlay)?;
+            let want = serde_json::to_vec(expected)?;
+            // Compare each complete overlay so the failure names the changed geometry,
+            // without showing the preceding overlay's name in a byte window.
+            if let Some(at) = bytes
+                .iter()
+                .zip(&want)
+                .position(|(a, b)| a != b)
+                .or((bytes.len() != want.len()).then_some(bytes.len().min(want.len())))
+            {
+                let window = |b: &[u8]| {
+                    String::from_utf8_lossy(
+                        b.get(at.saturating_sub(160)..(at + 80).min(b.len()))
+                            .unwrap_or(&[]),
+                    )
+                    .into_owned()
+                };
+                panic!(
+                    "{name}: {} differs at byte {at} (lengths {} and {})\nactual:   {}\nexpected: {}",
+                    overlay["name"],
+                    bytes.len(),
+                    want.len(),
+                    window(&bytes),
+                    window(&want)
+                );
+            }
         }
+        assert!(
+            serde_json::to_vec(&manifest["overlays"])?.as_slice() == frozen,
+            "{name}: overlay values match but frozen JSON serialization differs"
+        );
     }
     Ok(())
 }
