@@ -140,3 +140,16 @@ three stroke-text rows remain unresolved. Our [nanometer measurements](kicad-uni
 record stroke ends, cap rounding differences and crossing vertices confirmed
 in the reference STEP. Final coordinate rounding alone does not establish
 KiCad's placement or union behavior.
+
+
+## Written ink annotation follow-up (measurement pending)
+
+We now retain the existing ink writer's arc/line ownership through contour
+capture and bottom-worker transfer; see the
+[annotation audit](kicad-rim-count-audit.md#written-ink-edge-ownership-measurement-pending).
+This addresses annotation inference on already-written ink, without adding
+polygon refits or dropping valid rims at repeated pad heights. The comparison
+could not start immediately, so the counts above remain the last measured
+baseline: 45 circular-edge mismatches and 337 PASS / 5 FAIL area/distance
+rows. Updated counts, unchanged area/distance status, and Altium byte identity
+remain to be validated; we claim no measured reduction for this follow-up.
