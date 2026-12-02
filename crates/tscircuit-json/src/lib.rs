@@ -370,7 +370,7 @@ impl Reader {
                     _ => {
                         return Err(ReadError::Invalid(
                             "the board has neither an outline nor a width and height".into(),
-                        ))
+                        ));
                     }
                 }
             }
@@ -755,6 +755,7 @@ impl Reader {
         for part in &mut components {
             if let Some(cad) = cad_by_name.get(part.designator.as_str()) {
                 // Preserve OBJ then STEP preference; new mesh formats follow.
+                // Empty optional fields must not hide a later usable mesh URL.
                 let file = [
                     "model_obj_url",
                     "model_step_url",
@@ -764,7 +765,7 @@ impl Reader {
                     "model_wrl_url",
                 ]
                 .into_iter()
-                .find_map(|key| text(cad, key));
+                .find_map(|key| text(cad, key).filter(|url| !url.trim().is_empty()));
                 if let Some(file) = file {
                     // CAD placement can differ from the pad envelope's center and angle.
                     // Express its frame relative to the neutral component frame.
