@@ -17,6 +17,8 @@
 //! leads or terminations (tin gray; gold for pins), which `package` writes as a second part
 //! named "<designator> leads" beside the first.
 
+mod jst;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use board_model::{Board, Contour, CopperItem, Placement, Point, Segment, Side};
@@ -117,6 +119,7 @@ const MAX_PADS: usize = 512;
 pub struct Recognizer<'a> {
     /// The board is a tscircuit board: only its renderer's generic bodies are used.
     tscircuit: bool,
+    kicad: bool,
     pads: BTreeMap<&'a str, Vec<&'a CopperItem>>,
     /// Designators that more than one part has: their pads cannot be told apart.
     shared: BTreeSet<&'a str>,
@@ -146,6 +149,7 @@ impl<'a> Recognizer<'a> {
             pads,
             shared,
             tscircuit: false,
+            kicad: false,
         }
     }
 
@@ -154,6 +158,26 @@ impl<'a> Recognizer<'a> {
     pub fn with_tscircuit(mut self, enabled: bool) -> Self {
         self.tscircuit = enabled;
         self
+    }
+
+    /// Enables vendor bodies for KiCad names; other format output stays unchanged.
+    pub fn with_kicad(mut self, enabled: bool) -> Self {
+        self.kicad = enabled;
+        self
+    }
+
+    /// Explains a refused JST body instead of silently dropping its geometry.
+    pub fn rejection_note(&self, part: &Placement) -> Option<String> {
+        if !self.kicad || !part.footprint.to_ascii_lowercase().contains("jst_") {
+            return None;
+        }
+        if self.recognize(part).is_some() {
+            return None;
+        }
+        Some(format!(
+            "{}: JST standard body refused: unsupported name or pad count, through-hole pitch/origin mismatch (0.02 mm tolerance), or ambiguous ownership",
+            part.designator
+        ))
     }
 
     /// The generic body tscircuit draws for a part's footprint string and kind, on a tscircuit
@@ -194,6 +218,14 @@ impl<'a> Recognizer<'a> {
             if seen.insert(key) {
                 pads.push(pad);
             }
+        }
+        if part.footprint.to_ascii_lowercase().contains("jst") {
+            if !self.kicad {
+                return None;
+            }
+            let header = jst::Header::parse(&part.footprint)?;
+            header.check(&pads).ok()?;
+            return Some(header.body());
         }
         recognize(&part.designator, &part.footprint, &pads)
     }
@@ -505,6 +537,7 @@ fn has(name: &str, words: &[&str]) -> bool {
 
 /// The standard body for a part with these pads (in its own frame), or `None`. The geometry
 /// decides; the footprint name only breaks ties and refuses lookalikes.
+/// KiCad vendor bodies are handled by [`Recognizer`] before this generic path.
 pub fn recognize(designator: &str, footprint: &str, pads: &[StdPad]) -> Option<Standard> {
     let name = footprint.to_ascii_lowercase();
     if pads
@@ -1537,7 +1570,7 @@ mod tests {
     }
 
     /// The extent of every point in a STEP file: (min, max) per axis, over the vertices only.
-    fn extent(text: &str) -> ([f64; 3], [f64; 3]) {
+    pub(super) fn extent(text: &str) -> ([f64; 3], [f64; 3]) {
         let mut vertex_points = std::collections::HashSet::new();
         let mut points = std::collections::HashMap::new();
         for line in text.lines() {
@@ -1570,14 +1603,14 @@ mod tests {
         (lo, hi)
     }
 
-    fn written(solids: &[Solid]) -> String {
+    pub(super) fn written(solids: &[Solid]) -> String {
         board_step::solids(solids, "test", "Standard body")
             .unwrap()
             .text
     }
 
     /// Both models of a standard body are closed solids, as many as the list holds.
-    fn assert_closed(s: &Standard) {
+    pub(super) fn assert_closed(s: &Standard) {
         assert_eq!(closed_solids(&written(&s.body)), s.body.len());
         assert_eq!(closed_solids(&written(&s.leads)), s.leads.len());
     }

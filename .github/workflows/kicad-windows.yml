@@ -1,0 +1,74 @@
+name: KiCad 10.0.4 Windows library
+on:
+  workflow_dispatch:
+    inputs:
+      installer_url:
+        description: 'Official KiCad 10.0.4 x86_64 Windows installer URL'
+        required: true
+        default: 'https://downloads.kicad.org/kicad/windows/explore/stable/download/kicad-10.0.4-x86_64.exe'
+        type: string
+      installer_sha256:
+        description: 'SHA-256 of that installer'
+        required: true
+        default: '0542f21d8f33d4bc530768c97bfe1ecd495a88050b361d1864c12b1e7c9430cd'
+        type: string
+  schedule:
+    - cron: '23 7 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  library:
+    # We have no Windows 11 hosted image; Windows Server is the closest hosted check.
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      # KiCad publishes no checksum for the installer; we pinned the SHA-256 of the file
+      # downloads.kicad.org served on 2026-12-02 (966785896 bytes, a Nullsoft installer).
+      INSTALLER_URL: ${{ inputs.installer_url || 'https://downloads.kicad.org/kicad/windows/explore/stable/download/kicad-10.0.4-x86_64.exe' }}
+      INSTALLER_SHA256: ${{ inputs.installer_sha256 || '0542f21d8f33d4bc530768c97bfe1ecd495a88050b361d1864c12b1e7c9430cd' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Download and verify the exact official installer
+        run: |
+          if ($env:INSTALLER_SHA256 -notmatch '^[a-fA-F0-9]{64}$') {
+            throw 'We need the verified KiCad 10.0.4 SHA-256 input; see LANE-TESTS.'
+          }
+          $url = [uri]$env:INSTALLER_URL
+          if ($url.Scheme -ne 'https' -or $url.Host -ne 'downloads.kicad.org' -or
+              $url.AbsolutePath -notmatch '/kicad/windows/explore/stable/download/kicad-10\.0\.4-x86_64\.exe$') {
+            throw 'We require the official downloads.kicad.org Windows 10.0.4 release URL.'
+          }
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\kicad-10.0.4.exe"
+          $actual = (Get-FileHash "$env:RUNNER_TEMP\kicad-10.0.4.exe" -Algorithm SHA256).Hash
+          if ($actual -ne $env:INSTALLER_SHA256) { throw 'Installer SHA-256 mismatch' }
+      - name: Install KiCad silently with its stock libraries
+        run: |
+          $installer = Start-Process "$env:RUNNER_TEMP\kicad-10.0.4.exe" -ArgumentList '/S', '/AllUsers' -Wait -PassThru
+          if ($installer.ExitCode -ne 0) { throw "Installer exited $($installer.ExitCode)" }
+          $cli = "$env:ProgramFiles\KiCad\10.0\bin\kicad-cli.exe"
+          $version = & $cli version
+          if ($LASTEXITCODE -ne 0 -or $version.Trim() -ne '10.0.4') { throw "Wrong KiCad version: $version" }
+      - name: Build the module
+        run: |
+          cargo build --locked -p dutchman-electronics
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+      - name: Make our CC0 board with KiCad 10.0.4
+        run: |
+          & "$env:ProgramFiles\KiCad\10.0\bin\python.exe" fixtures/kicad/build_windows_stock.py crates/kicad-pcb/tests/boards/k10-windows-stock.kicad_pcb
+          if ($LASTEXITCODE -ne 0) { throw 'Test board generation failed' }
+      - name: Check install discovery, APPDATA config and environment precedence
+        run: ./scripts/check-kicad-windows.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kicad-10.0.4-windows-library
+          path: |
+            windows-library-results/*/manifest.json
+          if-no-files-found: ignore

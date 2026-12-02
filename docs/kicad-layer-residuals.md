@@ -115,3 +115,11 @@ in outline unions and fitted glyph curves, rather than worker capture.
 The 12 other ink rows, 29 copper rows and three mask rows retain their
 baseline status. We preserve valid pad rims at both heights and the file's
 primitive circles instead of imitating the documented polygon refits.
+
+## Nanometer union follow-up
+
+The established result remains **336 PASS / 6 FAIL over 342 rows**. The
+three stroke-text rows remain unresolved. Our [nanometer measurements](kicad-union-nm.md)
+record stroke ends, cap rounding differences and crossing vertices confirmed
+in the reference STEP. Final coordinate rounding alone does not establish
+KiCad's placement or union behavior.

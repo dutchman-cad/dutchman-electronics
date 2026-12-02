@@ -1,0 +1,21 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We regenerate k10-windows-stock.kicad_pcb in the Windows workflow with
+fixtures/kicad/build_windows_stock.py, using the installed KiCad 10.0.4.
+The committed text fixture uses our existing KiCad 10 one-resistor board as its
+starting point; the workflow rebuilds and saves it with KiCad itself.
+We keep only manifest JSON in the workflow artifact, without board or model files.
+
+Outline: rectangle from (100, 100) to (140, 125) mm; 0.1 mm edge stroke.
+Thickness: 1.6 mm. Two copper layers. All parts on top, rotation zero.
+R1 at (110, 110) mm and C1 at (120, 110) mm: two rectangular SMD pads,
+0.9 x 0.95 mm, centered at local x = -0.8 and +0.8 mm, y = 0.
+J1 at (130, 110) mm: two round through-hole pads, 1.7 mm diameter,
+1 mm drill, centered at local x = -1.25 and +1.25 mm, y = 0.
+These are our own simplified test footprints, with stock library identifiers.
+Models: R_0603_1608Metric, C_0603_1608Metric, and
+JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical, each in its corresponding
+Resistor_SMD, Capacitor_SMD or Connector_JST .3dshapes folder under
+${KICAD10_3DMODEL_DIR}. Model offset and rotation zero, scale one.
+Reference and value text: at each footprint's local (0, 0), 1.27 mm font size,
+reference on F.SilkS and value on F.Fab. All other properties use defaults.

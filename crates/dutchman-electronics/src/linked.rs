@@ -1985,6 +1985,119 @@ mod tests {
                     assert_eq!(source, "file");
                 }
             }
+            if layout == "windows" {
+                // Exercise discovery from Windows variables, then the command's resolver.
+                let relative = "Connector_JST.3dshapes/part.step";
+                let stock = root
+                    .join("ProgramFiles")
+                    .join("KiCad")
+                    .join("10.0")
+                    .join("share")
+                    .join("kicad")
+                    .join("3dmodels");
+                let custom = root.join("custom-models");
+                let override_dir = root.join("environment-models");
+                for (dir, label) in [
+                    (&stock, "stock"),
+                    (&custom, "config"),
+                    (&override_dir, "env"),
+                ] {
+                    let path = dir.join(relative);
+                    std::fs::create_dir_all(path.parent().ok_or("parent")?)?;
+                    std::fs::write(path, format!("ISO-10303-21;{label}"))?;
+                }
+                let mut env = BTreeMap::from([
+                    (
+                        "ProgramFiles".into(),
+                        root.join("ProgramFiles").to_string_lossy().into_owned(),
+                    ),
+                    (
+                        "APPDATA".into(),
+                        root.join("APPDATA").to_string_lossy().into_owned(),
+                    ),
+                ]);
+                for (vars, process_override, expected) in [
+                    (serde_json::json!({}), false, "stock"),
+                    (
+                        serde_json::json!({"KICAD10_3DMODEL_DIR": custom}),
+                        false,
+                        "config",
+                    ),
+                    (
+                        serde_json::json!({"KICAD10_3DMODEL_DIR": custom}),
+                        true,
+                        "env",
+                    ),
+                ] {
+                    std::fs::write(
+                        config.join("10.0").join("kicad_common.json"),
+                        serde_json::to_vec(&serde_json::json!({"environment": {"vars": vars}}))?,
+                    )?;
+                    if process_override {
+                        env.insert(
+                            "KICAD10_3DMODEL_DIR".into(),
+                            override_dir.to_string_lossy().into_owned(),
+                        );
+                    }
+                    let system = SystemPaths::from_env(env.clone());
+                    assert!(system.config_roots.contains(&config));
+                    assert!(system.stock_roots.contains(&("10.0".into(), stock.clone())));
+                    let search = Search::new(
+                        &root.join("board.kicad_pcb"),
+                        &[],
+                        Some("10.0"),
+                        Some(&system),
+                    );
+                    let mut out = outcome(vec![part(
+                        "J1",
+                        &format!("${{KICAD10_3DMODEL_DIR}}/{relative}"),
+                        None,
+                    )]);
+                    resolve_with(&mut out, &NoChecksum, &[], Some(&search));
+                    assert_eq!(out.models.len(), 1);
+                    assert_eq!(
+                        out.models[0].step,
+                        format!("ISO-10303-21;{expected}").as_bytes()
+                    );
+                    assert!(matches!(
+                        out.board.components[0].models[0].source,
+                        ModelSource::Embedded { .. }
+                    ));
+                }
+                #[cfg(feature = "kicad")]
+                {
+                    let mut out = kicad_pcb::KiCad.read(include_bytes!(
+                        "../../kicad-pcb/tests/boards/k10-windows-stock.kicad_pcb"
+                    ))?;
+                    assert_eq!(out.board.components.len(), 3);
+                    for component in &out.board.components {
+                        for model in &component.models {
+                            let ModelSource::External { file, .. } = &model.source else {
+                                return Err("fixture must link external stock models".into());
+                            };
+                            let relative = file
+                                .strip_prefix("${KICAD10_3DMODEL_DIR}/")
+                                .ok_or("fixture must use KiCad 10's model variable")?;
+                            let path = stock.join(relative);
+                            std::fs::create_dir_all(path.parent().ok_or("parent")?)?;
+                            std::fs::write(path, b"ISO-10303-21;fixture stock")?;
+                        }
+                    }
+                    env.remove("KICAD10_3DMODEL_DIR");
+                    std::fs::write(config.join("10.0").join("kicad_common.json"), b"{}")?;
+                    let system = SystemPaths::from_env(env);
+                    let search = Search::new(
+                        &root.join("board.kicad_pcb"),
+                        &[],
+                        Some("10.0"),
+                        Some(&system),
+                    );
+                    resolve_with(&mut out, &kicad_pcb::KiCad, &[], Some(&search));
+                    assert_eq!(out.models.len(), 3);
+                    assert!(out.board.components.iter().all(|p| p.models.len() == 1
+                        && matches!(p.models[0].source, ModelSource::Embedded { .. })));
+                }
+            }
             std::fs::remove_dir_all(root)?;
         }
         Ok(())

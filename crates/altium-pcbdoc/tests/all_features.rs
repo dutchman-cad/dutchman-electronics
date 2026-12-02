@@ -5,8 +5,8 @@
 
 use altium_pcbdoc::Altium;
 use board_model::{
-    Contour, CopperItem, Graphic, HorizontalAnchor, InputFormat, LayerKind, ModelSource, PadShape,
-    Point, ReadOutcome, Segment, Severity, Side, StrokeFont, TextFont, VerticalAnchor,
+    Contour, CopperItem, Graphic, Hole, HorizontalAnchor, InputFormat, LayerKind, ModelSource,
+    PadShape, Point, ReadOutcome, Segment, Severity, Side, StrokeFont, TextFont, VerticalAnchor,
 };
 
 const TOLERANCE: f64 = 0.001;
@@ -1064,9 +1064,12 @@ fn the_planes_match_altiums_gerbers() -> Result<(), Box<dyn std::error::Error>> 
     ] {
         let flashes = gerber_flashes(file)?;
         let (round, reliefs) = plane_holes(&out, plane)?;
+        // The Gerbers were made at step 14: step 15's three pads came later and are checked in
+        // their own test.
         let round: Vec<(Point, f64)> = round
             .into_iter()
             .filter(|(c, d)| !(near(c.x, 46.5) && near(c.y, 5.5) && near(*d, 4.016)))
+            .filter(|(c, _)| !STEP_15.iter().any(|&(x, y)| near(c.x, x) && near(c.y, y)))
             .collect();
         let want_round: Vec<(Point, f64)> = flashes
             .iter()
@@ -1176,5 +1179,185 @@ fn inverted_and_framed_texts() -> Result<(), Box<dyn std::error::Error>> {
         (frm.anchor.horizontal, frm.anchor.vertical),
         (HorizontalAnchor::Center, VerticalAnchor::Center)
     );
+    Ok(())
+}
+
+/// Step 15: the centres of the three free pads OCT, RND and SQH.
+const STEP_15: [(f64, f64); 3] = [(28.3, 8.7), (34.1, 6.7), (39.6, 4.9)];
+
+/// Step 15: OCT (28.3, 8.7), an octagon 1.8 turned 30 with a slot 0.6 x 1.4 turned 15, and RND
+/// (34.1, 6.7), a round pad 1.8 turned 30 with the same slot, both plated. Altium turns the
+/// slot with the pad, so on the board both slots lie at 45 degrees: from the centre each reaches
+/// (1.4 - 0.6) / 2 x cos 45 + 0.3 = 0.583 in x and in y (at 15 it would be 0.686 and 0.404). The
+/// octagon is a polygon pad whose hole turn is on the board (45); the round pad keeps its 30 and
+/// the slot its own 15. OCT's corners are the octagon's (0.9, 0.45), (0.45, 0.9) and so on
+/// (corners cut by a quarter of the size), turned 30.
+#[test]
+fn turned_slots_turn_with_their_pad() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read()?;
+    let slot = |rotation_deg| Hole::Slot {
+        width: 0.6,
+        length: 1.4,
+        rotation_deg,
+    };
+    let same = |a: Option<Hole>, b: Hole| match (a, b) {
+        (
+            Some(Hole::Slot {
+                width: wa,
+                length: la,
+                rotation_deg: ra,
+            }),
+            Hole::Slot {
+                width: wb,
+                length: lb,
+                rotation_deg: rb,
+            },
+        ) => near(wa, wb) && near(la, lb) && near(ra, rb),
+        _ => false,
+    };
+    let reaches_0_583 = |hole: Hole, at: Point, turn: f64| {
+        let (x0, y0, x1, y1) = bounds(&hole.outline(at, turn));
+        [at.x - x0, x1 - at.x, at.y - y0, y1 - at.y]
+            .iter()
+            .all(|r| near(*r, 0.583))
+    };
+    // OCT
+    let (at, shapes, hole, plated) = out
+        .board
+        .copper
+        .iter()
+        .find_map(|c| match c {
+            CopperItem::PolygonPad {
+                at,
+                shapes,
+                hole,
+                plated,
+                ..
+            } if near(at.x, 28.3) && near(at.y, 8.7) => Some((*at, shapes, *hole, *plated)),
+            _ => None,
+        })
+        .ok_or("no polygon pad OCT")?;
+    assert!(plated && same(hole, slot(45.0)), "OCT: {hole:?}");
+    assert!(
+        hole.is_some_and(|h| reaches_0_583(h, at, 0.0)),
+        "OCT: {hole:?}"
+    );
+    let [shape] = shapes.as_slice() else {
+        return Err(format!("OCT: {shapes:?}").into());
+    };
+    let (s, c) = 30f64.to_radians().sin_cos();
+    let octagon: Vec<(f64, f64)> = [
+        (0.9, -0.45),
+        (0.9, 0.45),
+        (0.45, 0.9),
+        (-0.45, 0.9),
+        (-0.9, 0.45),
+        (-0.9, -0.45),
+        (-0.45, -0.9),
+        (0.45, -0.9),
+    ]
+    .iter()
+    .map(|&(x, y)| (28.3 + x * c - y * s, 8.7 + x * s + y * c))
+    .collect();
+    let got = corners(shape);
+    assert!(
+        got.len() == 8
+            && octagon
+                .iter()
+                .all(|w| got.iter().any(|g| near(g.0, w.0) && near(g.1, w.1))),
+        "OCT: {got:?}, want {octagon:?}"
+    );
+    // RND
+    let (at, shape, size, rotation, hole, plated) = out
+        .board
+        .copper
+        .iter()
+        .find_map(|c| match c {
+            CopperItem::Pad {
+                at,
+                shape,
+                size_x,
+                size_y,
+                rotation_deg,
+                hole,
+                plated,
+                ..
+            } if near(at.x, 34.1) && near(at.y, 6.7) => Some((
+                *at,
+                *shape,
+                (*size_x, *size_y),
+                *rotation_deg,
+                *hole,
+                *plated,
+            )),
+            _ => None,
+        })
+        .ok_or("no pad RND")?;
+    assert!(
+        shape == PadShape::Round && near(size.0, 1.8) && near(size.1, 1.8) && near(rotation, 30.0),
+        "RND: {shape:?} {size:?} {rotation}"
+    );
+    assert!(plated && same(hole, slot(15.0)), "RND: {hole:?}");
+    assert!(
+        hole.is_some_and(|h| reaches_0_583(h, at, rotation)),
+        "RND: {hole:?}"
+    );
+    Ok(())
+}
+
+/// Step 15: SQH (39.6, 4.9), a plated rectangle pad 1.4 x 1.4 with a square hole of side 0.7,
+/// neither turned. Neither plane is its net, so each plane clears it round (as the Info note
+/// says), as it clears OCT's and RND's slots: the square's diagonal 0.990 or the slot's length 1.4,
+/// plus 2 x 0.508.
+#[test]
+fn the_square_hole_pad_and_the_planes_round_step_15() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read()?;
+    let sqh = out
+        .board
+        .copper
+        .iter()
+        .find_map(|c| match c {
+            CopperItem::Pad {
+                at,
+                shape,
+                size_x,
+                size_y,
+                rotation_deg,
+                hole,
+                plated,
+                ..
+            } if near(at.x, 39.6) && near(at.y, 4.9) => {
+                Some((*shape, *size_x, *size_y, *rotation_deg, *hole, *plated))
+            }
+            _ => None,
+        })
+        .ok_or("no pad SQH")?;
+    let (shape, w, h, rotation, hole, plated) = sqh;
+    assert!(
+        shape == PadShape::Rectangle && near(w, 1.4) && near(h, 1.4) && near(rotation, 0.0),
+        "{sqh:?}"
+    );
+    assert!(
+        plated
+            && matches!(hole, Some(Hole::Square { side, rotation_deg })
+                if near(side, 0.7) && near(rotation_deg, 0.0)),
+        "{sqh:?}"
+    );
+    let diagonal = 0.7 * 2f64.sqrt();
+    for plane in ["Layer 1", "Layer 2"] {
+        let (round, _) = plane_holes(&out, plane)?;
+        for ((x, y), d) in STEP_15.iter().zip([1.4, 1.4, diagonal]) {
+            assert!(
+                round
+                    .iter()
+                    .any(|(c, e)| near(c.x, *x) && near(c.y, *y) && near(*e, d + 2.0 * 0.508)),
+                "{plane}: no clearance of {} at ({x}, {y})",
+                d + 2.0 * 0.508
+            );
+        }
+    }
+    assert!(out.notes.iter().any(|n| n.severity == Severity::Info
+        && n.message
+            .starts_with("3 pad(s) with a slot or square hole are kept clear")));
     Ok(())
 }
