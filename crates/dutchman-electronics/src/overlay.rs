@@ -373,7 +373,8 @@ fn grown_with_geometry(c: &Contour, by: f64, geometry: &Geometry) -> Vec<Polygon
     out
 }
 
-fn contour(c: &Contour) -> Option<Polygon> {
+/// Samples a closed contour for planar overlap checks and overlay drawing.
+pub(crate) fn contour(c: &Contour) -> Option<Polygon> {
     Geometry {
         chord: CHORD,
         min_sides: MIN_CIRCLE_SIDES,
