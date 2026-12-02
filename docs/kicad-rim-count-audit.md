@@ -168,3 +168,32 @@ modes: all 321 packages remain byte-identical. Strict Clippy passes,
 including test targets. The crate test suite could not obtain a build slot
 within 60 minutes; it remains required in CI. The new regression test
 compiled but was not executed in that validation window.
+
+## Written ink edge ownership (measurement pending)
+
+We found another annotation provenance gap in the 13-row ink group. The ink
+writer already chooses line and circle edges, but recorded only circle
+candidates when flattening its output. Later annotation recovery inferred
+ownership from nearby circles instead of retaining those choices. We now
+record each completed written contour's arc runs and straight edges. When
+a written ring rejects its curved outline as invalid, we record the fallback
+as straight edges. We transfer these contour labels with the bottom worker's
+circles, retaining their metadata and existing capture limits.
+
+Our regression uses the previously measured upright n, upright 8, and turned
+n from the CC0 silk-start boards. We check their recorded circle endpoints
+on both threads and require unchanged fallback coordinates. A separate
+negative case checks that 32 explicitly written straight edges remain lines
+even when their vertices share an unrelated candidate circle. We introduce
+no new circle fit or polygon construction rule and change no existing test
+expectation. Valid repeated pad-height rims remain annotated; absorbed via
+rims remain absent from boundaries that do not contain them.
+
+The comparison locks were busy, so we have not remeasured this change.
+The last measured inventory remains **45 rows: 29 copper, 3 mask, 13 ink**;
+these are baseline counts, not a result for this implementation. The last
+measured area/distance baseline is **337 PASS / 5 FAIL** after the embedded
+font correction. We require the next measurement to retain every row's
+area/distance status and verify Altium byte identity before reporting new
+rim counts. The three bottom-ink rows remain candidates for this correction,
+not confirmed fixes. Strict Clippy and regression execution remain pending.

@@ -1,0 +1,11 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Original hand-written KiCad probe (20241229 header), paired with silk-via-control,
+silk-via-tented, and silk-via-open. Board outline (0,0)..(20,20) mm, thickness 1.6 mm.
+Filled ink rectangle (8,9.5)..(12,10.5) mm on each silk face, no outline width:
+area 4 mm2. Zero pad-to-mask clearance.
+Via at (10,10) mm, diameter 0.8 mm, drill 0.4 mm, through both copper faces.
+Both tenting flags yes.
+
+KiCad 10.0.8 STEP export: ink area 3.874744209 mm2 on each face.
+The sampled radius-0.2 drill removes 0.125255791 mm2 even when tented.
