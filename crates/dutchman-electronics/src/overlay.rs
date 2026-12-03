@@ -716,6 +716,12 @@ const KNOCKOUT_MARGIN: f64 = 1.0 / 9.0;
 
 /// Build in the text's local frame, then transform the rectangle with its glyphs.
 fn knockout(text: &board_model::Text, mut ink: Vec<Polygon>) -> Vec<Polygon> {
+    if let Some(shape) = &text.knockout_shape {
+        ink.extend(shape.holes.iter().filter_map(contour));
+    }
+    if let Some(frame) = text.knockout_frame.as_ref().and_then(contour) {
+        return frame.difference(&geo::unary_union(&ink)).0;
+    }
     let (sin, cos) = text.rotation_deg.to_radians().sin_cos();
     let mirror = if text.mirrored { -1.0 } else { 1.0 };
     let mut bounds = [
@@ -755,9 +761,6 @@ fn knockout(text: &board_model::Text, mut ink: Vec<Polygon>) -> Vec<Polygon> {
         .knockout_shape
         .as_ref()
         .map_or((text.height * KNOCKOUT_MARGIN).max(pen / 2.0), |s| s.margin);
-    if let Some(shape) = &text.knockout_shape {
-        ink.extend(shape.holes.iter().filter_map(contour));
-    }
     let world = |x: f64, y: f64| Coord {
         x: text.at.x + x * mirror * cos - y * sin,
         y: text.at.y + x * mirror * sin + y * cos,

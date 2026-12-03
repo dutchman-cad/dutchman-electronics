@@ -9,35 +9,64 @@ G04 Board_Origin=0|0*
 %TF.Part,Single*%
 G01*
 G75*
+%TA.AperFunction,OtherDrill,Pad Free-SQH (39.6mm,4.9mm)*%
+%ADD80R,0.70000X0.70000*%
+%TA.AperFunction,OtherDrill,Pad Free-RND (34.1mm,6.7mm)*%
+G04:AMPARAMS|DCode=81|XSize=1.4mm|YSize=0.6mm|CornerRadius=0mm|HoleSize=0mm|Usage=FLASHONLY|Rotation=45.000|XOffset=0mm|YOffset=0mm|HoleType=Round|Shape=Round|*
+%AMOVALD81*
+21,1,0.80000,0.60000,0.00000,0.00000,45.0*
+1,1,0.60000,-0.28284,-0.28284*
+1,1,0.60000,0.28284,0.28284*
+%
+%ADD81OVALD81*%
+
+%TA.AperFunction,OtherDrill,Pad Free-OCT (28.3mm,8.7mm)*%
+G04:AMPARAMS|DCode=82|XSize=1.4mm|YSize=0.6mm|CornerRadius=0mm|HoleSize=0mm|Usage=FLASHONLY|Rotation=45.000|XOffset=0mm|YOffset=0mm|HoleType=Round|Shape=Round|*
+%AMOVALD82*
+21,1,0.80000,0.60000,0.00000,0.00000,45.0*
+1,1,0.60000,-0.28284,-0.28284*
+1,1,0.60000,0.28284,0.28284*
+%
+%ADD82OVALD82*%
+
 %TA.AperFunction,OtherDrill,Pad Free-DIR (3mm,8.4mm)*%
-%ADD73C,0.70000*%
+%ADD83C,0.70000*%
 %TA.AperFunction,OtherDrill,Pad Free-TMB (12mm,21mm)*%
-%ADD74C,0.60000*%
+%ADD84C,0.60000*%
 %TA.AperFunction,OtherDrill,Pad Free-M4 (45.4mm,8.5mm)*%
-%ADD75C,0.80000*%
+%ADD85C,0.80000*%
 %TA.AperFunction,OtherDrill,Pad Free-M3 (43.3mm,8.5mm)*%
-%ADD76C,0.80000*%
+%ADD86C,0.80000*%
 %TA.AperFunction,ComponentDrill*%
-%ADD77C,1.00000*%
+%ADD87C,1.00000*%
 %TA.AperFunction,OtherDrill,Pad Free-0 (45.5mm,25.5mm)*%
-%ADD78C,3.20000*%
+%ADD88C,3.20000*%
 %TA.AperFunction,OtherDrill,Pad Free-0 (4.5mm,4.5mm)*%
-%ADD79C,3.20000*%
+%ADD89C,3.20000*%
 %TA.AperFunction,ViaDrill,NotFilled*%
-%ADD80C,0.30000*%
-D73*
+%ADD90C,0.30000*%
+D80*
+X3960000Y490000D02*
+D03*
+D81*
+X3410000Y670000D02*
+D03*
+D82*
+X2830000Y870000D02*
+D03*
+D83*
 X300000Y840000D02*
 D03*
-D74*
+D84*
 X1200000Y2100000D02*
 D03*
-D75*
+D85*
 X4540000Y850000D02*
 D03*
-D76*
+D86*
 X4330000D02*
 D03*
-D77*
+D87*
 X4650000Y1119000D02*
 D03*
 Y1373000D02*
@@ -54,13 +83,13 @@ Y1627000D02*
 D03*
 Y1881000D02*
 D03*
-D78*
+D88*
 X4550000Y2550000D02*
 D03*
-D79*
+D89*
 X450000Y450000D02*
 D03*
-D80*
+D90*
 X250000Y2380000D02*
 D03*
 X3180000Y700000D02*
@@ -151,5 +180,5 @@ X4240000Y1040000D02*
 D03*
 X2700000Y1500000D02*
 D03*
-%TF.MD5,b035b625df3ec88a43357adfa0bae6f8*%
+%TF.MD5,98268f0b8ed3e6376ae00e0fc1cac440*%
 M02*

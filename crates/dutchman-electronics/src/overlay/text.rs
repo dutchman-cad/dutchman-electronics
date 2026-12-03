@@ -1023,7 +1023,11 @@ pub(super) fn outline_face(
     } else {
         text.height / span
     };
-    let line_step = (span + f64::from(face.line_gap().max(0))) * scale;
+    let line_step = if text.wrap_width.is_some() && kicad {
+        text.line_pitch.unwrap_or(board_model::KICAD_LINE_PITCH) * text.height
+    } else {
+        (span + f64::from(face.line_gap().max(0))) * scale
+    };
     let glyph_advance = |gid| {
         let advance = face.glyph_hor_advance(gid).map_or(0.0, f64::from);
         if kicad {
@@ -1237,9 +1241,62 @@ mod tests {
                 font: board_model::StrokeFont::Default,
             },
             knockout_shape: None,
+            knockout_frame: None,
             knockout: false,
             component: None,
         }
+    }
+
+    #[test]
+    fn text_box_wrap_matches_explicit_lines_and_spacing() {
+        let mut boxed = text_in("HH HH HH HH HH HH", StrokeFont::KiCad, 2.0);
+        boxed.wrap_width = Some(14.0);
+        boxed.line_pitch = Some(board_model::KICAD_LINE_PITCH);
+        boxed.anchor = board_model::TextAnchor {
+            horizontal: HorizontalAnchor::Center,
+            vertical: VerticalAnchor::Center,
+        };
+        let mut explicit = boxed.clone();
+        explicit.wrap_width = None;
+        explicit.content = "HH HH\nHH HH\nHH HH".into();
+        assert_eq!(
+            draw(&boxed).unwrap().strokes,
+            draw(&explicit).unwrap().strokes
+        );
+        boxed.line_pitch = Some(2.415);
+        explicit.line_pitch = boxed.line_pitch;
+        assert_eq!(
+            draw(&boxed).unwrap().strokes,
+            draw(&explicit).unwrap().strokes
+        );
+    }
+
+    #[test]
+    fn wrapping_preserves_long_words_empty_lines_and_bounded_work() {
+        let mut t = text("abcdef gh\n\nijk", 0.0, false);
+        t.wrap_width = Some(3.0);
+        assert_eq!(
+            wrapped_chars(&t, t.wrap_width, |_| 1.0)
+                .into_iter()
+                .collect::<String>(),
+            "abcdef\ngh\n\nijk"
+        );
+        t.content = "a ".repeat(MAX_CHARS);
+        assert!(
+            wrapped_chars(&t, t.wrap_width, |_| 1.0)
+                .into_iter()
+                .collect::<String>()
+                .len()
+                <= 2 * MAX_CHARS
+        );
+        t.wrap_width = None;
+        t.content = "a  b\n\nlongword".into();
+        assert_eq!(
+            wrapped_chars(&t, t.wrap_width, |_| 1.0)
+                .into_iter()
+                .collect::<String>(),
+            t.content
+        );
     }
 
     #[test]
@@ -1799,6 +1856,22 @@ mod tests {
             italic: false,
         };
         t
+    }
+
+    #[test]
+    fn true_type_wrapping_uses_font_advances() {
+        let font = font_of(&[square_glyph()]);
+        let mut boxed = text_in_font();
+        boxed.content = "AA AA AA".into();
+        // Each advance is 500 units at 2.1 mm per 1000 units; two words
+        // plus the intervening space occupy 5.25 mm.
+        boxed.wrap_width = Some(5.3);
+        let mut explicit = boxed.clone();
+        explicit.wrap_width = None;
+        explicit.content = "AA AA\nAA".into();
+        let a = outline(&boxed, &font, 10_000).ok().unwrap().unwrap();
+        let b = outline(&explicit, &font, 10_000).ok().unwrap().unwrap();
+        assert_eq!(a.areas, b.areas);
     }
 
     #[test]

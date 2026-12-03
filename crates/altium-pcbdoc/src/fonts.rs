@@ -340,6 +340,7 @@ mod tests {
                 italic,
             },
             knockout_shape: None,
+            knockout_frame: None,
             knockout: false,
             component: None,
         }

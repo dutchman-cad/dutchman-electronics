@@ -551,6 +551,8 @@ pub struct Text {
     /// Additional ink cut out with the glyphs, its minimum backing bounds, and
     /// the backing margin in millimeters. All contours use board coordinates.
     pub knockout_shape: Option<TextKnockout>,
+    /// Explicit background in board coordinates for inverted text. None fits the glyph bounds.
+    pub knockout_frame: Option<Contour>,
     pub layer: usize,
     pub at: Point,
     pub content: String,
@@ -566,8 +568,9 @@ pub struct Text {
     /// always uses its font's line height and ignores this). KiCad texts set it
     /// ([`KICAD_LINE_PITCH`]).
     pub line_pitch: Option<f64>,
-    /// Available line width in mm, after frame margins. Words wider than this overflow intact.
-    /// `None` keeps only explicit line breaks.
+    /// Available line width of a text frame or text box, in mm, after frame margins.
+    /// Wrapping uses the selected font after text variables have been expanded.
+    /// Words wider than this overflow intact; `None` keeps only explicit line breaks.
     pub wrap_width: Option<f64>,
     /// Where its letter shapes come from.
     pub font: TextFont,
