@@ -280,6 +280,7 @@ mod drawing_tests {
                 width: 0.1,
                 font: StrokeFont::KiCad,
             },
+            knockout_frame: None,
             knockout: false,
             component: None,
         };
@@ -329,6 +330,7 @@ mod measured_tests {
                 width: thickness,
                 font: StrokeFont::KiCad,
             },
+            knockout_frame: None,
             knockout: false,
             component: None,
         }
@@ -634,6 +636,7 @@ mod nanometer_tests {
                         (false, false) => StrokeFont::KiCad,
                     },
                 },
+                knockout_frame: None,
                 knockout: false,
                 component: None,
             };
