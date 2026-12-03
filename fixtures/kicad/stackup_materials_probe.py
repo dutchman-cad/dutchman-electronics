@@ -49,6 +49,7 @@ def main():
                   for c in ref.children(top)
                   if geometry.c.label_name(c) == stem + "_PCB"
                   or geometry.c.label_name(ref.referred(c)) == stem + "_PCB"]
+        print(f"{stem}: body bounds {bodies}", flush=True)
         assert len(bodies) == 1, bodies
         near(bodies[0][2], 0)
         near(bodies[0][5], thickness - 0.16)
@@ -61,6 +62,7 @@ def main():
             z += d
             expected.append((z, z + 0.07))
             z += 0.07
+        print(f"{stem}: copper Z bands {copper}", flush=True)
         assert len(copper) == n, (copper, expected)
         for actual, wanted in zip(copper, expected):
             for a, b in zip(actual, wanted):
