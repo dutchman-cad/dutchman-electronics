@@ -1174,6 +1174,7 @@ fn inverted_and_framed_texts() -> Result<(), Box<dyn std::error::Error>> {
         (HorizontalAnchor::Left, VerticalAnchor::Baseline)
     );
     let frm = text("FRM")?;
+    assert!(near(frm.wrap_width.ok_or("missing frame width")?, 3.0));
     assert!(near(frm.at.x, 28.1) && near(frm.at.y, 28.7) && near(frm.height, 0.5));
     assert_eq!(
         (frm.anchor.horizontal, frm.anchor.vertical),
