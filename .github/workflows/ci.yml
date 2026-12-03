@@ -87,6 +87,8 @@ jobs:
       - run: cargo build --release -p dutchman-electronics --example altium-via-drills
       - name: Measure Altium board and component bodies
         run: python3 tools/layer-compare/altium_bodies.py target/release/dutchman-electronics --output altium-body-results --via-metadata target/release/examples/altium-via-drills
+      - name: Check STEP validity across all CC0 fixtures and body/mask modes
+        run: python3 tools/layer-compare/validity_campaign.py target/release/dutchman-electronics --output step-validity
       - name: Publish comparison table
         if: always()
         run: |
@@ -98,6 +100,13 @@ jobs:
         with:
           name: altium-bodies
           path: altium-body-results
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: step-validity
+          path: step-validity/validity.json
           if-no-files-found: warn
 
   # Altium runs on Windows, so the reader must work there too.
