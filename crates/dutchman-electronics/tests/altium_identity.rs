@@ -2,9 +2,7 @@
 //! with `manifest.json` regenerated for the overlay arc annotations (`outer_arcs`, `holes_arcs`) and
 //! again when snapped rim points and arc centers and radii moved to a 1 nm grid so every platform
 //! writes the same bytes, and again when silkscreen stopped being cut over tented vias (14 manifests,
-//! silkscreen overlays only), and again for counted reader-loss notes (321 manifests).
-//! The field-by-field derivation is in `docs/altium-loss-note-derivation.json`: only
-//! `notes` entries are added; all other manifest fields and every asset hash stay identical.
+//! silkscreen overlays only).
 //! When an Altium output change is intended, regenerate with
 //! `cargo test -p dutchman-electronics --test altium_identity -- --ignored --nocapture`.
 #![cfg(feature = "altium")]

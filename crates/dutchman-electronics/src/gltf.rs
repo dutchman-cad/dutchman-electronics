@@ -268,6 +268,7 @@ pub fn parse(
     } else {
         bytes
     };
+    board_model::input_limits::check_json(json).map_err(|e| e.to_string())?;
     let root: Value = serde_json::from_slice(json).map_err(|_| "invalid glTF JSON")?;
     if root
         .get("asset")
@@ -348,6 +349,7 @@ pub fn parse(
     bounded(stack.len(), 100_000)?;
     let mut visits = 0;
     let mut vertices = 0usize;
+    let mut primitives = 0usize;
     while let Some((i, parent, depth)) = stack.pop() {
         visits += 1;
         bounded(visits, 100_000)?;
@@ -376,6 +378,8 @@ pub fn parse(
             .and_then(Value::as_array)
             .ok_or("glTF missing primitives")?
         {
+            primitives += 1;
+            bounded(primitives, 100_000)?;
             if primitive.get("mode").is_some() && number(primitive, "mode")? != 4 {
                 out.skipped += 1;
                 continue;
@@ -613,6 +617,22 @@ mod tests {
         out.extend(bin);
         out
     }
+    #[test]
+    fn repeated_empty_primitives_share_a_work_budget() {
+        let mut root: Value =
+            serde_json::from_slice(include_bytes!("../tests/fixtures/hostile/tiny.gltf")).unwrap();
+        // 101 instances of 1,000 unsupported primitives perform no vertex work.
+        // The vertex budget alone cannot bound this traversal.
+        root["scenes"][0]["nodes"] = serde_json::json!(vec![0; 101]);
+        root["meshes"][0]["primitives"] =
+            serde_json::json!(vec![serde_json::json!({"mode":1}); 1000]);
+        let error = parse(&serde_json::to_vec(&root).unwrap(), |_| {
+            Err("offline".into())
+        })
+        .unwrap_err();
+        assert!(error.contains("resource limit"), "{error}");
+    }
+
     #[test]
     fn embedded_glb_and_external_gltf_textures() {
         for format in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {

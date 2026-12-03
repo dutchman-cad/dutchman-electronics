@@ -24,7 +24,6 @@ fn dropped(out: &ReadOutcome) -> Vec<&str> {
     let mut d: Vec<&str> = out
         .notes
         .iter()
-        .filter(|n| !loss_notes::accounting_note(n))
         .filter(|n| n.severity == Severity::Dropped)
         .map(|n| n.message.as_str())
         .collect();
@@ -108,5 +107,53 @@ fn a_parts_outline_on_a_mechanical_pair_follows_it_to_the_bottom(
     Ok(())
 }
 
-#[path = "support/loss_notes.rs"]
-mod loss_notes;
+#[test]
+fn mapped_mechanical_artwork_keeps_its_geometry() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::{Graphic, LayerKind, LayerMap};
+    let bytes = include_bytes!("boards/mechanical-layers.PcbDoc");
+    let mapping = LayerMap::parse(
+        "Mechanical 1=silkscreen-top\nMechanical 2=silkscreen-bottom\nMechanical 13=copper-1",
+    )?;
+    let out = Altium.read_mapped(bytes, &mapping)?;
+    assert!(out.board.copper.is_empty());
+    assert_eq!(out.board.graphics.len(), 5);
+    assert_eq!(out.board.texts.len(), 1);
+    let line = out
+        .board
+        .graphics
+        .iter()
+        .find_map(|g| match g {
+            Graphic::Line {
+                from,
+                to,
+                width,
+                layer,
+                ..
+            } => Some((from, to, width, layer)),
+            _ => None,
+        })
+        .ok_or("missing mapped track")?;
+    assert!(near(line.0.x, 5.0) && near(line.0.y, 5.0));
+    assert!(near(line.1.x, 45.0) && near(line.1.y, 5.0));
+    assert!(near(*line.2, 0.2));
+    assert_eq!(
+        out.board.layers.get(*line.3).map(|l| (l.kind, l.side)),
+        Some((LayerKind::Silkscreen, Some(Side::Top)))
+    );
+    let text = out.board.texts.first().ok_or("missing mapped text")?;
+    assert_eq!(text.content, "MECH");
+    assert!(near(text.at.x, 20.0) && near(text.at.y, 10.0) && near(text.height, 1.5));
+    assert!(dropped(&out).is_empty(), "{:?}", out.notes);
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("no net, no plating and no mask opening")));
+    assert_eq!(
+        out.notes
+            .iter()
+            .filter(|n| n.message.contains("drawn as"))
+            .count(),
+        3
+    );
+    Ok(())
+}

@@ -37,9 +37,7 @@ fn one_resistor_is_r1_at_25_15_on_top() -> Result<(), Box<dyn std::error::Error>
         out.notes
     );
     assert!(
-        !out.notes
-            .iter()
-            .any(|n| !loss_notes::accounting_note(n) && n.message.contains("/Components6")),
+        !out.notes.iter().any(|n| n.message.contains("/Components6")),
         "{:?}",
         out.notes
     );
@@ -80,6 +78,3 @@ fn boards_without_components_have_none() -> Result<(), Box<dyn std::error::Error
     }
     Ok(())
 }
-
-#[path = "support/loss_notes.rs"]
-mod loss_notes;

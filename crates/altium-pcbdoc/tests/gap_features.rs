@@ -37,7 +37,6 @@ fn keepouts_are_not_copper() -> Result<(), Box<dyn std::error::Error>> {
     let mut info: Vec<&str> = out
         .notes
         .iter()
-        .filter(|n| !loss_notes::accounting_note(n))
         .filter(|n| n.severity == Severity::Info && n.message.contains("keepout"))
         .map(|n| n.message.as_str())
         .collect();
@@ -60,7 +59,6 @@ fn keepouts_are_not_copper() -> Result<(), Box<dyn std::error::Error>> {
     assert!(
         out.notes
             .iter()
-            .filter(|n| !loss_notes::accounting_note(n))
             .all(|n| n.severity != Severity::Dropped && n.severity != Severity::Warning),
         "{:?}",
         out.notes
@@ -149,7 +147,6 @@ fn slot_and_square_holes_keep_their_shape() -> Result<(), Box<dyn std::error::Er
     let holes: Vec<&str> = out
         .notes
         .iter()
-        .filter(|n| !loss_notes::accounting_note(n))
         .filter(|n| n.severity != Severity::Info)
         .map(|n| n.message.as_str())
         .collect();
@@ -208,7 +205,6 @@ fn notes_for_mechanical_layers_name_their_kind() -> Result<(), Box<dyn std::erro
     let mut dropped: Vec<&str> = out
         .notes
         .iter()
-        .filter(|n| !loss_notes::accounting_note(n))
         .filter(|n| n.severity == Severity::Dropped)
         .map(|n| n.message.as_str())
         .collect();
@@ -310,7 +306,6 @@ fn teardrops_are_copper_regions() -> Result<(), Box<dyn std::error::Error>> {
     assert!(
         out.notes
             .iter()
-            .filter(|n| !loss_notes::accounting_note(n))
             .all(|n| !n.message.contains("region") && n.severity != Severity::Dropped),
         "{:?}",
         out.notes
@@ -415,7 +410,6 @@ fn plane_and_pour_joins_follow_the_rules_for_single_pads() -> Result<(), Box<dyn
     assert!(
         out.notes
             .iter()
-            .filter(|n| !loss_notes::accounting_note(n))
             .all(|n| !n.message.contains("for some objects only")),
         "{:?}",
         out.notes
@@ -474,7 +468,6 @@ fn frames_place_their_text_and_inverted_texts_get_a_note() -> Result<(), Box<dyn
     let mut warnings: Vec<&str> = out
         .notes
         .iter()
-        .filter(|n| !loss_notes::accounting_note(n))
         .filter(|n| n.severity == Severity::Warning)
         .map(|n| n.message.as_str())
         .collect();
@@ -585,7 +578,6 @@ fn paste_settings_and_paste_regions_are_only_notes() -> Result<(), Box<dyn std::
     let mut info: Vec<&str> = out
         .notes
         .iter()
-        .filter(|n| !loss_notes::accounting_note(n))
         .filter(|n| n.message.contains("paste") || n.message.contains("Paste"))
         .map(|n| n.message.as_str())
         .collect();
@@ -601,7 +593,6 @@ fn paste_settings_and_paste_regions_are_only_notes() -> Result<(), Box<dyn std::
     assert!(out
         .notes
         .iter()
-        .filter(|n| !loss_notes::accounting_note(n))
         .filter(|n| n.message.contains("paste") || n.message.contains("Paste"))
         .all(|n| n.severity == Severity::Info));
     // No region of the paste layer became copper, and no pad's mask took the paste value.
@@ -697,6 +688,3 @@ fn the_gnd_plane_matches_altiums_gerber() -> Result<(), Box<dyn std::error::Erro
     }
     Ok(())
 }
-
-#[path = "support/loss_notes.rs"]
-mod loss_notes;

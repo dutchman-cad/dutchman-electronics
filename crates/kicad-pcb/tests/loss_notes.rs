@@ -7,12 +7,20 @@ fn feature_sweep_counts_non_geometric_losses() {
     let read = KiCad
         .read(include_bytes!("boards/k10-feature-sweep.kicad_pcb"))
         .unwrap();
+    for bookkeeping in [
+        "uuid",
+        "tstamp",
+        "partially represented",
+        " record(s) (only modeled",
+        "footprint attribute(s)",
+        "embedded_fonts",
+    ] {
+        assert!(!read.notes.iter().any(|n| n.message.contains(bookkeeping)));
+    }
     // The CC0 probe has one net-tie group and four locked drawing objects.
     for expected in [
         "1 net-tie pad group(s) (electrical grouping is not retained)",
         "4 locked flag(s) (editor state is not retained)",
-        "1 general record(s) (only modeled values are retained; remaining source settings are not retained)",
-        "1 layers record(s) (only modeled values are retained; remaining source settings are not retained)",
     ] {
         assert!(
             read.notes

@@ -18,7 +18,6 @@ mod components;
 mod container;
 mod copper;
 mod fonts;
-mod loss;
 mod mask;
 mod models;
 mod planes;
@@ -63,11 +62,20 @@ pub fn list_streams(bytes: &[u8]) -> Result<Vec<StreamInfo>, ReadError> {
     let container = cfb::CompoundFile::open(Cursor::new(bytes.as_ref()))
         .map_err(|e| ReadError::Invalid(e.to_string()))?;
     let mut streams = Vec::new();
+    let mut total = 0u64;
     for (seen, entry) in container.walk().enumerate() {
         if seen >= MAX_ENTRIES {
             return Err(ReadError::Invalid("too many entries".into()));
         }
         if entry.is_stream() {
+            total = total
+                .checked_add(entry.len())
+                .ok_or_else(|| ReadError::Invalid("compound stream size overflow".into()))?;
+            if total > MAX_INPUT_BYTES as u64 {
+                return Err(ReadError::Invalid(
+                    "compound streams exceed shared byte limit".into(),
+                ));
+            }
             streams.push(StreamInfo {
                 path: container_path(entry.path()),
                 len: entry.len(),
@@ -128,6 +136,14 @@ impl InputFormat for Altium {
     }
 
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
+        self.read_mapped(bytes, &board_model::LayerMap::default())
+    }
+
+    fn read_mapped(
+        &self,
+        bytes: &[u8],
+        mapping: &board_model::LayerMap,
+    ) -> Result<ReadOutcome, ReadError> {
         let streams = list_streams(bytes)?;
         let (bytes, repaired) = container::normalized(bytes);
         let mut container = cfb::CompoundFile::open(Cursor::new(bytes.as_ref()))
@@ -229,6 +245,7 @@ impl InputFormat for Altium {
                 .map(|r| r.get("NAME").unwrap_or_default().trim().to_string())
                 .collect();
         }
+        layers.apply_mapping(mapping, &mut notes)?;
         let mut copper = Vec::new();
         let mut graphics = Vec::new();
         let mut drills = Vec::new();
@@ -349,6 +366,15 @@ impl InputFormat for Altium {
             }
             None => Vec::new(),
         };
+        if !mapping.0.is_empty() {
+            board_model::map_pad_roles(
+                &mut copper,
+                &mut graphics,
+                &layers.original_layers,
+                &layers.layers,
+                &mut notes,
+            )?;
+        }
         let fonts_header = read_stream(&mut container, "/EmbeddedFonts6/Header")?;
         let fonts6 = read_stream(&mut container, "/EmbeddedFonts6/Data")?;
         let fonts = fonts::read(
@@ -362,62 +388,6 @@ impl InputFormat for Altium {
                 notes.push(Note {
                     severity: Severity::Dropped,
                     message: format!("{what} ({} bytes in {path}) are not read yet", s.len),
-                });
-            }
-        }
-        // Account for partial source records and for streams outside the supported set.
-        for stream in streams.iter().filter(|s| s.len > 0) {
-            let path = stream.path.as_str();
-            if NOT_READ_YET.iter().any(|(p, _)| *p == path) {
-                continue;
-            }
-            if matches!(
-                path,
-                "/Board6/Data"
-                    | "/Components6/Data"
-                    | "/Nets6/Data"
-                    | "/Models/Data"
-                    | "/ModelsNoEmbed/Data"
-                    | "/Polygons6/Data"
-                    | "/Tracks6/Data"
-                    | "/Arcs6/Data"
-                    | "/Vias6/Data"
-                    | "/Fills6/Data"
-                    | "/Regions6/Data"
-                    | "/ComponentBodies6/Data"
-                    | "/Pads6/Data"
-                    | "/Texts6/Data"
-                    | "/Rules6/Data"
-            ) {
-                if let Some(data) = read_stream(&mut container, path)? {
-                    loss::partial(path, &data, &mut notes);
-                }
-            } else if matches!(
-                path,
-                "/WideStrings6/Data"
-                    | "/EmbeddedFonts6/Data"
-                    | "/EmbeddedFonts6/Header"
-                    | "/ShapeBasedRegions6/Data"
-                    | "/ShapeBasedComponentBodies6/Data"
-            ) || path
-                .strip_prefix("/Models/")
-                .is_some_and(|s| s.parse::<usize>().is_ok())
-            {
-                notes.push(Note {
-                    severity: Severity::Info,
-                    message: format!("1 partially represented stream in {path} ({} bytes): only referenced backing content is retained; source lookup data and unused content are not retained", stream.len),
-                });
-            } else {
-                notes.push(Note {
-                    severity: if path.ends_with("/Header") || path == "/FileHeader" {
-                        Severity::Info
-                    } else {
-                        Severity::Dropped
-                    },
-                    message: format!(
-                        "1 source stream {path} ({} bytes) is not represented in the board model",
-                        stream.len
-                    ),
                 });
             }
         }
@@ -502,6 +472,42 @@ mod tests {
             Altium.detect(b"text", Some("PcbDoc")),
             Detection::MaybeByName
         );
+        Ok(())
+    }
+
+    #[test]
+    fn declared_streams_share_one_budget() -> Result<(), Box<dyn std::error::Error>> {
+        let mut bytes = synthetic()?;
+        let name: Vec<u8> = "Data".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let offsets: Vec<_> = bytes
+            .windows(name.len())
+            .enumerate()
+            .filter_map(|(i, b)| (b == name).then_some(i))
+            .collect();
+        assert_eq!(offsets.len(), 2);
+        for at in offsets {
+            bytes
+                .get_mut(at + 120..at + 128)
+                .ok_or("short directory entry")?
+                .copy_from_slice(&(150u64 << 20).to_le_bytes());
+        }
+        assert!(list_streams(&bytes).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_declared_stream_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let mut bytes = synthetic()?;
+        let name: Vec<u8> = "Data".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let at = bytes
+            .windows(name.len())
+            .position(|b| b == name)
+            .ok_or("missing directory entry")?;
+        let size = bytes
+            .get_mut(at + 120..at + 128)
+            .ok_or("short directory entry")?;
+        size.copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(list_streams(&bytes).is_err());
         Ok(())
     }
 

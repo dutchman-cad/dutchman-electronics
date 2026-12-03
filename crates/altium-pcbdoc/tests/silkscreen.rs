@@ -74,7 +74,7 @@ fn a_line_on_top_overlay() -> Result<(), Box<dyn std::error::Error>> {
         None,
     )?;
     assert!(out.board.copper.is_empty());
-    assert!(out.notes.iter().all(accounting_note), "{:?}", out.notes);
+    assert!(out.notes.is_empty(), "{:?}", out.notes);
     Ok(())
 }
 
@@ -87,7 +87,7 @@ fn a_line_on_bottom_overlay() -> Result<(), Box<dyn std::error::Error>> {
         None,
     )?;
     assert!(out.board.copper.is_empty());
-    assert!(out.notes.iter().all(accounting_note), "{:?}", out.notes);
+    assert!(out.notes.is_empty(), "{:?}", out.notes);
     Ok(())
 }
 
@@ -142,7 +142,7 @@ fn an_arc_on_top_overlay_runs_from_30_to_300_degrees() -> Result<(), Box<dyn std
     );
     assert_eq!(*owner, None);
     assert!(out.board.copper.is_empty());
-    assert!(out.notes.iter().all(accounting_note), "{:?}", out.notes);
+    assert!(out.notes.is_empty(), "{:?}", out.notes);
     Ok(())
 }
 
@@ -157,7 +157,3 @@ fn boards_without_silkscreen_lines_have_no_graphics() -> Result<(), Box<dyn std:
     }
     Ok(())
 }
-
-#[path = "support/loss_notes.rs"]
-mod loss_notes;
-use loss_notes::accounting_note;

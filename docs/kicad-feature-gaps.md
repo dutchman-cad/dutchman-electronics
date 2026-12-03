@@ -39,7 +39,7 @@ its own arcs. No row of the other KiCad boards changes.
 | F.Paste-only SMD pad, diameter 3 | Dropped note: `1 pad(s) with no copper layer and no hole` | Paste-only area is 9*pi/4 = 7.068583471 mm²; STEP has no paste material |
 | NPTH with 3 mm copper and 1 mm drill | Copper annuli and hole read; no plating added | Annulus 2*pi mm² per side; no missing annulus or mask opening detected |
 | Locked rectangles and texts | Geometry retained; lock metadata receives a counted Info note | Lock does not change exported geometry |
-| Hidden footprint fields | Suppressed with a counted Info note; values used for text resolution | No exported field geometry |
+| Hidden footprint fields | Suppressed as saved; values used for text resolution without a loss note | No exported field geometry |
 | Board text visibility control `HIDDEN` | KiCad saves no hide flag for this board-text setting; the literal text remains visible | Both strings are exported; this is not evidence for hidden board-text support |
 | Mirrored multiline bold italic bottom text | Read, including saved 0.2 mm bold stroke | Bottom silk passes as above |
 | U1 without a model | Package Dropped note: `1 component(s) have no 3D model and are not in the package: U1` | No reference model exists; generic body inference remains outside this probe |
@@ -48,7 +48,7 @@ its own arcs. No row of the other KiCad boards changes.
 We count the one net-tie group and four locked objects as Info notes. They do not
 explain a STEP shape difference. We leave electrical-rule semantics for a separate
 model change. The [reader loss audit](reader-loss-audit.md) lists the record types
-and remaining source metadata, including hidden fields and editing rules.
+and the deliberate exclusion of bookkeeping and hidden display fields.
 
 ## Baseline layer totals
 

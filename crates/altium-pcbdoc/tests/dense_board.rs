@@ -35,7 +35,6 @@ fn the_dense_board_reads_without_a_warning_or_a_dropped_item(
     let bad: Vec<_> = out
         .notes
         .iter()
-        .filter(|n| !loss_notes::accounting_note(n))
         .filter(|n| n.severity != Severity::Info)
         .collect();
     assert!(bad.is_empty(), "{bad:?}");
@@ -210,6 +209,3 @@ fn its_silkscreen_has_every_designator_and_the_board_name() -> Result<(), Box<dy
     }
     Ok(())
 }
-
-#[path = "support/loss_notes.rs"]
-mod loss_notes;

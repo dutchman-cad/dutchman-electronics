@@ -271,12 +271,10 @@ fn shown_fields_are_texts_with_their_own_placement() {
     // The Reference fields are there as before (rows 21 and 29).
     assert_eq!(text_at(&o, "F.SilkS", 170.0, 120.0), "J1");
     assert_eq!(text_at(&o, "B.SilkS", 170.0, 150.0), "J2");
-    // Rows 39 and 43: the hidden SECRET fields stay undrawn; all six hidden fields are counted.
+    // Rows 39 and 43: the hidden SECRET fields are left out, without a note.
     assert!(!o.board.texts.iter().any(|t| t.content == "hidden"));
     assert!(
-        o.notes.iter().any(|n| n.severity == Severity::Info
-            && n.message
-                == "6 hidden footprint field(s) (not drawn; values used only for text resolution)"),
+        !o.notes.iter().any(|n| n.message.contains("hidden")),
         "{:?}",
         o.notes
     );

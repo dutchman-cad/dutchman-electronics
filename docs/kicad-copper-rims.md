@@ -168,3 +168,28 @@ unchanged geometry/volume and unrelated-layer counts.
 Strict Clippy passes for all command-package targets with warnings denied,
 and the package formatting check passes. The optional full Python discovery
 hit its 120-second limit; the targeted checks above were executed separately.
+
+### Preparing copper junction contours
+
+We prepare KiCad copper contours separately from the mask geometry. Straight
+strokes use the measured coarse stroke polygons; curved strokes use the
+0.005 mm approximation before the bounded chord and circle passes. We cut
+drills during those passes and add the independent pad contours afterward.
+We fit only connected components that contain a stroke; independent filled
+graphics and vias retain their source curves when their drills are cut. This preserves the raised
+pad geometry and leaves the other overlay kinds on their existing paths.
+
+Our CC0 all-features board exposes three separate effects. The bottom
+0.8 mm via joined to a 0.3 mm track needs two outer circular runs, not one.
+The top filled trapezoid's 0.2 mm border retains circles at its two acute
+corners, but not at its obtuse corners. The top 5 mm-radius, 0.25 mm-wide
+curved track retains one outer band circle of radius 5.125 mm and one
+fitted inner band circle of radius 4.879644 mm. Feeding finely sampled
+curves into the contour passes splits the outer circle; the measured coarse
+preparation retains it as one. The thicker 0.3 mm triangle border on our
+copper-shapes board still retains all three corner circles.
+
+These feature probes match both all-features copper counts: 50 on top and
+17 on bottom. We replace the earlier source-radius preservation assertion
+with the two measured band circles; the reference export, rather than the
+unprocessed source radius of 4.875 mm, supplies the inner-circle expectation.

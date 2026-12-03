@@ -96,10 +96,7 @@ fn filled_shapes_on_the_overlay_are_silkscreen_areas() -> Result<(), Box<dyn std
         );
     }
     assert!(
-        out.notes
-            .iter()
-            .filter(|n| !loss_notes::accounting_note(n))
-            .all(|n| n.severity != Severity::Dropped),
+        out.notes.iter().all(|n| n.severity != Severity::Dropped),
         "{:?}",
         out.notes
     );
@@ -155,7 +152,6 @@ fn a_moved_origin_moves_nothing() -> Result<(), Box<dyn std::error::Error>> {
     let extra: Vec<_> = moved
         .notes
         .iter()
-        .filter(|n| !loss_notes::accounting_note(n))
         .filter(|n| !plain.notes.contains(n))
         .collect();
     let [origin] = extra.as_slice() else {
@@ -221,10 +217,7 @@ fn a_cylinder_body_is_an_extruded_circle() -> Result<(), Box<dyn std::error::Err
     let c = m.color.ok_or("no color")?;
     assert_eq!((c.r, c.g, c.b, c.opacity), (128, 128, 128, Some(1.0)));
     assert!(
-        out.notes
-            .iter()
-            .filter(|n| !loss_notes::accounting_note(n))
-            .all(|n| !n.message.contains("3D bod")),
+        out.notes.iter().all(|n| !n.message.contains("3D bod")),
         "{:?}",
         out.notes
     );
@@ -254,10 +247,7 @@ fn a_sphere_body_is_read_as_a_sphere() -> Result<(), Box<dyn std::error::Error>>
     let c = m.color.ok_or("no color")?;
     assert_eq!((c.r, c.g, c.b, c.opacity), (128, 128, 128, Some(1.0)));
     assert!(
-        out.notes
-            .iter()
-            .filter(|n| !loss_notes::accounting_note(n))
-            .all(|n| !n.message.contains("3D bod")),
+        out.notes.iter().all(|n| !n.message.contains("3D bod")),
         "{:?}",
         out.notes
     );
@@ -322,10 +312,7 @@ fn a_part_keeps_every_body() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(((c.r, c.g, c.b), c.opacity), (rgb, Some(1.0)));
     }
     assert!(
-        out.notes
-            .iter()
-            .filter(|n| !loss_notes::accounting_note(n))
-            .all(|n| !n.message.contains("3D bod")),
+        out.notes.iter().all(|n| !n.message.contains("3D bod")),
         "{:?}",
         out.notes
     );
@@ -377,10 +364,7 @@ fn a_body_of_no_part_is_a_free_body() -> Result<(), Box<dyn std::error::Error>> 
     assert!((x0 - 30.0).abs() <= TOLERANCE && (y0 - 15.0).abs() <= TOLERANCE);
     assert!((x1 - 36.0).abs() <= TOLERANCE && (y1 - 15.0).abs() <= TOLERANCE);
     assert!(
-        out.notes
-            .iter()
-            .filter(|n| !loss_notes::accounting_note(n))
-            .all(|n| !n.message.contains("3D bod")),
+        out.notes.iter().all(|n| !n.message.contains("3D bod")),
         "{:?}",
         out.notes
     );
@@ -447,7 +431,6 @@ fn a_region_keeps_its_half_circles() -> Result<(), Box<dyn std::error::Error>> {
     assert!(
         out.notes
             .iter()
-            .filter(|n| !loss_notes::accounting_note(n))
             .all(|n| !n.message.contains("have arcs (in")),
         "{:?}",
         out.notes
@@ -496,10 +479,7 @@ fn a_component_body_keeps_its_half_circles() -> Result<(), Box<dyn std::error::E
     assert!((x0 + 0.4).abs() <= TOLERANCE && y0.abs() <= TOLERANCE);
     assert!((x1 - 0.4).abs() <= TOLERANCE && y1.abs() <= TOLERANCE);
     assert!(
-        out.notes
-            .iter()
-            .filter(|n| !loss_notes::accounting_note(n))
-            .all(|n| !n.message.contains("have arcs")),
+        out.notes.iter().all(|n| !n.message.contains("have arcs")),
         "{:?}",
         out.notes
     );
@@ -550,7 +530,6 @@ fn a_top_middle_bottom_pad_has_its_bottom_shape() -> Result<(), Box<dyn std::err
     let pad_notes: Vec<&str> = out
         .notes
         .iter()
-        .filter(|n| !loss_notes::accounting_note(n))
         .filter(|n| n.message.contains("pad(s)"))
         .map(|n| n.message.as_str())
         .collect();
@@ -597,10 +576,7 @@ fn a_hand_drawn_mask_opening_is_a_mask_opening() -> Result<(), Box<dyn std::erro
         .count();
     assert_eq!(regions, 1);
     assert!(
-        out.notes
-            .iter()
-            .filter(|n| !loss_notes::accounting_note(n))
-            .all(|n| n.severity != Severity::Dropped),
+        out.notes.iter().all(|n| n.severity != Severity::Dropped),
         "{:?}",
         out.notes
     );
@@ -640,6 +616,3 @@ fn overlapping_holes_are_both_read() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
-
-#[path = "support/loss_notes.rs"]
-mod loss_notes;

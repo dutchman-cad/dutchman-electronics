@@ -231,14 +231,7 @@ fn one_step_header_is_a_through_hole_part_with_its_step_model(
         (-5.08, 5.08)
     );
     assert_eq!(axis_range(&stored.step, 2).ok_or("no points")?, (-3.0, 8.5));
-    assert!(
-        out.notes
-            .iter()
-            .filter(|n| !loss_notes::accounting_note(n))
-            .all(accounting_note),
-        "{:?}",
-        out.notes
-    );
+    assert!(out.notes.is_empty(), "{:?}", out.notes);
     Ok(())
 }
 
@@ -260,10 +253,7 @@ fn one_linked_step_resistor_names_its_file_and_checksum() -> Result<(), Box<dyn 
     // Nothing is embedded, and nothing is left unexplained.
     assert!(out.models.is_empty());
     assert!(
-        out.notes
-            .iter()
-            .filter(|n| !loss_notes::accounting_note(n))
-            .all(|n| n.severity == Severity::Info),
+        out.notes.iter().all(|n| n.severity == Severity::Info),
         "{:?}",
         out.notes
     );
@@ -334,14 +324,7 @@ fn two_parts_share_one_embedded_model() -> Result<(), Box<dyn std::error::Error>
     };
     assert_eq!(stored.name, "box-1608.step");
     assert_eq!(x_range(&stored.step).ok_or("no points")?, (-0.8, 0.8));
-    assert!(
-        out.notes
-            .iter()
-            .filter(|n| !loss_notes::accounting_note(n))
-            .all(accounting_note),
-        "{:?}",
-        out.notes
-    );
+    assert!(out.notes.is_empty(), "{:?}", out.notes);
     Ok(())
 }
 
@@ -364,14 +347,7 @@ fn two_parts_with_two_embedded_models() -> Result<(), Box<dyn std::error::Error>
     assert_eq!(x_range(&centered.step).ok_or("no points")?, (-0.8, 0.8));
     assert_eq!(offset.name, "box-offset.step");
     assert_eq!(x_range(&offset.step).ok_or("no points")?, (0.0, 1.6));
-    assert!(
-        out.notes
-            .iter()
-            .filter(|n| !loss_notes::accounting_note(n))
-            .all(accounting_note),
-        "{:?}",
-        out.notes
-    );
+    assert!(out.notes.is_empty(), "{:?}", out.notes);
     Ok(())
 }
 
@@ -390,10 +366,7 @@ fn the_shape_based_copy_of_the_bodies_raises_no_note() -> Result<(), Box<dyn std
     ] {
         let out = read(name)?;
         assert!(
-            !out.notes
-                .iter()
-                .filter(|n| !loss_notes::accounting_note(n))
-                .any(|n| n.message.contains("ShapeBased")),
+            !out.notes.iter().any(|n| n.message.contains("ShapeBased")),
             "{name}: {:?}",
             out.notes
         );
@@ -431,15 +404,7 @@ fn an_extruded_body_has_its_color_and_opacity() -> Result<(), Box<dyn std::error
         (model.offset, model.rotation_deg),
         (gray_model.offset, gray_model.rotation_deg)
     );
-    assert!(
-        colored
-            .notes
-            .iter()
-            .filter(|n| !loss_notes::accounting_note(n))
-            .all(accounting_note),
-        "{:?}",
-        colored.notes
-    );
+    assert!(colored.notes.is_empty(), "{:?}", colored.notes);
     Ok(())
 }
 
@@ -450,7 +415,3 @@ fn a_step_model_has_no_body_color() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(model.color, None);
     Ok(())
 }
-
-#[path = "support/loss_notes.rs"]
-mod loss_notes;
-use loss_notes::accounting_note;
