@@ -29,4 +29,4 @@ four-layer, stroke-fonts, all-features.
 The files are written by Open CASCADE 7.9 inside Altium: the header names only 'Author' and
 'Open CASCADE'. Altium names each component's product by its designator, and some products by an
 8-digit number of its own, which changes with every export. A privacy scan of all 20 found no
-path, user name or licence data.
+path, user name or license data.
