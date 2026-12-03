@@ -2700,7 +2700,7 @@ fn read_stack(
         }
         if let Some(g) = general {
             if (total - g).abs() > 0.001 {
-                tally.add(Severity::Warning, format!("the stack-up adds up to {total:.3} mm but the board says {g:.3} mm; using the Cu/mask/dielectric sum {total:.3} mm"));
+                tally.add(Severity::Warning, format!("the stack-up adds up to {total:.3} mm but the board says {g:.3} mm; using {total:.3} mm as KiCad does"));
             }
         }
     } else {
