@@ -39,7 +39,11 @@ mod spatial;
 mod validity;
 use spatial::LocalOps;
 
-use geo::{Area, BooleanOps, Coord, Intersects, LineString, MultiPolygon, Polygon};
+use geo::{Area, BooleanOps, BoundingRect, Coord, Intersects, LineString, MultiPolygon, Polygon};
+use rstar::{
+    primitives::{GeomWithData, Rectangle},
+    RTree, AABB,
+};
 use serde_json::{json, Value};
 
 use crate::colors::{
@@ -597,8 +601,8 @@ fn drawn_region(
 #[derive(Default)]
 struct Pile {
     polygons: Vec<Polygon>,
-    /// Curved tracks retain their source curves until junction fitting supports them.
-    curved_tracks: bool,
+    /// Copper stroke polygons before the STEP contour passes, separate from mask geometry.
+    copper_strokes: Vec<(usize, Polygon)>,
     /// Letter outlines of TrueType texts: drawn like `polygons`, but not thinned.
     outlined: Vec<Polygon>,
     /// Raw KiCad silkscreen text strokes, united and then simplified as KiCad's STEP
@@ -628,6 +632,56 @@ impl Pile {
                 .cloned()
                 .collect(),
         ))
+    }
+
+    fn copper_union(&self) -> MultiPolygon {
+        let mut polygons = self.polygons.clone();
+        for (index, raw) in &self.copper_strokes {
+            if let Some(polygon) = polygons.get_mut(*index) {
+                *polygon = raw.clone();
+            }
+        }
+        polygons.extend(self.outlined.iter().cloned());
+        spatial::union(&MultiPolygon::new(polygons))
+    }
+
+    fn copper_outline(&self, drills: &MultiPolygon, geometry: &Geometry) -> MultiPolygon {
+        let envelope =
+            |r: geo::Rect| AABB::from_corners([r.min().x, r.min().y], [r.max().x, r.max().y]);
+        let strokes = RTree::bulk_load(
+            self.copper_strokes
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (_, p))| {
+                    p.bounding_rect().map(|r| {
+                        GeomWithData::new(
+                            Rectangle::from_corners([r.min().x, r.min().y], [r.max().x, r.max().y]),
+                            i,
+                        )
+                    })
+                })
+                .collect(),
+        );
+        let mut written = Vec::new();
+        for polygon in self.copper_union().0 {
+            let touches_stroke = polygon.bounding_rect().is_some_and(|bounds| {
+                strokes
+                    .locate_in_envelope_intersecting(&envelope(bounds))
+                    .any(|entry| {
+                        self.copper_strokes
+                            .get(entry.data)
+                            .is_some_and(|(_, p)| p.intersects(&polygon))
+                    })
+            });
+            let shape = MultiPolygon::new(vec![polygon]);
+            if touches_stroke {
+                written.extend(step_outline::step_outline(&shape, false, drills, geometry).0);
+            } else {
+                // Independent filled graphics and vias retain their source curves.
+                written.extend(shape.difference_fast(drills).0);
+            }
+        }
+        MultiPolygon::new(written)
     }
 
     /// The letter outlines alone, as one shape.
@@ -1804,7 +1858,31 @@ fn overlays_with_system_fonts_and_budget(
             } else {
                 &mut f.masked
             };
-            target.curved_tracks |= matches!(item, CopperItem::TrackArc { .. });
+            if kicad {
+                let raw: Vec<Polygon> = match item {
+                    CopperItem::Track {
+                        from, to, width, ..
+                    } => silk::raw_stroke(*from, *to, *width).into_iter().collect(),
+                    CopperItem::TrackArc {
+                        center,
+                        radius,
+                        start_deg,
+                        end_deg,
+                        width,
+                        ..
+                    } => silk::raw_arc_stroke(
+                        &geometry, *center, *radius, *start_deg, *end_deg, *width,
+                    ),
+                    _ => Vec::new(),
+                };
+                if raw.len() == shapes.len() {
+                    target.copper_strokes.extend(
+                        raw.into_iter()
+                            .enumerate()
+                            .map(|(i, p)| (target.polygons.len() + i, p)),
+                    );
+                }
+            }
             target.polygons.extend(shapes.iter().cloned());
             if let Some(open) = open {
                 // A pad whose opening cannot be drawn is opened as the pad itself.
@@ -2459,30 +2537,9 @@ fn overlays_with_system_fonts_and_budget(
                     0.0,
                     FLAT_COPPER_LIFT,
                     copper_thickness,
-                    if kicad && !f.masked.curved_tracks {
-                        let mut written = Vec::new();
-                        // Reconstruct drilled copper junctions before adding the raised pads.
-                        // Independent graphics keep their exact source curves.
-                        for polygon in f.masked.union().0 {
-                            if copper_cuts.intersects(&polygon) {
-                                written.extend(
-                                    step_outline::step_outline(
-                                        &MultiPolygon::new(vec![polygon]),
-                                        false,
-                                        &copper_cuts,
-                                        &geometry,
-                                    )
-                                    .0,
-                                );
-                            } else {
-                                written.extend(
-                                    MultiPolygon::new(vec![polygon])
-                                        .difference_fast(&copper_cuts)
-                                        .0,
-                                );
-                            }
-                        }
-                        MultiPolygon::new(written)
+                    if kicad && !f.masked.copper_strokes.is_empty() {
+                        f.masked
+                            .copper_outline(&copper_cuts, &geometry)
                             .union_fast(&f.bare.union().difference_fast(&copper_cuts))
                     } else {
                         copper_all

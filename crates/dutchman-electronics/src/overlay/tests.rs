@@ -5212,16 +5212,95 @@ fn drilled_copper_junction_keeps_both_fitted_outer_runs() {
     // The CC0 fixture joins a 0.8 mm via to a 0.3 mm bottom track here.
     // Its reference STEP has two outer circular runs, plus the separate bore.
     assert_eq!(junction.len(), 2);
-    // The top half-circle keeps its source radius; curved-track fitting is separate.
-    assert!(named(&list, "Copper top")["areas"]
+    assert!(junction
+        .iter()
+        .all(|arc| (arc["radius"].as_f64().unwrap() - 0.4).abs() < 0.005));
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn copper_contour_strokes_keep_filled_graphic_corners() {
+    use board_model::InputFormat;
+    let fixtures: &[(&[u8], &str, f64, f64, usize)] = &[
+        // The filled trapezoid's obtuse bottom corners remain straight in the
+        // reference STEP; only the two acute top corners carry circles.
+        (
+            include_bytes!("../../../kicad-pcb/tests/boards/k10-all-features.kicad_pcb"),
+            "Copper top",
+            154.0,
+            -148.5,
+            2,
+        ),
+        // The thicker 0.3 mm triangle stroke retains all three corner circles.
+        (
+            include_bytes!("../../../kicad-pcb/tests/boards/k10-copper-shapes.kicad_pcb"),
+            "Copper bottom",
+            144.5,
+            -107.0,
+            3,
+        ),
+    ];
+    for &(bytes, name, x, y, circles) in fixtures {
+        let outcome = kicad_pcb::KiCad.read(bytes).unwrap();
+        let (list, _) = super::kicad_overlays(
+            &outcome.board,
+            &outcome.fonts,
+            outcome.board.thickness.unwrap_or(1.6),
+            "Board",
+            Copper::All,
+            Mask::Conformal,
+        );
+        let arcs: Vec<_> = named(&list, name)["areas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|area| area["outer_arcs"].as_array().into_iter().flatten())
+            .filter(|arc| {
+                (arc["center"][0].as_f64().unwrap() - x).abs() < 4.1
+                    && (arc["center"][1].as_f64().unwrap() - y).abs() < 3.6
+            })
+            .collect();
+        assert_eq!(arcs.len(), circles, "{name} near ({x}, {y}): {arcs:?}");
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn curved_drilled_copper_keeps_two_band_circles() {
+    use board_model::InputFormat;
+    let outcome = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/k10-all-features.kicad_pcb"
+        ))
+        .unwrap();
+    let (list, _) = super::kicad_overlays(
+        &outcome.board,
+        &outcome.fonts,
+        1.51,
+        "Board",
+        Copper::All,
+        Mask::Conformal,
+    );
+    let band: Vec<_> = named(&list, "Copper top")["areas"]
         .as_array()
         .unwrap()
         .iter()
         .flat_map(|area| area["outer_arcs"].as_array().into_iter().flatten())
-        .any(|arc| (arc["radius"].as_f64().unwrap() - 4.875).abs() < 1e-9));
-    assert!(junction
-        .iter()
-        .all(|arc| (arc["radius"].as_f64().unwrap() - 0.4).abs() < 0.005));
+        .filter(|arc| {
+            (arc["center"][0].as_f64().unwrap() - 125.0).abs() < 0.05
+                && (arc["center"][1].as_f64().unwrap() + 145.0).abs() < 0.05
+        })
+        .collect();
+    // The CC0 fixture's 5 mm, 0.25 mm-wide arc exports an outer radius of
+    // 5.125 mm and a fitted inner radius of 4.879644 mm in the reference STEP.
+    assert_eq!(band.len(), 2, "{band:?}");
+    for radius in [5.125, 4.879644] {
+        assert!(
+            band.iter()
+                .any(|arc| (arc["radius"].as_f64().unwrap() - radius).abs() < 0.001),
+            "{band:?}"
+        );
+    }
 }
 
 #[test]
