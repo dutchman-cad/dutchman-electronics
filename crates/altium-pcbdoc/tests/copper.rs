@@ -47,7 +47,14 @@ fn one_track_has_one_top_layer_track() -> Result<(), Box<dyn std::error::Error>>
     assert!(near(to.x, 20.0) && near(to.y, 15.0), "{to:?}");
     assert!(near(*width, 0.5), "{width}");
     assert_eq!(net, &None);
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(
+        out.notes
+            .iter()
+            .filter(|n| !loss_notes::accounting_note(n))
+            .all(accounting_note),
+        "{:?}",
+        out.notes
+    );
     Ok(())
 }
 
@@ -152,7 +159,14 @@ fn one_via_is_1_mm_with_a_0_5_mm_hole() -> Result<(), Box<dyn std::error::Error>
     assert!(near(at.x, 25.0) && near(at.y, 15.0), "{at:?}");
     assert!(near(*diameter, 1.0), "{diameter}");
     assert!(near(*drill, 0.5), "{drill}");
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(
+        out.notes
+            .iter()
+            .filter(|n| !loss_notes::accounting_note(n))
+            .all(accounting_note),
+        "{:?}",
+        out.notes
+    );
     Ok(())
 }
 
@@ -185,7 +199,14 @@ fn one_plated_pad_is_plated_and_the_hole_is_not() -> Result<(), Box<dyn std::err
         "{drill:?}"
     );
     assert!(*plated);
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(
+        out.notes
+            .iter()
+            .filter(|n| !loss_notes::accounting_note(n))
+            .all(accounting_note),
+        "{:?}",
+        out.notes
+    );
 
     let hole = read("outline-with-hole.PcbDoc")?;
     let Some(CopperItem::Pad { plated, .. }) = only_pad(&hole) else {
@@ -225,7 +246,14 @@ fn one_rotated_pad_is_2_by_1_at_30_degrees() -> Result<(), Box<dyn std::error::E
         (drill.and_then(|h| h.round_diameter()), *plated),
         (None, false)
     );
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(
+        out.notes
+            .iter()
+            .filter(|n| !loss_notes::accounting_note(n))
+            .all(accounting_note),
+        "{:?}",
+        out.notes
+    );
     Ok(())
 }
 
@@ -280,7 +308,14 @@ fn one_bottom_track_is_on_the_bottom_layer() -> Result<(), Box<dyn std::error::E
     assert!(near(from.x, 10.0) && near(from.y, 15.0), "{from:?}");
     assert!(near(to.x, 20.0) && near(to.y, 15.0), "{to:?}");
     assert!(near(*width, 0.5), "{width}");
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(
+        out.notes
+            .iter()
+            .filter(|n| !loss_notes::accounting_note(n))
+            .all(accounting_note),
+        "{:?}",
+        out.notes
+    );
     Ok(())
 }
 
@@ -306,7 +341,14 @@ fn one_arc_is_a_quarter_circle_of_radius_5() -> Result<(), Box<dyn std::error::E
     assert!(near(*start_deg, 0.0) && near(*end_deg, 90.0));
     assert!(near(*width, 0.5), "{width}");
     assert_eq!(net, &None);
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(
+        out.notes
+            .iter()
+            .filter(|n| !loss_notes::accounting_note(n))
+            .all(accounting_note),
+        "{:?}",
+        out.notes
+    );
     Ok(())
 }
 
@@ -345,7 +387,14 @@ fn one_fill_is_a_10_by_10_top_layer_region() -> Result<(), Box<dyn std::error::E
     let (layer, corners) = only_region(&out).ok_or("expected exactly one region")?;
     assert_eq!(layer, "Top Layer");
     assert!(same_corners(&corners, &SQUARE_20_30), "{corners:?}");
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(
+        out.notes
+            .iter()
+            .filter(|n| !loss_notes::accounting_note(n))
+            .all(accounting_note),
+        "{:?}",
+        out.notes
+    );
     Ok(())
 }
 
@@ -359,6 +408,7 @@ fn one_region_is_a_10_by_10_top_layer_region() -> Result<(), Box<dyn std::error:
     assert!(
         out.notes
             .iter()
+            .filter(|n| !loss_notes::accounting_note(n))
             .all(|n| n.message.contains("/ShapeBasedRegions6/Data")),
         "{:?}",
         out.notes
@@ -382,6 +432,7 @@ fn one_pour_reads_its_poured_copper() -> Result<(), Box<dyn std::error::Error>> 
     assert!(
         out.notes
             .iter()
+            .filter(|n| !loss_notes::accounting_note(n))
             .any(|n| n.message.contains("copper of a polygon pour")),
         "{:?}",
         out.notes
@@ -399,7 +450,10 @@ fn the_shape_based_copy_of_the_regions_raises_no_note() -> Result<(), Box<dyn st
     ] {
         let out = read(name)?;
         assert!(
-            !out.notes.iter().any(|n| n.message.contains("ShapeBased")),
+            !out.notes
+                .iter()
+                .filter(|n| !loss_notes::accounting_note(n))
+                .any(|n| n.message.contains("ShapeBased")),
             "{name}: {:?}",
             out.notes
         );
@@ -468,7 +522,14 @@ fn four_layer_has_inner_layers_with_a_track_each() -> Result<(), Box<dyn std::er
     };
     assert!(near(at.x, 30.0) && near(at.y, 15.0), "{at:?}");
     assert!(near(*diameter, 0.6) && near(*drill, 0.3));
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(
+        out.notes
+            .iter()
+            .filter(|n| !loss_notes::accounting_note(n))
+            .all(accounting_note),
+        "{:?}",
+        out.notes
+    );
     Ok(())
 }
 
@@ -513,6 +574,7 @@ fn small_board_pours_hand_over_their_holes() -> Result<(), Box<dyn std::error::E
     let warnings: Vec<&str> = out
         .notes
         .iter()
+        .filter(|n| !loss_notes::accounting_note(n))
         .filter(|n| n.severity == board_model::Severity::Warning)
         .map(|n| n.message.as_str())
         .collect();
@@ -663,9 +725,14 @@ fn pad_shapes_has_rounded_rectangles_and_octagons() -> Result<(), Box<dyn std::e
     let warnings: Vec<&str> = out
         .notes
         .iter()
+        .filter(|n| !loss_notes::accounting_note(n))
         .filter(|n| n.severity == board_model::Severity::Warning)
         .map(|n| n.message.as_str())
         .collect();
     assert!(warnings.is_empty(), "{warnings:?}");
     Ok(())
 }
+
+#[path = "support/loss_notes.rs"]
+mod loss_notes;
+use loss_notes::accounting_note;

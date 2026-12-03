@@ -18,6 +18,7 @@ mod components;
 mod container;
 mod copper;
 mod fonts;
+mod loss;
 mod mask;
 mod models;
 mod planes;
@@ -361,6 +362,62 @@ impl InputFormat for Altium {
                 notes.push(Note {
                     severity: Severity::Dropped,
                     message: format!("{what} ({} bytes in {path}) are not read yet", s.len),
+                });
+            }
+        }
+        // Account for partial source records and for streams outside the supported set.
+        for stream in streams.iter().filter(|s| s.len > 0) {
+            let path = stream.path.as_str();
+            if NOT_READ_YET.iter().any(|(p, _)| *p == path) {
+                continue;
+            }
+            if matches!(
+                path,
+                "/Board6/Data"
+                    | "/Components6/Data"
+                    | "/Nets6/Data"
+                    | "/Models/Data"
+                    | "/ModelsNoEmbed/Data"
+                    | "/Polygons6/Data"
+                    | "/Tracks6/Data"
+                    | "/Arcs6/Data"
+                    | "/Vias6/Data"
+                    | "/Fills6/Data"
+                    | "/Regions6/Data"
+                    | "/ComponentBodies6/Data"
+                    | "/Pads6/Data"
+                    | "/Texts6/Data"
+                    | "/Rules6/Data"
+            ) {
+                if let Some(data) = read_stream(&mut container, path)? {
+                    loss::partial(path, &data, &mut notes);
+                }
+            } else if matches!(
+                path,
+                "/WideStrings6/Data"
+                    | "/EmbeddedFonts6/Data"
+                    | "/EmbeddedFonts6/Header"
+                    | "/ShapeBasedRegions6/Data"
+                    | "/ShapeBasedComponentBodies6/Data"
+            ) || path
+                .strip_prefix("/Models/")
+                .is_some_and(|s| s.parse::<usize>().is_ok())
+            {
+                notes.push(Note {
+                    severity: Severity::Info,
+                    message: format!("1 partially represented stream in {path} ({} bytes): only referenced backing content is retained; source lookup data and unused content are not retained", stream.len),
+                });
+            } else {
+                notes.push(Note {
+                    severity: if path.ends_with("/Header") || path == "/FileHeader" {
+                        Severity::Info
+                    } else {
+                        Severity::Dropped
+                    },
+                    message: format!(
+                        "1 source stream {path} ({} bytes) is not represented in the board model",
+                        stream.len
+                    ),
                 });
             }
         }

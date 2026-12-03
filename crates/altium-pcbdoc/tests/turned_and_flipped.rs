@@ -141,7 +141,7 @@ fn the_rotated_fill_is_turned_30_degrees_about_its_center() -> Result<(), Box<dy
         got.iter().map(|p| p.0).fold(f64::MIN, f64::max),
         31.830
     ));
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(out.notes.iter().all(accounting_note), "{:?}", out.notes);
     Ok(())
 }
 
@@ -360,3 +360,7 @@ fn a_model_tilted_about_y_and_turned_on_its_part() -> Result<(), Box<dyn std::er
         30.0,
     )
 }
+
+#[path = "support/loss_notes.rs"]
+mod loss_notes;
+use loss_notes::accounting_note;

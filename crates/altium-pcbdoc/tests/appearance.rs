@@ -52,7 +52,7 @@ fn a_blue_solder_mask() -> Result<(), Box<dyn std::error::Error>> {
         out.board.appearance,
         both_sides(rgba(17, 85, 204, 0.6), rgba(s.0, s.1, s.2, 1.0))
     );
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(out.notes.iter().all(accounting_note), "{:?}", out.notes);
     Ok(())
 }
 
@@ -64,7 +64,7 @@ fn a_yellow_silkscreen() -> Result<(), Box<dyn std::error::Error>> {
         out.board.appearance,
         both_sides(rgba(m.0, m.1, m.2, 0.6), rgba(255, 255, 0, 1.0))
     );
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(out.notes.iter().all(accounting_note), "{:?}", out.notes);
     Ok(())
 }
 
@@ -77,7 +77,11 @@ fn finish_on_both_sides(
     let a = &out.board.appearance;
     assert_eq!(a.top_finish.as_ref(), Some(want), "{name}");
     assert_eq!(a.bottom_finish.as_ref(), Some(want), "{name}");
-    assert!(out.notes.is_empty(), "{name}: {:?}", out.notes);
+    assert!(
+        out.notes.iter().all(accounting_note),
+        "{name}: {:?}",
+        out.notes
+    );
     Ok(())
 }
 
@@ -114,3 +118,7 @@ fn boards_without_a_finish_layer_have_none() -> Result<(), Box<dyn std::error::E
     assert_eq!(out.board.appearance.bottom_finish, None);
     Ok(())
 }
+
+#[path = "support/loss_notes.rs"]
+mod loss_notes;
+use loss_notes::accounting_note;

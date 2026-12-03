@@ -216,7 +216,7 @@ fn the_track_on_one_net_belongs_to_gnd() -> Result<(), Box<dyn std::error::Error
         return Err(format!("expected one track, got {:?}", out.board.copper).into());
     };
     assert_eq!(net.as_deref(), Some("GND"));
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(out.notes.iter().all(accounting_note), "{:?}", out.notes);
     Ok(())
 }
 
@@ -229,3 +229,7 @@ fn a_track_without_a_net_has_none() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(*net, None);
     Ok(())
 }
+
+#[path = "support/loss_notes.rs"]
+mod loss_notes;
+use loss_notes::accounting_note;

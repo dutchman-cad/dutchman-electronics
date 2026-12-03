@@ -63,7 +63,14 @@ fn empty_outline_is_50_by_30_and_1_6_thick() -> Result<(), Box<dyn std::error::E
     assert!(out.board.outline.cutouts.is_empty());
     let t = out.board.thickness.ok_or("no thickness")?;
     assert!((t - 1.6).abs() <= TOLERANCE, "thickness {t}");
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(
+        out.notes
+            .iter()
+            .filter(|n| !loss_notes::accounting_note(n))
+            .all(accounting_note),
+        "{:?}",
+        out.notes
+    );
     Ok(())
 }
 
@@ -81,6 +88,7 @@ fn outline_with_hole_has_the_10_by_10_cutout() -> Result<(), Box<dyn std::error:
     assert!(
         out.notes
             .iter()
+            .filter(|n| !loss_notes::accounting_note(n))
             .all(|n| n.message.contains("/ShapeBasedRegions6/Data")),
         "{:?}",
         out.notes
@@ -265,7 +273,14 @@ fn outline_with_arcs_has_rounded_corners_and_a_round_cutout(
     }
     let t = out.board.thickness.ok_or("no thickness")?;
     assert!((t - 1.6).abs() <= TOLERANCE, "thickness {t}");
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(
+        out.notes
+            .iter()
+            .filter(|n| !loss_notes::accounting_note(n))
+            .all(accounting_note),
+        "{:?}",
+        out.notes
+    );
     Ok(())
 }
 
@@ -306,6 +321,17 @@ fn outline_with_notch_has_convex_and_concave_arcs() -> Result<(), Box<dyn std::e
         );
     }
     assert!(out.board.outline.cutouts.is_empty());
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(
+        out.notes
+            .iter()
+            .filter(|n| !loss_notes::accounting_note(n))
+            .all(accounting_note),
+        "{:?}",
+        out.notes
+    );
     Ok(())
 }
+
+#[path = "support/loss_notes.rs"]
+mod loss_notes;
+use loss_notes::accounting_note;

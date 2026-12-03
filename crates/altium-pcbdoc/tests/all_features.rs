@@ -81,7 +81,7 @@ fn only_the_known_gaps_are_warned_about() -> Result<(), Box<dyn std::error::Erro
     let unexpected: Vec<&str> = out
         .notes
         .iter()
-        .filter(|n| n.severity != Severity::Info)
+        .filter(|n| n.severity != Severity::Info && !loss_notes::accounting_note(n))
         .map(|n| n.message.as_str())
         .filter(|m| !known.iter().any(|k| m.starts_with(k)))
         .collect();
@@ -1362,3 +1362,6 @@ fn the_square_hole_pad_and_the_planes_round_step_15() -> Result<(), Box<dyn std:
             .starts_with("3 pad(s) with a slot or square hole are kept clear")));
     Ok(())
 }
+
+#[path = "support/loss_notes.rs"]
+mod loss_notes;

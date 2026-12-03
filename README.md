@@ -59,6 +59,12 @@ The "neutral board model" is plain Rust types in `crates/board-model`: outline, 
 
 Each further format is one new crate that fills the same model.
 
+Reader notes count partially represented source records as well as dropped objects.
+They include KiCad net-tie groups, locked flags and hidden fields; Altium source
+fields and unread streams; and Circuit JSON source/schematic elements, unnamed
+components and unretained fields. Existing notes still identify geometry losses
+and approximations. See the [record-by-record loss audit](docs/reader-loss-audit.md).
+
 
 When drilled holes surround an island of laminate, we keep that island as a
 separate exact substrate solid. For a merged opening containing a slot or square,

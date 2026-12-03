@@ -45,7 +45,7 @@ fn one_text_is_test_on_top_overlay() -> Result<(), Box<dyn std::error::Error>> {
         "{:?}",
         t.font
     );
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(out.notes.iter().all(accounting_note), "{:?}", out.notes);
     Ok(())
 }
 
@@ -112,7 +112,8 @@ fn one_ttf_text_is_read_like_a_stroke_text_with_a_font_note(
         }
     );
     assert!(out.fonts.is_empty());
-    let [note] = out.notes.as_slice() else {
+    let diagnostics: Vec<_> = out.notes.iter().filter(|n| !accounting_note(n)).collect();
+    let [note] = diagnostics.as_slice() else {
         return Err(format!("expected one note, got {:?}", out.notes).into());
     };
     assert_eq!(note.severity, Severity::Info);
@@ -174,7 +175,7 @@ fn check_dejavu(
             italic,
         }
     );
-    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    assert!(out.notes.iter().all(accounting_note), "{:?}", out.notes);
     let [font] = out.fonts.as_slice() else {
         return Err(format!("expected one font, got {}", out.fonts.len()).into());
     };
@@ -367,3 +368,7 @@ fn empty_texts_are_left_out_and_the_board_still_reads() -> Result<(), Box<dyn st
     );
     Ok(())
 }
+
+#[path = "support/loss_notes.rs"]
+mod loss_notes;
+use loss_notes::accounting_note;

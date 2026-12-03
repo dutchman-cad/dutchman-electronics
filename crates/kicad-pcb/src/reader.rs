@@ -69,6 +69,106 @@ impl Tally {
     }
 }
 
+/// Count editor and electrical data separately from the geometry it accompanies.
+fn audit_metadata(node: &Node, tally: &mut Tally) {
+    if let Some(kind) = node.head().filter(|h| {
+        matches!(
+            *h,
+            "footprint"
+                | "module"
+                | "pad"
+                | "segment"
+                | "arc"
+                | "via"
+                | "zone"
+                | "gr_line"
+                | "gr_arc"
+                | "gr_circle"
+                | "gr_rect"
+                | "gr_poly"
+                | "gr_curve"
+                | "gr_text"
+                | "fp_line"
+                | "fp_arc"
+                | "fp_circle"
+                | "fp_rect"
+                | "fp_poly"
+                | "fp_curve"
+                | "fp_text"
+                | "model"
+        )
+    }) {
+        tally.add(Severity::Info, format!("partially represented {kind} record(s) (geometry and display attributes are used; source editing and rule data are not retained)"));
+    }
+    if node.has_flag("locked") || node.child("locked").is_some() {
+        tally.add(
+            Severity::Info,
+            "locked flag(s) (editor state is not retained)",
+        );
+    }
+    if node.head() == Some("net_tie_pad_groups") {
+        for _ in node.args() {
+            tally.add(
+                Severity::Info,
+                "net-tie pad group(s) (electrical grouping is not retained)",
+            );
+        }
+    }
+    for item in node.args() {
+        match item.head() {
+            Some(
+                "uuid"
+                | "tstamp"
+                | "path"
+                | "sheetname"
+                | "sheetfile"
+                | "descr"
+                | "tags"
+                | "solder_paste_margin"
+                | "solder_paste_margin_ratio"
+                | "clearance"
+                | "zone_connect"
+                | "thermal_width"
+                | "thermal_gap"
+                | "teardrops"
+                | "remove_unused_layers"
+                | "keep_end_layers",
+            ) => tally.add(
+                Severity::Info,
+                format!(
+                    "{} field(s) (source metadata is not retained)",
+                    item.head().unwrap_or_default()
+                ),
+            ),
+            Some("duplicate_pad_numbers_are_jumpers" | "embedded_fonts")
+                if matches!(node.head(), Some("footprint" | "module")) =>
+            {
+                tally.add(
+                    Severity::Info,
+                    format!(
+                        "{} footprint setting(s) (source metadata is not retained)",
+                        item.head().unwrap_or_default()
+                    ),
+                )
+            }
+            Some("attr") => {
+                for flag in item.args().iter().filter_map(Node::text) {
+                    if flag != "dnp" {
+                        tally.add(
+                            Severity::Info,
+                            format!("footprint attribute(s) {flag} (not retained)"),
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+        if item.head().is_some() {
+            audit_metadata(item, tally);
+        }
+    }
+}
+
 /// Which face and kind a canonical layer name has.
 fn classify(name: &str) -> (LayerKind, Option<Side>) {
     let side = if name.starts_with("F.") {
@@ -1167,9 +1267,11 @@ impl Reader {
                 "pad" => self.pad(item, &frame, owner, footprint_margin),
                 "property" => {
                     // Every field that is shown is a text, through the same path as any other;
-                    // a hidden field is left out without a note (most footprints hide their
-                    // Datasheet and Description).
+                    // hidden fields retain their values for text resolution, without ink.
                     let hidden = item.has_flag("hide") || item.is_yes("hide");
+                    if hidden {
+                        self.tally.add(Severity::Info, "hidden footprint field(s) (not drawn; values used only for text resolution)");
+                    }
                     if let (Some(spot), Some(text), false) =
                         (Self::text_spot(item), item.str_at(1), hidden)
                     {
@@ -1196,7 +1298,33 @@ impl Reader {
                     "footprint zone(s) omitted to match KiCad STEP export",
                 ),
                 "zone" => self.zone(item),
-                _ => {}
+                "at"
+                | "layer"
+                | "model"
+                | "attr"
+                | "variant"
+                | "solder_mask_margin"
+                | "net_tie_pad_groups"
+                | "duplicate_pad_numbers_are_jumpers"
+                | "embedded_fonts"
+                | "locked"
+                | "uuid"
+                | "tstamp"
+                | "path"
+                | "sheetname"
+                | "sheetfile"
+                | "descr"
+                | "tags"
+                | "solder_paste_margin"
+                | "solder_paste_margin_ratio"
+                | "clearance"
+                | "zone_connect"
+                | "thermal_width"
+                | "thermal_gap" => {}
+                other => self.tally.add(
+                    Severity::Dropped,
+                    format!("footprint item(s) of kind \"{other}\" (not read)"),
+                ),
             }
         }
 
@@ -2319,6 +2447,7 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
         shown_layer_names: shown_layer_names(root),
         variant_entries: Vec::new(),
     };
+    audit_metadata(root, &mut r.tally);
     let mut font_notes = Vec::new();
     r.embedded = crate::fonts::read(root, &mut font_notes);
     r.fonts_unused = vec![true; r.embedded.len()];
@@ -2331,7 +2460,11 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
         match head {
             "version" | "generator" | "generator_version" | "general" | "paper" | "title_block"
             | "layers" | "setup" | "net" | "embedded_fonts" | "embedded_files" | "uuid"
-            | "property" | "variants" => {}
+            | "property" | "variants" => {
+                if head != "uuid" {
+                    r.tally.add(Severity::Info, format!("{head} record(s) (only modeled values are retained; remaining source settings are not retained)"));
+                }
+            }
             "footprint" | "module" => r.footprint(item),
             "segment" => r.segment(item),
             "arc" => r.track_arc(item),

@@ -24,6 +24,7 @@ fn dropped(out: &ReadOutcome) -> Vec<&str> {
     let mut d: Vec<&str> = out
         .notes
         .iter()
+        .filter(|n| !loss_notes::accounting_note(n))
         .filter(|n| n.severity == Severity::Dropped)
         .map(|n| n.message.as_str())
         .collect();
@@ -106,3 +107,6 @@ fn a_parts_outline_on_a_mechanical_pair_follows_it_to_the_bottom(
     }
     Ok(())
 }
+
+#[path = "support/loss_notes.rs"]
+mod loss_notes;

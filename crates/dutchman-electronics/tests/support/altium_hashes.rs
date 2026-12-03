@@ -22,6 +22,9 @@ pub fn hashes() -> Result<BTreeMap<String, BTreeMap<String, String>>, Box<dyn st
     let mut paths = Vec::new();
     boards(&root, &mut paths)?;
     paths.sort();
+    let derivation: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../docs/altium-loss-note-derivation.json"
+    ))?;
     let mut result = BTreeMap::new();
     for path in paths {
         let relative = path
@@ -53,6 +56,7 @@ pub fn hashes() -> Result<BTreeMap<String, BTreeMap<String, String>>, Box<dyn st
         ] {
             let mut pkg = package::build_selected(&path, &bytes, &[], &[], &selection)
                 .map_err(|e| format!("{relative}/{mode}: {e}"))?;
+            verify_note_derivation(&pkg.manifest, &format!("{relative}/{mode}"), &derivation)?;
             let manifest = serde_json::to_vec_pretty(&pkg.manifest)?;
             // ALTIUM_DUMP_DIR keeps each manifest so a platform difference can be read, not
             // only seen as a changed hash (CI uploads it when the identity test fails).
@@ -72,4 +76,63 @@ pub fn hashes() -> Result<BTreeMap<String, BTreeMap<String, String>>, Box<dyn st
         }
     }
     Ok(result)
+}
+
+/// Removing exactly the declared added notes must reproduce the previous manifest byte for byte.
+fn verify_note_derivation(
+    manifest: &serde_json::Value,
+    package: &str,
+    derivation: &serde_json::Value,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let proof = derivation
+        .get("packages")
+        .and_then(|p| p.get(package))
+        .ok_or("missing package derivation")?;
+    let note_set = proof
+        .get("added_notes")
+        .and_then(|a| a.get("note_set"))
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing note set name")?;
+    let additions = derivation
+        .get("note_sets")
+        .and_then(|s| s.get(note_set))
+        .and_then(serde_json::Value::as_array)
+        .ok_or("missing note set")?;
+    let mut original = manifest.clone();
+    let notes = original
+        .get_mut("notes")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or("missing notes")?;
+    let mut indices = std::collections::BTreeSet::new();
+    for addition in additions {
+        let index = usize::try_from(
+            addition
+                .get("index")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or("missing note index")?,
+        )?;
+        let note = notes.get(index).ok_or("added note index outside notes")?;
+        assert_eq!(note.get("message"), addition.get("message"), "{package}");
+        assert_eq!(note.get("severity"), addition.get("severity"), "{package}");
+        assert!(indices.insert(index), "duplicate note index in {package}");
+    }
+    let mut index = 0usize;
+    notes.retain(|_| {
+        let keep = !indices.contains(&index);
+        index = index.saturating_add(1);
+        keep
+    });
+    let old = proof
+        .get("old_manifest_sha256")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing previous manifest hash")?;
+    assert_eq!(
+        format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec_pretty(&original)?)
+        ),
+        old,
+        "non-note manifest field or existing note changed in {package}"
+    );
+    Ok(())
 }
