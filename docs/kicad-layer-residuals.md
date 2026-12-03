@@ -55,8 +55,10 @@ The remaining silkscreen text rows have these causes:
   circles over the dot start and end. Where KiCad adds them depends on how its
   stroke ends round to whole nanometers: uniting five plain graphic segments of
   the same diamond in KiCad gives 32 vertices, and moving one stroke end by
-  1 nm gives 24. Our placement is not exact to the nanometer, so we do not
-  reproduce these vertices.
+  1 nm gives 24. Endpoint placement and the measured caps now match exactly,
+  but the union remains unresolved. An exact rational union followed by nearest
+  nanometer rounding shares only 28 of the recorded 36 dot vertices; final
+  truncation shares 34. See the [exact-intersection counterexample](kicad-union-nm.md#exact-intersection-counterexample-after-the-cap-fixes).
 
 The embedded-font row now passes with fixed nominal TrueType hinting and
 adaptive quadratic sampling. Its worst boundary difference falls from
@@ -64,7 +66,7 @@ adaptive quadratic sampling. Its worst boundary difference falls from
 to 0.117895%. The full comparison is 337 PASS / 5 FAIL over 342 rows, without losing a
 passing row. We record the derivation and the unresolved stricter probe target in the [font sweep](kicad-embedded-font-probes.md).
 
-The two copper rows, pad-arcs top and k10-text-vars top, come from KiCad's STEP export fitting its own polygons back into circles: on pad-arcs it replaces the top rings' 1.35 mm outer edge with a smaller, off-center circle (its solder mask keeps the whole ring), and on k10-text-vars it joins the straight strokes of a "u" into one 0.433996 mm circle. [The ring probes](kicad-ring-fit-probes.md) isolate the first and record the second; we keep the geometry the file describes.
+The two copper rows, pad-arcs top and k10-text-vars top, come from KiCad's STEP export fitting its own polygons back into circles: on pad-arcs it replaces the top rings' 1.35 mm outer edge with a smaller, off-center circle (its solder mask keeps the whole ring), and on k10-text-vars it joins the straight strokes of a "u" into one 0.433996 mm circle. [The ring probes](kicad-ring-fit-probes.md) isolate the first and record the second. Our [copper writer measurements](kicad-copper-outline.md) show that the silkscreen rules reproduce the text circle but cannot reproduce the pad rings: copper STEP retains a seam vertex that the silkscreen chord pass removes. We keep production copper unchanged until a measured rule preserves the passing rows.
 
 We still see custom-pad ring fragments, offset fits, and outer pad rims counted
 at two package heights. See [the geometry measurements](kicad-padstack-zone.md),
@@ -140,3 +142,16 @@ three stroke-text rows remain unresolved. Our [nanometer measurements](kicad-uni
 record stroke ends, cap rounding differences and crossing vertices confirmed
 in the reference STEP. Final coordinate rounding alone does not establish
 KiCad's placement or union behavior.
+
+
+## Written ink annotation follow-up (measurement pending)
+
+We now retain the existing ink writer's arc/line ownership through contour
+capture and bottom-worker transfer; see the
+[annotation audit](kicad-rim-count-audit.md#written-ink-edge-ownership-measurement-pending).
+This addresses annotation inference on already-written ink, without adding
+polygon refits or dropping valid rims at repeated pad heights. The comparison
+could not start immediately, so the counts above remain the last measured
+baseline: 45 circular-edge mismatches and 337 PASS / 5 FAIL area/distance
+rows. Updated counts, unchanged area/distance status, and Altium byte identity
+remain to be validated; we claim no measured reduction for this follow-up.

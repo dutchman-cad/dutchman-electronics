@@ -739,26 +739,32 @@ fn a_tall_slot_turned_a_quarter_lies_along_x() {
 }
 
 #[test]
-fn silkscreen_is_not_printed_over_holes_or_pads() {
-    let line = Graphic::Line {
-        layer: 3,
-        from: p(0.0, 0.0),
-        to: p(10.0, 0.0),
-        width: 0.2,
-        owner: None,
-    };
-    let via = CopperItem::Via {
-        at: p(5.0, 0.0),
-        diameter: 1.0,
-        drill: 0.5,
-        tented: [None, None],
-        mask_expansion: [None, None],
-        layers: None,
-    };
-    let (list, _) = overlays(&board(vec![via], vec![line]), 1.6, "Board");
-    let o = &whole(&list, "Silkscreen top");
-    assert!(!covers(o, 5.0, 0.0), "the drill is open");
-    assert!(covers(o, 1.0, 0.0));
+fn silkscreen_is_cut_only_over_open_vias() {
+    for tented in [None, Some(true), Some(false)] {
+        let line = Graphic::Line {
+            layer: 3,
+            from: p(0.0, 0.0),
+            to: p(10.0, 0.0),
+            width: 0.2,
+            owner: None,
+        };
+        let via = CopperItem::Via {
+            at: p(5.0, 0.0),
+            diameter: 1.0,
+            drill: 0.5,
+            tented: [tented; 2],
+            mask_expansion: [None, None],
+            layers: None,
+        };
+        let (list, _) = overlays(&board(vec![via], vec![line]), 1.6, "Board");
+        let o = &whole(&list, "Silkscreen top");
+        // Unspecified tenting defaults to covered. Only an explicitly open side
+        // cuts ink, both at the drill and at the surrounding mask opening.
+        for x in [5.0, 5.4] {
+            assert_eq!(covers(o, x, 0.0), tented != Some(false), "{tented:?} x={x}");
+        }
+        assert!(covers(o, 1.0, 0.0));
+    }
 }
 
 /// A bare 1 x 1 SMD pad at (5, 0) on `layer`.
@@ -2255,9 +2261,9 @@ fn inner_rings_are_only_on_the_layers_in_the_span() {
 fn a_blind_via_drill_cuts_only_the_faces_and_inner_layers_its_span_reaches() {
     // Four copper layers (top, In1 at depth 0.5, In2 at 1.0, bottom) and a blind via from the top
     // to In1 at (5, 5), drill 0.5. A copper pour covers In2 (a 10 x 10 square, 100 mm2) and a
-    // silkscreen line along y = 5 runs on both faces (bottom silkscreen on layer 4). The via's
-    // drill must not punch In2 (area stays 100) and must not cut the bottom silkscreen, which the
-    // via does not reach, but cuts the top silkscreen (0.5 mm of the line, 0.2 wide: 0.1 less).
+    // silkscreen line along y = 5 runs on both faces (layers 4 and 5). The drill must not
+    // punch In2 (area stays 100) or cut bottom ink. A tented top keeps its ink too; an open top
+    // cuts it. Expansion -0.4 is clamped to the drill radius (0.25), isolating the drill cut.
     let layer = |name: &str, kind, side, depth: Option<f64>| Layer {
         name: name.into(),
         kind,
@@ -2289,14 +2295,48 @@ fn a_blind_via_drill_cuts_only_the_faces_and_inner_layers_its_span_reaches() {
         contour: square(0.0, 0.0, 10.0, 10.0),
         holes: vec![],
     });
-    let (list, _) = super::overlays(&b, &[], 1.6, "Board", Copper::All);
-    let in2 = area(named(&list, "Copper In2.Cu"));
-    assert!((in2 - 100.0).abs() < 1e-5, "{in2}");
-    let top = area(&whole(&list, "Silkscreen top"));
-    let bottom = area(&whole(&list, "Silkscreen bottom"));
-    // The line is 10 x 0.2 = 2 mm2 (round ends add pi * 0.01 = 0.0314 each pair); the drill, 0.5
-    // wide, takes about 0.5 * 0.2 = 0.1 from the top one only.
-    assert!((bottom - top - 0.1).abs() < 0.02, "{top} {bottom}");
+    for tented in [true, false] {
+        if let CopperItem::Via {
+            tented: flags,
+            mask_expansion,
+            ..
+        } = &mut b.copper[0]
+        {
+            *flags = [Some(tented); 2];
+            *mask_expansion = [Some(-0.4); 2];
+        }
+        for mode in [Mask::Flat, Mask::Conformal] {
+            let (list, _) = super::overlays_with_mask(&b, &[], 1.6, "Board", Copper::All, mode);
+            let in2 = area(named(&list, "Copper In2.Cu"));
+            assert!((in2 - 100.0).abs() < 1e-5, "{in2}");
+            let top_silk = whole(&list, "Silkscreen top");
+            let bottom_silk = whole(&list, "Silkscreen bottom");
+            let top = area(&top_silk);
+            let bottom = area(&bottom_silk);
+            assert_eq!(covers(&top_silk, 5.0, 5.0), tented, "{mode:?}");
+            assert!(covers(&bottom_silk, 5.0, 5.0), "{mode:?}");
+            // Each whole line is 10 * 0.2 + pi * 0.1^2 mm2, before chord approximation.
+            assert!((bottom - (2.0 + PI * 0.01)).abs() < 0.002, "{bottom}");
+            if tented {
+                if mode == Mask::Flat {
+                    // With no copper split, the two rings are identical.
+                    assert_eq!(top_silk["areas"], bottom_silk["areas"]);
+                }
+                // Conformal top ink is split over the via cap; bottom ink is one ring.
+                // Shared split edges cancel in shoelace, but summing the pieces changes
+                // floating-point operation order (about 2e-15 mm2), not the covered area.
+                assert!((top - bottom).abs() < 1e-12, "{mode:?}: {top} {bottom}");
+            } else {
+                // A radius-0.25 disc crossing a 0.2-wide strip removes
+                // 2 * (0.1 * sqrt(0.25^2 - 0.1^2) + 0.25^2 * asin(0.1/0.25))
+                // = 0.097265 mm2, with a 0.02 mm2 chord approximation allowance.
+                assert!(
+                    (bottom - top - 0.097265).abs() < 0.02,
+                    "{mode:?}: {top} {bottom}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -4814,6 +4854,151 @@ fn a_tscircuit_fiducial_opens_a_ring_of_tan_board_and_masked_copper_is_lighter()
     // wide, is whole (more than its 0.2 mm2 straight part; its round ends are polygons).
     let silk = area(&whole(&list, "Silkscreen top"));
     assert!(silk > 0.2 && silk < 0.2 + PI * 0.05 * 0.05, "{silk}");
+}
+
+#[test]
+fn silk_crosses_tented_vias_and_is_cut_only_on_open_sides() {
+    // A 4 mm long, 1 mm wide round-ended line has area 4 + pi * 0.5^2 mm2.
+    // We use a 0.6 mm via and a 0.3 mm drill, as in vias-tenting. An open side
+    // removes pi * 0.4^2 with default expansion; a negative expansion is
+    // clamped to the drill and removes pi * 0.15^2. Tented sides remove zero.
+    for flags in [
+        [Some(true); 2],
+        [Some(false); 2],
+        [Some(true), Some(false)],
+        [Some(false), Some(true)],
+        [None; 2],
+    ] {
+        for expansion in [None, Some(-1.0)] {
+            for mode in [Mask::Flat, Mask::Conformal] {
+                let mut b = via_at(flags, expansion, None);
+                if let Some(CopperItem::Via {
+                    diameter, drill, ..
+                }) = b.copper.first_mut()
+                {
+                    *diameter = 0.6;
+                    *drill = 0.3;
+                }
+                b.layers.push(Layer {
+                    name: "Bottom Overlay".into(),
+                    kind: LayerKind::Silkscreen,
+                    side: Some(Side::Bottom),
+                    position: None,
+                });
+                for layer in [3, 6] {
+                    b.graphics.push(Graphic::Line {
+                        layer,
+                        from: p(3.0, 5.0),
+                        to: p(7.0, 5.0),
+                        width: 1.0,
+                        owner: None,
+                    });
+                }
+                let (list, _) =
+                    super::overlays_with_mask(&b, &[], 1.6, "Board", Copper::Outer, mode);
+                for (side, flag) in ["top", "bottom"].into_iter().zip(flags) {
+                    let silk = whole(&list, &format!("Silkscreen {side}"));
+                    let radius: f64 = if expansion.is_some() { 0.15 } else { 0.4 };
+                    let cut = if flag == Some(false) {
+                        PI * radius.powi(2)
+                    } else {
+                        0.0
+                    };
+                    let expected = 4.0 + PI * 0.5_f64.powi(2) - cut;
+                    assert!(
+                        (area(&silk) - expected).abs() < 0.02,
+                        "{side} {flags:?} {expansion:?} {mode:?}: {} vs {expected}",
+                        area(&silk)
+                    );
+                    assert_eq!(covers(&silk, 5.0, 5.0), flag != Some(false));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "altium")]
+#[test]
+fn altium_tenting_fixture_keeps_silk_over_covered_drills() {
+    use board_model::InputFormat;
+    let mut b = altium_pcbdoc::Altium
+        .read(include_bytes!(
+            "../../../altium-pcbdoc/tests/boards/vias-tenting.PcbDoc"
+        ))
+        .unwrap()
+        .board;
+    // README.txt: five 0.6/0.3 vias at x 8, 16, 24, 32, 40; y 15.
+    // Top tents 16 and 32; bottom tents 24 and 32. The first four
+    // expansions are 0.1, the last 0.2. We replace labels with a 48 x 1
+    // ink rectangle. Each face loses two radius-0.4 openings and one
+    // radius-0.5 opening: 48 - pi * (2 * 0.4^2 + 0.5^2) mm2.
+    b.texts.clear();
+    b.graphics.clear();
+    for side in [Side::Top, Side::Bottom] {
+        let layer = b.layers.len();
+        b.layers.push(Layer {
+            name: format!("Test ink {side:?}"),
+            kind: LayerKind::Silkscreen,
+            side: Some(side),
+            position: None,
+        });
+        b.graphics.push(Graphic::Area {
+            layer,
+            contour: square(1.0, 14.5, 49.0, 15.5),
+            holes: vec![],
+            owner: None,
+        });
+    }
+    for mode in [Mask::Flat, Mask::Conformal] {
+        let (list, _) = super::overlays_with_mask(&b, &[], 1.6, "Board", Copper::Outer, mode);
+        for (side, covered) in [("top", [16.0, 32.0]), ("bottom", [24.0, 32.0])] {
+            let silk = whole(&list, &format!("Silkscreen {side}"));
+            let expected = 48.0 - PI * (2.0 * 0.4_f64.powi(2) + 0.5_f64.powi(2));
+            assert!(
+                (area(&silk) - expected).abs() < 0.02,
+                "{side} {mode:?}: {}",
+                area(&silk)
+            );
+            for x in [8.0, 16.0, 24.0, 32.0, 40.0] {
+                assert_eq!(covers(&silk, x, 15.0), covered.contains(&x), "{side} x={x}");
+            }
+        }
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_export_cuts_silk_at_both_open_and_tented_vias() {
+    use board_model::InputFormat;
+    for (bytes, expected) in [
+        (
+            include_bytes!("../../../kicad-pcb/tests/boards/silk-via-control.kicad_pcb").as_slice(),
+            4.0,
+        ),
+        (
+            include_bytes!("../../../kicad-pcb/tests/boards/silk-via-tented.kicad_pcb").as_slice(),
+            3.874744209,
+        ),
+        (
+            include_bytes!("../../../kicad-pcb/tests/boards/silk-via-open.kicad_pcb").as_slice(),
+            3.874744209,
+        ),
+    ] {
+        let b = kicad_pcb::KiCad.read(bytes).unwrap().board;
+        for mode in [Mask::Flat, Mask::Conformal] {
+            let (list, _) = super::kicad_overlays(&b, &[], 1.6, "Board", Copper::Outer, mode);
+            for side in ["top", "bottom"] {
+                let silk = named(&list, &format!("Silkscreen {side}"));
+                // KiCad STEP: 4 mm2 rectangle less its sampled radius-0.2 drill.
+                assert!(
+                    (area(silk) - expected).abs() < 0.001,
+                    "{side}: {}",
+                    area(silk)
+                );
+                assert_eq!(covers(silk, 10.0, -10.0), expected == 4.0);
+            }
+        }
+    }
 }
 
 #[test]

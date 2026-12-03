@@ -107,28 +107,39 @@ impl Scope {
         )
     }
 
-    /// Side workers generate ink circles but no primitive contour templates.
-    /// Transfer those candidates back to the caller instead of dropping its TLS.
+    /// Transfer ink circles and their edge ownership back from a side worker.
     pub(super) fn finish_worker(self) -> WorkerCircles {
         let capture = CAPTURE.with(|slot| slot.take()).unwrap_or_default();
-        WorkerCircles(capture.circles, capture.over)
+        WorkerCircles(capture.circles, capture.over, capture.contours)
     }
 }
 
-pub(super) struct WorkerCircles(Vec<Circle>, bool);
+pub(super) struct WorkerCircles(Vec<Circle>, bool, HashMap<[i64; 4], Vec<Template>>);
 impl WorkerCircles {
     pub(super) fn merge(self) {
         for circle in self.0 {
-            capture_circle(
-                Point {
-                    x: circle.center[0],
-                    y: circle.center[1],
-                },
-                circle.radius,
-                circle.reach,
-                circle.fitted,
-            );
+            insert_circle(circle);
         }
+        CAPTURE.with(|slot| {
+            if let Some(capture) = slot.borrow_mut().as_mut() {
+                for (bounds, templates) in self.2 {
+                    if !capture.contours.contains_key(&bounds)
+                        && capture.contours.len() >= MAX_CIRCLES
+                    {
+                        capture.over = true;
+                        continue;
+                    }
+                    let entry = capture.contours.entry(bounds).or_default();
+                    for template in templates {
+                        if entry.len() < MAX_CANDIDATES {
+                            entry.push(template);
+                        } else {
+                            capture.over = true;
+                        }
+                    }
+                }
+            }
+        });
         if self.1 {
             CAPTURE.with(|slot| {
                 if let Some(capture) = slot.borrow_mut().as_mut() {
@@ -177,27 +188,32 @@ fn capture_circle(center: Point, radius: f64, reach: f64, fitted: bool) {
     if !radius.is_finite() || radius <= 0.0 || !super::finite(center) {
         return;
     }
+    let text = CAPTURE.with(|slot| slot.borrow().as_ref().is_some_and(|c| c.boolean_only));
+    insert_circle(Circle {
+        center: [center.x, center.y],
+        radius,
+        reach,
+        fitted,
+        text,
+    });
+}
+
+fn insert_circle(circle: Circle) {
     CAPTURE.with(|slot| {
         let mut slot = slot.borrow_mut();
         let Some(c) = slot.as_mut() else { return };
         let key = [
-            center.x.to_bits(),
-            center.y.to_bits(),
-            radius.to_bits(),
-            reach.to_bits(),
-            u64::from(fitted),
-            u64::from(c.boolean_only),
+            circle.center[0].to_bits(),
+            circle.center[1].to_bits(),
+            circle.radius.to_bits(),
+            circle.reach.to_bits(),
+            u64::from(circle.fitted),
+            u64::from(circle.text),
         ];
         if c.circles.len() >= MAX_CIRCLES {
             c.over = true;
         } else if c.seen.insert(key) {
-            c.circles.push(Circle {
-                center: [center.x, center.y],
-                radius,
-                reach,
-                fitted,
-                text: c.boolean_only,
-            });
+            c.circles.push(circle);
         }
     });
 }
@@ -400,6 +416,15 @@ pub(super) fn run(center: Point, radius: f64, sweep: f64, points: &[geo::Coord])
 }
 /// Keep the source contour topology, including which edges came from each exact arc.
 pub(super) fn contour(points: &[geo::Coord]) {
+    capture_contour(points, false);
+}
+
+/// The ink writer knows every edge, including straight edges of complex rings.
+pub(super) fn written_contour(points: &[geo::Coord]) {
+    capture_contour(points, true);
+}
+
+fn capture_contour(points: &[geo::Coord], written: bool) {
     CAPTURE.with(|slot| {
         let mut slot = slot.borrow_mut();
         let Some(c) = slot.as_mut() else { return };
@@ -407,7 +432,7 @@ pub(super) fn contour(points: &[geo::Coord]) {
             return;
         }
         let mut runs = std::mem::take(&mut c.pending);
-        let plain = runs.is_empty() && points.len() <= 4;
+        let plain = runs.is_empty() && (written || points.len() <= 4);
         if runs.is_empty() && !plain {
             return;
         }
@@ -1181,7 +1206,7 @@ pub(super) mod tests {
         .join()
         .unwrap();
         circles.merge();
-        WorkerCircles(Vec::new(), true).merge();
+        WorkerCircles(Vec::new(), true, HashMap::new()).merge();
         let (sources, over) = scope.finish();
         assert!(over);
         let mut ring: Vec<_> = polygon.exterior().coords().map(|p| [p.x, p.y]).collect();

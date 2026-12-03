@@ -329,6 +329,25 @@ record stroke ends, cap rounding differences and crossing vertices confirmed
 in the reference STEP. Final coordinate rounding alone does not establish
 KiCad's placement or union behavior.
 
+## Silkscreen over tented vias (#241)
+
+We exported the original CC0 `silk-via-{control,tented,open}` probes with
+KiCad 10.0.8. Each face has a 4 x 1 mm filled ink rectangle (4 mm2).
+The paired via is 0.8 mm across with a 0.4 mm drill; only its two tenting
+flags change. Both open and tented exports have 3.874744209 mm2 of ink:
+the sampled drill removes 0.125255791 mm2 (approximately pi * 0.2^2).
+At the comparison chord tolerance, this is the 45-sided inscribed circle:
+45 / 2 * 0.2^2 * sin(2 * pi / 45).
+We keep this KiCad behavior on both faces and with either mask option.
+Altium instead keeps silk whole over a via tented on that face; only mask
+openings and open drills cut its ink. This changes drawing policy, with
+no new file-layout knowledge.
+
+The full comparison remains **336 PASS / 6 FAIL over 342 layer rows**,
+matching the baseline. The three new probes separately pass all 16 layer
+rows, including six silk rows; their drill-boundary Hausdorff distances
+are below 0.000001 mm. The full run reports 78 rim failures separately.
+
 ## Castellated pads: an expected copper difference
 
 KiCad's STEP export keeps the whole pad of a castellated hole, including

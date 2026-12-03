@@ -1,0 +1,317 @@
+{
+  "configurations": 17320,
+  "unique_vertex_sets": 226,
+  "cap_checks": [
+    {
+      "steps": 8,
+      "stage": "canonical",
+      "shared": [
+        4,
+        4,
+        4,
+        4,
+        4
+      ]
+    },
+    {
+      "steps": 8,
+      "stage": "board",
+      "shared": [
+        4,
+        4,
+        2,
+        4,
+        4
+      ]
+    },
+    {
+      "steps": 12,
+      "stage": "canonical",
+      "shared": [
+        4,
+        4,
+        4,
+        4,
+        4
+      ]
+    },
+    {
+      "steps": 12,
+      "stage": "board",
+      "shared": [
+        4,
+        4,
+        2,
+        4,
+        4
+      ]
+    },
+    {
+      "steps": 16,
+      "stage": "canonical",
+      "shared": [
+        20,
+        20,
+        20,
+        20,
+        20
+      ]
+    },
+    {
+      "steps": 16,
+      "stage": "board",
+      "shared": [
+        20,
+        16,
+        12,
+        16,
+        20
+      ]
+    },
+    {
+      "steps": 20,
+      "stage": "canonical",
+      "shared": [
+        4,
+        4,
+        4,
+        4,
+        4
+      ]
+    },
+    {
+      "steps": 20,
+      "stage": "board",
+      "shared": [
+        4,
+        4,
+        2,
+        4,
+        4
+      ]
+    },
+    {
+      "steps": 24,
+      "stage": "canonical",
+      "shared": [
+        4,
+        4,
+        4,
+        4,
+        4
+      ]
+    },
+    {
+      "steps": 24,
+      "stage": "board",
+      "shared": [
+        4,
+        4,
+        2,
+        4,
+        4
+      ]
+    },
+    {
+      "steps": 32,
+      "stage": "canonical",
+      "shared": [
+        4,
+        4,
+        4,
+        4,
+        4
+      ]
+    },
+    {
+      "steps": 32,
+      "stage": "board",
+      "shared": [
+        4,
+        4,
+        2,
+        4,
+        4
+      ]
+    }
+  ],
+  "best": {
+    "family": "batch",
+    "caps": "recorded",
+    "timing": "before",
+    "rounding": [
+      "floor",
+      "floor"
+    ],
+    "frame": "world",
+    "merge_nm": "None",
+    "collinear_nm": "0",
+    "vertices": 35,
+    "shared": 33,
+    "difference": 5,
+    "missing": [
+      [
+        131283768,
+        184560180
+      ],
+      [
+        131459358,
+        184781607
+      ],
+      [
+        131595933,
+        184560180
+      ]
+    ],
+    "extra": [
+      [
+        131274716,
+        184582033
+      ],
+      [
+        131604984,
+        184582033
+      ]
+    ]
+  },
+  "best_by_family": {
+    "batch": {
+      "family": "batch",
+      "caps": "recorded",
+      "timing": "before",
+      "rounding": [
+        "floor",
+        "floor"
+      ],
+      "frame": "world",
+      "merge_nm": "None",
+      "collinear_nm": "0",
+      "vertices": 35,
+      "shared": 33,
+      "difference": 5
+    },
+    "sequential": {
+      "family": "sequential",
+      "caps": "recorded",
+      "rounding": [
+        "floor",
+        "floor"
+      ],
+      "frame": "world",
+      "order": [
+        0,
+        1,
+        2,
+        4,
+        3
+      ],
+      "intermediate_nm": "None",
+      "merge_nm": "None",
+      "collinear_nm": "0",
+      "vertices": 35,
+      "shared": 33,
+      "difference": 5
+    }
+  },
+  "most_shared": {
+    "family": "batch",
+    "caps": "recorded",
+    "timing": "before",
+    "rounding": [
+      "floor",
+      "floor"
+    ],
+    "frame": "world",
+    "merge_nm": "None",
+    "collinear_nm": "None",
+    "vertices": 39,
+    "shared": 34,
+    "difference": 7
+  },
+  "count36_configurations": 966,
+  "best36": {
+    "family": "sequential",
+    "caps": "recorded",
+    "rounding": [
+      "floor",
+      "floor"
+    ],
+    "frame": "world",
+    "order": [
+      0,
+      1,
+      4,
+      2,
+      3
+    ],
+    "intermediate_nm": "None",
+    "merge_nm": "None",
+    "collinear_nm": "0",
+    "vertices": 36,
+    "shared": 31,
+    "difference": 10,
+    "missing": [
+      [
+        131283768,
+        184560180
+      ],
+      [
+        131399224,
+        184772859
+      ],
+      [
+        131459358,
+        184781607
+      ],
+      [
+        131469916,
+        184777233
+      ],
+      [
+        131595933,
+        184560180
+      ]
+    ],
+    "extra": [
+      [
+        131274716,
+        184582033
+      ],
+      [
+        131407378,
+        184776236
+      ],
+      [
+        131467390,
+        184778279
+      ],
+      [
+        131476014,
+        184774707
+      ],
+      [
+        131604984,
+        184582033
+      ]
+    ]
+  },
+  "exact_matches": [],
+  "pruned_cleanup_settings": 8281,
+  "pruned_cap_variants": [
+    "canonical-8",
+    "board-8",
+    "canonical-12",
+    "board-12",
+    "board-16",
+    "canonical-20",
+    "board-20",
+    "canonical-24",
+    "board-24",
+    "canonical-32",
+    "board-32"
+  ],
+  "duplicate_cap_variants": [
+    "canonical-16"
+  ],
+  "scope": "Target-pruned batch variants; sequential orders of measured-cap-compatible inputs; no KiCad source"
+}
