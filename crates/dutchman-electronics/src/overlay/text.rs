@@ -1961,8 +1961,10 @@ mod tests {
         // Each advance is 500 units at 2.1 mm per 1000 units; two words
         // plus the intervening space occupy 5.25 mm.
         boxed.wrap_width = Some(5.3);
+        // Frame text has its own line pitch, so the explicit breaks sit in a frame
+        // too wide to wrap: only the break points differ between the two.
         let mut explicit = boxed.clone();
-        explicit.wrap_width = None;
+        explicit.wrap_width = Some(1000.0);
         explicit.content = "AA AA\nAA".into();
         let a = outline(&boxed, &font, 10_000).ok().unwrap().unwrap();
         let b = outline(&explicit, &font, 10_000).ok().unwrap().unwrap();
