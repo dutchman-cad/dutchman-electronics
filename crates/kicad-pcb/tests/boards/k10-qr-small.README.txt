@@ -40,5 +40,31 @@ Layer comparison (kicad_layers.py --board k10-qr-small):
   silkscreen top     area diff 1.183 %, Hausdorff 0.345 mm  FAIL
 
 The two top-side differences are open findings, not accepted tolerances.
+
+Follow-up audit of the saved comparison artifacts:
+We retain all four independent polygon samples in k10-qr-small.matrices.json.
+The qr_small regression prints the reader's rows with --nocapture and checks
+all 2,996 cells, including the rotated front symbol, knockout holes and
+reflected bottom symbol. The saved package matches all four polygon samples:
+zero differing cells for symbols 1, 2, 3 and 4.
+
+We also traced the saved reference.step's planar FACE_BOUND/EDGE_LOOP rings,
+using their oriented edge endpoints rather than importing/healing the faces.
+Every reference cell center matches the polygon samples. The ring areas are:
+
+  layer              saved STEP rings mm2  saved package mm2
+  mask top           1061.714289            1061.714289
+  silkscreen top       52.408594              52.408594
+  silkscreen bottom    18.181817              18.181817
+
+These are an audit of existing files, not a fresh layer comparison. In
+particular, the comparison report's top-side reference areas (1061.632656
+and 51.796056 mm2) disagree with the saved STEP rings. We have not yet
+isolated whether face import, wire traversal or polygon repair causes this.
+We preserve the encoded modules and the comparison tolerances until that
+stage is diagnosed; changing modules now would break the polygon match.
+The fresh gd90-1 comparison for this board and k10-qr-mask-probes, and the
+Rust format, clippy and test checks, remain queued. We retain the original
+FAIL rows above until fresh measurements are available.
 Reproduce polygon observations with the builder's --measurements option;
 compare just this board with kicad_layers.py --board k10-qr-small.
