@@ -30,6 +30,7 @@ class TopoDS:
     Wire = getattr(_TopoDS, "Wire", None) or _TopoDS.Wire_s
     Edge = getattr(_TopoDS, "Edge", None) or _TopoDS.Edge_s
 
+from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRep import BRep_Builder
 
 TOL_AREA, TOL_VOL, TOL_Z = 0.5, 0.5, 0.01
@@ -214,7 +215,7 @@ def ref_layers(step_path, stem):
                 comps[n[len(stem) + 1:]].append(ref.shape(comp))
     if D is None:
         D = 1.51
-    groups = defaultdict(lambda: {"caps": [], "vol": 0.0, "n": 0, "zmin": 1e9, "zmax": -1e9, "solid": True, "pad_extra": False})
+    groups = defaultdict(lambda: {"caps": [], "vol": 0.0, "n": 0, "zmin": 1e9, "zmax": -1e9, "solid": True, "pad_extra": False, "invalid_solids": []})
 
     def add(key, sh, solid, cap_faces, vol=0.0):
         g = groups[key]
@@ -222,6 +223,8 @@ def ref_layers(step_path, stem):
         g["vol"] += vol
         g["n"] += 1
         g["solid"] = solid
+        if solid and not BRepCheck_Analyzer(sh).IsValid():
+            g["invalid_solids"].append(list(bbox(sh)))
         b = bbox(sh)
         g["zmin"], g["zmax"] = min(g["zmin"], b[2]), max(g["zmax"], b[5])
 
@@ -254,6 +257,7 @@ def ref_layers(step_path, stem):
         out[key] = {"geom": u, "area": u.area if u is not None else 0.0,
                     "sumarea": sum(p.area for p in polys), "vol": g["vol"] if g["solid"] else None,
                     "zmin": g["zmin"], "zmax": g["zmax"], "solid": g["solid"], "n": g["n"],
+                    "invalid_solids": g["invalid_solids"],
                     "circles": circle_count(g["caps"]), "kind": "solids" if g["solid"] else "flat faces"}
     return out, D
 
@@ -373,6 +377,8 @@ def compare_layers(board, package, ref_path, classifier):
         if a is not None and a["area"] <= 0 and (b is None or b["area"] <= 0):
             continue
         row = {"layer": f"{key[0]} {key[1]}", "ref_kind": a["kind"] if a else "-", "ref_present": a is not None, "mod_present": b is not None}
+        invalid = a.get("invalid_solids", []) if a else []
+        row["ref_invalid_solids"] = invalid
         if a is None or b is None:
             row.update(result="FAIL", cause="layer missing in module" if a else "layer extra in module (reference has none)",
                        ref_area=a["area"] if a else None, mod_area=b["area"] if b else None,
@@ -398,6 +404,8 @@ def compare_layers(board, package, ref_path, classifier):
         rim_ok = a["circles"] == b["arcs"]
         overlap = 100 * (a["sumarea"] / a["area"] - 1) if a["area"] else 0.0
         causes = []
+        if invalid:
+            causes.append(f"reference contains {len(invalid)} invalid solids; repaired planar areas are diagnostic only")
         if not area_ok:
             causes.append("outline differs (area %.3f %%; Hausdorff %s mm)" % (area_diff_pct, haus))
         if not z_ok:
@@ -413,7 +421,7 @@ def compare_layers(board, package, ref_path, classifier):
                    ref_circles=a["circles"], mod_arcs=b["arcs"], mod_raw_arcs=b["raw_arcs"], mod_polyline_circles=b["polyline_circles"],
                    area_ok=area_ok, z_ok=z_ok, vol_ok=vol_ok, rim_ok=rim_ok, ref_overlap_pct=overlap, ref_solids=a["n"],
                    ref_thick=a["zmax"] - a["zmin"], mod_thick=b["thick"],
-                   result="PASS" if area_ok else "FAIL", cause="; ".join(causes))
+                   result="FAIL" if invalid else ("PASS" if area_ok else "FAIL"), cause="; ".join(causes))
         res["rows"].append(row)
     res["module_overlay_kinds"] = sorted({f"{k[0]} {k[1]}" for k in modl})
     return res

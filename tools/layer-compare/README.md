@@ -339,3 +339,18 @@ and the dielectric/inner-copper thickness described in
 [stack-up measurements](../../docs/kicad-stackup.md). Unknown names fail instead
 of silently assuming 50 x 30 mm. The coverage test requires exactly one size
 entry per discovered fixture, including fixtures excluded from layer comparison.
+
+The KiCad comparison also checks each copper sheet solid with OpenCascade's
+`BRepCheck_Analyzer` before measuring repaired planar projections. Each row's
+`ref_invalid_solids` contains the bounding boxes of invalid reference sheets;
+its cause names the defect. Such a row remains FAIL even if the repaired
+projection meets the outline limits. Numerical areas and distances remain
+available for diagnosis. This distinguishes the invalid top rings U1.3/U2.3
+on `pad-arcs` from source copper errors; see the measured circles and
+containment failures in [the copper measurements](../../docs/kicad-copper-outline.md).
+
+For a focused export and comparison, repeat `--board` with fixture stems:
+
+```sh
+python3 tools/layer-compare/kicad_layers.py target/release/dutchman-electronics --output kicad-results --board pad-arcs --board k10-pad-shapes
+```
