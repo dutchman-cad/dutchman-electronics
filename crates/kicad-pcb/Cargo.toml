@@ -16,5 +16,8 @@ ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 # Reads the text variables of a KiCad project file (.kicad_pro, JSON). MIT or Apache-2.0.
 serde_json = "1"
 
+# Encodes QR modules without image output or platform dependencies. MIT licensed.
+qrcodegen = "1.8"
+
 [lints]
 workspace = true

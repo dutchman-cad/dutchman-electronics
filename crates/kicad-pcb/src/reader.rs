@@ -825,7 +825,7 @@ impl Reader {
         };
         let supported = matches!(
             self.layers.get(layer).map(|l| l.kind),
-            Some(LayerKind::Silkscreen | LayerKind::Copper)
+            Some(LayerKind::Silkscreen | LayerKind::Copper | LayerKind::SolderMask)
         ) || (self.mapped_layers.contains(&layer)
             && matches!(
                 self.layers.get(layer).map(|l| l.kind),
@@ -921,6 +921,7 @@ impl Reader {
             line_pitch,
             wrap_width: None,
             font: text_font,
+            knockout_shape: None,
             knockout_frame: None,
             knockout: node.child("layer").is_some_and(|l| l.has_flag("knockout"))
                 || node.is_yes("knockout"),
@@ -932,6 +933,273 @@ impl Reader {
             .cloned()
             .unwrap_or_else(|| layer_name.to_string());
         self.sources.push((content.to_string(), owner, shown));
+    }
+
+    fn barcode(&mut self, node: &Node) {
+        let Some(layer_name) = node.child("layer").and_then(|l| l.str_at(0)) else {
+            self.tally
+                .add(Severity::Dropped, "barcode(s) without a layer");
+            return;
+        };
+        let Some(layer) = self.layer_index(layer_name) else {
+            self.tally
+                .add(Severity::Dropped, "barcode(s) on an unknown layer");
+            return;
+        };
+        if !matches!(
+            self.layers.get(layer).map(|l| (l.kind, l.side)),
+            Some((LayerKind::Silkscreen | LayerKind::Copper, _))
+                | Some((LayerKind::SolderMask, Some(_)))
+        ) {
+            self.tally
+                .add(Severity::Dropped, "barcode(s) on an unsupported layer");
+            return;
+        }
+        let mirrored = self
+            .layers
+            .get(layer)
+            .is_some_and(|l| l.side == Some(Side::Bottom));
+        let barcode = match crate::barcode::read(node, mirrored) {
+            Ok(b) => b,
+            Err(message) => {
+                self.tally.add(Severity::Dropped, message);
+                return;
+            }
+        };
+        let symbol_bounds = outline::polygon(&[
+            barcode
+                .frame
+                .point(-barcode.width / 2.0, -barcode.height / 2.0),
+            barcode
+                .frame
+                .point(barcode.width / 2.0, -barcode.height / 2.0),
+            barcode
+                .frame
+                .point(barcode.width / 2.0, barcode.height / 2.0),
+            barcode
+                .frame
+                .point(-barcode.width / 2.0, barcode.height / 2.0),
+        ]);
+        let modules = if barcode.knockout {
+            Vec::new()
+        } else {
+            barcode.modules.clone()
+        };
+        for contour in modules {
+            match self.layers.get(layer).map(|l| (l.kind, l.side)) {
+                Some((LayerKind::Silkscreen, _)) => self.graphics.push(Graphic::Area {
+                    layer,
+                    contour,
+                    holes: Vec::new(),
+                    owner: None,
+                }),
+                Some((LayerKind::Copper, _)) => {
+                    self.copper_shape(layer, Shape::Poly(contour), 0.0, true)
+                }
+                Some((LayerKind::SolderMask, Some(side))) => {
+                    self.mask_shape(side, Shape::Poly(contour), 0.0, true)
+                }
+                _ => {
+                    self.tally
+                        .add(Severity::Dropped, "barcode(s) on an unsupported layer");
+                    return;
+                }
+            }
+        }
+        if barcode.show_text || barcode.knockout {
+            // Measured default-pen caption anchor: 1 mm below the symbol,
+            // plus 0.761848 mm at the stored 1.27 mm text height.
+            let at = barcode.frame.point(
+                0.0,
+                barcode.height / 2.0 + 1.0 + barcode.text_height * 0.59988,
+            );
+            let content = if barcode.show_text {
+                barcode.text
+            } else {
+                String::new()
+            };
+            self.sources
+                .push((content.clone(), None, layer_name.to_string()));
+            self.texts.push(Text {
+                layer,
+                at,
+                content,
+                height: barcode.text_height,
+                rotation_deg: barcode.angle,
+                mirrored,
+                anchor: TextAnchor {
+                    horizontal: HorizontalAnchor::Center,
+                    vertical: VerticalAnchor::Center,
+                },
+                line_pitch: Some(KICAD_LINE_PITCH),
+                wrap_width: None,
+                font: TextFont::Stroke {
+                    width: 0.0,
+                    font: board_model::StrokeFont::KiCad,
+                },
+                knockout: barcode.knockout,
+                knockout_frame: None,
+                knockout_shape: barcode.knockout.then_some(board_model::TextKnockout {
+                    bounds: symbol_bounds,
+                    holes: barcode.modules,
+                    margin: barcode.height / 10.0,
+                }),
+                component: None,
+            });
+        }
+    }
+
+    /// Tables saved by our CC0 KiCad 10 probe: cells give their own bounds.
+    fn table(&mut self, node: &Node) {
+        let Some(layer) = node.child("layer").cloned() else {
+            self.tally
+                .add(Severity::Dropped, "table(s) without a layer");
+            return;
+        };
+        let Some(cells) = node.child("cells") else {
+            self.tally.add(Severity::Dropped, "table(s) without cells");
+            return;
+        };
+        let cells: Vec<_> = cells.children("table_cell").collect();
+        let bounds: Vec<_> = cells
+            .iter()
+            .filter_map(|c| Some((c.child("start")?.pair()?, c.child("end")?.pair()?)))
+            .collect();
+        if bounds.len() != cells.len() || bounds.is_empty() {
+            self.tally
+                .add(Severity::Dropped, "table(s) with unreadable cell bounds");
+            return;
+        }
+        let xmin = bounds
+            .iter()
+            .map(|(a, b)| a.0.min(b.0))
+            .fold(f64::INFINITY, f64::min);
+        let xmax = bounds
+            .iter()
+            .map(|(a, b)| a.0.max(b.0))
+            .fold(f64::NEG_INFINITY, f64::max);
+        let ymin = bounds
+            .iter()
+            .map(|(a, b)| a.1.min(b.1))
+            .fold(f64::INFINITY, f64::min);
+        let ymax = bounds
+            .iter()
+            .map(|(a, b)| a.1.max(b.1))
+            .fold(f64::NEG_INFINITY, f64::max);
+        let border = node.child("border");
+        let separators = node.child("separators");
+        let header_y = node
+            .child("row_heights")
+            .and_then(|n| n.num(0))
+            .map(|h| ymin + h);
+        for style in [border, separators].into_iter().flatten() {
+            if style
+                .child("stroke")
+                .and_then(|n| n.child("type"))
+                .and_then(|n| n.str_at(0))
+                .is_some_and(|t| !matches!(t, "default" | "solid"))
+            {
+                self.tally.add(
+                    Severity::Warning,
+                    "table stroke(s) with a non-solid style were drawn solid",
+                );
+            }
+        }
+        let mut edges = std::collections::BTreeSet::new();
+        for (cell, (a, b)) in cells.iter().zip(bounds) {
+            let left = a.0.min(b.0);
+            let right = a.0.max(b.0);
+            let top = a.1.min(b.1);
+            let bottom = a.1.max(b.1);
+            for (x1, y1, x2, y2, external, horizontal) in [
+                (left, top, right, top, top == ymin, true),
+                (left, bottom, right, bottom, bottom == ymax, true),
+                (left, top, left, bottom, left == xmin, false),
+                (right, top, right, bottom, right == xmax, false),
+            ] {
+                let header = !external
+                    && horizontal
+                    && header_y == Some(y1)
+                    && border.is_some_and(|n| n.is_yes("header"));
+                let style = if external || header {
+                    border
+                } else {
+                    separators
+                };
+                let flag = if header {
+                    "header"
+                } else if external {
+                    "external"
+                } else if horizontal {
+                    "rows"
+                } else {
+                    "cols"
+                };
+                if !style.is_some_and(|n| n.is_yes(flag)) {
+                    continue;
+                }
+                let Some(width) = style.and_then(Self::stroke_width) else {
+                    self.tally.add(
+                        Severity::Dropped,
+                        "table border segment(s) with unreadable widths",
+                    );
+                    continue;
+                };
+                if !edges.insert((
+                    x1.to_bits(),
+                    y1.to_bits(),
+                    x2.to_bits(),
+                    y2.to_bits(),
+                    width.to_bits(),
+                )) {
+                    continue;
+                }
+                let number = |v: f64| Node::Atom(v.to_string());
+                let line = Node::List(vec![
+                    Node::Atom("gr_line".into()),
+                    Node::List(vec![Node::Atom("start".into()), number(x1), number(y1)]),
+                    Node::List(vec![Node::Atom("end".into()), number(x2), number(y2)]),
+                    Node::List(vec![Node::Atom("width".into()), number(width)]),
+                    layer.clone(),
+                ]);
+                self.graphic_item("line", &line, &Frame::IDENTITY, None);
+            }
+            let Some(content) = cell.str_at(0) else {
+                self.tally
+                    .add(Severity::Dropped, "table cell(s) without readable text");
+                continue;
+            };
+            let margins = cell.child("margins");
+            let margin = |i| margins.and_then(|m| m.num(i)).unwrap_or(0.5);
+            let justify = cell.child("effects").and_then(|e| e.child("justify"));
+            let has = |w| justify.is_some_and(|j| j.has_flag(w));
+            let x = if has("left") {
+                left + margin(0)
+            } else if has("right") {
+                right - margin(2)
+            } else {
+                (left + margin(0) + right - margin(2)) / 2.0
+            };
+            let y = if has("top") {
+                top + margin(1)
+            } else if has("bottom") {
+                bottom - margin(3)
+            } else {
+                (top + margin(1) + bottom - margin(3)) / 2.0
+            };
+            let mut text_node = (*cell).clone();
+            if let Node::List(items) = &mut text_node {
+                items.retain(|n| n.head() != Some("layer"));
+                items.push(layer.clone());
+            }
+            self.text(
+                content,
+                &text_node,
+                TextSpot { x, y, angle: 0.0 },
+                &Frame::IDENTITY,
+                None,
+            );
+        }
     }
 
     /// The embedded font a text's `face` names, in the style the text asks for or else the
@@ -2640,8 +2908,14 @@ pub fn read(
         match head {
             "version" | "generator" | "generator_version" | "general" | "paper" | "title_block"
             | "layers" | "setup" | "net" | "embedded_fonts" | "embedded_files" | "uuid"
-            | "property" | "variants" => {}
+            | "property" | "variants" | "group" => {}
             "footprint" | "module" => r.footprint(item),
+            "dimension" | "image" => r.tally.add(
+                Severity::Info,
+                format!("board item(s) of kind \"{head}\" were left out; KiCad 10 STEP export leaves them out too"),
+            ),
+            "table" => r.table(item),
+            "barcode" => r.barcode(item),
             "segment" => r.segment(item),
             "arc" => r.track_arc(item),
             "via" => r.via(item),
