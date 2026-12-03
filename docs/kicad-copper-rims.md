@@ -165,10 +165,6 @@ the existing identity test. We leave its expected hashes unchanged. Sixteen
 focused comparison tests pass, including both copper faces, bore duplication,
 arc interval identity, disconnected heights, same-plane multiplicity, and
 unchanged geometry/volume and unrelated-layer counts.
-Strict Clippy passes for all command-package targets with warnings denied,
-and the package formatting check passes. The optional full Python discovery
-hit its 120-second limit; the targeted checks above were executed separately.
-
 ### Preparing copper junction contours
 
 We prepare KiCad copper contours separately from the mask geometry. Straight

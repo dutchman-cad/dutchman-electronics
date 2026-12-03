@@ -66,6 +66,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-tools
+      - run: cargo test --locked -p dutchman-electronics --example altium-via-drills
       - run: cargo build --locked --release -p dutchman-electronics --bins --example altium-via-drills
       - run: cargo build --locked --release -p board-step --example sphere
       - uses: actions/upload-artifact@v4
