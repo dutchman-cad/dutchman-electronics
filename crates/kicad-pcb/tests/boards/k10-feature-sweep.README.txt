@@ -20,8 +20,14 @@ New geometry not covered by the previous fixtures:
 - Cubic Bezier on F.SilkS, stroke 0.2: start (128,108), controls (132,102),
   (136,114), end (140,108). Same on F.Cu translated +9 in Y.
   Parameterization of copper: X=128+12t; Y=117-18t(1-t)(1-2t), 0<=t<=1.
-  We bound control-hull distance to each chord to 0.001 mm, at most 4096 chords.
-  Chords are open strokes; we never close a curve back to its starting point.
+  KiCad 10.0.8 uses 49 centerline chords for this curve. Its first parameter
+  step is h=sqrt(.04*sqrt(468)/1296); the first retained vertex is at h/2.
+  The same curvature/tangent rule and its independent scale, width and shape
+  controls are derived in bezier-step.README.txt. The centerline can depart
+  from the analytic cubic by more than 0.001 mm: our test uses a 0.006 mm
+  analytic bound and separately tests agreement with the exported outline to
+  0.001 mm. These are different comparisons. Paths stay open and are limited
+  to 4096 chords. Singular curvature uses bounded control-hull subdivision.
 
 U1 test:Sweep: top, at (100,100), no rotation, no model. Reference and Value
 and the default extra fields are hidden. Net-tie pad group "1,2": two touching

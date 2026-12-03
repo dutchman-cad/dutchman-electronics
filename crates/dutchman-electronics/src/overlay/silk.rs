@@ -212,6 +212,30 @@ pub(super) fn stroke(geometry: &Geometry, a: Point, b: Point, width: f64) -> Opt
     polygon(ring)
 }
 
+/// Copper contour fitting starts from the measured 0.005 mm stroke approximation,
+/// before the finer display sampling used for mask and silk overlays.
+pub(super) fn raw_arc_stroke(
+    geometry: &Geometry,
+    center: Point,
+    radius: f64,
+    start_deg: f64,
+    end_deg: f64,
+    width: f64,
+) -> Vec<Polygon> {
+    arc_stroke(
+        &Geometry {
+            chord: ERROR,
+            min_sides: 8.0,
+            ..*geometry
+        },
+        center,
+        radius,
+        start_deg,
+        end_deg,
+        width,
+    )
+}
+
 pub(super) fn arc_stroke(
     geometry: &Geometry,
     center: Point,
