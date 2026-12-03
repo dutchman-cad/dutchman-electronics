@@ -599,7 +599,7 @@ struct Pile {
     polygons: Vec<Polygon>,
     /// Letter outlines of TrueType texts: drawn like `polygons`, but not thinned.
     outlined: Vec<Polygon>,
-    /// Raw KiCad silkscreen text strokes, united and then simplified as KiCad's STEP
+    /// Raw KiCad silkscreen text and graphic strokes, united and simplified as KiCad's STEP
     /// writer does (`step_outline`) before they join `polygons`.
     strokes: Vec<Polygon>,
     /// KiCad silkscreen knockout texts: each box with its raw stroke ink cut out. They are
@@ -1989,7 +1989,7 @@ fn overlays_with_system_fonts_and_budget(
                     .get(l)
                     .is_some_and(|l| l.kind == LayerKind::Silkscreen)
             {
-                silk::stroke(&geometry, *from, *to, *width)
+                silk::raw_stroke(*from, *to, *width)
             } else {
                 geometry.stroke(*from, *to, *width)
             }
@@ -2021,7 +2021,17 @@ fn overlays_with_system_fonts_and_budget(
         {
             unusable = unusable.saturating_add(1);
         }
-        pile.polygons.extend(shapes);
+        if kicad
+            && matches!(g, Graphic::Line { .. })
+            && board
+                .layers
+                .get(l)
+                .is_some_and(|l| l.kind == LayerKind::Silkscreen)
+        {
+            pile.strokes.extend(shapes);
+        } else {
+            pile.polygons.extend(shapes);
+        }
     }
 
     for opening in board.mask_openings.iter().take(opening_budget) {
@@ -2212,13 +2222,21 @@ fn overlays_with_system_fonts_and_budget(
             // We thin ink before clipping, then remove any extra points the cuts leave.
             // Both passes precede the split, so its shared mask edges stay exact.
             let mut text = f.silk.outlined_union();
-            let united = if kicad && !(f.silk.strokes.is_empty() && f.silk.knockouts.is_empty()) {
-                // KiCad's STEP writer drops the straight-run vertices of the united text
-                // ink, cuts the drills from what is left, and then writes runs of
+            if kicad {
+                text = step_outline::step_outline(&text, false, &ink_drilled, &geometry);
+            }
+            let united = if kicad
+                && !(f.silk.strokes.is_empty()
+                    && f.silk.knockouts.is_empty()
+                    && f.silk.outlined.is_empty())
+            {
+                // KiCad's STEP writer drops the straight-run vertices of united strokes,
+                // cuts the drills from what is left, and then writes runs of
                 // concyclic vertices as circles (drill edges become drill circles).
                 // Knockout texts are cut from their boxes before that and go through the
                 // same writer. The other silkscreen shapes keep their own models.
-                let mut united = f.silk.union();
+                let mut united =
+                    spatial::union(&MultiPolygon::new(f.silk.polygons.clone())).union_fast(&text);
                 for (knockout, pile) in [(false, &f.silk.strokes), (true, &f.silk.knockouts)] {
                     if pile.is_empty() {
                         continue;
