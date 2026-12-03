@@ -2325,8 +2325,18 @@ pub fn write(dir: &Path, package: &Package) -> Result<(), String> {
         put(name, contents)?;
     }
     // Last, so a folder that holds a manifest holds every file it names.
-    let manifest = serde_json::to_vec_pretty(&package.manifest).map_err(|e| e.to_string())?;
-    put(MANIFEST_FILE, &manifest)
+    // We stream the coordinate tree instead of holding another complete JSON byte buffer.
+    // Flush and close the partial file before publishing it, including on Windows.
+    use std::io::Write;
+    let target = dir.join(MANIFEST_FILE);
+    let partial = dir.join(format!(".{MANIFEST_FILE}.partial"));
+    let cannot = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", target.display());
+    let file = std::fs::File::create(&partial).map_err(|e| cannot(&e))?;
+    let mut writer = std::io::BufWriter::with_capacity(64 * 1024, file);
+    serde_json::to_writer_pretty(&mut writer, &package.manifest).map_err(|e| cannot(&e))?;
+    writer.flush().map_err(|e| cannot(&e))?;
+    drop(writer);
+    std::fs::rename(&partial, &target).map_err(|e| cannot(&e))
 }
 
 /// The failure reply.
@@ -6068,6 +6078,35 @@ mod tscircuit_look_tests {
         assert_eq!(asked.get(), 2);
         assert_eq!(none.manifest["model_sources"]["standard"], 3);
         let _ = std::fs::remove_dir_all(dir);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod streaming_tests {
+    use super::*;
+
+    #[test]
+    fn streamed_manifest_keeps_pretty_bytes_and_publishes_last(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("de-streaming-{}", std::process::id()));
+        let package = Package {
+            manifest: json!({"text": "line\n\"escaped\" μ", "coordinates": (0..8192).map(|i| [f64::from(i) / 3.0, -f64::from(i)]).collect::<Vec<_>>(), "empty": [], "optional": null}),
+            files: vec![("board.step".into(), b"test solid".to_vec())],
+        };
+        let expected = serde_json::to_vec_pretty(&package.manifest)?;
+        let result = write(&dir, &package).and_then(|()| {
+            let bytes = std::fs::read(dir.join(MANIFEST_FILE)).map_err(|e| e.to_string())?;
+            assert_eq!(bytes, expected);
+            assert_eq!(
+                std::fs::read(dir.join("board.step")).map_err(|e| e.to_string())?,
+                b"test solid"
+            );
+            assert!(!dir.join(".manifest.json.partial").exists());
+            Ok(())
+        });
+        std::fs::remove_dir_all(&dir)?;
+        result?;
         Ok(())
     }
 }
