@@ -24,7 +24,7 @@ You are the one who can make the test boards and say what they should look like.
 
 In the project folder:
 
-Check local documentation links with `cargo test -p board-model --test doc_links`.
+Check local documentation links with `cargo test -p dutchman-electronics --test doc_links`.
 This checks paths and Markdown heading anchors without network access.
 
 ```sh
