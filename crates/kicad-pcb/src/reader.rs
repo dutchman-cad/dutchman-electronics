@@ -215,6 +215,8 @@ enum Shape {
     Circle(Point, f64),
     /// A closed outline (polygons and rectangles).
     Poly(Contour),
+    /// Open, bounded approximation of a cubic curve.
+    Open(Contour),
 }
 
 impl Reader {
@@ -286,11 +288,43 @@ impl Reader {
             "rect" => {
                 let a = n.child("start")?.pair()?;
                 let b = n.child("end")?.pair()?;
+                if let Some(radius) = n.child("radius") {
+                    let radius = radius.num(0).filter(|r| *r >= 0.0)?;
+                    if radius > 0.0 {
+                        let c = padshape::rounded_chamfered_rect(
+                            (b.0 - a.0).abs(),
+                            (b.1 - a.1).abs(),
+                            radius,
+                            0.0,
+                            padshape::Corners::default(),
+                        );
+                        let center = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+                        return Some(Shape::Poly(crate::geom::in_frame(&c, center, f)));
+                    }
+                }
                 let corners =
                     [(a.0, a.1), (b.0, a.1), (b.0, b.1), (a.0, b.1)].map(|(x, y)| f.point(x, y));
                 Some(Shape::Poly(outline::polygon(&corners)))
             }
             "poly" => Some(Shape::Poly(pts_contour(f, n.child("pts")?)?)),
+            "curve" => {
+                let points: Option<Vec<_>> = n
+                    .child("pts")?
+                    .children("xy")
+                    .take(5)
+                    .map(|p| place(f, p))
+                    .collect();
+                let points = points?;
+                let [a, b, c, d] = points.as_slice() else {
+                    return None;
+                };
+                let contour = crate::geom::bezier(*a, *b, *c, *d)?;
+                self.tally.add(
+                    Severity::Info,
+                    "Bezier curve(s) approximated by chords within 0.001 mm",
+                );
+                Some(Shape::Open(contour))
+            }
             _ => None,
         }
     }
@@ -310,7 +344,7 @@ impl Reader {
 
     /// One `gr_*` / `fp_*` shape item.
     fn graphic_item(&mut self, kind: &str, n: &Node, f: &Frame, owner: Option<&str>) {
-        if !matches!(kind, "line" | "arc" | "circle" | "rect" | "poly") {
+        if !matches!(kind, "line" | "arc" | "circle" | "rect" | "poly" | "curve") {
             self.tally.add(
                 Severity::Dropped,
                 format!("drawing item(s) of kind \"{kind}\" (not read)"),
@@ -335,6 +369,7 @@ impl Reader {
                     segments: vec![circle_segment(c, r)],
                 }),
                 Shape::Poly(c) => self.edge_closed.push(c),
+                Shape::Open(c) => self.edge_open.extend(c.segments),
             }
             return;
         }
@@ -429,7 +464,7 @@ impl Reader {
                 width,
                 owner,
             }),
-            Shape::Poly(c) => {
+            Shape::Poly(c) | Shape::Open(c) => {
                 for s in &c.segments {
                     match *s {
                         Segment::Line { from, to } => self.graphics.push(Graphic::Line {
@@ -473,6 +508,7 @@ impl Reader {
     /// and the stroke together); any other shape is its stroke alone.
     fn copper_shape(&mut self, layer: usize, shape: Shape, width: f64, filled: bool) {
         match shape {
+            Shape::Open(c) => self.copper_edge(layer, &c, width),
             Shape::Line(from, to) => self.copper.push(CopperItem::Track {
                 layer,
                 from,
@@ -534,6 +570,7 @@ impl Reader {
     /// stroke covers (with round ends, as KiCad draws a stroke). The pieces overlap and are
     /// joined where the mask is cut.
     fn mask_shape(&mut self, side: Side, shape: Shape, width: f64, filled: bool) {
+        let filled = filled && !matches!(shape, Shape::Open(_));
         let h = width / 2.0;
         let mut pieces: Vec<(Contour, Vec<Contour>)> = Vec::new();
         let mut too_thick = 0usize;
@@ -564,7 +601,7 @@ impl Reader {
                     pieces.push((circle_contour(center, radius + h), holes));
                 }
             }
-            Shape::Poly(c) => {
+            Shape::Poly(c) | Shape::Open(c) => {
                 if h > 0.0 {
                     for seg in &c.segments {
                         match *seg {
@@ -779,6 +816,7 @@ impl Reader {
             mirrored,
             anchor,
             line_pitch,
+            wrap_width: None,
             font: text_font,
             knockout: node.child("layer").is_some_and(|l| l.has_flag("knockout"))
                 || node.is_yes("knockout"),
