@@ -759,20 +759,34 @@ impl OutlineBuilder for Flatten {
 }
 
 /// Bridges the hinted pixel outline into the same bounded curve flattener.
-struct HintedPen<'a>(&'a mut Flatten);
+struct HintedPen<'a>(&'a mut Flatten, bool);
+
+impl HintedPen<'_> {
+    fn x(&self, x: f32, y: f32) -> f32 {
+        if !self.1 {
+            return x;
+        }
+        // The two 16.16 transform products round separately to 26.6 pixels.
+        // cos(12 degrees) and sin(12 degrees), measured on our CC0 italic sweep.
+        let product =
+            |v: f32, coefficient: f64| (f64::from(v) * 64.0 * coefficient / 65536.0).round() / 64.0;
+        (product(x, 64103.0) + product(y, 13626.0)) as f32
+    }
+}
 
 impl skrifa::outline::OutlinePen for HintedPen<'_> {
     fn move_to(&mut self, x: f32, y: f32) {
-        self.0.move_to(x, y);
+        self.0.move_to(self.x(x, y), y);
     }
     fn line_to(&mut self, x: f32, y: f32) {
-        self.0.line_to(x, y);
+        self.0.line_to(self.x(x, y), y);
     }
     fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
-        self.0.quad_to(cx, cy, x, y);
+        self.0.quad_to(self.x(cx, cy), cy, self.x(x, y), y);
     }
     fn curve_to(&mut self, cx: f32, cy: f32, dx: f32, dy: f32, x: f32, y: f32) {
-        self.0.curve_to(cx, cy, dx, dy, x, y);
+        self.0
+            .curve_to(self.x(cx, cy), cy, self.x(dx, dy), dy, self.x(x, y), y);
     }
     fn close(&mut self) {
         self.0.close();
@@ -1156,7 +1170,18 @@ pub(super) fn outline_face(
             flat.shift_x *= KICAD_FONT_PPEM / f64::from(face.units_per_em());
             outlines
                 .get(skrifa::GlyphId::new(u32::from(gid.0)))
-                .is_some_and(|glyph| glyph.draw(hinter, &mut HintedPen(&mut flat)).is_ok())
+                .is_some_and(|glyph| {
+                    glyph
+                        .draw(
+                            hinter,
+                            &mut HintedPen(
+                                &mut flat,
+                                matches!(text.font, TextFont::TrueType { italic: true, .. })
+                                    && !face.is_italic(),
+                            ),
+                        )
+                        .is_ok()
+                })
         } else {
             face.outline_glyph(gid, &mut flat).is_some()
         };
