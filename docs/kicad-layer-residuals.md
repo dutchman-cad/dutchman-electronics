@@ -55,8 +55,10 @@ The remaining silkscreen text rows have these causes:
   circles over the dot start and end. Where KiCad adds them depends on how its
   stroke ends round to whole nanometers: uniting five plain graphic segments of
   the same diamond in KiCad gives 32 vertices, and moving one stroke end by
-  1 nm gives 24. Our placement is not exact to the nanometer, so we do not
-  reproduce these vertices.
+  1 nm gives 24. Endpoint placement and the measured caps now match exactly,
+  but the union remains unresolved. An exact rational union followed by nearest
+  nanometer rounding shares only 28 of the recorded 36 dot vertices; final
+  truncation shares 34. See the [exact-intersection counterexample](kicad-union-nm.md#exact-intersection-counterexample-after-the-cap-fixes).
 
 The embedded-font row now passes with fixed nominal TrueType hinting and
 adaptive quadratic sampling. Its worst boundary difference falls from
