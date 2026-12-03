@@ -10,6 +10,7 @@ pub mod colors;
 #[cfg(feature = "tscircuit")]
 pub mod download;
 pub mod linked;
+mod model_format;
 pub mod module;
 pub mod overlay;
 pub mod package;
