@@ -921,6 +921,7 @@ impl Reader {
                     vertical: VerticalAnchor::Center,
                 },
                 line_pitch: Some(KICAD_LINE_PITCH),
+                wrap_width: None,
                 font: TextFont::Stroke {
                     width: 0.0,
                     font: board_model::StrokeFont::KiCad,

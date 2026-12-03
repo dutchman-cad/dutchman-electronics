@@ -988,6 +988,7 @@ fn text_on(layer: usize, content: &str, height: f64, at: Point) -> board_model::
             width: 0.2,
             font: board_model::StrokeFont::Default,
         },
+        knockout_shape: None,
         knockout: false,
         component: None,
     }
@@ -3683,6 +3684,7 @@ fn missing_local_face_is_noted_when_drawing_with_lookup_disabled() {
             bold: false,
             italic: false,
         },
+        knockout_shape: None,
         knockout: false,
         component: None,
     });
