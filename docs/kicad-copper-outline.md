@@ -112,7 +112,8 @@ board hashes above fix this ordering. The Rust tests are
 
 The Rust assertions run in CI; the measurements above came from the raw
 polygons and existing STEP edges. We do not claim a new 342-row result.
-The established baseline remains **336 PASS / 6 FAIL**.
+The baseline at this stage was **336 PASS / 6 FAIL**. Later measurements
+are recorded in [the residuals](kicad-layer-residuals.md).
 
 For any future production candidate, run the full KiCad layer comparison.
 Require both copper residuals to pass and
@@ -206,7 +207,7 @@ The six evidence tests verify all source hashes, threshold controls,
 candidate ranges, drill independence, separate zone/pad sheets and size
 sweeps. The five input checks verify the retained boards and generator.
 We removed the raw measurement folder after reducing and checking it.
-We did not run the full comparison for this step. The established baseline remains **336 PASS / 6 FAIL**,
+We did not run the full comparison for this step. The baseline at this stage was **336 PASS / 6 FAIL**,
 with no production or existing expectation change and no new harness claim.
 Any future candidate must reproduce all measurements and both original
 copper failures, retain all 336 passing rows under unchanged limits, and

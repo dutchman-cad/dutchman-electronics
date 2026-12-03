@@ -584,6 +584,34 @@ def omit_absent_vias(reference, package, vias):
     return unary_union([package] + fills), omitted
 
 
+def omit_absent_square_pads(reference, package, pads):
+    """We fill only reader-identified square drills absent from the reference.
+
+    We verify the full rotated boundary within 0.001 mm, not just its bounds.
+    As with vias, any intersecting reference opening keeps the drill measured.
+    """
+    from shapely.affinity import rotate, translate
+    omitted, fills = [], []
+    reference_holes = [Polygon(r) for p in shapely.get_parts(reference) for r in p.interiors]
+    for poly in shapely.get_parts(package):
+        for ring in poly.interiors:
+            hole = Polygon(ring)
+            for pad in pads:
+                x, y, side, rotation = pad
+                if side <= 0:
+                    continue
+                half = side / 2
+                square = Polygon([(-half, -half), (half, -half), (half, half), (-half, half)])
+                square = translate(rotate(square, rotation, origin=(0, 0)), x, y)
+                if (hole.centroid.distance(shapely.Point(x, y)) <= .001
+                        and hole.boundary.hausdorff_distance(square.boundary) <= .001
+                        and not any(h.intersects(hole) for h in reference_holes)):
+                    fills.append(hole)
+                    omitted.append(pad)
+                    break
+    return unary_union([package] + fills), omitted
+
+
 def equivalent_placed_solids(a, b):
     """We verify reframed bodies by two Boolean differences, never a fitted pose.
 
@@ -602,7 +630,7 @@ def equivalent_placed_solids(a, b):
     return True
 
 
-def board_rows(a, b, vias=(), notes=None):
+def board_rows(a, b, vias=(), notes=None, square_pad_drills=()):
     from bodies import match_items
     rows = []
     def add(label, distance, av=None, bv=None):
@@ -617,6 +645,10 @@ def board_rows(a, b, vias=(), notes=None):
         gb, omitted = omit_absent_vias(ga, gb, vias)
         if omitted and notes is not None:
             notes.append(f"{side}: via holes not in Altium's export: {len(omitted)}; "
+                         + json.dumps(omitted))
+        gb, omitted = omit_absent_square_pads(ga, gb, square_pad_drills)
+        if omitted and notes is not None:
+            notes.append(f"{side}: square pad holes not in Altium's export: {len(omitted)}; "
                          + json.dumps(omitted))
         distance, _ = edge_distances(ga, gb)
         add(side + ' boundaries (outline, cutouts, drills)', distance, ga.area, gb.area)
@@ -645,7 +677,7 @@ def board_rows(a, b, vias=(), notes=None):
     return rows
 
 
-def compare_body_items(board, package, reference, vias=(), altium_frames=False):
+def compare_body_items(board, package, reference, vias=(), altium_frames=False, square_pad_drills=()):
     from bodies import match_items, component_row
     boards = [item for item in package if item['name'] == 'Board']
     if len(boards) != 1:
@@ -653,7 +685,7 @@ def compare_body_items(board, package, reference, vias=(), altium_frames=False):
     pb = boards[0]
     rb, rc = select_board(reference, pb)
     notes = []
-    rows = board_rows(rb, pb, vias, notes)
+    rows = board_rows(rb, pb, vias, notes, square_pad_drills)
     pc = [item for item in package if item['name'] != 'Board']
     for a, b, method in match_items(rc, pc):
         row = component_row(a, b, method)
@@ -666,7 +698,7 @@ def compare_body_items(board, package, reference, vias=(), altium_frames=False):
     return dict(board=os.path.splitext(os.path.basename(board))[0], rows=[], body_rows=rows, notes=notes)
 
 
-def compare_bodies(board, package, reference, altium_top_origin=False, via_drills=()):
+def compare_bodies(board, package, reference, altium_top_origin=False, via_drills=(), square_pad_drills=()):
     _, items = package_bodies(package)
     refs = reference_bodies(reference)
     if altium_top_origin:
@@ -686,7 +718,7 @@ def compare_bodies(board, package, reference, altium_top_origin=False, via_drill
             item['shape'] = item['shape'].Moved(TopLoc_Location(transform))
             item['bbox'] = bbox(item['shape'])
             item['pose'][11] += top
-    result = compare_body_items(board, items, refs, via_drills, altium_top_origin)
+    result = compare_body_items(board, items, refs, via_drills, altium_top_origin, square_pad_drills)
     result['reference_z_shift_mm'] = top if altium_top_origin else 0
     return result
 
