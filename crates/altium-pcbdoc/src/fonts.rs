@@ -339,6 +339,7 @@ mod tests {
                 bold,
                 italic,
             },
+            knockout_frame: None,
             knockout: false,
             knockout_margin: None,
             component: None,

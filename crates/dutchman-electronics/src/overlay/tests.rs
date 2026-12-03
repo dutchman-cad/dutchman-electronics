@@ -988,6 +988,7 @@ fn text_on(layer: usize, content: &str, height: f64, at: Point) -> board_model::
             width: 0.2,
             font: board_model::StrokeFont::Default,
         },
+        knockout_frame: None,
         knockout: false,
         knockout_margin: None,
         component: None,
@@ -3684,6 +3685,7 @@ fn missing_local_face_is_noted_when_drawing_with_lookup_disabled() {
             bold: false,
             italic: false,
         },
+        knockout_frame: None,
         knockout: false,
         knockout_margin: None,
         component: None,
@@ -5891,4 +5893,21 @@ fn custom_pad_rings_controls_preserve_specified_copper() {
             }
         }
     }
+}
+
+#[test]
+fn framed_knockout_cuts_ink_from_the_frame_instead_of_fitting_the_letters() {
+    let mut t = text_on(3, "H", 2.0, p(155.15, -113.0));
+    t.knockout = true;
+    t.knockout_frame = Some(square(142.0, -122.0, 158.0, -104.0));
+    let ink = contour(&square(155.0, -114.0, 156.0, -112.0)).unwrap();
+    let result = MultiPolygon::new(knockout(&t, vec![ink]));
+    // Our 16 by 18 mm frame minus the controlled 1 by 2 mm ink rectangle.
+    assert!((result.unsigned_area() - 286.0).abs() < 0.001);
+    use geo::Contains;
+    assert!(result.contains(&geo::Point::new(143.0, -105.0)));
+    assert!(!result.contains(&geo::Point::new(155.5, -113.0)));
+    // Empty ink still leaves the entire native background.
+    let empty = MultiPolygon::new(knockout(&t, vec![]));
+    assert!((empty.unsigned_area() - 288.0).abs() < 0.001);
 }
