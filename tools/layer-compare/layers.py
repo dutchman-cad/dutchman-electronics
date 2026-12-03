@@ -118,10 +118,9 @@ def main():
                     if classifier != "kicad":
                         raise ValueError("Altium comparisons require --ref-step")
                     reference = Path(work) / "reference.step"
-                    flags = ["--include-tracks", "--include-pads", "--include-zones", "--include-silkscreen", "--include-soldermask"]
-                    if '"In' in board.read_text(encoding="utf-8"):
-                        flags.append("--include-inner-copper")
-                    subprocess.run([args.kicad_cli, "pcb", "export", "step", "--subst-models", "--no-dnp", *flags, "-o", str(reference), str(board.resolve())], check=True, capture_output=True, timeout=900)
+                    from kicad_fixtures import export_command
+                    subprocess.run(export_command(args.kicad_cli, board, reference),
+                                   check=True, capture_output=True, timeout=900)
                 if args.mode == "body":
                     results.append(geometry.compare_bodies(str(board), str(package), str(reference), args.altium_top_origin))
                 else:
