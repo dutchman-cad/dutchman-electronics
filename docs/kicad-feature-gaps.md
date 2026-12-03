@@ -17,16 +17,17 @@ first; documentation and electrical metadata do not acquire material in STEP.
 | Priority | Feature | Baseline difference | Change / remaining work |
 |---|---|---|---|
 | 1 | Rounded graphic rectangles, often used in component outlines and artwork | Radius 1 was ignored. Each filled 8 x 5 rectangle gained 0.858407346 mm²; the corner boundary error is 0.414213562 mm. The stroked rectangle had square rather than circular corners too. | We retain four exact quarter arcs and their straight edges for board and footprint graphics. Radius is limited to half the shorter side. Reader tests check the saved board's radius and centers. |
-| 2 | Bézier artwork on silk or copper | Both curves dropped with a counted note. Combined top copper boundary error 12.138402215 mm; top silk 16.099954440 mm. | We draw open strokes with a 0.001 mm chord bound and an Info note. Subdivision is limited to 4096 chords; unrepresentable or malformed curves are dropped with a note. Exact Bézier edges remain an approximation. |
+| 2 | Bézier artwork on silk or copper | Both curves dropped with a counted note. Combined top copper boundary error 12.138402215 mm; top silk 16.099954440 mm. | We retain open paths and use the measured curvature/tangent steps, then unite the raw stroke polygons before the STEP chord and circle passes. Recovered circles require at least ten degrees of sweep. The eight CC0 curve controls and separate circular wedges document the derivation. Paths are limited to 4096 chords; singular curvature uses bounded control-hull subdivision. An Info note identifies the approximation. |
 | 3 | Curved/faceted copper boundaries | Bottom copper already passes: boundary error 0.005007208 mm, net area difference 0.001774383%. Reference has 10 circular edges, package detects 9. | Remaining polygon/circular-edge representation differences; the layer's union-area test passes. |
 | 4 | Bold italic mirrored multiline stroke text | Bottom silk already passes: boundary error 0.000493328 mm, area difference 0.002956404%. | Small stroke polygon differences remain. |
 
-These measurements precede the reader changes. After them, both changed
-layers pass the outline check: top copper boundary error 0.005241 mm (area
-difference 0.044%), top silkscreen 0.006582 mm (0.253%). Their circular-edge
-counts still differ from KiCad's (top copper 27 KiCad / 82 ours, top silkscreen
-23 / 26), because we draw Bézier strokes as chords where KiCad's export writes
-its own arcs. No row of the other KiCad boards changes.
+These baseline measurements precede the reader changes. With the measured
+Bezier strokes, all six feature-sweep layers pass the outline check. Top copper
+has a boundary error of 0.004837 mm and net area difference of 0.038%; top
+silkscreen has a boundary error of 0.001921 mm and net area difference of 0.145%.
+Circular-edge totals remain 27 KiCad / 31 package for top copper and 23 / 31
+for top silk. These combined layers include rounded rectangles as well as curves;
+the isolated Bezier controls below pass the stronger boundary and edge-count checks.
 
 ## Complete probe inventory
 
@@ -63,3 +64,38 @@ shape difference. We leave electrical-rule semantics for a separate model change
 Top copper also has a baseline volume difference of -2.738837510%; its missing
 curve and incorrect corners affect the volume as well as the outline. All
 compared Z ranges agree. Mask boundary differences are below 0.000002 mm.
+
+## Bezier STEP measurements
+
+We added `bezier-step` with eight paired copper/silk controls: the sweep curve,
+two widths, quarter and double scales, an arch, shallow curvature, and a straight
+control. Their README derives the curvature step and midpoint tangent test.
+The same rule reproduces all measured centerline vertices to 0.000001 mm.
+STEP writes round ends and also circles along the sides; its circles are
+recovered from polygon vertices rather than exact cubic edges. Both layers
+produce the same edges for these isolated controls.
+
+| Curve | Centerline chords | STEP lines | STEP circles |
+|---|---:|---:|---:|
+| Sweep / thin | 49 | 67 | 11 |
+| Wide | 49 | 65 | 12 |
+| Quarter scale | 25 | 36 | 6 |
+| Double scale | 71 | 117 | 8 |
+| Arch | 55 | 70 | 10 |
+| Shallow | 10 | 20 | 2 |
+| Straight | 1 | 2 | 2 |
+
+The `bezier-circle-threshold` wedges isolate the ten-degree minimum arc sweep.
+Without it the double-scale and arch controls both receive twenty circles.
+With it, reconstruction from the measured raw polygons gives every line and
+circle count above. Package boundary tests compare the recorded STEP edges
+against both copper and silk, with a 0.001 mm limit. This is agreement with
+STEP's approximation, not a 0.001 mm bound against the mathematical cubic.
+
+The isolated `bezier-step` package passes all four layer rows and their
+circular-edge checks. Copper and silk each retain exactly 62 circular edges,
+matching STEP. Each has a measured boundary error of 0.000480 mm and edge P99
+of 0.000037 mm; the symmetric area difference is 0.002%. Both mask rows are
+unchanged. The recorded-edge unit tests additionally check every individual
+curve on both layers within 0.001 mm. Rounded-rectangle and bottom-copper
+differences remain separate from these isolated Bezier measurements.

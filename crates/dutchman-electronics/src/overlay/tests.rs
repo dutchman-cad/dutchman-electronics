@@ -5105,83 +5105,6 @@ fn every_overlay_stays_out_of_touching_slot_drills() {
 }
 
 #[test]
-fn neutral_castellated_pad_copper_ends_at_the_outline() {
-    let mut b = board(
-        vec![CopperItem::Pad {
-            layer: 2,
-            at: p(10.0, 0.0),
-            shape: PadShape::Round,
-            size_x: 1.6,
-            size_y: 1.6,
-            bottom: None,
-            inner: vec![],
-            rotation_deg: 0.0,
-            hole: Some(Hole::Round { diameter: 1.0 }),
-            plated: true,
-            owner: None,
-            tented: [None, None],
-            mask_expansion: [None, None],
-        }],
-        vec![],
-    );
-    b.outline.outer = square(0.0, 0.0, 50.0, 30.0);
-    let (list, _) = overlays(&b, 1.6, "board");
-    for side in ["top", "bottom"] {
-        let copper = named(&list, &format!("Copper {side}"));
-        // Half an annular pad: pi*(0.8^2 - 0.5^2)/2 = 0.195*pi mm2.
-        // The neutral overlay uses sampled arcs, with a coarser chord than KiCad.
-        assert!((area(copper) - 0.195 * PI).abs() < 0.005);
-        for a in copper["areas"].as_array().unwrap() {
-            for point in a["outer"].as_array().unwrap() {
-                assert!(point[1].as_f64().unwrap() >= -1e-6);
-            }
-        }
-    }
-}
-
-#[test]
-fn castellated_pad_overrides_use_the_translated_board_outline() {
-    let mut b = board(
-        vec![CopperItem::Pad {
-            layer: 2,
-            at: p(10.0, 7.0),
-            shape: PadShape::Rectangle,
-            size_x: 2.0,
-            size_y: 2.0,
-            bottom: Some((PadShape::Rectangle, 4.0, 2.0)),
-            inner: vec![(4, vec![square(8.5, 6.0, 11.5, 8.0)])],
-            rotation_deg: 0.0,
-            hole: Some(Hole::Round { diameter: 1.0 }),
-            plated: true,
-            owner: None,
-            tented: [None, None],
-            mask_expansion: [None, None],
-        }],
-        vec![],
-    );
-    b.outline.outer = square(0.0, 7.0, 50.0, 37.0);
-    b.layers[4].position = Some(board_model::StackPosition {
-        depth: 0.8,
-        thickness: 0.035,
-    });
-    let (list, _) = super::overlays(&b, &[], 1.6, "board", Copper::All);
-    for (name, half_rectangle) in [
-        ("Copper top", 2.0),
-        ("Copper bottom", 4.0),
-        ("Copper Mid Layer 1", 3.0),
-    ] {
-        let copper = named(&list, name);
-        // Half each rectangle, less half the radius-0.5 drill: pi/8 mm2.
-        assert!((area(copper) - (half_rectangle - PI / 8.0)).abs() < 0.005);
-        for a in copper["areas"].as_array().unwrap() {
-            for point in a["outer"].as_array().unwrap() {
-                assert!(point[1].as_f64().unwrap() >= 7.0 - 1e-6, "{name}");
-            }
-        }
-    }
-}
-
-#[test]
 fn stroke_and_fill_openings_cut_mask_and_ink_and_finish_copper() {
     // We open a 3 x 0.5 capsule, a quarter-circle of radius 1 and width 0.5,
     // and a 2 x 1 fill over laminate. The two strokes expose copper:
@@ -5254,6 +5177,227 @@ fn stroke_and_fill_openings_cut_mask_and_ink_and_finish_copper() {
             // Both round caps extend beyond their centerline endpoints.
             for (x, y) in [(0.8, 2.0), (4.2, 2.0), (8.2, 2.0), (7.0, 3.2)] {
                 assert!(geo::Contains::contains(&finish, &geo::Point::new(x, y)));
+            }
+        }
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn bezier_paths_keep_the_step_circular_edge_counts() {
+    use board_model::InputFormat;
+    let read = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/bezier-step.kicad_pcb"
+        ))
+        .unwrap();
+    let (drawn, _) = overlays(&read.board, read.board.thickness, "Board");
+    for kind in ["copper", "silkscreen"] {
+        let ink = drawn
+            .iter()
+            .find(|o| o["kind"] == kind && o["side"] == "top")
+            .unwrap();
+        for (row, expected) in [11, 11, 12, 6, 8, 10, 2, 2].into_iter().enumerate() {
+            let y = -(105.0 + 18.0 * row as f64);
+            let area = ink["areas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| {
+                    let pts = a["outer"].as_array().unwrap();
+                    pts.iter().all(|p| (p[1].as_f64().unwrap() - y).abs() < 7.0)
+                })
+                .unwrap();
+            assert_eq!(
+                area["outer_arcs"].as_array().unwrap().len(),
+                expected,
+                "{kind} row {row}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn bezier_paths_match_measured_step_boundaries_within_one_micron() {
+    use board_model::InputFormat;
+    let read = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/bezier-step.kicad_pcb"
+        ))
+        .unwrap();
+    let reference: Value = serde_json::from_str(include_str!(
+        "../../../kicad-pcb/tests/boards/bezier-step.edges.json"
+    ))
+    .unwrap();
+    let (drawn, _) = overlays(&read.board, read.board.thickness, "Board");
+    let point = |p: &Value| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap());
+    let distance = |p: (f64, f64), a: (f64, f64), b: (f64, f64)| {
+        let d = (b.0 - a.0, b.1 - a.1);
+        let len = d.0 * d.0 + d.1 * d.1;
+        let t = if len > 0.0 {
+            ((p.0 - a.0) * d.0 + (p.1 - a.1) * d.1) / len
+        } else {
+            0.0
+        }
+        .clamp(0.0, 1.0);
+        (p.0 - a.0 - t * d.0).hypot(p.1 - a.1 - t * d.1)
+    };
+    for (row, edges) in reference.as_array().unwrap().iter().enumerate() {
+        let mut theirs = Vec::new();
+        for e in edges.as_array().unwrap() {
+            let a = point(&e["p"]);
+            let b = point(&e["q"]);
+            if let Some(radius) = e["radius"].as_f64() {
+                let c = point(&e["center"]);
+                let start = (a.1 - c.1).atan2(a.0 - c.0);
+                let end = (b.1 - c.1).atan2(b.0 - c.0);
+                let positive = (end - start).rem_euclid(std::f64::consts::TAU);
+                let sweep = e["sweep"].as_f64().unwrap();
+                let signed = if (positive - sweep).abs() < 1e-5 {
+                    sweep
+                } else {
+                    -sweep
+                };
+                // Sagitta <= 0.00001 mm, derived from r*(1-cos(step/2)).
+                let n = (sweep / (2.0 * (1.0 - 0.00001 / radius).clamp(-1.0, 1.0).acos()))
+                    .ceil()
+                    .max(1.0) as usize;
+                let mut last = None;
+                for i in 0..=n {
+                    let t = start + signed * i as f64 / n as f64;
+                    let current = (c.0 + radius * t.cos(), c.1 + radius * t.sin());
+                    if let Some(previous) = last {
+                        theirs.push((previous, current));
+                    }
+                    last = Some(current);
+                }
+            } else {
+                theirs.push((a, b));
+            }
+        }
+        for kind in ["copper", "silkscreen"] {
+            let shift = if kind == "copper" { 40.0 } else { 0.0 };
+            let ink = drawn
+                .iter()
+                .find(|o| o["kind"] == kind && o["side"] == "top")
+                .unwrap();
+            let y = -(105.0 + 18.0 * row as f64);
+            let area = ink["areas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| {
+                    a["outer"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|p| (point(p).1 - y).abs() < 7.0)
+                })
+                .unwrap();
+            let points: Vec<_> = area["outer"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    let (x, y) = point(p);
+                    (x + shift, y)
+                })
+                .collect();
+            let ours: Vec<_> = points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .map(|(a, b)| (*a, *b))
+                .collect();
+            for (source, target) in [(&ours, &theirs), (&theirs, &ours)] {
+                let error = source
+                    .iter()
+                    .flat_map(|&(a, b)| [a, ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0), b])
+                    .map(|p| {
+                        target
+                            .iter()
+                            .map(|&(a, b)| distance(p, a, b))
+                            .fold(f64::INFINITY, f64::min)
+                    })
+                    .fold(0.0, f64::max);
+                assert!(error <= 0.001, "{kind} row {row}: {error}");
+            }
+        }
+    }
+}
+
+#[test]
+fn neutral_castellated_pad_copper_ends_at_the_outline() {
+    let mut b = board(
+        vec![CopperItem::Pad {
+            layer: 2,
+            at: p(10.0, 0.0),
+            shape: PadShape::Round,
+            size_x: 1.6,
+            size_y: 1.6,
+            bottom: None,
+            inner: vec![],
+            rotation_deg: 0.0,
+            hole: Some(Hole::Round { diameter: 1.0 }),
+            plated: true,
+            owner: None,
+            tented: [None, None],
+            mask_expansion: [None, None],
+        }],
+        vec![],
+    );
+    b.outline.outer = square(0.0, 0.0, 50.0, 30.0);
+    let (list, _) = overlays(&b, 1.6, "board");
+    for side in ["top", "bottom"] {
+        let copper = named(&list, &format!("Copper {side}"));
+        // Half an annular pad: pi*(0.8^2 - 0.5^2)/2 = 0.195*pi mm2.
+        // The neutral overlay uses sampled arcs, with a coarser chord than KiCad.
+        assert!((area(copper) - 0.195 * PI).abs() < 0.005);
+        for a in copper["areas"].as_array().unwrap() {
+            for point in a["outer"].as_array().unwrap() {
+                assert!(point[1].as_f64().unwrap() >= -1e-6);
+            }
+        }
+    }
+}
+
+#[test]
+fn castellated_pad_overrides_use_the_translated_board_outline() {
+    let mut b = board(
+        vec![CopperItem::Pad {
+            layer: 2,
+            at: p(10.0, 7.0),
+            shape: PadShape::Rectangle,
+            size_x: 2.0,
+            size_y: 2.0,
+            bottom: Some((PadShape::Rectangle, 4.0, 2.0)),
+            inner: vec![(4, vec![square(8.5, 6.0, 11.5, 8.0)])],
+            rotation_deg: 0.0,
+            hole: Some(Hole::Round { diameter: 1.0 }),
+            plated: true,
+            owner: None,
+            tented: [None, None],
+            mask_expansion: [None, None],
+        }],
+        vec![],
+    );
+    b.outline.outer = square(0.0, 7.0, 50.0, 37.0);
+    b.layers[4].position = Some(board_model::StackPosition {
+        depth: 0.8,
+        thickness: 0.035,
+    });
+    let (list, _) = super::overlays(&b, &[], 1.6, "board", Copper::All);
+    for (name, half_rectangle) in [
+        ("Copper top", 2.0),
+        ("Copper bottom", 4.0),
+        ("Copper Mid Layer 1", 3.0),
+    ] {
+        let copper = named(&list, name);
+        // Half each rectangle, less half the radius-0.5 drill: pi/8 mm2.
+        assert!((area(copper) - (half_rectangle - PI / 8.0)).abs() < 0.005);
+        for a in copper["areas"].as_array().unwrap() {
+            for point in a["outer"].as_array().unwrap() {
+                assert!(point[1].as_f64().unwrap() >= 7.0 - 1e-6, "{name}");
             }
         }
     }

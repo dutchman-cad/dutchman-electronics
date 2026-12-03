@@ -34,6 +34,12 @@ united. A pad drill (the same half-step polygon of the drill circle) is cut
 from the ink in the middle of the STEP writer's work: after its chord pass,
 before its circles (rule 3 below).
 
+The CC0 `bezier-circle-threshold` wedges also isolate a ten-degree minimum
+for a written circular edge. A candidate spanning nominally 9.992 degrees stays
+straight, while 10.008 degrees becomes a circle; their README records the saved
+coordinates and measured sweeps. Without this minimum the large and arch
+Bezier probes incorrectly gain twelve and ten circular edges, respectively.
+
 ## The STEP writer's rules
 
 Outlines run clockwise and holes counter-clockwise (Y up). Lengths are in

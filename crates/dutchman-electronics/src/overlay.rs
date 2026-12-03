@@ -2032,6 +2032,7 @@ fn overlays_with_system_fonts_and_budget(
     for g in board.graphics.iter().take(shown_graphics) {
         let l = match g {
             Graphic::Area { layer, .. }
+            | Graphic::Path { layer, .. }
             | Graphic::Line { layer, .. }
             | Graphic::Arc { layer, .. } => *layer,
         };
@@ -2056,9 +2057,47 @@ fn overlays_with_system_fonts_and_budget(
                 continue;
             }
         };
+        if let Graphic::Path { contour, width, .. } = g {
+            let mut raw = Vec::new();
+            for segment in contour.segments.iter().take(4096) {
+                if let Segment::Line { from, to } = *segment {
+                    if let Some(p) = silk::raw_stroke(from, to, *width) {
+                        let count = p.exterior().0.len();
+                        if count > hole_budget {
+                            unusable = unusable.saturating_add(1);
+                            break;
+                        }
+                        hole_budget -= count;
+                        raw.push(p);
+                    } else {
+                        unusable = unusable.saturating_add(1);
+                    }
+                } else {
+                    unusable = unusable.saturating_add(1);
+                }
+            }
+            if contour.segments.len() > 4096 {
+                unusable = unusable.saturating_add(1);
+            }
+            let outlined = catch_unwind(AssertUnwindSafe(|| {
+                let united = spatial::union(&MultiPolygon::new(raw));
+                step_outline::step_outline(
+                    &united,
+                    false,
+                    &MultiPolygon::new(Vec::new()),
+                    &geometry,
+                )
+            }));
+            match outlined {
+                Ok(shapes) => pile.outlined.extend(shapes.0),
+                Err(_) => unusable = unusable.saturating_add(1),
+            }
+            continue;
+        }
         let emptied_before = hole_counts.emptied;
         let budget_before = hole_counts.budget_dropped;
         let shapes = match g {
+            Graphic::Path { .. } => Vec::new(),
             Graphic::Area { contour, holes, .. } => drawn_region(
                 &geometry,
                 contour,

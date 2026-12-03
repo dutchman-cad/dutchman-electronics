@@ -494,6 +494,13 @@ pub enum CopperItem {
 /// `side` say which layer it is. `owner` is the designator of the component it belongs to, if any.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Graphic {
+    /// One open stroked path. Keep its pieces together through outline preparation.
+    Path {
+        layer: usize,
+        contour: Contour,
+        width: f64,
+        owner: Option<String>,
+    },
     /// A filled area minus its holes, in board coordinates, with either winding.
     Area {
         layer: usize,

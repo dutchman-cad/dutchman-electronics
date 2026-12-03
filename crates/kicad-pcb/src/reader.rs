@@ -320,7 +320,7 @@ impl Reader {
                 let contour = crate::geom::bezier(*a, *b, *c, *d)?;
                 self.tally.add(
                     Severity::Info,
-                    "Bezier curve(s) approximated by chords within 0.001 mm",
+                    "Bezier curve(s) approximated by measured STEP curvature chords (singular curves use a 0.001 mm control-hull bound)",
                 );
                 Some(Shape::Open(contour))
             }
@@ -462,7 +462,13 @@ impl Reader {
                 width,
                 owner,
             }),
-            Shape::Poly(c) | Shape::Open(c) => {
+            Shape::Open(contour) => self.graphics.push(Graphic::Path {
+                layer,
+                contour,
+                width,
+                owner,
+            }),
+            Shape::Poly(c) => {
                 for s in &c.segments {
                     match *s {
                         Segment::Line { from, to } => self.graphics.push(Graphic::Line {
@@ -506,7 +512,12 @@ impl Reader {
     /// and the stroke together); any other shape is its stroke alone.
     fn copper_shape(&mut self, layer: usize, shape: Shape, width: f64, filled: bool) {
         match shape {
-            Shape::Open(c) => self.copper_edge(layer, &c, width),
+            Shape::Open(contour) => self.graphics.push(Graphic::Path {
+                layer,
+                contour,
+                width,
+                owner: None,
+            }),
             Shape::Line(from, to) => self.copper.push(CopperItem::Track {
                 layer,
                 from,
