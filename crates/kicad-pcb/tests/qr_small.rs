@@ -69,11 +69,7 @@ fn small_qr_modules_match_every_independent_polygon_cell() {
             .position(|l| l.name == layer_name)
             .unwrap();
         let contours: Vec<_> = if layer_name == "F.Mask" {
-            board
-                .mask_openings
-                .iter()
-                .map(|o| &o.contour)
-                .collect()
+            board.mask_openings.iter().map(|o| &o.contour).collect()
         } else if sample["knockout"].as_bool().unwrap() {
             board.texts[0]
                 .knockout_shape

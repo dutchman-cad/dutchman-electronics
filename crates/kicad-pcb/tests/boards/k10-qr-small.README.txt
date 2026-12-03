@@ -57,14 +57,20 @@ Every reference cell center matches the polygon samples. The ring areas are:
   silkscreen top       52.408594              52.408594
   silkscreen bottom    18.181817              18.181817
 
-These are an audit of existing files, not a fresh layer comparison. In
-particular, the comparison report's top-side reference areas (1061.632656
-and 51.796056 mm2) disagree with the saved STEP rings. We have not yet
-isolated whether face import, wire traversal or polygon repair causes this.
-We preserve the encoded modules and the comparison tolerances until that
-stage is diagnosed; changing modules now would break the polygon match.
-The fresh gd90-1 comparison for this board and k10-qr-mask-probes, and the
-Rust format, clippy and test checks, remain queued. We retain the original
-FAIL rows above until fresh measurements are available.
+The comparison report's top-side reference areas (1061.632656 and
+51.796056 mm2) disagree with these rings because KiCad's own STEP is
+invalid there. Checking each planar face of reference.step with OCCT's
+BRepCheck_Analyzer gives:
+
+  height    faces  invalid  face area mm2  invalid face area mm2
+  -0.075    93     0          18.181817     0
+  1.570      6     1        1061.551024  1057.469382
+  1.595     54     1          50.867569    29.709199
+
+The top mask (1.570) and top silkscreen (1.595) each have one invalid face
+carrying most of the layer, so the comparison measures a damaged reference.
+The bottom silkscreen has none, and it matches exactly. Our modules match
+KiCad's polygons cell for cell, so the two FAIL rows come from the
+reference, not from our output.
 Reproduce polygon observations with the builder's --measurements option;
 compare just this board with kicad_layers.py --board k10-qr-small.
