@@ -220,3 +220,23 @@ openings are omitted, with a note and coordinates. Raw measurements retain
 all holes. The normalized Altium comparison also checks Boolean differences
 of placed solids when local model frames differ; original pose deltas remain
 in JSON. See the comparison document for the tolerances and first-run analysis.
+
+## Copper circular rims
+
+For KiCad outer copper only, `mod_arcs` counts each projected circular edge
+once across the base and raised pad overlays. We compare center, radius,
+endpoints, and arc midpoint on a 0.000001 mm grid; full circles ignore their
+seam. Complementary arcs and repeated edges on the same plane stay distinct.
+We take the largest multiplicity at any one plane for each edge identity
+within touching height intervals; separated intervals remain distinct.
+We group sides separately and never combine inner copper layers, surface
+finish, mask, or silkscreen. Altium comparisons retain their original counts.
+This is a boundary diagnostic; it does not assert identical solid topology.
+
+`mod_raw_arcs` retains the annotation total before projecting repeated heights.
+`mod_polyline_circles` is the unchanged heuristic count of complete rings with
+at least 12 vertices and less than 1% radial spread. It counts both heights,
+can accept a nearly round oval, and misses partial arcs and rounded corners.
+It is neither an additional edge count nor part of `rim_ok`. We never promote
+such rings to circular edges. Area, boundary distance, height, and volume rules
+are unchanged. See [the measured copper audit](../../docs/kicad-copper-rims.md).
