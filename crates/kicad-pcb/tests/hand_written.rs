@@ -56,7 +56,7 @@ fn a_stackup_that_disagrees_with_the_general_thickness_wins_with_a_warning() {
 }
 
 #[test]
-fn unsupported_versions_are_errors_naming_the_version() {
+fn unsupported_versions_are_named_in_a_dropped_note() {
     for version in [
         "1",
         "20171130",
@@ -68,9 +68,16 @@ fn unsupported_versions_are_errors_naming_the_version() {
         "nan",
         "18446744073709551616",
     ] {
-        let error = read(&format!("(kicad_pcb (version {version}))")).unwrap_err();
-        assert!(matches!(error, ReadError::Invalid(_)));
-        assert!(error.to_string().contains(version), "{error}");
+        // An out-of-range version reads as an empty board whose Dropped note says why.
+        let outcome = read(&format!("(kicad_pcb (version {version}))")).unwrap();
+        assert!(outcome.board.copper.is_empty() && outcome.board.graphics.is_empty());
+        assert!(
+            outcome.notes.iter().any(|n| n.severity == Severity::Dropped
+                && n.message.contains(version)
+                && n.message.contains("KiCad 6 to 10")),
+            "{:?}",
+            outcome.notes
+        );
     }
     assert!(read("(kicad_pcb)")
         .unwrap_err()

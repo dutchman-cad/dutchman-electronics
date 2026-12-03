@@ -128,12 +128,24 @@ fn read_for_display(
         .parse::<u64>()
         .ok()
         .is_some_and(|v| (20_211_014..=20_260_206).contains(&v));
-    if versions.len() != 1 || versions.first().is_some_and(|v| v.args().len() != 1) || !supported {
-        return Err(ReadError::Invalid(format!(
-            "This board's KiCad file version {version} is outside what we read (20211014 through 20260206, KiCad 6 to 10). Open it in KiCad 6 to 10, save it, and convert again."
-        )));
+    if versions.len() != 1 || versions.first().is_some_and(|v| v.args().len() != 1) {
+        return Err(ReadError::Invalid(
+            "KiCad board has more than one version header".into(),
+        ));
     }
-    Ok(reader::read(root, variables, step, mapping))
+    if !supported {
+        // The command line reports a Dropped note on an empty board as the reason.
+        return Ok(ReadOutcome {
+            notes: vec![board_model::Note {
+                severity: board_model::Severity::Dropped,
+                message: format!(
+                    "This board's KiCad file version {version} is outside what we read (20211014 through 20260206, KiCad 6 to 10). Open it in KiCad 6 to 10, save it, and convert again."
+                ),
+            }],
+            ..ReadOutcome::default()
+        });
+    }
+    reader::read(root, variables, step, mapping)
 }
 
 #[cfg(test)]
