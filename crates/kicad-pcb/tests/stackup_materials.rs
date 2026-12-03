@@ -106,3 +106,29 @@ fn invalid_electrical_values_and_unknown_fields_are_reported() {
         .iter()
         .any(|n| n.message.contains("future_property") && n.message.contains("retained")));
 }
+
+/// Saving may reorder tracks, but must preserve every neutral-model field.
+#[test]
+#[ignore = "Requires the four KiCad 10.0.8 re-saves after STEP measurement"]
+fn resaved_stacks_match_original_probes() {
+    for name in [
+        "stackup-4layer-0p8",
+        "stackup-6layer-0p8",
+        "stackup-4layer-2p4",
+        "stackup-6layer-2p4",
+    ] {
+        let read = |suffix: &str| {
+            let path = format!(
+                "{}/tests/boards/{name}{suffix}.kicad_pcb",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let mut board = kicad_pcb::KiCad
+                .read(&std::fs::read(path).unwrap())
+                .unwrap()
+                .board;
+            board.copper.sort_by_key(|item| format!("{item:?}"));
+            board
+        };
+        assert_eq!(read("-resaved"), read(""), "{name}");
+    }
+}
