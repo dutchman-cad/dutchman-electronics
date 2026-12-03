@@ -339,3 +339,22 @@ and the dielectric/inner-copper thickness described in
 [stack-up measurements](../../docs/kicad-stackup.md). Unknown names fail instead
 of silently assuming 50 x 30 mm. The coverage test requires exactly one size
 entry per discovered fixture, including fixtures excluded from layer comparison.
+
+### Castellated copper comparison
+
+For our CC0 `k10-castellated` fixture, we compare copper inside its documented
+rectangular Edge.Cuts outline: X = 100..150 mm, Y = -130..-100 mm in model
+coordinates. The four pads sit on Y = -100 mm. A physical castellated pad
+retains half of its annulus and its plated half-hole lining. We clip both
+reference and package copper to this domain, preserving copper between the
+0.475 mm bore radius and the 0.5 mm drill radius. We do not clip against the
+drilled substrate cap, which would remove that lining.
+
+We retain `raw_ref_area`, `raw_mod_area`, `raw_ref_vol`, and `raw_mod_vol` in
+JSON. Each normalized row includes a note in JSON and the Markdown table.
+Volume is recomputed from each clipped cap and its own thickness, including
+separate raised pad caps. Circular rim counts remain diagnostics of the
+unclipped geometry. We apply this policy only to this documented fixture;
+other boards retain their original comparison. We keep the fixture measured
+rather than adding an exclusion. To measure just this board, we pass
+`--board k10-castellated` to `kicad_layers.py` (repeatable for several boards).

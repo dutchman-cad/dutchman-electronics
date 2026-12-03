@@ -35,6 +35,14 @@ class FixturesTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'unique'):
                 discover(root, exclusions)
 
+    def test_castellated_domain_matches_documented_fixture(self):
+        # If the fixture outline changes, we must review its clipping domain.
+        board = (BOARDS / 'k10-castellated.kicad_pcb').read_text()
+        self.assertIn('(gr_rect (start 100 100) (end 150 130)', board)
+        self.assertEqual(board.count('(gr_rect'), 1)
+        self.assertNotIn('(gr_line', board)
+        self.assertNotIn('(gr_arc', board)
+
     def test_export_options_and_inner_copper(self):
         with tempfile.TemporaryDirectory() as folder:
             board = Path(folder) / 'test.kicad_pcb'
@@ -67,6 +75,29 @@ class RunnerTests(unittest.TestCase):
             text = (root / 'out/results.md').read_text()
             self.assertIn('ERROR | bad input', text)
             self.assertIn('ERROR | bad export', text)
+
+    def test_selected_board_and_unknown_name(self):
+        import sys
+        import types
+        from unittest.mock import Mock, patch
+        import kicad_layers
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            boards = [root / (name + '.kicad_pcb') for name in ('first', 'second')]
+            for board in boards:
+                board.write_text('')
+            reply = Mock(stdout='10.0.8', stderr='', returncode=0)
+            measured = {'board': 'second', 'rows': []}
+            geometry = types.SimpleNamespace(compare_layers=Mock(return_value=measured))
+            with patch.object(kicad_layers.kicad_fixtures, 'discover', return_value=(boards, {})), \
+                 patch.object(kicad_layers.subprocess, 'run', return_value=reply) as run, \
+                 patch.dict(sys.modules, {'geometry': geometry}):
+                self.assertEqual(kicad_layers.run(root/'module', root/'out', selected=['second']), 0)
+                self.assertEqual(run.call_count, 3)  # version and two exports
+                self.assertEqual(geometry.compare_layers.call_args.args[0], str(boards[1]))
+                self.assertEqual(json.loads((root/'out/results.json').read_text())['results'], [measured])
+                with self.assertRaisesRegex(ValueError, 'unknown fixture'):
+                    kicad_layers.run(root/'module', root/'bad', selected=['absent'])
 
     def test_differences_are_recorded_without_a_tool_error(self):
         import sys
