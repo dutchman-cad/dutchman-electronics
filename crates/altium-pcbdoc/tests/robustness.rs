@@ -222,3 +222,30 @@ fn damaged_files_never_crash_the_reader() -> Result<()> {
     );
     Ok(())
 }
+
+#[path = "../../../tests/support/mutations.rs"]
+mod mutations;
+
+#[test]
+#[ignore = "extended mutations inside valid compound containers"]
+fn mutation_full_streams() -> Result<()> {
+    for (board, bytes) in boards()? {
+        let original = streams(&bytes)?;
+        for target in 0..original.len() {
+            if original.get(target).is_none_or(|(_, data)| data.is_empty()) {
+                continue;
+            }
+            for case in 0..64 {
+                let mut damaged = original.clone();
+                if let Some((_, data)) = damaged.get_mut(target) {
+                    *data = mutations::mutate(data, case);
+                }
+                assert!(
+                    read_without_panic(&container(&damaged)?).is_ok(),
+                    "{board}: stream {target}, case {case}"
+                );
+            }
+        }
+    }
+    Ok(())
+}

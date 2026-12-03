@@ -62,11 +62,20 @@ pub fn list_streams(bytes: &[u8]) -> Result<Vec<StreamInfo>, ReadError> {
     let container = cfb::CompoundFile::open(Cursor::new(bytes.as_ref()))
         .map_err(|e| ReadError::Invalid(e.to_string()))?;
     let mut streams = Vec::new();
+    let mut total = 0u64;
     for (seen, entry) in container.walk().enumerate() {
         if seen >= MAX_ENTRIES {
             return Err(ReadError::Invalid("too many entries".into()));
         }
         if entry.is_stream() {
+            total = total
+                .checked_add(entry.len())
+                .ok_or_else(|| ReadError::Invalid("compound stream size overflow".into()))?;
+            if total > MAX_INPUT_BYTES as u64 {
+                return Err(ReadError::Invalid(
+                    "compound streams exceed shared byte limit".into(),
+                ));
+            }
             streams.push(StreamInfo {
                 path: container_path(entry.path()),
                 len: entry.len(),
@@ -445,6 +454,42 @@ mod tests {
             Altium.detect(b"text", Some("PcbDoc")),
             Detection::MaybeByName
         );
+        Ok(())
+    }
+
+    #[test]
+    fn declared_streams_share_one_budget() -> Result<(), Box<dyn std::error::Error>> {
+        let mut bytes = synthetic()?;
+        let name: Vec<u8> = "Data".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let offsets: Vec<_> = bytes
+            .windows(name.len())
+            .enumerate()
+            .filter_map(|(i, b)| (b == name).then_some(i))
+            .collect();
+        assert_eq!(offsets.len(), 2);
+        for at in offsets {
+            bytes
+                .get_mut(at + 120..at + 128)
+                .ok_or("short directory entry")?
+                .copy_from_slice(&(150u64 << 20).to_le_bytes());
+        }
+        assert!(list_streams(&bytes).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_declared_stream_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let mut bytes = synthetic()?;
+        let name: Vec<u8> = "Data".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let at = bytes
+            .windows(name.len())
+            .position(|b| b == name)
+            .ok_or("missing directory entry")?;
+        let size = bytes
+            .get_mut(at + 120..at + 128)
+            .ok_or("short directory entry")?;
+        size.copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(list_streams(&bytes).is_err());
         Ok(())
     }
 

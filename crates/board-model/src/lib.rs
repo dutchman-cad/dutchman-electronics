@@ -13,6 +13,9 @@
 
 mod mask_opening;
 
+/// Resource checks for untrusted serialized input.
+pub mod input_limits;
+
 /// The largest board file this module will open, in bytes. Anything bigger is refused up front.
 pub const MAX_INPUT_BYTES: usize = 256 << 20;
 
