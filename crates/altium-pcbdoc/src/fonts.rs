@@ -333,6 +333,7 @@ mod tests {
             mirrored: false,
             anchor: board_model::TextAnchor::default(),
             line_pitch: None,
+            wrap_width: None,
             font: TextFont::TrueType {
                 name: name.into(),
                 bold,
