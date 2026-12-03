@@ -5179,3 +5179,42 @@ fn stroke_and_fill_openings_cut_mask_and_ink_and_finish_copper() {
         }
     }
 }
+
+#[cfg(feature = "kicad")]
+#[test]
+fn copper_text_uses_the_measured_step_writer() {
+    use board_model::InputFormat;
+    let outcome = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/k10-text-vars.kicad_pcb"
+        ))
+        .unwrap();
+    let (list, _) = super::kicad_overlays(
+        &outcome.board,
+        &outcome.fonts,
+        1.51,
+        "Board",
+        Copper::All,
+        Mask::Conformal,
+    );
+    let copper = list.iter().find(|o| o["name"] == "Copper top").unwrap();
+    // KiCad 10.0.8 STEP from our CC0 board: 3.476639714775 mm², 26 circular edges.
+    assert!((area(copper) / 3.476639714775 - 1.0).abs() < 0.005);
+    let circles: usize = copper["areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            a["outer_arcs"].as_array().map_or(0, Vec::len)
+                + a["holes_arcs"].as_array().map_or(0, |holes| {
+                    holes
+                        .iter()
+                        .map(|h| h.as_array().map_or(0, Vec::len))
+                        .sum::<usize>()
+                })
+        })
+        .sum();
+    assert_eq!(circles, 26);
+    // One micron inside the measured bottom of the u, beyond the old round-stroke boundary.
+    assert!(covers(copper, 109.316416, -159.799414));
+}

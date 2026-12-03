@@ -265,3 +265,43 @@ After the embedded-font follow-up, the result is
 record stroke ends, cap rounding differences and crossing vertices confirmed
 in the reference STEP. Final coordinate rounding alone does not establish
 KiCad's placement or union behavior.
+
+## Decimal-dot crossings
+
+We measured the six decimal dots in the `0.1uF` strings of our CC0
+`text-strings` board with KiCad 10.0.8. The regression data in
+`crates/dutchman-electronics/tests/data/kicad-dot-outlines.json` records
+stroke endpoints, pen widths, united raw rings, and STEP edge endpoints,
+centers and radii. Coordinates are in millimeters, Y up.
+
+The worst reference point, (110.789513860, -184.727332779), belongs to the
+centered size-1.5 dot. Its lower-right STEP arc has center
+(110.632255712, -184.566559132) and radius 0.224896178 mm. Replacing that
+arc with a 0.1 mm cap leaves a 0.011343521 mm boundary error. This is a
+choice of surviving vertices and circles, rather than a text-position error.
+The raw ring includes distinct crossings only a few nanometers apart.
+
+The two extra circles belong to the left sides of the size-2.5 dots,
+centered near (109.678572, -233.021900) and
+(128.302633, -233.021900). KiCad writes each side as three lines, through
+Y = -232.938565, -232.986188, -233.051164 and -233.105236 mm, rather than
+as a radius-0.15 mm cap. Each reference dot has three circles, not four.
+
+The worst points on `k10-text-vars` silkscreen belong to the decimal dots
+in the filename on top and the layer name on the bottom. Copper's worst
+point belongs to the lower curve of the `u` in `F.Cu`; its measured broad
+circle is recorded separately in [the copper evidence](kicad-copper-outline.md).
+
+The existing outline rules reproduce the circles of all six measured raw
+dot rings. Constructing those rings from the five individually measured
+capsules is still unresolved: preserving nanometer and collinear union
+vertices alone does not reproduce them. We retain no union change.
+The three silkscreen comparison failures and their limits are unchanged.
+
+Ordinary copper text now uses raw strokes and the same outline writer,
+independently of pad shapes. For `k10-text-vars`, this corrects the broad
+`u` curve and restores its 26 circular edges. The area difference falls
+from 0.991% to approximately 0.075%, and the volume difference from 0.97%
+to approximately 0.09%. The worst remaining copper point is on its decimal
+dot, about 0.011344 mm from the reference, so that row still fails the
+unchanged 0.01 mm boundary limit.
