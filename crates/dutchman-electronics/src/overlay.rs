@@ -602,6 +602,9 @@ struct Pile {
     /// Raw KiCad silkscreen text strokes, united and then simplified as KiCad's STEP
     /// writer does (`step_outline`) before they join `polygons`.
     strokes: Vec<Polygon>,
+    /// TrueType ink uses exclusive circle stops at the STEP seam.
+    font_ink: Vec<Polygon>,
+    font_knockouts: Vec<Polygon>,
     /// KiCad silkscreen knockout texts: each box with its raw stroke ink cut out. They are
     /// united and simplified like `strokes`, and are not thinned, like `outlined`.
     knockouts: Vec<Polygon>,
@@ -629,6 +632,27 @@ impl Pile {
     fn outlined_union(&self) -> MultiPolygon {
         geo::unary_union(&self.outlined)
     }
+}
+
+/// Exact embedded style, or KiCad's synthetic oblique of the matching upright face.
+fn embedded_face<'a>(
+    fonts: &'a [EmbeddedFont],
+    text: &board_model::Text,
+) -> Option<&'a EmbeddedFont> {
+    fonts.iter().find(|f| f.serves(&text.font)).or_else(|| {
+        let TextFont::TrueType {
+            name,
+            bold,
+            italic: true,
+        } = &text.font
+        else {
+            return None;
+        };
+        text.line_pitch?;
+        fonts
+            .iter()
+            .find(|f| f.family.eq_ignore_ascii_case(name) && f.bold == *bold && !f.italic)
+    })
 }
 
 /// Knockout box margin in text heights; measured against kicad-cli; see docs/kicad-text-metrics.md.
@@ -1241,7 +1265,7 @@ fn overlays_with_system_fonts_and_budget(
     for t in board.texts.iter().take(MAX_ITEMS) {
         if !matches!(t.font, TextFont::TrueType { .. })
             || t.line_pitch.is_none()
-            || fonts.iter().any(|f| f.serves(&t.font))
+            || embedded_face(fonts, t).is_some()
             || requested.contains(&t.font)
         {
             continue;
@@ -1826,7 +1850,7 @@ fn overlays_with_system_fonts_and_budget(
         // whose font is missing or unusable falls back to strokes.
         let mut unreadable = false;
         if let TextFont::TrueType { .. } = &t.font {
-            let embedded = fonts.iter().find(|f| f.serves(&t.font));
+            let embedded = embedded_face(fonts, t);
             let local = local_fonts.iter().find(|(wanted, _)| wanted == &t.font);
             let outlined = embedded
                 .map(|font| text::outline(t, &font.data, budget))
@@ -1842,7 +1866,18 @@ fn overlays_with_system_fonts_and_budget(
                         texts.glyphs_over_budget =
                             texts.glyphs_over_budget.saturating_add(o.over_budget);
                         texts.glyphs_failed = texts.glyphs_failed.saturating_add(o.failed);
-                        if t.knockout {
+                        let kicad_silk = kicad
+                            && board
+                                .layers
+                                .get(t.layer)
+                                .is_some_and(|l| l.kind == LayerKind::Silkscreen);
+                        if kicad_silk {
+                            if t.knockout {
+                                pile.font_knockouts.extend(knockout(t, o.areas));
+                            } else {
+                                pile.font_ink.extend(o.areas);
+                            }
+                        } else if t.knockout {
                             pile.outlined.extend(knockout(t, o.areas));
                         } else {
                             pile.outlined.extend(o.areas);
@@ -2212,20 +2247,33 @@ fn overlays_with_system_fonts_and_budget(
             // We thin ink before clipping, then remove any extra points the cuts leave.
             // Both passes precede the split, so its shared mask edges stay exact.
             let mut text = f.silk.outlined_union();
-            let united = if kicad && !(f.silk.strokes.is_empty() && f.silk.knockouts.is_empty()) {
+            let united = if kicad
+                && !(f.silk.strokes.is_empty()
+                    && f.silk.knockouts.is_empty()
+                    && f.silk.font_ink.is_empty()
+                    && f.silk.font_knockouts.is_empty())
+            {
                 // KiCad's STEP writer drops the straight-run vertices of the united text
                 // ink, cuts the drills from what is left, and then writes runs of
                 // concyclic vertices as circles (drill edges become drill circles).
                 // Knockout texts are cut from their boxes before that and go through the
                 // same writer. The other silkscreen shapes keep their own models.
                 let mut united = f.silk.union();
-                for (knockout, pile) in [(false, &f.silk.strokes), (true, &f.silk.knockouts)] {
+                for (knockout, outline_font, pile) in [
+                    (false, false, &f.silk.strokes),
+                    (true, false, &f.silk.knockouts),
+                    (false, true, &f.silk.font_ink),
+                    (true, true, &f.silk.font_knockouts),
+                ] {
                     if pile.is_empty() {
                         continue;
                     }
                     let ink = spatial::union(&MultiPolygon::new(pile.clone()));
-                    let written =
-                        step_outline::step_outline(&ink, knockout, &ink_drilled, &geometry);
+                    let written = if outline_font {
+                        step_outline::font_outline(&ink, knockout, &ink_drilled, &geometry)
+                    } else {
+                        step_outline::step_outline(&ink, knockout, &ink_drilled, &geometry)
+                    };
                     if knockout {
                         text = text.union_fast(&written);
                     }

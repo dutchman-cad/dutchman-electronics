@@ -2,7 +2,8 @@
 use board_model::{HorizontalAnchor, InputFormat, TextFont};
 
 #[test]
-fn probe_reports_the_unembedded_italic_face() -> Result<(), Box<dyn std::error::Error>> {
+fn probe_preserves_italic_for_synthesis_from_the_matching_upright(
+) -> Result<(), Box<dyn std::error::Error>> {
     let bytes = include_bytes!("boards/embedded-font-probe.kicad_pcb");
     let outcome = kicad_pcb::KiCad.read(bytes)?;
     assert_eq!(outcome.board.outline.outer.segments.len(), 4);
@@ -41,12 +42,10 @@ fn probe_reports_the_unembedded_italic_face() -> Result<(), Box<dyn std::error::
                 assert_eq!(text.anchor.horizontal, HorizontalAnchor::Left);
                 assert_eq!(text.rotation_deg, 0.0);
                 assert!(!text.mirrored);
-                // The board embeds regular and bold only. The existing reader
-                // reports the missing italic style and substitutes the first embedded face.
-                let expected_bold = bold || italic;
+                // Preserve the missing italic style for synthesis from the matching upright.
                 assert!(
                     matches!(&text.font, TextFont::TrueType { name, bold: b, italic: i }
-                    if name == "DejaVu Sans Mono" && *b == expected_bold && !*i),
+                    if name == "DejaVu Sans Mono" && *b == bold && *i == italic),
                     "{text:?}"
                 );
             }
@@ -55,6 +54,25 @@ fn probe_reports_the_unembedded_italic_face() -> Result<(), Box<dyn std::error::
     assert!(outcome
         .notes
         .iter()
-        .any(|n| n.message.contains("a style the board does not embed")));
+        .any(|n| n.message.contains("synthetic oblique")));
+    Ok(())
+}
+
+#[test]
+fn synthetic_bold_italic_uses_the_embedded_bold_weight() -> Result<(), Box<dyn std::error::Error>> {
+    let source = include_str!("boards/embedded-font-probe.kicad_pcb")
+        .replace("(thickness 0.25) italic", "(thickness 0.25) bold italic");
+    let outcome = kicad_pcb::KiCad.read(source.as_bytes())?;
+    let italic: Vec<_> = outcome
+        .board
+        .texts
+        .iter()
+        .filter(|t| matches!(t.font, TextFont::TrueType { italic: true, .. }))
+        .collect();
+    assert_eq!(italic.len(), 35);
+    for text in italic {
+        assert!(matches!(text.font, TextFont::TrueType { bold: true, .. }));
+    }
+    assert!(outcome.fonts.iter().any(|f| f.bold && !f.italic));
     Ok(())
 }

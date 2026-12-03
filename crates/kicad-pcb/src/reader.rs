@@ -792,9 +792,18 @@ impl Reader {
             .embedded
             .iter()
             .position(|e| e.answers_to(face) && e.font.bold == bold && e.font.italic == italic);
-        let i = exact.or_else(|| self.embedded.iter().position(|e| e.answers_to(face)))?;
+        let synthetic = italic
+            .then(|| {
+                self.embedded
+                    .iter()
+                    .position(|e| e.answers_to(face) && e.font.bold == bold && !e.font.italic)
+            })
+            .flatten();
+        let i = exact
+            .or(synthetic)
+            .or_else(|| self.embedded.iter().position(|e| e.answers_to(face)))?;
         let e = self.embedded.get(i)?;
-        if exact.is_none() {
+        if exact.is_none() && synthetic.is_none() {
             let face_name = if e.font.style.is_empty() {
                 "embedded".to_string()
             } else {
@@ -807,12 +816,17 @@ impl Reader {
                 ),
             );
         }
+        if exact.is_none() && synthetic.is_some() {
+            self.tally.add(Severity::Info, format!(
+                "text(s) set in the font \"{face}\" use a synthetic oblique of the embedded upright face"
+            ));
+        }
         // The font is named by its own family, not by the spelling the text used, so a font that
         // texts call by several names is handed over once.
         let tf = TextFont::TrueType {
             name: e.font.family.clone(),
             bold: e.font.bold,
-            italic: e.font.italic,
+            italic: e.font.italic || synthetic.is_some() && exact.is_none(),
         };
         if self.fonts_unused.get(i).copied().unwrap_or(false) {
             self.fonts_used.push(e.font.clone());
