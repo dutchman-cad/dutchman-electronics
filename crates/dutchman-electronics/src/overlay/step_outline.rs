@@ -209,7 +209,18 @@ impl Ring<'_> {
             }
         }
         let middle = *points.get((points.len() - 1) / 2)?;
-        circle(p0, middle, *points.last()?)
+        let fitted = circle(p0, middle, *points.last()?)?;
+        // Our controlled circular wedges retain arcs only from ten degrees upward.
+        let sweep: f64 = points
+            .windows(2)
+            .filter_map(|pair| {
+                let [a, b] = pair else { return None };
+                let (ax, ay) = (a.x - fitted.x, a.y - fitted.y);
+                let (bx, by) = (b.x - fitted.x, b.y - fitted.y);
+                Some((ax * by - ay * bx).atan2(ax * bx + ay * by))
+            })
+            .sum();
+        (sweep.abs() >= 10.0_f64.to_radians()).then_some(fitted)
     }
 
     /// KiCad's written edges for the kept vertices, in order, closing the ring. A circle is
@@ -1685,6 +1696,29 @@ mod tests {
             let shape = MultiPolygon::new(vec![Polygon::new(ring(&bad), vec![])]);
             let out = step_outline(&shape, false, &MultiPolygon::new(vec![]), &geometry());
             assert!(out.0.len() <= shape.0.len());
+        }
+    }
+}
+
+#[cfg(test)]
+mod minimum_sweep_tests {
+    use super::*;
+
+    #[test]
+    fn ten_degrees_separates_lines_from_a_circular_edge() {
+        // Six exact points on a 10 mm circle; only their swept angle changes.
+        for (sweep, expected) in [(9.999_f64, false), (10.001, true)] {
+            let points: Vec<_> = (0..6)
+                .map(|i| {
+                    let angle = (sweep * f64::from(i) / 5.0).to_radians();
+                    Coord {
+                        x: 10.0 * angle.cos(),
+                        y: 10.0 * angle.sin(),
+                    }
+                })
+                .collect();
+            let ring = Ring { points: &points };
+            assert_eq!(ring.arc(&(0..6).collect::<Vec<_>>()).is_some(), expected);
         }
     }
 }
