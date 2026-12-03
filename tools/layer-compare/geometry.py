@@ -259,7 +259,7 @@ def ref_layers(step_path, stem):
 
 
 # ------------------------------------------------------------------ module
-def mod_layers(manifest):
+def mod_layers(manifest, physical_copper_rims=False):
     groups = defaultdict(list)
     for o in manifest.get("overlays", []):
         k = o["kind"]
@@ -298,7 +298,11 @@ def mod_layers(manifest):
             z = o["z"]
             zs += [z, z + t] if o["side"] != "bottom" else [z - t, z]
         u = unary_union(polys) if polys else None
-        out[key] = {"geom": u, "area": u.area if u is not None else 0.0, "vol": vol, "zmin": min(zs), "zmax": max(zs),
+        raw_arcs = arcs
+        if physical_copper_rims and key[0] == "copper" and key[1] in ("top", "bottom"):
+            from rims import copper_rim_counts
+            arcs, raw_arcs = copper_rim_counts(ovs)
+        out[key] = {"raw_arcs": raw_arcs, "geom": u, "area": u.area if u is not None else 0.0, "vol": vol, "zmin": min(zs), "zmax": max(zs),
                     "arcs": arcs, "polyline_circles": circ, "thick": max((o.get("thickness") or 0.0) for o in ovs)}
     return out
 
@@ -340,7 +344,7 @@ def compare_layers(board, package, ref_path, classifier):
     else:
         refl, res["notes"] = band_reference(ref_path, band_layers(manifest))
         D = 0.0
-    modl = mod_layers(manifest)
+    modl = mod_layers(manifest, physical_copper_rims=classifier == "kicad")
     res["ref_body_top"] = D
 
     # module groups by label; inner layers ordered top to bottom
@@ -406,7 +410,7 @@ def compare_layers(board, package, ref_path, classifier):
                 causes.append("thickness/volume differs (ref %.4f vs module %.4f mm3)" % (a["vol"], b["vol"]))
         row.update(ref_area=a["area"], mod_area=b["area"], symdiff_pct=sd_pct, area_diff_pct=area_diff_pct, hausdorff_mm=haus, hausdorff_worst=getattr(edge_distances, "worst", None), edge_p99_mm=p99, ref_z=zref, mod_z=zmod,
                    ref_vol=a["vol"], mod_vol=b["vol"] if a["solid"] else None, vol_diff_pct=vol_diff,
-                   ref_circles=a["circles"], mod_arcs=b["arcs"], mod_polyline_circles=b["polyline_circles"],
+                   ref_circles=a["circles"], mod_arcs=b["arcs"], mod_raw_arcs=b["raw_arcs"], mod_polyline_circles=b["polyline_circles"],
                    area_ok=area_ok, z_ok=z_ok, vol_ok=vol_ok, rim_ok=rim_ok, ref_overlap_pct=overlap, ref_solids=a["n"],
                    ref_thick=a["zmax"] - a["zmin"], mod_thick=b["thick"],
                    result="PASS" if area_ok else "FAIL", cause="; ".join(causes))
