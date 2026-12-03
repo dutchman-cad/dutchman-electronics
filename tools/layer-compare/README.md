@@ -260,6 +260,16 @@ repair or sewing; OpenCascade's STEP transfer itself can normalize geometry.
 This checks the geometry a consumer receives, not strict Part 21 syntax or
 all possible numerical pathologies.
 
+The campaign packages every CC0 fixture in all four body and mask modes. It
+exits nonzero when any defect remains. `EXPECTED` in `validity_campaign.py`
+lists defects a board's own geometry makes unavoidable, with the reason; the
+report keeps them under `expected` and they do not fail the run. Currently one
+is listed: `k10-holes-point-touch`, whose two slots touch at a single point by
+design, so its board face boundary meets itself there (self-intersection).
+
+On 1,004 packages from 251 fixtures (1,916 STEP files), that is the only defect
+the audit finds.
+
 Default tiny thresholds are 0.000001 mm for edge length and 0.000000000001 mm²
 for face area; `--tiny-edge-mm` and `--tiny-face-mm2` can change them. The JSON
 reports each solid, remaining shell and standalone face separately. Cylindrical

@@ -146,3 +146,19 @@ class GeometryTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ExpectedDefectTest(unittest.TestCase):
+    def test_listed_board_defects_are_reported_but_set_aside(self):
+        import validity_campaign as c
+        board = 'crates/kicad-pcb/tests/boards/k10-holes-point-touch.kicad_pcb'
+        result = dict(defects=[], files=[dict(defects=[], shapes=[
+            dict(defects=['self_intersections', 'open_shell'])])])
+        c.set_aside(result, board)
+        self.assertEqual(result['files'][0]['shapes'][0]['defects'], ['open_shell'])
+        self.assertIn('self_intersections', result['expected'])
+        other = dict(defects=[], files=[dict(defects=[], shapes=[
+            dict(defects=['self_intersections'])])])
+        c.set_aside(other, 'crates/kicad-pcb/tests/boards/other.kicad_pcb')
+        self.assertEqual(other['files'][0]['shapes'][0]['defects'], ['self_intersections'])
+        self.assertNotIn('expected', other)

@@ -14,6 +14,13 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = [('altium-pcbdoc', '*.PcbDoc'), ('kicad-pcb', '*.kicad_pcb'),
             ('tscircuit-json', '*.circuit.json')]
 CC0 = 'Original test board made for Dutchman Electronics. Released under CC0 1.0'
+# Boards whose own geometry makes a defect unavoidable, with the reason.
+# They are still audited and reported; they only stop failing the run.
+EXPECTED = {
+    ('crates/kicad-pcb/tests/boards/k10-holes-point-touch.kicad_pcb', 'self_intersections'):
+        'the two slots touch at a single point by design, so the board face '
+        'boundary meets itself there',
+}
 
 
 def fixtures(root=ROOT):
@@ -32,6 +39,23 @@ def fixtures(root=ROOT):
     if not boards:
         raise ValueError('no CC0 fixtures found')
     return boards
+
+
+def set_aside(result, board):
+    """Move defects listed in EXPECTED for this board into result['expected']."""
+    expected = {}
+    rows = [result] + result.get('files', [])
+    rows += [shape for row in result.get('files', []) for shape in row.get('shapes', [])]
+    for row in rows:
+        kept = []
+        for kind in row.get('defects', []):
+            if (board, kind) in EXPECTED:
+                expected[kind] = EXPECTED[(board, kind)]
+            else:
+                kept.append(kind)
+        row['defects'] = kept
+    if expected:
+        result['expected'] = expected
 
 
 def campaign(binary, output, root=ROOT):
@@ -61,6 +85,7 @@ def campaign(binary, output, root=ROOT):
         except Exception as error:
             result = dict(package=str(package), defects=['package_error'], files=[], error=str(error))
         result.update(board=relative, bodies=bodies, mask=mask)
+        set_aside(result, relative)
         results.append(result)
         # We retain completed measurements even if a later conversion is interrupted.
         report = dict(binary_sha256=binary_sha256,
