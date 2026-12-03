@@ -71,6 +71,174 @@ Gerber X2 specification, an unrestricted Excellon drilling/routing description,
 and the applicable STEP exchange specification and terms. Existing STEP behavior
 remains backed by our current tests. No new external wire-layout claims appear here.
 
+## Per-conversion loss accounting
+
+We compare each path with [every field in the proposed model](model.md), not just
+with today's smaller `Board`. A reader's inability to supply a field is not proof
+that its source format lacks that field. Likewise, our chosen writer scope is not
+proof that a published standard forbids it. We distinguish both below.
+
+We use the codes and report fields in [transfer accounting](document.md#notes-and-transfer-accounting).
+The tables specify **required adapter/plan notes**, not diagnostics already
+implemented. We retain existing free-text notes as `legacy.unclassified`, map
+`Warning` to `Degraded`, and promote informational descriptions of real loss.
+We attach stage, object/source location, field paths and exact counts. We emit
+`source.unsupported_dropped` (`Dropped`) for identified source data absent from
+the neutral result; `target.feature_dropped` (`Dropped`) for named neutral data
+absent from the target; and `target.intent_flattened` (`Degraded`) when only its
+rendered result survives. We do not count an unknown field as a known dropped
+object. For unaudited coverage we report `legacy.unclassified` (`Degraded`,
+`unresolved`) with **unknown, to measure**, affected field paths and the evidence
+still needed. This temporary code must be replaced by registered coverage codes
+before implementation. Strict mode refuses unresolved coverage.
+
+### Field inventory used by every path
+
+These groups enumerate the model fields so that broad labels such as “electrical
+intent” cannot conceal omissions. A table reference to a group includes all its
+fields unless the row explicitly names a preserved subset. Unknown source
+presence stays unknown; we never manufacture defaults and call them source data.
+
+| Group | Objects and fields from `model.md` |
+|---|---|
+| M01 Identity and document | Project, boards, shared resources and optional schematics; stable nonempty object ID, name, attributes, source reference, optional lock; ID-based references and duplicate-designator findings |
+| M02 Numbers and frames | Millimeters/degrees, checked precision and quantization, declared tolerances, retained source counts/scales; board origin and source-to-board transform; top datum, signed stack/seating planes; footprint origin/+X, side and explicit mirror; decomposed and affine model placement with declared frame |
+| M03 Curves and topology | Points, lines, circles, signed circular arcs/full circles, ellipses/elliptical arcs, quadratic/cubic Béziers, rational B-spline degree/control points/weights/knots/interval; ordered directed trimmed curve uses; contours, holes, winding, islands, fill rule; material boundary/cutouts distinct from outline artwork and drills |
+| M04 Layers | ID, source name/identifier, kind, side, purpose roles, paired ID, copper signal/plane/mixed and polarity; logical order versus physical order; mechanical/user roles; mapping origin, unclassified geometry and collision associations |
+| M05 Stack and appearance | Nominal thickness separate from stratum totals; ordered strata, layer links, Z bounds/thickness, material, dielectric constant/loss tangent, copper weight, finish, core/prepreg subdivisions; per-side mask color/opacity, silk color, finish look, edge color, original named color and resolved RGBA |
+| M06 Components and footprints | Occurrence/definition reference, designator, value, properties, placement, fitted state, schematic identity and model instances; local pads/graphics/texts/rule areas/anchors |
+| M07 Variants and groups | Component-ID-based fitted/value/footprint/model overrides with base design intact; nested group membership, names and locks independent of ownership |
+| M08 Pad geometry and identity | Number/pin mapping, component owner, net ID, local placement, shared padstack identity; explicit per-layer copper/no-copper/unknown; circle, oval, rectangle, roundrect, chamfer, trapezoid, polygon, exact custom unions/differences/holes; radii/chamfers/anchors/offsets/rotation; independent paste-only/mask-only pads |
+| M09 Padstack process fields | Per-layer thermal mode/spoke count/angle/width/gap, clearance overrides; per-side mask/paste absolute/ratio margins and order; instance/footprint/board inheritance; tenting and drawn mask/paste openings separate from expansions |
+| M10 Drills | Pad/via reference or standalone; round/slot/square/custom profile, dimensions/rotation/offset, plating state/thickness, finished-hole versus tool-size meaning, layer/depth endpoints, through/blind/buried spans |
+| M11 Back-drills | Original-bore reference, entry side, tool diameter, stop layer/depth, remaining stub constraint |
+| M12 Routes | Ordered path, net/layer, width/profile, end caps/joins, locks, exact lines/arcs/source curves and Bézier control points |
+| M13 Vias | Net, placement, per-layer padstack/drills, through/blind/buried/micro/unknown type, connected span, tenting/mask margins, plugging/filling/capping, distinct stacked-microvia identities |
+| M14 Zones | Designed boundary/holes, net, layer set, priority/ties, clearance, minimum width, thermals, island removal, hatch pitch/angle/width and fill style; separate exact filled regions by layer, engine/version/input digest and current/stale/unknown validity |
+| M15 Plain copper | Layer, net, exact boundary/holes; identity as plain shape rather than zone and no invented fill rules/engine/validity |
+| M16 Keepouts and rule areas | Spatial region, layer scope, affected classes, allowed/prohibited operations, rule overrides; no implied copper |
+| M17 Text and fonts | Literal/expression/scope/resolved snapshot, layer/owner/visibility/mirror/anchor/size/pen/rotation/spacing/wrap/bold/italic/knockout; named stroke namespace/version or TrueType reference, bytes/digest/license; unresolved font and optional cached outlines distinct from editable text |
+| M18 Graphics and annotations | Line/curve/area, stroke/fill, layer/owner/locks; frame/box border/padding, table cells/merges/styles, barcode symbology/content/options/rendering, dimension references/type/units/precision/tolerance/arrows/text override; silk/fab/courtyard/mechanical types |
+| M19 Nets | ID, name, aliases, pin membership, net ties, class memberships, distinct unconnected/unknown, explicit pad/via assignments |
+| M20 Rules | Netclass defaults; selectors/scope/priority and typed clearance, track width, via size/drill/span, differential pair membership/gap/width/length/skew and length constraints; unsupported expressions as named source data |
+| M21 Resources | ID, media type, length, SHA-256, original name, bytes or unresolved URI/path; native checksum algorithm/value separate from SHA-256 |
+| M22 Bodies | Resource instance, local-to-parent affine transform/frame/units, visibility/appearance; shown/hidden/unknown body mode, free-body board frame; typed spheres/extrusions versus meshes |
+| M23 Later schematics | Sheets/hierarchy, symbol definitions/occurrences/pins, wires/buses/junctions/labels/power, electrical rules/simulation/cross-probing; stable component/pin/net cross-links |
+
+### Readers to neutral: shared losses today
+
+These rows apply separately to **Altium → neutral**, **KiCad → neutral**, and
+**tscircuit → neutral**. We add their reader-specific rows below; retaining geometry
+does not cancel the shared semantic losses. Evidence is our current
+[`Board`/`ReadOutcome`](../../crates/board-model/src/lib.rs) and each reader's source,
+not another application's implementation.
+
+| Model fields not carried by the current boundary | Required finding/note on each reader path |
+|---|---|
+| M01 stable IDs, attributes/source references/locks and full project/multiple-board document; M02 declared tolerances, source numeric provenance/origin transform, explicit mirror and declared/affine frames | We report unresolved coverage for unavailable source fields. Where source identity/metadata is identified but omitted, we emit `source.unsupported_dropped`; generated IDs/frame migration receive `legacy.unclassified` with their derivation, never a source-identity claim. Numeric changes require `numeric.quantized` with error. |
+| M03 ellipses, Béziers and splines with parameters, directed trimmed paths, fill rules and multiple outer material regions (current outline has one outer) | We report identified discarded shapes with `source.unsupported_dropped`; replaced exact curves require `geometry.approximated` (`Degraded`) and a bound. Source inventory beyond measured fixtures is **unknown, to measure**. We refuse ambiguous material topology. |
+| M04 complete role/pairing/polarity/mapping provenance; M05 complete physical strata/material/electrical properties and separate nominal/stratum totals, original color names beside RGBA | We report `layer.unmapped` (`Degraded`) for unresolved roles, mapping collisions explicitly, and `source.unsupported_dropped` for observed omitted stack/color fields. Complete source coverage is **unknown, to measure**. Derived planes/colors require a note identifying assumptions, not fabricated materials. |
+| M06 reusable footprint/local geometry/anchors/properties/schematic identity; M07 stable-ID variants, footprint/model overrides and nested named/locked groups | We emit `source.unsupported_dropped` for observed omitted definitions/metadata; converting owned geometry to board coordinates needs a `legacy.unclassified` degradation naming lost locality. Source fields not audited remain **unknown, to measure**. Placement alone is not footprint preservation. |
+| M08 pad numbers/pin/net IDs, shared padstack identity and explicit no-copper/unknown distinctions; M09 complete thermals/clearances/paste/inheritance; M10 standalone drill IDs/ownership, plating thickness, tool/finished meaning and arbitrary custom profiles; M11 back-drill semantics | We emit `source.unsupported_dropped` for identified omitted fields. Effective mask expansion cannot claim to preserve its inheritance. Unmeasured source process/profile fields remain **unknown, to measure**; we never infer plating, tool size or span from a displayed hole. |
+| M12 ordered route identity, width profiles/joins/caps/locks; M13 net, full per-layer padstack, microvia/stack identities and plugging/filling/capping; M14 designed zones and fill provenance/validity; M15 region net IDs | We report identified intent loss with `source.unsupported_dropped`; shape-only zone conversion is a `legacy.unclassified` degradation naming lost intent. We emit `zone.fill_stale` (`Degraded`, unresolved) when saved fill cannot be established as current. Unmeasured source fields remain **unknown, to measure**. |
+| M16 typed restrictions/overrides; M17 expression/scope plus snapshot, font namespace/version/digest/license; M18 editable frame/table/barcode/dimension types; M19 complete net registry, aliases/ties/membership/pad/via assignments; M20 complete classes and rules | We emit `source.unsupported_dropped` for observed discarded fields, with unresolved coverage for the rest. Retained track net names do not establish connectivity. Opaque rules get `rule.opaque_retained` (`Info`, unresolved semantics), only if bytes actually survive. We never claim opaque retention from a diagnostic alone. |
+| M21 complete resource metadata/digests; M22 explicit unknown versus shown body mode and declared affine frame; M23 schematic graph and cross-links | We report missing metadata coverage as **unknown, to measure**, unavailable referenced bytes with `resource.unresolved` (`Degraded`), and observed discarded metadata/graphs with `source.unsupported_dropped`. A PCB-only input does not imply a known dropped schematic. We preserve deliberately hidden bodies and never generate substitutes for them. |
+
+### Altium PCB/project → neutral
+
+We base these rows on [`altium-pcbdoc`](../../crates/altium-pcbdoc/src/lib.rs),
+including `board`, `copper`, `mask`, `planes`, `texts`, `models`, `fonts`, `project`
+and `special_strings`. We also use the linked model/STEP measurement documents
+above. There is no Altium `*-feature-gaps.md` in this checkout; we do not invent
+an equivalent measurement baseline.
+
+| Fields lost or uncertain beyond the shared rows | Current behavior and required finding/note |
+|---|---|
+| M03/M05 boundary/thickness for unsupported region records, absent V9 stack or multiple stacks | Existing notes identify unread regions or unknown thickness, including the multi-stack case. We retain those diagnostics and report unresolved geometry/stack coverage; any omitted known regions require `source.unsupported_dropped`. We do not infer rigid-flex material topology. |
+| M08/M09 bottom/inner pad shapes and pad process fields outside the measured envelope | `copper.rs` notes unsupported bottom shapes and substituted unknown shape codes; `mask.rs` notes narrower scoped expansion rules not read. We keep each loss, promote substitutions to `Degraded`, and use `source.unsupported_dropped` for discarded scoped rules. Complete padstack transfer is **unknown, to measure**, even when top/bottom/inner contours survive. |
+| M12/M15/M18 objects on unsupported layers, region kinds or unread record tails | Existing counted layer/region/unread-tail notes remain. We identify affected fields with `source.unsupported_dropped`; a shape-based stream mismatch currently warns that only the plain stream was read, so we report `Degraded` unresolved curved-geometry coverage. |
+| M14/M20 pour settings/priorities and scoped plane rules; complete fill provenance | `/Polygons6/Data` settings are not retained: existing Info says poured copper is read as regions. Plane handling derives some geometry from rules but does not store the rules. Existing scoped-rule/connection-style/spoke substitutions need loss severity, not a claim of editable thermals. We report dropped settings/rules, intent degradation and `zone.fill_stale` for unknown validity. |
+| M17 raw special-string expressions/project scope, unhandled text layers/fonts | Project parameters and special strings can become resolved text; we report expression/scope loss separately from a usable snapshot. Existing unread-text/font notes remain; unresolved expressions use `text.variable_unresolved`, missing fonts `resource.unresolved`, and explicit replacement uses `text.font_substituted` (`Degraded`). |
+| M18 dimensions; M07 variants beyond fitted/value overrides | `/Dimensions6/Data` already gets a Dropped “not read yet” note. Project variants carry names and designator-based fitted/value changes, not full component-ID/footprint/model overrides. We report observed omitted overrides; their full source inventory is **unknown, to measure**. |
+| M21/M22 unsupported model types, failed unpacking, unmatched linked models, unsupported body rotations | Existing body/type/unpack notes identify losses. We emit `source.unsupported_dropped` for discarded bodies; unresolved links use `resource.unresolved`, checksum failure `resource.checksum_mismatch` (`Degraded`). Command-level resolution or negotiated pass-through is separate from what this reader decoded. Full instance visibility/mirror semantics remain **unknown, to measure**. |
+
+### KiCad PCB → neutral
+
+We base these rows on [`kicad-pcb`](../../crates/kicad-pcb/src/lib.rs), especially
+`reader`, `outline`, `padshape`, `geom`, `fonts` and `text_vars`, and on
+[feature gaps](../kicad-feature-gaps.md) and [padstacks/zones](../kicad-padstack-zone.md).
+Those probes establish measured cases, not full version conformance.
+
+| Fields lost or uncertain beyond the shared rows | Current behavior and required finding/note |
+|---|---|
+| M03 exact Bézier artwork; M18 original editable curve | Feature-gap probes show chord strokes with a 0.001 mm bound and Info; subdivision is bounded at 4096 chords. We emit `geometry.approximated` (`Degraded`) with that bound/method; unusable curves retain counted drop notes. Exact spline/ellipse support is **unknown, to measure**. Rounded graphic rectangles now retain exact quarter arcs; we do not list that fixed gap as a current loss. |
+| M05 material/copper weight/core/prepreg data and independent nominal thickness | Physical planes are derived from stack values or an assumed default; default-stack Info explicitly says materials/copper weights are not read. We report those known omissions and identify assumed planes. Nominal-versus-stack disagreement must remain a finding; the derived substrate thickness is not both original values. |
+| M08/M09 paste-only pads, complete padstacks/margins/inheritance | The probe's paste-only pad gets “pad(s) with no copper layer and no hole.” Inner contours now survive saved Front/Inner/Back or custom stacks; missing entries use the front shape. We report dropped paste-only identity/process data and any lost explicit missing-state semantics; complete padstack coverage remains **unknown, to measure**. |
+| M14 as-designed zones, owner and saved-fill provenance | Ordinary reads retain footprint-zone saved copper; `read_for_step` intentionally drops footprint-owned zones with a note. Both paths lack designed zone semantics; we report that loss plus `zone.fill_stale` for unverified saved results. The STEP-only omission must not be attributed to the ordinary reader. |
+| M16 keepout restrictions; M18 fabrication/courtyard and structured annotations | Keepouts get counted Dropped notes (“they hold no copper”); the feature probe counts fab/courtyard rectangles by layer. We report their lost semantics/geometry even though they add no STEP material. Editable tables/dimensions/barcodes remain outside the stated reader scope; exact field coverage is **unknown, to measure**. |
+| M01/M07/M18 locks; M19 net ties | The probe documents geometry retained but locks and net-tie group metadata omitted **without dedicated notes**. We require `source.unsupported_dropped` for each identified omission; existing successful shape comparisons do not satisfy that requirement. |
+| M17 hidden text, raw variables and font metadata | Hidden footprint fields are suppressed; text variables may already be expanded. We report omitted hidden editable fields and expressions/scope separately from display geometry. The board-text `HIDDEN` probe saved no hide flag, so source visibility coverage is **unknown, to measure**. Font substitution/unresolved resources use their specific codes. |
+| M06/M07/M19/M20 project data, variants, nets/classes/rules and schematic links | `read_with` accepts text variables, not a full editable project. Track net names and DNP placements do not preserve pad/via connectivity or project rules. We require omission notes for observed metadata; project-wide coverage is **unknown, to measure**. |
+| M21/M22 linked models | The reader carries model links/transforms, not resolved model bytes. The command's resolver has its own missing/checksum/mesh substitution notes. We report `resource.unresolved` until bytes are supplied; retaining a path does not verify its resource, digest, units or exact body geometry. |
+
+### tscircuit Circuit JSON → neutral
+
+We base these rows on [`tscircuit-json`](../../crates/tscircuit-json/src/lib.rs)
+and [tscircuit measurements](../tscircuit.md). We distinguish the reader from the
+command's source compiler, model downloader and generated-body renderer. There is
+no tscircuit `*-feature-gaps.md` in this checkout.
+
+| Fields lost or uncertain beyond the shared rows | Current behavior and required finding/note |
+|---|---|
+| M01 additional boards; M03 source curve/topology inventory | Only the first `pcb_board` is read, with a Dropped count for the rest. We emit `source.unsupported_dropped` for them. Board rectangles/polygons and supported line/circular geometry survive; exact ellipse/Bézier/spline inventory is **unknown, to measure**. We never reconstruct executable source from compiled JSON. |
+| M04/M05 layer/material/weight/appearance fidelity | Layers and evenly spread depths are synthesized; unspecified copper uses 0.035 mm. Existing Info describes these assumptions and the viewer appearance defaults. `copper_weight` is explicitly skipped because its definition is not established; board material receives default FR4 appearance. We report known discarded values and unresolved material semantics, retaining original color names separately only when actually available. |
+| M06 source-to-PCB identity, properties/value/fitted intent and unnamed placements | Source IDs are used to look up names/kinds, not retained as stable cross-links; unnamed `pcb_component` records can be skipped without a note. Placements default fitted and have empty comments. We require identified omission notes, not a claim that every source component is fitted or valueless. Full source identity/variant coverage is **unknown, to measure**. |
+| M08/M09 pad identity/process, solder paste | Owner lookup survives, but not pad number/net identity or full padstack. `pcb_solder_paste` is counted as skipped. We emit `source.unsupported_dropped` for identified process data and paste openings. Some SMT mask openings survive; that does not imply paste or inheritance support. |
+| M10/M13 partial via spans and process fields; M12 route connectivity; M14/M15 pour intent/net | Vias are created with `layers: None`; track net is `None`; pours become regions. We report unknown span/type rather than assert through-hole semantics, lost source connectivity where present, and lost zone intent. Unsupported source fields and curve-route coverage remain **unknown, to measure**. Saved-result validity requires `zone.fill_stale`. |
+| M17 editable silkscreen text/knockout/glyphs; M18 filled silk/artwork | Text is stroked into graphics, not `Text`. Knockout becomes plain ink, unsupported characters blank, filled silk shapes become outlines; those cases have counted skip notes. We report editable text loss as degradation, dropped glyphs as loss, and substitution explicitly. Undocumented `pcb_silkscreen_graphic` elements are counted and dropped. |
+| M18 courtyards/fabrication notes; M16/M19/M20/M23 other semantics | Courtyard and fabrication-note families are counted as skipped; other `pcb_*` types get “not read yet” counts. Unhandled non-PCB records may be ignored, so there is no blanket semantic-coverage guarantee. We require identified source losses and mark unaudited rules/net/schematic fields **unknown, to measure**. |
+| M21/M22 resources/bodies | CAD model references are retained; bytes/resolution, mesh conversion and generated bodies belong to the command. We emit unresolved-resource notes until resolved and separate generated/substituted body notes. A compiled model URL does not preserve source code or guarantee an analytic body. |
+
+### Neutral to writers
+
+We apply the entire M01–M23 inventory to each writer. These are planning obligations,
+not claims that the proposed writers exist. We have **not** reviewed a cleared,
+revision-specific published target specification for this matrix. The candidate
+register and writer gates above remain in force. We make no new target wire-layout
+or schema-support claims from reader code, other PCB applications, or memory.
+The published KiCad [common syntax](https://dev-docs.kicad.org/en/file-formats/sexpr-intro/),
+[board](https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/) and
+[footprint](https://dev-docs.kicad.org/en/file-formats/sexpr-footprint/) documents
+are already named by our reader; links alone do not establish complete writer or
+`.kicad_pro` coverage. For IPC-2581, Gerber X2, Excellon and STEP we still need
+exact edition, publisher URL, terms and relevant clauses before marking any
+individual field representable or impossible in the standard.
+
+“Scope loss” below means our chosen projection omits data, not that the target
+standard necessarily cannot carry it. For an unknown capability, we emit the
+unresolved coverage note defined above and refuse strict conversion. Once a
+published target document proves an omission, we replace uncertainty with
+`target.feature_dropped`, or `target.intent_flattened` if rendered geometry survives.
+Neutral sidecars retain data only if we declare them part of the output contract;
+they do not make a target application's design round trip lossless.
+
+| Path | Fields not carried, or not yet established | Required finding/note and evidence gate |
+|---|---|---|
+| Neutral → canonical neutral JSON | None by the proposed contract: M01–M23, including unknown states, exact curve carriers, resources and optional schematics, must survive. The document's extensions, source-fidelity records and inherited notes must also survive. | We do not emit a loss note for exact preservation. Unsupported schema/version, unencodable field or budget exhaustion refuses output, never silently drops it. Actual implementation fidelity is **unknown, to measure** until schema and semantic round-trip tests exist. Any measurable numeric change requires `numeric.quantized` and violates the exact canonical round-trip goal. |
+| Neutral → editable KiCad project | M01–M23 field coverage is **unknown, to measure** for a named release, especially `.kicad_pro` rules/variables/variants, generic attributes/IDs/locks, independent frames/mirrors, spline/ellipse carriers, material properties, padstack/process/back-drill fields, zone precedence/fill provenance, annotation styles, resources/body modes and schematic links. Reader omissions are not evidence of writer limitations. | We emit unresolved coverage findings for each affected group/field until published documentation establishes a mapping; no blanket “editable” or lossless claim. Documented omissions require `target.feature_dropped`; text/annotations/zones reduced to geometry require `target.intent_flattened`; bounded curves `geometry.approximated`; target-grid changes `numeric.quantized`; unresolved assets `resource.unresolved`. We must verify board, footprint **and project** document coverage before writing. |
+| Neutral → IPC-2581 | M01–M23 field coverage is **unknown, to measure** pending revision/schema/terms review, including which component, net/pin, padstack, material and manufacturing fields survive, and whether rules, designed-zone intent, variants, annotations, source identities and resources have equivalents. We do not predeclare these fields absent from IPC-2581. | We report unresolved coverage by field. After a published revision proves a gap, we emit `target.feature_dropped` or `target.intent_flattened` for that field. We validate against the cleared revision; schema validity alone does not prove semantic preservation. Missing assembly/model assets require `resource.unresolved`. |
+| Neutral → Gerber X2 / Excellon | Our artwork/drill scope loses M01 editable project/identity/locks; M06 footprint/component definitions and placement intent; M07 groups/variants; M08 pad/pin/padstack identity; M09 thermal/margin/inheritance settings; M12 route editability; M14 designed pour rules; M16 keepout constraints; M17 expressions/font/text editability; M18 structured annotations; M19 complete net graph/ties/classes; M20 rules; M21 model/font resources; M22 bodies; M23 schematics. Geometry/attributes may retain subsets, **unknown, to measure**. | We emit `target.feature_dropped` for absent fields and `target.intent_flattened` for pads/routes/zones/text/annotations rendered as artwork. X2 attributes must not be assumed to preserve all connectivity. We list loss per object/field even where artwork looks identical. These are projection scope losses, not newly asserted restrictions of X2. |
+| Neutral → Gerber X2 / Excellon (physical fields) | M02 coordinate precision/origin; M03 supported curves/topology; M04 layer roles/polarity; M05 stack/material/color/finish; M08 custom shapes; M09 drawn mask/paste geometry; M10/M11 plating, slots/squares/custom profiles, spans/back-drills; M13 via geometry/process; M14 filled results; M15 plain copper; M18 graphic stroke/fill: **unknown, to measure** against named Ucamco and unrestricted drill/routing publications. | We emit unresolved coverage by field. Manifest roles/origin/precision do not imply drill-file support for a process. Unsupported profiles/spans/back-drills require a documented route/process or refusal, never round-hole substitution. Approximation needs `geometry.approximated` with bound; grid changes `numeric.quantized`. Unknown/stale fill requires `zone.fill_stale` and refusal or an explicit reported refill. Colors/materials absent from the selected output require `target.feature_dropped`. |
+| Neutral → STEP | Our mechanical scope loses M01 editable project/source identity/attributes/locks; M06 editable footprints/properties/schematic identity/fitted intent; M07 variant definitions/groups; M08 pad/pin/net/padstack identity; M09 process rules/inheritance; M10/M11 drill/back-drill operation intent; M12 routing intent; M13 via electrical/process identity; M14 designed zones/fill provenance; M16 keepouts; M17 editable text/expressions/font identity; M18 structured annotations; M19 nets; M20 rules; M23 schematics. Selected geometry can survive without this intent. | We emit `target.feature_dropped` for absent fields and `target.intent_flattened` for operation/text/annotation/route/pour intent reduced to solids or surfaces. Placed body shape is not an editable component or variant. These are our projection scope losses, not a claim about every STEP application protocol. |
+| Neutral → STEP (physical fields) | M02 frames/precision; M03 analytic curves/splines/topology; M04/M05 layer/material/appearance mapping; physical subsets of M06, M08–M15, M17/M18; M21 resources/native metadata; M22 assemblies/transforms/visibility/body mode/mesh versus analytic shape: **unknown, to measure** against a named published exchange specification/application protocol and terms. | We report unresolved coverage, then named omissions under a documented target envelope. Mesh-only resources require an explicit separate conversion path; approximation uses `geometry.approximated`, missing assets `resource.unresolved`, substitutions a `Degraded` note. We never label a faceted mesh an exact analytic solid. Current exact substrate/plating tests are implementation evidence, not published proof of all STEP field support. |
+| Neutral → existing parts package | This host-specific adapter is also named above. Its display scope has the same intent losses as the STEP projection, plus M04/M05 nonselected layers/material strata, M17/M18 original text/annotation carriers and M21 general resource metadata. Exact field coverage of M01–M23 beyond `dutchman.parts/1` is **unknown, to measure**. | We report scope losses per field with `target.feature_dropped`/`target.intent_flattened`, and carry the full neutral report separately from legacy package notes. This is our own documented package contract, not evidence for an external standard. We report generated bodies, defaults, substitutions and simplification separately; preserving today's package does not establish neutral design preservation. |
+
+For a complete reader → neutral → writer conversion, we combine the reader rows
+(shared and specific) with the selected writer rows. We retain decode findings
+even when neutral JSON preserves the already incomplete result perfectly. Encode
+notes describe only additional loss; they cannot erase or double-count the source
+loss. A loss-free picture or valid target file is not evidence of a loss-free design.
+
 ## Clean-room boundary
 
 We follow [LEGAL.md](../../LEGAL.md). KiCad knowledge comes only from its published
