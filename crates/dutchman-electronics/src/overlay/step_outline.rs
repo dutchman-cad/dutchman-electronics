@@ -217,6 +217,15 @@ impl Ring<'_> {
     /// reaches the end of the ring may run on over the lines the ring began with, but not past
     /// the kept position `seam` (where the chord pass started) when it is known.
     fn edges(&self, kept: &[usize], seam: Option<usize>) -> Option<Vec<Edge>> {
+        self.edges_with_merge(kept, seam, true)
+    }
+
+    fn edges_with_merge(
+        &self,
+        kept: &[usize],
+        seam: Option<usize>,
+        merge: bool,
+    ) -> Option<Vec<Edge>> {
         let last = kept.len().checked_sub(1)?;
         let n = self.points.len();
         // Kept position `i` as a ring index; past `last` it wraps onto the ring's start.
@@ -288,6 +297,11 @@ impl Ring<'_> {
                 joined.push(index(i)?.checked_add(n)?);
             }
             if let Some(circle) = self.arc(&joined) {
+                // Mask circles merge at a top tangent, but keep an oblique
+                // seam as two edges (our turned half-disk opening).
+                if !merge && self.at(0).is_none_or(|p| (p.x - circle.x).abs() > ALONG) {
+                    return Some(out.into_iter().map(|(_, edge)| edge).collect());
+                }
                 let from = *joined.first()?;
                 let middle = *joined.get((joined.len() - 1) / 2)?;
                 out.pop();
@@ -359,6 +373,126 @@ fn signed_area(points: &[Coord]) -> f64 {
         .map(|(a, b)| a.x * b.y - b.x * a.y)
         .sum::<f64>()
         / 2.0
+}
+
+/// Raw curved pad mask facets measured in KiCad 10.0.8 on our CC0 half-disk pads.
+/// Arc facets use 0.001 mm chord error with a half-error radial correction;
+/// the round anchor uses the ordinary half-step pad polygon.
+pub(super) fn mask_contour(contour: &board_model::Contour) -> Option<Polygon> {
+    use board_model::Segment;
+    if let [Segment::Arc { center, radius, .. }] = contour.segments.as_slice() {
+        let shape = super::silk::drill(*center, *radius)?;
+        let points = shape
+            .exterior()
+            .coords()
+            .map(|p| Coord {
+                x: (p.x * 1e6).round() / 1e6,
+                y: (p.y * 1e6).round() / 1e6,
+            })
+            .collect();
+        return super::polygon(points);
+    }
+    let mut points = Vec::new();
+    for segment in &contour.segments {
+        match *segment {
+            Segment::Line { from, .. } => points.push(super::coord(from)),
+            Segment::Arc {
+                center,
+                radius,
+                start_deg,
+                ..
+            } => {
+                if !radius.is_finite() || radius <= 0.0 {
+                    return None;
+                }
+                let mut sweep = segment.sweep_deg()?;
+                let mut start_deg = start_deg;
+                if sweep > 0.0 {
+                    start_deg += sweep;
+                    sweep = -sweep;
+                }
+                let step = if radius > 0.001 {
+                    2.0 * (1.0 - 0.001 / radius).acos()
+                } else {
+                    PI / 4.0
+                };
+                let count = (sweep.abs().to_radians() / step).floor().clamp(1.0, 4096.0) as usize;
+                let delta = sweep.to_radians() / count as f64;
+                let reach = ((radius / (delta / 2.0).cos() - 0.0005) * 1e6).trunc() / 1e6;
+                let rotation = (start_deg - 90.0).to_radians();
+                let at = |angle: f64, r: f64| {
+                    let local = angle - rotation;
+                    let x = (r * local.cos() * 1e6).trunc() / 1e6;
+                    let y = (r * local.sin() * 1e6).trunc() / 1e6;
+                    Coord {
+                        x: center.x + x * rotation.cos() - y * rotation.sin(),
+                        y: center.y + x * rotation.sin() + y * rotation.cos(),
+                    }
+                };
+                points.push(at(start_deg.to_radians(), radius));
+                for k in 0..count {
+                    points.push(at(start_deg.to_radians() + (k as f64 + 0.5) * delta, reach));
+                }
+                points.push(at(start_deg.to_radians() + sweep.to_radians(), radius));
+            }
+        }
+    }
+    for p in &mut points {
+        p.x = (p.x * 1e6).round() / 1e6;
+        p.y = (p.y * 1e6).round() / 1e6;
+    }
+    super::polygon(points)
+}
+
+/// Fit the united custom pad before it is subtracted from the mask face.
+pub(super) fn mask_opening(shape: &MultiPolygon, geometry: &Geometry) -> MultiPolygon {
+    let written = |ring: &LineString, hole: bool| {
+        let prepare = || {
+            let mut points = ring.0.clone();
+            if points.first() == points.last() {
+                points.pop();
+            }
+            let n = points.len();
+            if !(MIN_VERTICES..=MAX_RING).contains(&n) {
+                return None;
+            }
+            if (signed_area(&points) > 0.0) != hole {
+                points.reverse();
+            }
+            let after = chord_start(&points, false)?;
+            points.rotate_left((after + n - 1) % n);
+            let kept = chords(&points)?;
+            let kept = kept.get(..kept.len().checked_sub(1)?)?;
+            let points = kept
+                .iter()
+                .map(|&k| points.get(k).copied())
+                .collect::<Option<Vec<_>>>()?;
+            let ring = Ring { points: &points };
+            let edges =
+                ring.edges_with_merge(&(0..=points.len()).collect::<Vec<_>>(), Some(0), false)?;
+            let out = draw(&ring, &edges, geometry)?;
+            Polygon::new(LineString::from(out.clone()), vec![])
+                .is_valid()
+                .then_some(out)
+        };
+        let mut points = prepare().unwrap_or_else(|| ring.0.clone());
+        if (signed_area(&points) > 0.0) != hole {
+            points.reverse();
+        }
+        LineString::from(points)
+    };
+    MultiPolygon::new(
+        shape
+            .0
+            .iter()
+            .map(|p| {
+                Polygon::new(
+                    written(p.exterior(), true),
+                    p.interiors().iter().map(|h| written(h, false)).collect(),
+                )
+            })
+            .collect(),
+    )
 }
 
 /// Where KiCad's chord pass starts: right after the top row of an outline; at the end of a
