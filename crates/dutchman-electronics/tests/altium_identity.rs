@@ -3,6 +3,11 @@
 //! again when snapped rim points and arc centers and radii moved to a 1 nm grid so every platform
 //! writes the same bytes, and again when silkscreen stopped being cut over tented vias (14 manifests,
 //! silkscreen overlays only).
+//! Frame ink layout re-derivation: only manifest.json changes for text-frames,
+//! text-kinds and all-features, in all three modes. Every changed JSON field is
+//! inside a silkscreen overlay's areas (outer/holes and their arc annotations).
+//! All other fields and package files compare exactly. The field audit and
+//! old/new ink boxes are recorded in docs/altium-text-frames.md.
 //! We derive every intended frozen hash change field by field before updating the hashes.
 //! Save dumps from the old revision and the changed revision into separate, empty directories:
 //! ```sh
