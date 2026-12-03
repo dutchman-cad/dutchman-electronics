@@ -1579,6 +1579,36 @@ mod tests {
     }
 
     #[test]
+    fn measured_decimal_dot_rings_keep_the_step_circles() {
+        let samples: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/data/kicad-dot-outlines.json")).unwrap();
+        assert_eq!(samples.as_array().unwrap().len(), 6);
+        for sample in samples.as_array().unwrap() {
+            let raw: Vec<(f64, f64)> = serde_json::from_value(sample["raw"].clone()).unwrap();
+            let c = chorded(&ring(&raw), false, false).unwrap();
+            let mut points: Vec<(f64, f64)> = c.points.iter().map(|p| (p.x, p.y)).collect();
+            points.rotate_left(c.seam.unwrap());
+            let actual = circles_of(&points, None);
+            let expected: Vec<Ends> = sample["edges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e.get("radius").is_some())
+                .map(|e| {
+                    let a: (f64, f64) = serde_json::from_value(e["a"].clone()).unwrap();
+                    let b: (f64, f64) = serde_json::from_value(e["b"].clone()).unwrap();
+                    (a, b)
+                })
+                .collect();
+            assert!(
+                same_circles(&actual, &expected),
+                "at {}: {actual:?} != {expected:?}",
+                sample["at"]
+            );
+        }
+    }
+
+    #[test]
     fn truetype_circles_leave_a_line_before_the_first_arc_and_chord_seam() {
         // Kept counter vertices of the CC0 embedded-font-probe bold o at 1 mm.
         // KiCad's STEP has arcs 23 -> 2 and 8 -> 14. The inclusive stroke

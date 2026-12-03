@@ -258,6 +258,8 @@ pub(crate) struct CopperLayers {
     names: Vec<Option<String>>,
     /// The net names of `/Nets6/Data`, by net index.
     pub nets: Vec<String>,
+    mapped: std::collections::BTreeMap<u8, usize>,
+    pub(crate) original_layers: Vec<Layer>,
     /// Each plane layer's pull-back from the board edge (`PULLBACKDISTANCE` in the V9 stack), by
     /// the layer's name, in mm.
     pull_backs: std::collections::BTreeMap<String, f64>,
@@ -443,9 +445,56 @@ impl CopperLayers {
             by_number,
             names,
             nets: Vec::new(),
+            mapped: Default::default(),
+            original_layers: Vec::new(),
             pull_backs,
             mech,
         }
+    }
+
+    pub(crate) fn apply_mapping(
+        &mut self,
+        mapping: &board_model::LayerMap,
+        notes: &mut Vec<Note>,
+    ) -> Result<(), board_model::ReadError> {
+        if mapping.0.is_empty() {
+            return Ok(());
+        }
+        // Only add non-stack layers for an explicit request, preserving the default layer list.
+        for name in self.names.iter().flatten() {
+            if mapping.0.iter().any(|(n, _)| n == name)
+                && !self.layers.iter().any(|l| l.name == *name)
+            {
+                self.layers.push(Layer {
+                    name: name.clone(),
+                    kind: LayerKind::Other,
+                    side: None,
+                    position: None,
+                });
+            }
+        }
+        self.original_layers = self.layers.clone();
+        let resolved = mapping.resolve(&self.layers, notes)?;
+        for (index, target) in resolved {
+            for (number, name) in self.names.iter().enumerate() {
+                if name.as_deref() == Some(target.name.as_str()) {
+                    if let Ok(number) = u8::try_from(number) {
+                        self.mapped.insert(number, index);
+                    }
+                }
+            }
+            if let Some(layer) = self.layers.get_mut(index) {
+                *layer = target;
+            }
+        }
+        Ok(())
+    }
+
+    fn mask_side(&self, number: u8) -> Option<Side> {
+        if self.mapped.contains_key(&number) {
+            return None;
+        }
+        solder_mask_side(&self.name(number))
     }
 
     /// The mechanical layer kind of a layer byte, when the file gives one.
@@ -503,6 +552,9 @@ impl CopperLayers {
     /// The index in `layers` for an overlay layer (named "… Overlay" in `/Board6/Data`), which is
     /// added as silkscreen the first time something on it is read. `None` for any other layer.
     pub(crate) fn overlay_layer(&mut self, number: u8) -> Option<usize> {
+        if let Some(index) = self.mapped.get(&number) {
+            return Some(*index);
+        }
         let name = self.names.get(usize::from(number)).cloned().flatten()?;
         if !name.ends_with("Overlay") {
             return None;
@@ -537,7 +589,7 @@ impl CopperLayers {
 
     /// The index in `layers` of a copper layer that is not a plane.
     fn copper_index(&self, number: u8) -> Option<usize> {
-        if INTERNAL_PLANES.contains(&number) {
+        if self.mapped.contains_key(&number) || INTERNAL_PLANES.contains(&number) {
             return None;
         }
         self.by_number.get(usize::from(number)).copied().flatten()
@@ -545,7 +597,7 @@ impl CopperLayers {
 
     /// The index in `layers` of an internal plane layer of the stack.
     pub(crate) fn plane_index(&self, number: u8) -> Option<usize> {
-        if !INTERNAL_PLANES.contains(&number) {
+        if self.mapped.contains_key(&number) || !INTERNAL_PLANES.contains(&number) {
             return None;
         }
         self.by_number.get(usize::from(number)).copied().flatten()
@@ -730,7 +782,7 @@ pub(crate) fn tracks(
                 width,
                 net,
             });
-        } else if let Some(side) = solder_mask_side(&layers.name(layer_number)) {
+        } else if let Some(side) = layers.mask_side(layer_number) {
             skipped.with_net += usize::from(net.is_some());
             mask_openings.extend(
                 board_model::MaskOpening::stroke(side, Segment::Line { from, to }, width)
@@ -823,7 +875,12 @@ pub(crate) fn pads(
         if read_u16(g, 3) != Some(NO_NET) {
             skipped.with_net += 1;
         }
-        let Some(layer) = layers.copper_index(layer_number) else {
+        let Some(layer) = layers
+            .mapped
+            .get(&layer_number)
+            .copied()
+            .or_else(|| layers.copper_index(layer_number))
+        else {
             *skipped
                 .off_copper
                 .entry(layers.off_copper_label(layer_number))
@@ -892,9 +949,7 @@ pub(crate) fn pads(
         let own_regions: Vec<(usize, &OtherRegion)> = pad_regions
             .iter()
             .enumerate()
-            .filter(|(_, r)| {
-                r.pad_index == Some(count) && layers.copper_index(r.layer) == Some(layer)
-            })
+            .filter(|(_, r)| r.pad_index == Some(count) && r.layer == layer_number)
             .collect();
         if !own_regions.is_empty() {
             used_regions.extend(own_regions.iter().map(|(i, _)| *i));
@@ -1204,7 +1259,7 @@ pub(crate) fn arcs(
         if skipped.keepout(layers, layer_number, body) || skipped.on_plane(layers, layer_number) {
             continue;
         }
-        if let Some(side) = solder_mask_side(&layers.name(layer_number)) {
+        if let Some(side) = layers.mask_side(layer_number) {
             skipped.with_net += usize::from(net.is_some());
             mask_openings.extend(
                 board_model::MaskOpening::stroke(
@@ -1380,7 +1435,7 @@ pub(crate) fn fills(
             y: center.y + (p.x - center.x) * sin + (p.y - center.y) * cos,
         };
         let corners = [a, Point { x: b.x, y: a.y }, b, Point { x: a.x, y: b.y }].map(turn);
-        if let Some(side) = solder_mask_side(&layers.name(layer_number)) {
+        if let Some(side) = layers.mask_side(layer_number) {
             mask_openings.push(board_model::MaskOpening {
                 side,
                 contour: closed(&corners),
@@ -1456,7 +1511,10 @@ pub(crate) fn regions(
                     holes: region.holes.clone(),
                 });
             }
-            (None, Some("0")) if is_overlay(&layers.name(region.layer)) => {
+            (None, Some("0"))
+                if layers.mapped.contains_key(&region.layer)
+                    || is_overlay(&layers.name(region.layer)) =>
+            {
                 if let Some(layer) = layers.overlay_layer(region.layer) {
                     graphics.push(Graphic::Area {
                         layer,
@@ -1466,10 +1524,10 @@ pub(crate) fn regions(
                     });
                 }
             }
-            (None, Some("0")) if solder_mask_side(&layers.name(region.layer)).is_some() => {
+            (None, Some("0")) if layers.mask_side(region.layer).is_some() => {
                 // `solder-mask-region`: a solid region on Top Solder is an opening in the mask
                 // drawn by hand.
-                if let Some(side) = solder_mask_side(&layers.name(region.layer)) {
+                if let Some(side) = layers.mask_side(region.layer) {
                     mask_openings.push(board_model::MaskOpening {
                         side,
                         contour: region.contour.clone(),
@@ -1824,6 +1882,38 @@ mod tests {
         assert_eq!(l.copper_index(33), None);
         assert_eq!(l.name(33), "Top Overlay");
         assert_eq!(l.name(99), "layer 99");
+    }
+
+    #[test]
+    fn a_synthetic_overlay_track_can_be_mapped_to_bottom_silkscreen() {
+        let data = record(TRACK_RECORD, 33, |body| {
+            body[0] = 33;
+            body[3..5].copy_from_slice(&NO_NET.to_le_bytes());
+        });
+        let mut layers = top_only();
+        let mut notes = Vec::new();
+        layers
+            .apply_mapping(
+                &board_model::LayerMap::parse("Top Overlay=silkscreen-bottom").unwrap(),
+                &mut notes,
+            )
+            .unwrap();
+        let mut graphics = Vec::new();
+        let items = tracks(
+            &data,
+            &mut layers,
+            &Components::default(),
+            &mut graphics,
+            &mut Vec::new(),
+            &mut notes,
+        )
+        .unwrap();
+        assert!(items.is_empty());
+        let [Graphic::Line { layer, .. }] = graphics.as_slice() else {
+            panic!("missing mapped stroke")
+        };
+        assert_eq!(layers.layers[*layer].side, Some(Side::Bottom));
+        assert_eq!(notes.len(), 1);
     }
 
     #[test]

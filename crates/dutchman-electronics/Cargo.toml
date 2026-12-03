@@ -68,3 +68,7 @@ sha2 = "0.10"
 name = "altium-via-drills"
 test = true
 required-features = ["altium"]
+
+[[example]]
+name = "stress"
+test = true
