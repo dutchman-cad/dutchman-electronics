@@ -68,6 +68,7 @@ def table(results):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("layers", "body", "packages"), default="layers")
+    parser.add_argument("--altium-top-origin", action="store_true", help="body mode: translate reference Z by package board top height")
     parser.add_argument("--ref-package", type=Path, help="second package (reference), for --mode packages")
     parser.add_argument("board", nargs="?", type=Path)
     parser.add_argument("--package", type=Path)
@@ -81,6 +82,8 @@ def main():
     parser.add_argument("--json", type=Path)
     parser.add_argument("--kicad-cli", default="kicad-cli")
     args = parser.parse_args()
+    if args.altium_top_origin and args.mode != "body":
+        parser.error("--altium-top-origin requires --mode body")
     if args.dump_tree and not args.ref_step:
         parser.error("--dump-tree requires --ref-step")
     if not args.dump_tree and not args.batch and (not args.board or not args.package):
@@ -120,7 +123,7 @@ def main():
                         flags.append("--include-inner-copper")
                     subprocess.run([args.kicad_cli, "pcb", "export", "step", "--subst-models", "--no-dnp", *flags, "-o", str(reference), str(board.resolve())], check=True, capture_output=True, timeout=900)
                 if args.mode == "body":
-                    results.append(geometry.compare_bodies(str(board), str(package), str(reference)))
+                    results.append(geometry.compare_bodies(str(board), str(package), str(reference), args.altium_top_origin))
                 else:
                     results.append(geometry.compare_layers(str(board), str(package), str(reference), classifier))
         except Exception as error:

@@ -229,6 +229,56 @@ fn usable(text: &Text) -> bool {
         && text.rotation_deg.is_finite()
 }
 
+/// Greedy breaks measured with the drawing path's advances, in mm. Preserve explicit breaks
+/// and whitespace unless the whitespace becomes a wrap boundary. A word is never split.
+/// Limit the input before inserting breaks so layout and dropped-character counts agree.
+fn wrapped_chars(
+    text: &Text,
+    inner_width: Option<f64>,
+    advance: impl Fn(char) -> f64,
+) -> Vec<char> {
+    let input: String = text.content.chars().take(MAX_CHARS).collect();
+    let Some(limit) = inner_width.filter(|w| positive(*w)) else {
+        return input.chars().collect();
+    };
+    let mut output = String::new();
+    for (row, paragraph) in input.split('\n').enumerate() {
+        if row > 0 {
+            output.push('\n');
+        }
+        let mut chars = paragraph.chars().filter(|&c| c != '\r').peekable();
+        let (mut width, mut has_word) = (0.0, false);
+        let mut spaces = String::new();
+        while let Some(c) = chars.next() {
+            if c.is_whitespace() {
+                spaces.push(c);
+                continue;
+            }
+            let mut word = String::from(c);
+            while chars.peek().is_some_and(|c| !c.is_whitespace()) {
+                if let Some(c) = chars.next() {
+                    word.push(c);
+                }
+            }
+            let space_width: f64 = spaces.chars().map(&advance).sum();
+            let word_width: f64 = word.chars().map(&advance).sum();
+            if has_word && width + space_width + word_width > limit {
+                output.push('\n');
+                width = 0.0;
+            } else {
+                output.push_str(&spaces);
+                width += space_width;
+            }
+            spaces.clear();
+            output.push_str(&word);
+            width += word_width;
+            has_word = true;
+        }
+        output.push_str(&spaces);
+    }
+    output.chars().collect()
+}
+
 /// The pen strokes of `text`, or `None` when its height (zero, or over [`MAX_HEIGHT`]), pen
 /// width, position (beyond the overlay limit) or rotation is not usable. Nothing is drawn before
 /// those checks.
@@ -303,6 +353,50 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
         (_, StrokeFont::SansSerif) => Some(SANS_SERIF_TIGHTNESS),
         (_, StrokeFont::Serif) => Some(SERIF_TIGHTNESS),
     };
+    let glyph_for = |c: char| {
+        if kicad {
+            newstroke.get(&c)
+        } else {
+            u32::from(c)
+                .checked_sub(FIRST)
+                .and_then(|i| usize::try_from(i).ok())
+                .and_then(|i| glyphs.get(i))
+        }
+    };
+    let glyph_advance = |c: char, width: f64| {
+        if kicad {
+            (width * (text.height * 1_000_000.0 / cap)).round()
+        } else {
+            cell.unwrap_or_else(|| width * tightness.map_or(1.0, |t| t.of(c)))
+        }
+    };
+    // Use the same side gaps as horizontal anchoring. Their suitability as Altium frame
+    // margins still needs a measured wrapping board.
+    let side_gap = if kicad || text.anchor == board_model::TextAnchor::default() {
+        0.0
+    } else {
+        TEXT_SIDE_GAP_PER_HEIGHT * text.height + TEXT_SIDE_GAP_PER_PEN * pen
+    };
+    let chars = wrapped_chars(
+        text,
+        text.wrap_width
+            .map(|w| (w - 2.0 * side_gap).max(f64::MIN_POSITIVE)),
+        |c| {
+            let glyph = glyph_for(c).unwrap_or(question);
+            let width = (glyph.right - glyph.left)
+                * if kicad {
+                    super::newstroke::ADVANCE
+                } else {
+                    1.0
+                };
+            let advance = glyph_advance(c, width);
+            if kicad {
+                advance / 1_000_000.0
+            } else {
+                advance * scale
+            }
+        },
+    );
     let (sin, cos) = text.rotation_deg.to_radians().sin_cos();
     let mirror = if text.mirrored { -1.0 } else { 1.0 };
     let place = |x: f64, y: f64| {
@@ -333,7 +427,7 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     let mut placed: Vec<(&Glyph, f64, f64, usize)> = Vec::new();
     let mut widths: Vec<f64> = Vec::new();
     let (mut pen_x, mut line) = (0.0f64, 0usize);
-    for c in text.content.chars().take(MAX_CHARS) {
+    for c in chars {
         match c {
             '\n' => {
                 widths.push(pen_x);
@@ -344,14 +438,7 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
             '\r' => continue,
             _ => {}
         }
-        let found = if kicad {
-            newstroke.get(&c)
-        } else {
-            u32::from(c)
-                .checked_sub(FIRST)
-                .and_then(|i| usize::try_from(i).ok())
-                .and_then(|i| glyphs.get(i))
-        };
+        let found = glyph_for(c);
         let glyph = found.unwrap_or_else(|| {
             drawn.missing = drawn.missing.saturating_add(1);
             question
@@ -368,11 +455,7 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
             None => (1.0, 0.0),
         };
         placed.push((glyph, pen_x + inset, squeeze, line));
-        pen_x += if kicad {
-            (width * (text.height * 1_000_000.0 / cap)).round()
-        } else {
-            cell.unwrap_or_else(|| width * tightness.map_or(1.0, |t| t.of(c)))
-        };
+        pen_x += glyph_advance(c, width);
     }
     widths.push(pen_x);
     let rise = if kicad {
@@ -941,6 +1024,18 @@ pub(super) fn outline_face(
         text.height / span
     };
     let line_step = (span + f64::from(face.line_gap().max(0))) * scale;
+    let glyph_advance = |gid| {
+        let advance = face.glyph_hor_advance(gid).map_or(0.0, f64::from);
+        if kicad {
+            let pixels = advance * KICAD_FONT_PPEM / f64::from(face.units_per_em());
+            (pixels * 2.0).round() / 2.0 * f64::from(face.units_per_em()) / KICAD_FONT_PPEM
+        } else {
+            advance
+        }
+    };
+    let chars = wrapped_chars(text, text.wrap_width, |c| {
+        glyph_advance(face.glyph_index(c).unwrap_or(GlyphId(0))) * scale
+    });
     let mut out = Outlined {
         cut: text.content.chars().count().saturating_sub(MAX_CHARS),
         ..Outlined::default()
@@ -949,7 +1044,7 @@ pub(super) fn outline_face(
     let mut placed: Vec<(GlyphId, f64, f64)> = Vec::new();
     let mut widths: Vec<f64> = Vec::new();
     let (mut pen_x, mut line) = (0.0f64, 0.0f64);
-    for c in text.content.chars().take(MAX_CHARS) {
+    for c in chars {
         match c {
             '\n' => {
                 widths.push(pen_x);
@@ -965,15 +1060,7 @@ pub(super) fn outline_face(
             GlyphId(0)
         });
         placed.push((gid, pen_x, line));
-        let advance = face.glyph_hor_advance(gid).map_or(0.0, f64::from);
-        // The original embedded-font fixture advances by 215.5 nominal pixels
-        // per character, rather than the unrounded 215.5341796875.
-        pen_x += if kicad {
-            let pixels = advance * KICAD_FONT_PPEM / f64::from(face.units_per_em());
-            (pixels * 2.0).round() / 2.0 * f64::from(face.units_per_em()) / KICAD_FONT_PPEM
-        } else {
-            advance
-        };
+        pen_x += glyph_advance(gid);
     }
     widths.push(pen_x);
     // A text anchored by its left end keeps the ink's left edge at x (above); one anchored by its
@@ -1144,6 +1231,7 @@ mod tests {
             mirrored,
             anchor: board_model::TextAnchor::default(),
             line_pitch: None,
+            wrap_width: None,
             font: TextFont::Stroke {
                 width: 0.2,
                 font: board_model::StrokeFont::Default,
@@ -1151,6 +1239,126 @@ mod tests {
             knockout_shape: None,
             knockout: false,
             component: None,
+        }
+    }
+
+    #[test]
+    fn greedy_wrap_preserves_words_breaks_and_character_budget() {
+        let mut t = text("AA BB", 0.0, false);
+        let layout = |t: &Text, width| {
+            wrapped_chars(t, Some(width), |_| 1.0)
+                .into_iter()
+                .collect::<String>()
+        };
+        assert_eq!(layout(&t, 5.0), "AA BB");
+        assert_eq!(layout(&t, 4.9), "AA\nBB");
+        t.content = "AAAAAA BB\r\n\nCC DD\n".into();
+        assert_eq!(layout(&t, 3.0), "AAAAAA\nBB\n\nCC\nDD\n");
+        t.content = "AA  BB".into();
+        assert_eq!(layout(&t, 6.0), "AA  BB");
+        assert_eq!(layout(&t, 5.0), "AA\nBB");
+        t.content = "A ".repeat(MAX_CHARS);
+        assert_eq!(
+            wrapped_chars(&t, Some(1.0), |_| 1.0)
+                .iter()
+                .filter(|&&c| c == 'A')
+                .count(),
+            MAX_CHARS / 2
+        );
+    }
+
+    #[test]
+    fn stroke_frames_use_drawn_advances_and_existing_alignment_for_every_anchor() {
+        for font in [
+            StrokeFont::Default,
+            StrokeFont::SansSerif,
+            StrokeFont::Serif,
+        ] {
+            for horizontal in [
+                HorizontalAnchor::Left,
+                HorizontalAnchor::Center,
+                HorizontalAnchor::Right,
+            ] {
+                for vertical in [
+                    VerticalAnchor::Top,
+                    VerticalAnchor::Center,
+                    VerticalAnchor::Bottom,
+                ] {
+                    for (rotation, mirrored) in [(0.0, false), (37.0, true)] {
+                        let mut t = text("HH HH", rotation, mirrored);
+                        t.height = 2.0;
+                        t.anchor = board_model::TextAnchor {
+                            horizontal,
+                            vertical,
+                        };
+                        t.font = TextFont::Stroke { width: 0.2, font };
+                        // Two Hs fit, but two words do not. For Default, each cell is
+                        // 1.99935 mm; proportional H advances are below that at this size.
+                        t.wrap_width = Some(6.0);
+                        let actual = draw(&t).unwrap();
+                        t.wrap_width = None;
+                        t.content = "HH\nHH".into();
+                        let expected = draw(&t).unwrap();
+                        assert_eq!(
+                            actual.strokes, expected.strokes,
+                            "{font:?} {horizontal:?} {vertical:?}"
+                        );
+                        t.content = "HH HH".into();
+                        t.wrap_width = Some(100.0);
+                        let actual = draw(&t).unwrap();
+                        t.wrap_width = None;
+                        assert_eq!(actual.strokes, draw(&t).unwrap().strokes);
+                        t.content = "HHHHHH".into();
+                        t.wrap_width = Some(1.0);
+                        let actual = draw(&t).unwrap();
+                        t.wrap_width = None;
+                        assert_eq!(actual.strokes, draw(&t).unwrap().strokes);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn truetype_frames_use_font_advances_for_every_anchor() {
+        // Our synthetic font advances 500 units with a 1000-unit span. At height 2,
+        // "AA BB" is 5 mm; each two-character word is 2 mm.
+        let font = font_of(&[square_glyph()]);
+        for horizontal in [
+            HorizontalAnchor::Left,
+            HorizontalAnchor::Center,
+            HorizontalAnchor::Right,
+        ] {
+            for vertical in [
+                VerticalAnchor::Top,
+                VerticalAnchor::Center,
+                VerticalAnchor::Bottom,
+            ] {
+                for (width, content, expected) in [
+                    (5.0, "AA BB", "AA BB"),
+                    (4.99, "AA BB", "AA\nBB"),
+                    (1.0, "AAAAAA", "AAAAAA"),
+                    (4.99, "AA BB\r\n\nAA", "AA\nBB\r\n\nAA"),
+                ] {
+                    let mut t = text_in_font();
+                    t.height = 2.0;
+                    t.content = content.into();
+                    t.anchor = board_model::TextAnchor {
+                        horizontal,
+                        vertical,
+                    };
+                    t.wrap_width = Some(width);
+                    let actual = outline(&t, &font, 10_000).ok().unwrap().unwrap();
+                    t.wrap_width = None;
+                    t.content = expected.into();
+                    let expected = outline(&t, &font, 10_000).ok().unwrap().unwrap();
+                    assert_eq!(
+                        actual.areas, expected.areas,
+                        "{horizontal:?} {vertical:?} {width}"
+                    );
+                    assert_eq!(actual.cut, 0);
+                }
+            }
         }
     }
 

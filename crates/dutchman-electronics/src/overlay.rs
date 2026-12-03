@@ -1579,18 +1579,38 @@ fn overlays_with_system_fonts_and_budget(
                                     // A polygon cannot be shrunk here: it is opened as itself.
                                     unshrunk = unshrunk.saturating_add(1);
                                 }
-                                Some(
-                                    outlines
-                                        .iter()
-                                        .flat_map(|c| {
-                                            if kicad {
-                                                grown_with_geometry(c, by, &geometry)
-                                            } else {
-                                                grown(c, by)
-                                            }
+                                let curved = outlines.iter().any(|c| {
+                                    c.segments.len() == 2
+                                        && c.segments
+                                            .iter()
+                                            .any(|s| matches!(s, Segment::Line { .. }))
+                                        && c.segments.iter().any(|s| {
+                                            s.sweep_deg().is_some_and(|sweep| {
+                                                (sweep.abs() - 180.0).abs() < 1e-6
+                                            })
                                         })
-                                        .collect(),
-                                )
+                                });
+                                let shapes: Vec<_> = outlines
+                                    .iter()
+                                    .flat_map(|c| {
+                                        if kicad && curved && by == 0.0 {
+                                            step_outline::mask_contour(c).into_iter().collect()
+                                        } else if kicad {
+                                            grown_with_geometry(c, by, &geometry)
+                                        } else {
+                                            grown(c, by)
+                                        }
+                                    })
+                                    .collect();
+                                Some(if kicad && curved && by == 0.0 {
+                                    let mut opening = spatial::union(&MultiPolygon::new(shapes));
+                                    if let Some(face) = geometry.contour(&board.outline.outer) {
+                                        opening = opening.intersection(&face);
+                                    }
+                                    step_outline::mask_opening(&opening, &geometry).0
+                                } else {
+                                    shapes
+                                })
                             }
                         };
                     }

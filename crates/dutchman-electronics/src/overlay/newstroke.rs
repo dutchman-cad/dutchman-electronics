@@ -275,6 +275,7 @@ mod drawing_tests {
             mirrored: false,
             anchor: TextAnchor::default(),
             line_pitch: None,
+            wrap_width: None,
             font: TextFont::Stroke {
                 width: 0.1,
                 font: StrokeFont::KiCad,
@@ -324,6 +325,7 @@ mod measured_tests {
                 vertical: VerticalAnchor::Center,
             },
             line_pitch: None,
+            wrap_width: None,
             font: TextFont::Stroke {
                 width: thickness,
                 font: StrokeFont::KiCad,
@@ -621,6 +623,7 @@ mod nanometer_tests {
                     },
                 },
                 line_pitch: None,
+                wrap_width: None,
                 font: TextFont::Stroke {
                     width: n("pen") / 1e6,
                     font: match (

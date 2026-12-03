@@ -4,6 +4,16 @@ import math
 IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
 
 
+def product_name(instance, product, inherited=''):
+    """We use meaningful instance/product names through numeric STEP wrappers."""
+    for name in (instance, product):
+        if (name and not name.isdigit() and not name.startswith('=>')
+                and not name.lower().startswith('open cascade step translator')
+                and name.lower() not in ('opencascade', 'extruded', 'sphere', 'cylinder')):
+            return name
+    return inherited
+
+
 def center(bounds):
     return tuple((bounds[i] + bounds[i + 3]) / 2 for i in range(3))
 
@@ -68,7 +78,7 @@ def component_row(a, b, method):
     box_delta = max(abs(x-y) for x, y in zip(a['bbox'], b['bbox']))
     position, rotation = pose_delta(a['pose'], b['pose'])
     ok = position <= .01 and rotation <= .1 and box_delta <= .01
-    row.update(ref_bbox=a['bbox'], mod_bbox=b['bbox'], position_mm=position,
+    row.update(ref_bbox=a['bbox'], mod_bbox=b['bbox'], ref_pose=a['pose'], mod_pose=b['pose'], position_mm=position,
                rotation_deg=rotation, bbox_mm=box_delta,
                result='PASS' if ok else 'FAIL', cause=method)
     return row
