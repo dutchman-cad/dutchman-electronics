@@ -108,6 +108,7 @@ for board in "${boards[@]}"; do
     kicad-text-justify-probe) width=72; height=168; thickness=1.51 ;;
     kicad-text-knockout) width=30; height=20; thickness=1.51 ;;
     kicad-k10-text-vars) width=100; height=80; thickness=1.51 ;;
+    kicad-k10-feature-sweep) width=60; height=40; thickness=1.51 ;;
     kicad-k10-all-features) width=100; height=70; thickness=1.51 ;;
     kicad-k10-holes-overlap|kicad-k10-holes-turned-overlap|kicad-k10-holes-edge-touch|kicad-k10-holes-point-touch) width=50; height=30; thickness=1.51 ;;
     kicad-k10-castellated) width=50; height=30; thickness=1.51 ;;

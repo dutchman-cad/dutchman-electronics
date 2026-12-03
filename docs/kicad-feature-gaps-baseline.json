@@ -1,0 +1,307 @@
+{
+ "board": "k10-feature-sweep",
+ "rows": [
+  {
+   "layer": "copper bottom",
+   "ref_kind": "solids",
+   "ref_present": true,
+   "mod_present": true,
+   "ref_area": 162.07002991001877,
+   "mod_area": 162.0671541672155,
+   "symdiff_pct": 0.0021656258507988064,
+   "area_diff_pct": 0.0017743828423217348,
+   "hausdorff_mm": 0.005007207578731769,
+   "hausdorff_worst": {
+    "direction": "reference to module",
+    "source": [
+     137.04429477668938,
+     -123.02901098312248
+    ],
+    "target": [
+     137.0475738033296,
+     -123.03279517551044
+    ],
+    "distance_mm": 0.005007207578731769
+   },
+   "edge_p99_mm": 1.2078472532456862e-06,
+   "ref_z": [
+    -0.04,
+    0.0
+   ],
+   "mod_z": [
+    -0.04,
+    0.0
+   ],
+   "ref_vol": 5.703955361785203,
+   "mod_vol": 5.703755819161393,
+   "vol_diff_pct": -0.003498320220860127,
+   "ref_circles": 10,
+   "mod_arcs": 9,
+   "mod_polyline_circles": 5,
+   "area_ok": true,
+   "z_ok": true,
+   "vol_ok": true,
+   "rim_ok": false,
+   "ref_overlap_pct": 4.440892098500626e-14,
+   "ref_solids": 2,
+   "ref_thick": 0.04,
+   "mod_thick": 0.035,
+   "result": "PASS",
+   "cause": ""
+  },
+  {
+   "layer": "copper top",
+   "ref_kind": "solids",
+   "ref_present": true,
+   "mod_present": true,
+   "ref_area": 59.418066043794255,
+   "mod_area": 57.751353783889726,
+   "symdiff_pct": 8.748493881551221,
+   "area_diff_pct": 2.805059758552346,
+   "hausdorff_mm": 12.138402215293695,
+   "hausdorff_worst": {
+    "direction": "reference to module",
+    "source": [
+     140.08479311325678,
+     -116.94698935946803
+    ],
+    "target": [
+     129.844328,
+     -123.464173
+    ],
+    "distance_mm": 12.138402215293695
+   },
+   "edge_p99_mm": 11.594816738462338,
+   "ref_z": [
+    1.51,
+    1.55
+   ],
+   "mod_z": [
+    1.51,
+    1.5499999999999998
+   ],
+   "ref_vol": 2.1427854810471807,
+   "mod_vol": 2.0840980685377706,
+   "vol_diff_pct": -2.738837509797273,
+   "ref_circles": 27,
+   "mod_arcs": 12,
+   "mod_polyline_circles": 9,
+   "area_ok": false,
+   "z_ok": true,
+   "vol_ok": false,
+   "rim_ok": false,
+   "ref_overlap_pct": 4.440892098500626e-14,
+   "ref_solids": 6,
+   "ref_thick": 0.040000000000000036,
+   "mod_thick": 0.035,
+   "result": "FAIL",
+   "cause": "outline differs (area 2.805 %; Hausdorff 12.138402215293695 mm); thickness/volume differs (ref 2.1428 vs module 2.0841 mm3)"
+  },
+  {
+   "layer": "mask bottom",
+   "ref_kind": "flat faces",
+   "ref_present": true,
+   "mod_present": true,
+   "ref_area": 2392.93454090777,
+   "mod_area": 2392.934540212902,
+   "symdiff_pct": 8.041360782356371e-08,
+   "area_diff_pct": 2.903832250500231e-08,
+   "hausdorff_mm": 6.325407686018229e-07,
+   "hausdorff_worst": {
+    "direction": "module to reference",
+    "source": [
+     116.162634,
+     -122.755484
+    ],
+    "target": [
+     116.16263436650746,
+     -122.75548451553864
+    ],
+    "distance_mm": 6.325407686018229e-07
+   },
+   "edge_p99_mm": 2.9872853701817803e-07,
+   "ref_z": [
+    -0.05,
+    -0.05
+   ],
+   "mod_z": [
+    -0.05,
+    -0.05
+   ],
+   "ref_vol": null,
+   "mod_vol": null,
+   "vol_diff_pct": null,
+   "ref_circles": 1,
+   "mod_arcs": 1,
+   "mod_polyline_circles": 1,
+   "area_ok": true,
+   "z_ok": true,
+   "vol_ok": true,
+   "rim_ok": true,
+   "ref_overlap_pct": 0.0,
+   "ref_solids": 1,
+   "ref_thick": 0.0,
+   "mod_thick": 0.0,
+   "result": "PASS",
+   "cause": ""
+  },
+  {
+   "layer": "mask top",
+   "ref_kind": "flat faces",
+   "ref_present": true,
+   "mod_present": true,
+   "ref_area": 2386.6555015129366,
+   "mod_area": 2386.6554881117863,
+   "symdiff_pct": 6.130137874822805e-07,
+   "area_diff_pct": 5.615033346186646e-07,
+   "hausdorff_mm": 1.465574620610039e-06,
+   "hausdorff_worst": {
+    "direction": "module to reference",
+    "source": [
+     129.309017,
+     -124.951057
+    ],
+    "target": [
+     129.30901659111774,
+     -124.95105559261795
+    ],
+    "distance_mm": 1.465574620610039e-06
+   },
+   "edge_p99_mm": 1.2728857762595425e-06,
+   "ref_z": [
+    1.56,
+    1.56
+   ],
+   "mod_z": [
+    1.56,
+    1.56
+   ],
+   "ref_vol": null,
+   "mod_vol": null,
+   "vol_diff_pct": null,
+   "ref_circles": 3,
+   "mod_arcs": 3,
+   "mod_polyline_circles": 3,
+   "area_ok": true,
+   "z_ok": true,
+   "vol_ok": true,
+   "rim_ok": true,
+   "ref_overlap_pct": 0.0,
+   "ref_solids": 1,
+   "ref_thick": 0.0,
+   "mod_thick": 0.0,
+   "result": "PASS",
+   "cause": ""
+  },
+  {
+   "layer": "silkscreen bottom",
+   "ref_kind": "flat faces",
+   "ref_present": true,
+   "mod_present": true,
+   "ref_area": 4.967214487764673,
+   "mod_area": 4.967361338675528,
+   "symdiff_pct": 0.01745364963941022,
+   "area_diff_pct": 0.0029564036587582695,
+   "hausdorff_mm": 0.000493328297400889,
+   "hausdorff_worst": {
+    "direction": "module to reference",
+    "source": [
+     109.764778,
+     -137.593613
+    ],
+    "target": [
+     109.76435436511655,
+     -137.59336020305673
+    ],
+    "distance_mm": 0.000493328297400889
+   },
+   "edge_p99_mm": 0.00030426163360323873,
+   "ref_z": [
+    -0.075,
+    -0.075
+   ],
+   "mod_z": [
+    -0.075,
+    -0.075
+   ],
+   "ref_vol": null,
+   "mod_vol": null,
+   "vol_diff_pct": null,
+   "ref_circles": 30,
+   "mod_arcs": 30,
+   "mod_polyline_circles": 0,
+   "area_ok": true,
+   "z_ok": true,
+   "vol_ok": true,
+   "rim_ok": true,
+   "ref_overlap_pct": -2.220446049250313e-14,
+   "ref_solids": 1,
+   "ref_thick": 0.0,
+   "mod_thick": 0.0,
+   "result": "PASS",
+   "cause": ""
+  },
+  {
+   "layer": "silkscreen top",
+   "ref_kind": "flat faces",
+   "ref_present": true,
+   "mod_present": true,
+   "ref_area": 46.85794098503191,
+   "mod_area": 45.093022446881925,
+   "symdiff_pct": 11.221364701406307,
+   "area_diff_pct": 3.766530285045522,
+   "hausdorff_mm": 16.09995444028371,
+   "hausdorff_worst": {
+    "direction": "reference to module",
+    "source": [
+     140.0999544402837,
+     -108.00303184807457
+    ],
+    "target": [
+     124.0,
+     -108.00303184807457
+    ],
+    "distance_mm": 16.09995444028371
+   },
+   "edge_p99_mm": 15.793937164748051,
+   "ref_z": [
+    1.585,
+    1.585
+   ],
+   "mod_z": [
+    1.585,
+    1.585
+   ],
+   "ref_vol": null,
+   "mod_vol": null,
+   "vol_diff_pct": null,
+   "ref_circles": 23,
+   "mod_arcs": 4,
+   "mod_polyline_circles": 0,
+   "area_ok": false,
+   "z_ok": true,
+   "vol_ok": true,
+   "rim_ok": false,
+   "ref_overlap_pct": 2.220446049250313e-14,
+   "ref_solids": 1,
+   "ref_thick": 0.0,
+   "mod_thick": 0.0,
+   "result": "FAIL",
+   "cause": "outline differs (area 3.767 %; Hausdorff 16.09995444028371 mm)"
+  }
+ ],
+ "flags": "--include-tracks --include-pads --include-zones --include-silkscreen --include-soldermask",
+ "ref_body_top": 1.51,
+ "module_overlay_kinds": [
+  "copper bottom",
+  "copper top",
+  "finish bottom",
+  "finish top",
+  "laminate bottom",
+  "laminate top",
+  "mask bottom",
+  "mask top",
+  "silkscreen bottom",
+  "silkscreen top"
+ ]
+}
