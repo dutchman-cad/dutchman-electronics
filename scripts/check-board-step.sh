@@ -124,6 +124,7 @@ for board in "${boards[@]}"; do
     kicad-embedded-font-probe) width=120; height=320; thickness=1.51 ;;
     kicad-copper-rule-*) width=20; height=20; thickness=1.51 ;;
     kicad-silk-*) width=50; height=40; thickness=1.51 ;;
+    kicad-older-*) width=20; height=10; thickness=1.51 ;;
     open-GB-CARTPP-XC) width=80; height=55; thickness=0.91 ;;
     open-Franzininho-DIY) width=51.0675; height=30.03; thickness=1.51 ;;
     open-*) echo "::error::no expected size for $name"; failed=1; continue ;;

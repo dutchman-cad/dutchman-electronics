@@ -1,6 +1,6 @@
 # KiCad support
 
-We read `.kicad_pcb` files saved by KiCad 9 and 10, as listed in
+We read `.kicad_pcb` files saved by KiCad 6 through 10, as listed in
 [our format table](../../README.md#formats). See the [label definitions](README.md).
 We compare against KiCad 10.0.8 exports of our test boards. Those exports are a
 reference for appearance, not a guarantee for an untested board.
