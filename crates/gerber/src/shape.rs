@@ -1,0 +1,615 @@
+//! Plane geometry for the reader: areas bounded by lines and circular arcs, how an object
+//! transformation moves them, and the boolean operations for where dark and clear objects meet.
+//!
+//! An [`Area`] keeps its arcs exact. Only where areas must be united or cut (clear polarity, a
+//! negative layer, a macro with exposure off) are they flattened into polygons within [`CHORD`]
+//! and handed to `geo`; what comes back is made of lines.
+
+use std::f64::consts::PI;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+use board_model::{Contour, Point, Segment};
+use geo::{BooleanOps, Coord, LineString, MultiPolygon, Polygon};
+
+/// The most an arc is allowed to stray from its polygon when flattened, in mm.
+pub(crate) const CHORD: f64 = 0.0005;
+
+/// The most straight pieces one flattened arc may get.
+const MAX_ARC_PIECES: usize = 4096;
+
+/// Points closer than this (mm) are the same point.
+pub(crate) const SAME: f64 = 1e-9;
+
+/// A filled area: the outer contour less the holes.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Area {
+    pub outer: Contour,
+    pub holes: Vec<Contour>,
+}
+
+impl Area {
+    pub(crate) fn solid(outer: Contour) -> Self {
+        Area {
+            outer,
+            holes: Vec::new(),
+        }
+    }
+
+    pub(crate) fn transformed(&self, t: &Transform) -> Area {
+        Area {
+            outer: t.contour(&self.outer),
+            holes: self.holes.iter().map(|h| t.contour(h)).collect(),
+        }
+    }
+
+    pub(crate) fn bounds(&self) -> Option<Bounds> {
+        contour_bounds(&self.outer)
+    }
+
+    pub(crate) fn is_finite(&self) -> bool {
+        std::iter::once(&self.outer)
+            .chain(&self.holes)
+            .all(contour_is_finite)
+    }
+}
+
+/// An axis-aligned box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Bounds {
+    pub min: Point,
+    pub max: Point,
+}
+
+impl Bounds {
+    fn point(p: Point) -> Self {
+        Bounds { min: p, max: p }
+    }
+
+    fn add(&mut self, p: Point) {
+        self.min.x = self.min.x.min(p.x);
+        self.min.y = self.min.y.min(p.y);
+        self.max.x = self.max.x.max(p.x);
+        self.max.y = self.max.y.max(p.y);
+    }
+
+    pub(crate) fn join(self, other: Bounds) -> Bounds {
+        let mut b = self;
+        b.add(other.min);
+        b.add(other.max);
+        b
+    }
+
+    pub(crate) fn overlaps(&self, other: &Bounds) -> bool {
+        self.min.x <= other.max.x
+            && other.min.x <= self.max.x
+            && self.min.y <= other.max.y
+            && other.min.y <= self.max.y
+    }
+
+    pub(crate) fn contains(&self, other: &Bounds, slack: f64) -> bool {
+        other.min.x >= self.min.x - slack
+            && other.min.y >= self.min.y - slack
+            && other.max.x <= self.max.x + slack
+            && other.max.y <= self.max.y + slack
+    }
+}
+
+/// A box around a contour (an arc's whole circle, so it may be larger than the contour).
+pub(crate) fn contour_bounds(c: &Contour) -> Option<Bounds> {
+    let mut b: Option<Bounds> = None;
+    let mut add = |p: Point| match &mut b {
+        Some(b) => b.add(p),
+        None => b = Some(Bounds::point(p)),
+    };
+    for s in &c.segments {
+        match *s {
+            Segment::Line { from, to } => {
+                add(from);
+                add(to);
+            }
+            Segment::Arc { center, radius, .. } => {
+                add(Point {
+                    x: center.x - radius,
+                    y: center.y - radius,
+                });
+                add(Point {
+                    x: center.x + radius,
+                    y: center.y + radius,
+                });
+            }
+        }
+    }
+    b
+}
+
+fn contour_is_finite(c: &Contour) -> bool {
+    c.segments.iter().all(|s| match *s {
+        Segment::Line { from, to } => finite(from) && finite(to),
+        Segment::Arc {
+            center,
+            radius,
+            start_deg,
+            end_deg,
+            ..
+        } => finite(center) && radius.is_finite() && start_deg.is_finite() && end_deg.is_finite(),
+    })
+}
+
+pub(crate) fn finite(p: Point) -> bool {
+    p.x.is_finite() && p.y.is_finite()
+}
+
+pub(crate) fn pt(x: f64, y: f64) -> Point {
+    Point { x, y }
+}
+
+pub(crate) fn dist(a: Point, b: Point) -> f64 {
+    (a.x - b.x).hypot(a.y - b.y)
+}
+
+/// The angle of `p` seen from `center`, in degrees.
+pub(crate) fn angle_deg(center: Point, p: Point) -> f64 {
+    (p.y - center.y).atan2(p.x - center.x).to_degrees()
+}
+
+/// The point at `deg` on a circle.
+pub(crate) fn on_circle(center: Point, radius: f64, deg: f64) -> Point {
+    let (s, c) = deg.to_radians().sin_cos();
+    pt(center.x + radius * c, center.y + radius * s)
+}
+
+/// Where a segment starts and ends.
+pub(crate) fn ends(s: &Segment) -> (Point, Point) {
+    match *s {
+        Segment::Line { from, to } => (from, to),
+        Segment::Arc {
+            center,
+            radius,
+            start_deg,
+            end_deg,
+            ..
+        } => (
+            on_circle(center, radius, start_deg),
+            on_circle(center, radius, end_deg),
+        ),
+    }
+}
+
+/// The same segment run the other way.
+pub(crate) fn reversed(s: &Segment) -> Segment {
+    match *s {
+        Segment::Line { from, to } => Segment::Line { from: to, to: from },
+        Segment::Arc {
+            center,
+            radius,
+            start_deg,
+            end_deg,
+            clockwise,
+        } => Segment::Arc {
+            center,
+            radius,
+            start_deg: end_deg,
+            end_deg: start_deg,
+            clockwise: !clockwise,
+        },
+    }
+}
+
+fn line(from: Point, to: Point) -> Segment {
+    Segment::Line { from, to }
+}
+
+fn arc(center: Point, radius: f64, start_deg: f64, end_deg: f64, clockwise: bool) -> Segment {
+    Segment::Arc {
+        center,
+        radius,
+        start_deg: start_deg.rem_euclid(360.0),
+        end_deg: end_deg.rem_euclid(360.0),
+        clockwise,
+    }
+}
+
+/// A whole circle as two half circles, counter-clockwise.
+pub(crate) fn circle(center: Point, radius: f64) -> Contour {
+    Contour {
+        segments: vec![
+            arc(center, radius, 0.0, 180.0, false),
+            arc(center, radius, 180.0, 0.0, false),
+        ],
+    }
+}
+
+/// A closed polygon through `points` (the last joined back to the first).
+pub(crate) fn polygon(points: &[Point]) -> Contour {
+    let mut segments = Vec::with_capacity(points.len());
+    for (i, &p) in points.iter().enumerate() {
+        let q = points.get(i + 1).or(points.first()).copied().unwrap_or(p);
+        if dist(p, q) > SAME {
+            segments.push(line(p, q));
+        }
+    }
+    Contour { segments }
+}
+
+/// A `w` by `h` rectangle about `center`.
+pub(crate) fn rectangle(center: Point, w: f64, h: f64) -> Contour {
+    let (x, y) = (w / 2.0, h / 2.0);
+    polygon(&[
+        pt(center.x - x, center.y - y),
+        pt(center.x + x, center.y - y),
+        pt(center.x + x, center.y + y),
+        pt(center.x - x, center.y + y),
+    ])
+}
+
+/// The area a circle of radius `r` sweeps moving straight from `a` to `b`: a circle when they
+/// are the same point.
+pub(crate) fn stadium(a: Point, b: Point, r: f64) -> Contour {
+    let len = dist(a, b);
+    if len <= SAME {
+        return circle(a, r);
+    }
+    let along = angle_deg(a, b);
+    let (nx, ny) = ((b.y - a.y) / len * r, -(b.x - a.x) / len * r);
+    // Right of the direction of travel first, so the contour runs counter-clockwise.
+    let (a_r, b_r) = (pt(a.x + nx, a.y + ny), pt(b.x + nx, b.y + ny));
+    let (b_l, a_l) = (pt(b.x - nx, b.y - ny), pt(a.x - nx, a.y - ny));
+    Contour {
+        segments: vec![
+            line(a_r, b_r),
+            arc(b, r, along - 90.0, along + 90.0, false),
+            line(b_l, a_l),
+            arc(a, r, along + 90.0, along + 270.0, false),
+        ],
+    }
+}
+
+/// The area a circle of radius `r` sweeps along an arc of `radius` about `center`, from
+/// `start_deg` through `sweep_deg` (negative is clockwise). `None` when the stroke is wider than
+/// the arc's own radius allows (the caller flattens such a stroke instead).
+pub(crate) fn arc_stroke(
+    center: Point,
+    radius: f64,
+    start_deg: f64,
+    sweep_deg: f64,
+    r: f64,
+) -> Option<Area> {
+    if radius - r <= SAME {
+        return None;
+    }
+    let (outer, inner) = (radius + r, radius - r);
+    if sweep_deg.abs() >= 360.0 - 1e-9 {
+        return Some(Area {
+            outer: circle(center, outer),
+            holes: vec![circle(center, inner)],
+        });
+    }
+    // Run it counter-clockwise from `s` to `e`.
+    let (s, e) = if sweep_deg >= 0.0 {
+        (start_deg, start_deg + sweep_deg)
+    } else {
+        (start_deg + sweep_deg, start_deg)
+    };
+    let (ps, pe) = (on_circle(center, radius, s), on_circle(center, radius, e));
+    Some(Area::solid(Contour {
+        segments: vec![
+            arc(center, outer, s, e, false),
+            arc(pe, r, e, e + 180.0, false),
+            arc(center, inner, e, s, true),
+            arc(ps, r, s + 180.0, s + 360.0, false),
+        ],
+    }))
+}
+
+/// Mirroring (before rotation), rotation, scaling about the origin, then a move: the object
+/// transformation of the Layer Format (4.9) followed by placing the result.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Transform {
+    /// Negate x (mirror left to right).
+    pub mirror_x: bool,
+    /// Negate y (mirror top to bottom).
+    pub mirror_y: bool,
+    pub rotation_deg: f64,
+    pub scale: f64,
+    pub offset: Point,
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Transform {
+            mirror_x: false,
+            mirror_y: false,
+            rotation_deg: 0.0,
+            scale: 1.0,
+            offset: Point::default(),
+        }
+    }
+}
+
+impl Transform {
+    pub(crate) fn moved(offset: Point) -> Self {
+        Transform {
+            offset,
+            ..Transform::default()
+        }
+    }
+
+    pub(crate) fn point(&self, p: Point) -> Point {
+        let x = if self.mirror_x { -p.x } else { p.x };
+        let y = if self.mirror_y { -p.y } else { p.y };
+        let (s, c) = self.rotation_deg.to_radians().sin_cos();
+        pt(
+            (x * c - y * s) * self.scale + self.offset.x,
+            (x * s + y * c) * self.scale + self.offset.y,
+        )
+    }
+
+    fn angle(&self, deg: f64) -> f64 {
+        let deg = match (self.mirror_x, self.mirror_y) {
+            (false, false) => deg,
+            (true, false) => 180.0 - deg,
+            (false, true) => -deg,
+            (true, true) => deg + 180.0,
+        };
+        (deg + self.rotation_deg).rem_euclid(360.0)
+    }
+
+    /// Whether the transformation turns the plane over (one mirror), which runs arcs the other way.
+    fn flips(&self) -> bool {
+        self.mirror_x != self.mirror_y
+    }
+
+    pub(crate) fn segment(&self, s: &Segment) -> Segment {
+        match *s {
+            Segment::Line { from, to } => line(self.point(from), self.point(to)),
+            Segment::Arc {
+                center,
+                radius,
+                start_deg,
+                end_deg,
+                clockwise,
+            } => Segment::Arc {
+                center: self.point(center),
+                radius: radius * self.scale,
+                start_deg: self.angle(start_deg),
+                end_deg: self.angle(end_deg),
+                clockwise: clockwise != self.flips(),
+            },
+        }
+    }
+
+    pub(crate) fn contour(&self, c: &Contour) -> Contour {
+        Contour {
+            segments: c.segments.iter().map(|s| self.segment(s)).collect(),
+        }
+    }
+}
+
+/// How many straight pieces an arc of `radius` sweeping `sweep_deg` needs to stay within [`CHORD`].
+fn pieces(radius: f64, sweep_deg: f64) -> usize {
+    let sweep = sweep_deg.abs().to_radians();
+    if radius <= CHORD || !sweep.is_finite() || sweep <= 0.0 {
+        return 1;
+    }
+    let step = 2.0 * (1.0 - CHORD / radius).clamp(-1.0, 1.0).acos();
+    if step.is_nan() || step <= 0.0 {
+        return MAX_ARC_PIECES;
+    }
+    let n = (sweep / step).ceil();
+    let n = if n.is_finite() && n >= 1.0 {
+        // A whole number of at most MAX_ARC_PIECES here, so the cast is exact.
+        n.min(MAX_ARC_PIECES as f64) as usize
+    } else {
+        1
+    };
+    // A half circle or more keeps at least a square's worth of corners.
+    n.max(if sweep >= PI { 4 } else { 1 })
+}
+
+/// The points of a contour within [`CHORD`], each segment's start point and the inner points of
+/// its arcs (the next segment's start closes it).
+pub(crate) fn flatten(c: &Contour) -> Vec<Point> {
+    let mut out = Vec::new();
+    for s in &c.segments {
+        match *s {
+            Segment::Line { from, .. } => out.push(from),
+            Segment::Arc {
+                center,
+                radius,
+                start_deg,
+                ..
+            } => {
+                let sweep = s.sweep_deg().unwrap_or(0.0);
+                let n = pieces(radius, sweep);
+                for i in 0..n {
+                    // `i` and `n` are at most MAX_ARC_PIECES.
+                    let t = i as f64 / n as f64;
+                    out.push(on_circle(center, radius, start_deg + sweep * t));
+                }
+            }
+        }
+    }
+    out.dedup_by(|a, b| dist(*a, *b) <= SAME);
+    if out.len() > 1
+        && out
+            .first()
+            .zip(out.last())
+            .is_some_and(|(a, b)| dist(*a, *b) <= SAME)
+    {
+        out.pop();
+    }
+    out
+}
+
+fn signed_area(points: &[Point]) -> f64 {
+    let n = points.len();
+    let mut a = 0.0;
+    for (i, p) in points.iter().enumerate() {
+        if let Some(q) = points.get((i + 1) % n) {
+            a += p.x * q.y - q.x * p.y;
+        }
+    }
+    a / 2.0
+}
+
+/// The signed area of a contour, positive when it runs counter-clockwise.
+pub(crate) fn contour_area(c: &Contour) -> f64 {
+    signed_area(&flatten(c))
+}
+
+fn ring(points: &[Point], counter_clockwise: bool) -> LineString<f64> {
+    let mut coords: Vec<Coord<f64>> = points.iter().map(|p| Coord { x: p.x, y: p.y }).collect();
+    if (signed_area(points) > 0.0) != counter_clockwise {
+        coords.reverse();
+    }
+    if let Some(&first) = coords.first() {
+        coords.push(first);
+    }
+    LineString::new(coords)
+}
+
+/// An area as a polygon: the outer ring counter-clockwise, the holes clockwise, as
+/// [`geo::unary_union`] wants them.
+fn to_polygon(a: &Area) -> Option<Polygon<f64>> {
+    let outer = flatten(&a.outer);
+    if outer.len() < 3 {
+        return None;
+    }
+    let holes = a
+        .holes
+        .iter()
+        .map(flatten)
+        .filter(|h| h.len() >= 3)
+        .map(|h| ring(&h, false))
+        .collect();
+    Some(Polygon::new(ring(&outer, true), holes))
+}
+
+fn from_ring(r: &LineString<f64>) -> Contour {
+    let points: Vec<Point> = r.coords().map(|c| pt(c.x, c.y)).collect();
+    polygon(&points)
+}
+
+fn from_multi(m: &MultiPolygon<f64>) -> Vec<Area> {
+    m.0.iter()
+        .map(|p| Area {
+            outer: from_ring(p.exterior()),
+            holes: p.interiors().iter().map(from_ring).collect(),
+        })
+        .filter(|a| !a.outer.segments.is_empty())
+        .collect()
+}
+
+/// Why a boolean operation gave no result.
+#[derive(Debug)]
+pub(crate) struct BooleanFailed;
+
+fn guarded<T>(f: impl FnOnce() -> T) -> Result<T, BooleanFailed> {
+    catch_unwind(AssertUnwindSafe(f)).map_err(|_| BooleanFailed)
+}
+
+fn union_of(areas: &[&Area]) -> Result<MultiPolygon<f64>, BooleanFailed> {
+    let polygons: Vec<Polygon<f64>> = areas.iter().filter_map(|a| to_polygon(a)).collect();
+    guarded(|| geo::unary_union(&polygons))
+}
+
+/// The image a sequence of dark (`true`) and clear objects makes, as areas: each dark object
+/// adds, each clear one takes away from what came before it.
+pub(crate) fn render(objects: &[(bool, &Area)]) -> Result<Vec<Area>, BooleanFailed> {
+    let mut acc = MultiPolygon::<f64>::new(Vec::new());
+    let mut i = 0;
+    while let Some(&(dark, _)) = objects.get(i) {
+        let group: Vec<&Area> = objects
+            .iter()
+            .skip(i)
+            .take_while(|(d, _)| *d == dark)
+            .map(|(_, a)| *a)
+            .collect();
+        i += group.len();
+        let group = union_of(&group)?;
+        acc = if dark {
+            if acc.0.is_empty() {
+                group
+            } else {
+                guarded(|| acc.union(&group))?
+            }
+        } else if acc.0.is_empty() {
+            acc
+        } else {
+            guarded(|| acc.difference(&group))?
+        };
+    }
+    Ok(from_multi(&acc))
+}
+
+/// `base` less the union of `cuts`.
+pub(crate) fn subtract(base: &[Area], cuts: &[&Area]) -> Result<Vec<Area>, BooleanFailed> {
+    let base: Vec<&Area> = base.iter().collect();
+    let base = union_of(&base)?;
+    let cuts = union_of(cuts)?;
+    let result = guarded(|| base.difference(&cuts))?;
+    Ok(from_multi(&result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-6
+    }
+
+    #[test]
+    fn a_stadium_has_the_area_of_a_rectangle_and_a_circle() {
+        let s = stadium(pt(0.0, 0.0), pt(4.0, 0.0), 1.0);
+        let a = contour_area(&s);
+        assert!((a - (8.0 + PI)).abs() < 1e-2, "{a}");
+        let (start, _) = ends(&s.segments[0]);
+        assert!(near(start.x, 0.0) && near(start.y, -1.0), "{start:?}");
+    }
+
+    #[test]
+    fn an_arc_stroke_is_a_ring_piece_with_round_ends() {
+        // A quarter of radius 2, 1 wide: a quarter ring of 1.5..2.5 and two half circles.
+        let a = arc_stroke(pt(0.0, 0.0), 2.0, 0.0, 90.0, 0.5).expect("fits");
+        let expected = PI / 4.0 * (2.5f64.powi(2) - 1.5f64.powi(2)) + PI * 0.25;
+        let got = contour_area(&a.outer);
+        assert!((got - expected).abs() < 1e-2, "{got} {expected}");
+        // The same arc run clockwise from 90 makes the same area.
+        let b = arc_stroke(pt(0.0, 0.0), 2.0, 90.0, -90.0, 0.5).expect("fits");
+        assert!((contour_area(&b.outer) - expected).abs() < 1e-2);
+        assert!(arc_stroke(pt(0.0, 0.0), 0.4, 0.0, 90.0, 0.5).is_none());
+    }
+
+    #[test]
+    fn mirroring_runs_arcs_the_other_way() {
+        let t = Transform {
+            mirror_x: true,
+            rotation_deg: 90.0,
+            ..Transform::default()
+        };
+        let s = arc(pt(1.0, 0.0), 1.0, 0.0, 90.0, false);
+        let m = t.segment(&s);
+        let (a, b) = ends(&m);
+        // (2, 0) mirrors to (-2, 0) and turns to (0, -2); (1, 1) to (-1, 1) then (-1, -1).
+        assert!(near(a.x, 0.0) && near(a.y, -2.0), "{a:?}");
+        assert!(near(b.x, -1.0) && near(b.y, -1.0), "{b:?}");
+        assert_eq!(m.sweep_deg(), Some(-90.0));
+    }
+
+    #[test]
+    fn clear_objects_cut_what_came_before() {
+        let big = Area::solid(rectangle(pt(0.0, 0.0), 4.0, 4.0));
+        let hole = Area::solid(rectangle(pt(0.0, 0.0), 2.0, 2.0));
+        let dot = Area::solid(rectangle(pt(0.0, 0.0), 1.0, 1.0));
+        let image = render(&[(true, &big), (false, &hole), (true, &dot)]).expect("renders");
+        let total: f64 = image
+            .iter()
+            .map(|a| {
+                contour_area(&a.outer).abs()
+                    - a.holes.iter().map(|h| contour_area(h).abs()).sum::<f64>()
+            })
+            .sum();
+        assert!((total - 13.0).abs() < 1e-9, "{total}");
+    }
+}

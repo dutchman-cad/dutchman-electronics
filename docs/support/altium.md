@@ -1,0 +1,51 @@
+# Altium support
+
+We read `.PcbDoc` boards and `.PrjPcb` projects. Project selection and text
+parameters follow the [main README](../../README.md#try-it).
+See the [label definitions](README.md).
+
+Our [STEP comparison][comparison] uses Altium Designer 26.12.2 exports of 20
+original CC0 boards. As last measured, **19 board solids and all 39 component
+bodies pass**. The remaining board keeps a square pad hole that the reference
+export omits. Via drills omitted by that export are checked separately and kept
+in our package. The exports contain **no copper, mask, silk, or plating**;
+passing this comparison says nothing about those layers.
+
+| Feature | Status | What we read, and how close it is |
+|---|---|---|
+| Board outline, arcs, thickness, and cutouts | Read exactly | We retain saved lines and arcs. [Outline tests][outline] check the known dimensions within 0.001 mm. In the [20-board STEP comparison][comparison], the largest listed worst measure among the 19 passing boards is **0.000729 mm**, on `outline-with-arcs`. This is not a maximum for arbitrary boards. |
+| Drilled holes, slots, and square pad holes | Read exactly | We retain each hole's shape, rotation, and plating flag. [Hole tests][holes] check the known values within 0.001 mm. The [STEP comparison][comparison] retains SQH on `all-features` despite its absence from Altium's export; we do not erase an input hole to match that export. |
+| Tracks, arcs, pads, fills, and copper regions | Read exactly | We read the saved geometry checked in the [copper tests][copper]. This describes the neutral board values, not exact overlay rendering. There is no copper comparison in the Altium STEP exports; see [comparison scope][comparison]. |
+| Copper overlay curves | Approximated | Overlay rings use sampled geometry, with circular annotations when recovered. The [package description](../../README.md#module-interface) gives the matching and snapping limits, including 0.02 mm endpoint snapping. These are algorithm limits, not a measured worst difference against Altium layers. No such maximum is documented. |
+| Polygon pours | Read exactly | We read the saved pour geometry covered by [copper tests][copper]. We do not establish a new fill or electrical-rule solution from that test. |
+| Internal planes and thermal reliefs | Approximated | We build clearances, reliefs, and cutout pull-back from the supported rules. [Plane tests][planes] check fixture dimensions within 0.001 mm; a measured worst rendered difference is not documented. The [package description](../../README.md#module-interface) lists supported scopes and notes for other scopes. |
+| Vias, spans, and tenting | Read exactly | We read the saved dimensions and tenting flags in the [via tests][vias]. Keep the distinction between these input values and plating appearance, which the [STEP comparison][comparison] does not measure. |
+| Plated hole lining | Approximated | We draw thin copper tubes as described in the [package contract](../../README.md#module-interface). No measured worst difference from Altium lining is established; lining is outside the [export scope][comparison]. |
+| Solder mask | Approximated | We read expansion rules and pad overrides, then draw conformal or flat mask. [Expansion tests][mask] check saved numbers within 0.001 mm; [pad-mask tests][padmask] cover overrides. A measured worst layer difference is unavailable because Altium's reference exports omit mask. |
+| Silkscreen lines and arcs | Read exactly | We retain coordinates, widths, side, and component ownership in the [silkscreen tests][silk], within their 0.001 mm test tolerance. This does not measure rendered ink equality. |
+| Text and fonts | Approximated | We retain text, size, position, rotation, mirroring, and font selection in [text tests][texts]. Embedded TrueType and stroke rendering use the [documented font path](../../README.md#license). Altium keeps unhinted TrueType outlines, unlike the later KiCad path; see [font scope](../kicad-step-outline.md#truetype-glyph-outlines). No measured worst Altium ink difference is documented. |
+| Project parameters and special strings | Read exactly | We substitute the documented project, component, and layer values; unresolved names stay as written. See [project tests][project] and [parameter rules](../../README.md#try-it). |
+| Components and 3D models | Read exactly | We retain placements and the tested embedded or linked models; see [model tests][models] and [turned-body tests][turned]. As last measured, all 39 reference bodies pass the [placed-solid comparison][comparison]. Different local frames are accepted only with a solid-difference check, not just matching bounding boxes. |
+| Standard replacement bodies | Approximated | By default we may replace a recognized extruded package with a nominal standard body. We do not have a measured worst difference from your actual part. Choose `--bodies file` for the board's usable bodies; see [standard bodies](../../README.md#standard-bodies). |
+| Assembly variants | Read exactly | We read not-fitted entries and changed comments in [variant tests][variants]. `--variant` selects one; unknown names are errors. See [selection behavior](../../README.md#module-interface). |
+| Layer mapping and stack | Read exactly | We retain the tested layer names, kinds, sides, and stack information in [outline tests][outline] and [plane tests][planes]. This is scoped to those fixtures, not every mechanical-layer purpose. |
+| Mechanical-layer drawing objects | Noted and left out | We count and name omitted objects on the tested mechanical layers. The [mechanical tests][mechanical] also document the paired component-outline cases we do retain. |
+| Keepout objects | Noted and left out | We report these as placement/routing rules, not copper. [Keepout tests][holes] verify both the Keep-Out layer and object flags. |
+| Dimensions | Noted and left out | We report a populated dimensions stream as unread. The [reader's unread-stream inventory][reader] records this limit; no dimensional annotation rendering is claimed. |
+
+[comparison]: ../altium-step-comparison.md
+[outline]: ../../crates/altium-pcbdoc/tests/outline_and_thickness.rs
+[holes]: ../../crates/altium-pcbdoc/tests/gap_features.rs
+[copper]: ../../crates/altium-pcbdoc/tests/copper.rs
+[planes]: ../../crates/altium-pcbdoc/tests/planes.rs
+[vias]: ../../crates/altium-pcbdoc/tests/vias.rs
+[mask]: ../../crates/altium-pcbdoc/tests/mask_expansion.rs
+[padmask]: ../../crates/altium-pcbdoc/tests/pad_masks.rs
+[silk]: ../../crates/altium-pcbdoc/tests/silkscreen.rs
+[texts]: ../../crates/altium-pcbdoc/tests/texts.rs
+[project]: ../../crates/altium-pcbdoc/tests/project.rs
+[models]: ../../crates/altium-pcbdoc/tests/models.rs
+[turned]: ../../crates/altium-pcbdoc/tests/turned_and_flipped.rs
+[variants]: ../../crates/altium-pcbdoc/tests/variants.rs
+[mechanical]: ../../crates/altium-pcbdoc/tests/mechanical.rs
+[reader]: ../../crates/altium-pcbdoc/src/lib.rs

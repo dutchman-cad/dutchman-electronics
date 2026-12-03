@@ -13,3 +13,5 @@
 *.SchDoc     binary
 *.SchLib     binary
 *.PrjPcbVariants binary
+# Gerber, Excellon and job files exported for the Gerber reader's tests: kept byte for byte too.
+crates/gerber/tests/boards/** -text

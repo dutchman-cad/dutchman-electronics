@@ -174,13 +174,26 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "altium", feature = "kicad", feature = "tscircuit"))]
+    #[cfg(all(
+        feature = "altium",
+        feature = "kicad",
+        feature = "tscircuit",
+        feature = "gerber"
+    ))]
     #[test]
     fn info_lists_altium_and_kicad() {
         let v = info();
         assert_eq!(
             v["extensions"],
-            json!(["circuit.json", "kicad_pcb", "pcbdoc", "prjpcb", "tsx"])
+            json!([
+                "circuit.json",
+                "gbr",
+                "gbrjob",
+                "kicad_pcb",
+                "pcbdoc",
+                "prjpcb",
+                "tsx"
+            ])
         );
         assert_eq!(v["formats"][1]["id"], "kicad_pcb");
         assert_eq!(v["formats"][1]["extension"], "kicad_pcb");
@@ -194,9 +207,39 @@ mod tests {
             v["formats"][2]["name"],
             "tscircuit Circuit JSON (.circuit.json)"
         );
-        assert_eq!(v["formats"][3]["id"], "altium_prjpcb");
-        assert_eq!(v["formats"][3]["extension"], "prjpcb");
-        assert_eq!(v["formats"][3]["name"], "Altium PCB project (.PrjPcb)");
+        assert_eq!(v["formats"][3]["id"], "gerber_x2");
+        assert_eq!(v["formats"][3]["extension"], "gbrjob");
+        assert_eq!(v["formats"][3]["extensions"], json!(["gbrjob", "gbr"]));
+        assert_eq!(
+            v["formats"][3]["name"],
+            "Gerber X2 fab outputs (.gbrjob, .gbr)"
+        );
+        assert_eq!(v["formats"][4]["id"], "altium_prjpcb");
+        assert_eq!(v["formats"][4]["extension"], "prjpcb");
+        assert_eq!(v["formats"][4]["name"], "Altium PCB project (.PrjPcb)");
+    }
+
+    #[cfg(feature = "gerber")]
+    #[test]
+    fn detect_gerber_by_contents_and_by_name() {
+        let job = detect(
+            b"{
+  \"Header\": {
+",
+            Some("gbrjob"),
+        );
+        assert_eq!(job["detection"], "yes");
+        assert_eq!(job["format"], "gerber_x2");
+        let layer = detect(
+            b"%TF.FileFunction,Copper,L1,Top*%
+%FSLAX46Y46*%",
+            Some("GTL"),
+        );
+        assert_eq!(layer["detection"], "yes");
+        assert_eq!(layer["format"], "gerber_x2");
+        let maybe = detect(b"text", Some("gbr"));
+        assert_eq!(maybe["detection"], "maybe_by_name");
+        assert_eq!(maybe["format"], "gerber_x2");
     }
 
     #[cfg(feature = "altium")]
