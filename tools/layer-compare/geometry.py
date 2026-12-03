@@ -309,21 +309,23 @@ def dump_tree(step_path):
     ref = c.Step(step_path)
     lines = []
 
-    def walk(label, depth):
-        n = c.label_name(label)
-        if not n or n.startswith("=>"):
-            n = "%s -> %r" % (n, c.label_name(ref.referred(label)))
-        try:
-            b = bbox(ref.shape(label))
-            box = " z %.4f..%.4f  xy %.3f,%.3f..%.3f,%.3f  faces %d" % (b[2], b[5], b[0], b[1], b[3], b[4], len(faces_of(ref.shape(label))))
-        except Exception as e:  # noqa: BLE001
-            box = " (no shape: %s)" % e
+    from OCP.TopLoc import TopLoc_Location
+    def walk(label, parent, depth):
+        if depth > 64:
+            raise ValueError('STEP assembly nesting exceeds 64')
+        referred = ref.referred(label) if ref.st.IsReference_s(label) else label
+        location = parent.Multiplied(ref.st.GetLocation_s(label))
+        name = c.label_name(label)
+        target = c.label_name(referred)
+        n = name if label == referred else f'{name} -> {target}'
+        shape = ref.shape(referred).Located(location)
+        b = bbox(shape)
+        box = " z %.4f..%.4f  xy %.3f,%.3f..%.3f,%.3f  faces %d" % (b[2], b[5], b[0], b[1], b[3], b[4], len(faces_of(shape)))
         lines.append("  " * depth + repr(n) + box)
-        if depth < 6:
-            for ch in ref.children(label):
-                walk(ch, depth + 1)
+        for child in ref.children(referred):
+            walk(child, location, depth + 1)
     for top in ref.free():
-        walk(top, 0)
+        walk(top, TopLoc_Location(), 0)
     return "\n".join(lines)
 
 
@@ -493,30 +495,29 @@ def package_bodies(package):
 
 
 def reference_bodies(path):
-    """Walk instance labels with accumulated locations, retaining assembly names."""
+    """We retain names from designator assemblies and accumulate instance locations."""
     from OCP.TopLoc import TopLoc_Location
+    from bodies import product_name
     ref = c.Step(path)
-    result = []
+    result, counts = [], defaultdict(int)
 
-    def walk(label, parent, depth):
+    def walk(label, parent, depth, inherited=''):
         if depth > 64:
             raise ValueError('STEP assembly nesting exceeds 64')
         referred = ref.referred(label) if ref.st.IsReference_s(label) else label
         location = parent.Multiplied(ref.st.GetLocation_s(label))
+        name = product_name(c.label_name(label), c.label_name(referred), inherited)
         children = ref.children(referred)
         if children:
             for child in children:
-                walk(child, location, depth + 1)
+                walk(child, location, depth + 1, name)
             return
         shape = ref.shape(referred).Located(location)
         if not c.solids(shape):
             raise ValueError('non-solid reference body: ' + c.label_name(label))
-        name = c.label_name(label)
-        if not name or name.startswith('=>'):
-            name = c.label_name(referred)
-        # STEP-generated numeric/product names carry no designator information.
-        if name.isdigit() or name.lower() in ('open cascade step translator', 'opencascade'):
-            name = ''
+        counts[name] += 1
+        if name and counts[name] > 1:
+            name = f'{name} body {counts[name]}'
         trsf = location.Transformation()
         pose = [trsf.Value(i, j) for i in range(1, 4) for j in range(1, 5)]
         result.append(dict(name=name, shape=shape, bbox=bbox(shape), pose=pose))
@@ -555,7 +556,49 @@ def board_caps(body):
     return caps
 
 
-def board_rows(a, b):
+def omit_absent_vias(reference, package, vias):
+    """We fill only isolated, circular drill rings identified by the board reader.
+
+    A reference opening intersecting the drill keeps it in the comparison, even
+    if its size is wrong. Pad holes and cutouts never qualify by size alone.
+    """
+    omitted, fills = [], []
+    reference_holes = [Polygon(r) for p in shapely.get_parts(reference) for r in p.interiors]
+    for poly in shapely.get_parts(package):
+        for ring in poly.interiors:
+            hole = Polygon(ring)
+            x0, y0, x1, y1 = hole.bounds
+            for via in vias:
+                x, y, diameter = via
+                if (hole.centroid.distance(shapely.Point(x, y)) <= .001
+                        and max(abs(x1-x0-diameter), abs(y1-y0-diameter)) <= .001
+                        and circular_ring(list(ring.coords)[:-1])
+                        and not any(h.intersects(hole) for h in reference_holes)):
+                    fills.append(hole)
+                    omitted.append(via)
+                    break
+    return unary_union([package] + fills), omitted
+
+
+def equivalent_placed_solids(a, b):
+    """We verify reframed bodies by two Boolean differences, never a fitted pose.
+
+    We allow only 0.01% residual volume (at least 1e-6 mm^3) for export
+    rounding, and still require the original 0.01 mm bounding-box check.
+    """
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    volumes = [abs(c.volume(item['shape']).Mass()) for item in (a, b)]
+    if min(volumes) <= 0:
+        return False
+    limit = max(1e-6, min(volumes) * .0001)
+    for left, right in ((a, b), (b, a)):
+        cut = BRepAlgoAPI_Cut(left['shape'], right['shape'])
+        if not cut.IsDone() or abs(c.volume(cut.Shape()).Mass()) > limit:
+            return False
+    return True
+
+
+def board_rows(a, b, vias=(), notes=None):
     from bodies import match_items
     rows = []
     def add(label, distance, av=None, bv=None):
@@ -567,8 +610,12 @@ def board_rows(a, b):
     for side, ga, gb in zip(('bottom', 'top'), board_caps(a), board_caps(b)):
         zindex = 2 if side == 'bottom' else 5
         add(side + ' face Z', abs(a['bbox'][zindex]-b['bbox'][zindex]), a['bbox'][zindex], b['bbox'][zindex])
+        gb, omitted = omit_absent_vias(ga, gb, vias)
+        if omitted and notes is not None:
+            notes.append(f"{side}: via holes not in Altium's export: {len(omitted)}; "
+                         + json.dumps(omitted))
         distance, _ = edge_distances(ga, gb)
-        add(side + ' boundaries (outline, cutouts, drills)', distance)
+        add(side + ' boundaries (outline, cutouts, drills)', distance, ga.area, gb.area)
         def holes(geom):
             result = []
             for poly in shapely.get_parts(geom):
@@ -583,6 +630,8 @@ def board_rows(a, b):
         for i, (ah, bh, _) in enumerate(match_items(ha, hb), 1):
             if ah is None or bh is None:
                 add(f'{side} opening {i}', None, 'present' if ah else 'missing', 'present' if bh else 'missing')
+                rows[-1].update(ref_bbox=ah['bbox'] if ah else None,
+                                mod_bbox=bh['bbox'] if bh else None)
                 continue
             ac, bc = ah['geom'].centroid, bh['geom'].centroid
             size_a = [ah['bbox'][j+3]-ah['bbox'][j] for j in (0, 1)]
@@ -592,22 +641,50 @@ def board_rows(a, b):
     return rows
 
 
-def compare_body_items(board, package, reference):
+def compare_body_items(board, package, reference, vias=(), altium_frames=False):
     from bodies import match_items, component_row
     boards = [item for item in package if item['name'] == 'Board']
     if len(boards) != 1:
         raise ValueError('package must have exactly one Board part')
     pb = boards[0]
     rb, rc = select_board(reference, pb)
-    rows = board_rows(rb, pb)
+    notes = []
+    rows = board_rows(rb, pb, vias, notes)
     pc = [item for item in package if item['name'] != 'Board']
-    rows += [component_row(a, b, method) for a, b, method in match_items(rc, pc)]
-    return dict(board=os.path.splitext(os.path.basename(board))[0], rows=[], body_rows=rows, notes=[])
+    for a, b, method in match_items(rc, pc):
+        row = component_row(a, b, method)
+        if (altium_frames and a is not None and b is not None
+                and row['result'] == 'FAIL' and row['bbox_mm'] <= .01):
+            row['placed_solid_equivalent'] = equivalent_placed_solids(a, b)
+            if row['placed_solid_equivalent']:
+                row.update(result='PASS', cause='equivalent placed solid; different local model frame')
+        rows.append(row)
+    return dict(board=os.path.splitext(os.path.basename(board))[0], rows=[], body_rows=rows, notes=notes)
 
 
-def compare_bodies(board, package, reference):
+def compare_bodies(board, package, reference, altium_top_origin=False, via_drills=()):
     _, items = package_bodies(package)
-    return compare_body_items(board, items, reference_bodies(reference))
+    refs = reference_bodies(reference)
+    if altium_top_origin:
+        from OCP.gp import gp_Trsf, gp_Vec
+        from OCP.TopLoc import TopLoc_Location
+        boards = [item for item in items if item['name'] == 'Board']
+        if len(boards) != 1:
+            raise ValueError('package must have exactly one Board part')
+        package_board = boards[0]
+        reference_board, _ = select_board(refs, package_board)
+        if abs(reference_board['bbox'][5]) > 0.00001:
+            raise ValueError('Altium top-origin requires reference Board top at Z=0')
+        top = package_board['bbox'][5]
+        transform = gp_Trsf()
+        transform.SetTranslation(gp_Vec(0, 0, top))
+        for item in refs:
+            item['shape'] = item['shape'].Moved(TopLoc_Location(transform))
+            item['bbox'] = bbox(item['shape'])
+            item['pose'][11] += top
+    result = compare_body_items(board, items, refs, via_drills, altium_top_origin)
+    result['reference_z_shift_mm'] = top if altium_top_origin else 0
+    return result
 
 
 def compare_packages(board, package, reference):
