@@ -688,3 +688,64 @@ fn the_gnd_plane_matches_altiums_gerber() -> Result<(), Box<dyn std::error::Erro
     }
     Ok(())
 }
+
+/// text-frames (#242): "SAMPLE TEXT" in 6 x 3 frames, once in the stroke font (height 1, stroke
+/// 0.15) and once in DejaVu Sans Mono (height 1.4), left, centre and right justified, and a word
+/// too long for its frame. Each is placed at its justification's point of the frame, with the
+/// frame's width to wrap in. Altium moved the stroke frames 0.15 down and left (their lower-left
+/// corner is at x 2.85, 12.85, 22.85 and 32.85, y 19.85), and it stores each long word's frame
+/// as wide as the word: 13.962 in the stroke font, 9.981 in TrueType.
+#[test]
+fn text_frames_keep_their_width_to_wrap_in() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::{HorizontalAnchor as H, TextAnchor, TextFont, VerticalAnchor as V};
+    let out = read("text-frames.PcbDoc")?;
+    let want = [
+        ("SAMPLE TEXT", false, 2.85, 19.85, H::Left, 6.0),
+        ("SAMPLE TEXT", false, 15.85, 19.85, H::Center, 6.0),
+        ("SAMPLE TEXT", false, 28.85, 19.85, H::Right, 6.0),
+        ("SAMPLETEXTWORD", false, 32.85, 19.85, H::Left, 13.962),
+        ("SAMPLE TEXT", true, 3.0, 7.988, H::Left, 6.0),
+        ("SAMPLE TEXT", true, 16.0, 7.988, H::Center, 6.0),
+        ("SAMPLE TEXT", true, 29.0, 7.988, H::Right, 6.0),
+        ("SAMPLETEXTWORD", true, 33.0, 7.988, H::Left, 9.981),
+    ];
+    assert_eq!(out.board.texts.len(), want.len());
+    for (content, truetype, x, y, horizontal, width) in want {
+        let t = out
+            .board
+            .texts
+            .iter()
+            .find(|t| {
+                t.content == content
+                    && (t.at.x - x).abs() <= TOLERANCE
+                    && (t.at.y - y).abs() <= TOLERANCE
+            })
+            .ok_or(format!("{content} at ({x}, {y})"))?;
+        assert_eq!(
+            t.anchor,
+            TextAnchor {
+                horizontal,
+                vertical: V::Bottom
+            },
+            "{content} at ({x}, {y})"
+        );
+        let wrap = t.wrap_width.ok_or("missing frame width")?;
+        assert!(
+            (wrap - width).abs() <= TOLERANCE,
+            "{content} at ({x}, {y}): {wrap}"
+        );
+        let height = if truetype { 1.4 } else { 1.0 };
+        assert!(
+            (t.height - height).abs() <= TOLERANCE,
+            "{content}: {}",
+            t.height
+        );
+        assert_eq!(
+            matches!(t.font, TextFont::TrueType { .. }),
+            truetype,
+            "{content} at ({x}, {y})"
+        );
+    }
+    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    Ok(())
+}

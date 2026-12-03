@@ -1,5 +1,5 @@
 Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
-Exception: the TrueType font files embedded in one-dejavu-text, one-dejavu-bold-text, one-dejavu-italic-text, all-features and text-kinds are not CC0; they keep the DejaVu / Bitstream Vera license (LICENSE-DejaVu.txt). Everything else in those five boards is CC0.
+Exception: the TrueType font files embedded in one-dejavu-text, one-dejavu-bold-text, one-dejavu-italic-text, all-features, text-kinds and text-frames are not CC0; they keep the DejaVu / Bitstream Vera license (LICENSE-DejaVu.txt). Everything else in those six boards is CC0.
 
 (The first line covers every board in this folder: empty-outline, outline-with-hole, one-track,
 one-resistor, one-via, one-plated-pad, one-rotated-pad, one-oval-pad, one-bottom-track,
@@ -1596,6 +1596,34 @@ text-kinds.PcbDoc  (from empty-outline)
     0.012 lower, from the moment the texts were made.) While a frame is
     selected, Altium's panel shows the point its justification refers to (x 23 for the center
     column, 43 for the right one).
+
+text-frames.PcbDoc  (from empty-outline)
+    For issue #242 (wrapping text in a frame). By my own script, eight texts "SAMPLE TEXT" and
+    "SAMPLETEXTWORD" on Top Overlay, rotation 0, no component, stroke width 0.15, height 1.000:
+    four in the stroke font (Default) at y 20 and four in TrueType DejaVu Sans Mono (not bold,
+    not italic) at y 8, at x 3, 13, 23 and 33. Then by hand in the Properties panel: all eight
+    Frame, Width 6mm, Height 3mm; horizontal justification left (Altium's default), centre and
+    right for the three "SAMPLE TEXT" of each row, left for "SAMPLETEXTWORD"; vertical
+    justification bottom (Altium's default) on all; Text Height 1.4mm on the four TrueType texts
+    (at 1.000 "SAMPLE TEXT" fitted on one line). Altium sets every "SAMPLE TEXT" on two lines,
+    "SAMPLE" over "TEXT", and "SAMPLETEXTWORD" on one line. Read back after the hand edits
+    (location = the frame's lower-left corner, box = the frame):
+        text                    font       location          box to
+        SAMPLE TEXT (left)      stroke     (2.85, 19.85)     (8.85, 22.85)
+        SAMPLE TEXT (centre)    stroke     (12.85, 19.85)    (18.85, 22.85)
+        SAMPLE TEXT (right)     stroke     (22.85, 19.85)    (28.85, 22.85)
+        SAMPLETEXTWORD          stroke     (32.85, 19.85)    (46.812, 22.85)
+        SAMPLE TEXT (left)      TrueType   (3, 7.988)        (9, 10.988)
+        SAMPLE TEXT (centre)    TrueType   (13, 7.988)       (19, 10.988)
+        SAMPLE TEXT (right)     TrueType   (23, 7.988)       (29, 10.988)
+        SAMPLETEXTWORD          TrueType   (33, 7.988)       (42.981, 10.988)
+    Making the stroke texts frames moved them 0.15 (the stroke width) down and left; the
+    TrueType texts were 0.012 lower from the moment they were made, as on text-kinds. A word
+    longer than the frame is not broken: Altium widens that frame to the word and stores the
+    wider width (13.962 and 9.981). Altium's own Gerber X2 of Top Overlay is
+    tests/gerber/text-frames_Legend_Top.gbr. The DejaVu Sans Mono font file Altium embeds was
+    kept (the exception at the top of this file); the board went through the same privacy steps
+    as the others.
 
 pad-shapes-custom.PcbDoc  (from empty-outline)
     By my own script, three free SMD pads on Top Layer (no net, simple pad stack) and an
