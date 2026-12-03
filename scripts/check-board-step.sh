@@ -124,6 +124,7 @@ for board in "${boards[@]}"; do
     kicad-embedded-font-probe) width=120; height=320; thickness=1.51 ;;
     kicad-copper-rule-*) width=20; height=20; thickness=1.51 ;;
     kicad-silk-*) width=50; height=40; thickness=1.51 ;;
+    kicad-older-*) width=20; height=10; thickness=1.51 ;;
     kicad-overlapping-holes) width=50; height=30; thickness=1.51 ;;
     kicad-*)
       if ! size=$(python3 scripts/kicad-step-size.py "$stem"); then failed=1; continue; fi

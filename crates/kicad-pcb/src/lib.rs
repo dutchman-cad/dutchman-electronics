@@ -1,8 +1,8 @@
 //! KiCad `.kicad_pcb` reader: reads a board file into the neutral model in the `board-model`
 //! crate.
 //!
-//! A `.kicad_pcb` is a text file of nested s-expressions. KiCad 9 and 10 files are read; an older
-//! file gets a note and no board. Everything here is derived from KiCad's published file-format
+//! A `.kicad_pcb` is a text file of nested s-expressions. KiCad 6 through 10 files are read; unsupported
+//! version headers return an error. Everything here is derived from KiCad's published file-format
 //! documentation and from boards we made ourselves (see README.md and LEGAL.md): never from
 //! KiCad's source code.
 //!
@@ -118,6 +118,32 @@ fn read_for_display(
         return Err(ReadError::Invalid(
             "the file does not start with (kicad_pcb".into(),
         ));
+    }
+    let versions: Vec<_> = root.children("version").collect();
+    let version = versions
+        .first()
+        .and_then(|v| v.str_at(0))
+        .ok_or_else(|| ReadError::Invalid("KiCad board has no version header".into()))?;
+    let supported = version
+        .parse::<u64>()
+        .ok()
+        .is_some_and(|v| (20_211_014..=20_260_206).contains(&v));
+    if versions.len() != 1 || versions.first().is_some_and(|v| v.args().len() != 1) {
+        return Err(ReadError::Invalid(
+            "KiCad board has more than one version header".into(),
+        ));
+    }
+    if !supported {
+        // The command line reports a Dropped note on an empty board as the reason.
+        return Ok(ReadOutcome {
+            notes: vec![board_model::Note {
+                severity: board_model::Severity::Dropped,
+                message: format!(
+                    "This board's KiCad file version {version} is outside what we read (20211014 through 20260206, KiCad 6 to 10). Open it in KiCad 6 to 10, save it, and convert again."
+                ),
+            }],
+            ..ReadOutcome::default()
+        });
     }
     reader::read(root, variables, step, mapping)
 }
