@@ -1,3 +1,7 @@
 /target
 # Altium writes local backups next to a saved board
 History/
+
+# Local verification output
+/.lane/
+/cli-timings-*.json

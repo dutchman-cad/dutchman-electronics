@@ -270,7 +270,11 @@ check_models "altium-dense-board-standard" "$dir"
 echo "== generated sphere"
 dir="$work/generated-sphere"
 mkdir -p "$dir"
-cargo run --quiet --release -p board-step --example sphere -- "$dir/model-sphere.step" 1.25
+if [[ -n ${DUTCHMAN_SPHERE_EXAMPLE:-} ]]; then
+  "$DUTCHMAN_SPHERE_EXAMPLE" "$dir/model-sphere.step" 1.25
+else
+  cargo run --quiet --release -p board-step --example sphere -- "$dir/model-sphere.step" 1.25
+fi
 check_models "generated-sphere" "$dir"
 for report in "$work/generated-sphere.model-sphere.solidcraft.json" "$work/generated-sphere.model-sphere.reopened.json"; do
   python3 - "$report" <<'PY' || failed=1
