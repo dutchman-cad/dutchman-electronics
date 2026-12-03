@@ -21,10 +21,12 @@ first; documentation and electrical metadata do not acquire material in STEP.
 | 3 | Curved/faceted copper boundaries | Bottom copper already passes: boundary error 0.005007208 mm, net area difference 0.001774383%. Reference has 10 circular edges, package detects 9. | Remaining polygon/circular-edge representation differences; the layer's union-area test passes. |
 | 4 | Bold italic mirrored multiline stroke text | Bottom silk already passes: boundary error 0.000493328 mm, area difference 0.002956404%. | Small stroke polygon differences remain. |
 
-These measurements precede the reader changes. Updated reader tests, strict lint
-checks, and a repeat STEP comparison are still required before claiming the two
-changed layers pass. The analytic corner corrections above are derived from the
-fixture's dimensions, not from an updated export comparison.
+These measurements precede the reader changes. After them, both changed
+layers pass the outline check: top copper boundary error 0.005241 mm (area
+difference 0.044%), top silkscreen 0.006582 mm (0.253%). Their circular-edge
+counts still differ from KiCad's (top copper 27 KiCad / 82 ours, top silkscreen
+23 / 26), because we draw Bézier strokes as chords where KiCad's export writes
+its own arcs. No row of the other KiCad boards changes.
 
 ## Complete probe inventory
 
