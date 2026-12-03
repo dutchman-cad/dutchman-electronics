@@ -58,8 +58,8 @@ remain in that run, despite the package now carrying arc annotations.
 We have not completed the final comparison for this change.
 The new custom-pad mask precision path passes its regression test,
 but its full layer comparison is unverified.
-All five requested Rust checks pass on the retained work. The full requested
-STEP parity goal is unfinished.
+The STEP parity goal is unfinished. Later retained-code measurements are
+recorded in [the residuals](kicad-layer-residuals.md).
 
 ## The STEP writer's outline simplification
 

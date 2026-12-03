@@ -72,3 +72,8 @@ required-features = ["altium"]
 [[example]]
 name = "stress"
 test = true
+
+# Checks local links and anchors across the repository's Markdown.
+[[test]]
+name = "doc_links"
+path = "../../tools/check_doc_links.rs"

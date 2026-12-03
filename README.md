@@ -65,6 +65,11 @@ The "neutral board model" is plain Rust types in `crates/board-model`: outline, 
 
 Each further format is one new crate that fills the same model.
 
+Reader notes describe design information that the neutral model cannot retain:
+unsupported geometry, electrical grouping and rules, locked flags, and ignored
+Circuit JSON elements. File identifiers and other bookkeeping do not create notes.
+See the [reader loss audit](docs/reader-loss-audit.md).
+
 
 When drilled holes surround an island of laminate, we keep that island as a
 separate exact substrate solid. For a merged opening containing a slot or square,
@@ -202,7 +207,11 @@ output. Hosts requesting paste mappings must support the `paste` overlay kind.
 
 ## Module interface
 
-Dutchman runs this program as `dutchman electronics ...` and reads one JSON object from stdout per call:
+Dutchman runs this program as `dutchman electronics ...` and reads one JSON object from stdout per call.
+The geometry, stacking, and text details in the table describe the default
+Altium drawing policy. KiCad uses the STEP sheets, raised pad caps, and measured
+font rules described in [its reader overview](crates/kicad-pcb/README.md) and
+[layer measurements](docs/kicad-layer-comparison.md). The manifest schema is shared:
 
 | Command | Reply |
 |---|---|

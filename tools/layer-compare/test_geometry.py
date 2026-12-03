@@ -55,6 +55,62 @@ class GeometryTests(unittest.TestCase):
         self.assertFalse(g.omit_absent_vias(Polygon(outer), package, [[5.1, 6, 2]])[1])
         self.assertFalse(g.omit_absent_vias(Polygon(outer), package, [[5, 6, 1.8]])[1])
 
+    def test_only_verified_absent_square_pads_are_omitted(self):
+        import geometry as g
+        from shapely.geometry import Polygon, Point, box
+        from shapely.affinity import rotate
+        outer = box(0, 0, 30, 20)
+        square = rotate(box(4, 5, 6, 7), 30)
+        round_pad = Point(10, 6).buffer(1, quad_segs=64)
+        cutout = box(15, 5, 17, 7)  # same size, but not identified as a pad
+        package = Polygon(outer.exterior.coords,
+                          [p.exterior.coords for p in (square, round_pad, cutout)])
+        pads = [[5, 6, 2, 30]]
+        filtered, omitted = g.omit_absent_square_pads(outer, package, pads)
+        self.assertEqual(omitted, pads)
+        self.assertEqual(len(filtered.interiors), 2)
+        self.assertTrue(Polygon(filtered.interiors[0]).equals(round_pad)
+                        or Polygon(filtered.interiors[1]).equals(round_pad))
+        # Present, undersized, shifted and differently shaped reference openings
+        # all remain measurable, including an opening that only partly overlaps.
+        for opening in (square, box(4.8, 5.8, 5.2, 6.2),
+                        Point(5, 6).buffer(.8), box(5.5, 6, 7, 8)):
+            reference = Polygon(outer.exterior.coords, [opening.exterior.coords])
+            self.assertFalse(g.omit_absent_square_pads(reference, package, pads)[1])
+        for wrong in ([[5.1, 6, 2, 30]], [[5, 6, 1.8, 30]], [[5, 6, 2, 0]],
+                      [[10, 6, 2, 0]], []):
+            self.assertFalse(g.omit_absent_square_pads(outer, package, wrong)[1])
+
+    def test_real_all_features_export_absent_square_pad(self):
+        import geometry as g
+        from pathlib import Path
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+        from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+        from OCP.gp import gp_Pnt
+        path = (Path(__file__).resolve().parents[2]
+                / 'crates/altium-pcbdoc/tests/boards/altium-step/all-features.step')
+        reference = next(b for b in g.reference_bodies(str(path)) if b['name'] == 'Board')
+        # README step 15: SQH at (39.600, 4.900), square side .700, rotation 0.
+        square = BRepPrimAPI_MakeBox(gp_Pnt(39.25, 4.55, -3), .7, .7, 4).Shape()
+        shape = BRepAlgoAPI_Cut(reference['shape'], square).Shape()
+        package = dict(name='Board', shape=shape, bbox=g.bbox(shape))
+        self.assertEqual([len(cap.interiors) for cap in g.board_caps(reference)], [17, 17])
+        self.assertEqual([len(cap.interiors) for cap in g.board_caps(package)], [18, 18])
+        raw = g.board_rows(reference, package)
+        self.assertTrue(any(r['result'] == 'FAIL' for r in raw))
+        notes = []
+        rows = g.board_rows(reference, package, notes=notes,
+                            square_pad_drills=[[39.6, 4.9, .7, 0]])
+        self.assertTrue(all(r['result'] == 'PASS' for r in rows))
+        self.assertEqual(notes, [f"{side}: square pad holes not in Altium's export: 1; "
+                                 + '[[39.6, 4.9, 0.7, 0]]' for side in ('bottom', 'top')])
+        # A real hole in a reference must never be hidden by the exemption.
+        notes = []
+        rows = g.board_rows(package, reference, notes=notes,
+                            square_pad_drills=[[39.6, 4.9, .7, 0]])
+        self.assertFalse(notes)
+        self.assertTrue(any(r['result'] == 'FAIL' for r in rows))
+
     def test_altium_bottom_and_rotated_local_frames(self):
         import geometry as g
         from bodies import IDENTITY

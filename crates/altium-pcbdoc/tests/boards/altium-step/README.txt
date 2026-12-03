@@ -14,8 +14,11 @@ Options dialog (export-dialog.png). Its settings, Altium's defaults, the same fo
     Export As Single Part        off
     Components With 3D Bodies    Export All
     3D Bodies Export Options     Export both
-    Pad Holes                    Export All
+    Pad Holes                    Export All (choices: Export All / Export Selected)
     Component Suffix             None
+There is no via-hole option. Despite Pad Holes: Export All, these exports omit via drills
+and non-round pad holes, including all-features SQH (square, side 0.700 mm); the board author
+confirmed the dialog choices and omission in #248.
 The dialog has no layer options: its Advanced section only says that copper representations come
 with Altium MCAD CoDesigner. So each file holds the board body (named PCB, a solid "Board" with its
 outline, cutouts and drilled holes) and the 3D bodies of the components, and no copper, solder
@@ -29,4 +32,4 @@ four-layer, stroke-fonts, all-features.
 The files are written by Open CASCADE 7.9 inside Altium: the header names only 'Author' and
 'Open CASCADE'. Altium names each component's product by its designator, and some products by an
 8-digit number of its own, which changes with every export. A privacy scan of all 20 found no
-path, user name or licence data.
+path, user name or license data.
