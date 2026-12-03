@@ -749,3 +749,72 @@ fn text_frames_keep_their_width_to_wrap_in() -> Result<(), Box<dyn std::error::E
     assert!(out.notes.is_empty(), "{:?}", out.notes);
     Ok(())
 }
+
+/// text-frames-2 (#242): "SAMPLE TEXT" in frames justified to the centre and the top of the
+/// frame, and at a second size. Rows of three 6 x 4.5 frames, left, centre and right justified:
+/// the stroke font (height 1, stroke 0.15) centred vertically at y 23.85 and at the top at
+/// y 17.85, DejaVu Sans Mono (height 1.4) centred at y 11.988 and at the top at y 5.988. Then
+/// one 9 x 4.5 frame per font at the bottom left: the stroke font at height 1.5, DejaVu Sans
+/// Mono at 2.1. Each text is placed at its justification's point of the frame.
+#[test]
+fn text_frames_2_place_centre_and_top_justified_texts() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::{HorizontalAnchor as H, TextAnchor, TextFont, VerticalAnchor as V};
+    let out = read("text-frames-2.PcbDoc")?;
+    let mut want = Vec::new();
+    for (truetype, left, bottom, vertical, height) in [
+        (false, 2.85, 23.85, V::Center, 1.0),
+        (false, 2.85, 17.85, V::Top, 1.0),
+        (true, 3.0, 11.988, V::Center, 1.4),
+        (true, 3.0, 5.988, V::Top, 1.4),
+    ] {
+        let y = match vertical {
+            V::Center => bottom + 2.25,
+            _ => bottom + 4.5,
+        };
+        for (column, horizontal) in [(0.0, H::Left), (13.0, H::Center), (26.0, H::Right)] {
+            want.push((
+                truetype,
+                left + column,
+                y,
+                horizontal,
+                vertical,
+                6.0,
+                height,
+            ));
+        }
+    }
+    want.push((false, 32.85, 18.85, H::Left, V::Bottom, 9.0, 1.5));
+    want.push((true, 33.0, 3.988, H::Left, V::Bottom, 9.0, 2.1));
+    assert_eq!(out.board.texts.len(), want.len());
+    for (truetype, x, y, horizontal, vertical, width, height) in want {
+        let t = out
+            .board
+            .texts
+            .iter()
+            .find(|t| (t.at.x - x).abs() <= TOLERANCE && (t.at.y - y).abs() <= TOLERANCE)
+            .ok_or(format!("no text at ({x}, {y})"))?;
+        assert_eq!(t.content, "SAMPLE TEXT");
+        assert_eq!(
+            t.anchor,
+            TextAnchor {
+                horizontal,
+                vertical
+            },
+            "at ({x}, {y})"
+        );
+        let wrap = t.wrap_width.ok_or("missing frame width")?;
+        assert!((wrap - width).abs() <= TOLERANCE, "at ({x}, {y}): {wrap}");
+        assert!(
+            (t.height - height).abs() <= TOLERANCE,
+            "at ({x}, {y}): {}",
+            t.height
+        );
+        assert_eq!(
+            matches!(t.font, TextFont::TrueType { .. }),
+            truetype,
+            "at ({x}, {y})"
+        );
+    }
+    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    Ok(())
+}

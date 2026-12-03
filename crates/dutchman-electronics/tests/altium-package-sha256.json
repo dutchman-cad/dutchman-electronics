@@ -1703,6 +1703,18 @@
     "manifest.json": "e53b08651015c6e43ac12c740f9ea2cdf5502415a99fe645f2e69c38da823fd6",
     "plating.step": "ce4dfbe7b57c56aca053554b19e2076afb4bcde02424ef87d59a5b8a2951381d"
   },
+  "text-frames-2.PcbDoc/default": {
+    "board.step": "a9e0a18c7414cb2e81db6373893e7713cb8aaa059586bb8e4097cc60a2b7a09b",
+    "manifest.json": "1f4c7d3570014bee494601b6ffdc0486b7b46c631a205ca9962645af190276bb"
+  },
+  "text-frames-2.PcbDoc/laminate-all-conformal": {
+    "board.step": "a9e0a18c7414cb2e81db6373893e7713cb8aaa059586bb8e4097cc60a2b7a09b",
+    "manifest.json": "c91568f78ec73bb8844e6c8f241206ec2d61b649867bf8d2330335fd7f52087f"
+  },
+  "text-frames-2.PcbDoc/laminate-all-flat": {
+    "board.step": "a9e0a18c7414cb2e81db6373893e7713cb8aaa059586bb8e4097cc60a2b7a09b",
+    "manifest.json": "4469b75159d39efe74333149818858fd924177c4f4a43524eabd31a49b8f3246"
+  },
   "text-frames.PcbDoc/default": {
     "board.step": "da20cd22e00bf04f4f13790beff046cd501886cfcbfbf5ef56c4324d424b9d28",
     "manifest.json": "6d4ed3344f95d9fcd388270f194dc88a89b1779f9e500285362adfc613b1a4b2"
