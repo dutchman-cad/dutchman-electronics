@@ -1131,3 +1131,115 @@ fn wrl_uses_the_step_placement_frame_on_both_sides() {
         assert!(!has_note(&wrl, "link only to a WRL"));
     }
 }
+
+#[test]
+fn feature_sweep_keeps_filled_ink_and_polygon_plated_hole() {
+    let o = board("feature-sweep/feature-sweep");
+    assert_eq!(o.board.thickness, Some(2.0));
+    let fill = o
+        .board
+        .graphics
+        .iter()
+        .find_map(|g| match g {
+            Graphic::Area { contour, .. } => Some(contour),
+            _ => None,
+        })
+        .expect("filled silkscreen rectangle");
+    assert_eq!(
+        corners(fill),
+        vec![(12.0, 26.0), (18.0, 26.0), (18.0, 30.0), (12.0, 30.0)]
+    );
+    let pad = o.board.copper.iter().find(|p| matches!(p,
+        CopperItem::PolygonPad { at, plated: true, .. } if close(at.x, -39.5) && close(at.y, -12.0)
+    )).expect("offset drill in polygon pad");
+    match pad {
+        CopperItem::PolygonPad {
+            shapes,
+            hole: Some(Hole::Round { diameter }),
+            ..
+        } => {
+            assert!(close(*diameter, 1.0));
+            assert_eq!(
+                corners(&shapes[0]),
+                vec![
+                    (-42.0, -14.0),
+                    (-38.0, -14.0),
+                    (-38.0, -10.0),
+                    (-42.0, -10.0)
+                ]
+            );
+        }
+        other => panic!("unexpected pad {other:?}"),
+    }
+    assert!(!has_note(&o, "filled silkscreen shapes"));
+    assert!(has_note(&o, "courtyards"));
+    assert!(has_note(&o, "fabrication notes"));
+    assert!(o
+        .board
+        .copper
+        .iter()
+        .any(|p| matches!(p, CopperItem::Region { layer: 1, .. })));
+}
+
+#[test]
+fn filled_ink_does_not_require_a_positive_outline_pen() {
+    for (kind, fields) in [
+        (
+            "pcb_silkscreen_rect",
+            serde_json::json!({"width": 6, "height": 4, "ccw_rotation": 30}),
+        ),
+        ("pcb_silkscreen_circle", serde_json::json!({"radius": 2})),
+    ] {
+        let mut e = fields;
+        e["center"] = serde_json::json!({"x": 10, "y": 20});
+        e["is_filled"] = true.into();
+        e["stroke_width"] = 0.into();
+        let g = silk_graphics(&e, kind, 3).unwrap();
+        assert!(matches!(&g[0], Graphic::Area { layer: 3, holes, .. } if holes.is_empty()));
+        e["is_filled"] = false.into();
+        assert!(silk_graphics(&e, kind, 3).is_none());
+    }
+}
+
+#[test]
+fn route_only_via_keeps_exported_diameters() {
+    let e = serde_json::json!({"route": [{"route_type":"via", "x":20, "y":0,
+        "hole_diameter":0.7, "outer_diameter":1.3, "from_layer":"top", "to_layer":"bottom"}]});
+    let (_, vias) = traces(&e, &|_| Some(0)).unwrap();
+    assert!(matches!(&vias[0], CopperItem::Via { diameter, drill, .. }
+        if close(*diameter, 1.3) && close(*drill, 0.7)));
+}
+
+#[test]
+fn malformed_polygon_plated_holes_are_reported() {
+    for outline in [serde_json::json!([]), serde_json::json!([{"x":0,"y":0}])] {
+        let bytes = serde_json::to_vec(&serde_json::json!([
+            {"type":"pcb_board", "width":10,"height":10},
+            {"type":"pcb_plated_hole", "shape":"hole_with_polygon_pad", "x":0,"y":0,
+             "hole_shape":"circle","hole_diameter":1,"pad_outline":outline}
+        ]))
+        .unwrap();
+        let o = CircuitJson.read(&bytes).unwrap();
+        assert!(o.board.copper.is_empty());
+        assert!(has_note(&o, "pcb_plated_hole"));
+    }
+}
+
+#[test]
+fn oval_approximation_is_visible_in_notes() {
+    let o = board("feature-sweep/feature-sweep");
+    assert!(o.notes.iter().any(|n| n.severity == Severity::Warning
+        && n.message
+            .starts_with("2 oval element(s) approximated by pill contours")));
+}
+
+#[test]
+fn panel_probe_reports_the_extra_board_and_panel() {
+    let o = board("feature-sweep/panel");
+    assert!(has_note(&o, "more board(s)"));
+    assert!(has_note(&o, "pcb_panel"));
+    assert_eq!(
+        corners(&o.board.outline.outer),
+        vec![(-25.0, -10.0), (-5.0, -10.0), (-5.0, 10.0), (-25.0, 10.0)]
+    );
+}
