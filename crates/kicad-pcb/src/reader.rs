@@ -25,9 +25,6 @@ use crate::padshape;
 use crate::sexpr::Node;
 use crate::text_vars::{Fields, Resolver, Scope, Variables};
 
-/// The first board file version written by KiCad 9. Older files get a note instead of a guess.
-pub const FIRST_SUPPORTED_VERSION: u64 = 20_241_229;
-
 /// The name the model gives the one layer that through-hole pads sit on.
 const ALL_COPPER: &str = "*.Cu";
 
@@ -271,6 +268,47 @@ enum Shape {
     Poly(Contour),
     /// Open, bounded approximation of a cubic curve.
     Open(Contour),
+}
+
+/// Closed text-box borders have square inner corners, unlike separately capped
+/// lines. Our STEP export measures the outer arc endpoints half a polygon step
+/// from each tangent (0.147118 mm reach for a 0.15 mm radius).
+fn text_box_border(
+    origin: Point,
+    u: Point,
+    v: Point,
+    width: f64,
+    height: f64,
+    pen: f64,
+) -> (Contour, Vec<Contour>) {
+    let h = pen / 2.0;
+    let place = |x: f64, y: f64| Point {
+        x: origin.x + x * u.x + y * v.x,
+        y: origin.y + x * u.y + y * v.y,
+    };
+    let outer = padshape::rounded_chamfered_rect(
+        width + pen,
+        height + pen,
+        h,
+        0.0,
+        padshape::Corners::default(),
+    );
+    let contour = padshape::placed(
+        &outer,
+        place(width / 2.0, height / 2.0),
+        u.y.atan2(u.x).to_degrees(),
+    );
+    let holes = if width > pen && height > pen {
+        vec![outline::polygon(&[
+            place(h, h),
+            place(width - h, h),
+            place(width - h, height - h),
+            place(h, height - h),
+        ])]
+    } else {
+        Vec::new()
+    };
+    (contour, holes)
 }
 
 impl Reader {
@@ -883,6 +921,7 @@ impl Reader {
             line_pitch,
             wrap_width: None,
             font: text_font,
+            knockout_frame: None,
             knockout: node.child("layer").is_some_and(|l| l.has_flag("knockout"))
                 || node.is_yes("knockout"),
             component: None,
@@ -945,6 +984,168 @@ impl Reader {
             }
         }
         Some(tf)
+    }
+
+    /// Geometry from our CC0 k10-text-box, saved by KiCad 10.0.8.
+    fn text_box(&mut self, n: &Node, f: &Frame, owner: Option<usize>, name: Option<&str>) {
+        if self.read_text_box(n, f, owner, name).is_none() {
+            self.tally.add(
+                Severity::Dropped,
+                "text box(es) with invalid corners, margins or stroke",
+            );
+        }
+    }
+
+    fn read_text_box(
+        &mut self,
+        n: &Node,
+        f: &Frame,
+        owner: Option<usize>,
+        name: Option<&str>,
+    ) -> Option<()> {
+        let points: Vec<Point> = if let Some(pts) = n.child("pts") {
+            pts.children("xy")
+                .take(5)
+                .map(|p| place(f, p))
+                .collect::<Option<_>>()?
+        } else {
+            let (x0, y0) = n.child("start")?.pair()?;
+            let (x1, y1) = n.child("end")?.pair()?;
+            [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+                .map(|(x, y)| f.point(x, y))
+                .to_vec()
+        };
+        let [a, b, c, d] = points.as_slice() else {
+            return None;
+        };
+        let width = crate::geom::dist(*a, *b);
+        let height = crate::geom::dist(*a, *d);
+        if width <= 0.0 || height <= 0.0 {
+            return None;
+        }
+        let u = Point {
+            x: (b.x - a.x) / width,
+            y: (b.y - a.y) / width,
+        };
+        let v = Point {
+            x: (d.x - a.x) / height,
+            y: (d.y - a.y) / height,
+        };
+        if (u.x * v.x + u.y * v.y).abs() > 1e-6
+            || (c.x - b.x - d.x + a.x).abs() > 0.001
+            || (c.y - b.y - d.y + a.y).abs() > 0.001
+        {
+            return None;
+        }
+        let margins = n.child("margins")?;
+        let [left, top, right, bottom] = [0, 1, 2, 3].map(|i| margins.num(i).filter(|v| *v >= 0.0));
+        let (left, top, right, bottom) = (left?, top?, right?, bottom?);
+        if left + right >= width || top + bottom >= height {
+            return None;
+        }
+        let spacing = match n
+            .child("effects")
+            .and_then(|e| e.child("font"))
+            .and_then(|f| f.child("line_spacing"))
+        {
+            Some(s) => s.num(0).filter(|s| *s > 0.0 && *s <= 100.0)?,
+            None => 1.0,
+        };
+        let pen = Self::stroke_width(n)?;
+        let layer_name = n.child("layer")?.str_at(0)?;
+        let layer = self.layer_index(layer_name)?;
+        let contour = outline::polygon(&points);
+        let border = n.is_yes("border");
+        // Native text-box backgrounds are knockout text, not a separate fill token.
+        if n.child("fill").is_some() {
+            self.tally.add(
+                Severity::Dropped,
+                "text box fill token(s) not accepted by KiCad",
+            );
+        }
+        if border {
+            let shape = Shape::Poly(contour);
+            match self.layers.get(layer)?.kind {
+                LayerKind::Silkscreen => {
+                    if border && pen > 0.0 {
+                        let (contour, holes) = text_box_border(*a, u, v, width, height, pen);
+                        self.graphics.push(Graphic::Area {
+                            layer,
+                            contour,
+                            holes,
+                            owner: name.map(str::to_string),
+                        });
+                    }
+                }
+                LayerKind::Copper => self.copper_shape(layer, shape, pen, false),
+                _ => self.tally.add(
+                    Severity::Dropped,
+                    "text box border(s) on an unsupported layer",
+                ),
+            }
+        }
+        if let Some(stroke) = n
+            .child("stroke")
+            .and_then(|s| s.child("type"))
+            .and_then(|s| s.str_at(0))
+        {
+            if !matches!(stroke, "default" | "solid") {
+                self.tally.add(
+                    Severity::Warning,
+                    "text box border(s) drawn solid instead of patterned",
+                );
+            }
+        }
+        let justify = n.child("effects").and_then(|e| e.child("justify"));
+        let has = |s| justify.is_some_and(|j| j.has_flag(s));
+        // Our STEP probes with border widths 0, 0.3 and 0.6 mm place start/end
+        // boxes half the stored border width outward at left/right justification,
+        // even with the border disabled. The rotated pts box has no such shift.
+        let side_offset = if n.child("pts").is_none() {
+            pen / 2.0
+        } else {
+            0.0
+        };
+        let x = if has("left") {
+            left - side_offset
+        } else if has("right") {
+            width - right + side_offset
+        } else {
+            (width + left - right) / 2.0
+        };
+        let y = if has("top") {
+            top
+        } else if has("bottom") {
+            height - bottom
+        } else {
+            (height + top - bottom) / 2.0
+        };
+        let at = Point {
+            x: a.x + x * u.x + y * v.x,
+            y: a.y + x * u.y + y * v.y,
+        };
+        let angle = u.y.atan2(u.x).to_degrees();
+        let before = self.texts.len();
+        self.text(
+            n.str_at(0)?,
+            n,
+            TextSpot {
+                x: at.x,
+                y: -at.y,
+                angle,
+            },
+            &Frame::IDENTITY,
+            owner,
+        );
+        if let Some(text) = self.texts.get_mut(before) {
+            text.rotation_deg = angle;
+            if text.knockout {
+                text.knockout_frame = Some(outline::polygon(&points));
+            }
+            text.wrap_width = Some(width - left - right);
+            text.line_pitch = Some(KICAD_LINE_PITCH * spacing);
+        }
+        Some(())
     }
 
     fn text_spot(node: &Node) -> Option<TextSpot> {
@@ -1111,7 +1312,13 @@ impl Reader {
         }
         let mut filled = 0usize;
         for fp in n.children("filled_polygon") {
-            let Some(layer_name) = fp.child("layer").and_then(|l| l.str_at(0)) else {
+            let Some(layer_name) = fp
+                .child("layer")
+                .or_else(|| n.child("layer"))
+                .and_then(|l| l.str_at(0))
+            else {
+                self.tally
+                    .add(Severity::Dropped, "zone fill(s) without a layer");
                 continue;
             };
             let Some(layer) = self.layer_index(layer_name) else {
@@ -1255,7 +1462,7 @@ impl Reader {
                 h if h.starts_with("fp_") => {
                     let kind = h.trim_start_matches("fp_");
                     if kind == "text_box" {
-                        self.tally.add(Severity::Dropped, "text box(es) (not read)");
+                        self.text_box(item, &frame, Some(fields_at), owner);
                     } else {
                         self.graphic_item(kind, item, &frame, owner);
                     }
@@ -2347,43 +2554,12 @@ pub fn read(
             absurd,
         );
     }
-    let version = root
-        .child("version")
-        .and_then(|v| v.num(0))
-        .map(|v| v as u64);
-    let generator_major = root
-        .child("generator_version")
-        .and_then(|v| v.str_at(0))
-        .and_then(|v| v.split('.').next())
-        .and_then(|v| v.parse::<u32>().ok());
     let name = root
         .child("title_block")
         .and_then(|t| t.child("title"))
         .and_then(|t| t.str_at(0))
         .unwrap_or("")
         .to_string();
-    let too_old = version.is_some_and(|v| v < FIRST_SUPPORTED_VERSION)
-        || generator_major.is_some_and(|m| m < 9);
-    if too_old || version.is_none() {
-        let what = match version {
-            Some(v) => format!(
-                "This board was saved by KiCad 8 or older (file version {v}). We read KiCad 9 and 10 boards: open it in KiCad 9 or 10, save it, and convert again."
-            ),
-            None => "This board file has no version, so we cannot tell which KiCad saved it. We read KiCad 9 and 10 boards: open it in KiCad 9 or 10, save it, and convert again.".to_string(),
-        };
-        return Ok(ReadOutcome {
-            board: Board {
-                name,
-                ..Board::default()
-            },
-            notes: vec![Note {
-                severity: Severity::Dropped,
-                message: what,
-            }],
-            ..ReadOutcome::default()
-        });
-    }
-
     let mut layers = read_layers(root);
     let (thickness, stack) = read_stack(root, &mut layers, &mut tally);
     let mut mapping_notes = Vec::new();
@@ -2470,6 +2646,7 @@ pub fn read(
             "arc" => r.track_arc(item),
             "via" => r.via(item),
             "zone" => r.zone(item),
+            "gr_text_box" => r.text_box(item, &Frame::IDENTITY, None, None),
             "gr_text" => {
                 if let (Some(spot), Some(text)) = (Reader::text_spot(item), item.str_at(0)) {
                     r.text(text, item, spot, &Frame::IDENTITY, None);

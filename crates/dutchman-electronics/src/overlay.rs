@@ -716,6 +716,9 @@ const KNOCKOUT_MARGIN: f64 = 1.0 / 9.0;
 
 /// Build in the text's local frame, then transform the rectangle with its glyphs.
 fn knockout(text: &board_model::Text, ink: Vec<Polygon>) -> Vec<Polygon> {
+    if let Some(frame) = text.knockout_frame.as_ref().and_then(contour) {
+        return frame.difference(&geo::unary_union(&ink)).0;
+    }
     let (sin, cos) = text.rotation_deg.to_radians().sin_cos();
     let mirror = if text.mirrored { -1.0 } else { 1.0 };
     let mut bounds = [
@@ -2586,8 +2589,16 @@ fn overlays_with_system_fonts_and_budget(
             // drills, split into the part over copper and the rest over bare laminate. Both come
             // from one cut of the united openings, so no sliver is left where edges meet, and
             // together they are the whole mask, no area counted twice.
+            // Our CC0 exports retain a full sheet with no openings, but omit a side
+            // absent from the board's layer list, even with --include-soldermask.
+            let mask_enabled = !kicad
+                || board.layers.iter().any(|layer| {
+                    layer.kind == LayerKind::SolderMask
+                        && layer.side == Some(if sign > 0.0 { Side::Top } else { Side::Bottom })
+                });
             let mask = face
                 .as_ref()
+                .filter(|_| mask_enabled)
                 .map(|face| face.difference_fast(&drilled.union_fast(&opening_all)));
             let mut mask_slivers = 0usize;
             let mut mask_piece = |shape| {

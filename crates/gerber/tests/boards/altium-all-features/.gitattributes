@@ -1,0 +1,3 @@
+# Fab outputs are checked byte for byte: keep them as Altium wrote them (CRLF) on every platform.
+*.gbr -text
+all-features-Plated.TXT -text
