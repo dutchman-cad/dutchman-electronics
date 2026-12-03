@@ -1652,6 +1652,7 @@ fn info_advertises_supported_read_options() -> Result<(), Box<dyn std::error::Er
             "copper": {"values": ["outer", "all"], "default": "outer"},
             "mask": {"values": ["conformal", "flat"], "default": "conformal"},
             "accept_overlay": {"values": ["laminate"]},
+            "accept_model": {"values": ["sldprt", "iges", "parasolid_text"]},
             "no_downloads": {"flag": "--no-downloads", "environment": "DUTCHMAN_NO_DOWNLOADS"},
         })
     );

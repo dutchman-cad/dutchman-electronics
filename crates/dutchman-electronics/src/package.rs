@@ -1,8 +1,9 @@
 //! `read <file> --out <dir> --json`: a board file into a placed-parts package
 //! (`dutchman.parts/1`, dutchman-cad/dutchman#1005) that Dutchman writes into SolidCraft.
 //!
-//! The package is a folder of STEP files plus a small manifest printed on stdout:
+//! The package is a folder of model files (STEP by default) plus a manifest printed on stdout:
 //! - `models`: each geometry file once, `{id, file}` (file names relative to the folder),
+//!   with `format` for a negotiated non-STEP file; absent means STEP,
 //! - `parts`: placed instances, `{name, model, transform, notes}`; `name` is the stable
 //!   identity (the board itself is `Board`, each component its designator),
 //! - `overlays`: copper, silkscreen and solder mask as flat areas on the board's faces (see
@@ -26,6 +27,7 @@ use board_model::{
 use serde_json::{json, Value};
 
 use crate::colors::{hex, pad_look, BOARD_COLOR, BOARD_FINISH, BODY_FINISH, TSCIRCUIT_EDGE_COLOR};
+pub use crate::model_format::AcceptModels;
 pub use crate::standard::Bodies;
 use crate::standard::{Recognizer, Standard};
 
@@ -735,6 +737,8 @@ pub struct Selection<'a> {
     /// Whether solder mask follows copper relief.
     pub mask: crate::overlay::Mask,
     pub accept: Accept,
+    /// Additional model formats the loader converts.
+    pub accept_models: AcceptModels,
     pub variant: Option<&'a str>,
     pub variants: &'a [board_model::Variant],
     /// Where the 3D models a tscircuit board links by URL come from. `None` downloads nothing
@@ -972,12 +976,13 @@ fn build_outcome_selected(
         let recognizer = Recognizer::new(&board)
             .with_tscircuit(format.id() == "tscircuit_circuit_json")
             .with_kicad(format.id() == "kicad_pcb");
-        let mut placed = components_with(
+        let mut placed = components_accepting(
             &board.components,
             &outcome.models,
             step.thickness,
             &board.free_models,
             Some((&recognizer, bodies)),
+            (MAX_BODIES, selection.accept_models),
         );
         if let Some(stack) = &board.stack {
             for part in &mut placed.parts {
@@ -995,12 +1000,13 @@ fn build_outcome_selected(
                 }
             }
         }
-        models.extend(
-            placed
-                .models
-                .iter()
-                .map(|(id, file, _)| json!({ "id": id, "file": file })),
-        );
+        models.extend(placed.models.iter().map(|(id, file, _)| {
+            let mut entry = json!({ "id": id, "file": file });
+            if let (Some(format), Some(map)) = (placed.formats.get(id), entry.as_object_mut()) {
+                map.insert("format".into(), json!(format));
+            }
+            entry
+        }));
         files.extend(
             placed
                 .models
@@ -1239,11 +1245,23 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
             ),
         }));
     }
-    if list.is_empty() && unions.is_empty() {
+    if list.is_empty() && unions.is_empty() && !step.edge_holes.iter().any(|h| h.plated) {
         return Plating { text: None, notes };
     }
-    match board_step::tubes_and_unions(&list, &unions, 0.0, thickness, PLATING_PART) {
+    match board_step::tubes_unions_and_edges(
+        &list,
+        &unions,
+        &step.edge_holes,
+        PLATING_THICKNESS,
+        0.0,
+        thickness,
+        PLATING_PART,
+    ) {
         Ok(step) => {
+            notes.extend(step.notes.iter().map(note));
+            if step.stats.faces == 0 {
+                return Plating { text: None, notes };
+            }
             notes.push(json!({
                 "severity": "Info",
                 "message": format!(
@@ -1345,6 +1363,7 @@ fn unique_name(used: &mut std::collections::BTreeSet<String>, base: &str) -> Str
 /// What the bodies of a package share: equal bodies share one model file.
 #[derive(Default)]
 struct Models {
+    accepted: AcceptModels,
     /// Embedded model id to model id in the package.
     unpacked: std::collections::BTreeMap<String, String>,
     /// Extruded body (outline and heights) to model id.
@@ -1373,8 +1392,15 @@ fn body_model(
                 return Ok(model_id.clone());
             }
             match embedded.iter().find(|m| &m.id == id) {
-                Some(m) if crate::linked::is_step(&m.step) => {
+                Some(m)
+                    if crate::linked::is_step(&m.step)
+                        || ctx.accepted.format(&m.name, &m.step).is_some() =>
+                {
                     let model_id = format!("model-{}", placed.models.len().saturating_add(1));
+                    let extra = ctx
+                        .accepted
+                        .format(&m.name, &m.step)
+                        .filter(|_| !crate::linked::is_step(&m.step));
                     let file = match m
                         .id
                         .strip_prefix("scaled:")
@@ -1384,6 +1410,16 @@ fn body_model(
                     {
                         Some(scale) => format!("{model_id}@x{scale}.step"),
                         None => format!("{model_id}.step"),
+                    };
+                    let file = if let Some(format) = extra {
+                        placed.formats.insert(model_id.clone(), format);
+                        let suffix = match format {
+                            "parasolid_text" => "x_t",
+                            other => other,
+                        };
+                        format!("{model_id}.{suffix}")
+                    } else {
+                        file
                     };
                     placed.models.push((model_id.clone(), file, m.step.clone()));
                     ctx.unpacked.insert(m.id.clone(), model_id.clone());
@@ -1519,9 +1555,10 @@ fn body_part(
     Ok(part)
 }
 
-/// The placed components: model files `(id, file, STEP file)`, parts, and package notes.
+/// The placed components: model files `(id, file, bytes)`, parts, and package notes.
 #[derive(Default)]
 struct Placed {
+    formats: std::collections::BTreeMap<String, &'static str>,
     models: Vec<(String, String, Vec<u8>)>,
     parts: Vec<Value>,
     notes: Vec<Value>,
@@ -1594,6 +1631,7 @@ fn components(list: &[Placement], embedded: &[EmbeddedModel], thickness: f64) ->
 /// [`components`], and with `standard` (what recognizes a part's package, and which bodies are
 /// wanted) a part with no model at all gets the standard body of its package; with
 /// [`Bodies::Standard`] so does one whose model is a plain extruded body.
+#[cfg(test)]
 fn components_with(
     list: &[Placement],
     embedded: &[EmbeddedModel],
@@ -1605,6 +1643,7 @@ fn components_with(
 }
 
 /// The package body limit is supplied separately so small tests can reach it.
+#[cfg(test)]
 fn components_with_limit(
     list: &[Placement],
     embedded: &[EmbeddedModel],
@@ -1613,6 +1652,25 @@ fn components_with_limit(
     standard: Option<(&Recognizer<'_>, Bodies)>,
     max_bodies: usize,
 ) -> Placed {
+    components_accepting(
+        list,
+        embedded,
+        thickness,
+        free,
+        standard,
+        (max_bodies, AcceptModels::default()),
+    )
+}
+
+fn components_accepting(
+    list: &[Placement],
+    embedded: &[EmbeddedModel],
+    thickness: f64,
+    free: &[ModelRef],
+    standard: Option<(&Recognizer<'_>, Bodies)>,
+    limits: (usize, AcceptModels),
+) -> Placed {
+    let (max_bodies, accepted) = limits;
     let mut placed = Placed::default();
     // Equal standard bodies share their two model files.
     let mut standard_models: std::collections::BTreeMap<String, String> = Default::default();
@@ -1626,7 +1684,10 @@ fn components_with_limit(
     let mut used =
         std::collections::BTreeSet::from([BOARD_PART.to_string(), PLATING_PART.to_string()]);
     // Equal extruded bodies share one model file; so do parts naming the same embedded model.
-    let mut ctx = Models::default();
+    let mut ctx = Models {
+        accepted,
+        ..Models::default()
+    };
     let (mut no_model, mut missing, mut external, mut failed) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut bodies_placed = 0usize;
@@ -1645,9 +1706,11 @@ fn components_with_limit(
         // were not found; a plain extruded body is replaced when `--bodies standard` asks.
         let all_external = p.models.iter().all(|m| match &m.source {
             ModelSource::External { .. } => true,
-            ModelSource::Embedded { id } => !embedded
-                .iter()
-                .any(|e| &e.id == id && crate::linked::is_step(&e.step)),
+            ModelSource::Embedded { id } => !embedded.iter().any(|e| {
+                &e.id == id
+                    && (crate::linked::is_step(&e.step)
+                        || accepted.format(&e.name, &e.step).is_some())
+            }),
             _ => false,
         });
         let extruded_body = !p.models.is_empty()
@@ -2274,6 +2337,77 @@ pub fn error(message: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "altium")]
+    #[test]
+    fn negotiated_models_keep_bytes_and_step_placement() -> Result<(), Box<dyn std::error::Error>> {
+        use board_model::InputFormat;
+        let bytes = include_bytes!("../../altium-pcbdoc/tests/boards/one-step-resistor.PcbDoc");
+        let outcome = altium_pcbdoc::Altium.read(bytes)?;
+        let selection = Selection {
+            bodies: Bodies::File,
+            ..Selection::default()
+        };
+        let reference =
+            build_outcome_selected(outcome.clone(), &altium_pcbdoc::Altium, "test", &selection)?;
+        // Synthetic signatures test only the package contract, not new Altium layouts.
+        let mut iges = vec![b' '; 80];
+        iges[72..80].copy_from_slice(b"S      1");
+        for (name, format, data) in [
+            (
+                "box.SLDPRT",
+                "sldprt",
+                vec![0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1],
+            ),
+            ("box.IGS", "iges", iges),
+            (
+                "box.X_T",
+                "parasolid_text",
+                b"**ABCDEFGHIJKLMNOPQRSTUVWXYZ".to_vec(),
+            ),
+        ] {
+            let mut modified = outcome.clone();
+            modified.models[0].name = name.into();
+            modified.models[0].step = data.clone();
+            let legacy = components(&modified.board.components, &modified.models, 1.6);
+            assert!(legacy.parts.is_empty());
+            assert!(legacy.notes.iter().any(|n| n["severity"] == "Dropped"
+                && n["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("not a STEP file")));
+            let mut accepted = AcceptModels::default();
+            accepted.accept(format)?;
+            let negotiated = Selection {
+                accept_models: accepted,
+                bodies: Bodies::File,
+                ..Selection::default()
+            };
+            let pkg =
+                build_outcome_selected(modified, &altium_pcbdoc::Altium, "test", &negotiated)?;
+            assert_eq!(pkg.manifest["parts"], reference.manifest["parts"]);
+            let entry = pkg.manifest["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["format"] == format)
+                .unwrap();
+            assert_eq!(
+                pkg.files
+                    .iter()
+                    .find(|(file, _)| file == entry["file"].as_str().unwrap())
+                    .unwrap()
+                    .1,
+                data
+            );
+            assert!(reference.manifest["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|m| m.get("format").is_none()));
+        }
+        Ok(())
+    }
 
     #[test]
     fn saved_version_survives_a_cut_utf8_character() {
@@ -3840,6 +3974,151 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kicad")]
+    #[test]
+    fn castellated_fixture_has_four_partial_tubes_and_clipped_copper() {
+        let bytes = include_bytes!("../../kicad-pcb/tests/boards/k10-castellated.kicad_pcb");
+        let package = build(
+            Path::new("castellated.kicad_pcb"),
+            bytes,
+            &[],
+            &[],
+            crate::overlay::Copper::Outer,
+        )
+        .unwrap();
+        let plating = &package
+            .files
+            .iter()
+            .find(|(name, _)| name == "plating.step")
+            .unwrap()
+            .1;
+        assert_eq!(
+            std::str::from_utf8(plating)
+                .unwrap()
+                .matches("MANIFOLD_SOLID_BREP(")
+                .count(),
+            4
+        );
+        let notes = package.manifest["notes"].as_array().unwrap();
+        assert!(
+            !notes.iter().any(|n| n["severity"] == "Dropped"
+                && (n["message"].as_str().unwrap().contains("drilled hole")
+                    || n["message"].as_str().unwrap().contains("edge-hole plating"))),
+            "{notes:?}"
+        );
+        let ring_area = |ring: &Value| {
+            let points = ring.as_array().unwrap();
+            points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .map(|(a, b)| {
+                    a[0].as_f64().unwrap() * b[1].as_f64().unwrap()
+                        - b[0].as_f64().unwrap() * a[1].as_f64().unwrap()
+                })
+                .sum::<f64>()
+                / 2.0
+        };
+        // Integrate each annotated arc instead of treating its interior samples as lines.
+        let exact_ring = |ring: &Value, arcs: &Value| {
+            let points = ring.as_array().unwrap();
+            let mut exact = ring_area(ring);
+            let mut sampled_bound = 0.0;
+            for arc in arcs.as_array().into_iter().flatten() {
+                let from = arc["from"].as_u64().unwrap() as usize;
+                let to = arc["to"].as_u64().unwrap() as usize;
+                let center = [
+                    arc["center"][0].as_f64().unwrap(),
+                    arc["center"][1].as_f64().unwrap(),
+                ];
+                let radius = arc["radius"].as_f64().unwrap();
+                let direction = if arc["ccw"].as_bool().unwrap() {
+                    1.0
+                } else {
+                    -1.0
+                };
+                let relative = |i: usize| {
+                    let p = &points[i];
+                    let v = [
+                        p[0].as_f64().unwrap() - center[0],
+                        p[1].as_f64().unwrap() - center[1],
+                    ];
+                    assert!((v[0].hypot(v[1]) - radius).abs() < 2e-6);
+                    v
+                };
+                let mut i = from;
+                let mut sweep = 0.0;
+                let mut chord_fan = 0.0;
+                let mut max_angle = 0.0_f64;
+                loop {
+                    let j = (i + 1) % points.len();
+                    let (a, b) = (relative(i), relative(j));
+                    let cross = a[0] * b[1] - a[1] * b[0];
+                    let angle = direction * cross.atan2(a[0] * b[0] + a[1] * b[1]);
+                    assert!(angle > 0.0 && angle < std::f64::consts::PI);
+                    let sagitta = radius * (1.0 - (angle / 2.0).cos());
+                    assert!(sagitta <= 0.02, "interior chord exceeds README tolerance");
+                    max_angle = max_angle.max(2.0 * (1.0 - sagitta / radius).acos());
+                    sweep += angle;
+                    chord_fan += cross / 2.0;
+                    i = j;
+                    if i == to {
+                        break;
+                    }
+                    assert!(sweep < 2.0 * std::f64::consts::PI);
+                }
+                exact += direction * radius * radius * sweep / 2.0 - chord_fan;
+                // For sagitta h, a chord subtends alpha = 2*acos(1-h/r).
+                // Its missing circular segment has area r^2*(alpha-sin(alpha))/2.
+                // Since 1-sin(alpha)/alpha increases on (0, pi), the largest
+                // sagitta on this arc bounds the sum by r^2*sweep/2 times
+                // (1-sin(alpha_max)/alpha_max). Sum absolute errors: convex
+                // and concave arc errors can cancel in the shoelace area.
+                sampled_bound +=
+                    radius * radius * sweep / 2.0 * (1.0 - max_angle.sin() / max_angle);
+            }
+            (exact, sampled_bound)
+        };
+        for side in ["top", "bottom"] {
+            // README: four half annuli, 4*pi*(0.8^2 - (0.5-0.025)^2)/2.
+            // KiCad's STEP keeps full pads outside the board: 1.3017924293 mm2
+            // each. Only their on-board halves total 2.6035848586 mm2
+            // (export rounding); this expectation checks our clipped policy.
+            let overlays = package.manifest["overlays"].as_array().unwrap();
+            let (mut sampled, mut exact, mut bound) = (0.0, 0.0, 0.0);
+            let areas: Vec<_> = overlays
+                .iter()
+                .filter(|o| o["name"] == format!("Copper {side}"))
+                .flat_map(|o| o["areas"].as_array().unwrap())
+                .collect();
+            assert_eq!(areas.len(), 4);
+            for a in areas {
+                for point in a["outer"].as_array().unwrap() {
+                    assert!(point[1].as_f64().unwrap() <= -100.0 + 1e-6);
+                }
+                let holes = a["holes"].as_array().unwrap();
+                let (ring_exact, ring_bound) = exact_ring(&a["outer"], &a["outer_arcs"]);
+                sampled += ring_area(&a["outer"]);
+                exact += ring_exact;
+                bound += ring_bound;
+                for (i, hole) in holes.iter().enumerate() {
+                    let (ring_exact, ring_bound) = exact_ring(hole, &a["holes_arcs"][i]);
+                    sampled += ring_area(hole);
+                    exact += ring_exact;
+                    bound += ring_bound;
+                }
+            }
+            assert!(
+                (exact - 0.82875 * std::f64::consts::PI).abs() < 0.001,
+                "{side}: exact {exact}"
+            );
+            // 1e-8 mm2 covers the serialized 1 nm coordinate grid and summation.
+            assert!(
+                (sampled - exact).abs() <= bound + 1e-8,
+                "{side}: sampled {sampled}, exact {exact}, bound {bound}"
+            );
+        }
+    }
+
     /// A board solid that was cut with exactly these holes, 1.6 mm thick.
     fn solid_with(holes: Vec<board_step::CutHole>) -> board_step::BoardStep {
         board_step::BoardStep {
@@ -3849,6 +4128,7 @@ mod tests {
             thickness: 1.6,
             holes,
             merged: Vec::new(),
+            edge_holes: Vec::new(),
         }
     }
 
@@ -3879,10 +4159,8 @@ mod tests {
                     .unwrap()
                     .contains("2 overlapping drilled hole(s)")
         }));
-        assert!(notes
-            .iter()
-            .any(|n| n["severity"] == "Dropped"
-                && n["message"].as_str().unwrap().contains("board edge")));
+        assert!(notes.iter().any(|n| n["severity"] == "Dropped"
+            && n["message"].as_str().unwrap().contains("edge-hole plating")));
     }
 
     #[test]
@@ -4035,7 +4313,7 @@ mod tests {
         };
         // A 20 x 10 board with a 4 x 4 cutout from (8, 3). Via 1 is clear; via 2 touches the
         // board edge (its center is 0.1 from x = 0, less than its 0.25 radius); via 3 is inside
-        // the cutout. board-step cuts only the first, so only it is plated.
+        // the cutout. We cut and plate the first two; the third stays reported.
         let board = Board {
             thickness: Some(1.6),
             outline: Outline {
@@ -4049,22 +4327,22 @@ mod tests {
         assert_eq!(step.holes.len(), 1);
         let p = plating(&board, &step);
         let text = p.text.unwrap();
-        assert_eq!(text.matches("MANIFOLD_SOLID_BREP(").count(), 1);
+        assert_eq!(text.matches("MANIFOLD_SOLID_BREP(").count(), 2);
         let said = p.notes.iter().any(|n| {
             n["severity"] == "Dropped"
                 && n["message"]
-                    == "2 plated drilled hole(s) were not cut into the board, so have no plating"
+                    == "1 plated drilled hole(s) were not cut into the board, so have no plating"
         });
         assert!(said, "{:?}", p.notes);
-        // A board whose only plated hole is not cut has no plating at all.
+        // An edge-only plated board still gets its partial tube.
         let edge = Board {
             copper: vec![via(0.1, 5.0)],
             ..board
         };
         let step = board_step::write(&edge, "t").unwrap();
         let p = plating(&edge, &step);
-        assert!(p.text.is_none());
-        assert_eq!(p.notes.len(), 1);
+        assert_eq!(p.text.unwrap().matches("MANIFOLD_SOLID_BREP(").count(), 1);
+        assert!(p.notes.iter().all(|n| n["severity"] != "Dropped"));
     }
 
     /// The bounding box of an overlay's outer rings: (min x, min y, max x, max y).
