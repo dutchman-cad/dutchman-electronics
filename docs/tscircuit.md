@@ -227,9 +227,9 @@ its OBJ geometry replacing that approximation.
 
 Our small CC0 mesh-only fixture checks OBJ/MTL and GLB colors, both board sides,
 a displaced model origin, CAD placement different from the footprint, empty URL
-fields, and unavailable-mesh fallback. We leave a fresh 19-board comparison to
-the dispatcher; the reference sizes and volumes below are historical export
-measurements, not new fixture definitions.
+fields, and unavailable-mesh fallback. The reference sizes and volumes below
+are historical export measurements, not new fixture definitions. The final
+19-board comparison is recorded later in this document.
 
 | Board | Part | Reference size x/y/z (mm) | Reference volume (mm³) |
 |---|---|---|---|
@@ -575,8 +575,7 @@ in each table note. Preserving these input drills is deliberate.
 The final table covers 19 boards with zero FAIL rows: 19 former failures
 pass against the independently measured viewer scene, and three extra parts
 were removed. This is agreement within the stated tolerances, not identical
-meshes. It does not remove the recorded open OBJ shells or STEP/viewer export limitations. All requested Rust checks
-pass; regression tests cover the alternate-reference rules.
+meshes. It does not remove the recorded open OBJ shells or STEP/viewer export limitations. Regression tests cover the alternate-reference rules.
 
 ## Exact edge openings and the multiport area discrepancy
 

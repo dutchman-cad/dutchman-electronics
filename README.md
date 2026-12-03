@@ -61,6 +61,11 @@ The "neutral board model" is plain Rust types in `crates/board-model`: outline, 
 
 Each further format is one new crate that fills the same model.
 
+Reader notes describe design information that the neutral model cannot retain:
+unsupported geometry, electrical grouping and rules, locked flags, and ignored
+Circuit JSON elements. File identifiers and other bookkeeping do not create notes.
+See the [reader loss audit](docs/reader-loss-audit.md).
+
 
 When drilled holes surround an island of laminate, we keep that island as a
 separate exact substrate solid. For a merged opening containing a slot or square,
@@ -83,6 +88,9 @@ shaped or partial-depth edge drills, and interacting openings when we cannot
 represent them exactly. The CC0 `k10-castellated` board records the half-hole areas.
 
 ### Filled graphics, pad sides, and mask openings
+
+We retain an open, connected graphic stroke as `Graphic::Path`, so outline
+preparation can join its pieces before fitting circular edges.
 
 We carry filled graphics as `Graphic::Area { layer, contour, holes, owner }`, in board
 coordinates. We draw them on copper and silkscreen wherever we draw lines and text.
@@ -195,7 +203,11 @@ output. Hosts requesting paste mappings must support the `paste` overlay kind.
 
 ## Module interface
 
-Dutchman runs this program as `dutchman electronics ...` and reads one JSON object from stdout per call:
+Dutchman runs this program as `dutchman electronics ...` and reads one JSON object from stdout per call.
+The geometry, stacking, and text details in the table describe the default
+Altium drawing policy. KiCad uses the STEP sheets, raised pad caps, and measured
+font rules described in [its reader overview](crates/kicad-pcb/README.md) and
+[layer measurements](docs/kicad-layer-comparison.md). The manifest schema is shared:
 
 | Command | Reply |
 |---|---|

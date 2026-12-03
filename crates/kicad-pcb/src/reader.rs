@@ -69,6 +69,60 @@ impl Tally {
     }
 }
 
+/// Count editor and electrical data separately from the geometry it accompanies.
+fn audit_metadata(node: &Node, tally: &mut Tally) {
+    if node.has_flag("locked") || node.child("locked").is_some() {
+        tally.add(
+            Severity::Info,
+            "locked flag(s) (editor state is not retained)",
+        );
+    }
+    if node.head() == Some("net_tie_pad_groups") {
+        for _ in node.args() {
+            tally.add(
+                Severity::Info,
+                "net-tie pad group(s) (electrical grouping is not retained)",
+            );
+        }
+    }
+    for item in node.args() {
+        match item.head() {
+            Some(
+                "solder_paste_margin"
+                | "solder_paste_margin_ratio"
+                | "clearance"
+                | "zone_connect"
+                | "thermal_width"
+                | "thermal_gap"
+                | "teardrops"
+                | "remove_unused_layers"
+                | "keep_end_layers",
+            ) => tally.add(
+                Severity::Info,
+                format!(
+                    "{} field(s) (source metadata is not retained)",
+                    item.head().unwrap_or_default()
+                ),
+            ),
+            Some("duplicate_pad_numbers_are_jumpers")
+                if matches!(node.head(), Some("footprint" | "module")) =>
+            {
+                tally.add(
+                    Severity::Info,
+                    format!(
+                        "{} footprint setting(s) (source metadata is not retained)",
+                        item.head().unwrap_or_default()
+                    ),
+                )
+            }
+            _ => {}
+        }
+        if item.head().is_some() {
+            audit_metadata(item, tally);
+        }
+    }
+}
+
 /// Which face and kind a canonical layer name has.
 fn classify(name: &str) -> (LayerKind, Option<Side>) {
     let side = if name.starts_with("F.") {
@@ -321,7 +375,7 @@ impl Reader {
                 let contour = crate::geom::bezier(*a, *b, *c, *d)?;
                 self.tally.add(
                     Severity::Info,
-                    "Bezier curve(s) approximated by chords within 0.001 mm",
+                    "Bezier curve(s) approximated by measured STEP curvature chords (singular curves use a 0.001 mm control-hull bound)",
                 );
                 Some(Shape::Open(contour))
             }
@@ -464,7 +518,13 @@ impl Reader {
                 width,
                 owner,
             }),
-            Shape::Poly(c) | Shape::Open(c) => {
+            Shape::Open(contour) => self.graphics.push(Graphic::Path {
+                layer,
+                contour,
+                width,
+                owner,
+            }),
+            Shape::Poly(c) => {
                 for s in &c.segments {
                     match *s {
                         Segment::Line { from, to } => self.graphics.push(Graphic::Line {
@@ -508,7 +568,12 @@ impl Reader {
     /// and the stroke together); any other shape is its stroke alone.
     fn copper_shape(&mut self, layer: usize, shape: Shape, width: f64, filled: bool) {
         match shape {
-            Shape::Open(c) => self.copper_edge(layer, &c, width),
+            Shape::Open(contour) => self.graphics.push(Graphic::Path {
+                layer,
+                contour,
+                width,
+                owner: None,
+            }),
             Shape::Line(from, to) => self.copper.push(CopperItem::Track {
                 layer,
                 from,
@@ -1174,8 +1239,7 @@ impl Reader {
                 "pad" => self.pad(item, &frame, owner, footprint_margin),
                 "property" => {
                     // Every field that is shown is a text, through the same path as any other;
-                    // a hidden field is left out without a note (most footprints hide their
-                    // Datasheet and Description).
+                    // hidden fields retain their values for text resolution, without ink.
                     let hidden = item.has_flag("hide") || item.is_yes("hide");
                     if let (Some(spot), Some(text), false) =
                         (Self::text_spot(item), item.str_at(1), hidden)
@@ -1203,7 +1267,33 @@ impl Reader {
                     "footprint zone(s) omitted to match KiCad STEP export",
                 ),
                 "zone" => self.zone(item),
-                _ => {}
+                "at"
+                | "layer"
+                | "model"
+                | "attr"
+                | "variant"
+                | "solder_mask_margin"
+                | "net_tie_pad_groups"
+                | "duplicate_pad_numbers_are_jumpers"
+                | "embedded_fonts"
+                | "locked"
+                | "uuid"
+                | "tstamp"
+                | "path"
+                | "sheetname"
+                | "sheetfile"
+                | "descr"
+                | "tags"
+                | "solder_paste_margin"
+                | "solder_paste_margin_ratio"
+                | "clearance"
+                | "zone_connect"
+                | "thermal_width"
+                | "thermal_gap" => {}
+                other => self.tally.add(
+                    Severity::Dropped,
+                    format!("footprint item(s) of kind \"{other}\" (not read)"),
+                ),
             }
         }
 
@@ -2361,6 +2451,7 @@ pub fn read(
         shown_layer_names: shown_layer_names(root),
         variant_entries: Vec::new(),
     };
+    audit_metadata(root, &mut r.tally);
     let mut font_notes = Vec::new();
     r.embedded = crate::fonts::read(root, &mut font_notes);
     r.fonts_unused = vec![true; r.embedded.len()];

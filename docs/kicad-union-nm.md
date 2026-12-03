@@ -140,9 +140,7 @@ above. We retain no cap or union change.
 The Rust regression test initially exposed 1 nm errors in an intermediate
 implementation that computed through mm. The independent
 arithmetic reconstruction matches all recorded endpoints; final Rust tests
-and clippy run in CI. Direct formatting of the changed
-Rust files and the whitespace check pass. We do not claim a final Rust test
-pass or an exact multiline placement rule.
+cover the retained arithmetic. We do not claim an exact multiline placement rule.
 
 The full `placement-nm-1202d` snapshot finishes at **336 PASS / 6 FAIL over
 342 rows**, with identical row keys and **no baseline PASS lost** compared
@@ -271,12 +269,8 @@ polygon intersection/splitting behavior; we have not reproduced KiCad's
 release snapshot precedes an additional test-only reversal/invalid-input
 check; the production Rust code is identical.
 
-Final validation: clippy over all targets with warnings denied passes through
-the build, and direct Rust formatting checks pass for the whole changed
-crate (library, binary, tests and examples). The earlier measured-cap Rust
-test did execute and pass; all test targets compile under clippy, but we do
-not claim execution of the final full suite. No existing test expectation
-was changed.
+The measured-cap regression covers the recorded endpoints. No existing test
+expectation was changed.
 
 ## Frozen-overlay follow-up
 
@@ -488,6 +482,8 @@ No combination passes the initial exact-ring gate, so we do not claim a
 three-point STEP match or run the two variables-board STEP checks. We
 retain their identified inputs above for a future candidate. We make no
 renderer or dependency change, no new layer PASS claim, and no new Altium
-byte-comparison claim. The established baseline remains 337 PASS / 5 FAIL.
+byte-comparison claim. The 342-row baseline remains 337 PASS / 5 FAIL; the later
+[expanded copper comparison](kicad-copper-rims.md#copper-comparison-results)
+records 337 PASS / 11 FAIL over 348 rows.
 This finite search does not implement or rule out other integer sweep
 algorithms, other binary union trees, or tolerances outside the tested set.

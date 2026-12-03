@@ -205,8 +205,8 @@ our rendered glyph, and samples fitted circles at a finer tolerance than
 the retained STEP rings. It isolates the fitting rule from the remaining
 submicron differences in glyph sampling. The STEP reference itself has a
 0.0005 mm sampling tolerance. The earlier eight-case figures above describe
-the previous package, not this replay. Compiled package and test validation
-are recorded separately in the handoff checks.
+the previous package, not this replay. The counter bridge follow-up below
+records the final rendered-boundary measurements.
 
 ### Counter bridge seam follow-up
 
