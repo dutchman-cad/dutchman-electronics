@@ -338,7 +338,15 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     // Default: every character takes a cell of one advance; its glyph is centered in it, and
     // squeezed sideways when wider than the cell. The others run on the glyphs' widths times a fitted
     // factor per kind of character ([`Tightness`]), each glyph starting at its own pen position.
-    let cell = (which == StrokeFont::Default).then(|| default_advance(text.height) / scale);
+    let frame = text.wrap_width.is_some() && !kicad;
+    // SAMPLE versus TEXT in the CC0 Gerber: (5.81484 - 3.81548) / 2.
+    let cell = (which == StrokeFont::Default).then(|| {
+        if frame {
+            0.99968 * text.height / scale
+        } else {
+            default_advance(text.height) / scale
+        }
+    });
     // (A TrueType text drawn in strokes keeps the glyphs' own widths: nothing was measured for it.)
     let tightness = match (&text.font, which) {
         (TextFont::TrueType { .. }, _)
@@ -370,9 +378,8 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
             cell.unwrap_or_else(|| width * tightness.map_or(1.0, |t| t.of(c)))
         }
     };
-    // Use the same side gaps as horizontal anchoring. Their suitability as Altium frame
-    // margins still needs a measured wrapping board.
-    let side_gap = if kicad || text.anchor == board_model::TextAnchor::default() {
+    // Frame widths are the stored widths; do not subtract the ordinary text box gaps.
+    let side_gap = if frame || kicad || text.anchor == board_model::TextAnchor::default() {
         0.0
     } else {
         TEXT_SIDE_GAP_PER_HEIGHT * text.height + TEXT_SIDE_GAP_PER_PEN * pen
@@ -421,9 +428,12 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     };
     // First lay the glyphs out from the left end of each line's baseline, noting each line's
     // advance width; then shift every line by its anchor.
-    let line_units = text
-        .line_pitch
-        .map_or(LINE_UNITS / CAP_UNITS * cap, |p| p * cap);
+    let line_units = if frame {
+        1.55961 * cap
+    } else {
+        text.line_pitch
+            .map_or(LINE_UNITS / CAP_UNITS * cap, |p| p * cap)
+    };
     let mut placed: Vec<(&Glyph, f64, f64, usize)> = Vec::new();
     let mut widths: Vec<f64> = Vec::new();
     let (mut pen_x, mut line) = (0.0f64, 0usize);
@@ -458,11 +468,25 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
         pen_x += glyph_advance(c, width);
     }
     widths.push(pen_x);
-    let rise = if kicad {
+    let rise = if frame {
+        frame_stroke_rise(text, pen, widths.len(), line_units * scale)
+    } else if kicad {
         kicad_rise(text, thickness, widths.len(), line_units * scale)
     } else {
         baseline_rise(text, widths.len(), line_units * scale)
     };
+    let mut line_ink = vec![(f64::INFINITY, f64::NEG_INFINITY); widths.len()];
+    if frame {
+        for &(glyph, x0, squeeze, line) in &placed {
+            if let Some(edges) = line_ink.get_mut(line) {
+                for &(x, _) in glyph.strokes.iter().flatten() {
+                    let x = x0 + (x - glyph.left) * squeeze;
+                    edges.0 = edges.0.min(x);
+                    edges.1 = edges.1.max(x);
+                }
+            }
+        }
+    }
     for (glyph, x0, squeeze, line) in placed {
         // The line's box reaches the side gap past its advance width on each side.
         // The default anchor is the bare left end of the baseline, with no box around it.
@@ -474,6 +498,15 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
         let mut shift = widths.get(line).map_or(0.0, |w| {
             horizontal_share(text.anchor.horizontal) * (w + 2.0 * gap) - gap
         });
+        if frame {
+            if let Some(&(left, right)) = line_ink
+                .get(line)
+                .filter(|(l, r)| l.is_finite() && r.is_finite())
+            {
+                let share = horizontal_share(text.anchor.horizontal);
+                shift = left + share * (right - left) - (1.0 - 2.0 * share) * pen / scale;
+            }
+        }
         if kicad {
             // Whole-nanometer advances and justification, measured from our CC0 boards.
             // Stroke points remain fractional until transformed to board coordinates.
@@ -559,6 +592,17 @@ fn baseline_rise(text: &Text, lines: usize, pitch: f64) -> f64 {
         VerticalAnchor::Top => -first_baseline_below_top,
         VerticalAnchor::Center => box_height / 2.0 - first_baseline_below_top,
         VerticalAnchor::Bottom => TEXT_BASELINE_GAP * h + below_first,
+    }
+}
+
+// The frame export places the stroke centerline one pen width above its bottom.
+fn frame_stroke_rise(text: &Text, pen: f64, lines: usize, pitch: f64) -> f64 {
+    let below = lines.saturating_sub(1) as f64 * pitch;
+    match text.anchor.vertical {
+        VerticalAnchor::Baseline => 0.0,
+        VerticalAnchor::Bottom => pen + below,
+        VerticalAnchor::Center => (below - text.height) / 2.0,
+        VerticalAnchor::Top => -text.height - pen,
     }
 }
 
@@ -1023,7 +1067,17 @@ pub(super) fn outline_face(
     } else {
         text.height / span
     };
-    let line_step = if text.wrap_width.is_some() && kicad {
+    // Our text-frames export puts consecutive lines' ink bottoms 1.2 cap heights apart.
+    let frame = text.wrap_width.is_some() && !kicad;
+    let line_step = if frame {
+        // DejaVu Sans Mono omits sCapHeight: its T is 1493 units high in
+        // a 2384-unit hhea span. Use the measured ratio without outlining
+        // an extra, potentially hostile composite glyph outside the budget.
+        face.capital_height()
+            .map_or(span * 1493.0 / 2384.0, f64::from)
+            * scale
+            * 1.2
+    } else if text.wrap_width.is_some() && kicad {
         text.line_pitch.unwrap_or(board_model::KICAD_LINE_PITCH) * text.height
     } else {
         (span + f64::from(face.line_gap().max(0))) * scale
@@ -1075,7 +1129,7 @@ pub(super) fn outline_face(
     let ascent = f64::from(face.ascender()) * scale;
     let descent = f64::from(face.descender()) * scale;
     let below_first = widths.len().saturating_sub(1) as f64 * line_step;
-    let rise = match text.anchor.vertical {
+    let mut rise = match text.anchor.vertical {
         VerticalAnchor::Center if kicad => -0.415 * text.height + below_first / 2.0,
         VerticalAnchor::Baseline => 0.0,
         VerticalAnchor::Top => -ascent,
@@ -1100,6 +1154,26 @@ pub(super) fn outline_face(
         .filter_map(|&(gid, x, _)| ink(gid).map(|b| x + f64::from(b.x_min)))
         .fold(f64::INFINITY, f64::min);
     let ink_left = if ink_left.is_finite() { ink_left } else { 0.0 };
+    // Frame justification follows each line's ink, including its bearing, rather
+    // than its advance cell. Bottom placement uses the last line's actual ink.
+    let mut line_ink = vec![(f64::INFINITY, f64::NEG_INFINITY); widths.len()];
+    let mut bottom = f64::INFINITY;
+    let mut line_bottom = vec![f64::INFINITY; widths.len()];
+    for &(gid, x, row) in &placed {
+        if let Some(b) = ink(gid) {
+            if let Some(edges) = line_ink.get_mut(row as usize) {
+                edges.0 = edges.0.min(x + f64::from(b.x_min));
+                edges.1 = edges.1.max(x + f64::from(b.x_max));
+            }
+            bottom = bottom.min(f64::from(b.y_min) * scale + (line - row) * line_step);
+            if let Some(y) = line_bottom.get_mut(row as usize) {
+                *y = y.min(f64::from(b.y_min));
+            }
+        }
+    }
+    if frame && bottom.is_finite() && text.anchor.vertical == VerticalAnchor::Bottom {
+        rise = below_first;
+    }
     let (sin, cos) = text.rotation_deg.to_radians().sin_cos();
     let mirror = if text.mirrored { -1.0 } else { 1.0 };
     let place = |c: Coord| {
@@ -1155,12 +1229,34 @@ pub(super) fn outline_face(
                 curve_tolerance(text.height)
             },
             scale,
-            shift_x: match text.anchor.horizontal {
-                HorizontalAnchor::Left if kicad => x,
-                HorizontalAnchor::Left => x - ink_left,
-                h => x - widths.get(line as usize).copied().unwrap_or(0.0) * horizontal_share(h),
+            shift_x: if frame {
+                let (left, right) = line_ink
+                    .get(line as usize)
+                    .copied()
+                    .filter(|(l, r)| l.is_finite() && r.is_finite())
+                    .unwrap_or((0.0, 0.0));
+                x - left - (right - left) * horizontal_share(text.anchor.horizontal)
+            } else {
+                match text.anchor.horizontal {
+                    HorizontalAnchor::Left if kicad => x,
+                    HorizontalAnchor::Left => x - ink_left,
+                    h => {
+                        x - widths.get(line as usize).copied().unwrap_or(0.0) * horizontal_share(h)
+                    }
+                }
             },
-            shift_y: rise - line * line_step,
+            shift_y: rise
+                - line * line_step
+                - if frame {
+                    line_bottom
+                        .get(line as usize)
+                        .copied()
+                        .filter(|y| y.is_finite())
+                        .unwrap_or(0.0)
+                        * scale
+                } else {
+                    0.0
+                },
             rings: Vec::new(),
             ring: Vec::new(),
             last: Coord { x: 0.0, y: 0.0 },
@@ -1324,7 +1420,7 @@ mod tests {
     }
 
     #[test]
-    fn stroke_frames_use_drawn_advances_and_existing_alignment_for_every_anchor() {
+    fn stroke_frames_preserve_explicit_breaks_and_transform_every_anchor() {
         for font in [
             StrokeFont::Default,
             StrokeFont::SansSerif,
@@ -1352,7 +1448,7 @@ mod tests {
                         // 1.99935 mm; proportional H advances are below that at this size.
                         t.wrap_width = Some(6.0);
                         let actual = draw(&t).unwrap();
-                        t.wrap_width = None;
+                        t.wrap_width = Some(100.0);
                         t.content = "HH\nHH".into();
                         let expected = draw(&t).unwrap();
                         assert_eq!(
@@ -1362,12 +1458,12 @@ mod tests {
                         t.content = "HH HH".into();
                         t.wrap_width = Some(100.0);
                         let actual = draw(&t).unwrap();
-                        t.wrap_width = None;
+                        t.wrap_width = Some(100.0);
                         assert_eq!(actual.strokes, draw(&t).unwrap().strokes);
                         t.content = "HHHHHH".into();
                         t.wrap_width = Some(1.0);
                         let actual = draw(&t).unwrap();
-                        t.wrap_width = None;
+                        t.wrap_width = Some(100.0);
                         assert_eq!(actual.strokes, draw(&t).unwrap().strokes);
                     }
                 }
@@ -1405,7 +1501,7 @@ mod tests {
                     };
                     t.wrap_width = Some(width);
                     let actual = outline(&t, &font, 10_000).ok().unwrap().unwrap();
-                    t.wrap_width = None;
+                    t.wrap_width = Some(100.0);
                     t.content = expected.into();
                     let expected = outline(&t, &font, 10_000).ok().unwrap().unwrap();
                     assert_eq!(
@@ -1865,8 +1961,10 @@ mod tests {
         // Each advance is 500 units at 2.1 mm per 1000 units; two words
         // plus the intervening space occupy 5.25 mm.
         boxed.wrap_width = Some(5.3);
+        // Frame text has its own line pitch, so the explicit breaks sit in a frame
+        // too wide to wrap: only the break points differ between the two.
         let mut explicit = boxed.clone();
-        explicit.wrap_width = None;
+        explicit.wrap_width = Some(1000.0);
         explicit.content = "AA AA\nAA".into();
         let a = outline(&boxed, &font, 10_000).ok().unwrap().unwrap();
         let b = outline(&explicit, &font, 10_000).ok().unwrap().unwrap();
@@ -2268,3 +2366,7 @@ mod kicad_gerber {
 #[cfg(all(test, feature = "kicad"))]
 #[path = "text_probe_tests.rs"]
 mod probe_tests;
+
+#[cfg(all(test, feature = "altium"))]
+#[path = "frame_tests.rs"]
+mod frame_tests;
