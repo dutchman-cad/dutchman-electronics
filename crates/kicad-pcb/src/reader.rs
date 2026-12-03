@@ -155,6 +155,7 @@ struct Reader {
     step: bool,
     layers: Vec<Layer>,
     by_name: HashMap<String, usize>,
+    mapped_layers: std::collections::HashSet<usize>,
     nets: HashMap<i64, String>,
     tally: Tally,
     copper: Vec<CopperItem>,
@@ -317,7 +318,7 @@ impl Reader {
                 let contour = crate::geom::bezier(*a, *b, *c, *d)?;
                 self.tally.add(
                     Severity::Info,
-                    "Bezier curve(s) approximated by chords within 0.001 mm",
+                    "Bezier curve(s) approximated by measured STEP curvature chords (singular curves use a 0.001 mm control-hull bound)",
                 );
                 Some(Shape::Open(contour))
             }
@@ -387,7 +388,8 @@ impl Reader {
             .is_some_and(|x| matches!(x.str_at(0), Some("yes") | Some("solid")))
             || n.is_yes("fill");
         match kind_of {
-            Some(LayerKind::Silkscreen) => {
+            Some(LayerKind::Silkscreen | LayerKind::Paste)
+                if kind_of == Some(LayerKind::Silkscreen) || self.mapped_layers.contains(&layer) => {
                 let owner = owner.map(str::to_string);
                 // A filled circle or polygon (rectangles are polygons) is an area, with its
                 // stroke drawn round its edge when it has one, as on copper; any other shape is
@@ -459,7 +461,13 @@ impl Reader {
                 width,
                 owner,
             }),
-            Shape::Poly(c) | Shape::Open(c) => {
+            Shape::Open(contour) => self.graphics.push(Graphic::Path {
+                layer,
+                contour,
+                width,
+                owner,
+            }),
+            Shape::Poly(c) => {
                 for s in &c.segments {
                     match *s {
                         Segment::Line { from, to } => self.graphics.push(Graphic::Line {
@@ -503,7 +511,12 @@ impl Reader {
     /// and the stroke together); any other shape is its stroke alone.
     fn copper_shape(&mut self, layer: usize, shape: Shape, width: f64, filled: bool) {
         match shape {
-            Shape::Open(c) => self.copper_edge(layer, &c, width),
+            Shape::Open(contour) => self.graphics.push(Graphic::Path {
+                layer,
+                contour,
+                width,
+                owner: None,
+            }),
             Shape::Line(from, to) => self.copper.push(CopperItem::Track {
                 layer,
                 from,
@@ -715,10 +728,15 @@ impl Reader {
             );
             return;
         };
-        if !matches!(
+        let supported = matches!(
             self.layers.get(layer).map(|l| l.kind),
-            Some(LayerKind::Silkscreen) | Some(LayerKind::Copper)
-        ) {
+            Some(LayerKind::Silkscreen | LayerKind::Copper)
+        ) || (self.mapped_layers.contains(&layer)
+            && matches!(
+                self.layers.get(layer).map(|l| l.kind),
+                Some(LayerKind::Paste | LayerKind::SolderMask)
+            ));
+        if !supported {
             self.tally.add(
                 Severity::Dropped,
                 format!(
@@ -1708,7 +1726,14 @@ impl Reader {
                         targets.push(i);
                     }
                 }
-                _ => {}
+                other => {
+                    if let Some(i) = self
+                        .layer_index(other)
+                        .filter(|i| self.mapped_layers.contains(i))
+                    {
+                        targets.push(i);
+                    }
+                }
             }
         }
         if wildcard {
@@ -2228,7 +2253,12 @@ fn board_variants(root: &Node, entries: &[FootprintVariant], tally: &mut Tally) 
     variants
 }
 
-pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
+pub fn read(
+    mut root: Node,
+    variables: &Variables,
+    step: bool,
+    mapping: &board_model::LayerMap,
+) -> Result<ReadOutcome, board_model::ReadError> {
     let absurd = crate::sexpr::limit_numbers(&mut root);
     let root = &root;
     let mut tally = Tally::default();
@@ -2249,6 +2279,28 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
         .to_string();
     let mut layers = read_layers(root);
     let (thickness, stack) = read_stack(root, &mut layers, &mut tally);
+    let mut mapping_notes = Vec::new();
+    let shown = shown_layer_names(root);
+    let mut canonical = mapping.clone();
+    for (name, _) in &mut canonical.0 {
+        if !layers.iter().any(|l| l.name == *name) {
+            let matches: Vec<_> = shown
+                .iter()
+                .filter(|(_, alias)| alias.as_str() == name.as_str())
+                .collect();
+            if let [(key, _)] = matches.as_slice() {
+                *name = key.as_str().to_string();
+            }
+        }
+    }
+    let original_layers = layers.clone();
+    let resolved = canonical.resolve(&layers, &mut mapping_notes)?;
+    let mapped_layers = resolved.iter().map(|(index, _)| *index).collect();
+    for (index, target) in resolved {
+        if let Some(layer) = layers.get_mut(index) {
+            *layer = target;
+        }
+    }
     let by_name = layers
         .iter()
         .enumerate()
@@ -2270,6 +2322,7 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
         step,
         layers,
         by_name,
+        mapped_layers,
         nets,
         tally,
         copper: Vec::new(),
@@ -2391,18 +2444,98 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
     for (text, (raw, owner, layer)) in r.texts.iter_mut().zip(&r.sources) {
         text.content = resolver.resolve(raw, *owner, layer);
     }
+    if !mapping.0.is_empty() {
+        let mut retained = Vec::new();
+        for item in r.copper {
+            let graphic =
+                match &item {
+                    CopperItem::Track {
+                        layer,
+                        from,
+                        to,
+                        width,
+                        ..
+                    } if r.layers.get(*layer).is_some_and(|l| {
+                        !matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
+                    }) =>
+                    {
+                        Some(Graphic::Line {
+                            layer: *layer,
+                            from: *from,
+                            to: *to,
+                            width: *width,
+                            owner: None,
+                        })
+                    }
+                    CopperItem::TrackArc {
+                        layer,
+                        center,
+                        radius,
+                        start_deg,
+                        end_deg,
+                        width,
+                        ..
+                    } if r.layers.get(*layer).is_some_and(|l| {
+                        !matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
+                    }) =>
+                    {
+                        Some(Graphic::Arc {
+                            layer: *layer,
+                            center: *center,
+                            radius: *radius,
+                            start_deg: *start_deg,
+                            end_deg: *end_deg,
+                            width: *width,
+                            owner: None,
+                        })
+                    }
+                    CopperItem::Region {
+                        layer,
+                        contour,
+                        holes,
+                    } if r.layers.get(*layer).is_some_and(|l| {
+                        !matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
+                    }) =>
+                    {
+                        Some(Graphic::Area {
+                            layer: *layer,
+                            contour: contour.clone(),
+                            holes: holes.clone(),
+                            owner: None,
+                        })
+                    }
+                    _ => None,
+                };
+            if let Some(graphic) = graphic {
+                r.graphics.push(graphic);
+            } else {
+                retained.push(item);
+            }
+        }
+        r.copper = retained;
+    }
+    if !mapping.0.is_empty() {
+        board_model::map_pad_roles(
+            &mut r.copper,
+            &mut r.graphics,
+            &original_layers,
+            &r.layers,
+            &mut mapping_notes,
+        )?;
+    }
     let variants = board_variants(root, &r.variant_entries, &mut r.tally);
     let mut appearance_notes = Vec::new();
     let appearance = crate::appearance::read(root, &mut appearance_notes);
     let mut notes = r.tally.into_notes();
     notes.extend(appearance_notes);
+    notes.extend(mapping_notes);
     notes.extend(resolver.notes());
     notes.sort_by_key(|n| match n.severity {
         Severity::Dropped => 0,
         Severity::Warning => 1,
         Severity::Info => 2,
     });
-    ReadOutcome {
+    Ok(ReadOutcome {
         board: Board {
             name,
             thickness,
@@ -2422,7 +2555,7 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
         notes,
         models: Vec::new(),
         fonts: r.fonts_used,
-    }
+    })
 }
 
 #[cfg(test)]

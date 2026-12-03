@@ -150,3 +150,6 @@ mod wrl;
 
 #[cfg(feature = "tscircuit")]
 mod texture;
+
+#[cfg(all(test, feature = "tscircuit"))]
+mod mutation_tests;

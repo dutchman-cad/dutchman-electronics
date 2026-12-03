@@ -1,0 +1,305 @@
+//! Pad artwork follows layer roles; physical drills retain their original plating.
+use crate::{
+    Contour, CopperItem, Graphic, Layer, LayerKind, Note, PadShape, Point, ReadError, Segment,
+    Severity, Side,
+};
+
+fn copper(layer: &Layer) -> bool {
+    matches!(layer.kind, LayerKind::Copper | LayerKind::Plane)
+}
+
+fn outline(shape: PadShape, x: f64, y: f64, at: Point, turn: f64) -> Contour {
+    let r = match shape {
+        PadShape::Round | PadShape::Oval => x.min(y) / 2.0,
+        PadShape::Rectangle => 0.0,
+        PadShape::RoundedRectangle { radius_ratio } => x.min(y) * radius_ratio,
+    };
+    let (sin, cos) = turn.to_radians().sin_cos();
+    let place = |x: f64, y: f64| Point {
+        x: at.x + x * cos - y * sin,
+        y: at.y + x * sin + y * cos,
+    };
+    let (hx, hy) = (x / 2.0, y / 2.0);
+    let mut segments = Vec::new();
+    for (cx, cy, start) in [
+        (hx - r, hy - r, 0.0),
+        (-hx + r, hy - r, 90.0),
+        (-hx + r, -hy + r, 180.0),
+        (hx - r, -hy + r, 270.0),
+    ] {
+        let (s, c) = f64::to_radians(start).sin_cos();
+        let from = place(cx + r * c, cy + r * s);
+        let to = place(cx - r * s, cy + r * c);
+        if r > 0.0 {
+            segments.push(Segment::Arc {
+                center: place(cx, cy),
+                radius: r,
+                start_deg: start + turn,
+                end_deg: start + turn + 90.0,
+                clockwise: false,
+            });
+        }
+        // The next corner starts at the end of this straight side.
+        let next = match start as u16 {
+            0 => place(-hx + r, hy),
+            90 => place(-hx, -hy + r),
+            180 => place(hx - r, -hy),
+            _ => place(hx, hy - r),
+        };
+        let end = if r > 0.0 { to } else { from };
+        if (end.x - next.x).hypot(end.y - next.y) > 1e-12 {
+            segments.push(Segment::Line {
+                from: end,
+                to: next,
+            });
+        }
+    }
+    Contour { segments }
+}
+
+/// Applies resolved roles to pads, including each face of a through pad. Empty polygon pads
+/// carry drills independently so artwork never duplicates or removes a physical hole.
+pub fn map_pad_roles(
+    items: &mut Vec<CopperItem>,
+    graphics: &mut Vec<Graphic>,
+    original: &[Layer],
+    layers: &[Layer],
+    notes: &mut Vec<Note>,
+) -> Result<(), ReadError> {
+    if items
+        .len()
+        .checked_mul(original.len().max(1))
+        .is_none_or(|n| n > 10_000_000)
+    {
+        return Err(ReadError::Invalid(
+            "mapped pad geometry exceeds the item limit".into(),
+        ));
+    }
+    let mut result = Vec::new();
+    let mut changed = 0usize;
+    for item in std::mem::take(items) {
+        let (layer, at, front, back, inner, hole, plated, owner, tented, expansion) = match &item {
+            CopperItem::Pad {
+                layer,
+                at,
+                shape,
+                size_x,
+                size_y,
+                rotation_deg,
+                bottom,
+                inner,
+                hole,
+                plated,
+                owner,
+                tented,
+                mask_expansion,
+            } => (
+                *layer,
+                *at,
+                vec![outline(*shape, *size_x, *size_y, *at, *rotation_deg)],
+                bottom.map(|(s, x, y)| vec![outline(s, x, y, *at, *rotation_deg)]),
+                inner,
+                hole.map(|h| h.turned(*rotation_deg)),
+                *plated,
+                owner,
+                *tented,
+                *mask_expansion,
+            ),
+            CopperItem::PolygonPad {
+                layer,
+                at,
+                shapes,
+                bottom,
+                inner,
+                hole,
+                plated,
+                owner,
+                tented,
+                mask_expansion,
+            } => (
+                *layer,
+                *at,
+                shapes.clone(),
+                bottom.clone(),
+                inner,
+                *hole,
+                *plated,
+                owner,
+                *tented,
+                *mask_expansion,
+            ),
+            _ => {
+                result.push(item);
+                continue;
+            }
+        };
+        let source = original.get(layer).or_else(|| layers.get(layer));
+        let all = original
+            .get(layer)
+            .is_none_or(|l| Some(l) == layers.get(layer))
+            && source.is_some_and(|l| copper(l) && l.position.is_none() && l.side.is_none());
+        let targets: Vec<_> = if all {
+            original
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| {
+                    l.kind == LayerKind::Copper && (l.position.is_some() || l.side.is_some())
+                })
+                .map(|(i, _)| i)
+                .collect()
+        } else {
+            vec![layer]
+        };
+        if !targets.iter().any(|i| original.get(*i) != layers.get(*i)) {
+            result.push(item);
+            continue;
+        }
+        changed = changed.saturating_add(1);
+        for index in targets {
+            let Some(target) = layers.get(index) else {
+                continue;
+            };
+            let source = original.get(index).unwrap_or(target);
+            let shapes = if all && source.side == Some(Side::Bottom) {
+                back.as_ref().unwrap_or(&front)
+            } else if all {
+                inner
+                    .iter()
+                    .find(|(i, _)| *i == index)
+                    .map(|(_, s)| s)
+                    .unwrap_or(&front)
+            } else {
+                &front
+            };
+            if copper(source) && copper(target) {
+                let source_side = if source.side == Some(Side::Bottom) {
+                    1
+                } else {
+                    0
+                };
+                if let CopperItem::Pad {
+                    shape,
+                    size_x,
+                    size_y,
+                    rotation_deg,
+                    bottom,
+                    ..
+                } = &item
+                {
+                    if !all || !inner.iter().any(|(i, _)| *i == index) {
+                        let (shape, size_x, size_y) = if all && source.side == Some(Side::Bottom) {
+                            bottom.unwrap_or((*shape, *size_x, *size_y))
+                        } else {
+                            (*shape, *size_x, *size_y)
+                        };
+                        result.push(CopperItem::Pad {
+                            layer: index,
+                            at,
+                            shape,
+                            size_x,
+                            size_y,
+                            rotation_deg: *rotation_deg,
+                            bottom: None,
+                            inner: vec![],
+                            hole: None,
+                            plated: false,
+                            owner: owner.clone(),
+                            tented: [tented.get(source_side).copied().flatten(); 2],
+                            mask_expansion: [expansion.get(source_side).copied().flatten(); 2],
+                        });
+                        continue;
+                    }
+                }
+                result.push(CopperItem::PolygonPad {
+                    layer: index,
+                    at,
+                    shapes: shapes.clone(),
+                    bottom: None,
+                    inner: vec![],
+                    hole: None,
+                    plated: false,
+                    owner: owner.clone(),
+                    tented: [tented.get(source_side).copied().flatten(); 2],
+                    mask_expansion: [expansion.get(source_side).copied().flatten(); 2],
+                });
+            } else {
+                for contour in shapes {
+                    graphics.push(Graphic::Area {
+                        layer: index,
+                        contour: contour.clone(),
+                        holes: vec![],
+                        owner: owner.clone(),
+                    });
+                }
+                if target.kind == LayerKind::Other {
+                    notes.push(Note {
+                        severity: Severity::Dropped,
+                        message: format!("pad artwork on {} left out (mapping)", target.name),
+                    });
+                }
+            }
+        }
+        if let Some(hole) = hole {
+            result.push(CopperItem::PolygonPad {
+                layer,
+                at,
+                shapes: vec![],
+                bottom: None,
+                inner: vec![],
+                hole: Some(hole),
+                plated,
+                owner: owner.clone(),
+                tented: [Some(true); 2],
+                mask_expansion: [None; 2],
+            });
+        }
+    }
+    if changed > 0 {
+        notes.push(Note { severity: Severity::Info, message: format!("{changed} pad(s) follow layer roles; physical drills and their plating retained independently (mapping)") });
+    }
+    *items = result;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn through_pads_follow_face_roles_without_stack_depths() {
+        let layer = |name: &str, side| Layer {
+            name: name.into(),
+            kind: LayerKind::Copper,
+            side,
+            position: None,
+        };
+        let original = vec![layer("top", Some(Side::Top)), layer("all", None)];
+        let mut layers = original.clone();
+        layers[0].kind = LayerKind::Other;
+        layers[0].side = None;
+        let mut items = vec![CopperItem::Pad {
+            layer: 1,
+            at: Point::default(),
+            shape: PadShape::Rectangle,
+            size_x: 2.0,
+            size_y: 1.0,
+            rotation_deg: 0.0,
+            bottom: None,
+            inner: vec![],
+            hole: Some(crate::Hole::Round { diameter: 0.8 }),
+            plated: true,
+            owner: None,
+            tented: [None; 2],
+            mask_expansion: [None; 2],
+        }];
+        let mut graphics = vec![];
+        let mut notes = vec![];
+        map_pad_roles(&mut items, &mut graphics, &original, &layers, &mut notes).unwrap();
+        assert!(
+            matches!(items.as_slice(),[CopperItem::PolygonPad { hole: Some(_), plated: true, shapes, .. }] if shapes.is_empty())
+        );
+        assert!(
+            matches!(graphics.as_slice(),[Graphic::Area { layer: 0, contour, .. }] if contour.segments.len() == 4)
+        );
+    }
+}

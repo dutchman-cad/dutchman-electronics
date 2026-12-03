@@ -1,4 +1,6 @@
 /target
 # Altium writes local backups next to a saved board
 History/
-.lane/
+
+# Local scratch files and verification output
+/.lane/
