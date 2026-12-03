@@ -203,7 +203,11 @@ output. Hosts requesting paste mappings must support the `paste` overlay kind.
 
 ## Module interface
 
-Dutchman runs this program as `dutchman electronics ...` and reads one JSON object from stdout per call:
+Dutchman runs this program as `dutchman electronics ...` and reads one JSON object from stdout per call.
+The geometry, stacking, and text details in the table describe the default
+Altium drawing policy. KiCad uses the STEP sheets, raised pad caps, and measured
+font rules described in [its reader overview](crates/kicad-pcb/README.md) and
+[layer measurements](docs/kicad-layer-comparison.md). The manifest schema is shared:
 
 | Command | Reply |
 |---|---|
