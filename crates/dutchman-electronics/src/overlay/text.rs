@@ -3,8 +3,8 @@
 //!
 //! A stroke text is drawn at the text's height and pen width, in the font family closest to the
 //! one it names ([`StrokeFont`]): Roman Simplex for Sans Serif (`rowmans.jhf`), Times Roman for
-//! Serif (`timesr.jhf`), and for Default the Roman Simplex glyphs on a fixed advance, see
-//! [`default_advance`]. A TrueType text whose font file the board does not embed (or that does
+//! Serif (`timesr.jhf`), and for Default the Roman Simplex glyphs on Altium's grid, see
+//! [`DEFAULT_GRID`]. A TrueType text whose font file the board does not embed (or that does
 //! not parse) is drawn in Roman Simplex as well. Letter shapes then differ from the CAD program's
 //! (and, in Default, so does nothing else about where the text lies: its width and placement
 //! follow the CAD program's), which the package says in a Degraded note.
@@ -63,7 +63,7 @@ pub(super) struct Glyph {
 }
 
 /// The glyphs a stroke font is drawn with. Default has no free equivalent: it takes the Roman
-/// Simplex shapes (see [`default_advance`] for its spacing).
+/// Simplex shapes (see [`DEFAULT_GRID`] for its spacing).
 fn font(which: StrokeFont) -> &'static [Glyph] {
     static SIMPLEX: OnceLock<Vec<Glyph>> = OnceLock::new();
     static TIMES: OnceLock<Vec<Glyph>> = OnceLock::new();
@@ -82,52 +82,66 @@ fn font(which: StrokeFont) -> &'static [Glyph] {
     }
 }
 
-/// The advance, in mm, Altium's Default stroke font puts between two characters at text height
-/// `h`: the same for every character (the font is monospaced). Fitted to the right ends of our
-/// own test boards' text rectangles (`crates/altium-pcbdoc/tests/boards/README.txt`), a
-/// rectangle reaching one stroke width past the ink on each side, with the first character at
-/// the reference point; each sample is the advance at which our centered Roman Simplex glyphs
-/// end where Altium's ink does:
-/// - height 2.0, stroke 0.2 (one-text "TEST" against one-rotated-text "ROT", which end in the
-///   same letter): (17.53097 - 10) - (20.53162 - 15) = 1.99935 mm;
-/// - height 1.5, stroke 0.15 (special-strings "L: Top Overlay" against "Top Overlay", three
-///   characters more): (22.144 - 17.895) / 3 = 1.41633 mm;
-/// - height 1.2, stroke 0.15 (stroke-fonts, Default's three lines, right ends 32.740, 32.140 and
-///   34.340 for 26, 26 and 29 characters): 1.18392, 1.16375 and 1.12747 mm. The lines differ
-///   because our glyph shapes end differently from Altium's (and the digit line holds "[]",
-///   which Altium draws as one box); the sample is their mean, 1.15838 mm.
+/// One step of the grid Altium's Default stroke font is laid out on, as a share of the text
+/// height. Measured in Altium's Gerber export of our all-features board
+/// (`crates/gerber/tests/boards/altium-all-features`, Legend_Top and Legend_Bot), which draws each
+/// stroke text as its pen's centerlines: at heights 0.6, 0.7, 0.8 and 1.2 every corner lies on a
+/// grid of 0.99967 h / 6 from the text's position (0.19993 at 1.2: "DUTCHMAN NODE 1"), a capital
+/// reaches 6 steps up, and each character's ink starts at the left end of its cell and is at most
+/// [`DEFAULT_INK_STEPS`] wide ("D", "M", "A", "N", "R", "-", "/", "0": 4 steps; "1": 2; ".": 1).
 ///
-/// The three points are not on one line (the advance is 0.965, 0.944 and 1.000 of the height),
-/// so the advance is the straight pieces through them, and beyond the ends the nearest piece
-/// continued. It is exact at 1.5 and 2.0, and within 0.03 mm per character at 1.2.
-const DEFAULT_ADVANCES: [(f64, f64); 3] = [(1.2, 1.15838), (1.5, 1.41633), (2.0, 1.99935)];
-/// The narrowest advance, as a share of the height, so a very small text keeps its letters apart.
-const MIN_ADVANCE: f64 = 0.5;
+/// The next character follows [`DEFAULT_ADVANCE_STEPS`] on, a space included, or
+/// [`DEFAULT_NARROW_STEPS`] after a narrow one ("1", "." and ":" in our exports). The same
+/// numbers give the README's rectangles of the other boards (each reaches one stroke width past
+/// the ink): one-text "TEST" against one-rotated-text "ROT" differ by 6 steps at height 2.0
+/// (1.99935 mm), special-strings "L: Top Overlay" against "Top Overlay" by 6 + 5 + 6 steps at 1.5
+/// (4.249 mm), and stroke-fonts' capitals end at 32.740 with only "I" narrow.
+///
+/// Which characters are narrow is Altium's own data, which we do not have; we take as narrow
+/// every character whose Roman Simplex ink is at most a third of the capital height wide
+/// ([`default_narrow`]). On stroke-fonts' lower-case and digit lines this puts the right end one
+/// step short and about one and a half steps short of Altium's.
+const DEFAULT_GRID: f64 = 0.99967 / 6.0;
+const DEFAULT_ADVANCE_STEPS: f64 = 6.0;
+const DEFAULT_NARROW_STEPS: f64 = 5.0;
+const DEFAULT_INK_STEPS: f64 = 4.0;
 
-fn default_advance(height: f64) -> f64 {
-    let [(h0, a0), (h1, a1), (h2, a2)] = DEFAULT_ADVANCES;
-    let (ha, aa, hb, ab) = if height <= h1 {
-        (h0, a0, h1, a1)
-    } else {
-        (h1, a1, h2, a2)
-    };
-    (aa + (height - ha) * (ab - aa) / (hb - ha)).max(MIN_ADVANCE * height)
+/// The left and right end of a glyph's ink, in font units (`None` for a glyph without strokes).
+fn ink_x(glyph: &Glyph) -> Option<(f64, f64)> {
+    glyph
+        .strokes
+        .iter()
+        .flatten()
+        .fold(None, |range, &(x, _)| match range {
+            None => Some((x, x)),
+            Some((a, b)) => Some((f64::min(a, x), f64::max(b, x))),
+        })
+}
+
+/// True for a character the Default font advances by [`DEFAULT_NARROW_STEPS`]: one whose Roman
+/// Simplex ink is at most a third of a capital wide. A space has no ink but a full cell.
+fn default_narrow(c: char, glyph: &Glyph) -> bool {
+    !c.is_whitespace() && ink_x(glyph).is_some_and(|(a, b)| b - a <= CAP_UNITS / 3.0)
 }
 
 /// How far Altium's proportional stroke fonts (Sans Serif and Serif) advance, as a share of the
 /// Hershey glyph's own width, for the three kinds of character we measured: capitals, lower
 /// case, and the rest (digits, space and punctuation, which the board holds in one line, so
 /// they share one factor). The Hershey shapes are not scaled, only the spacing is tightened.
-/// Fitted at height 1.2 to the right ends of the stroke-fonts text rectangles (see
-/// [`DEFAULT_ADVANCES`] for how the rectangle relates to the ink): per line, the factor `k` for
-/// which our ink ends at the rectangle's right end less one stroke width, i.e.
-/// `k = (target - last glyph's ink width) / (sum of the other glyphs' widths)`:
-/// - Sans Serif: A-Z 29.218, a-z 24.711, digits and punctuation 28.03: 0.9263, 0.8982, 0.8644;
-/// - Serif: A-Z 31.075, a-z 28.133, digits and punctuation 26.79: 0.9353, 0.9237, 0.8370.
+/// A line's ink starts at the text's position: each stroke-fonts rectangle starts one stroke
+/// width before it (the rectangle reaches one stroke width past the ink on each side), and in
+/// Altium's Gerber of all-features "Sans" and "Serif" start their "S" there, so the first glyph's
+/// left bearing is left out. Fitted at height 1.2 to the right ends of the stroke-fonts text
+/// rectangles: per line, the factor `k` for which our ink ends at the rectangle's right end less
+/// one stroke width, i.e. `k = (target - last glyph's width up to its ink's right end + first
+/// glyph's left bearing) / (sum of the other glyphs' widths)`:
+/// - Sans Serif: A-Z 29.218, a-z 24.711, digits and punctuation 28.03: 0.9284, 0.9052, 0.8702;
+/// - Serif: A-Z 31.075, a-z 28.133, digits and punctuation 26.79: 0.9373, 0.9300, 0.8429.
 ///
 /// The punctuation set is a single measurement, so the factor is a mean over those characters
 /// (Altium sets punctuation much tighter than Hershey does); a line with other mixes is only
-/// as close as its mix is to these.
+/// as close as its mix is to these. In all-features' "Sans" the "a", "n" and "s" then start
+/// within 0.02 mm of where Altium's Gerber starts them.
 #[derive(Clone, Copy)]
 struct Tightness {
     upper: f64,
@@ -136,14 +150,14 @@ struct Tightness {
 }
 
 const SANS_SERIF_TIGHTNESS: Tightness = Tightness {
-    upper: 0.9263,
-    lower: 0.8982,
-    other: 0.8644,
+    upper: 0.9284,
+    lower: 0.9052,
+    other: 0.8702,
 };
 const SERIF_TIGHTNESS: Tightness = Tightness {
-    upper: 0.9353,
-    lower: 0.9237,
-    other: 0.8370,
+    upper: 0.9373,
+    lower: 0.9300,
+    other: 0.8429,
 };
 
 impl Tightness {
@@ -335,10 +349,11 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
         BASELINE
     };
     let scale = text.height / cap;
-    // Default: every character takes a cell of one advance; its glyph is centered in it, and
-    // squeezed sideways when wider than the cell. The others run on the glyphs' widths times a fitted
-    // factor per kind of character ([`Tightness`]), each glyph starting at its own pen position.
-    let cell = (which == StrokeFont::Default).then(|| default_advance(text.height) / scale);
+    // Default: every character takes a cell on Altium's grid ([`DEFAULT_GRID`], here in font
+    // units); its ink starts at the cell's left end and is squeezed sideways when wider than
+    // [`DEFAULT_INK_STEPS`]. The others run on the glyphs' widths times a fitted factor per kind
+    // of character ([`Tightness`]), each glyph starting at its own pen position.
+    let grid = (which == StrokeFont::Default).then(|| DEFAULT_GRID * text.height / scale);
     // (A TrueType text drawn in strokes keeps the glyphs' own widths: nothing was measured for it.)
     let tightness = match (&text.font, which) {
         (TextFont::TrueType { .. }, _)
@@ -363,11 +378,17 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
                 .and_then(|i| glyphs.get(i))
         }
     };
-    let glyph_advance = |c: char, width: f64| {
+    let glyph_advance = |c: char, glyph: &Glyph, width: f64| {
         if kicad {
             (width * (text.height * 1_000_000.0 / cap)).round()
+        } else if let Some(grid) = grid {
+            grid * if default_narrow(c, glyph) {
+                DEFAULT_NARROW_STEPS
+            } else {
+                DEFAULT_ADVANCE_STEPS
+            }
         } else {
-            cell.unwrap_or_else(|| width * tightness.map_or(1.0, |t| t.of(c)))
+            width * tightness.map_or(1.0, |t| t.of(c))
         }
     };
     // Use the same side gaps as horizontal anchoring. Their suitability as Altium frame
@@ -389,7 +410,7 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
                 } else {
                     1.0
                 };
-            let advance = glyph_advance(c, width);
+            let advance = glyph_advance(c, glyph, width);
             if kicad {
                 advance / 1_000_000.0
             } else {
@@ -427,12 +448,14 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     let mut placed: Vec<(&Glyph, f64, f64, usize)> = Vec::new();
     let mut widths: Vec<f64> = Vec::new();
     let (mut pen_x, mut line) = (0.0f64, 0usize);
+    let mut line_start = true;
     for c in chars {
         match c {
             '\n' => {
                 widths.push(pen_x);
                 pen_x = 0.0;
                 line += 1;
+                line_start = true;
                 continue;
             }
             '\r' => continue,
@@ -443,19 +466,34 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
             drawn.missing = drawn.missing.saturating_add(1);
             question
         });
+        // Altium starts a Sans Serif or Serif line's ink at the position, without the first
+        // glyph's left bearing ([`Tightness`]).
+        if std::mem::take(&mut line_start) && tightness.is_some() {
+            if let Some((a, _)) = ink_x(glyph) {
+                pen_x -= a - glyph.left;
+            }
+        }
         let width = (glyph.right - glyph.left)
             * if kicad {
                 super::newstroke::ADVANCE
             } else {
                 1.0
             };
-        let (squeeze, inset) = match cell {
-            Some(cell) if width > cell => (cell / width, 0.0),
-            Some(cell) => (1.0, (cell - width) / 2.0),
-            None => (1.0, 0.0),
+        // `inset` moves the glyph's left edge so that its ink starts at the pen position.
+        let (squeeze, inset) = match (grid, ink_x(glyph)) {
+            (Some(grid), Some((a, b))) => {
+                let widest = DEFAULT_INK_STEPS * grid;
+                let squeeze = if b - a > widest {
+                    widest / (b - a)
+                } else {
+                    1.0
+                };
+                (squeeze, -(a - glyph.left) * squeeze)
+            }
+            _ => (1.0, 0.0),
         };
         placed.push((glyph, pen_x + inset, squeeze, line));
-        pen_x += glyph_advance(c, width);
+        pen_x += glyph_advance(c, glyph, width);
     }
     widths.push(pen_x);
     let rise = if kicad {
@@ -1237,6 +1275,7 @@ mod tests {
                 font: board_model::StrokeFont::Default,
             },
             knockout: false,
+            knockout_margin: None,
             component: None,
         }
     }
@@ -1480,19 +1519,20 @@ mod tests {
     }
 
     #[test]
-    fn default_advance_matches_the_measured_heights() {
+    fn default_grid_matches_the_readme_rectangles() {
+        let end = |s: &str, h: f64| bounds(&draw(&text_in(s, StrokeFont::Default, h)).unwrap()).2;
         // README.txt of the Altium test boards: "TEST" (one-text) ends at x 17.53097 from a
         // position of 10, "ROT" (one-rotated-text, turned up) at y 20.53162 from 15; both end in
-        // the same letter, so the extra character is one advance: 1.99935 at height 2.0.
+        // the same letter, so the extra character is one cell of 6 steps at height 2.0.
         let at_2 = (17.53097 - 10.0) - (20.53162 - 15.0);
-        assert!(near(default_advance(2.0), at_2, 1e-9));
+        assert!(near(end("TEST", 2.0) - end("ROT", 2.0), at_2, 1e-4));
         // special-strings: "L: Top Overlay" ends at 22.144, "Top Overlay" at 17.895, both from
-        // x = 2: three more characters, at height 1.5.
-        assert!(near(default_advance(1.5), (22.144 - 17.895) / 3.0, 1e-5));
-        // Between and beyond the measured heights it keeps rising.
-        assert!(default_advance(1.8) > default_advance(1.5));
-        assert!(default_advance(5.0) > default_advance(2.0));
-        assert!(default_advance(0.8) < default_advance(1.2));
+        // x = 2 at height 1.5: "L", the narrow ":" and a space, 6 + 5 + 6 steps.
+        assert!(near(
+            end("L: Top Overlay", 1.5) - end("Top Overlay", 1.5),
+            22.144 - 17.895,
+            1e-3
+        ));
     }
 
     /// The text of the stroke-fonts board's nine lines (README.txt) at height 1.2, stroke 0.15,
@@ -1532,44 +1572,36 @@ mod tests {
     }
 
     #[test]
-    fn default_lines_end_within_three_percent_of_the_stroke_fonts_board() {
-        // One advance fits all three lines, and our letter shapes end differently from
-        // Altium's (the digit line also holds "[]", one box in Altium), so the three lines come
-        // out up to 2.3 % apart in width, 0.7 mm of 30.
-        for (font, content, right) in &STROKE_FONT_LINES[..3] {
+    fn default_lines_end_where_the_stroke_fonts_board_says() {
+        // The capitals have one narrow letter ("I"), as in Altium, and end where Altium's do.
+        // Which lower-case letters, digits and signs Altium sets narrow we do not know; taking
+        // ours by their Roman Simplex width leaves those two lines a step or two short.
+        for ((font, content, right), by) in STROKE_FONT_LINES[..3].iter().zip([0.002, 0.25, 0.35]) {
             let ink = bounds(&stroke_fonts_line(*font, content)).2;
-            let (ours, theirs) = (ink + 0.15 - 1.85, right - 1.85);
-            assert!(
-                (ours / theirs - 1.0).abs() < 0.03,
-                "{content} {ours} {theirs}"
-            );
+            assert!(near(ink + 0.15, *right, by), "{content} {ink} {right}");
         }
     }
 
     #[test]
-    fn default_text_runs_on_a_fixed_advance() {
-        for h in [1.5, 2.0, 5.0] {
-            let advance = default_advance(h);
-            // The same letter again moves by exactly one advance, whatever the letter.
-            for c in ["T", "i", "W", "."] {
+    fn default_text_runs_on_altium_s_grid() {
+        for h in [0.8, 1.5, 2.0, 5.0] {
+            let step = DEFAULT_GRID * h;
+            // The same letter again moves by 6 steps, or 5 after a narrow one.
+            for (c, steps) in [("T", 6.0), ("W", 6.0), ("i", 5.0), (".", 5.0), ("1", 5.0)] {
                 let one = bounds(&draw(&text_in(c, StrokeFont::Default, h)).unwrap());
                 let two = bounds(&draw(&text_in(&c.repeat(2), StrokeFont::Default, h)).unwrap());
-                assert!(near(two.2 - one.2, advance, 1e-9), "{c} {h}");
-                // And its ink stays inside its own cell.
+                assert!(near(two.2 - one.2, steps * step, 1e-9), "{c} {h}");
+                // Its ink starts at the position and is at most 4 steps wide.
                 assert!(
-                    one.0 >= 10.0 - 1e-9 && one.2 <= 10.0 + advance + 1e-9,
+                    near(one.0, 10.0, 1e-9) && one.2 <= 10.0 + 4.0 * step + 1e-9,
                     "{c} {one:?}"
                 );
             }
         }
-    }
-
-    #[test]
-    fn default_text_has_the_width_of_its_character_count() {
-        // The right end of a text of n characters ending in the same letter grows by one advance
-        // per character, so "TEST" and "ROT" differ by one (see the README rectangles).
-        let end = |s: &str| bounds(&draw(&text_in(s, StrokeFont::Default, 2.0)).unwrap()).2;
-        assert!(near(end("TEST") - end("ROT"), 1.99935, 1e-9));
+        // A space has no ink but a whole cell: "T T" puts its second T 12 steps on.
+        let tt = bounds(&draw(&text_in("T T", StrokeFont::Default, 1.2)).unwrap());
+        let t = bounds(&draw(&text_in("T", StrokeFont::Default, 1.2)).unwrap());
+        assert!(near(tt.2 - t.2, 12.0 * DEFAULT_GRID * 1.2, 1e-9));
     }
 
     #[test]
@@ -1580,8 +1612,8 @@ mod tests {
         let (x0, y0, _, y1) = bounds(&d);
         assert!(close(y0, 10.0) && close(y1, 12.1), "{y0} {y1}");
         assert!(
-            x0 > 10.0,
-            "the left bearing keeps the stroke right of the position"
+            close(x0, 10.0),
+            "the first glyph's ink starts at the position, without its left bearing"
         );
         assert_eq!((d.pen, d.missing, d.cut), (0.2, 0, 0));
     }

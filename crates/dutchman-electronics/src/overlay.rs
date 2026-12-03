@@ -743,7 +743,9 @@ fn knockout(text: &board_model::Text, ink: Vec<Polygon>) -> Vec<Polygon> {
         board_model::TextFont::Stroke { width, .. } => width.min(text.height / 4.0),
         _ => text.height * 0.1,
     };
-    let margin = (text.height * KNOCKOUT_MARGIN).max(pen / 2.0);
+    let margin = text
+        .knockout_margin
+        .unwrap_or_else(|| (text.height * KNOCKOUT_MARGIN).max(pen / 2.0));
     let world = |x: f64, y: f64| Coord {
         x: text.at.x + x * mirror * cos - y * sin,
         y: text.at.y + x * mirror * sin + y * cos,

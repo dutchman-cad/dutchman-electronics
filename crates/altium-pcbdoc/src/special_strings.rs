@@ -270,6 +270,7 @@ mod tests {
                 font: board_model::StrokeFont::Default,
             },
             knockout: false,
+            knockout_margin: None,
             component,
         }
     }

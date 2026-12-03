@@ -885,6 +885,7 @@ impl Reader {
             font: text_font,
             knockout: node.child("layer").is_some_and(|l| l.has_flag("knockout"))
                 || node.is_yes("knockout"),
+            knockout_margin: None,
             component: None,
         });
         let shown = self

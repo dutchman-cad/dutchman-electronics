@@ -540,6 +540,9 @@ pub enum Graphic {
 pub struct Text {
     /// Draw the glyphs as openings in a filled text box (inverted silkscreen).
     pub knockout: bool,
+    /// How far a knockout text's box reaches past its letters' ink on each side, in mm, when
+    /// the file says (Altium's inverted text margin); `None` is KiCad's own margin.
+    pub knockout_margin: Option<f64>,
     pub layer: usize,
     pub at: Point,
     pub content: String,

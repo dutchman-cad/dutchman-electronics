@@ -420,8 +420,8 @@ fn plane_and_pour_joins_follow_the_rules_for_single_pads() -> Result<(), Box<dyn
 /// text-kinds: twelve DejaVu Sans Mono texts on Top Overlay. The nine 10 x 4 frames (stored at
 /// their lower-left corners, x 3, 18 and 33) are placed at their justification's point of the
 /// frame, anchored there by the same part of the text's box; PLAIN, INV and OFS keep their
-/// location and Altium's left-baseline anchor. INV (margin 0.5) and OFS (offset 0.3) are
-/// inverted, which is not drawn yet: a note names each.
+/// location and Altium's left-baseline anchor. INV (margin 0.5) is a knockout text with that
+/// margin; OFS (offset 0.3) is inverted too, but its box is not drawn yet: a note names it.
 #[test]
 fn frames_place_their_text_and_inverted_texts_get_a_note() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -459,6 +459,12 @@ fn frames_place_their_text_and_inverted_texts_get_a_note() -> Result<(), Box<dyn
             t.at
         );
         assert_eq!(t.anchor, a, "{content}");
+        match content {
+            "INV" => assert!(
+                t.knockout && (t.knockout_margin.ok_or("no margin")? - 0.5).abs() <= TOLERANCE
+            ),
+            _ => assert!(!t.knockout && t.knockout_margin.is_none(), "{content}"),
+        }
         if a == TextAnchor::default() {
             assert_eq!(t.wrap_width, None, "{content}");
         } else {
@@ -475,10 +481,9 @@ fn frames_place_their_text_and_inverted_texts_get_a_note() -> Result<(), Box<dyn
     assert_eq!(
         warnings,
         [
-            "the inverted text \"INV\" at (3.000, 25.000), margin 0.500 is drawn as plain \
-             letters: its letters cut out of a filled box are not drawn yet",
             "the inverted text \"OFS\" at (18.000, 25.000), offset 0.300 is drawn as plain \
-             letters: its letters cut out of a filled box are not drawn yet",
+             letters: the box of an inverted text with a border offset (or an unusable margin) \
+             is not drawn yet",
         ]
     );
     Ok(())
