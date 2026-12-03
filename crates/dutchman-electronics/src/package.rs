@@ -509,6 +509,11 @@ fn read_board(
         };
         return kicad_pcb::read_for_step(bytes, &variables).map_err(|e| e.to_string());
     }
+    // A Gerber set is the folder of the file given: its other files are gathered here.
+    #[cfg(feature = "gerber")]
+    if format.id() == board_model::InputFormat::id(&gerber::Gerber) {
+        return crate::gerber_set::read(path, bytes);
+    }
     let _ = (path, parameters);
     format.read(bytes).map_err(|e| e.to_string())
 }

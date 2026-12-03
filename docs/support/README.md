@@ -1,0 +1,31 @@
+# What we read from a board
+
+We make a mechanical view of your board. Choose your file format:
+
+- [KiCad](kicad.md): `.kicad_pcb`, KiCad 9 and 10.
+- [Altium](altium.md): `.PcbDoc` and `.PrjPcb`.
+- [tscircuit](tscircuit.md): `.circuit.json` and `.tsx`.
+
+These are the formats listed in [our main README](../../README.md#formats).
+We use four labels in the tables:
+
+| Label | What we mean |
+|---|---|
+| Read exactly | We retain the saved values or geometry for the listed cases. This does not promise an identical rendering of every board. |
+| Approximated | We draw an approximation, infer a value, or have a measured difference from the named reference. |
+| Noted and left out | We leave this out and report it in the conversion notes. |
+| Not read | We do not retain this information. A separate note is not established for every field. |
+
+We link each claim to its evidence. A test tolerance is a limit checked by a
+test, not a measured worst difference. “No measured worst difference” means we
+have no published maximum for that feature. We do not turn a drawing tolerance
+into a manufacturing accuracy claim. “As last measured” keeps a result tied to
+its recorded comparison; later work may not yet have a full comparison.
+
+For package options and conversion notes, see the
+[package description](../../README.md#module-interface). We show outer copper by
+default; `--copper all` also includes inner copper. We use standard replacement
+bodies by default where applicable; `--bodies file` keeps the board's own usable
+bodies. The [standard-body description](../../README.md#standard-bodies)
+explains this choice. Check the notes and missing-model report before relying
+on a component envelope.

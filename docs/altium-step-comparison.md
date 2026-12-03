@@ -140,9 +140,11 @@ we verify absent vias. The raw report still measures every hole. The real
 opening counts, and exclusion notes. Present or malformed reference openings
 remain failures rather than exclusions.
 
-We expect **20 of 20 board solids** and all 39 component bodies to pass with
-this correction. CI will record the measured result of rerunning the
-`altium-bodies` comparison; the 19-of-20 result above predates this change.
+With this correction the `altium-bodies` comparison measures **20 of 20 board
+solids** and all **39 component bodies** passing. On `all-features` the worst
+remaining board difference is 0.000994 mm (an opening's XY size), with 45 via
+holes and the 0.700 mm square hole reported as not in Altium's export. The
+19-of-20 result above predates this change.
 
 The bottom R1 export has an identity rotation and local origin at approximately
 (24.999996, 15.000001, -2.050000) mm before the board-origin shift. Our
