@@ -1,0 +1,449 @@
+//! A drill file: XNC (the Excellon subset Ucamco specifies), plus the things the drill files
+//! of our own test exports carry that XNC does not define (docs/gerber-sources.md, "What we
+//! learned from our own exports").
+
+use board_model::Point;
+
+/// The most holes one drill file may make.
+pub(crate) const MAX_HOLES: usize = 1_000_000;
+/// The most tools one drill file may declare.
+const MAX_TOOLS: usize = 10_000;
+
+/// One hole: drilled round, or a slot from `at` to `to`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DrillHole {
+    pub at: Point,
+    pub diameter: f64,
+    /// The other end of a slot (G85, or a straight rout).
+    pub to: Option<Point>,
+}
+
+/// Where the file says its plating comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlatingSource {
+    /// The `TF.FileFunction` attribute (XNC section 4).
+    Attribute,
+    /// Altium's `;TYPE=` header comment.
+    TypeComment,
+}
+
+/// A drill file, read.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DrillFile {
+    /// The fields of `TF.FileFunction`, when the file has one.
+    pub function: Option<Vec<String>>,
+    /// `Some(true)` plated, `Some(false)` not, from a `;TYPE=` comment.
+    pub type_comment: Option<bool>,
+    pub holes: Vec<DrillHole>,
+    pub warnings: Vec<String>,
+}
+
+impl DrillFile {
+    /// Whether the holes are plated, and where that came from.
+    pub(crate) fn plating(&self) -> Option<(bool, PlatingSource)> {
+        let from_attribute = self.function.as_ref().and_then(|f| {
+            let first = f.first()?;
+            if first.eq_ignore_ascii_case("Plated") {
+                Some(true)
+            } else if first.eq_ignore_ascii_case("NonPlated") {
+                Some(false)
+            } else {
+                None
+            }
+        });
+        match (from_attribute, self.type_comment) {
+            (Some(p), _) => Some((p, PlatingSource::Attribute)),
+            (None, Some(p)) => Some((p, PlatingSource::TypeComment)),
+            _ => None,
+        }
+    }
+
+    /// The copper layers the holes join, from `TF.FileFunction` (`Plated,1,4,PTH`).
+    pub(crate) fn span(&self) -> Option<(u32, u32)> {
+        let f = self.function.as_ref()?;
+        let a = f.get(1)?.trim().parse().ok()?;
+        let b = f.get(2)?.trim().parse().ok()?;
+        Some((a, b))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FixedFormat {
+    integers: usize,
+    decimals: usize,
+}
+
+#[derive(Default)]
+struct Counts {
+    undefined: usize,
+    routs: usize,
+    no_tool: usize,
+}
+
+/// True when the first line that is not a comment is `M48` (XNC 3.2).
+pub(crate) fn looks_like_drill(head: &[u8]) -> bool {
+    String::from_utf8_lossy(head)
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with(';'))
+        .is_some_and(|l| l == "M48")
+}
+
+fn parse_attribute(line: &str) -> Option<(&str, Vec<String>)> {
+    let body = line
+        .strip_prefix(';')?
+        .trim_start()
+        .strip_prefix("#@!")?
+        .trim();
+    let (name, rest) = body.split_once(',').unwrap_or((body, ""));
+    let values = if rest.is_empty() {
+        Vec::new()
+    } else {
+        rest.split(',').map(|s| s.trim().to_string()).collect()
+    };
+    Some((name, values))
+}
+
+/// Reads a drill file. An error says why the file as a whole cannot be read.
+pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut out = DrillFile::default();
+    let mut counts = Counts::default();
+    let mut unit: Option<f64> = None;
+    let mut lz = false;
+    let mut fixed: Option<FixedFormat> = None;
+    let mut tools: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
+    let mut tool: Option<f64> = None;
+    let mut point = Point::default();
+    let mut header = false;
+    let mut routing = false;
+    let mut path: Vec<(Point, Point)> = Vec::new();
+    let mut path_arcs = 0usize;
+    let mut down = false;
+    let mut seen_m48 = false;
+
+    let value =
+        |s: &str, unit: Option<f64>, fixed: Option<FixedFormat>, lz: bool| -> Result<f64, String> {
+            let unit = unit.ok_or("a coordinate comes before the unit (METRIC or INCH)")?;
+            if s.contains('.') {
+                let v: f64 = s
+                    .parse()
+                    .ok()
+                    .filter(|v: &f64| v.is_finite())
+                    .ok_or_else(|| format!("{s} is not a number"))?;
+                return Ok(v * unit);
+            }
+            // Without a decimal point: the observed Altium form, FILE_FORMAT a:b with LZ.
+            let (Some(f), true) = (fixed, lz) else {
+                return Err(format!(
+                    "coordinate {s} has no decimal point and the file gives no format we read"
+                ));
+            };
+            let (negative, digits) = match s.as_bytes().first() {
+                Some(b'-') => (true, s.get(1..).unwrap_or("")),
+                Some(b'+') => (false, s.get(1..).unwrap_or("")),
+                _ => (false, s),
+            };
+            if digits.is_empty() || digits.len() > 15 || !digits.bytes().all(|b| b.is_ascii_digit())
+            {
+                return Err(format!("{s} is not a coordinate"));
+            }
+            let mut n: i64 = digits
+                .parse()
+                .map_err(|_| format!("{s} is not a coordinate"))?;
+            for _ in digits.len()..(f.integers + f.decimals) {
+                n = n.checked_mul(10).ok_or("a coordinate is too large")?;
+            }
+            // At most 15 digits: exact as an f64.
+            let v = n as f64 / 10f64.powi(f.decimals as i32) * unit;
+            Ok(if negative { -v } else { v })
+        };
+
+    // Splits `X1.0Y2.0` (either may be left out, keeping the point before: Altium) into a point.
+    let coords = |s: &str,
+                  point: Point,
+                  unit: Option<f64>,
+                  fixed: Option<FixedFormat>,
+                  lz: bool|
+     -> Result<(Point, Option<f64>), String> {
+        let mut p = point;
+        let mut a = None;
+        let mut rest = s;
+        while let Some(letter) = rest.chars().next() {
+            let after = rest.get(1..).unwrap_or("");
+            let end = after
+                .find(|c: char| c.is_ascii_uppercase())
+                .unwrap_or(after.len());
+            let v = after.get(..end).unwrap_or("");
+            match letter {
+                'X' => p.x = value(v, unit, fixed, lz)?,
+                'Y' => p.y = value(v, unit, fixed, lz)?,
+                'A' => {
+                    a = Some(value(v, unit, None, false).or_else(|_| value(v, unit, fixed, lz))?)
+                }
+                _ => return Err(format!("{s} is not a coordinate")),
+            }
+            rest = after.get(end..).unwrap_or("");
+        }
+        Ok((p, a))
+    };
+
+    let finish_path = |path: &mut Vec<(Point, Point)>,
+                       arcs: &mut usize,
+                       tool: Option<f64>,
+                       holes: &mut Vec<DrillHole>,
+                       counts: &mut Counts| {
+        if path.is_empty() && *arcs == 0 {
+            return;
+        }
+        match (path.as_slice(), *arcs, tool) {
+            ([(a, b)], 0, Some(d)) => holes.push(DrillHole {
+                at: *a,
+                diameter: d,
+                to: Some(*b),
+            }),
+            _ => counts.routs += 1,
+        }
+        path.clear();
+        *arcs = 0;
+    };
+
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if out.holes.len() > MAX_HOLES {
+            return Err(format!("the file makes more than {MAX_HOLES} holes"));
+        }
+        if line.starts_with(';') {
+            if let Some((name, values)) = parse_attribute(line) {
+                if name == "TF.FileFunction" {
+                    out.function = Some(values);
+                }
+            } else if let Some(t) = line.strip_prefix(";TYPE=") {
+                match t.trim() {
+                    "PLATED" => out.type_comment = Some(true),
+                    "NON_PLATED" => out.type_comment = Some(false),
+                    _ => {}
+                }
+            } else if let Some(f) = line.strip_prefix(";FILE_FORMAT=") {
+                let parsed = f.trim().split_once(':').and_then(|(a, b)| {
+                    let (a, b) = (a.parse::<usize>().ok()?, b.parse::<usize>().ok()?);
+                    ((1..=7).contains(&a) && (1..=7).contains(&b)).then_some(FixedFormat {
+                        integers: a,
+                        decimals: b,
+                    })
+                });
+                fixed = parsed.or(fixed);
+            }
+            continue;
+        }
+        match line {
+            "M48" => {
+                header = true;
+                seen_m48 = true;
+                continue;
+            }
+            "%" if header => {
+                header = false;
+                continue;
+            }
+            "METRIC" | "METRIC,LZ" | "INCH" => {
+                unit = Some(if line.starts_with("METRIC") {
+                    1.0
+                } else {
+                    25.4
+                });
+                lz = line.ends_with(",LZ");
+                continue;
+            }
+            "FMAT,2" | "G90" => continue,
+            "M30" => {
+                finish_path(&mut path, &mut path_arcs, tool, &mut out.holes, &mut counts);
+                break;
+            }
+            "G05" => {
+                finish_path(&mut path, &mut path_arcs, tool, &mut out.holes, &mut counts);
+                routing = false;
+                down = false;
+                continue;
+            }
+            "M15" => {
+                down = true;
+                continue;
+            }
+            "M16" => {
+                finish_path(&mut path, &mut path_arcs, tool, &mut out.holes, &mut counts);
+                down = false;
+                continue;
+            }
+            _ => {}
+        }
+        if !seen_m48 {
+            return Err("the file does not start with M48".into());
+        }
+        if let Some(rest) = line.strip_prefix('T') {
+            // A tool declaration (header) or selection (body): T<n>[F..][S..][C<diameter>].
+            let n_end = rest
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(rest.len());
+            let Some(n) = rest.get(..n_end).and_then(|n| n.parse::<u32>().ok()) else {
+                counts.undefined += 1;
+                continue;
+            };
+            let params = rest.get(n_end..).unwrap_or("");
+            if let Some(c) = params.find('C') {
+                let d = params.get(c + 1..).unwrap_or("");
+                let d: f64 = d
+                    .parse()
+                    .ok()
+                    .filter(|d: &f64| d.is_finite() && *d > 0.0)
+                    .ok_or_else(|| format!("tool T{n} has no valid diameter"))?;
+                if tools.len() >= MAX_TOOLS {
+                    return Err(format!("the file declares more than {MAX_TOOLS} tools"));
+                }
+                tools.insert(n, d * unit.ok_or("a tool comes before the unit")?);
+                if !header {
+                    tool = tools.get(&n).copied();
+                }
+            } else {
+                finish_path(&mut path, &mut path_arcs, tool, &mut out.holes, &mut counts);
+                tool = tools.get(&n).copied();
+                if tool.is_none() && n != 0 {
+                    return Err(format!("tool T{n} is used but not declared"));
+                }
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("G00") {
+            finish_path(&mut path, &mut path_arcs, tool, &mut out.holes, &mut counts);
+            routing = true;
+            point = coords(rest, point, unit, fixed, lz)?.0;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("G01") {
+            let (to, _) = coords(rest, point, unit, fixed, lz)?;
+            if routing && down {
+                path.push((point, to));
+            } else {
+                counts.undefined += 1;
+            }
+            point = to;
+            continue;
+        }
+        if line.starts_with("G02") || line.starts_with("G03") {
+            let (to, _) = coords(line.get(3..).unwrap_or(""), point, unit, fixed, lz)?;
+            if routing && down {
+                path_arcs += 1;
+            } else {
+                counts.undefined += 1;
+            }
+            point = to;
+            continue;
+        }
+        if line.starts_with('X') || line.starts_with('Y') {
+            let Some(d) = tool else {
+                counts.no_tool += 1;
+                continue;
+            };
+            if let Some((a, b)) = line.split_once("G85") {
+                let (start, _) = coords(a, point, unit, fixed, lz)?;
+                let (end, _) = coords(b, start, unit, fixed, lz)?;
+                out.holes.push(DrillHole {
+                    at: start,
+                    diameter: d,
+                    to: Some(end),
+                });
+                point = end;
+            } else {
+                let (at, _) = coords(line, point, unit, fixed, lz)?;
+                out.holes.push(DrillHole {
+                    at,
+                    diameter: d,
+                    to: None,
+                });
+                point = at;
+            }
+            continue;
+        }
+        counts.undefined += 1;
+    }
+    finish_path(&mut path, &mut path_arcs, tool, &mut out.holes, &mut counts);
+    if !seen_m48 {
+        return Err("the file does not start with M48".into());
+    }
+    if counts.undefined > 0 {
+        out.warnings.push(format!(
+            "{} line(s) not defined by XNC were skipped",
+            counts.undefined
+        ));
+    }
+    if counts.routs > 0 {
+        out.warnings.push(format!(
+            "{} rout path(s) that are not one straight line were left out",
+            counts.routs
+        ));
+    }
+    if counts.no_tool > 0 {
+        out.warnings.push(format!(
+            "{} hole(s) before any tool was selected were left out",
+            counts.no_tool
+        ));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    #[test]
+    fn an_xnc_file_with_a_slot_routed_and_drilled() {
+        let f = read(
+            b"M48\n; #@! TF.FileFunction,Plated,1,2,PTH\nMETRIC\nT1C0.8\n%\nG05\nT1\n\
+              X1.0Y2.0\nX109.4Y-110.0G85X110.6Y-110.0\nG00X1.0Y1.0\nM15\nG01X3.0Y1.0\nM16\nG05\nM30\n",
+        )
+        .expect("reads");
+        assert_eq!(f.plating(), Some((true, PlatingSource::Attribute)));
+        assert_eq!(f.span(), Some((1, 2)));
+        assert_eq!(f.holes.len(), 3);
+        assert_eq!(
+            f.holes[1].to,
+            Some(Point {
+                x: 110.6,
+                y: -110.0
+            })
+        );
+        assert_eq!(f.holes[2].at, Point { x: 1.0, y: 1.0 });
+        assert!(f.warnings.is_empty(), "{:?}", f.warnings);
+    }
+
+    #[test]
+    fn altiums_fixed_point_coordinates() {
+        let f = read(
+            b"M48\n;FILE_FORMAT=4:4\nMETRIC,LZ\n;TYPE=PLATED\nT01F00S00C0.3000\n%\nT01\n\
+              X0006Y0009\nX00138Y00125\nY0005\nM30\n",
+        )
+        .expect("reads");
+        assert_eq!(f.plating(), Some((true, PlatingSource::TypeComment)));
+        let at: Vec<(f64, f64)> = f.holes.iter().map(|h| (h.at.x, h.at.y)).collect();
+        assert!(near(at[0].0, 6.0) && near(at[0].1, 9.0), "{at:?}");
+        assert!(near(at[1].0, 13.8) && near(at[1].1, 12.5), "{at:?}");
+        assert!(near(at[2].0, 13.8) && near(at[2].1, 5.0), "{at:?}");
+        assert!(near(f.holes[0].diameter, 0.3));
+    }
+
+    #[test]
+    fn bad_files_are_errors() {
+        assert!(read(b"X1Y1\n").is_err());
+        assert!(read(b"M48\nMETRIC\nT1C0.8\n%\nT2\n").is_err());
+        assert!(read(b"M48\nMETRIC\nT1C0.8\n%\nT1\nX1Y1\n").is_err());
+        assert!(looks_like_drill(b"; comment\nM48\n"));
+        assert!(!looks_like_drill(b"%FSLAX46Y46*%"));
+    }
+}

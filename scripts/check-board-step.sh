@@ -124,6 +124,7 @@ for board in "${boards[@]}"; do
     kicad-embedded-font-probe) width=120; height=320; thickness=1.51 ;;
     kicad-copper-rule-*) width=20; height=20; thickness=1.51 ;;
     kicad-silk-*) width=50; height=40; thickness=1.51 ;;
+    kicad-older-*) width=20; height=10; thickness=1.51 ;;
     kicad-stackup-*-0p8) width=50; height=30; thickness=0.64 ;;
     kicad-stackup-*-2p4) width=50; height=30; thickness=2.24 ;;
     open-GB-CARTPP-XC) width=80; height=55; thickness=0.91 ;;
