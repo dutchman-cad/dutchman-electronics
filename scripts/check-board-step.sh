@@ -107,12 +107,16 @@ for board in "${boards[@]}"; do
     kicad-text-strings) width=96; height=144; thickness=1.51 ;;
     kicad-text-justify-probe) width=72; height=168; thickness=1.51 ;;
     kicad-text-knockout) width=30; height=20; thickness=1.51 ;;
+    kicad-k10-dims-tables) width=180; height=100; thickness=1.51 ;;
+    kicad-k10-qr-mask-probes) width=100; height=360; thickness=1.51 ;;
+    kicad-k10-qr-encoder) width=156; height=180; thickness=1.51 ;;
     kicad-k10-text-vars) width=100; height=80; thickness=1.51 ;;
     kicad-k10-feature-sweep) width=60; height=40; thickness=1.51 ;;
     kicad-bezier-step) width=80; height=150; thickness=1.51 ;;
     kicad-bezier-circle-threshold) width=60; height=120; thickness=1.51 ;;
     kicad-k10-all-features) width=100; height=70; thickness=1.51 ;;
     kicad-k10-holes-overlap|kicad-k10-holes-turned-overlap|kicad-k10-holes-edge-touch|kicad-k10-holes-point-touch) width=50; height=30; thickness=1.51 ;;
+    kicad-k10-text-box) width=90; height=60; thickness=1.51 ;;
     kicad-k10-castellated) width=50; height=30; thickness=1.51 ;;
     kicad-k10-text-upright) width=50; height=30; thickness=1.51 ;;
     kicad-k10-windows-stock) width=40; height=25; thickness=1.51 ;;

@@ -6,8 +6,9 @@ No Dutchman dependencies; the reader fills the neutral `board-model` types.
 Supported `(version N)` headers range from `20211014` through `20260206`, inclusive:
 KiCad 6 (`20211014`), 7 (`20221018`), 8 (`20240108`), 9 (`20241229`), and
 10 (`20260206`). The header, rather than the optional generator label, decides support.
-Missing, malformed, duplicate, earlier and later headers return `ReadError::Invalid`;
-unsupported headers name the version. Open and save an unsupported board in a supported
+Missing and duplicate headers return `ReadError::Invalid`. A non-numeric, earlier or later
+version returns an empty board with one Dropped note that names the version. Open and
+save an unsupported board in a supported
 KiCad release before converting it. Legacy `.brd` and pre-6 syntax are not supported.
 
 The original hand-written `older-k6-` through `older-k9-` probes cover graphic `width`

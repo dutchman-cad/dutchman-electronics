@@ -15,6 +15,7 @@
 //! fabrication flags are retained as Info notes where the neutral model has no matching field.
 
 mod appearance;
+mod barcode;
 mod fonts;
 mod geom;
 mod outline;

@@ -5,10 +5,12 @@ Original test data made for Dutchman Electronics. Released under CC0 1.0 (public
 altium-all-features: Altium's fab outputs of our all-features board
 =====================================================================
 
-The board is crates/altium-pcbdoc/tests/boards/all-features.PcbDoc as on origin/main 2016cc6
-(README steps 1 to 14 there), our own CC0 board. A file copy of it was opened in Altium
+The board is crates/altium-pcbdoc/tests/boards/all-features.PcbDoc as on origin/main 7416e53
+(README steps 1 to 15 there; the board file last changed in ba2942d), our own CC0 board. A file copy of it was opened in Altium
 Designer 26.12.2 through a file copy of all-features.PrjPcb (so with the project parameters
-PCBNumber DN-0001 and BoardRevision A), exported on 2026-11-29, and closed without saving. Only
+PCBNumber DN-0001 and BoardRevision A), exported on 2026-12-03, and closed without saving. (The first export, of steps 1 to 14, was
+made the same way on 2026-11-29; this one replaced it, so step 15's pads OCT, RND and SQH are
+in the files too.) Only
 the files listed below were kept; Altium's reports (.REP, .EXTREP, .DRR, .LDP, .apr,
 -macro.APR_LIB, Status Report.Txt) were not.
 
@@ -61,13 +63,23 @@ The files
     all-features_Paste_Bot.gbr            Paste,Bot                   Positive
     all-features_PTH_Drill.gbr            Plated,1,4,PTH,Drill        Positive
     all-features_NPTH_Drill.gbr           NonPlated,1,4,NPTH,Drill    Positive
-    all-features-Plated.TXT               Excellon, ;TYPE=PLATED, Top Layer to Bottom Layer
+    all-features-RoundHoles-Plated.TXT    Excellon, ;TYPE=PLATED, Top Layer to Bottom Layer
+    all-features-SlotHoles-Plated.TXT     Excellon, ;TYPE=PLATED, slots by G85
+    all-features-SquareHoles-Plated.TXT   Excellon, ;TYPE=PLATED, SQH's square hole
 Every Gerber file is mm, %FSLAX45Y45*%, Board_Origin=0|0, %TF.Part,Single*%, and carries
 %TF.GenerationSoftware,Altium Limited,Altium Designer,26.12.2 (9)*% and a %TF.MD5 checksum.
-The Excellon file has six tools, all round and plated: 0.300 (45 holes), 0.600 (1), 0.700
-(1), 0.800 (2), 1.000 (8) and 3.200 (2), 59 holes. The board has no non-plated hole and no
-slot, so Altium wrote no non-plated Excellon file and no G85; all-features_NPTH_Drill.gbr holds
-only the round board cutout (center 46.500, 5.500, radius 1.500) as a region.
+Altium splits the plated holes into three Excellon files by hole shape, 63 holes in all:
+    RoundHoles   six round tools: 0.300 (45 holes), 0.600 (1), 0.700 (1), 0.800 (2),
+                 1.000 (8) and 3.200 (2)
+    SlotHoles    one tool, 0.600: OCT's and RND's slots, each a G85 from (28.0172, 8.4172) to
+                 (28.5828, 8.9828) and from (33.8172, 6.4172) to (34.3828, 6.9828)
+    SquareHoles  one tool, 0.700: SQH at (39.6, 4.9). The file gives only a round tool of the
+                 square's side; the drill map (all-features_PTH_Drill.gbr) draws it as
+                 R,0.70000X0.70000 with the attribute "Pad Free-SQH (39.6mm,4.9mm)". Our reader
+                 takes holes from the Excellon files, so it reads SQH's hole as round.
+The board has no non-plated hole, so Altium wrote no non-plated Excellon file;
+all-features_NPTH_Drill.gbr holds only the round board cutout (center 46.500, 5.500, radius
+1.500) as a region.
 
 What was changed for privacy
 ----------------------------

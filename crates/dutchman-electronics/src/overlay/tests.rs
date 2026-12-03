@@ -988,6 +988,8 @@ fn text_on(layer: usize, content: &str, height: f64, at: Point) -> board_model::
             width: 0.2,
             font: board_model::StrokeFont::Default,
         },
+        knockout_shape: None,
+        knockout_frame: None,
         knockout: false,
         component: None,
     }
@@ -3683,6 +3685,8 @@ fn missing_local_face_is_noted_when_drawing_with_lookup_disabled() {
             bold: false,
             italic: false,
         },
+        knockout_shape: None,
+        knockout_frame: None,
         knockout: false,
         component: None,
     });
@@ -5844,6 +5848,338 @@ fn kicad_mask_sheets_follow_enabled_sides_even_without_openings() {
         let (list, _) = overlays(&read.board, 1.6, "Board");
         for side in ["top", "bottom"] {
             assert!((area(named(&list, &format!("Solder mask {side}"))) - 2000.0).abs() < 0.001);
+        }
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn custom_pad_rings_controls_preserve_specified_copper() {
+    use board_model::InputFormat;
+    // Each README specifies radius 1.2, a diameter-0.5 anchor and, where
+    // present, a diameter-0.3 plated drill (0.025 mm lining on either wall).
+    // We keep these concentric rings even when an exported STEP is invalid.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../kicad-pcb/tests/boards");
+    for width in [0.2_f64, 0.3, 0.4] {
+        for drill in [0.0_f64, 0.3] {
+            let name = format!("copper-rule-ring-w{width}-d{drill}");
+            let bytes = std::fs::read(root.join(format!("{name}.kicad_pcb"))).unwrap();
+            let read = kicad_pcb::KiCad.read(&bytes).unwrap();
+            let (list, _) = super::kicad_overlays(
+                &read.board,
+                &[],
+                1.6,
+                "Board",
+                Copper::Outer,
+                Mask::Conformal,
+            );
+            let bore = if drill > 0.0 { 0.125_f64 } else { 0.0 };
+            let expected = std::f64::consts::PI
+                * ((1.2 + width / 2.0).powi(2) - (1.2 - width / 2.0).powi(2) + 0.25_f64.powi(2)
+                    - bore.powi(2));
+            for side in if drill > 0.0 {
+                &["top", "bottom"][..]
+            } else {
+                &["top"][..]
+            } {
+                let copper = named(&list, &format!("Copper {side}"));
+                assert!((area(copper) - expected).abs() < 0.0015, "{name} {side}");
+                assert_eq!(covers(copper, 110.0, -110.0), drill == 0.0);
+                for angle in 0..36 {
+                    let (s, c) = (f64::from(angle) * 10.0).to_radians().sin_cos();
+                    assert!(covers(copper, 110.0 + 1.2 * c, -110.0 + 1.2 * s));
+                    assert!(!covers(copper, 110.0 + 0.7 * c, -110.0 + 0.7 * s));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn framed_knockout_cuts_ink_from_the_frame_instead_of_fitting_the_letters() {
+    let mut t = text_on(3, "H", 2.0, p(155.15, -113.0));
+    t.knockout = true;
+    t.knockout_frame = Some(square(142.0, -122.0, 158.0, -104.0));
+    let ink = contour(&square(155.0, -114.0, 156.0, -112.0)).unwrap();
+    let result = MultiPolygon::new(knockout(&t, vec![ink]));
+    // Our 16 by 18 mm frame minus the controlled 1 by 2 mm ink rectangle.
+    assert!((result.unsigned_area() - 286.0).abs() < 0.001);
+    use geo::Contains;
+    assert!(result.contains(&geo::Point::new(143.0, -105.0)));
+    assert!(!result.contains(&geo::Point::new(155.5, -113.0)));
+    // Empty ink still leaves the entire native background.
+    let empty = MultiPolygon::new(knockout(&t, vec![]));
+    assert!((empty.unsigned_area() - 288.0).abs() < 0.001);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_table_text_on_mask_cuts_an_opening() {
+    use board_model::InputFormat;
+    let mut board = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/k10-dims-tables.kicad_pcb"
+        ))
+        .unwrap()
+        .board;
+    board
+        .texts
+        .retain(|t| board.layers[t.layer].kind == LayerKind::SolderMask && t.content != "CC0");
+    assert_eq!(board.texts.len(), 8);
+    let draw = |b: &Board, kicad| {
+        overlays_with_system_fonts_and_budget(
+            b,
+            &[],
+            1.51,
+            "Board",
+            Copper::Outer,
+            Mask::Flat,
+            MAX_TEXT_SEGMENTS,
+            MAX_HOLE_VERTICES,
+            MAX_SOLID_FACES,
+            kicad,
+            false,
+            &SystemFonts::default(),
+        )
+        .0
+    };
+    let with_ink = draw(&board, true);
+    let legacy_with_ink = draw(&board, false);
+    board.texts.clear();
+    let borders_only = draw(&board, true);
+    let legacy_without_ink = draw(&board, false);
+    for side in ["top", "bottom"] {
+        let name = format!("Solder mask {side}");
+        let removed = area(named(&borders_only, &name)) - area(named(&with_ink, &name));
+        assert!(removed > 4.0 && removed < 8.0, "{side}: {removed}");
+        // Other formats keep their existing rendering policy.
+        assert_eq!(
+            named(&legacy_with_ink, &name),
+            named(&legacy_without_ink, &name)
+        );
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn qr_knockout_combines_modules_and_caption_on_all_faces() {
+    use board_model::InputFormat;
+    let source = include_str!("../../../kicad-pcb/tests/boards/k10-dims-tables.kicad_pcb");
+    for hide in [false, true] {
+        let source = source.replace("(knockout no)", "(knockout yes)");
+        let source = if hide {
+            source.replace("(hide no)", "(hide yes)")
+        } else {
+            source
+        };
+        let mut b = kicad_pcb::KiCad.read(source.as_bytes()).unwrap().board;
+        b.graphics.clear();
+        b.copper.clear();
+        b.mask_openings.clear();
+        b.texts.retain(|t| t.knockout_shape.is_some());
+        assert_eq!(b.texts.len(), 6);
+        let (list, _) = super::kicad_overlays(&b, &[], 1.51, "Board", Copper::Outer, Mask::Flat);
+        for side in ["top", "bottom"] {
+            for kind in ["Silkscreen", "Copper", "Solder mask"] {
+                let overlay = whole(&list, &format!("{kind} {side}"));
+                let actual = if kind == "Solder mask" {
+                    180.0 * 100.0 - area(&overlay)
+                } else {
+                    area(&overlay)
+                };
+                let expected = if hide {
+                    9.6 * 9.6 - 224.0 * (8.0 / 21.0_f64).powi(2)
+                } else {
+                    81.627004
+                };
+                assert!(
+                    (actual - expected).abs() < 0.03,
+                    "{kind} {side} hide={hide}: {actual} vs {expected}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn qr_rotated_bounds_match_independent_kicad_polygon_probes() {
+    use board_model::InputFormat;
+    let source = include_str!("../../../kicad-pcb/tests/boards/k10-dims-tables.kicad_pcb");
+    for (angle, expected) in [
+        (0, [166.0, -188.428750, 174.0, -178.0]),
+        (90, [166.0, -186.0, 176.428750, -178.0]),
+        (180, [166.0, -186.0, 174.0, -175.571250]),
+        (270, [163.571250, -186.0, 174.0, -178.0]),
+        (37, [164.398198, -187.938882, 175.601802, -176.398198]),
+    ] {
+        let source = source.replace("(at 170 182 0)", &format!("(at 170 182 {angle})"));
+        let mut b = kicad_pcb::KiCad.read(source.as_bytes()).unwrap().board;
+        b.copper.retain(|c| matches!(c, CopperItem::Region { .. }));
+        b.texts.retain(|t| t.content == "CC0");
+        let (list, _) = super::kicad_overlays(&b, &[], 1.51, "Board", Copper::Outer, Mask::Flat);
+        let copper = whole(&list, "Copper top");
+        let mut bounds = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for q in copper["areas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|a| a["outer"].as_array().unwrap())
+        {
+            let (x, y) = (q[0].as_f64().unwrap(), q[1].as_f64().unwrap());
+            bounds = [
+                bounds[0].min(x),
+                bounds[1].min(y),
+                bounds[2].max(x),
+                bounds[3].max(y),
+            ];
+        }
+        for (actual, expected) in bounds.into_iter().zip(expected) {
+            // Raw KiCad text polygons and the STEP stroke approximation differ by
+            // about 0.007 mm at this size; module coordinates use 0.001 mm tests.
+            assert!(
+                (actual - expected).abs() < 0.01,
+                "angle {angle}: {actual} vs {expected}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_table_copper_keeps_measured_text_circles_and_boundary() {
+    use board_model::InputFormat;
+    use geo::{Distance, Euclidean};
+    let board = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/k10-dims-tables.kicad_pcb"
+        ))
+        .unwrap()
+        .board;
+    let (overlays, _) = super::kicad_overlays(
+        &board,
+        &[],
+        board.thickness.unwrap_or(1.6),
+        "board",
+        Copper::Outer,
+        Mask::Conformal,
+    );
+    // Independent STEP measurements: 120 edges per copper face, including
+    // 96 in the table, 20 in the caption and four in the grouped rectangle.
+    // The reference boundary witness was 0.018660 mm from the old text.
+    for (side, x, reference_area) in [
+        ("top", 169.48749104262143, 62.420258544165),
+        ("bottom", 199.48749104262143, 62.420237206283),
+    ] {
+        let copper = overlays
+            .iter()
+            .find(|o| o["name"] == format!("Copper {side}"))
+            .unwrap();
+        let areas = copper["areas"].as_array().unwrap();
+        let mut circles = 0;
+        let mut area = 0.0;
+        let mut gap = f64::INFINITY;
+        for a in areas {
+            let ring = |v: &Value| {
+                LineString::new(
+                    v.as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|p| Coord {
+                            x: p[0].as_f64().unwrap(),
+                            y: p[1].as_f64().unwrap(),
+                        })
+                        .collect(),
+                )
+            };
+            let exterior = ring(&a["outer"]);
+            gap = gap.min(Euclidean.distance(&geo::Point::new(x, -169.8611587667078), &exterior));
+            let holes: Vec<_> = a["holes"].as_array().unwrap().iter().map(ring).collect();
+            area += Polygon::new(exterior, holes).unsigned_area();
+            circles += a["outer_arcs"].as_array().map_or(0, Vec::len);
+            circles += a["holes_arcs"]
+                .as_array()
+                .map_or(0, |h| h.iter().map(|h| h.as_array().unwrap().len()).sum());
+        }
+        assert_eq!(circles, 120, "{side}");
+        assert!(gap < 0.002, "{side}: {gap}");
+        assert!(
+            (area / reference_area - 1.0).abs() < 0.005,
+            "{side}: {area}"
+        );
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_mask_table_text_uses_the_measured_hole_boundary() {
+    use board_model::InputFormat;
+    use geo::{Distance, Euclidean};
+    let board = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/k10-dims-tables.kicad_pcb"
+        ))
+        .unwrap()
+        .board;
+    let (overlays, _) = super::kicad_overlays(
+        &board,
+        &[],
+        board.thickness.unwrap_or(1.6),
+        "board",
+        Copper::Outer,
+        Mask::Conformal,
+    );
+    // Independent STEP witness on the rounded top of the 2 in R2C1.
+    // Preparing solid ink instead of a mask hole leaves this 0.016853 mm away.
+    for (side, x) in [("top", 229.4999995), ("bottom", 259.4999995)] {
+        let mask = overlays
+            .iter()
+            .find(|o| o["name"] == format!("Solder mask {side}"))
+            .unwrap();
+        let circles: usize = mask["areas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| {
+                a["outer_arcs"].as_array().map_or(0, Vec::len)
+                    + a["holes_arcs"].as_array().map_or(0, |holes| {
+                        holes
+                            .iter()
+                            .map(|h| h.as_array().unwrap().len())
+                            .sum::<usize>()
+                    })
+            })
+            .sum();
+        assert_eq!(circles, 118, "{side}");
+        for witness in [
+            geo::Point::new(x, -170.01296598657285),
+            geo::Point::new(x - 0.0125091801193, -169.86110021588766),
+        ] {
+            let gap = mask["areas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|a| a["holes"].as_array().unwrap())
+                .map(|h| {
+                    let ring = LineString::new(
+                        h.as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|p| Coord {
+                                x: p[0].as_f64().unwrap(),
+                                y: p[1].as_f64().unwrap(),
+                            })
+                            .collect(),
+                    );
+                    Euclidean.distance(&witness, &ring)
+                })
+                .fold(f64::INFINITY, f64::min);
+            assert!(gap < 0.002, "{side}: {gap}");
         }
     }
 }
