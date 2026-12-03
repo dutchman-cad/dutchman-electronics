@@ -158,6 +158,7 @@ struct Reader {
     step: bool,
     layers: Vec<Layer>,
     by_name: HashMap<String, usize>,
+    mapped_layers: std::collections::HashSet<usize>,
     nets: HashMap<i64, String>,
     tally: Tally,
     copper: Vec<CopperItem>,
@@ -355,7 +356,8 @@ impl Reader {
             .is_some_and(|x| matches!(x.str_at(0), Some("yes") | Some("solid")))
             || n.is_yes("fill");
         match kind_of {
-            Some(LayerKind::Silkscreen) => {
+            Some(LayerKind::Silkscreen | LayerKind::Paste)
+                if kind_of == Some(LayerKind::Silkscreen) || self.mapped_layers.contains(&layer) => {
                 let owner = owner.map(str::to_string);
                 // A filled circle or polygon (rectangles are polygons) is an area, with its
                 // stroke drawn round its edge when it has one, as on copper; any other shape is
@@ -681,10 +683,15 @@ impl Reader {
             );
             return;
         };
-        if !matches!(
+        let supported = matches!(
             self.layers.get(layer).map(|l| l.kind),
-            Some(LayerKind::Silkscreen) | Some(LayerKind::Copper)
-        ) {
+            Some(LayerKind::Silkscreen | LayerKind::Copper)
+        ) || (self.mapped_layers.contains(&layer)
+            && matches!(
+                self.layers.get(layer).map(|l| l.kind),
+                Some(LayerKind::Paste | LayerKind::SolderMask)
+            ));
+        if !supported {
             self.tally.add(
                 Severity::Dropped,
                 format!(
@@ -2187,7 +2194,12 @@ fn board_variants(root: &Node, entries: &[FootprintVariant], tally: &mut Tally) 
     variants
 }
 
-pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
+pub fn read(
+    mut root: Node,
+    variables: &Variables,
+    step: bool,
+    mapping: &board_model::LayerMap,
+) -> Result<ReadOutcome, board_model::ReadError> {
     let absurd = crate::sexpr::limit_numbers(&mut root);
     let root = &root;
     let mut tally = Tally::default();
@@ -2224,7 +2236,7 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
             ),
             None => "This board file has no version, so we cannot tell which KiCad saved it. We read KiCad 9 and 10 boards: open it in KiCad 9 or 10, save it, and convert again.".to_string(),
         };
-        return ReadOutcome {
+        return Ok(ReadOutcome {
             board: Board {
                 name,
                 ..Board::default()
@@ -2234,11 +2246,32 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
                 message: what,
             }],
             ..ReadOutcome::default()
-        };
+        });
     }
 
     let mut layers = read_layers(root);
     let (thickness, stack) = read_stack(root, &mut layers, &mut tally);
+    let mut mapping_notes = Vec::new();
+    let shown = shown_layer_names(root);
+    let mut canonical = mapping.clone();
+    for (name, _) in &mut canonical.0 {
+        if !layers.iter().any(|l| l.name == *name) {
+            let matches: Vec<_> = shown
+                .iter()
+                .filter(|(_, alias)| alias.as_str() == name.as_str())
+                .collect();
+            if let [(key, _)] = matches.as_slice() {
+                *name = key.as_str().to_string();
+            }
+        }
+    }
+    let resolved = canonical.resolve(&layers, &mut mapping_notes)?;
+    let mapped_layers = resolved.iter().map(|(index, _)| *index).collect();
+    for (index, target) in resolved {
+        if let Some(layer) = layers.get_mut(index) {
+            *layer = target;
+        }
+    }
     let by_name = layers
         .iter()
         .enumerate()
@@ -2260,6 +2293,7 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
         step,
         layers,
         by_name,
+        mapped_layers,
         nets,
         tally,
         copper: Vec::new(),
@@ -2381,18 +2415,89 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
     for (text, (raw, owner, layer)) in r.texts.iter_mut().zip(&r.sources) {
         text.content = resolver.resolve(raw, *owner, layer);
     }
+    if !mapping.0.is_empty() {
+        let mut retained = Vec::new();
+        for item in r.copper {
+            let graphic =
+                match &item {
+                    CopperItem::Track {
+                        layer,
+                        from,
+                        to,
+                        width,
+                        ..
+                    } if r.layers.get(*layer).is_some_and(|l| {
+                        !matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
+                    }) =>
+                    {
+                        Some(Graphic::Line {
+                            layer: *layer,
+                            from: *from,
+                            to: *to,
+                            width: *width,
+                            owner: None,
+                        })
+                    }
+                    CopperItem::TrackArc {
+                        layer,
+                        center,
+                        radius,
+                        start_deg,
+                        end_deg,
+                        width,
+                        ..
+                    } if r.layers.get(*layer).is_some_and(|l| {
+                        !matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
+                    }) =>
+                    {
+                        Some(Graphic::Arc {
+                            layer: *layer,
+                            center: *center,
+                            radius: *radius,
+                            start_deg: *start_deg,
+                            end_deg: *end_deg,
+                            width: *width,
+                            owner: None,
+                        })
+                    }
+                    CopperItem::Region {
+                        layer,
+                        contour,
+                        holes,
+                    } if r.layers.get(*layer).is_some_and(|l| {
+                        !matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
+                    }) =>
+                    {
+                        Some(Graphic::Area {
+                            layer: *layer,
+                            contour: contour.clone(),
+                            holes: holes.clone(),
+                            owner: None,
+                        })
+                    }
+                    _ => None,
+                };
+            if let Some(graphic) = graphic {
+                r.graphics.push(graphic);
+            } else {
+                retained.push(item);
+            }
+        }
+        r.copper = retained;
+    }
     let variants = board_variants(root, &r.variant_entries, &mut r.tally);
     let mut appearance_notes = Vec::new();
     let appearance = crate::appearance::read(root, &mut appearance_notes);
     let mut notes = r.tally.into_notes();
     notes.extend(appearance_notes);
+    notes.extend(mapping_notes);
     notes.extend(resolver.notes());
     notes.sort_by_key(|n| match n.severity {
         Severity::Dropped => 0,
         Severity::Warning => 1,
         Severity::Info => 2,
     });
-    ReadOutcome {
+    Ok(ReadOutcome {
         board: Board {
             name,
             thickness,
@@ -2412,7 +2517,7 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
         notes,
         models: Vec::new(),
         fonts: r.fonts_used,
-    }
+    })
 }
 
 #[cfg(test)]

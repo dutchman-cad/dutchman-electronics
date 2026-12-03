@@ -730,6 +730,7 @@ struct TextCounts {
 #[derive(Default)]
 struct SideFaces {
     masked: Pile,
+    paste: Pile,
     bare: Pile,
     pads: Pile,
     /// The mask openings of the bare pads: each pad grown by the mask expansion.
@@ -1851,7 +1852,11 @@ fn overlays_with_system_fonts_and_budget(
     for t in board.texts.iter().take(MAX_ITEMS) {
         let pile = match board.layers.get(t.layer).map(|x| (x.kind, x.side)) {
             Some((LayerKind::Silkscreen, Some(Side::Top))) => &mut top.silk,
+            Some((LayerKind::SolderMask, Some(Side::Top))) => &mut top.opening,
+            Some((LayerKind::Paste, Some(Side::Top))) => &mut top.paste,
             Some((LayerKind::Silkscreen, Some(Side::Bottom))) => &mut bottom.silk,
+            Some((LayerKind::SolderMask, Some(Side::Bottom))) => &mut bottom.opening,
+            Some((LayerKind::Paste, Some(Side::Bottom))) => &mut bottom.paste,
             Some((LayerKind::Copper, Some(Side::Top))) => &mut top.masked,
             Some((LayerKind::Copper, Some(Side::Bottom))) => &mut bottom.masked,
             Some((LayerKind::Copper, None)) => {
@@ -2017,7 +2022,11 @@ fn overlays_with_system_fonts_and_budget(
         };
         let pile = match board.layers.get(l).map(|x| (x.kind, x.side)) {
             Some((LayerKind::Silkscreen, Some(Side::Top))) => &mut top.silk,
+            Some((LayerKind::SolderMask, Some(Side::Top))) => &mut top.opening,
+            Some((LayerKind::Paste, Some(Side::Top))) => &mut top.paste,
             Some((LayerKind::Silkscreen, Some(Side::Bottom))) => &mut bottom.silk,
+            Some((LayerKind::SolderMask, Some(Side::Bottom))) => &mut bottom.opening,
+            Some((LayerKind::Paste, Some(Side::Bottom))) => &mut bottom.paste,
             Some((LayerKind::Copper, Some(Side::Top))) => &mut top.masked,
             Some((LayerKind::Copper, Some(Side::Bottom))) => &mut bottom.masked,
             Some((LayerKind::Copper, None)) => {
@@ -2462,6 +2471,18 @@ fn overlays_with_system_fonts_and_budget(
                 finish,
                 (pads.color.to_string(), pads.finish),
             ));
+            if !f.paste.polygons.is_empty() || !f.paste.outlined.is_empty() {
+                built.push(plain(
+                    format!("Paste {side}"),
+                    "paste",
+                    None,
+                    copper_thickness + mask_coat,
+                    flat_silk,
+                    0.015,
+                    f.paste.union().difference_fast(&drilled),
+                    ("#b0b0b0".into(), COPPER_FINISH),
+                ));
+            }
             for (name, lift, flat_lift, shape) in [
                 (
                     format!("Silkscreen {side}"),

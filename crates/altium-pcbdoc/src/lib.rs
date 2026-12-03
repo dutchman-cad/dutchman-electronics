@@ -127,6 +127,14 @@ impl InputFormat for Altium {
     }
 
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
+        self.read_mapped(bytes, &board_model::LayerMap::default())
+    }
+
+    fn read_mapped(
+        &self,
+        bytes: &[u8],
+        mapping: &board_model::LayerMap,
+    ) -> Result<ReadOutcome, ReadError> {
         let streams = list_streams(bytes)?;
         let (bytes, repaired) = container::normalized(bytes);
         let mut container = cfb::CompoundFile::open(Cursor::new(bytes.as_ref()))
@@ -228,6 +236,7 @@ impl InputFormat for Altium {
                 .map(|r| r.get("NAME").unwrap_or_default().trim().to_string())
                 .collect();
         }
+        layers.apply_mapping(mapping, &mut notes)?;
         let mut copper = Vec::new();
         let mut graphics = Vec::new();
         let mut drills = Vec::new();
