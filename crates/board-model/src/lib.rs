@@ -886,7 +886,8 @@ pub struct EmbeddedModel {
     pub id: String,
     /// The model's file name as the board gives it, e.g. "box-1608.step".
     pub name: String,
-    /// The STEP file itself.
+    /// The unpacked file bytes (usually STEP; the package writer negotiates other formats).
+    /// The historical field name is retained for compatibility.
     pub step: Vec<u8>,
 }
 

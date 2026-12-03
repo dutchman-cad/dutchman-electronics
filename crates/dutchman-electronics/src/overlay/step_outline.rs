@@ -216,7 +216,7 @@ impl Ring<'_> {
     /// grown as far as it qualifies; the edge after a circle is always a line. A circle that
     /// reaches the end of the ring may run on over the lines the ring began with, but not past
     /// the kept position `seam` (where the chord pass started) when it is known.
-    fn edges(&self, kept: &[usize], seam: Option<usize>) -> Option<Vec<Edge>> {
+    fn edges(&self, kept: &[usize], seam: Option<usize>, outline_font: bool) -> Option<Vec<Edge>> {
         let last = kept.len().checked_sub(1)?;
         let n = self.points.len();
         // Kept position `i` as a ring index; past `last` it wraps onto the ring's start.
@@ -236,7 +236,16 @@ impl Ring<'_> {
                 Edge::Line(_) => None,
             });
             let over = first_arc.unwrap_or(0);
-            let limit = last + seam.map_or(over, |s| over.min(s));
+            // Closed TrueType curves retain a straight edge before the first arc and
+            // before the chord seam. Stroke text keeps its measured inclusive stops.
+            let limit = last
+                + if outline_font {
+                    seam.map_or(over.saturating_sub(1), |s| {
+                        over.saturating_sub(1).min(s.saturating_sub(1))
+                    })
+                } else {
+                    seam.map_or(over, |s| over.min(s))
+                };
             let mut best = None;
             let mut b = a + MIN_VERTICES - 1;
             while b <= limit && b - a <= MAX_RUN {
@@ -457,14 +466,19 @@ fn chorded(ring: &LineString, hole: bool, knockout: bool) -> Option<Chorded> {
 /// A chorded ring (every vertex kept, starting where the circle pass starts) as KiCad's STEP
 /// writer writes it, counter-clockwise. `seam` is where the chord pass started in it, when
 /// known. `None` when it is degenerate.
-fn circled(points: &[Coord], seam: Option<usize>, geometry: &Geometry) -> Option<Vec<Coord>> {
+fn circled(
+    points: &[Coord],
+    seam: Option<usize>,
+    geometry: &Geometry,
+    outline_font: bool,
+) -> Option<Vec<Coord>> {
     let n = points.len();
     if !(3..=MAX_RING).contains(&n) {
         return None;
     }
     let kept: Vec<usize> = (0..=n).collect();
     let ring = Ring { points };
-    let edges = ring.edges(&kept, seam)?;
+    let edges = ring.edges(&kept, seam, outline_font)?;
     let mut out = draw(&ring, &edges, geometry)?;
     // A ring that its circles would make cross itself (a drill leaving a sliver of a stroke)
     // is written with straight edges only (the drilled "J" of our CC0 silk-clip-drill board).
@@ -491,7 +505,7 @@ fn written(
     geometry: &Geometry,
 ) -> Option<Vec<Coord>> {
     let c = chorded(ring, hole, knockout)?;
-    circled(&c.points, c.seam, geometry)
+    circled(&c.points, c.seam, geometry, false)
 }
 
 /// A ring of a drill-cut piece in KiCad's direction, starting at the circle-pass start of the
@@ -591,6 +605,97 @@ pub(super) fn step_outline(
     drills: &MultiPolygon,
     geometry: &Geometry,
 ) -> MultiPolygon {
+    prepare(shape, knockout, drills, geometry, false)
+}
+
+/// TrueType uses the same thresholds and start, with exclusive stops over the seam.
+pub(super) fn font_outline(
+    shape: &MultiPolygon,
+    knockout: bool,
+    drills: &MultiPolygon,
+    geometry: &Geometry,
+) -> MultiPolygon {
+    prepare(shape, knockout, drills, geometry, true)
+}
+
+/// Counter bridges leave a vertex where the leftward ray from a counter's leftmost
+/// point meets another boundary. We retain that triangulation seam before chording:
+/// it can replace a nearby curve sample even though the bridge itself cancels out.
+fn counter_seams(polygon: &Polygon) -> Polygon {
+    let rings: Vec<_> = std::iter::once(polygon.exterior())
+        .chain(polygon.interiors())
+        .collect();
+    let count = rings
+        .iter()
+        .try_fold(0usize, |n, r| n.checked_add(r.0.len()));
+    if count.is_none_or(|n| n > MAX_RING) || polygon.interiors().len() > MAX_RUN {
+        return polygon.clone();
+    }
+    let mut seams = Vec::new();
+    for (hole, ring) in rings.iter().enumerate().skip(1) {
+        let Some(left) = ring
+            .0
+            .iter()
+            .min_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)))
+        else {
+            continue;
+        };
+        let mut nearest: Option<(usize, usize, Coord)> = None;
+        for (target, boundary) in rings.iter().enumerate() {
+            if target == hole {
+                continue;
+            }
+            for (edge, pair) in boundary.0.windows(2).enumerate() {
+                let (Some(a), Some(b)) = (pair.first(), pair.last()) else {
+                    continue;
+                };
+                if (a.y > left.y) == (b.y > left.y) {
+                    continue;
+                }
+                let x = a.x + (left.y - a.y) / (b.y - a.y) * (b.x - a.x);
+                if x < left.x && nearest.is_none_or(|(_, _, q)| x > q.x) {
+                    nearest = Some((target, edge, Coord { x, y: left.y }));
+                }
+            }
+        }
+        if let Some(seam) = nearest {
+            seams.push(seam);
+        }
+    }
+    let mut split = rings.iter().enumerate().map(|(target, ring)| {
+        let mut points = Vec::new();
+        for (edge, pair) in ring.0.windows(2).enumerate() {
+            let (Some(a), Some(b)) = (pair.first(), pair.last()) else {
+                continue;
+            };
+            points.push(*a);
+            let mut cuts: Vec<_> = seams
+                .iter()
+                .filter(|(r, e, q)| {
+                    *r == target && *e == edge && length(*q, *a) > 1e-9 && length(*q, *b) > 1e-9
+                })
+                .map(|(_, _, q)| *q)
+                .collect();
+            cuts.sort_by(|p, q| length(*a, *p).total_cmp(&length(*a, *q)));
+            cuts.dedup();
+            points.extend(cuts);
+        }
+        points.extend(ring.0.last().copied());
+        LineString::from(points)
+    });
+    let Some(exterior) = split.next() else {
+        return polygon.clone();
+    };
+    Polygon::new(exterior, split.collect())
+}
+
+fn prepare(
+    shape: &MultiPolygon,
+    knockout: bool,
+    drills: &MultiPolygon,
+    geometry: &Geometry,
+    outline_font: bool,
+) -> MultiPolygon {
     let finite = |r: &LineString| r.0.iter().all(|p| p.x.is_finite() && p.y.is_finite());
     if !shape
         .0
@@ -601,7 +706,9 @@ pub(super) fn step_outline(
         return shape.clone();
     }
     let mut polygons = Vec::new();
-    for p in &shape.0 {
+    for original in &shape.0 {
+        let seamed = outline_font.then(|| counter_seams(original));
+        let p = seamed.as_ref().unwrap_or(original);
         let exterior = chorded(p.exterior(), false, knockout);
         let holes: Vec<Option<Chorded>> = p
             .interiors()
@@ -618,7 +725,7 @@ pub(super) fn step_outline(
             None => Vec::new(),
         };
         let written = |ring: Option<Chorded>, original: &LineString, hole: bool| {
-            ring.and_then(|r| circled(&r.points, r.seam, geometry))
+            ring.and_then(|r| circled(&r.points, r.seam, geometry, outline_font))
                 .map(|mut r| {
                     if hole {
                         r.reverse();
@@ -1098,6 +1205,14 @@ mod tests {
     /// started, with the circle pass started at kept position `start` (`None`: where KiCad starts
     /// it).
     fn circles_of(kept: &[(f64, f64)], start: Option<usize>) -> Vec<Ends> {
+        circles_of_profile(kept, start, false)
+    }
+
+    fn circles_of_profile(
+        kept: &[(f64, f64)],
+        start: Option<usize>,
+        outline_font: bool,
+    ) -> Vec<Ends> {
         let points: Vec<Coord> = kept.iter().map(|&(x, y)| Coord { x, y }).collect();
         let chorded = match start {
             None => from_seam(points),
@@ -1112,7 +1227,7 @@ mod tests {
             points: &chorded.points,
         };
         let all: Vec<usize> = (0..=chorded.points.len()).collect();
-        let edges = ring.edges(&all, chorded.seam).unwrap();
+        let edges = ring.edges(&all, chorded.seam, outline_font).unwrap();
         let first = |e: &Edge| match e {
             Edge::Line(k) | Edge::Arc { from: k, .. } => ring.at(*k).unwrap(),
         };
@@ -1179,7 +1294,7 @@ mod tests {
                 let scope = arcs::Scope::new();
                 let draw = || {
                     let c = from_seam(kept.iter().map(|&(x, y)| Coord { x, y }).collect());
-                    circled(&c.points, c.seam, &geometry()).unwrap()
+                    circled(&c.points, c.seam, &geometry(), false).unwrap()
                 };
                 let points = if worker {
                     let (points, capture) = std::thread::scope(|threads| {
@@ -1279,7 +1394,7 @@ mod tests {
         assert_eq!(c.points.len(), 36);
         let r = Ring { points: &c.points };
         let edges = r
-            .edges(&(0..=c.points.len()).collect::<Vec<_>>(), c.seam)
+            .edges(&(0..=c.points.len()).collect::<Vec<_>>(), c.seam, false)
             .unwrap();
         // The broad lower circle in KiCad's STEP: measured center, radius, and both ends.
         assert!(edges.iter().enumerate().any(|(i, edge)| {
@@ -1350,6 +1465,85 @@ mod tests {
         assert!((measured.x - 117.74731066139).abs() < 1e-5);
         assert!((measured.y + 107.895332).abs() < 1e-5);
         assert!((measured.r - 1.093149378358).abs() < 1e-5);
+    }
+
+    #[test]
+    fn truetype_circles_leave_a_line_before_the_first_arc_and_chord_seam() {
+        // Kept counter vertices of the CC0 embedded-font-probe bold o at 1 mm.
+        // KiCad's STEP has arcs 23 -> 2 and 8 -> 14. The inclusive stroke
+        // stop also fits 20 -> 23, leaving two arcs adjacent across the seam.
+        let points = [
+            (150.376347, -235.800660),
+            (150.339432, -235.821147),
+            (150.308051, -235.856660),
+            (150.286529, -235.900629),
+            (150.272326, -235.957932),
+            (150.267079, -236.032027),
+            (150.272326, -236.106122),
+            (150.286529, -236.163424),
+            (150.308051, -236.207393),
+            (150.339432, -236.242907),
+            (150.376347, -236.263393),
+            (150.420769, -236.270408),
+            (150.465671, -236.263366),
+            (150.502792, -236.242854),
+            (150.534159, -236.207393),
+            (150.555715, -236.163420),
+            (150.569937, -236.106117),
+            (150.575191, -236.032027),
+            (150.569937, -235.957937),
+            (150.555715, -235.900634),
+            (150.534159, -235.856660),
+            (150.502792, -235.821199),
+            (150.465671, -235.800687),
+            (150.420769, -235.793646),
+        ];
+        let expected = [(points[23], points[2]), (points[8], points[14])];
+        assert!(same_circles(
+            &circles_of_profile(&points, None, true),
+            &expected
+        ));
+        assert!(!same_circles(&circles_of(&points, None), &expected));
+
+        // At 1.333333 mm the reference stops the last arc at 23, immediately
+        // before the chord seam (0). Inclusive stops instead extend it to 0.
+        let larger = points.map(|(x, y)| ((x - 150.0) * 1.333333, (y + 236.0) * 1.333333));
+        let expected = [(larger[11], larger[14]), (larger[20], larger[23])];
+        assert!(same_circles(
+            &circles_of_profile(&larger, None, true),
+            &expected
+        ));
+        assert!(!same_circles(&circles_of(&larger, None), &expected));
+    }
+
+    #[test]
+    fn text_counter_bridge_seam_precedes_the_chord_pass() {
+        // Left edge of the CC0 5 mm italic o, and its counter's leftmost point.
+        // The measured effective polygon splits the outgoing edge at the counter's
+        // height. Chording then keeps the split instead of the nearby curve sample.
+        let a = (150.78262162962832, -377.0774984803587);
+        let sample = (150.7814285547396, -376.6707728432859);
+        let b = (150.85576587578507, -376.1601360781577);
+        let y = -376.6536894499798;
+        let exterior = ring(&[a, sample, b, (154.0, b.1), (154.0, a.1)]);
+        let counter = ring(&[(151.43756858195982, y), (152.0, y + 0.1), (152.0, y - 0.1)]);
+        let polygon = Polygon::new(exterior, vec![counter]);
+        let split = counter_seams(&polygon);
+        let seam = split.exterior().0.iter().find(|p| p.y == y).unwrap();
+        assert!(seam.x > sample.0 && seam.x < b.0);
+        let points = [
+            Coord { x: a.0, y: a.1 },
+            Coord {
+                x: sample.0,
+                y: sample.1,
+            },
+            *seam,
+            Coord { x: b.0, y: b.1 },
+        ];
+        assert!(chord_distance(points[1], points[0], points[2]) < CHORD);
+        assert!(chord_distance(points[2], points[0], points[3]) >= CHORD);
+        assert_eq!(split.interiors(), polygon.interiors());
+        assert_eq!(counter_seams(&split), split);
     }
 
     #[test]
