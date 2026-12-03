@@ -16,6 +16,8 @@ We record large-board conversion time and peak memory in [the performance measur
 
 It comes with Dutchman from 0.4.0 on, and is kept in its own repository. It is not part of cadmpeg: cadmpeg reads mechanical CAD, this reads electronics.
 
+For what we read and the measured differences, see the [format support guide](docs/support/README.md).
+
 ## Install
 
 Dutchman 0.4.0 and later include this module, so installing Dutchman is enough. To run a newer module on its own, use the Windows, macOS and Linux downloads and follow [INSTALL.md](INSTALL.md).
