@@ -599,7 +599,7 @@ struct Pile {
     polygons: Vec<Polygon>,
     /// Letter outlines of TrueType texts: drawn like `polygons`, but not thinned.
     outlined: Vec<Polygon>,
-    /// Raw KiCad silkscreen text strokes, united and then simplified as KiCad's STEP
+    /// Raw KiCad silkscreen text and graphic strokes, united and simplified as KiCad's STEP
     /// writer does (`step_outline`) before they join `polygons`.
     strokes: Vec<Polygon>,
     /// TrueType ink uses exclusive circle stops at the STEP seam.
@@ -2137,7 +2137,7 @@ fn overlays_with_system_fonts_and_budget(
                     .get(l)
                     .is_some_and(|l| l.kind == LayerKind::Silkscreen)
             {
-                silk::stroke(&geometry, *from, *to, *width)
+                silk::raw_stroke(*from, *to, *width)
             } else {
                 geometry.stroke(*from, *to, *width)
             }
@@ -2169,7 +2169,17 @@ fn overlays_with_system_fonts_and_budget(
         {
             unusable = unusable.saturating_add(1);
         }
-        pile.polygons.extend(shapes);
+        if kicad
+            && matches!(g, Graphic::Line { .. })
+            && board
+                .layers
+                .get(l)
+                .is_some_and(|l| l.kind == LayerKind::Silkscreen)
+        {
+            pile.strokes.extend(shapes);
+        } else {
+            pile.polygons.extend(shapes);
+        }
     }
 
     for opening in board.mask_openings.iter().take(opening_budget) {
