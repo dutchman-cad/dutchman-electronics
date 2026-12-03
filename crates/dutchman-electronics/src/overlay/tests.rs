@@ -5256,3 +5256,76 @@ fn stroke_and_fill_openings_cut_mask_and_ink_and_finish_copper() {
         }
     }
 }
+
+#[cfg(feature = "kicad")]
+#[test]
+fn custom_half_disk_mask_rims_match_step_faces() {
+    // KiCad 10.0.8 STEP faces of our CC0 fixtures split the outer half-disk
+    // rims: U1/U3/U4 into two circles, and the turned U2 into three.
+    for (bytes, expected, half_disk_circles) in [
+        (
+            include_bytes!("../../../kicad-pcb/tests/boards/pad-arcs.kicad_pcb").as_slice(),
+            [23, 16],
+            [5, 4],
+        ),
+        (
+            include_bytes!("../../../kicad-pcb/tests/boards/k10-all-features.kicad_pcb").as_slice(),
+            [23, 10],
+            [2, 0],
+        ),
+    ] {
+        let board = kicad_pcb::read_for_step(bytes, &kicad_pcb::Variables::default())
+            .unwrap()
+            .board;
+        let (drawn, _) = super::kicad_overlays(
+            &board,
+            &[],
+            board.thickness.unwrap_or(1.6),
+            "Board",
+            Copper::Outer,
+            Mask::Conformal,
+        );
+        for ((side, count), half_disks) in ["top", "bottom"]
+            .into_iter()
+            .zip(expected)
+            .zip(half_disk_circles)
+        {
+            let mask = drawn
+                .iter()
+                .find(|o| o["kind"] == "mask" && o["side"] == side)
+                .unwrap();
+            let arcs: Vec<_> = mask["areas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|area| {
+                    area["outer_arcs"].as_array().into_iter().flatten().chain(
+                        area["holes_arcs"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .flat_map(|h| h.as_array().into_iter().flatten()),
+                    )
+                })
+                .collect();
+            assert_eq!(arcs.len(), count, "{side}");
+            let outer_half_disks = arcs
+                .iter()
+                .filter(|arc| {
+                    let radius = arc["radius"].as_f64().unwrap();
+                    let x = arc["center"][0].as_f64().unwrap();
+                    if expected[1] == 16 {
+                        (1.48..1.51).contains(&radius)
+                            && [106.0, 144.0, 150.0].iter().any(|cx| (x - cx).abs() < 0.02)
+                    } else {
+                        (1.18..1.21).contains(&radius) && (x - 140.0).abs() < 0.02
+                    }
+                })
+                .count();
+            assert_eq!(
+                outer_half_disks, half_disks,
+                "{side}: fitted outer half-disks"
+            );
+        }
+    }
+}
