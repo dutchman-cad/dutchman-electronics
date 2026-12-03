@@ -1,6 +1,6 @@
 [package]
 name = "dutchman-electronics"
-description = "Dutchman Electronics: the command Dutchman runs to read circuit boards (Altium .PcbDoc and KiCad .kicad_pcb) into a neutral board model"
+description = "Dutchman Electronics: the command Dutchman runs to read circuit boards (Altium .PcbDoc, KiCad .kicad_pcb, tscircuit and Gerber X2 fab outputs) into a neutral board model"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,6 +18,7 @@ board-step = { path = "../board-step" }
 altium-pcbdoc = { path = "../altium-pcbdoc", optional = true }
 kicad-pcb = { path = "../kicad-pcb", optional = true }
 tscircuit-json = { path = "../tscircuit-json", optional = true }
+gerber = { path = "../gerber", optional = true }
 # Writes the JSON replies Dutchman reads (info, detect, and later the parts manifest).
 # MIT or Apache-2.0.
 serde_json = "1"
@@ -51,11 +52,12 @@ default-features = false
 features = ["std"]
 
 [features]
-default = ["altium", "kicad", "tscircuit"]
+default = ["altium", "kicad", "tscircuit", "gerber"]
 # One feature per input format, so a build can leave a format out.
 altium = ["dep:altium-pcbdoc"]
 kicad = ["dep:kicad-pcb"]
 tscircuit = ["dep:tscircuit-json", "dep:ureq"]
+gerber = ["dep:gerber"]
 
 [lints]
 workspace = true
@@ -68,3 +70,12 @@ sha2 = "0.10"
 name = "altium-via-drills"
 test = true
 required-features = ["altium"]
+
+[[example]]
+name = "stress"
+test = true
+
+# Checks local links and anchors across the repository's Markdown.
+[[test]]
+name = "doc_links"
+path = "../../tools/check_doc_links.rs"

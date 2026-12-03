@@ -69,21 +69,27 @@ We classify every baseline failure as follows:
   in step 11, one in step 13). The remaining extra is pad SQH's 0.700 mm square
   hole at (39.600, 4.900), recorded in README step 15. The reference's 17 matched
   centers account for the mounting holes, headers, M3/M4, TMB, DIR, two slots,
-  and the round cutout; SQH is absent. We retain SQH as an export discrepancy,
-  not a reader fix. The original raw reports give no coordinates for unmatched
+  and the round cutout; SQH is absent. We report SQH as an export limitation.
+  The original raw reports give no coordinates for unmatched
   openings; the updated reports retain those bounds and reader-derived via
   metadata so the next run can verify every individual exclusion.
 - **Export scope:** the contributor used File > Export > STEP 3D in Altium
   26.12.2, Export Folded Board on (0%), Skip Free / Hidden 3D Bodies off,
   Export As Single Part off, Components With 3D Bodies: Export All,
   3D Bodies: Export both, **Pad Holes: Export All**, Component Suffix: None.
-  There is no via-hole option in the recorded dialog. Despite Export All for
+  Pad Holes offers only **Export All** and **Export Selected**; there is no
+  via-hole option in the recorded dialog (confirmed by the board author in #248).
+  Despite Export All for
   pad holes, these files omit via drills and SQH. We ignore only isolated
   circular openings whose center and diameter agree within 0.001 mm with a
   reader-identified via, and only if no reference opening intersects them.
   We report these as **“via holes not in Altium's export”**, with side, count,
-  and coordinates. Pad holes, cutouts, and any reference via opening remain
-  measured. We keep all holes in the actual package.
+  and coordinates. We apply the same intersection safeguard to reader-identified
+  square pad holes, verifying center and the full rotated square boundary within
+  0.001 mm. We report **“square pad holes not in Altium's export”** with side,
+  count, center, side length, and rotation. Round pad holes, slots, cutouts, and
+  any intersecting reference opening remain measured. We keep all holes in the
+  actual package.
 - **Bottom local frames:** `one-bottom-resistor` R1 and `all-features` R11/R12,
   C8–C15 (ten bodies) use different model frames. The one-resistor README gives
   center (25,15), a 1.600 × 0.800 box, zero standoff, height 0.450, then flips
@@ -122,7 +128,23 @@ rows are removed, and no passing rows become failures. Totals change from
 244 PASS / 137 FAIL to 271 PASS / 6 FAIL. The six remaining failures are the
 two cap boundaries, two opening counts, and two unmatched SQH openings on
 `all-features`: reference 17 openings versus package 18 per face. SQH spans
-X=39.249999..39.950000, Y=4.550000..5.250001 mm. We retain this pad hole.
+X=39.249999..39.950000, Y=4.550000..5.250001 mm.
+
+### Square pad hole correction
+
+We now exclude SQH from the normalized comparison only after verifying its
+reader identity, square geometry and absence in each reference cap, just as
+we verify absent vias. The raw report still measures every hole. The real
+`all-features.step` regression drills the README's 0.700 mm square at
+(39.600, 4.900) into a copy of the reference solid and checks both caps,
+opening counts, and exclusion notes. Present or malformed reference openings
+remain failures rather than exclusions.
+
+With this correction the `altium-bodies` comparison measures **20 of 20 board
+solids** and all **39 component bodies** passing. On `all-features` the worst
+remaining board difference is 0.000994 mm (an opening's XY size), with 45 via
+holes and the 0.700 mm square hole reported as not in Altium's export. The
+19-of-20 result above predates this change.
 
 The bottom R1 export has an identity rotation and local origin at approximately
 (24.999996, 15.000001, -2.050000) mm before the board-origin shift. Our
@@ -137,9 +159,9 @@ conventions already established by the asymmetric and turned-body fixtures.
 Neither reader code nor package bytes change.
 
 We compare every test board with a same-name STEP export (currently 20 pairs).
-The artifact retains raw-coordinate measurements, reader replies, via drill
-metadata, normalized results, and the module SHA-256. Geometry differences do
-not fail the job; tool errors do. Copper, solder mask, silkscreen, and plating
+The artifact retains raw-coordinate measurements, reader replies, via and
+square pad drill metadata, normalized results, and the module SHA-256.
+Geometry differences do not fail the job; tool errors do. Copper, solder mask, silkscreen, and plating
 are outside these exports' scope.
 
 ## Initial export observations

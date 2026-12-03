@@ -232,7 +232,10 @@ fn read_says_why_an_older_kicad_file_is_refused() -> Result<(), Box<dyn std::err
     let dir = std::env::temp_dir().join(format!("de-read-old-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let board = dir.join("old.kicad_pcb");
-    std::fs::write(&board, "(kicad_pcb (version 20211014) (generator pcbnew))")?;
+    std::fs::write(
+        &board,
+        "(kicad_pcb (version 20171130) (host pcbnew 5.1.12))",
+    )?;
     let result = run(&[
         "read",
         &board.to_string_lossy(),
@@ -247,7 +250,8 @@ fn read_says_why_an_older_kicad_file_is_refused() -> Result<(), Box<dyn std::err
     assert!(
         v["error"]
             .as_str()
-            .is_some_and(|e| e.starts_with("This board was saved by KiCad 8 or older")),
+            .is_some_and(|e| e
+                .starts_with("This board's KiCad file version 20171130 is outside what we read")),
         "{v}"
     );
     Ok(())
@@ -1653,6 +1657,12 @@ fn info_advertises_supported_read_options() -> Result<(), Box<dyn std::error::Er
             "mask": {"values": ["conformal", "flat"], "default": "conformal"},
             "accept_overlay": {"values": ["laminate"]},
             "accept_model": {"values": ["sldprt", "iges", "parasolid_text"]},
+            "layer": {
+                "flag": "--layer", "repeatable": true, "syntax": "layer=role",
+                "roles": ["silkscreen-top", "silkscreen-bottom", "copper-<n or name>",
+                    "mask-top", "mask-bottom", "paste-top", "paste-bottom", "mechanical", "none"],
+            },
+            "layer_map": {"flag": "--layer-map", "format": "text", "syntax": "layer = role"},
             "no_downloads": {"flag": "--no-downloads", "environment": "DUTCHMAN_NO_DOWNLOADS"},
         })
     );

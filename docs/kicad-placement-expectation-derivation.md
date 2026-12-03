@@ -27,6 +27,5 @@ SHA-256 of the compact arrays, excluding the final newline:
 - Before: `8a830c8ba59324db89b501c8ccd0544a4e539a2e0584eb7bd301124e6c13e50d`
 - After: `07e2cab8cf0f396cd69d7c2ed8d9ef8a81c780b86dde0e2d4afe8ac24bd45409`
 
-The dispatcher must put this expectation update and this derivation in their
-own commit, separately from the placement implementation, as the lane rules
-require. We leave all changes uncommitted.
+We document this expectation update separately from the placement implementation
+so its changed coordinates and hashes can be reviewed independently.

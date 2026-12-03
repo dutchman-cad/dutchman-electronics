@@ -108,13 +108,17 @@ def measure(binary, output, boards=BOARDS, via_metadata=None):
                 try:
                     raw = geometry.compare_bodies(str(board), str(package), str(reference))
                     write_json(output / (board.stem + '-raw.json'), raw)
-                    vias = []
+                    vias, squares = [], []
                     if via_metadata:
                         metadata = subprocess.run([str(via_metadata), str(board)],
                                                   capture_output=True, text=True, check=True)
                         vias = json.loads(metadata.stdout)
                         write_json(output / (board.stem + '-via-drills.json'), vias)
-                    result = geometry.compare_bodies(str(board), str(package), str(reference), True, vias)
+                        metadata = subprocess.run([str(via_metadata), str(board), '--square-pads'],
+                                                  capture_output=True, text=True, check=True)
+                        squares = json.loads(metadata.stdout)
+                        write_json(output / (board.stem + '-square-pad-drills.json'), squares)
+                    result = geometry.compare_bodies(str(board), str(package), str(reference), True, vias, squares)
                 except ValueError as error:
                     # Unsupported/ambiguous board measurements are recorded and we continue.
                     result = dict(board=board.stem, error=str(error))
@@ -129,7 +133,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path, help='built dutchman-electronics module')
     parser.add_argument('--output', type=Path, default=Path('.'), help='report directory (default: current directory)')
-    parser.add_argument('--via-metadata', type=Path, help='reader example that lists via drill centers and diameters')
+    parser.add_argument('--via-metadata', type=Path, help='reader example listing via drills (and square pad drills with --square-pads)')
     args = parser.parse_args(argv)
     try:
         print(measure(args.binary, args.output, via_metadata=args.via_metadata.resolve() if args.via_metadata else None), end='')

@@ -75,6 +75,8 @@ pub fn info() -> Value {
                 "values": crate::overlay::Mask::OPTIONS.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
                 "default": crate::overlay::Mask::default().name(),
             },
+            "layer": { "flag": "--layer", "repeatable": true, "syntax": "layer=role", "roles": ["silkscreen-top", "silkscreen-bottom", "copper-<n or name>", "mask-top", "mask-bottom", "paste-top", "paste-bottom", "mechanical", "none"] },
+            "layer_map": { "flag": "--layer-map", "format": "text", "syntax": "layer = role" },
             "accept_model": { "values": crate::package::AcceptModels::FORMATS },
             "accept_overlay": { "values": crate::package::Accept::KINDS },
             // Models a tscircuit board links by URL are downloaded unless this is given (or
@@ -148,6 +150,8 @@ mod tests {
         assert_eq!(v["name"], "electronics");
         assert_eq!(v["display_name"], "Dutchman Electronics");
         assert_eq!(v["interface"], 1);
+        assert_eq!(v["read_options"]["layer"]["repeatable"], true);
+        assert_eq!(v["read_options"]["layer_map"]["flag"], "--layer-map");
         assert_eq!(
             v["read_options"]["accept_model"]["values"],
             json!(["sldprt", "iges", "parasolid_text"])
@@ -170,13 +174,26 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "altium", feature = "kicad", feature = "tscircuit"))]
+    #[cfg(all(
+        feature = "altium",
+        feature = "kicad",
+        feature = "tscircuit",
+        feature = "gerber"
+    ))]
     #[test]
     fn info_lists_altium_and_kicad() {
         let v = info();
         assert_eq!(
             v["extensions"],
-            json!(["circuit.json", "kicad_pcb", "pcbdoc", "prjpcb", "tsx"])
+            json!([
+                "circuit.json",
+                "gbr",
+                "gbrjob",
+                "kicad_pcb",
+                "pcbdoc",
+                "prjpcb",
+                "tsx"
+            ])
         );
         assert_eq!(v["formats"][1]["id"], "kicad_pcb");
         assert_eq!(v["formats"][1]["extension"], "kicad_pcb");
@@ -190,9 +207,39 @@ mod tests {
             v["formats"][2]["name"],
             "tscircuit Circuit JSON (.circuit.json)"
         );
-        assert_eq!(v["formats"][3]["id"], "altium_prjpcb");
-        assert_eq!(v["formats"][3]["extension"], "prjpcb");
-        assert_eq!(v["formats"][3]["name"], "Altium PCB project (.PrjPcb)");
+        assert_eq!(v["formats"][3]["id"], "gerber_x2");
+        assert_eq!(v["formats"][3]["extension"], "gbrjob");
+        assert_eq!(v["formats"][3]["extensions"], json!(["gbrjob", "gbr"]));
+        assert_eq!(
+            v["formats"][3]["name"],
+            "Gerber X2 fab outputs (.gbrjob, .gbr)"
+        );
+        assert_eq!(v["formats"][4]["id"], "altium_prjpcb");
+        assert_eq!(v["formats"][4]["extension"], "prjpcb");
+        assert_eq!(v["formats"][4]["name"], "Altium PCB project (.PrjPcb)");
+    }
+
+    #[cfg(feature = "gerber")]
+    #[test]
+    fn detect_gerber_by_contents_and_by_name() {
+        let job = detect(
+            b"{
+  \"Header\": {
+",
+            Some("gbrjob"),
+        );
+        assert_eq!(job["detection"], "yes");
+        assert_eq!(job["format"], "gerber_x2");
+        let layer = detect(
+            b"%TF.FileFunction,Copper,L1,Top*%
+%FSLAX46Y46*%",
+            Some("GTL"),
+        );
+        assert_eq!(layer["detection"], "yes");
+        assert_eq!(layer["format"], "gerber_x2");
+        let maybe = detect(b"text", Some("gbr"));
+        assert_eq!(maybe["detection"], "maybe_by_name");
+        assert_eq!(maybe["format"], "gerber_x2");
     }
 
     #[cfg(feature = "altium")]

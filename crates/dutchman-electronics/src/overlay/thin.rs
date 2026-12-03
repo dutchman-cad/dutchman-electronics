@@ -76,10 +76,11 @@ fn keep(pts: &[Coord], tolerance: f64) -> Vec<bool> {
 /// The ring is cut at its first point and at the point farthest from it, so both halves are open
 /// polylines with fixed ends.
 fn ring(l: &LineString, tolerance: f64) -> Option<LineString> {
-    let mut pts: Vec<Coord> = l.0.clone();
-    if pts.len() > 1 && pts.first() == pts.last() {
-        pts.pop();
-    }
+    let pts = if l.0.len() > 1 && l.0.first() == l.0.last() {
+        l.0.split_last()?.1
+    } else {
+        l.0.as_slice()
+    };
     if pts.len() < 4 {
         return None;
     }
@@ -93,7 +94,7 @@ fn ring(l: &LineString, tolerance: f64) -> Option<LineString> {
             da.total_cmp(&db)
         })
         .map(|(i, _)| i)?;
-    let mut closed = pts.clone();
+    let mut closed = pts.to_vec();
     closed.push(first);
     let (one, two) = (closed.get(..=far)?, closed.get(far..)?);
     let mut out: Vec<Coord> = one
@@ -258,26 +259,26 @@ pub fn thin_keeping(
                 .any(|k| keep.0.get(k.data).is_some_and(|q| p.intersects(q)))
         })
     };
-    let kept: Vec<Polygon> = shape
+    // We borrow originals for restoration instead of copying every ring and hole.
+    let kept: Vec<&Polygon> = shape
         .iter()
         .filter(|p| p.unsigned_area() >= MIN_AREA)
-        .cloned()
         .collect();
     let slivers = shape.0.len().saturating_sub(kept.len());
-    let shape = MultiPolygon::new(kept);
+    let shape = kept;
     let mut validity = super::validity::Validity::default();
     let mut out: Vec<Polygon> = shape
         .iter()
         .map(|p| {
             if fixed(p) {
-                return p.clone();
+                return (*p).clone();
             }
-            polygon_with_validity(p, tolerance, &mut validity).unwrap_or_else(|| p.clone())
+            polygon_with_validity(p, tolerance, &mut validity).unwrap_or_else(|| (*p).clone())
         })
         .collect();
     // A pair of unchanged originals cannot cause a restoration. We record this once,
     // avoiding repeated full-ring comparisons (or intersection tests through distant holes).
-    let mut simplified: Vec<bool> = out.iter().zip(&shape).map(|(a, b)| a != b).collect();
+    let mut simplified: Vec<bool> = out.iter().zip(&shape).map(|(a, b)| a != *b).collect();
     if !simplified.iter().any(|&changed| changed) {
         return (MultiPolygon::new(out), slivers);
     }
@@ -305,7 +306,7 @@ pub fn thin_keeping(
     let inside_hole = |i: usize, other: &Polygon| {
         use rstar::Envelope;
         let (Some(index), Some(original), Some(bounds)) =
-            (hole_indices.get(i), shape.0.get(i), other.bounding_rect())
+            (hole_indices.get(i), shape.get(i), other.bounding_rect())
         else {
             return false;
         };
@@ -353,9 +354,9 @@ pub fn thin_keeping(
             if !restore {
                 continue;
             }
-            if let (Some(o), Some(original)) = (out.get_mut(i), shape.0.get(i)) {
-                if o != original {
-                    *o = original.clone();
+            if let (Some(o), Some(original)) = (out.get_mut(i), shape.get(i)) {
+                if o != *original {
+                    *o = (*original).clone();
                     if let Some(flag) = simplified.get_mut(i) {
                         *flag = false;
                     }
@@ -669,5 +670,32 @@ mod restoration_tests {
         }));
         let original = MultiPolygon::new(pieces);
         assert_eq!(thin(&original, THIN), (original, 0));
+    }
+}
+
+#[cfg(test)]
+mod large_area_tests {
+    use super::*;
+
+    #[test]
+    fn many_holes_keep_every_original_coordinate_and_count_slivers() {
+        let square = |x: f64, y: f64, size: f64| {
+            LineString::from(vec![
+                (x, y),
+                (x + size, y),
+                (x + size, y + size),
+                (x, y + size),
+                (x, y),
+            ])
+        };
+        let plane = Polygon::new(
+            square(-1.0, -1.0, 200.0),
+            (0..2000)
+                .map(|i| square(f64::from(i % 50) * 2.0, f64::from(i / 50) * 2.0, 0.8))
+                .collect(),
+        );
+        let sliver = Polygon::new(square(300.0, 0.0, 0.001), vec![]);
+        let shape = MultiPolygon::new(vec![plane.clone(), sliver]);
+        assert_eq!(thin(&shape, THIN), (MultiPolygon::new(vec![plane]), 1));
     }
 }

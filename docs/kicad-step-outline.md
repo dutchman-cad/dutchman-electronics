@@ -34,6 +34,12 @@ united. A pad drill (the same half-step polygon of the drill circle) is cut
 from the ink in the middle of the STEP writer's work: after its chord pass,
 before its circles (rule 3 below).
 
+The CC0 `bezier-circle-threshold` wedges also isolate a ten-degree minimum
+for a written circular edge. A candidate spanning nominally 9.992 degrees stays
+straight, while 10.008 degrees becomes a circle; their README records the saved
+coordinates and measured sweeps. Without this minimum the large and arch
+Bezier probes incorrectly gain twelve and ten circular edges, respectively.
+
 ## The STEP writer's rules
 
 Outlines run clockwise and holes counter-clockwise (Y up). Lengths are in
@@ -245,10 +251,10 @@ The package now applies these hints and adaptive sampling to KiCad text.
 Altium keeps its existing unhinted font outlines. The 70 regular/bold effective
 boundaries agree within 0.0000571 mm across
 all seven sizes. The embedded-font row now passes and the full comparison is
-337 PASS / 5 FAIL, with no passing row lost. The stricter probe STEP goal
-remains open: 20 regular/bold cases exceed 0.001 mm, up to 0.007901 mm.
-The synthetic-oblique follow-up below resolves the 35 italic requests. The probe document records
-these limits.
+337 PASS / 5 FAIL, with no passing row lost. At this stage, 20 regular/bold STEP probes still exceeded 0.001 mm.
+The later synthetic-oblique, closed-curve, and counter bridge corrections
+resolve all 105 effective and STEP boundaries within 0.001 mm, with a maximum
+difference of 0.000611437 mm; see the [final font measurements](kicad-embedded-font-probes.md#counter-bridge-seam-follow-up).
 
 ## Scope in the package
 
