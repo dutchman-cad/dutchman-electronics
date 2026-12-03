@@ -597,6 +597,8 @@ fn drawn_region(
 #[derive(Default)]
 struct Pile {
     polygons: Vec<Polygon>,
+    /// Curved tracks retain their source curves until junction fitting supports them.
+    curved_tracks: bool,
     /// Letter outlines of TrueType texts: drawn like `polygons`, but not thinned.
     outlined: Vec<Polygon>,
     /// Raw KiCad silkscreen text strokes, united and then simplified as KiCad's STEP
@@ -1802,6 +1804,7 @@ fn overlays_with_system_fonts_and_budget(
             } else {
                 &mut f.masked
             };
+            target.curved_tracks |= matches!(item, CopperItem::TrackArc { .. });
             target.polygons.extend(shapes.iter().cloned());
             if let Some(open) = open {
                 // A pad whose opening cannot be drawn is opened as the pad itself.
@@ -2456,7 +2459,34 @@ fn overlays_with_system_fonts_and_budget(
                     0.0,
                     FLAT_COPPER_LIFT,
                     copper_thickness,
-                    copper_all,
+                    if kicad && !f.masked.curved_tracks {
+                        let mut written = Vec::new();
+                        // Reconstruct drilled copper junctions before adding the raised pads.
+                        // Independent graphics keep their exact source curves.
+                        for polygon in f.masked.union().0 {
+                            if copper_cuts.intersects(&polygon) {
+                                written.extend(
+                                    step_outline::step_outline(
+                                        &MultiPolygon::new(vec![polygon]),
+                                        false,
+                                        &copper_cuts,
+                                        &geometry,
+                                    )
+                                    .0,
+                                );
+                            } else {
+                                written.extend(
+                                    MultiPolygon::new(vec![polygon])
+                                        .difference_fast(&copper_cuts)
+                                        .0,
+                                );
+                            }
+                        }
+                        MultiPolygon::new(written)
+                            .union_fast(&f.bare.union().difference_fast(&copper_cuts))
+                    } else {
+                        copper_all
+                    },
                     (COPPER_COLOR.to_string(), COPPER_FINISH),
                 )
             });

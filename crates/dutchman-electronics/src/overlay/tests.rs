@@ -5105,83 +5105,6 @@ fn every_overlay_stays_out_of_touching_slot_drills() {
 }
 
 #[test]
-fn neutral_castellated_pad_copper_ends_at_the_outline() {
-    let mut b = board(
-        vec![CopperItem::Pad {
-            layer: 2,
-            at: p(10.0, 0.0),
-            shape: PadShape::Round,
-            size_x: 1.6,
-            size_y: 1.6,
-            bottom: None,
-            inner: vec![],
-            rotation_deg: 0.0,
-            hole: Some(Hole::Round { diameter: 1.0 }),
-            plated: true,
-            owner: None,
-            tented: [None, None],
-            mask_expansion: [None, None],
-        }],
-        vec![],
-    );
-    b.outline.outer = square(0.0, 0.0, 50.0, 30.0);
-    let (list, _) = overlays(&b, 1.6, "board");
-    for side in ["top", "bottom"] {
-        let copper = named(&list, &format!("Copper {side}"));
-        // Half an annular pad: pi*(0.8^2 - 0.5^2)/2 = 0.195*pi mm2.
-        // The neutral overlay uses sampled arcs, with a coarser chord than KiCad.
-        assert!((area(copper) - 0.195 * PI).abs() < 0.005);
-        for a in copper["areas"].as_array().unwrap() {
-            for point in a["outer"].as_array().unwrap() {
-                assert!(point[1].as_f64().unwrap() >= -1e-6);
-            }
-        }
-    }
-}
-
-#[test]
-fn castellated_pad_overrides_use_the_translated_board_outline() {
-    let mut b = board(
-        vec![CopperItem::Pad {
-            layer: 2,
-            at: p(10.0, 7.0),
-            shape: PadShape::Rectangle,
-            size_x: 2.0,
-            size_y: 2.0,
-            bottom: Some((PadShape::Rectangle, 4.0, 2.0)),
-            inner: vec![(4, vec![square(8.5, 6.0, 11.5, 8.0)])],
-            rotation_deg: 0.0,
-            hole: Some(Hole::Round { diameter: 1.0 }),
-            plated: true,
-            owner: None,
-            tented: [None, None],
-            mask_expansion: [None, None],
-        }],
-        vec![],
-    );
-    b.outline.outer = square(0.0, 7.0, 50.0, 37.0);
-    b.layers[4].position = Some(board_model::StackPosition {
-        depth: 0.8,
-        thickness: 0.035,
-    });
-    let (list, _) = super::overlays(&b, &[], 1.6, "board", Copper::All);
-    for (name, half_rectangle) in [
-        ("Copper top", 2.0),
-        ("Copper bottom", 4.0),
-        ("Copper Mid Layer 1", 3.0),
-    ] {
-        let copper = named(&list, name);
-        // Half each rectangle, less half the radius-0.5 drill: pi/8 mm2.
-        assert!((area(copper) - (half_rectangle - PI / 8.0)).abs() < 0.005);
-        for a in copper["areas"].as_array().unwrap() {
-            for point in a["outer"].as_array().unwrap() {
-                assert!(point[1].as_f64().unwrap() >= 7.0 - 1e-6, "{name}");
-            }
-        }
-    }
-}
-
-#[test]
 fn stroke_and_fill_openings_cut_mask_and_ink_and_finish_copper() {
     // We open a 3 x 0.5 capsule, a quarter-circle of radius 1 and width 0.5,
     // and a 2 x 1 fill over laminate. The two strokes expose copper:
@@ -5254,6 +5177,125 @@ fn stroke_and_fill_openings_cut_mask_and_ink_and_finish_copper() {
             // Both round caps extend beyond their centerline endpoints.
             for (x, y) in [(0.8, 2.0), (4.2, 2.0), (8.2, 2.0), (7.0, 3.2)] {
                 assert!(geo::Contains::contains(&finish, &geo::Point::new(x, y)));
+            }
+        }
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn drilled_copper_junction_keeps_both_fitted_outer_runs() {
+    use board_model::InputFormat;
+    let outcome = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/k10-all-features.kicad_pcb"
+        ))
+        .unwrap();
+    let (list, _) = super::kicad_overlays(
+        &outcome.board,
+        &outcome.fonts,
+        1.51,
+        "Board",
+        Copper::All,
+        Mask::Conformal,
+    );
+    let junction: Vec<_> = named(&list, "Copper bottom")["areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|area| area["outer_arcs"].as_array().into_iter().flatten())
+        .filter(|arc| {
+            (arc["center"][0].as_f64().unwrap() - 130.0).abs() < 0.01
+                && (arc["center"][1].as_f64().unwrap() + 145.0).abs() < 0.01
+        })
+        .collect();
+    // The CC0 fixture joins a 0.8 mm via to a 0.3 mm bottom track here.
+    // Its reference STEP has two outer circular runs, plus the separate bore.
+    assert_eq!(junction.len(), 2);
+    // The top half-circle keeps its source radius; curved-track fitting is separate.
+    assert!(named(&list, "Copper top")["areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|area| area["outer_arcs"].as_array().into_iter().flatten())
+        .any(|arc| (arc["radius"].as_f64().unwrap() - 4.875).abs() < 1e-9));
+    assert!(junction
+        .iter()
+        .all(|arc| (arc["radius"].as_f64().unwrap() - 0.4).abs() < 0.005));
+}
+
+#[test]
+fn neutral_castellated_pad_copper_ends_at_the_outline() {
+    let mut b = board(
+        vec![CopperItem::Pad {
+            layer: 2,
+            at: p(10.0, 0.0),
+            shape: PadShape::Round,
+            size_x: 1.6,
+            size_y: 1.6,
+            bottom: None,
+            inner: vec![],
+            rotation_deg: 0.0,
+            hole: Some(Hole::Round { diameter: 1.0 }),
+            plated: true,
+            owner: None,
+            tented: [None, None],
+            mask_expansion: [None, None],
+        }],
+        vec![],
+    );
+    b.outline.outer = square(0.0, 0.0, 50.0, 30.0);
+    let (list, _) = overlays(&b, 1.6, "board");
+    for side in ["top", "bottom"] {
+        let copper = named(&list, &format!("Copper {side}"));
+        // Half an annular pad: pi*(0.8^2 - 0.5^2)/2 = 0.195*pi mm2.
+        // The neutral overlay uses sampled arcs, with a coarser chord than KiCad.
+        assert!((area(copper) - 0.195 * PI).abs() < 0.005);
+        for a in copper["areas"].as_array().unwrap() {
+            for point in a["outer"].as_array().unwrap() {
+                assert!(point[1].as_f64().unwrap() >= -1e-6);
+            }
+        }
+    }
+}
+
+#[test]
+fn castellated_pad_overrides_use_the_translated_board_outline() {
+    let mut b = board(
+        vec![CopperItem::Pad {
+            layer: 2,
+            at: p(10.0, 7.0),
+            shape: PadShape::Rectangle,
+            size_x: 2.0,
+            size_y: 2.0,
+            bottom: Some((PadShape::Rectangle, 4.0, 2.0)),
+            inner: vec![(4, vec![square(8.5, 6.0, 11.5, 8.0)])],
+            rotation_deg: 0.0,
+            hole: Some(Hole::Round { diameter: 1.0 }),
+            plated: true,
+            owner: None,
+            tented: [None, None],
+            mask_expansion: [None, None],
+        }],
+        vec![],
+    );
+    b.outline.outer = square(0.0, 7.0, 50.0, 37.0);
+    b.layers[4].position = Some(board_model::StackPosition {
+        depth: 0.8,
+        thickness: 0.035,
+    });
+    let (list, _) = super::overlays(&b, &[], 1.6, "board", Copper::All);
+    for (name, half_rectangle) in [
+        ("Copper top", 2.0),
+        ("Copper bottom", 4.0),
+        ("Copper Mid Layer 1", 3.0),
+    ] {
+        let copper = named(&list, name);
+        // Half each rectangle, less half the radius-0.5 drill: pi/8 mm2.
+        assert!((area(copper) - (half_rectangle - PI / 8.0)).abs() < 0.005);
+        for a in copper["areas"].as_array().unwrap() {
+            for point in a["outer"].as_array().unwrap() {
+                assert!(point[1].as_f64().unwrap() >= 7.0 - 1e-6, "{name}");
             }
         }
     }
