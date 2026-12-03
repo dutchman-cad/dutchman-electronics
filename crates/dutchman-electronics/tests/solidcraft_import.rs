@@ -146,9 +146,17 @@ fn diagnostics(value: &Value, path: &str, out: &mut Vec<Value>) {
             for (key, value) in fields {
                 let path = format!("{path}/{key}");
                 let key = key.to_ascii_lowercase();
-                if ["error", "warn", "refus", "drop", "reject"]
-                    .iter()
-                    .any(|s| key.contains(s))
+                if [
+                    "error",
+                    "warn",
+                    "refus",
+                    "drop",
+                    "reject",
+                    "notes",
+                    "open_bodies_skipped",
+                ]
+                .iter()
+                .any(|s| key.contains(s))
                     && !matches!(value, Value::Null | Value::Bool(false))
                     && value != &json!(0)
                     && value != &json!([])
@@ -178,7 +186,8 @@ fn summarize(report: &Value) -> Value {
     for body in bodies.into_iter().flatten() {
         details.push(json!({
             "faces": body.get("faces"), "closed": body.get("closed"),
-            "valid": body.get("valid"), "volume_mm3": body.get("volume_mm3")
+            "valid": body.get("valid"), "volume_mm3": body.get("volume_mm3"),
+            "kernel": body.get("kernel"), "notes": body.get("notes")
         }));
     }
     let closed = !details.is_empty() && details.iter().all(|b| b["closed"] == true);
@@ -190,45 +199,230 @@ fn summarize(report: &Value) -> Value {
     let faces: Option<u64> = details
         .iter()
         .try_fold(0_u64, |sum, b| sum.checked_add(b["faces"].as_u64()?));
+    let kernel_faces: Option<u64> = details.iter().try_fold(0_u64, |sum, b| {
+        sum.checked_add(b["kernel"]["faces"].as_u64()?)
+    });
     let imported = closed
+        && kernel_faces.is_some_and(|f| f > 0)
+        && details.iter().all(|b| {
+            b["kernel"]["shells"].as_u64().is_some_and(|s| s > 0)
+                && b["kernel"]["faces"].as_u64().is_some_and(|f| f > 0)
+                && b["faces"].as_u64().is_some_and(|f| f > 0)
+                && b["valid"] != false
+        })
         && faces.is_some_and(|f| f > 0)
         && issues.is_empty()
         && details
             .iter()
             .all(|b| b["volume_mm3"].as_f64().is_some_and(|v| v > 0.0));
     json!({
-        "bodies": details.len(), "faces": faces, "closed": closed, "valid": valid,
+        "bodies": details.len(), "faces": faces, "kernel_faces": kernel_faces,
+        "closed": closed, "valid": valid,
         "body_details": details, "diagnostics": issues, "imported": imported,
-        "clean": imported && valid == true
+        "clean": imported
     })
 }
 
+/// Apply the same checks to fresh imports and saved reports.
+fn classify(
+    report: &Value,
+    source_bodies: u64,
+    source_faces: u64,
+    command_ok: bool,
+    stdout: &str,
+    stderr: &str,
+) -> Value {
+    let mut record = summarize(report);
+    let missing_geometry = record["bodies"].as_u64().unwrap_or(0) < source_bodies
+        || record["kernel_faces"].as_u64().unwrap_or(0) < source_faces;
+    record["source_brep_entities"] = json!(source_bodies);
+    record["source_face_entities"] = json!(source_faces);
+    record["possible_geometry_loss"] = json!(missing_geometry);
+    record["command_ok"] = json!(command_ok);
+    record["stdout"] = json!(stdout);
+    record["stderr"] = json!(stderr);
+    let text_warning = [stdout, stderr].iter().any(|s| {
+        let s = s.to_ascii_lowercase();
+        ["warn", "refus", "drop", "reject", "error"]
+            .iter()
+            .any(|w| s.contains(w))
+    });
+    if !command_ok || text_warning || missing_geometry {
+        record["clean"] = json!(false);
+        record["imported"] = json!(false);
+    }
+    record
+}
+
+fn report_excerpt(name: &str) -> Result<Value> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/solidcraft-reports")
+        .join(format!("{name}.json"));
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+
 #[test]
-fn summary_requires_geometry_and_preserves_diagnostics() {
-    let good = json!({"bodies": [{"faces": 6, "closed": true, "valid": true, "volume_mm3": 1.0}]});
-    assert_eq!(summarize(&good)["clean"], true);
-    let mut missing = good.clone();
-    if let Some(body) = missing["bodies"][0].as_object_mut() {
-        body.remove("valid");
-    }
-    assert_eq!(summarize(&missing)["valid"], Value::Null);
-    assert_eq!(summarize(&missing)["clean"], false);
-    for bad in [
-        json!({}),
-        json!({"bodies": []}),
-        json!({"bodies": [{"closed": false}]}),
-    ] {
-        assert_eq!(summarize(&bad)["clean"], false);
-    }
-    for key in ["warnings", "refused_faces", "dropped_faces", "error"] {
-        let mut bad = good.clone();
-        bad[key] = json!(["lost face"]);
-        assert_eq!(summarize(&bad)["clean"], false);
+fn summary_accepts_0541_without_valid_and_uses_kernel_faces() -> Result<()> {
+    let good = report_excerpt("closed-board")?;
+    let summary = classify(&good, 1, 144, true, "", "");
+    assert_eq!(summary["valid"], Value::Null);
+    assert_eq!(summary["faces"], 82);
+    assert_eq!(summary["kernel_faces"], 144);
+    assert_eq!(summary["clean"], true);
+    assert_eq!(summary["possible_geometry_loss"], false);
+    for (bodies, faces) in [(2, 144), (1, 145)] {
         assert_eq!(
-            summarize(&bad)["diagnostics"][0]["value"],
-            json!(["lost face"])
+            classify(&good, bodies, faces, true, "", "")["possible_geometry_loss"],
+            true
         );
     }
+    for (ok, out, err) in [
+        (false, "", ""),
+        (true, "warning: repair", ""),
+        (true, "", "error: import"),
+    ] {
+        assert_eq!(classify(&good, 1, 144, ok, out, err)["clean"], false);
+    }
+    Ok(())
+}
+
+#[test]
+fn summary_preserves_real_warnings_and_rejects_missing_geometry() -> Result<()> {
+    for name in ["sphere-seams", "touching-loops", "edge-gaps"] {
+        let summary = summarize(&report_excerpt(name)?);
+        assert_eq!(summary["clean"], false);
+        assert!(!summary["diagnostics"]
+            .as_array()
+            .ok_or("diagnostics missing")?
+            .is_empty());
+    }
+    let good = report_excerpt("closed-board")?;
+    for (path, value) in [
+        ("/bodies/0/closed", json!(false)),
+        ("/bodies/0/valid", json!(false)),
+        ("/bodies/0/kernel/shells", json!(0)),
+        ("/bodies/0/kernel/faces", Value::Null),
+        ("/bodies/0/volume_mm3", json!(0)),
+        ("/bodies/0/notes", json!(["repair needed"])),
+        ("/total/open_bodies_skipped", json!(1)),
+        ("/timeline/0/error", json!("import failed")),
+        ("/bodies", json!([])),
+    ] {
+        let mut bad = good.clone();
+        // `valid` is absent in the real report, so insert it explicitly.
+        if path == "/bodies/0/valid" {
+            bad["bodies"][0]["valid"] = value;
+        } else {
+            *bad.pointer_mut(path).ok_or("missing report field")? = value;
+        }
+        assert_eq!(summarize(&bad)["clean"], false, "{path}");
+    }
+    assert_eq!(summarize(&Value::Null)["clean"], false);
+    Ok(())
+}
+
+#[test]
+fn reduced_repros_have_complete_references_and_expected_faces() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/solidcraft-reports");
+    for (name, faces) in [
+        ("body-sphere", 2),
+        ("k10-holes-point-touch", 14),
+        ("rounded-corners", 10),
+    ] {
+        let text = fs::read_to_string(root.join(format!("{name}.step")))?;
+        let entities: std::collections::BTreeMap<_, _> = text
+            .lines()
+            .filter_map(|line| line.strip_prefix('#')?.split_once('='))
+            .map(|(id, value)| Ok((id.parse::<u64>()?, value)))
+            .collect::<Result<_>>()?;
+        assert_eq!(
+            entities
+                .values()
+                .filter(|v| v.starts_with("ADVANCED_FACE("))
+                .count(),
+            faces
+        );
+        assert_eq!(
+            entities
+                .values()
+                .filter(|v| v.starts_with("CLOSED_SHELL("))
+                .count(),
+            1
+        );
+        for entity in entities.values() {
+            for reference in entity.split('#').skip(1) {
+                let id: u64 = reference
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect::<String>()
+                    .parse()?;
+                assert!(entities.contains_key(&id), "{name}: missing #{id}");
+            }
+        }
+    }
+    let sphere = report_excerpt("sphere-seams")?;
+    let volume = sphere["bodies"][0]["volume_mm3"]
+        .as_f64()
+        .ok_or("missing volume")?;
+    assert!((volume - 4.0 * std::f64::consts::PI * 0.499999_f64.powi(3) / 3.0).abs() < 0.001);
+    let slots = report_excerpt("touching-loops")?;
+    let volume = slots["bodies"][0]["volume_mm3"]
+        .as_f64()
+        .ok_or("missing volume")?;
+    assert!((volume - (1500.0 - 4.0 - std::f64::consts::PI / 2.0) * 1.51).abs() < 0.001);
+    Ok(())
+}
+
+/// Offline only: never launches the package writer or the CAD host.
+#[test]
+#[ignore = "set SOLIDCRAFT_RECLASSIFY_ROOT to the saved campaign directory"]
+fn reclassify_saved_reports() -> Result<()> {
+    let root =
+        PathBuf::from(std::env::var_os("SOLIDCRAFT_RECLASSIFY_ROOT").ok_or("missing report root")?);
+    let mut paths = Vec::new();
+    walk(&root, &mut paths)?;
+    paths.sort();
+    let mut batches = Vec::new();
+    for path in paths
+        .into_iter()
+        .filter(|p| p.file_name().is_some_and(|n| n == "results.json"))
+    {
+        let old: Value = serde_json::from_slice(&fs::read(&path)?)?;
+        let base = path.parent().ok_or("missing report parent")?;
+        let mut records = Vec::new();
+        for file in old["files"].as_array().ok_or("missing files")? {
+            let report: Value = serde_json::from_slice(&fs::read(
+                base.join(file["report"].as_str().ok_or("missing report path")?),
+            )?)?;
+            let mut record = classify(
+                &report,
+                file["source_brep_entities"]
+                    .as_u64()
+                    .ok_or("missing source bodies")?,
+                file["source_face_entities"]
+                    .as_u64()
+                    .ok_or("missing source faces")?,
+                file["command_ok"] == true,
+                file["stdout"].as_str().unwrap_or_default(),
+                file["stderr"].as_str().unwrap_or_default(),
+            );
+            record["file"] = file["file"].clone();
+            record["report"] = file["report"].clone();
+            records.push(record);
+        }
+        batches.push(
+            json!({"campaign": old["campaign"], "files_checked": records.len(),
+            "clean": records.iter().filter(|r| r["clean"] == true).count(), "files": records}),
+        );
+    }
+    if batches.is_empty() {
+        return Err("no saved results".into());
+    }
+    fs::write(
+        root.join("reclassified.json"),
+        serde_json::to_vec_pretty(&batches)?,
+    )?;
+    Ok(())
 }
 
 #[test]
@@ -376,7 +570,6 @@ fn every_cc0_package_step_imports() -> Result<()> {
                     let report = fs::read(&report_path)
                         .ok()
                         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-                    let mut record = summarize(report.as_ref().unwrap_or(&Value::Null));
                     let source = fs::read(step)?;
                     let source = String::from_utf8_lossy(&source);
                     // These are conservative entity counts, not a STEP topology validator.
@@ -399,18 +592,16 @@ fn every_cc0_package_step_imports() -> Result<()> {
                         .iter()
                         .filter(|e| matches!(**e, "ADVANCED_FACE" | "FACE_SURFACE" | "FACE"))
                         .count();
-                    record["source_brep_entities"] = json!(source_bodies);
-                    record["source_face_entities"] = json!(source_faces);
-                    let missing_geometry = record["bodies"].as_u64().unwrap_or(0)
-                        < source_bodies as u64
-                        || record["faces"].as_u64().unwrap_or(0) < source_faces as u64;
-                    record["possible_geometry_loss"] = json!(missing_geometry);
                     let stderr = fs::read_to_string(log.with_extension("stderr"))?;
-                    // Preserve all text diagnostics for review; JSON need not repeat importer warnings.
                     let stdout = fs::read_to_string(&log)?;
-                    record["stdout"] = json!(stdout);
-                    record["stderr"] = json!(stderr);
-                    record["command_ok"] = json!(matches!(status, Ok(true)));
+                    let mut record = classify(
+                        report.as_ref().unwrap_or(&Value::Null),
+                        source_bodies as u64,
+                        source_faces as u64,
+                        matches!(status, Ok(true)),
+                        &stdout,
+                        &stderr,
+                    );
                     record["command_error"] = json!(status.err().map(|e| e.to_string()));
                     record["file"] = json!(step
                         .strip_prefix(&output)?
@@ -420,16 +611,6 @@ fn every_cc0_package_step_imports() -> Result<()> {
                         .strip_prefix(&output)?
                         .to_string_lossy()
                         .replace('\\', "/"));
-                    let text_warning = [&stdout, &stderr].iter().any(|s| {
-                        let s = s.to_ascii_lowercase();
-                        ["warn", "refus", "drop", "reject", "error"]
-                            .iter()
-                            .any(|w| s.contains(w))
-                    });
-                    if record["command_ok"] != true || text_warning || missing_geometry {
-                        record["clean"] = json!(false);
-                        record["imported"] = json!(false);
-                    }
                     if record["clean"] != true {
                         failures.push(format!("{}: see {}", step.display(), report_path.display()));
                     }
