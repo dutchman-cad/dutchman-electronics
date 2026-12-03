@@ -72,7 +72,8 @@ class GeometryTests(unittest.TestCase):
                      patch.object(g, 'mod_layers', return_value={} if mode == 'missing' else {key: mod}):
                     result = g.compare_layers('board.kicad_pcb', 'package', 'reference.step', 'kicad')
                 row = result['rows'][0]
-                self.assertEqual(row['result'], 'PASS' if mode == 'valid' else 'FAIL')
+                # An invalid reference face is reported but never fails a matching layer.
+                self.assertEqual(row['result'], 'PASS' if mode in ('valid', 'matching') else 'FAIL')
                 self.assertEqual(row['ref_invalid_faces'], ref['invalid_faces'])
                 self.assertEqual(row['ref_invalid_face_area'], ref['invalid_face_area'])
                 if mode == 'valid':

@@ -446,7 +446,7 @@ def compare_layers(board, package, ref_path, classifier):
                    ref_circles=a["circles"], mod_arcs=b["arcs"], mod_raw_arcs=b["raw_arcs"], mod_polyline_circles=b["polyline_circles"],
                    area_ok=area_ok, z_ok=z_ok, vol_ok=vol_ok, rim_ok=rim_ok, ref_overlap_pct=overlap, ref_solids=a["n"],
                    ref_thick=a["zmax"] - a["zmin"], mod_thick=b["thick"],
-                   result="FAIL" if invalid or invalid_faces else ("PASS" if area_ok else "FAIL"), cause="; ".join(causes))
+                   result="FAIL" if invalid else ("PASS" if area_ok else "FAIL"), cause="; ".join(causes))
         res["rows"].append(row)
     res["module_overlay_kinds"] = sorted({f"{k[0]} {k[1]}" for k in modl})
     return res
