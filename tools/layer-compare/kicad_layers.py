@@ -11,8 +11,13 @@ import kicad_fixtures
 import layers
 
 
-def run(module, output, cli='kicad-cli'):
+def run(module, output, cli='kicad-cli', selected=None):
     boards, excluded = kicad_fixtures.discover()
+    if selected is not None:
+        unknown = set(selected) - {p.stem for p in boards}
+        if unknown:
+            raise ValueError(f'unknown fixture names: {sorted(unknown)}')
+        boards = [p for p in boards if p.stem in selected]
     output.mkdir(parents=True, exist_ok=True)
     version = subprocess.run([cli, '--version'], capture_output=True, text=True,
                              check=True, timeout=60).stdout.strip()
