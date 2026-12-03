@@ -1,0 +1,53 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We made these 168 QR barcodes with probe_k10_qr_encoder.py using KiCad 10.0.8
+only as a program. Scripts and measurements are also CC0. No KiCad source
+was inspected. All captions are hidden, knockout is off, rotation is zero,
+and size is 8 x 8 mm on F.Mask. Centers in page coordinates are
+(10 + 12*(i mod 12), 10 + 12*floor(i/12)) mm, i=0..167. Outline is a rectangle from (0,0) to (156,180) mm, stroke 0.05 mm;
+thickness is 1.6 mm. Measurements isolate barcode polygons.
+
+The builder records exact payloads, correction levels and matrix rows in
+matrices.json. We derive pitch from raw polygon vertex spacing, sample each
+cell center, and derive version as (matrix width - 17)/4. We independently
+decode both format-info copies, including BCH check bits and XOR 0x5412,
+to obtain ECC and mask. decode_k10_qr_encoder.py removes function cells and
+masking, deinterleaves data blocks and decodes numeric/alphanumeric/byte
+segments. The committed snapshot includes all those decoded measurements.
+QR capacities and block organization are public standard values, also listed
+at https://www.thonky.com/qr-code-tutorial/character-capacities and
+https://www.thonky.com/qr-code-tutorial/error-correction-table .
+
+Cases 0..71 cover each combination of three pure modes, versions 1..6 and
+ECC L/M/Q/H. The first version uses one character; later versions use one
+more character than the preceding version's capacity. Numeric seed is
+0123456789, alphanumeric ABCD 0123$%*+-./:, byte abcdefghij. The builder
+contains the complete lengths. Cases 72..107 repeat mixed text at every ECC,
+including long numeric prefixes, suffixes and interior runs and an
+alphanumeric prefix followed by byte and numeric segments. One H case
+reaches version 8. Cases 108..167 test mode boundaries at run lengths
+2,3,4,5,6,7,8,12,13,14 with byte prefixes, suffixes and both.
+
+All decoded ECC levels equal the requested level: no boost. Versions are
+minimal for the measured segments, starting at version 1. The original long
+payload uses byte("Original CC0 QR mask probe ") then numeric("0123456789"),
+version 3, ECC L, mask 1. With those same segments, qrcodegen automatically chooses mask 0;
+with a single byte segment, it chooses mask 2. Both choices matter. Segmentation minimizes encoded
+bits with character-count widths appropriate to the version; equal-cost
+numeric suffixes are retained, while equal-cost byte suffixes stay merged.
+
+Mask selection scores runs of 5+ cells (length-2), 2x2 blocks (3), and each
+unit-width 1011101 pattern (40) when either side has four white cells,
+including white cells beyond the symbol. A pattern with white space on
+both sides counts once. Scaled finder ratios are not counted. Balance
+penalty is 10 per complete 5% departure from 50%; lowest mask wins ties.
+All eight candidates retain their format bits during scoring. This differs
+from qrcodegen's scaled-pattern/run-history penalty. Every committed cell
+matches when we explicitly select segments, minimal version, requested ECC
+without boosting, and the mask from this rule.
+
+The regression compares every matrix on both mask faces. The original four
+mask-probe payloads additionally cover sizes 4/8/16 and rotations 0/37/90.
+These independently measured cells extend coverage; no prior expected
+matrix was regenerated from our encoder. Versions beyond the measured
+range and other character encodings remain outside this parity claim.

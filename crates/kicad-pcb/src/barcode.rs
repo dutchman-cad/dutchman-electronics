@@ -1,6 +1,6 @@
 //! Barcode geometry measured from our CC0 KiCad 10.0.8 probe and its STEP export.
 use board_model::Contour;
-use qrcodegen::{QrCode, QrCodeEcc, QrSegment, Version};
+use qrcodegen::{Mask, QrCode, QrCodeEcc, QrSegment, Version};
 
 use crate::{geom::Frame, outline, sexpr::Node};
 
@@ -51,10 +51,7 @@ pub(crate) fn read(node: &Node, mirrored: bool) -> Result<Barcode, &'static str>
         .and_then(|n| n.num(0))
         .filter(|v| *v > 0.0 && *v <= crate::sexpr::MAX_SIZE)
         .ok_or("barcode(s) with unreadable caption size")?;
-    let segments = QrSegment::make_segments(text);
-    let qr =
-        QrCode::encode_segments_advanced(&segments, ecc, Version::MIN, Version::MAX, None, false)
-            .map_err(|_| "barcode(s) whose text cannot fit in a QR symbol")?;
+    let qr = encode(text, ecc)?;
     let size = qr.size();
     let point = |x: f64, y: f64| frame.point(if mirrored { -x } else { x }, y);
     let mut modules = Vec::new();
@@ -87,9 +84,211 @@ pub(crate) fn read(node: &Node, mirrored: bool) -> Result<Barcode, &'static str>
     })
 }
 
+// Our independent polygon probes distinguish segmentation from mask selection.
+// Versions 1..9, 10..26, and 27..40 have different character-count widths.
+fn encode(text: &str, ecc: QrCodeEcc) -> Result<QrCode, &'static str> {
+    for (min, max, widths) in [
+        (1, 9, [10, 9, 8]),
+        (10, 26, [12, 11, 16]),
+        (27, 40, [14, 13, 16]),
+    ] {
+        let segments = segments(text, widths)?;
+        if let Ok(qr) = QrCode::encode_segments_advanced(
+            &segments,
+            ecc,
+            Version::new(min),
+            Version::new(max),
+            Some(Mask::new(0)),
+            false,
+        ) {
+            let version = qr.version();
+            let mut best = qr;
+            let mut penalty = mask_penalty(&best);
+            for mask in 1..8 {
+                let candidate = QrCode::encode_segments_advanced(
+                    &segments,
+                    ecc,
+                    version,
+                    version,
+                    Some(Mask::new(mask)),
+                    false,
+                )
+                .map_err(|_| "barcode(s) whose text cannot fit in a QR symbol")?;
+                let score = mask_penalty(&candidate);
+                if score < penalty {
+                    best = candidate;
+                    penalty = score;
+                }
+            }
+            return Ok(best);
+        }
+    }
+    Err("barcode(s) whose text cannot fit in a QR symbol")
+}
+
+fn segments(text: &str, widths: [usize; 3]) -> Result<Vec<QrSegment>, &'static str> {
+    // At most 4096 input bytes; costs and traversal are bounded by that limit.
+    let bytes = text.as_bytes();
+    let mut paths = vec![(usize::MAX, 0, 4); bytes.len() + 1];
+    if let Some(first) = paths.first_mut() {
+        first.0 = 0;
+    }
+    let mut numeric_start = 0;
+    let mut alpha_start = 0;
+    for end in 1..=bytes.len() {
+        let byte = bytes.get(end - 1).ok_or("unreadable QR segment")?;
+        if !byte.is_ascii_digit() {
+            numeric_start = end;
+        }
+        if !b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:".contains(byte) {
+            alpha_start = end;
+        }
+        let mut best = (usize::MAX, 0, 4);
+        for start in 0..end {
+            let prior = paths.get(start).ok_or("unreadable QR segment")?.0;
+            let len = end - start;
+            for (mode, width) in [4, 2, 1].into_iter().zip(widths.into_iter().rev()) {
+                let cost = match mode {
+                    1 if start >= numeric_start => (len * 10).div_ceil(3),
+                    2 if start >= alpha_start => (len * 11).div_ceil(2),
+                    4 => len * 8,
+                    _ => continue,
+                };
+                if len >= (1 << width) {
+                    continue;
+                }
+                let total = prior.saturating_add(4 + width + cost);
+                if total < best.0 || (total == best.0 && mode == 1 && best.2 != 1) {
+                    best = (total, start, mode);
+                }
+            }
+        }
+        *paths.get_mut(end).ok_or("unreadable QR segment")? = best;
+    }
+    let mut result = Vec::new();
+    let mut end = bytes.len();
+    while end > 0 {
+        let &(_, start, mode) = paths.get(end).ok_or("unreadable QR segment")?;
+        if start >= end {
+            return Err("unreadable QR segment");
+        }
+        let part = bytes.get(start..end).ok_or("unreadable QR segment")?;
+        let segment = match mode {
+            1 => QrSegment::make_numeric(
+                std::str::from_utf8(part).map_err(|_| "unreadable QR segment")?,
+            ),
+            2 => QrSegment::make_alphanumeric(
+                std::str::from_utf8(part).map_err(|_| "unreadable QR segment")?,
+            ),
+            _ => QrSegment::make_bytes(part),
+        };
+        result.push(segment);
+        end = start;
+    }
+    result.reverse();
+    Ok(result)
+}
+
+fn mask_penalty(qr: &QrCode) -> i32 {
+    let n = qr.size();
+    let mut score = 0;
+    let mut dark = 0;
+    for y in 0..n {
+        for x in 0..n {
+            let c = qr.get_module(x, y);
+            dark += i32::from(c);
+            if x + 1 < n
+                && y + 1 < n
+                && c == qr.get_module(x + 1, y)
+                && c == qr.get_module(x, y + 1)
+                && c == qr.get_module(x + 1, y + 1)
+            {
+                score += 3;
+            }
+        }
+    }
+    for transpose in [false, true] {
+        for a in 0..n {
+            let cell = |b| {
+                if transpose {
+                    qr.get_module(a, b)
+                } else {
+                    qr.get_module(b, a)
+                }
+            };
+            let mut run = 0;
+            let mut last = false;
+            for b in 0..n {
+                let c = cell(b);
+                if c == last {
+                    run += 1;
+                } else {
+                    if run >= 5 {
+                        score += run - 2;
+                    }
+                    run = 1;
+                    last = c;
+                }
+                // A unit-width 1:1:3:1:1 pattern counts once when either side
+                // has four white cells. Cells beyond the symbol are white.
+                if b + 7 <= n
+                    && (0..7).all(|i| cell(b + i) == matches!(i, 0 | 2 | 3 | 4 | 6))
+                    && ((1..=4).all(|i| !cell(b - i)) || (7..11).all(|i| !cell(b + i)))
+                {
+                    score += 40;
+                }
+            }
+            if run >= 5 {
+                score += run - 2;
+            }
+        }
+    }
+    score + (dark * 20 - n * n * 10).abs() / (n * n) * 10
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn decoded_probe_metadata_separates_segments_version_ecc_and_mask() {
+        let samples: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/boards/k10-qr-encoder.matrices.json"))
+                .unwrap();
+        for sample in samples.as_array().unwrap() {
+            let ecc = match sample["ecc"].as_str().unwrap() {
+                "L" => QrCodeEcc::Low,
+                "M" => QrCodeEcc::Medium,
+                "Q" => QrCodeEcc::Quartile,
+                _ => QrCodeEcc::High,
+            };
+            let text = sample["text"].as_str().unwrap();
+            let qr = encode(text, ecc).unwrap();
+            assert_eq!(
+                u64::from(qr.version().value()),
+                sample["version"].as_u64().unwrap()
+            );
+            assert_eq!(qr.error_correction_level(), ecc);
+            assert_eq!(
+                u64::from(qr.mask().value()),
+                sample["mask"].as_u64().unwrap()
+            );
+            let measured: Vec<_> = sample["segments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| {
+                    let text = s[1].as_str().unwrap();
+                    match s[0].as_u64().unwrap() {
+                        1 => QrSegment::make_numeric(text),
+                        2 => QrSegment::make_alphanumeric(text),
+                        _ => QrSegment::make_bytes(text.as_bytes()),
+                    }
+                })
+                .collect();
+            assert!(segments(text, [10, 9, 8]).unwrap() == measured, "{text}");
+        }
+    }
+
     #[test]
     fn automatic_mask_and_ecc_match_the_independent_step_sample() {
         let qr = QrCode::encode_segments_advanced(

@@ -30,10 +30,10 @@ are 21x21 (version 1), the long payload 29x29 (version 3); dark counts are
 224,230,228,438. All three raw layer matrices agree after bottom reflection.
 This remains true for size, rotation and knockout variants. For knockout,
 217 of 441 centers are material/opening (the complement of 224).
-The Rust regression compares every ordinary encoded cell against the three
-version 1 samples on both mask faces at sizes 4/8/16 and angles 0/37/90 degrees;
+The Rust regression compares every ordinary encoded cell against all four
+samples on both mask faces at sizes 4/8/16 and angles 0/37/90 degrees;
 coordinate mapping uses a 0.001 mm positional tolerance elsewhere in the
-original dimension/table regression. These new tests change no expectations.
+original dimension/table regression. These tests change no existing expected cells.
 
 k10-qr-mask-probes.step-cells.json records every STEP cell-center difference
 from the corresponding raw polygon. Coordinates are zero-based (column,row),
@@ -60,7 +60,7 @@ We can reproduce the listed STEP results but have not established a general
 geometry rule predicting them. We preserve encoded geometry rather than
 hardcoding payload/angle-specific STEP defects or removing all small islands.
 
-The longer payload's raw matrix also differs from our encoder's automatic
-pattern. We retain its raw sample to separate raw-to-STEP defects from this
-additional encoder-parity limit; the regression claims parity only for CC0,
-CC1, and hello. Arbitrary payload encoding choices remain unvalidated.
+The longer payload difference is resolved by the controlled encoder probes
+in k10-qr-encoder.README.txt: byte(27) + numeric(10), version 3, ECC L,
+mask 1. We compare its complete matrix too. The raw-to-STEP discrepancies
+above remain separate from encoding choices.

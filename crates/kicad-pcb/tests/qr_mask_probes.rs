@@ -4,22 +4,39 @@ use board_model::{InputFormat, Segment};
 use kicad_pcb::KiCad;
 
 #[test]
-fn mask_modules_match_independent_raw_polygons_for_three_payloads() {
+fn mask_modules_match_independent_raw_polygons_for_all_payloads() {
     let samples: serde_json::Value =
         serde_json::from_str(include_str!("boards/k10-qr-mask-probes.matrices.json")).unwrap();
-    // The longer payload has a separate, documented encoder-pattern difference.
-    for sample in samples.as_array().unwrap().iter().take(3) {
+    let encoder: serde_json::Value =
+        serde_json::from_str(include_str!("boards/k10-qr-encoder.matrices.json")).unwrap();
+    for sample in samples
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(encoder.as_array().unwrap())
+    {
         let text = sample["text"].as_str().unwrap();
+        let ecc = sample["ecc"].as_str().unwrap_or("L");
         let rows = sample["rows"].as_array().unwrap();
         let n = rows.len();
+        let sizes: &[f64] = if sample["name"].is_string() {
+            &[8.0]
+        } else {
+            &[4.0, 8.0, 16.0]
+        };
+        let angles: &[f64] = if sample["name"].is_string() {
+            &[0.0]
+        } else {
+            &[0.0, 37.0, 90.0]
+        };
         for layer in ["F.Mask", "B.Mask"] {
-            for size in [4.0, 8.0, 16.0] {
-                for angle in [0.0_f64, 37.0, 90.0] {
+            for &size in sizes {
+                for &angle in angles {
                     let source = format!(
                         r#"(kicad_pcb (version 20260206) (generator_version "10.0")
                       (layers (1 "F.Mask" user) (3 "B.Mask" user))
                       (barcode (type qr) (at 20 30 {angle}) (size {size} {size})
-                      (text "{text}") (layer "{layer}") (ecc_level L)
+                      (text "{text}") (layer "{layer}") (ecc_level {ecc})
                       (text_height 1.27) (hide yes) (knockout no)))"#
                     );
                     let b = KiCad.read(source.as_bytes()).unwrap().board;

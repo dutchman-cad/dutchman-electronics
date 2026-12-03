@@ -599,10 +599,10 @@ struct Pile {
     polygons: Vec<Polygon>,
     /// Letter outlines of TrueType texts: drawn like `polygons`, but not thinned.
     outlined: Vec<Polygon>,
-    /// Raw KiCad silkscreen text strokes, united and then simplified as KiCad's STEP
+    /// Raw KiCad text strokes, united and then simplified as KiCad's STEP
     /// writer does (`step_outline`) before they join `polygons`.
     strokes: Vec<Polygon>,
-    /// KiCad silkscreen knockout texts: each box with its raw stroke ink cut out. They are
+    /// KiCad knockout texts: each box with its raw stroke ink cut out. They are
     /// united and simplified like `strokes`, and are not thinned, like `outlined`.
     knockouts: Vec<Polygon>,
 }
@@ -1882,19 +1882,12 @@ fn overlays_with_system_fonts_and_budget(
         texts.cut = texts.cut.saturating_add(drawn.cut);
         let (mut added, mut failed) = (0usize, 0usize);
         let mut glyph_ink = Vec::new();
-        let kicad_silk = kicad
-            && board
-                .layers
-                .get(t.layer)
-                .is_some_and(|l| l.kind == LayerKind::Silkscreen);
         // KiCad unites a text's raw strokes with the rest of the layer (a knockout text cuts
         // them from its box first); its STEP writer then simplifies the united outline.
-        let raw = kicad_silk;
+        let raw = kicad;
         let ink_stroke = |a, b| {
             if raw {
                 silk::raw_stroke(a, b, drawn.pen)
-            } else if kicad_silk {
-                silk::stroke(&geometry, a, b, drawn.pen)
             } else {
                 geometry.stroke(a, b, drawn.pen)
             }
@@ -1925,7 +1918,7 @@ fn overlays_with_system_fonts_and_budget(
             }
         }
         if t.knockout && (added > 0 || t.knockout_shape.is_some()) {
-            if kicad_silk {
+            if kicad {
                 pile.knockouts.extend(knockout(t, glyph_ink));
             } else {
                 pile.outlined.extend(knockout(t, glyph_ink));
@@ -1957,6 +1950,32 @@ fn overlays_with_system_fonts_and_budget(
         }
         if (added == 0 && t.knockout_shape.is_none()) || failed > 0 {
             unusable = unusable.saturating_add(1);
+        }
+    }
+    // Copper text and mask openings use the same measured STEP text preparation
+    // as silkscreen. Keep ordinary copper tracks and graphics on their own path.
+    if kicad {
+        let holes = MultiPolygon::new(Vec::new());
+        for pile in [
+            &mut top.masked,
+            &mut bottom.masked,
+            &mut top.opening,
+            &mut bottom.opening,
+        ]
+        .into_iter()
+        .chain(inner_piles.iter_mut())
+        {
+            for (knockout, ink) in [
+                (false, std::mem::take(&mut pile.strokes)),
+                (true, std::mem::take(&mut pile.knockouts)),
+            ] {
+                if ink.is_empty() {
+                    continue;
+                }
+                let united = spatial::union(&MultiPolygon::new(ink));
+                pile.polygons
+                    .extend(step_outline::step_outline(&united, knockout, &holes, &geometry).0);
+            }
         }
     }
     drop(boolean_text);

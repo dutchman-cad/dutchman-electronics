@@ -102,3 +102,23 @@ for reproducing these export defects has been established; we preserve the
 encoded matrix. The additional symbol area at 8 mm is exactly
 8*(8/21)^2 = 1.160997732 mm2; caption simplification accounts for the remaining
 small difference between the full 35.005235 and 33.849723 mm2 areas.
+
+Copper text follow-up measurements:
+We split the exported copper into grouped rectangle, table, QR modules and
+caption regions. The modules match exactly (32.507937016 mm2 per face).
+The 0.018660233 mm error is in table-cell text, at page X/Y
+(169.487491043,169.861158767) on top and X+30 on bottom. All 48 missing
+circular edges are also in table-cell text. The previous renderer used
+ordinary round strokes there; silkscreen already used raw stroke union and
+STEP outline preparation. Applying that preparation to copper text gives
+120 circular edges per face, matching STEP: 96 table, 20 caption, four
+rectangle. Both faces pass at 0.001921 mm maximum boundary distance.
+Copper area is 62.586713/62.586714 mm2 against 62.420259/62.420237 mm2
+(top/bottom); area differences are 0.266667/0.266703 percent. Caption-only
+boundary distances are 0.000443 mm or less. No QR cells changed.
+Silkscreen still passes at 0.002717 mm. Applying text preparation to mask
+openings reduces the bottom-mask error to 0.016853 mm, at page
+(259.4999995,170.029819), a table character. Its STEP boundary is at
+Y=170.012965987. The mask export has 118 circles versus our 120; that
+remaining difference is unresolved. Top mask retains the independently
+recorded eight-cell export discrepancy, with Hausdorff 0.761905 mm.

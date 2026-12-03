@@ -5134,3 +5134,68 @@ fn qr_rotated_bounds_match_independent_kicad_polygon_probes() {
         }
     }
 }
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_table_copper_keeps_measured_text_circles_and_boundary() {
+    use board_model::InputFormat;
+    use geo::{Distance, Euclidean};
+    let board = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/k10-dims-tables.kicad_pcb"
+        ))
+        .unwrap()
+        .board;
+    let (overlays, _) = super::kicad_overlays(
+        &board,
+        &[],
+        board.thickness.unwrap_or(1.6),
+        "board",
+        Copper::Outer,
+        Mask::Conformal,
+    );
+    // Independent STEP measurements: 120 edges per copper face, including
+    // 96 in the table, 20 in the caption and four in the grouped rectangle.
+    // The reference boundary witness was 0.018660 mm from the old text.
+    for (side, x, reference_area) in [
+        ("top", 169.48749104262143, 62.420258544165),
+        ("bottom", 199.48749104262143, 62.420237206283),
+    ] {
+        let copper = overlays
+            .iter()
+            .find(|o| o["name"] == format!("Copper {side}"))
+            .unwrap();
+        let areas = copper["areas"].as_array().unwrap();
+        let mut circles = 0;
+        let mut area = 0.0;
+        let mut gap = f64::INFINITY;
+        for a in areas {
+            let ring = |v: &Value| {
+                LineString::new(
+                    v.as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|p| Coord {
+                            x: p[0].as_f64().unwrap(),
+                            y: p[1].as_f64().unwrap(),
+                        })
+                        .collect(),
+                )
+            };
+            let exterior = ring(&a["outer"]);
+            gap = gap.min(Euclidean.distance(&geo::Point::new(x, -169.8611587667078), &exterior));
+            let holes: Vec<_> = a["holes"].as_array().unwrap().iter().map(ring).collect();
+            area += Polygon::new(exterior, holes).unsigned_area();
+            circles += a["outer_arcs"].as_array().map_or(0, Vec::len);
+            circles += a["holes_arcs"]
+                .as_array()
+                .map_or(0, |h| h.iter().map(|h| h.as_array().unwrap().len()).sum());
+        }
+        assert_eq!(circles, 120, "{side}");
+        assert!(gap < 0.002, "{side}: {gap}");
+        assert!(
+            (area / reference_area - 1.0).abs() < 0.005,
+            "{side}: {area}"
+        );
+    }
+}
