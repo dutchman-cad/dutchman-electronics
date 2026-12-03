@@ -29,8 +29,16 @@ These four cases are a compact geometry check, not a replacement for the
 168-symbol encoder matrix regression. Rotation, knockout and bottom
 silkscreen exercise placement and polarity in the STEP comparison.
 
-KiCad 10.0.8 polygon observations, STEP export timing and layer rows are
-not yet measured. The target is an export well under 60 seconds with all
-layer export switches enabled. We do not claim parity before measurement.
+Measured with KiCad 10.0.8: the polygon probe decodes versions 1, 2, 3
+and 4 at ECC L, M, Q and H with masks 7, 1, 3 and 0, both format-info
+copies agreeing. The all-layer STEP export takes about 2 seconds.
+
+Layer comparison (kicad_layers.py --board k10-qr-small):
+
+  mask top           area diff 0.008 %, Hausdorff 0.357 mm  FAIL
+  silkscreen bottom  area diff 0 %,     Hausdorff 0 mm      PASS
+  silkscreen top     area diff 1.183 %, Hausdorff 0.345 mm  FAIL
+
+The two top-side differences are open findings, not accepted tolerances.
 Reproduce polygon observations with the builder's --measurements option;
 compare just this board with kicad_layers.py --board k10-qr-small.

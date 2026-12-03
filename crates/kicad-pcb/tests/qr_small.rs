@@ -42,6 +42,10 @@ fn small_qr_board_keeps_its_outline_mask_and_both_silkscreens() {
             "{name}"
         );
     }
-    assert!(board.texts.is_empty(), "all QR captions are hidden");
+    // Captions are hidden; only the knockout symbol carries an empty text
+    // whose knockout shape cuts the modules out of the silkscreen.
+    assert_eq!(board.texts.len(), 1);
+    assert!(board.texts[0].content.is_empty());
+    assert!(board.texts[0].knockout_shape.is_some());
     assert!(board.copper.is_empty());
 }
