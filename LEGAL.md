@@ -24,6 +24,20 @@ A reader, or a written description of a format, may be derived only from:
 
 The KiCad reader (`.kicad_pcb`) is derived only from KiCad's published file-format documentation (the "File Formats" section of KiCad's developer documentation) and from real board files: boards we make in KiCad ourselves, and openly licensed open-hardware boards. Never from KiCad's source code, which is GPL (see below).
 
+### Gerber and XNC
+
+The Gerber reader (`crates/gerber`) is derived only from three documents Ucamco publishes on ucamco.com, and from Gerber, job and drill files we exported ourselves from our own CC0 test boards:
+
+- The Gerber Layer Format Specification, revision 2026.05
+- The Gerber Job Format Specification, revision 2020.08
+- XNC, the PCB CAD to CAM Exchange NC format, revision 2021.11
+
+Their SHA-256 checksums and a summary of their terms are in [docs/gerber-sources.md](docs/gerber-sources.md). These documents are free to read but not free of conditions, and we follow them: we never commit the PDFs, copy none of their text into code, comments or docs (code names commands by their identifiers and cites sections), follow the latest revision, read only what they define, add no extensions of our own, and use "Gerber Format", Ucamco's trademark, only to say which files the reader works with. Never from another Gerber or drill reader's code (gerbv and KiCad's GerbView are GPL).
+
+Some writers put things in their files that these documents do not define. The reader accepts only the ones listed in docs/gerber-sources.md ("What we learned from our own exports"), each with the export we observed it in.
+
+The file roles the reader accepts, compared without regard to case: `Copper`, `Plated`, `NonPlated`, `Profile`, `Soldermask`, `Legend` and `Paste`, as the Layer Format Specification spells them; and `SolderMask` and `SolderPaste`, which KiCad 10.0.8 writes in its job files (our export `crates/gerber/tests/boards/kicad-all-features`).
+
 ## Forbidden sources
 
 Reader code and format descriptions must not be derived from, and must not contain, any of these:
