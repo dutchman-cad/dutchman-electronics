@@ -1,19 +1,20 @@
 # KiCad STEP layer comparison, November 30, 2026
 
-The latest expanded comparison records **337 outline PASS / 11 FAIL over
-348 layer rows on 74 boards**. The earlier 342-row suite records **337 PASS /
-5 FAIL** after the embedded-font correction. These are different inventories;
-the expanded comparison includes six dimensions-and-tables failures. Projected
-copper rim counting passes **111 of 116** rows. See the
-[copper results](kicad-copper-rims.md#copper-comparison-results) and
-[remaining outline differences](kicad-layer-residuals.md). The measurements below
-record earlier stages and do not describe a new full comparison.
+The latest full-fixture comparison records **386 PASS / 28 FAIL over 414 layer
+rows on 139 boards**, with zero comparison errors. On the original 137-board
+inventory, results change from **378 PASS / 126 FAIL (504 rows)** to
+**378 PASS / 28 FAIL (406 rows)**. We remove 98 erroneous package mask sheets
+on disabled sides; both outputs now omit those layers, so they produce no row.
+The two added Bézier fixtures contribute eight passing rows. Earlier
+measurements below use smaller inventories.
 
 We measured these layers with our layer comparison script, using KiCad only as a
 command-line tool. Inputs are the existing CC0 test boards and our
 synthetic comparison fixtures. No KiCad source was consulted. The comparison
-uses union area, symmetric difference below 0.5%, height within 0.01 mm, and
-volume within 0.5%; circular-edge counts belong to a separate workstream.
+uses union area, two-sided boundary distance at most 0.01 mm, net area
+difference at most 0.5%, height within 0.01 mm, and volume within 0.5%.
+Symmetric difference remains a diagnostic; circular-edge counts belong to a
+separate workstream.
 
 ## Heights and pad solids
 
@@ -362,8 +363,9 @@ full circle per pad cap (8).
 
 ## Automatic fixture coverage (December 3, 2026)
 
-We now discover all **137** CC0 KiCad boards present in this revision, rather
-than repeating the earlier 60-board campaign. No fixture is excluded. The
+We now discover all **139** CC0 KiCad boards present in this revision, rather
+than repeating the earlier 60-board campaign. The completed measurement below
+includes the two Bézier fixtures added since the initial 137-board inventory. No fixture is excluded. The
 `kicad_layers.py` runner retains a row or an explicit error for every board;
 its JSON records the exporter version and its Markdown contains the full
 layer table. See [the runner instructions](../tools/layer-compare/README.md#every-kicad-fixture).
@@ -371,58 +373,55 @@ layer table. See [the runner instructions](../tools/layer-compare/README.md#ever
 | Scope | Boards | Measurement status |
 |---|---:|---|
 | Previously documented original suite | 60 | Historical counts above; different snapshots and rules must not be combined |
-| Current discovered CC0 fixtures | 137 | 378 PASS / 126 FAIL across 504 layer rows; zero errors |
+| Previously measured CC0 fixtures | 137 | 378 PASS / 126 FAIL across 504 layer rows; zero errors |
+| Current discovered CC0 fixtures | 139 | 386 PASS / 28 FAIL across 414 layer rows; zero errors |
 | Explicit exclusions | 0 | None |
-| Committed KiCad STEP references | 0 | All 137 references are generated during comparison, not committed |
+| Committed KiCad STEP references | 0 | All 139 references are generated during comparison, not committed |
 
 Coverage includes `k10-feature-sweep`, `k10-castellated`, and all four
 `k10-holes-*` boards, plus the copper-rule, silk-rule and other probe families.
-`k10-text-box`, `k10-dims-tables`, `bezier-step`, `kicad-dot-strokes`, and QR
+`bezier-step` and `bezier-circle-threshold` are now discovered too. Their size
+inventory uses 80 × 150 mm and 60 × 120 mm outlines, respectively, with the
+default 1.51 mm substrate (1.6 mm total less two 0.035 mm copper and 0.010 mm
+mask layers). `k10-text-box`, `k10-dims-tables`, `kicad-dot-strokes`, and QR
 boards are absent from this revision; adding their fixture files includes them
-automatically. The count difference of 77 is a scope increase relative to the
+automatically. The count difference of 79 is a scope increase relative to the
 historical 60-board report, not a reconstructed list of that report's inputs.
 
-We measured all 137 boards with KiCad 10.0.8 and unchanged comparison rules.
+We measured all 139 boards with KiCad 10.0.8 and unchanged comparison rules.
 The full table below lists every fixture and layer, including failures. It is
-an expanded-scope measurement, not evidence that 126 rows regressed: the old
+an expanded-scope measurement, not evidence that the remaining 28 rows regressed: the old
 60-board report does not enumerate its full input set, and its standalone
 text-variable setup differs from the companion-project setup used here.
-No reader geometry or Altium package-writing code changed.
+The mask correction changes only the KiCad package drawing policy.
 
-### Failure inventory
+### Disabled mask sides
 
-There are 126 failed rows on 66 boards: 98 extra module mask layers absent
-from the references, 3 other mask differences, 17 copper failures, and 8
-silkscreen failures. We retain all of them without exclusions or fixes.
-The newly covered probe failures are listed individually below; the full
-historical input list is unavailable, so we do not label these regressions.
+All 98 extra mask rows in the initial full comparison came from **51 boards**
+whose layer lists omit that mask side. Each reference command already included
+`--include-soldermask`; this was a package writer error, not an export option
+or a comparison limitation. The table below records the per-board audit.
+Missing openings do not imply missing mask: an enabled mask side with no
+openings is a full board-sized sheet.
 
-| Board | Failing layers |
+The KiCad drawing policy now emits mask only on sides listed as solder mask
+in the neutral model. The reader already retains this information. We keep
+both export options and comparison rules unchanged; absent reference geometry
+continues to fail when the package supplies it. The default drawing policy
+continues to supply its usual coats.
+
+| Board | Mask sides absent from the board layer list and reference |
 |---|---|
-| copper-rule-circle-offset-drill | mask bottom, mask top |
-| copper-rule-custom-offset-drill | copper bottom, copper top |
-| copper-rule-ring-w0.2-d0.3 | copper bottom, copper top |
-| copper-rule-ring-w0.2-d0 | copper top |
-| copper-rule-ring-w0.3-d0.3 | copper bottom, copper top |
-| copper-rule-ring-w0.3-d0 | copper top |
-| copper-rule-ring-w0.4-d0.3 | copper bottom, copper top |
-| copper-rule-ring-w0.4-d0 | copper top |
-| k10-castellated | copper bottom, copper top |
-| k10-holes-edge-touch | silkscreen top |
-| k10-text-vars | copper top, silkscreen bottom, silkscreen top |
-| pad-arcs | copper top |
 | rim-glyph-1-10 | mask bottom, mask top |
 | rim-glyph-1-20 | mask bottom, mask top |
 | rim-glyph-R-10 | mask bottom, mask top |
 | rim-glyph-R-20 | mask bottom, mask top |
 | rim-glyph-g-10 | mask bottom, mask top |
 | rim-glyph-g-20 | mask bottom, mask top |
-| ring-fit-20 | copper top |
-| ring-fit-30 | copper top |
-| silk-arc-along | mask bottom, mask top, silkscreen top |
-| silk-arc-chords | mask bottom, mask top, silkscreen top |
-| silk-arc-turns | mask bottom, mask top, silkscreen top |
-| silk-clip-drill | mask bottom, mask top |
+| silk-arc-along | mask bottom, mask top |
+| silk-arc-chords | mask bottom, mask top |
+| silk-arc-turns | mask bottom, mask top |
+| silk-clip-drill | mask bottom |
 | silk-clip-plain | mask bottom |
 | silk-knockout-O | mask bottom, mask top |
 | silk-plain-O | mask bottom, mask top |
@@ -437,7 +436,7 @@ historical input list is unavailable, so we do not label these regressions.
 | silk-rule-circle-5 | mask bottom, mask top |
 | silk-rule-radius-0.5 | mask bottom, mask top |
 | silk-rule-radius-1 | mask bottom, mask top |
-| silk-rule-radius-10 | mask bottom, mask top, silkscreen top |
+| silk-rule-radius-10 | mask bottom, mask top |
 | silk-rule-radius-2 | mask bottom, mask top |
 | silk-rule-radius-5 | mask bottom, mask top |
 | silk-rule-width-0.1 | mask bottom, mask top |
@@ -464,19 +463,57 @@ historical input list is unavailable, so we do not label these regressions.
 | silk-step-text-20 | mask bottom, mask top |
 | text-justify-probe | mask bottom, mask top |
 | text-knockout | mask bottom, mask top |
+
+### Remaining failure inventory
+
+There are **28 failed rows on 20 boards**: 3 mask differences, 17 copper
+failures, and 8 silkscreen failures. All 98 extra module masks from the initial
+126-failure inventory are eliminated. We retain every other failure; no export
+option, tolerance, classifier, or fixture exclusion changed.
+
+| Board | Failing layers |
+|---|---|
+| copper-rule-circle-offset-drill | mask bottom, mask top |
+| copper-rule-custom-offset-drill | copper bottom, copper top |
+| copper-rule-ring-w0.2-d0.3 | copper bottom, copper top |
+| copper-rule-ring-w0.2-d0 | copper top |
+| copper-rule-ring-w0.3-d0.3 | copper bottom, copper top |
+| copper-rule-ring-w0.3-d0 | copper top |
+| copper-rule-ring-w0.4-d0.3 | copper bottom, copper top |
+| copper-rule-ring-w0.4-d0 | copper top |
+| k10-castellated | copper bottom, copper top |
+| k10-holes-edge-touch | silkscreen top |
+| k10-text-vars | copper top, silkscreen bottom, silkscreen top |
+| pad-arcs | copper top |
+| ring-fit-20 | copper top |
+| ring-fit-30 | copper top |
+| silk-arc-along | silkscreen top |
+| silk-arc-chords | silkscreen top |
+| silk-arc-turns | silkscreen top |
+| silk-clip-drill | mask top |
+| silk-rule-radius-10 | silkscreen top |
 | text-strings | silkscreen top |
 
-These failures remain open. The causes and numerical deltas are retained in
-the full table, including absent reference masks, copper rings/custom drills,
-castellated copper, edge-touch silk, text variables, and the silk arc probes.
-Circular-rim diagnostics remain separate from these layer verdicts.
+The causes and numerical deltas remain in the full table. The outstanding
+mask differences are both sides of `copper-rule-circle-offset-drill` and the
+top of `silk-clip-drill`. Copper rings/custom drills, castellated copper,
+edge-touch silk, text variables, and silk arc probes retain their real
+differences. Circular-rim diagnostics remain separate from these layer verdicts.
 
-### Complete 137-board layer table
+### Complete 139-board layer table
 
-Measured 137 boards; excluded 0. Layer verdicts: {'PASS': 378, 'FAIL': 126}. Boards with errors: 0.
+Measured 139 boards; excluded 0. Layer verdicts: {'PASS': 386, 'FAIL': 28}. Boards with errors: 0.
 
 | board | layer | reference mm² | package mm² | area diff % | Hausdorff mm | result | details |
 |---|---|---|---|---|---|---|---|
+| bezier-circle-threshold | copper top | 87.686398 | 87.668919 | 0.019933 | 0.005967 | PASS |  |
+| bezier-circle-threshold | mask bottom | 7200.000000 | 7200.000000 | 0.000000 | 0.000000 | PASS |  |
+| bezier-circle-threshold | mask top | 7200.000000 | 7200.000000 | 0.000000 | 0.000000 | PASS |  |
+| bezier-circle-threshold | silkscreen top | 87.686398 | 87.668920 | 0.019933 | 0.005967 | PASS |  |
+| bezier-step | copper top | 30.910057 | 30.910205 | 0.000476 | 0.000480 | PASS |  |
+| bezier-step | mask bottom | 12000.000000 | 12000.000000 | 0.000000 | 0.000000 | PASS |  |
+| bezier-step | mask top | 12000.000000 | 12000.000000 | 0.000000 | 0.000000 | PASS |  |
+| bezier-step | silkscreen top | 30.910057 | 30.910205 | 0.000476 | 0.000480 | PASS |  |
 | copper-rule-chord-0.001-graphic | copper top | 8.000000 | 8.002000 | 0.025000 | 0.001000 | PASS |  |
 | copper-rule-chord-0.001-graphic | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
 | copper-rule-chord-0.001-graphic | mask top | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
@@ -556,20 +593,20 @@ Measured 137 boards; excluded 0. Layer verdicts: {'PASS': 378, 'FAIL': 126}. Boa
 | four-layer-stackup | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | four-layer | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | four-layer | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
-| k10-all-features | copper bottom | 13.095002 | 13.124228 | 0.223180 | 0.003391 | PASS |  |
+| k10-all-features | copper bottom | 13.095002 | 13.095420 | 0.003193 | 0.001900 | PASS |  |
 | k10-all-features | copper inner 1 | 8.154185 | 8.154181 | 0.000047 | 0.000477 | PASS |  |
 | k10-all-features | copper inner 2 | 7.590041 | 7.590056 | 0.000200 | 0.000373 | PASS |  |
-| k10-all-features | copper top | 877.724189 | 877.872554 | 0.016903 | 0.005441 | PASS |  |
+| k10-all-features | copper top | 877.724189 | 877.717600 | 0.000751 | 0.005007 | PASS |  |
 | k10-all-features | mask bottom | 6932.078167 | 6932.067650 | 0.000152 | 0.003048 | PASS |  |
 | k10-all-features | mask top | 6886.382697 | 6886.372133 | 0.000153 | 0.003048 | PASS |  |
 | k10-all-features | silkscreen bottom | 8.815068 | 8.815359 | 0.003294 | 0.000489 | PASS |  |
-| k10-all-features | silkscreen top | 54.876944 | 54.847124 | 0.054340 | 0.003241 | PASS |  |
+| k10-all-features | silkscreen top | 54.876944 | 54.878269 | 0.002414 | 0.000482 | PASS |  |
 | k10-castellated | copper bottom | 5.204408 | 2.602220 | 49.999688 | 0.930067 | FAIL | outline differs (area 50.000 %; Hausdorff 0.9300673955353687 mm); thickness/volume differs (ref 0.2083 vs module 0.1041 mm3) |
 | k10-castellated | copper top | 5.204408 | 2.602220 | 49.999688 | 0.930067 | FAIL | outline differs (area 50.000 %; Hausdorff 0.9300673955353687 mm); thickness/volume differs (ref 0.2083 vs module 0.1041 mm3) |
 | k10-castellated | mask bottom | 1495.983460 | 1495.982073 | 0.000093 | 0.003851 | PASS |  |
 | k10-castellated | mask top | 1495.983460 | 1495.982073 | 0.000093 | 0.003851 | PASS |  |
-| k10-copper-shapes | copper bottom | 26.770412 | 26.770467 | 0.000203 | 0.000427 | PASS |  |
-| k10-copper-shapes | copper top | 151.730661 | 151.851131 | 0.079397 | 0.002402 | PASS |  |
+| k10-copper-shapes | copper bottom | 26.770412 | 26.718423 | 0.194205 | 0.002943 | PASS |  |
+| k10-copper-shapes | copper top | 151.730661 | 151.730661 | 0.000000 | 0.000001 | PASS |  |
 | k10-copper-shapes | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-copper-shapes | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-copper-shapes | silkscreen bottom | 0.973151 | 0.972373 | 0.079929 | 0.003013 | PASS |  |
@@ -581,11 +618,11 @@ Measured 137 boards; excluded 0. Layer verdicts: {'PASS': 378, 'FAIL': 126}. Boa
 | k10-empty-outline | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-empty-outline | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-feature-sweep | copper bottom | 162.070030 | 162.067154 | 0.001774 | 0.005007 | PASS |  |
-| k10-feature-sweep | copper top | 59.418066 | 59.444021 | 0.043681 | 0.005241 | PASS |  |
+| k10-feature-sweep | copper top | 59.418066 | 59.418078 | 0.000020 | 0.000368 | PASS |  |
 | k10-feature-sweep | mask bottom | 2392.934541 | 2392.934540 | 0.000000 | 0.000001 | PASS |  |
 | k10-feature-sweep | mask top | 2386.655502 | 2386.655488 | 0.000001 | 0.000001 | PASS |  |
 | k10-feature-sweep | silkscreen bottom | 4.967214 | 4.967361 | 0.002956 | 0.000493 | PASS |  |
-| k10-feature-sweep | silkscreen top | 46.857941 | 46.739506 | 0.252754 | 0.006582 | PASS |  |
+| k10-feature-sweep | silkscreen top | 46.857941 | 46.790008 | 0.144977 | 0.001921 | PASS |  |
 | k10-footprint-zone | mask bottom | 1498.431253 | 1498.431253 | 0.000000 | 0.000001 | PASS |  |
 | k10-footprint-zone | mask top | 1498.431253 | 1498.431253 | 0.000000 | 0.000001 | PASS |  |
 | k10-footprint-zone | silkscreen bottom | 0.836531 | 0.836020 | 0.061097 | 0.004278 | PASS |  |
@@ -636,8 +673,8 @@ Measured 137 boards; excluded 0. Layer verdicts: {'PASS': 378, 'FAIL': 126}. Boa
 | k10-one-thru-hole-pads | mask bottom | 1491.939706 | 1491.939692 | 0.000001 | 0.000002 | PASS |  |
 | k10-one-thru-hole-pads | mask top | 1491.939706 | 1491.939692 | 0.000001 | 0.000002 | PASS |  |
 | k10-one-thru-hole-pads | silkscreen top | 0.636667 | 0.636737 | 0.011056 | 0.000473 | PASS |  |
-| k10-one-track-arc-via | copper bottom | 8.517330 | 8.517330 | 0.000001 | 0.000001 | PASS |  |
-| k10-one-track-arc-via | copper top | 7.980001 | 8.014355 | 0.430502 | 0.005116 | PASS |  |
+| k10-one-track-arc-via | copper bottom | 8.517330 | 8.517330 | 0.000000 | 0.000001 | PASS |  |
+| k10-one-track-arc-via | copper top | 7.980001 | 7.980200 | 0.002486 | 0.003421 | PASS |  |
 | k10-one-track-arc-via | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-one-track-arc-via | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-one-zone | copper bottom | 0.392057 | 0.392056 | 0.000016 | 0.000001 | PASS |  |
@@ -673,16 +710,16 @@ Measured 137 boards; excluded 0. Layer verdicts: {'PASS': 378, 'FAIL': 126}. Boa
 | k10-padstack | silkscreen top | 0.894119 | 0.894208 | 0.010005 | 0.000473 | PASS |  |
 | k10-silk-filled | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-silk-filled | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
-| k10-silk-filled | silkscreen bottom | 26.770412 | 26.719437 | 0.190417 | 0.002868 | PASS |  |
-| k10-silk-filled | silkscreen top | 151.730661 | 151.671568 | 0.038946 | 0.003397 | PASS |  |
+| k10-silk-filled | silkscreen bottom | 26.770412 | 26.718423 | 0.194205 | 0.002943 | PASS |  |
+| k10-silk-filled | silkscreen top | 151.730661 | 151.730661 | 0.000000 | 0.000001 | PASS |  |
 | k10-silkscreen | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-silkscreen | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
-| k10-silkscreen | silkscreen top | 10.610678 | 10.615360 | 0.044123 | 0.001649 | PASS |  |
+| k10-silkscreen | silkscreen top | 10.610678 | 10.610854 | 0.001654 | 0.000479 | PASS |  |
 | k10-text-upright | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-text-upright | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-text-upright | silkscreen bottom | 6.748674 | 6.749860 | 0.017586 | 0.000491 | PASS |  |
 | k10-text-upright | silkscreen top | 10.140780 | 10.142438 | 0.016344 | 0.003069 | PASS |  |
-| k10-text-vars | copper top | 3.476640 | 3.511107 | 0.991387 | 0.016887 | FAIL | outline differs (area 0.991 %; Hausdorff 0.016886657660819537 mm); thickness/volume differs (ref 0.1217 vs module 0.1229 mm3) |
+| k10-text-vars | copper top | 3.476640 | 3.474049 | 0.074512 | 0.011344 | FAIL | outline differs (area 0.075 %; Hausdorff 0.011343520656400617 mm) |
 | k10-text-vars | mask bottom | 8000.000000 | 8000.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-text-vars | mask top | 8000.000000 | 8000.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-text-vars | silkscreen bottom | 34.710693 | 34.706971 | 0.010722 | 0.011488 | FAIL | outline differs (area 0.011 %; Hausdorff 0.011487743078346326 mm) |
@@ -731,8 +768,8 @@ Measured 137 boards; excluded 0. Layer verdicts: {'PASS': 378, 'FAIL': 126}. Boa
 | one-thru-hole-pads | mask bottom | 1491.939706 | 1491.939692 | 0.000001 | 0.000002 | PASS |  |
 | one-thru-hole-pads | mask top | 1491.939706 | 1491.939692 | 0.000001 | 0.000002 | PASS |  |
 | one-thru-hole-pads | silkscreen top | 0.604411 | 0.604482 | 0.011815 | 0.000478 | PASS |  |
-| one-track-arc-via | copper bottom | 8.517330 | 8.517330 | 0.000001 | 0.000001 | PASS |  |
-| one-track-arc-via | copper top | 7.980001 | 8.014355 | 0.430502 | 0.005116 | PASS |  |
+| one-track-arc-via | copper bottom | 8.517330 | 8.517330 | 0.000000 | 0.000001 | PASS |  |
+| one-track-arc-via | copper top | 7.980001 | 7.980200 | 0.002486 | 0.003421 | PASS |  |
 | one-track-arc-via | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | one-track-arc-via | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | one-zone | copper bottom | 0.392057 | 0.392056 | 0.000016 | 0.000001 | PASS |  |
@@ -758,23 +795,11 @@ Measured 137 boards; excluded 0. Layer verdicts: {'PASS': 378, 'FAIL': 126}. Boa
 | pad-shapes | mask bottom | 1495.613638 | 1495.613282 | 0.000024 | 0.003851 | PASS |  |
 | pad-shapes | mask top | 1456.652637 | 1456.652278 | 0.000025 | 0.003851 | PASS |  |
 | pad-shapes | silkscreen top | 0.845987 | 0.846085 | 0.011643 | 0.000480 | PASS |  |
-| rim-glyph-1-10 | mask bottom | - | 1500.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| rim-glyph-1-10 | mask top | - | 1500.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | rim-glyph-1-10 | silkscreen top | 0.595896 | 0.595957 | 0.010261 | 0.000428 | PASS | z range differs |
-| rim-glyph-1-20 | mask bottom | - | 1500.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| rim-glyph-1-20 | mask top | - | 1500.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | rim-glyph-1-20 | silkscreen top | 1.189916 | 1.189961 | 0.003747 | 0.000479 | PASS | z range differs |
-| rim-glyph-R-10 | mask bottom | - | 1500.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| rim-glyph-R-10 | mask top | - | 1500.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | rim-glyph-R-10 | silkscreen top | 0.913409 | 0.913458 | 0.005320 | 0.000428 | PASS | z range differs |
-| rim-glyph-R-20 | mask bottom | - | 1500.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| rim-glyph-R-20 | mask top | - | 1500.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | rim-glyph-R-20 | silkscreen top | 1.785426 | 1.785449 | 0.001291 | 0.000480 | PASS | z range differs |
-| rim-glyph-g-10 | mask bottom | - | 1500.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| rim-glyph-g-10 | mask top | - | 1500.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | rim-glyph-g-10 | silkscreen top | 0.857327 | 0.857377 | 0.005840 | 0.000420 | PASS | z range differs |
-| rim-glyph-g-20 | mask bottom | - | 1500.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| rim-glyph-g-20 | mask top | - | 1500.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | rim-glyph-g-20 | silkscreen top | 1.624680 | 1.624692 | 0.000731 | 0.000479 | PASS | z range differs |
 | rims-via-no | copper bottom | 0.392057 | 0.392056 | 0.000016 | 0.000001 | PASS |  |
 | rims-via-no | copper top | 0.392057 | 0.392056 | 0.000016 | 0.000001 | PASS |  |
@@ -796,136 +821,54 @@ Measured 137 boards; excluded 0. Layer verdicts: {'PASS': 378, 'FAIL': 126}. Boa
 | ring-fit-30 | copper top | 0.915768 | 2.457170 | 168.317907 | 1.100482 | FAIL | outline differs (area 168.318 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0181 vs module 0.0983 mm3) |
 | ring-fit-30 | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | ring-fit-30 | mask top | 1497.576463 | 1497.542829 | 0.002246 | 0.005579 | PASS |  |
-| silk-arc-along | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-arc-along | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-arc-along | silkscreen top | 16.709932 | 16.702089 | 0.046934 | 0.010682 | FAIL | outline differs (area 0.047 %; Hausdorff 0.010681857462769987 mm); z range differs |
-| silk-arc-chords | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-arc-chords | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-arc-chords | silkscreen top | 27.250859 | 27.181754 | 0.253589 | 0.050358 | FAIL | outline differs (area 0.254 %; Hausdorff 0.050358097466559705 mm); z range differs |
-| silk-arc-turns | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-arc-turns | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-arc-turns | silkscreen top | 17.175970 | 17.132255 | 0.254516 | 0.018092 | FAIL | outline differs (area 0.255 %; Hausdorff 0.0180920699550029 mm); z range differs |
 | silk-clip-drill | copper bottom | 1.834987 | 1.834992 | 0.000299 | 0.000370 | PASS |  |
 | silk-clip-drill | copper top | 1.834987 | 1.834992 | 0.000299 | 0.000370 | PASS | z range differs |
-| silk-clip-drill | mask bottom | - | 1996.860474 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-clip-drill | mask top | 1997.457170 | 1996.860474 | 0.029873 | 0.100494 | FAIL | outline differs (area 0.030 %; Hausdorff 0.10049352961531394 mm) |
 | silk-clip-drill | silkscreen top | 0.492290 | 0.492332 | 0.008650 | 0.000478 | PASS |  |
-| silk-clip-plain | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-clip-plain | mask top | 2000.000000 | 2000.000000 | 0.000000 | 0.000000 | PASS |  |
 | silk-clip-plain | silkscreen top | 0.634673 | 0.634771 | 0.015534 | 0.000480 | PASS |  |
-| silk-knockout-O | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-knockout-O | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-knockout-O | silkscreen top | 4.191616 | 4.191601 | 0.000375 | 0.000026 | PASS | z range differs |
-| silk-plain-O | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-plain-O | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-plain-O | silkscreen top | 0.809894 | 0.809909 | 0.001903 | 0.000026 | PASS | z range differs |
-| silk-property-absent | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-property-absent | mask top | 2000.000000 | 2000.000000 | 0.000000 | 0.000000 | PASS |  |
 | silk-property-absent | silkscreen top | 6.129524 | 6.130173 | 0.010591 | 0.001219 | PASS |  |
-| silk-property-present | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-property-present | mask top | 2000.000000 | 2000.000000 | 0.000000 | 0.000000 | PASS |  |
 | silk-property-present | silkscreen top | 6.129524 | 6.130173 | 0.010591 | 0.001219 | PASS |  |
-| silk-rule-angle-0 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-angle-0 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-angle-0 | silkscreen top | 1.011930 | 1.011958 | 0.002745 | 0.000428 | PASS | z range differs |
-| silk-rule-angle-15 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-angle-15 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-angle-15 | silkscreen top | 1.016771 | 1.011994 | 0.469855 | 0.001922 | PASS | z range differs |
-| silk-rule-angle-30 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-angle-30 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-angle-30 | silkscreen top | 1.011926 | 1.011968 | 0.004141 | 0.000429 | PASS | z range differs |
-| silk-rule-angle-45 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-angle-45 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-angle-45 | silkscreen top | 1.011925 | 1.011939 | 0.001369 | 0.000428 | PASS | z range differs |
-| silk-rule-angle-90 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-angle-90 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-angle-90 | silkscreen top | 1.011855 | 1.011958 | 0.010165 | 0.001921 | PASS | z range differs |
-| silk-rule-circle-1 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-circle-1 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
+| silk-rule-angle-0 | silkscreen top | 1.011930 | 1.011952 | 0.002244 | 0.000479 | PASS | z range differs |
+| silk-rule-angle-15 | silkscreen top | 1.016771 | 1.016794 | 0.002257 | 0.000482 | PASS | z range differs |
+| silk-rule-angle-30 | silkscreen top | 1.011926 | 1.011926 | 0.000005 | 0.000001 | PASS | z range differs |
+| silk-rule-angle-45 | silkscreen top | 1.011925 | 1.011925 | 0.000003 | 0.000001 | PASS | z range differs |
+| silk-rule-angle-90 | silkscreen top | 1.011855 | 1.011877 | 0.002209 | 0.000479 | PASS | z range differs |
 | silk-rule-circle-1 | silkscreen top | 1.231555 | 1.231558 | 0.000224 | 0.000001 | PASS | z range differs |
-| silk-rule-circle-5 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-circle-5 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-rule-circle-5 | silkscreen top | 6.138961 | 6.138956 | 0.000087 | 0.000001 | PASS | z range differs |
-| silk-rule-radius-0.5 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-radius-0.5 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-rule-radius-0.5 | silkscreen top | 0.186036 | 0.186036 | 0.000311 | 0.000001 | PASS | z range differs |
-| silk-rule-radius-1 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-radius-1 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-rule-radius-1 | silkscreen top | 0.339396 | 0.339396 | 0.000113 | 0.000001 | PASS | z range differs |
-| silk-rule-radius-10 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-radius-10 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-rule-radius-10 | silkscreen top | 3.000590 | 3.103736 | 3.437509 | 0.100000 | FAIL | outline differs (area 3.438 %; Hausdorff 0.09999999999999432 mm); z range differs |
-| silk-rule-radius-2 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-radius-2 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-rule-radius-2 | silkscreen top | 0.647626 | 0.647624 | 0.000195 | 0.000002 | PASS | z range differs |
-| silk-rule-radius-5 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-radius-5 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-rule-radius-5 | silkscreen top | 1.567042 | 1.567044 | 0.000161 | 0.000001 | PASS | z range differs |
-| silk-rule-width-0.1 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.1 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.1 | silkscreen top | 0.507765 | 0.507813 | 0.009465 | 0.000428 | PASS | z range differs |
-| silk-rule-width-0.125 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.125 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.125 | silkscreen top | 0.637153 | 0.637211 | 0.009166 | 0.000455 | PASS | z range differs |
-| silk-rule-width-0.15 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.15 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.15 | silkscreen top | 0.760318 | 0.760394 | 0.009969 | 0.000481 | PASS | z range differs |
-| silk-rule-width-0.175 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.175 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.175 | silkscreen top | 0.882010 | 0.882095 | 0.009706 | 0.000488 | PASS | z range differs |
-| silk-rule-width-0.2 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.2 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.2 | silkscreen top | 1.011930 | 1.011958 | 0.002745 | 0.000428 | PASS | z range differs |
-| silk-rule-width-0.225 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.225 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.225 | silkscreen top | 1.142819 | 1.142915 | 0.008333 | 0.000462 | PASS | z range differs |
-| silk-rule-width-0.25 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.25 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.25 | silkscreen top | 1.274700 | 1.274788 | 0.006942 | 0.000460 | PASS | z range differs |
-| silk-rule-width-0.3 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.3 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.3 | silkscreen top | 1.541372 | 1.541464 | 0.006006 | 0.000489 | PASS | z range differs |
-| silk-rule-width-0.35 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.35 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.35 | silkscreen top | 1.845853 | 1.845952 | 0.005379 | 0.000482 | PASS | z range differs |
-| silk-rule-width-0.4 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.4 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.4 | silkscreen top | 2.125273 | 2.125325 | 0.002428 | 0.000459 | PASS | z range differs |
-| silk-rule-width-0.5 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.5 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-rule-width-0.5 | silkscreen top | 2.695833 | 2.696034 | 0.007465 | 0.000494 | PASS | z range differs |
-| silk-start-mirrored | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-start-mirrored | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
+| silk-rule-width-0.1 | silkscreen top | 0.507765 | 0.507804 | 0.007673 | 0.000428 | PASS | z range differs |
+| silk-rule-width-0.125 | silkscreen top | 0.637153 | 0.637193 | 0.006346 | 0.000456 | PASS | z range differs |
+| silk-rule-width-0.15 | silkscreen top | 0.760318 | 0.760353 | 0.004612 | 0.000478 | PASS | z range differs |
+| silk-rule-width-0.175 | silkscreen top | 0.882010 | 0.882049 | 0.004407 | 0.000487 | PASS | z range differs |
+| silk-rule-width-0.2 | silkscreen top | 1.011930 | 1.011952 | 0.002244 | 0.000479 | PASS | z range differs |
+| silk-rule-width-0.225 | silkscreen top | 1.142819 | 1.142819 | 0.000004 | 0.000000 | PASS | z range differs |
+| silk-rule-width-0.25 | silkscreen top | 1.274700 | 1.274700 | 0.000001 | 0.000001 | PASS | z range differs |
+| silk-rule-width-0.3 | silkscreen top | 1.541372 | 1.541371 | 0.000005 | 0.000001 | PASS | z range differs |
+| silk-rule-width-0.35 | silkscreen top | 1.845853 | 1.845853 | 0.000000 | 0.000001 | PASS | z range differs |
+| silk-rule-width-0.4 | silkscreen top | 2.125273 | 2.125273 | 0.000000 | 0.000001 | PASS | z range differs |
+| silk-rule-width-0.5 | silkscreen top | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS | z range differs |
 | silk-start-mirrored | silkscreen bottom | 20.652177 | 20.655430 | 0.015749 | 0.001219 | PASS |  |
-| silk-start-turned | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-start-turned | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-start-turned | silkscreen top | 20.695594 | 20.697989 | 0.011574 | 0.002771 | PASS | z range differs |
-| silk-start-upright | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-start-upright | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-start-upright | silkscreen top | 20.754075 | 20.757397 | 0.016008 | 0.001219 | PASS | z range differs |
-| silk-step-arc-15 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-step-arc-15 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-step-arc-15 | silkscreen top | 1.160149 | 1.160280 | 0.011289 | 0.002032 | PASS | z range differs |
-| silk-step-arc-20 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-step-arc-20 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-step-arc-20 | silkscreen top | 1.567042 | 1.567044 | 0.000161 | 0.000001 | PASS | z range differs |
-| silk-step-join-15 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-step-join-15 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-step-join-15 | silkscreen top | 1.505525 | 1.502119 | 0.226253 | 0.001415 | PASS | z range differs |
-| silk-step-join-20 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-step-join-20 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-step-join-20 | silkscreen top | 2.000321 | 1.990976 | 0.467142 | 0.002717 | PASS | z range differs |
-| silk-step-line-15 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-step-line-15 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-step-line-15 | silkscreen top | 0.760318 | 0.760394 | 0.009969 | 0.000481 | PASS | z range differs |
-| silk-step-line-20 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-step-line-20 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-step-line-20 | silkscreen top | 1.011930 | 1.011958 | 0.002745 | 0.000428 | PASS | z range differs |
-| silk-step-text-15 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-step-text-15 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
+| silk-step-join-15 | silkscreen top | 1.505525 | 1.505569 | 0.002923 | 0.000481 | PASS | z range differs |
+| silk-step-join-20 | silkscreen top | 2.000321 | 2.000343 | 0.001135 | 0.000479 | PASS | z range differs |
+| silk-step-line-15 | silkscreen top | 0.760318 | 0.760353 | 0.004612 | 0.000478 | PASS | z range differs |
+| silk-step-line-20 | silkscreen top | 1.011930 | 1.011952 | 0.002244 | 0.000479 | PASS | z range differs |
 | silk-step-text-15 | silkscreen top | 0.441945 | 0.441977 | 0.007229 | 0.000478 | PASS | z range differs |
-| silk-step-text-20 | mask bottom | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| silk-step-text-20 | mask top | - | 2000.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | silk-step-text-20 | silkscreen top | 0.591516 | 0.591538 | 0.003778 | 0.000479 | PASS | z range differs |
 | silk-via-control | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
 | silk-via-control | mask top | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
@@ -945,16 +888,12 @@ Measured 137 boards; excluded 0. Layer verdicts: {'PASS': 378, 'FAIL': 126}. Boa
 | silk-via-tented | silkscreen top | 3.874744 | 3.874744 | 0.000002 | 0.000001 | PASS |  |
 | silkscreen | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | silkscreen | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
-| silkscreen | silkscreen top | 10.610678 | 10.615360 | 0.044123 | 0.001649 | PASS |  |
-| text-justify-probe | mask bottom | - | 12096.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| text-justify-probe | mask top | - | 12096.000000 | - | - | FAIL | layer extra in module (reference has none) |
+| silkscreen | silkscreen top | 10.610678 | 10.610854 | 0.001654 | 0.000479 | PASS |  |
 | text-justify-probe | silkscreen top | 125.910828 | 125.913325 | 0.001983 | 0.000587 | PASS | z range differs |
 | text-justify | mask bottom | 41472.000000 | 41472.000000 | 0.000000 | 0.000000 | PASS |  |
 | text-justify | mask top | 41472.000000 | 41472.000000 | 0.000000 | 0.000000 | PASS |  |
 | text-justify | silkscreen bottom | 78.820597 | 78.820595 | 0.000003 | 0.000113 | PASS |  |
 | text-justify | silkscreen top | 224.243439 | 224.244756 | 0.000588 | 0.000548 | PASS |  |
-| text-knockout | mask bottom | - | 600.000000 | - | - | FAIL | layer extra in module (reference has none) |
-| text-knockout | mask top | - | 600.000000 | - | - | FAIL | layer extra in module (reference has none) |
 | text-knockout | silkscreen top | 5.222813 | 5.222790 | 0.000433 | 0.000480 | PASS | z range differs |
 | text-strings | mask bottom | 13824.000000 | 13824.000000 | 0.000000 | 0.000000 | PASS |  |
 | text-strings | mask top | 13824.000000 | 13824.000000 | 0.000000 | 0.000000 | PASS |  |

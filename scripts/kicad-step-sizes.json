@@ -1,4 +1,6 @@
 {
+  "bezier-circle-threshold": [60.0, 120.0, 1.51],
+  "bezier-step": [80.0, 150.0, 1.51],
   "copper-rule-chord-0.001-graphic": [20.0, 20.0, 1.51],
   "copper-rule-chord-0.001-pad": [20.0, 20.0, 1.51],
   "copper-rule-chord-0.0029-graphic": [20.0, 20.0, 1.51],
