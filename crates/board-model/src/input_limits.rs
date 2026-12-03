@@ -66,6 +66,6 @@ mod tests {
         assert!(check(br#"[0,0,0]"#, 1, 3).is_err());
         assert!(check(br#"[[[]]]"#, 2, 10).is_err());
         assert!(check(br#"{"x":"[\"{\\"}"#, 1, 3).is_ok());
-        assert!(check_json(&vec![b'['; MAX_JSON_DEPTH + 1]).is_err());
+        assert!(check_json(&[b'['; MAX_JSON_DEPTH + 1]).is_err());
     }
 }

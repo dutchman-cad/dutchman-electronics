@@ -118,11 +118,16 @@ pub fn mutate(original: &[u8], case: usize) -> Vec<u8> {
 }
 
 pub fn exercise(name: &str, original: &[u8], cases: usize, mut read: impl FnMut(&[u8])) {
+    eprintln!("mutation start: {name}, seed {SEED:#x}, {cases} cases");
     for case in 0..cases {
         let bytes = mutate(original, case);
+        if std::env::var_os("MUTATION_TRACE").is_some() {
+            eprintln!("mutation case: {name}, {case}");
+        }
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(&bytes)));
         assert!(result.is_ok(), "{name}: seed {SEED:#x}, case {case}");
     }
+    eprintln!("mutation complete: {name}, {cases} cases");
 }
 
 pub fn fixtures(dir: &std::path::Path, suffix: &str) -> Vec<std::path::PathBuf> {

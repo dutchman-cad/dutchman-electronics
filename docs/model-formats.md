@@ -70,5 +70,8 @@ a small mutation smoke test and an ignored extended campaign. Altium also has
 an ignored campaign that rebuilds valid compound containers around damaged
 streams, reaching record, embedded-model and font handling. Model campaigns run
 offline. A failure reports the fixture, seed and case for reproduction.
+Extended campaigns print progress for each fixture or compound stream. Setting
+`MUTATION_TRACE=1` also prints each case before reading it, so the last line
+identifies the input to reproduce after a process timeout or abort.
 These tests are regression coverage, not proof that every possible input is safe;
 process time and memory limits remain necessary for unattended campaigns.

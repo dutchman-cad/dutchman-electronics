@@ -235,16 +235,21 @@ fn mutation_full_streams() -> Result<()> {
             if original.get(target).is_none_or(|(_, data)| data.is_empty()) {
                 continue;
             }
+            eprintln!("mutation start: {board}, stream {target}, 64 cases");
             for case in 0..64 {
                 let mut damaged = original.clone();
                 if let Some((_, data)) = damaged.get_mut(target) {
                     *data = mutations::mutate(data, case);
+                }
+                if std::env::var_os("MUTATION_TRACE").is_some() {
+                    eprintln!("mutation case: {board}, stream {target}, {case}");
                 }
                 assert!(
                     read_without_panic(&container(&damaged)?).is_ok(),
                     "{board}: stream {target}, case {case}"
                 );
             }
+            eprintln!("mutation complete: {board}, stream {target}, 64 cases");
         }
     }
     Ok(())
