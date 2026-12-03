@@ -39,7 +39,11 @@ pub(crate) fn notes(elements: &[Value]) -> Vec<Note> {
                 {
                     continue;
                 }
-                let n = counts.entry(format!("{kind} field(s) {key} (not retained in the board model)")).or_default();
+                let n = counts
+                    .entry(format!(
+                        "{kind} field(s) {key} (not retained in the board model)"
+                    ))
+                    .or_default();
                 *n = n.saturating_add(1);
             }
         }
