@@ -75,8 +75,23 @@ pub(crate) struct LayerFile {
     /// The `.ProjectId` attribute's value, whole.
     pub project: Option<String>,
     pub objects: Vec<Object>,
+    /// The flashes of rectangle apertures without a hole, outside blocks and step and repeat:
+    /// how an X2 drill file draws a square hole.
+    pub rectangles: Vec<RectangleFlash>,
+    /// The step between coordinates the file can give, in mm (from FS and MO).
+    pub resolution: Option<f64>,
     /// What was skipped or may be wrong, for the read report.
     pub warnings: Vec<String>,
+}
+
+/// A flash of a rectangle aperture: its centre, its sides along its own x and y (mm), and how
+/// far it is turned (degrees counterclockwise, mirroring included).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RectangleFlash {
+    pub at: Point,
+    pub x: f64,
+    pub y: f64,
+    pub rotation_deg: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -920,7 +935,23 @@ impl Reader {
             dark: self.dark,
             areas,
             path: None,
-        })
+        })?;
+        if let Aperture::Rectangle { x, y, hole: None } = ap {
+            if self.dark && self.frames.is_empty() {
+                let turn = if self.mirror_x == self.mirror_y {
+                    self.rotation
+                } else {
+                    -self.rotation
+                };
+                self.out.rectangles.push(RectangleFlash {
+                    at,
+                    x: x * self.scale,
+                    y: y * self.scale,
+                    rotation_deg: turn,
+                });
+            }
+        }
+        Ok(())
     }
 
     fn start_region(&mut self) -> Result<(), String> {
@@ -1010,6 +1041,9 @@ impl Reader {
             ));
         }
         self.out.objects = self.objects;
+        if let (Some(f), Some(unit)) = (self.format, self.unit) {
+            self.out.resolution = Some(10f64.powi(-(f.decimals as i32)) * unit);
+        }
         Ok(self.out)
     }
 }
