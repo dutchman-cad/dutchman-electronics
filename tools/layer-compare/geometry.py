@@ -202,14 +202,15 @@ def circular_ring(pts):
 def ref_layers(step_path, stem):
     ref = c.Step(step_path)
     comps = defaultdict(list)
-    D = None
+    D, pcb = None, None
     for top in ref.free():
         for comp in ref.children(top):
             n = c.label_name(comp)
             if not n or n.startswith("=>"):
                 n = c.label_name(ref.referred(comp))
             if n == stem + "_PCB":
-                D = bbox(ref.shape(comp))[5]
+                pcb = ref.shape(comp)
+                D = bbox(pcb)[5]
             elif n.startswith(stem + "_"):
                 comps[n[len(stem) + 1:]].append(ref.shape(comp))
     if D is None:
@@ -260,6 +261,10 @@ def ref_layers(step_path, stem):
                     "slabs": slabs, "sumarea": sum(p.area for p in polys), "vol": g["vol"] if g["solid"] else None,
                     "zmin": g["zmin"], "zmax": g["zmax"], "solid": g["solid"], "n": g["n"],
                     "circles": circle_count(g["caps"]), "kind": "solids" if g["solid"] else "flat faces"}
+    if pcb is not None:
+        outline = board_outline(pcb)
+        if outline is not None:
+            out[OUTLINE_KEY] = {"geom": outline}
     return out, D
 
 
@@ -357,15 +362,28 @@ def clip_copper_layer(layer, domain):
     return clipped
 
 
-def castellated_domain(board):
-    """We opt in only our CC0 fixture with an independently documented outline."""
-    from pathlib import Path
-    from shapely.geometry import box
-    from kicad_fixtures import BOARDS
-    if Path(board).resolve() != (BOARDS / "k10-castellated.kicad_pcb").resolve():
-        return None
-    # k10-castellated.README.txt: page Y down, model Y up; no cutouts.
-    return box(100, -130, 150, -100)
+OUTLINE_KEY = ("board", "outline", 0)
+
+
+def board_outline(pcb):
+    """We take the board's outer outline from the reference board solid's top cap.
+
+    Only exterior rings count: drills and cutouts are holes in the cap, and
+    clipping copper to them would remove plated hole linings.
+    """
+    from shapely.geometry import Polygon
+    top = bbox(pcb)[5]
+    rings = []
+    for face in faces_of(pcb):
+        z = is_horizontal_plane(face)
+        if z is None or abs(z - top) > 1e-6:
+            continue
+        poly = face_poly(face)
+        if poly is None or poly.is_empty:
+            continue
+        for part in getattr(poly, "geoms", [poly]):
+            rings.append(Polygon(part.exterior))
+    return unary_union(rings) if rings else None
 
 
 def compare_layers(board, package, ref_path, classifier):
@@ -381,7 +399,7 @@ def compare_layers(board, package, ref_path, classifier):
         D = 0.0
     modl = mod_layers(manifest, physical_copper_rims=classifier == "kicad")
     res["ref_body_top"] = D
-    domain = castellated_domain(board) if classifier == "kicad" else None
+    domain = refl.pop(OUTLINE_KEY, {}).get("geom") if classifier == "kicad" else None
 
     # module groups by label; inner layers ordered top to bottom
     def labelled(d, inner_key_pos):
@@ -417,12 +435,15 @@ def compare_layers(board, package, ref_path, classifier):
             continue
         normalization = ""
         if domain is not None and key[0] == "copper":
-            row.update(raw_ref_area=a["area"], raw_mod_area=b["area"],
-                       raw_ref_vol=a["vol"], raw_mod_vol=b["vol"])
-            a, b = clip_copper_layer(a, domain), clip_copper_layer(b, domain)
-            normalization = ("castellated copper: both sides clipped to the documented Edge.Cuts "
-                             "outline; raw area/volume retained in JSON; rim counts are unclipped")
-            row["normalization_note"] = normalization
+            ca, cb = clip_copper_layer(a, domain), clip_copper_layer(b, domain)
+            if abs(ca["area"] - a["area"]) > 1e-6 or abs(cb["area"] - b["area"]) > 1e-6:
+                row.update(raw_ref_area=a["area"], raw_mod_area=b["area"],
+                           raw_ref_vol=a["vol"], raw_mod_vol=b["vol"])
+                normalization = ("copper past the board edge: both sides clipped to the board outline "
+                                 "(reference %.6f -> %.6f mm2, ours %.6f -> %.6f mm2); rim counts are unclipped"
+                                 % (a["area"], ca["area"], b["area"], cb["area"]))
+                row["normalization_note"] = normalization
+            a, b = ca, cb
         ga, gb = a["geom"], b["geom"]
         sd = ga.symmetric_difference(gb).area if (ga is not None and gb is not None) else a["area"] + b["area"]
         sd_pct = 100 * sd / a["area"] if a["area"] else 0.0

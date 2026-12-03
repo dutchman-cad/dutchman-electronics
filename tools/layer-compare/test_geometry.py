@@ -16,11 +16,9 @@ class GeometryTests(unittest.TestCase):
         from unittest.mock import patch
         from shapely.geometry import Point, box
         from shapely.ops import unary_union
-        from kicad_fixtures import BOARDS
-        board = BOARDS / 'k10-castellated.kicad_pcb'
-        domain = g.castellated_domain(board)
-        self.assertEqual(domain.bounds, (100, -130, 150, -100))
-        self.assertIsNone(g.castellated_domain(Path('other/k10-castellated.kicad_pcb')))
+        board = 'k10-castellated.kicad_pcb'
+        # The reference board solid's outline, as board_outline returns it.
+        domain = box(100, -130, 150, -100)
         # Independent values from the CC0 README: four pads on the top edge,
         # outer radius .8, plated bore radius .475, two .035/.005 mm slabs.
         full = unary_union([Point(x, -100).buffer(.8, quad_segs=256).difference(
@@ -38,10 +36,12 @@ class GeometryTests(unittest.TestCase):
             return g.compare_layers(str(board), package, 'unused.step', 'kicad')['rows'][0]
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / 'manifest.json').write_text(json.dumps({}))
-            with patch.object(g, 'ref_layers', return_value=({('copper', 'top', 0): reference}, 1.51)), \
+            outline = {g.OUTLINE_KEY: {'geom': domain}}
+            with patch.object(g, 'ref_layers', side_effect=lambda *_: ({('copper', 'top', 0): reference, **outline}, 1.51)), \
                  patch.object(g, 'mod_layers', return_value={('copper', 'top', 0): module}):
-                with patch.object(g, 'castellated_domain', return_value=None):
-                    raw = compare(folder)
+                outline.clear()
+                raw = compare(folder)
+                outline[g.OUTLINE_KEY] = {'geom': domain}
                 self.assertEqual(raw['result'], 'FAIL')
                 self.assertAlmostEqual(raw['area_diff_pct'], 50)
                 row = compare(folder)
@@ -49,7 +49,9 @@ class GeometryTests(unittest.TestCase):
                 self.assertTrue(row['vol_ok'])
                 self.assertAlmostEqual(row['raw_ref_area'], 2*row['ref_area'])
                 self.assertAlmostEqual(row['raw_ref_vol'], 2*row['ref_vol'])
-                self.assertIn('Edge.Cuts', row['normalization_note'])
+                self.assertIn('board outline', row['normalization_note'])
+                layers = [r['layer'] for r in g.compare_layers(str(board), folder, 'unused.step', 'kicad')['rows']]
+                self.assertEqual(layers, ['copper top'])
                 self.assertEqual(row['ref_circles'], 8)
                 self.assertEqual(row['mod_arcs'], 8)
                 # Missing inner copper remains a failure after normalization.
@@ -65,6 +67,20 @@ class GeometryTests(unittest.TestCase):
                 module['slabs'] = [(half, .035), (full.difference(domain), .005)]
                 clipped = g.clip_copper_layer(module, domain)
                 self.assertAlmostEqual(clipped['vol'], half.area*.035)
+
+    def test_board_outline_keeps_only_exterior_rings(self):
+        import geometry as g
+        from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+        from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+        plate = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 50, 30, 1.51).Shape()
+        drill = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(10, 0, -1), gp_Dir(0, 0, 1)), .5, 4).Shape()
+        hole = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(25, 15, -1), gp_Dir(0, 0, 1)), 2, 4).Shape()
+        board = BRepAlgoAPI_Cut(BRepAlgoAPI_Cut(plate, drill).Shape(), hole).Shape()
+        outline = g.board_outline(board)
+        # The drill on the edge notches the outline; the interior hole does not count.
+        self.assertAlmostEqual(outline.area, 50 * 30 - 3.14159 * .25 / 2, delta=.01)
+        self.assertEqual(len(outline.interiors), 0)
 
     def board(self, square_shift=0):
         import geometry as g
