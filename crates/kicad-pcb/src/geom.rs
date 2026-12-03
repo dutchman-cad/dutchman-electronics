@@ -519,9 +519,80 @@ pub fn in_frame(c: &Contour, center: (f64, f64), f: &Frame) -> Contour {
     crate::padshape::placed(c, f.point(center.0, center.1), angle)
 }
 
+/// Curvature steps measured on our CC0 Bezier probes (see bezier-step.README.txt).
+/// Singular curvature uses the bounded control-hull subdivision below.
+pub fn bezier(a: Point, b: Point, c: Point, d: Point) -> Option<Contour> {
+    let points = [a, b, c, d];
+    if points.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
+        return None;
+    }
+    let evaluate = |t: f64| {
+        let u = 1.0 - t;
+        Point {
+            x: u.powi(3) * a.x + 3.0 * u * u * t * b.x + 3.0 * u * t * t * c.x + t.powi(3) * d.x,
+            y: u.powi(3) * a.y + 3.0 * u * u * t * b.y + 3.0 * u * t * t * c.y + t.powi(3) * d.y,
+        }
+    };
+    let velocity = |t: f64| {
+        let u = 1.0 - t;
+        Point {
+            x: 3.0 * u * u * (b.x - a.x) + 6.0 * u * t * (c.x - b.x) + 3.0 * t * t * (d.x - c.x),
+            y: 3.0 * u * u * (b.y - a.y) + 6.0 * u * t * (c.y - b.y) + 3.0 * t * t * (d.y - c.y),
+        }
+    };
+    let acceleration = |t: f64| Point {
+        x: 6.0 * (1.0 - t) * (c.x - 2.0 * b.x + a.x) + 6.0 * t * (d.x - 2.0 * c.x + b.x),
+        y: 6.0 * (1.0 - t) * (c.y - 2.0 * b.y + a.y) + 6.0 * t * (d.y - 2.0 * c.y + b.y),
+    };
+    let rounded = |p: Point| Point {
+        x: (p.x * 1e6).round() / 1e6,
+        y: (p.y * 1e6).round() / 1e6,
+    };
+    let mut t = 0.0;
+    let mut from = rounded(a);
+    let mut segments = Vec::new();
+    for _ in 0..4096 {
+        if t >= 1.0 {
+            return Some(Contour { segments });
+        }
+        let v = velocity(t);
+        let acc = acceleration(t);
+        let cross = (v.x * acc.y - v.y * acc.x).abs();
+        if cross <= 1e-15 {
+            return bezier_bounded(a, b, c, d);
+        }
+        let dt = (0.04 * v.x.hypot(v.y) / cross).sqrt().min(1.0 - t);
+        if !dt.is_finite() || dt <= 1e-12 {
+            return None;
+        }
+        let next = t + dt;
+        let middle = evaluate(t + dt / 2.0);
+        let tangent = velocity(t + dt / 2.0);
+        let length = tangent.x.hypot(tangent.y);
+        if length <= 1e-15 {
+            return bezier_bounded(a, b, c, d);
+        }
+        let distance =
+            |p: Point| ((p.x - middle.x) * tangent.y - (p.y - middle.y) * tangent.x).abs() / length;
+        if distance(evaluate(t)).max(distance(evaluate(next))) > 0.005 {
+            let to = rounded(middle);
+            segments.push(Segment::Line { from, to });
+            from = to;
+        }
+        let to = rounded(if next >= 1.0 { d } else { evaluate(next) });
+        segments.push(Segment::Line { from, to });
+        if segments.len() > 4096 {
+            return None;
+        }
+        from = to;
+        t = next;
+    }
+    None
+}
+
 /// Subdivide a cubic using its control hull as a 0.001 mm chord-error bound.
 /// At most 4096 chords; reject a curve that cannot meet the bound at that depth.
-pub fn bezier(a: Point, b: Point, c: Point, d: Point) -> Option<Contour> {
+fn bezier_bounded(a: Point, b: Point, c: Point, d: Point) -> Option<Contour> {
     fn midpoint(a: Point, b: Point) -> Point {
         Point {
             x: (a.x + b.x) / 2.0,

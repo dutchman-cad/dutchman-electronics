@@ -1,0 +1,1266 @@
+{
+  "reference": "@tscircuit/cli 0.1.2491; tscircuit 0.0.3303; circuit-json 0.0.564; circuit-json-to-gltf 0.0.169",
+  "comparison": "Corrected feature-sweep package",
+  "body": {
+    "board": "feature-sweep",
+    "rows": [
+      {
+        "part": "(board body)",
+        "present": "yes",
+        "center_diff": 0.0,
+        "ext_diff": 0.0,
+        "vol_diff_pct": -0.10754576055418946,
+        "ref_vol": 15822.446906522942,
+        "mod_vol": 15805.43053565904,
+        "ext_ref": [
+          100.0,
+          80.0,
+          2.0
+        ],
+        "ext_mod": [
+          100.0,
+          80.0,
+          2.0
+        ],
+        "ref_color": "#339933",
+        "mod_color": "#386f50",
+        "color_ok": false,
+        "geom": "PASS",
+        "status": "FAIL",
+        "ref_bbox": [
+          [
+            -50.0,
+            -40.0,
+            -1.0
+          ],
+          [
+            50.0,
+            40.0,
+            1.0
+          ]
+        ],
+        "mod_bbox_in_ref_frame": [
+          [
+            -50.0,
+            -40.0,
+            -1.0
+          ],
+          [
+            50.0,
+            40.0,
+            1.0
+          ]
+        ],
+        "cause": "color"
+      },
+      {
+        "part": "(outline)",
+        "present": "yes",
+        "ref_area": 8000.0,
+        "mod_area": 8000.0,
+        "area_diff_pct": 0.0,
+        "symdiff_pct": 0.0,
+        "bbox_diff": 0.0,
+        "ref_bounds": [
+          -50.0,
+          -40.0,
+          50.0,
+          40.0
+        ],
+        "mod_bounds": [
+          -50.0,
+          -40.0,
+          50.0,
+          40.0
+        ],
+        "status": "PASS",
+        "cause": ""
+      },
+      {
+        "part": "(holes)",
+        "present": "yes",
+        "ref_n": 11,
+        "mod_n": 15,
+        "center_diff": 0.0,
+        "ext_diff": 8.622436098448816e-10,
+        "ref_holes": [
+          {
+            "center": [
+              10.0,
+              -28.0
+            ],
+            "w": 4.0,
+            "h": 2.0,
+            "area": 7.139525976465673,
+            "circular": false
+          },
+          {
+            "center": [
+              0.0,
+              28.0
+            ],
+            "w": 2.0,
+            "h": 2.0,
+            "area": 3.1395259764656682,
+            "circular": true
+          },
+          {
+            "center": [
+              -40.0,
+              15.0
+            ],
+            "w": 1.0,
+            "h": 1.0,
+            "area": 0.7844016847289222,
+            "circular": true
+          },
+          {
+            "center": [
+              -30.0,
+              15.0
+            ],
+            "w": 1.0,
+            "h": 3.0,
+            "area": 2.784401684728923,
+            "circular": false
+          },
+          {
+            "center": [
+              -20.0,
+              15.0
+            ],
+            "w": 3.0,
+            "h": 1.0,
+            "area": 2.7844016847289237,
+            "circular": false
+          },
+          {
+            "center": [
+              0.0,
+              15.0
+            ],
+            "w": 2.0,
+            "h": 2.7320508075688803,
+            "area": 2.784401684728924,
+            "circular": false
+          },
+          {
+            "center": [
+              -39.5,
+              -12.0
+            ],
+            "w": 1.0,
+            "h": 1.0,
+            "area": 0.7844016847289222,
+            "circular": true
+          },
+          {
+            "center": [
+              -40.0,
+              28.0
+            ],
+            "w": 6.0,
+            "h": 4.0,
+            "area": 24.0,
+            "circular": false
+          },
+          {
+            "center": [
+              -30.0,
+              28.0
+            ],
+            "w": 4.0,
+            "h": 3.999021106740969,
+            "area": 12.5622704700076,
+            "circular": true
+          },
+          {
+            "center": [
+              -20.0,
+              28.0
+            ],
+            "w": 7.196152422706632,
+            "h": 6.464101615137757,
+            "area": 24.000000000000014,
+            "circular": false
+          },
+          {
+            "center": [
+              -8.0,
+              28.0
+            ],
+            "w": 4.0,
+            "h": 4.0,
+            "area": 8.0,
+            "circular": false
+          }
+        ],
+        "mod_holes": [
+          {
+            "center": [
+              -40.0,
+              28.0
+            ],
+            "w": 6.0,
+            "h": 4.0,
+            "area": 24.0,
+            "circular": false
+          },
+          {
+            "center": [
+              -30.0,
+              28.0
+            ],
+            "w": 4.0,
+            "h": 3.999021106740969,
+            "area": 12.562270470007597,
+            "circular": true
+          },
+          {
+            "center": [
+              -20.0,
+              28.0
+            ],
+            "w": 7.196152421999997,
+            "h": 6.464101616000001,
+            "area": 24.000000002032507,
+            "circular": false
+          },
+          {
+            "center": [
+              -8.0,
+              28.0
+            ],
+            "w": 4.0,
+            "h": 4.0,
+            "area": 8.0,
+            "circular": false
+          },
+          {
+            "center": [
+              10.0,
+              -28.0
+            ],
+            "w": 4.0,
+            "h": 2.0,
+            "area": 7.139525976465668,
+            "circular": false
+          },
+          {
+            "center": [
+              20.0,
+              -28.0
+            ],
+            "w": 4.0,
+            "h": 2.0,
+            "area": 7.139525976465667,
+            "circular": false
+          },
+          {
+            "center": [
+              0.0,
+              28.0
+            ],
+            "w": 2.0,
+            "h": 2.0,
+            "area": 3.139525976465669,
+            "circular": true
+          },
+          {
+            "center": [
+              -40.0,
+              15.0
+            ],
+            "w": 1.0,
+            "h": 1.0,
+            "area": 0.7844016847289226,
+            "circular": true
+          },
+          {
+            "center": [
+              -39.5,
+              -12.0
+            ],
+            "w": 1.0,
+            "h": 1.0,
+            "area": 0.7844016847289226,
+            "circular": true
+          },
+          {
+            "center": [
+              -30.0,
+              15.0
+            ],
+            "w": 1.0,
+            "h": 3.0,
+            "area": 2.784401684728923,
+            "circular": false
+          },
+          {
+            "center": [
+              -20.0,
+              15.0
+            ],
+            "w": 3.0,
+            "h": 1.0,
+            "area": 2.784401684728923,
+            "circular": false
+          },
+          {
+            "center": [
+              -10.0,
+              15.0
+            ],
+            "w": 1.0,
+            "h": 1.0,
+            "area": 0.7844016847289237,
+            "circular": true
+          },
+          {
+            "center": [
+              0.0,
+              15.0
+            ],
+            "w": 2.0,
+            "h": 2.7320508079999986,
+            "area": 2.7844016852930342,
+            "circular": false
+          },
+          {
+            "center": [
+              20.0,
+              0.0
+            ],
+            "w": 0.7000000000000028,
+            "h": 0.7,
+            "area": 0.3841421025086269,
+            "circular": true
+          },
+          {
+            "center": [
+              35.0,
+              -1.3877787807814457e-17
+            ],
+            "w": 0.5,
+            "h": 0.4990133642141358,
+            "area": 0.19583317744422563,
+            "circular": true
+          }
+        ],
+        "status": "FAIL",
+        "cause": "hole count differs (ref 11, module 15); extra in module: 4.00x2.00 at (20.000, -28.000), 1.00x1.00 at (-10.000, 15.000), 0.70x0.70 at (20.000, 0.000), 0.50x0.50 at (35.000, -0.000) (tscircuit's STEP does not cut vias or plated holes with a rect pad, so this can be tscircuit's gap)"
+      }
+    ],
+    "notes": [],
+    "mapping": {
+      "sy": 1,
+      "t": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "candidates": {
+        "1": [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        "-1": [
+          0.0,
+          0.0,
+          -1.0
+        ]
+      },
+      "text": "ref = (x, y, z) + (0.0000, 0.0000, -1.0000)"
+    },
+    "module_notes": [
+      "Info: Circuit JSON stack: copper depths spread evenly through the board; unspecified copper weight uses 0.035 mm copper",
+      "Info: Circuit JSON unspecified or unrecognized appearance uses the look of tscircuit's own 3D view: solder mask #0f4f30 (opaque, #17613b over copper), pads #ffe066, bare board #c9a26e, silkscreen #ffffff, board edge #386f50; silkscreen text in tscircuit's own stroke alphabet",
+      "Info: Circuit JSON board material: fr4; substrate uses the default FR4 appearance",
+      "Info: 1 trace-route via reference(s) reuse an explicit pcb_via and its drill dimensions",
+      "Degraded: 2 oval element(s) approximated by pill contours; elliptical walls and copper differ from tscircuit's view",
+      "Info: 2 Circuit JSON via(s) drawn with exposed drills on a face that neither the via nor the board tents, as tscircuit's view draws them",
+      "Dropped: 2 courtyards (not part of the board model)",
+      "Dropped: 3 fabrication notes (not part of the board model)",
+      "Dropped: 10 solder paste openings (not part of the board model)",
+      "Info: the plating inside each plated hole (every via, and every pad with a plated drill) is assumed 0.025 mm thick: the board file does not give it",
+      "Dropped: 1 copper item(s) on inner layers are left out, as they lie inside the board"
+    ],
+    "paired_by_position": {},
+    "board_row": {
+      "part": "(board body)",
+      "present": "yes",
+      "center_diff": 0.0,
+      "ext_diff": 0.0,
+      "vol_diff_pct": -0.10754576055418946,
+      "ref_vol": 15822.446906522942,
+      "mod_vol": 15805.43053565904,
+      "ext_ref": [
+        100.0,
+        80.0,
+        2.0
+      ],
+      "ext_mod": [
+        100.0,
+        80.0,
+        2.0
+      ],
+      "ref_color": "#339933",
+      "mod_color": "#386f50",
+      "color_ok": false,
+      "geom": "PASS",
+      "status": "FAIL",
+      "ref_bbox": [
+        [
+          -50.0,
+          -40.0,
+          -1.0
+        ],
+        [
+          50.0,
+          40.0,
+          1.0
+        ]
+      ],
+      "mod_bbox_in_ref_frame": [
+        [
+          -50.0,
+          -40.0,
+          -1.0
+        ],
+        [
+          50.0,
+          40.0,
+          1.0
+        ]
+      ],
+      "cause": "color"
+    },
+    "outline_row": {
+      "part": "(outline)",
+      "present": "yes",
+      "ref_area": 8000.0,
+      "mod_area": 8000.0,
+      "area_diff_pct": 0.0,
+      "symdiff_pct": 0.0,
+      "bbox_diff": 0.0,
+      "ref_bounds": [
+        -50.0,
+        -40.0,
+        50.0,
+        40.0
+      ],
+      "mod_bounds": [
+        -50.0,
+        -40.0,
+        50.0,
+        40.0
+      ],
+      "status": "PASS",
+      "cause": ""
+    },
+    "holes_row": {
+      "part": "(holes)",
+      "present": "yes",
+      "ref_n": 11,
+      "mod_n": 15,
+      "center_diff": 0.0,
+      "ext_diff": 8.622436098448816e-10,
+      "ref_holes": [
+        {
+          "center": [
+            10.0,
+            -28.0
+          ],
+          "w": 4.0,
+          "h": 2.0,
+          "area": 7.139525976465673,
+          "circular": false
+        },
+        {
+          "center": [
+            0.0,
+            28.0
+          ],
+          "w": 2.0,
+          "h": 2.0,
+          "area": 3.1395259764656682,
+          "circular": true
+        },
+        {
+          "center": [
+            -40.0,
+            15.0
+          ],
+          "w": 1.0,
+          "h": 1.0,
+          "area": 0.7844016847289222,
+          "circular": true
+        },
+        {
+          "center": [
+            -30.0,
+            15.0
+          ],
+          "w": 1.0,
+          "h": 3.0,
+          "area": 2.784401684728923,
+          "circular": false
+        },
+        {
+          "center": [
+            -20.0,
+            15.0
+          ],
+          "w": 3.0,
+          "h": 1.0,
+          "area": 2.7844016847289237,
+          "circular": false
+        },
+        {
+          "center": [
+            0.0,
+            15.0
+          ],
+          "w": 2.0,
+          "h": 2.7320508075688803,
+          "area": 2.784401684728924,
+          "circular": false
+        },
+        {
+          "center": [
+            -39.5,
+            -12.0
+          ],
+          "w": 1.0,
+          "h": 1.0,
+          "area": 0.7844016847289222,
+          "circular": true
+        },
+        {
+          "center": [
+            -40.0,
+            28.0
+          ],
+          "w": 6.0,
+          "h": 4.0,
+          "area": 24.0,
+          "circular": false
+        },
+        {
+          "center": [
+            -30.0,
+            28.0
+          ],
+          "w": 4.0,
+          "h": 3.999021106740969,
+          "area": 12.5622704700076,
+          "circular": true
+        },
+        {
+          "center": [
+            -20.0,
+            28.0
+          ],
+          "w": 7.196152422706632,
+          "h": 6.464101615137757,
+          "area": 24.000000000000014,
+          "circular": false
+        },
+        {
+          "center": [
+            -8.0,
+            28.0
+          ],
+          "w": 4.0,
+          "h": 4.0,
+          "area": 8.0,
+          "circular": false
+        }
+      ],
+      "mod_holes": [
+        {
+          "center": [
+            -40.0,
+            28.0
+          ],
+          "w": 6.0,
+          "h": 4.0,
+          "area": 24.0,
+          "circular": false
+        },
+        {
+          "center": [
+            -30.0,
+            28.0
+          ],
+          "w": 4.0,
+          "h": 3.999021106740969,
+          "area": 12.562270470007597,
+          "circular": true
+        },
+        {
+          "center": [
+            -20.0,
+            28.0
+          ],
+          "w": 7.196152421999997,
+          "h": 6.464101616000001,
+          "area": 24.000000002032507,
+          "circular": false
+        },
+        {
+          "center": [
+            -8.0,
+            28.0
+          ],
+          "w": 4.0,
+          "h": 4.0,
+          "area": 8.0,
+          "circular": false
+        },
+        {
+          "center": [
+            10.0,
+            -28.0
+          ],
+          "w": 4.0,
+          "h": 2.0,
+          "area": 7.139525976465668,
+          "circular": false
+        },
+        {
+          "center": [
+            20.0,
+            -28.0
+          ],
+          "w": 4.0,
+          "h": 2.0,
+          "area": 7.139525976465667,
+          "circular": false
+        },
+        {
+          "center": [
+            0.0,
+            28.0
+          ],
+          "w": 2.0,
+          "h": 2.0,
+          "area": 3.139525976465669,
+          "circular": true
+        },
+        {
+          "center": [
+            -40.0,
+            15.0
+          ],
+          "w": 1.0,
+          "h": 1.0,
+          "area": 0.7844016847289226,
+          "circular": true
+        },
+        {
+          "center": [
+            -39.5,
+            -12.0
+          ],
+          "w": 1.0,
+          "h": 1.0,
+          "area": 0.7844016847289226,
+          "circular": true
+        },
+        {
+          "center": [
+            -30.0,
+            15.0
+          ],
+          "w": 1.0,
+          "h": 3.0,
+          "area": 2.784401684728923,
+          "circular": false
+        },
+        {
+          "center": [
+            -20.0,
+            15.0
+          ],
+          "w": 3.0,
+          "h": 1.0,
+          "area": 2.784401684728923,
+          "circular": false
+        },
+        {
+          "center": [
+            -10.0,
+            15.0
+          ],
+          "w": 1.0,
+          "h": 1.0,
+          "area": 0.7844016847289237,
+          "circular": true
+        },
+        {
+          "center": [
+            0.0,
+            15.0
+          ],
+          "w": 2.0,
+          "h": 2.7320508079999986,
+          "area": 2.7844016852930342,
+          "circular": false
+        },
+        {
+          "center": [
+            20.0,
+            0.0
+          ],
+          "w": 0.7000000000000028,
+          "h": 0.7,
+          "area": 0.3841421025086269,
+          "circular": true
+        },
+        {
+          "center": [
+            35.0,
+            -1.3877787807814457e-17
+          ],
+          "w": 0.5,
+          "h": 0.4990133642141358,
+          "area": 0.19583317744422563,
+          "circular": true
+        }
+      ],
+      "status": "FAIL",
+      "cause": "hole count differs (ref 11, module 15); extra in module: 4.00x2.00 at (20.000, -28.000), 1.00x1.00 at (-10.000, 15.000), 0.70x0.70 at (20.000, 0.000), 0.50x0.50 at (35.000, -0.000) (tscircuit's STEP does not cut vias or plated holes with a rect pad, so this can be tscircuit's gap)"
+    },
+    "viewer": {
+      "(board body)": {
+        "center_diff": 0.0,
+        "ext_diff": 0.0,
+        "vol_diff_pct": -0.06474731217347535,
+        "ref": {
+          "center": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "ext": [
+            100.0,
+            80.0,
+            2.0
+          ],
+          "volume": 15815.670757376647,
+          "color": "#ffffff"
+        },
+        "module": {
+          "center": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "ext": [
+            100.0,
+            80.0,
+            2.0
+          ],
+          "volume": 15805.43053565904
+        },
+        "status": "PASS"
+      },
+      "(outline)": {
+        "status": "PASS",
+        "symdiff_pct": 0.0,
+        "bbox_diff": 0.0,
+        "ref_area": 8000.0,
+        "mod_area": 8000.0
+      },
+      "(holes)": {
+        "status": "FAIL",
+        "ref_n": 12,
+        "mod_n": 15,
+        "center_diff": 0.0,
+        "ext_diff": 0.0009788932590311106,
+        "ref_holes": [
+          {
+            "center": [
+              -39.5,
+              -12.0
+            ],
+            "w": 1.0,
+            "h": 1.0,
+            "area": 0.7764590117760031,
+            "circular": true
+          },
+          {
+            "center": [
+              10.0,
+              -28.0
+            ],
+            "w": 4.0,
+            "h": 2.0,
+            "area": 7.0413970355699975,
+            "circular": false
+          },
+          {
+            "center": [
+              -30.0,
+              28.0
+            ],
+            "w": 4.0,
+            "h": 4.0,
+            "area": 12.423309843200004,
+            "circular": true
+          },
+          {
+            "center": [
+              -20.0,
+              28.0
+            ],
+            "w": 7.196151999999998,
+            "h": 6.464100000000002,
+            "area": 23.9999901432,
+            "circular": false
+          },
+          {
+            "center": [
+              -40.0,
+              15.0
+            ],
+            "w": 1.0,
+            "h": 1.0,
+            "area": 0.776459011776003,
+            "circular": true
+          },
+          {
+            "center": [
+              -30.0,
+              15.0
+            ],
+            "w": 1.0,
+            "h": 3.0,
+            "area": 2.723692203752996,
+            "circular": false
+          },
+          {
+            "center": [
+              -20.0,
+              15.0
+            ],
+            "w": 3.0,
+            "h": 1.0,
+            "area": 2.329372510124003,
+            "circular": false
+          },
+          {
+            "center": [
+              -10.0,
+              15.0
+            ],
+            "w": 1.0,
+            "h": 1.0,
+            "area": 0.7764580634880012,
+            "circular": true
+          },
+          {
+            "center": [
+              -40.0,
+              28.0
+            ],
+            "w": 6.0,
+            "h": 4.0,
+            "area": 24.0,
+            "circular": false
+          },
+          {
+            "center": [
+              0.0,
+              28.0
+            ],
+            "w": 2.0,
+            "h": 2.0,
+            "area": 3.1058293573760007,
+            "circular": true
+          },
+          {
+            "center": [
+              -8.0,
+              28.0
+            ],
+            "w": 4.0,
+            "h": 4.0,
+            "area": 8.0,
+            "circular": false
+          },
+          {
+            "center": [
+              20.0,
+              -28.0
+            ],
+            "w": 4.0,
+            "h": 2.0,
+            "area": 6.211657714752003,
+            "circular": false
+          }
+        ],
+        "mod_holes": [
+          {
+            "center": [
+              -40.0,
+              28.0
+            ],
+            "w": 6.0,
+            "h": 4.0,
+            "area": 24.0,
+            "circular": false
+          },
+          {
+            "center": [
+              -30.0,
+              28.0
+            ],
+            "w": 4.0,
+            "h": 3.999021106740969,
+            "area": 12.562270470007597,
+            "circular": true
+          },
+          {
+            "center": [
+              -20.0,
+              28.0
+            ],
+            "w": 7.196152421999997,
+            "h": 6.464101616000001,
+            "area": 24.000000002032507,
+            "circular": false
+          },
+          {
+            "center": [
+              -8.0,
+              28.0
+            ],
+            "w": 4.0,
+            "h": 4.0,
+            "area": 8.0,
+            "circular": false
+          },
+          {
+            "center": [
+              10.0,
+              -28.0
+            ],
+            "w": 4.0,
+            "h": 2.0,
+            "area": 7.139525976465668,
+            "circular": false
+          },
+          {
+            "center": [
+              20.0,
+              -28.0
+            ],
+            "w": 4.0,
+            "h": 2.0,
+            "area": 7.139525976465667,
+            "circular": false
+          },
+          {
+            "center": [
+              0.0,
+              28.0
+            ],
+            "w": 2.0,
+            "h": 2.0,
+            "area": 3.139525976465669,
+            "circular": true
+          },
+          {
+            "center": [
+              -40.0,
+              15.0
+            ],
+            "w": 1.0,
+            "h": 1.0,
+            "area": 0.7844016847289226,
+            "circular": true
+          },
+          {
+            "center": [
+              -39.5,
+              -12.0
+            ],
+            "w": 1.0,
+            "h": 1.0,
+            "area": 0.7844016847289226,
+            "circular": true
+          },
+          {
+            "center": [
+              -30.0,
+              15.0
+            ],
+            "w": 1.0,
+            "h": 3.0,
+            "area": 2.784401684728923,
+            "circular": false
+          },
+          {
+            "center": [
+              -20.0,
+              15.0
+            ],
+            "w": 3.0,
+            "h": 1.0,
+            "area": 2.784401684728923,
+            "circular": false
+          },
+          {
+            "center": [
+              -10.0,
+              15.0
+            ],
+            "w": 1.0,
+            "h": 1.0,
+            "area": 0.7844016847289237,
+            "circular": true
+          },
+          {
+            "center": [
+              0.0,
+              15.0
+            ],
+            "w": 2.0,
+            "h": 2.7320508079999986,
+            "area": 2.7844016852930342,
+            "circular": false
+          },
+          {
+            "center": [
+              20.0,
+              0.0
+            ],
+            "w": 0.7000000000000028,
+            "h": 0.7,
+            "area": 0.3841421025086269,
+            "circular": true
+          },
+          {
+            "center": [
+              35.0,
+              -1.3877787807814457e-17
+            ],
+            "w": 0.5,
+            "h": 0.4990133642141358,
+            "area": 0.19583317744422563,
+            "circular": true
+          }
+        ]
+      }
+    }
+  },
+  "layers": {
+    "board": "feature-sweep",
+    "rows": [
+      {
+        "layer": "copper bottom",
+        "ref_kind": "none",
+        "ref_area": null,
+        "mod_area": 60.0461468928025,
+        "result": "N/A",
+        "cause": "tscircuit's STEP has no copper geometry; nothing to compare (module draws 60.05 mm2)"
+      },
+      {
+        "layer": "copper inner Copper inner1",
+        "ref_kind": "none",
+        "ref_area": null,
+        "mod_area": 244.39946270385602,
+        "result": "N/A",
+        "cause": "tscircuit's STEP has no copper geometry; nothing to compare (module draws 244.40 mm2)"
+      },
+      {
+        "layer": "copper inner Copper inner2",
+        "ref_kind": "none",
+        "ref_area": null,
+        "mod_area": 56.23946279902749,
+        "result": "N/A",
+        "cause": "tscircuit's STEP has no copper geometry; nothing to compare (module draws 56.24 mm2)"
+      },
+      {
+        "layer": "copper top",
+        "ref_kind": "none",
+        "ref_area": null,
+        "mod_area": 230.48484667857298,
+        "result": "N/A",
+        "cause": "tscircuit's STEP has no copper geometry; nothing to compare (module draws 230.48 mm2)"
+      },
+      {
+        "layer": "finish bottom",
+        "ref_kind": "none",
+        "ref_area": null,
+        "mod_area": 56.227417260268496,
+        "result": "N/A",
+        "cause": "tscircuit's STEP has no finish geometry; nothing to compare (module draws 56.23 mm2)"
+      },
+      {
+        "layer": "finish top",
+        "ref_kind": "none",
+        "ref_area": null,
+        "mod_area": 86.50611804209599,
+        "result": "N/A",
+        "cause": "tscircuit's STEP has no finish geometry; nothing to compare (module draws 86.51 mm2)"
+      },
+      {
+        "layer": "laminate bottom",
+        "ref_kind": "none",
+        "ref_area": null,
+        "mod_area": 7902.698956013674,
+        "result": "N/A",
+        "cause": "tscircuit's STEP has no laminate geometry; nothing to compare (module draws 7902.70 mm2)"
+      },
+      {
+        "layer": "laminate top",
+        "ref_kind": "none",
+        "ref_area": null,
+        "mod_area": 7902.698956013674,
+        "result": "N/A",
+        "cause": "tscircuit's STEP has no laminate geometry; nothing to compare (module draws 7902.70 mm2)"
+      },
+      {
+        "layer": "mask bottom",
+        "ref_kind": "none",
+        "ref_area": null,
+        "mod_area": 7846.471534446478,
+        "result": "N/A",
+        "cause": "tscircuit's STEP has no mask geometry; nothing to compare (module draws 7846.47 mm2)"
+      },
+      {
+        "layer": "mask top",
+        "ref_kind": "none",
+        "ref_area": null,
+        "mod_area": 7816.192834326078,
+        "result": "N/A",
+        "cause": "tscircuit's STEP has no mask geometry; nothing to compare (module draws 7816.19 mm2)"
+      },
+      {
+        "layer": "silkscreen bottom",
+        "ref_kind": "none",
+        "ref_area": null,
+        "mod_area": 3.9934753600035044,
+        "result": "N/A",
+        "cause": "tscircuit's STEP has no silkscreen geometry; nothing to compare (module draws 3.99 mm2)"
+      },
+      {
+        "layer": "silkscreen top",
+        "ref_kind": "none",
+        "ref_area": null,
+        "mod_area": 40.2043316963885,
+        "result": "N/A",
+        "cause": "tscircuit's STEP has no silkscreen geometry; nothing to compare (module draws 40.20 mm2)"
+      },
+      {
+        "layer": "copper bottom (circuit-json)",
+        "ref_kind": "circuit-json",
+        "ref_area": 44.83551507377844,
+        "mod_area": 60.0461468928025,
+        "symdiff_pct": 33.958173885737374,
+        "result": "FAIL",
+        "cause": "copper outline differs (33.96 % of circuit-json area)"
+      },
+      {
+        "layer": "copper top (circuit-json)",
+        "ref_kind": "circuit-json",
+        "ref_area": 215.27806957564397,
+        "mod_area": 230.48484667857298,
+        "symdiff_pct": 7.074207206127776,
+        "result": "FAIL",
+        "cause": "copper outline differs (7.07 % of circuit-json area)"
+      }
+    ],
+    "notes": [
+      "plated hole shape 'hole_with_polygon_pad' not rebuilt",
+      "circuit json has copper on inner1: inner layers not compared",
+      "circuit json has copper on inner2: inner layers not compared"
+    ],
+    "reference": {
+      "solids": [
+        "PCB"
+      ],
+      "board_faces": 41,
+      "layer_like": []
+    }
+  },
+  "targeted_package_measurements": {
+    "filled_rectangle_area_mm2": 24.0,
+    "filled_rectangle_expected_mm2": 24,
+    "polygon_plated_copper_area_mm2": {
+      "top": 15.215162373745,
+      "bottom": 15.215162356817002
+    },
+    "polygon_plated_copper_exact_mm2": 15.21460183660255,
+    "offset_drill_copper_absent": {
+      "top": true,
+      "bottom": true
+    }
+  },
+  "targeted_copper_cross_check": {
+    "top": {
+      "reference_area_mm2": 230.49275026291076,
+      "package_area_mm2": 230.484847778344,
+      "symdiff_pct": 0.006308062973466549,
+      "result": "PASS"
+    },
+    "bottom": {
+      "reference_area_mm2": 60.050195761045245,
+      "package_area_mm2": 60.04614691327049,
+      "symdiff_pct": 0.01772835102473134,
+      "result": "PASS"
+    },
+    "method": "Existing Circuit JSON reference plus the documented 4 x 4 mm polygon at (-40,-12), minus the 1 mm drill at (-39.5,-12), on both faces; original helper results retained."
+  },
+  "viewer_texture_samples": {
+    "top": {
+      "15,28": [
+        255,
+        255,
+        255
+      ],
+      "15,27": [
+        255,
+        255,
+        255
+      ],
+      "15,25.9": [
+        15,
+        79,
+        48
+      ],
+      "-41,-13": [
+        255,
+        224,
+        102
+      ]
+    },
+    "bottom": {
+      "15,28": [
+        15,
+        79,
+        48
+      ],
+      "15,27": [
+        15,
+        79,
+        48
+      ],
+      "15,25.9": [
+        15,
+        79,
+        48
+      ],
+      "-41,-13": [
+        255,
+        224,
+        102
+      ]
+    }
+  },
+  "viewer_look_error": "look comparison failed: KeyError('x')"
+}
