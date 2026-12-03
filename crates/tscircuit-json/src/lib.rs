@@ -117,6 +117,7 @@ impl InputFormat for CircuitJson {
         if bytes.len() > MAX_INPUT_BYTES {
             return Err(ReadError::TooLarge { bytes: bytes.len() });
         }
+        board_model::input_limits::check_json(bytes)?;
         let value: Value = serde_json::from_slice(bytes)
             .map_err(|e| ReadError::Invalid(format!("not JSON: {e}")))?;
         let elements = value
@@ -632,9 +633,6 @@ impl Reader {
                     };
                     match silk_graphics(e, kind, layer) {
                         Some(g) => {
-                            if e.get("is_filled").and_then(Value::as_bool) == Some(true) {
-                                self.skip("filled silkscreen shapes (drawn as outlines)");
-                            }
                             graphics.extend(g);
                         }
                         None => self.bad(kind),
@@ -894,6 +892,23 @@ impl Reader {
             self.notes.push(Note {
                 severity: Severity::Info,
                 message: format!("{reused_vias} trace-route via reference(s) reuse an explicit pcb_via and its drill dimensions"),
+            });
+        }
+        let ovals = elements
+            .iter()
+            .filter(|e| {
+                matches!(
+                    text(e, "type"),
+                    Some("pcb_plated_hole" | "pcb_hole" | "pcb_silkscreen_oval")
+                ) && (text(e, "shape") == Some("oval")
+                    || text(e, "hole_shape") == Some("oval")
+                    || text(e, "type") == Some("pcb_silkscreen_oval"))
+            })
+            .count();
+        if ovals > 0 {
+            self.notes.push(Note {
+                severity: Severity::Warning,
+                message: format!("{ovals} oval element(s) approximated by pill contours; elliptical walls and copper differ from tscircuit's view"),
             });
         }
         let open_vias = copper
@@ -1230,13 +1245,45 @@ fn contour_graphics(c: &Contour, layer: usize, width: f64) -> Vec<Graphic> {
 
 /// The silkscreen lines and arcs one Circuit JSON silkscreen element draws.
 fn silk_graphics(e: &Value, kind: &str, layer: usize) -> Option<Vec<Graphic>> {
+    let turn = angle(e, "ccw_rotation")
+        .or_else(|| angle(e, "rotation"))
+        .unwrap_or(0.0);
+    if e.get("is_filled").and_then(Value::as_bool) == Some(true) {
+        let center = point(e, "center")?;
+        let contour = match kind {
+            "pcb_silkscreen_rect" => {
+                let (w, h) = (length(e, "width")?, length(e, "height")?);
+                if w <= 0.0 || h <= 0.0 {
+                    return None;
+                }
+                rect(
+                    center,
+                    w,
+                    h,
+                    turn,
+                    length(e, "corner_radius").unwrap_or(0.0),
+                )
+            }
+            "pcb_silkscreen_circle" => {
+                let radius = length(e, "radius")?;
+                if radius <= 0.0 {
+                    return None;
+                }
+                circle(center, radius)
+            }
+            _ => return None,
+        };
+        return Some(vec![Graphic::Area {
+            layer,
+            contour,
+            holes: Vec::new(),
+            owner: None,
+        }]);
+    }
     let width = length(e, "stroke_width").unwrap_or(0.1);
     if width <= 0.0 {
         return None;
     }
-    let turn = angle(e, "ccw_rotation")
-        .or_else(|| angle(e, "rotation"))
-        .unwrap_or(0.0);
     let line = |from: Point, to: Point| Graphic::Line {
         layer,
         from,
@@ -1410,6 +1457,59 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
     // the ring; a negative margin leaves mask over the pad's rim).
     let tented = [Some(false), Some(false)];
     let by = covered_margin(e).unwrap_or(0.0);
+    if shape == "hole_with_polygon_pad" {
+        // The generated pad_outline is local to x/y; the hole offset is in board axes.
+        let outline = points(e, "pad_outline")?;
+        if outline.len() < 3 {
+            return None;
+        }
+        let turn = angle(e, "ccw_rotation").unwrap_or(0.0);
+        let outline: Vec<Point> = outline
+            .into_iter()
+            .map(|p| {
+                rotate(
+                    Point {
+                        x: at.x + p.x,
+                        y: at.y + p.y,
+                    },
+                    at,
+                    turn,
+                )
+            })
+            .collect();
+        let hole = match text(e, "hole_shape")? {
+            "circle" => {
+                let diameter = length(e, "hole_diameter")?;
+                if diameter <= 0.0 {
+                    return None;
+                }
+                Hole::Round { diameter }
+            }
+            "oval" | "pill" | "rotated_pill" => {
+                let (w, h) = (length(e, "hole_width")?, length(e, "hole_height")?);
+                if w <= 0.0 || h <= 0.0 {
+                    return None;
+                }
+                Hole::slot(h, w, angle(e, "hole_ccw_rotation").unwrap_or(turn)).0
+            }
+            _ => return None,
+        };
+        return Some(CopperItem::PolygonPad {
+            layer: multi,
+            at: Point {
+                x: at.x + offset.0,
+                y: at.y + offset.1,
+            },
+            shapes: vec![polygon(&outline)],
+            hole: Some(hole),
+            bottom: None,
+            inner: Vec::new(),
+            tented,
+            mask_expansion: [Some(by), Some(by)],
+            plated: true,
+            owner: None,
+        });
+    }
     // The pad, its turn and its hole (the hole's own turn is relative to the pad's).
     let (pad_shape, size_x, size_y, rotation, hole, contour) = match shape {
         "circle" => {
@@ -1694,7 +1794,9 @@ fn traces(e: &Value, layer_of: &dyn Fn(Option<&str>) -> Option<usize>) -> Option
             Some("via") => {
                 vias.push(CopperItem::Via {
                     at,
-                    diameter: length(p, "via_diameter").unwrap_or(0.6),
+                    diameter: length(p, "outer_diameter")
+                        .or_else(|| length(p, "via_diameter"))
+                        .unwrap_or(0.6),
                     drill: length(p, "via_hole_diameter")
                         .or_else(|| length(p, "hole_diameter"))
                         .unwrap_or(0.3),
