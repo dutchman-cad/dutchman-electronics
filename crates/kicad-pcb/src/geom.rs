@@ -513,6 +513,56 @@ pub fn split_fill(frame: &Frame, pts: &Node) -> Option<FillSplit> {
     })
 }
 
+/// Place a Y-up contour centered at `center` (KiCad coordinates) through a footprint frame.
+pub fn in_frame(c: &Contour, center: (f64, f64), f: &Frame) -> Contour {
+    let angle = f.sin.atan2(f.cos).to_degrees();
+    crate::padshape::placed(c, f.point(center.0, center.1), angle)
+}
+
+/// Subdivide a cubic using its control hull as a 0.001 mm chord-error bound.
+/// At most 4096 chords; reject a curve that cannot meet the bound at that depth.
+pub fn bezier(a: Point, b: Point, c: Point, d: Point) -> Option<Contour> {
+    fn midpoint(a: Point, b: Point) -> Point {
+        Point {
+            x: (a.x + b.x) / 2.0,
+            y: (a.y + b.y) / 2.0,
+        }
+    }
+    fn distance(p: Point, a: Point, d: Point) -> f64 {
+        let (dx, dy) = (d.x - a.x, d.y - a.y);
+        let len2 = dx * dx + dy * dy;
+        let t = if len2 > 0.0 {
+            (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        dist(
+            p,
+            Point {
+                x: a.x + t * dx,
+                y: a.y + t * dy,
+            },
+        )
+    }
+    let mut stack = vec![(a, b, c, d, 0u8)];
+    let mut segments = Vec::new();
+    while let Some((a, b, c, d, depth)) = stack.pop() {
+        if distance(b, a, d).max(distance(c, a, d)) <= 0.001 {
+            segments.push(Segment::Line { from: a, to: d });
+        } else {
+            if depth >= 12 {
+                return None;
+            }
+            let (ab, bc, cd) = (midpoint(a, b), midpoint(b, c), midpoint(c, d));
+            let (abc, bcd) = (midpoint(ab, bc), midpoint(bc, cd));
+            let m = midpoint(abc, bcd);
+            stack.push((m, bcd, cd, d, depth + 1));
+            stack.push((a, ab, abc, m, depth + 1));
+        }
+    }
+    Some(Contour { segments })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -543,5 +593,24 @@ mod tests {
         let p = f.point(-0.8, 0.0);
         assert!((p.x - 25.0).abs() < 1e-9);
         assert!((p.y - (-15.0 - 0.8)).abs() < 1e-9);
+    }
+    #[test]
+    fn coincident_curve_is_bounded_and_extreme_curve_is_refused() {
+        let a = Point { x: 0.0, y: 0.0 };
+        let same = bezier(a, a, a, a);
+        assert!(same.is_some_and(|c| c.segments.len() == 1));
+        assert!(bezier(
+            a,
+            Point {
+                x: 99_999.0,
+                y: 99_999.0
+            },
+            Point {
+                x: -99_999.0,
+                y: 99_999.0
+            },
+            a,
+        )
+        .is_none());
     }
 }

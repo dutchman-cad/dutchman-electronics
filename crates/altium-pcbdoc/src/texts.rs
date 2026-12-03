@@ -35,7 +35,9 @@
 //! its location as the frame's lower-left corner (LB at (3, 4), CM at (18, 10.488) of a 10 x 4
 //! frame), and Altium sets the letters inside it by its justification, so the text is placed at
 //! the frame's point for that justification (the corner, the middle of a side or the center) and
-//! anchored there by the same part of its own box. Where inside the frame Altium puts the letters
+//! anchored there by the same part of its own box. We retain the frame width for word wrapping
+//! with the advances available when drawing. We have not identified a separate word-wrap flag
+//! from controlled CC0 fixtures. Where inside the frame Altium puts the letters
 //! exactly is not measured; the frame and its point are the file's. An inverted text (its
 //! letters cut out of a filled box) is drawn as plain letters, with a note: the board model has
 //! filled areas, but the letters' shapes come from the font only when the package draws them. A text with no characters (`empty-texts`) shows
@@ -205,8 +207,9 @@ pub(crate) fn read(
                         border.unwrap_or_default()
                     ));
                 }
-                let (at_point, anchor) = framed(body, at_point, rotation_deg, mirrored)
-                    .unwrap_or((at_point, TextAnchor::default()));
+                let frame = framed(body, at_point, rotation_deg, mirrored);
+                let wrap_width = frame.and_then(|_| i32_mm(body, FRAME_WIDTH_AT));
+                let (at_point, anchor) = frame.unwrap_or((at_point, TextAnchor::default()));
                 texts.push(Text {
                     layer,
                     at: at_point,
@@ -216,6 +219,7 @@ pub(crate) fn read(
                     mirrored,
                     anchor,
                     line_pitch: None,
+                    wrap_width,
                     font,
                     knockout: false,
                     component,
@@ -381,6 +385,75 @@ fn geometry(body: &[u8]) -> Option<(Point, f64, f64, bool, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn synthetic_frames_retain_width_and_all_justification_points() {
+        for code in 1u8..=9 {
+            let mut body = vec![0u8; 232];
+            body[0] = 33;
+            body[COMPONENT_AT..COMPONENT_AT + 2].copy_from_slice(&NO_COMPONENT.to_le_bytes());
+            body[STROKE_FONT_AT] = 1;
+            for (offset, units) in [
+                (13, 1_000_000i32),
+                (17, 2_000_000),
+                (21, 500_000),
+                (STROKE_WIDTH_AT, 50_000),
+                (FRAME_WIDTH_AT, 3_000_000),
+                (FRAME_HEIGHT_AT, 1_000_000),
+            ] {
+                body[offset..offset + 4].copy_from_slice(&units.to_le_bytes());
+            }
+            body[FRAME_AT] = 1;
+            body[JUSTIFICATION_AT] = code;
+            let mut record = vec![TEXT_RECORD];
+            record.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            record.extend_from_slice(&body);
+            let content = b"\x0bSAMPLE TEXT";
+            record.extend_from_slice(&(content.len() as u32).to_le_bytes());
+            record.extend_from_slice(content);
+            let mut layers = CopperLayers::new(&crate::board::Properties::parse(
+                b"|LAYER33NAME=Top Overlay",
+            ));
+            let mut notes = Vec::new();
+            let result = read(
+                &record,
+                &BTreeMap::new(),
+                &Components::default(),
+                &mut layers,
+                &mut notes,
+            )
+            .unwrap();
+            let t = &result.texts[0];
+            assert!(notes.is_empty(), "{notes:?}");
+            assert_eq!(t.content, "SAMPLE TEXT");
+            assert_eq!(t.wrap_width, Some(3_000_000.0 * MM_PER_UNIT));
+            let column = (code - 1) / 3;
+            let row = (code - 1) % 3;
+            assert_eq!(
+                t.anchor.horizontal,
+                [
+                    HorizontalAnchor::Left,
+                    HorizontalAnchor::Center,
+                    HorizontalAnchor::Right
+                ][usize::from(column)]
+            );
+            assert_eq!(
+                t.anchor.vertical,
+                [
+                    VerticalAnchor::Top,
+                    VerticalAnchor::Center,
+                    VerticalAnchor::Bottom
+                ][usize::from(row)]
+            );
+            assert!(
+                (t.at.x - (1_000_000.0 + f64::from(column) * 1_500_000.0) * MM_PER_UNIT).abs()
+                    < 1e-9
+            );
+            assert!(
+                (t.at.y - (3_000_000.0 - f64::from(row) * 500_000.0) * MM_PER_UNIT).abs() < 1e-9
+            );
+        }
+    }
 
     #[test]
     fn hostile_streams_are_errors_or_notes_not_panics() {

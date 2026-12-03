@@ -1,0 +1,56 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We made k10-feature-sweep with KiCad 10.0.8 (file version 20260206), using
+fixtures/kicad/build_k10_feature_sweep.py. The script and board are original CC0
+work. No external models or fonts are included.
+
+Coordinates below are page millimeters in KiCad (Y down); the neutral model
+keeps X and negates Y. Outline: (100,100) to (160,140), 60 x 40 mm, 1.6 mm total,
+two copper layers, no explicit stack-up. Default exported substrate thickness:
+1.6 - 2 * (0.035 copper + 0.01 mask) = 1.51 mm.
+
+New geometry not covered by the previous fixtures:
+- Rounded rectangles on F.SilkS: (104,104)-(112,109), stroke 0.2, not filled,
+  locked; (116,104)-(124,109), filled, zero stroke. Corner radius 1 mm.
+- Same pair on F.Cu, translated +9 mm in Y. Each filled shape has four straight
+  edges and four quarter circles. Area: 8*5 - (4-pi)*1^2 = 39.141592654 mm2.
+  Corner centers of the copper filled shape: (117,114), (123,114), (123,117),
+  (117,117). Before radius support, each filled shape incorrectly added
+  4-pi = 0.858407346 mm2. Square-corner error: sqrt(2)-1 = 0.414213562 mm.
+- Cubic Bezier on F.SilkS, stroke 0.2: start (128,108), controls (132,102),
+  (136,114), end (140,108). Same on F.Cu translated +9 in Y.
+  Parameterization of copper: X=128+12t; Y=117-18t(1-t)(1-2t), 0<=t<=1.
+  We bound control-hull distance to each chord to 0.001 mm, at most 4096 chords.
+  Chords are open strokes; we never close a curve back to its starting point.
+
+U1 test:Sweep: top, at (100,100), no rotation, no model. Reference and Value
+and the default extra fields are hidden. Net-tie pad group "1,2": two touching
+round SMD pads, diameter 2, at (127,124) and (129,124), F.Cu and F.Mask.
+- Pad P: diameter 3 at (107,124), F.Paste only, no copper, mask or hole.
+- Unnumbered NPTH: diameter 3 at (117,124), round drill 1, F/B.Cu and F/B.Mask.
+  Copper annulus area per side: pi*(1.5^2-0.5^2) = 2*pi mm2; no plating.
+- Footprint rectangle graphics, stroke 0.1, no fill: (103,130)-(107,134) F.Fab,
+  (109,130)-(113,134) B.Fab, (115,130)-(119,134) F.CrtYd,
+  (121,130)-(125,134) B.CrtYd. These have no physical material in STEP.
+
+B.Cu zone: rectangle (137,123)-(157,137), no net, hatched fill, angle 45 degrees,
+hatch thickness 0.5, hatch gap 1, minimum thickness 0.25, local clearance 0.5,
+thermal gap 0.4, spoke width 0.3. No pad is inside the zone: actual thermal
+connections are covered by k10-zone-thermal, not inferred from this probe.
+Board rule area: (144,127)-(150,133), B.Cu, forbids zone fills, tracks and vias.
+KiCad reports filled zone area 155.7860677273865 mm2. The saved bridged polygon
+has 742 vertices; signed shoelace area is 155.78606772736748 mm2. The repeated
+bridge vertices cancel; subtracting the split holes gives the same area.
+
+B.SilkS: "AB\n12" at (109,137) and "HIDDEN" at (125,137), mirrored, locked,
+1 mm text size, bold italic stroke. KiCad saves thickness 0.2 after SetBold.
+The latter string is a visibility-round-trip control: SetVisible(False) on a
+board text does not save a hide flag in this file; both strings are visible.
+Actual persisted hidden footprint fields above are the hidden-item control.
+
+Coverage intentionally reused rather than duplicated: solid zone thermals and
+pad connection settings (k10-zone-thermal); chamfered/rounded and custom anchor
+pads (k10-all-features, k10-pad-shapes); blind/buried/micro vias and tenting
+(k10-all-features, k10-via-tenting-spans); keep-upright text (k10-text-upright);
+ordinary arcs, mask graphics and pad stacks (their existing dedicated boards).
+The feature inventory and measured differences are in docs/kicad-feature-gaps.md.

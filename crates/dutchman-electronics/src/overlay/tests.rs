@@ -983,6 +983,7 @@ fn text_on(layer: usize, content: &str, height: f64, at: Point) -> board_model::
         mirrored: false,
         anchor: board_model::TextAnchor::default(),
         line_pitch: None,
+        wrap_width: None,
         font: board_model::TextFont::Stroke {
             width: 0.2,
             font: board_model::StrokeFont::Default,
@@ -3676,6 +3677,7 @@ fn missing_local_face_is_noted_when_drawing_with_lookup_disabled() {
         mirrored: false,
         anchor: Default::default(),
         line_pitch: Some(board_model::KICAD_LINE_PITCH),
+        wrap_width: None,
         font: TextFont::TrueType {
             name: "Our missing family".into(),
             bold: false,
@@ -5103,6 +5105,83 @@ fn every_overlay_stays_out_of_touching_slot_drills() {
 }
 
 #[test]
+fn neutral_castellated_pad_copper_ends_at_the_outline() {
+    let mut b = board(
+        vec![CopperItem::Pad {
+            layer: 2,
+            at: p(10.0, 0.0),
+            shape: PadShape::Round,
+            size_x: 1.6,
+            size_y: 1.6,
+            bottom: None,
+            inner: vec![],
+            rotation_deg: 0.0,
+            hole: Some(Hole::Round { diameter: 1.0 }),
+            plated: true,
+            owner: None,
+            tented: [None, None],
+            mask_expansion: [None, None],
+        }],
+        vec![],
+    );
+    b.outline.outer = square(0.0, 0.0, 50.0, 30.0);
+    let (list, _) = overlays(&b, 1.6, "board");
+    for side in ["top", "bottom"] {
+        let copper = named(&list, &format!("Copper {side}"));
+        // Half an annular pad: pi*(0.8^2 - 0.5^2)/2 = 0.195*pi mm2.
+        // The neutral overlay uses sampled arcs, with a coarser chord than KiCad.
+        assert!((area(copper) - 0.195 * PI).abs() < 0.005);
+        for a in copper["areas"].as_array().unwrap() {
+            for point in a["outer"].as_array().unwrap() {
+                assert!(point[1].as_f64().unwrap() >= -1e-6);
+            }
+        }
+    }
+}
+
+#[test]
+fn castellated_pad_overrides_use_the_translated_board_outline() {
+    let mut b = board(
+        vec![CopperItem::Pad {
+            layer: 2,
+            at: p(10.0, 7.0),
+            shape: PadShape::Rectangle,
+            size_x: 2.0,
+            size_y: 2.0,
+            bottom: Some((PadShape::Rectangle, 4.0, 2.0)),
+            inner: vec![(4, vec![square(8.5, 6.0, 11.5, 8.0)])],
+            rotation_deg: 0.0,
+            hole: Some(Hole::Round { diameter: 1.0 }),
+            plated: true,
+            owner: None,
+            tented: [None, None],
+            mask_expansion: [None, None],
+        }],
+        vec![],
+    );
+    b.outline.outer = square(0.0, 7.0, 50.0, 37.0);
+    b.layers[4].position = Some(board_model::StackPosition {
+        depth: 0.8,
+        thickness: 0.035,
+    });
+    let (list, _) = super::overlays(&b, &[], 1.6, "board", Copper::All);
+    for (name, half_rectangle) in [
+        ("Copper top", 2.0),
+        ("Copper bottom", 4.0),
+        ("Copper Mid Layer 1", 3.0),
+    ] {
+        let copper = named(&list, name);
+        // Half each rectangle, less half the radius-0.5 drill: pi/8 mm2.
+        assert!((area(copper) - (half_rectangle - PI / 8.0)).abs() < 0.005);
+        for a in copper["areas"].as_array().unwrap() {
+            for point in a["outer"].as_array().unwrap() {
+                assert!(point[1].as_f64().unwrap() >= 7.0 - 1e-6, "{name}");
+            }
+        }
+    }
+}
+
+#[test]
 fn stroke_and_fill_openings_cut_mask_and_ink_and_finish_copper() {
     // We open a 3 x 0.5 capsule, a quarter-circle of radius 1 and width 0.5,
     // and a 2 x 1 fill over laminate. The two strokes expose copper:
@@ -5176,6 +5255,79 @@ fn stroke_and_fill_openings_cut_mask_and_ink_and_finish_copper() {
             for (x, y) in [(0.8, 2.0), (4.2, 2.0), (8.2, 2.0), (7.0, 3.2)] {
                 assert!(geo::Contains::contains(&finish, &geo::Point::new(x, y)));
             }
+        }
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn custom_half_disk_mask_rims_match_step_faces() {
+    // KiCad 10.0.8 STEP faces of our CC0 fixtures split the outer half-disk
+    // rims: U1/U3/U4 into two circles, and the turned U2 into three.
+    for (bytes, expected, half_disk_circles) in [
+        (
+            include_bytes!("../../../kicad-pcb/tests/boards/pad-arcs.kicad_pcb").as_slice(),
+            [23, 16],
+            [5, 4],
+        ),
+        (
+            include_bytes!("../../../kicad-pcb/tests/boards/k10-all-features.kicad_pcb").as_slice(),
+            [23, 10],
+            [2, 0],
+        ),
+    ] {
+        let board = kicad_pcb::read_for_step(bytes, &kicad_pcb::Variables::default())
+            .unwrap()
+            .board;
+        let (drawn, _) = super::kicad_overlays(
+            &board,
+            &[],
+            board.thickness.unwrap_or(1.6),
+            "Board",
+            Copper::Outer,
+            Mask::Conformal,
+        );
+        for ((side, count), half_disks) in ["top", "bottom"]
+            .into_iter()
+            .zip(expected)
+            .zip(half_disk_circles)
+        {
+            let mask = drawn
+                .iter()
+                .find(|o| o["kind"] == "mask" && o["side"] == side)
+                .unwrap();
+            let arcs: Vec<_> = mask["areas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|area| {
+                    area["outer_arcs"].as_array().into_iter().flatten().chain(
+                        area["holes_arcs"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .flat_map(|h| h.as_array().into_iter().flatten()),
+                    )
+                })
+                .collect();
+            assert_eq!(arcs.len(), count, "{side}");
+            let outer_half_disks = arcs
+                .iter()
+                .filter(|arc| {
+                    let radius = arc["radius"].as_f64().unwrap();
+                    let x = arc["center"][0].as_f64().unwrap();
+                    if expected[1] == 16 {
+                        (1.48..1.51).contains(&radius)
+                            && [106.0, 144.0, 150.0].iter().any(|cx| (x - cx).abs() < 0.02)
+                    } else {
+                        (1.18..1.21).contains(&radius) && (x - 140.0).abs() < 0.02
+                    }
+                })
+                .count();
+            assert_eq!(
+                outer_half_disks, half_disks,
+                "{side}: fitted outer half-disks"
+            );
         }
     }
 }
