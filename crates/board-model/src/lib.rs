@@ -11,7 +11,14 @@
 //!
 //! All lengths are millimeters, all angles degrees, counter-clockwise, Y up.
 
+mod layer_mapping;
 mod mask_opening;
+mod pad_mapping;
+pub use layer_mapping::LayerMap;
+pub use pad_mapping::map_pad_roles;
+
+/// Resource checks for untrusted serialized input.
+pub mod input_limits;
 
 /// The largest board file this module will open, in bytes. Anything bigger is refused up front.
 pub const MAX_INPUT_BYTES: usize = 256 << 20;
@@ -972,6 +979,13 @@ pub trait InputFormat {
     fn detect(&self, head: &[u8], extension: Option<&str>) -> Detection;
     /// Reads the whole file into the neutral model.
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError>;
+    /// Reads with explicit layer roles. Readers that cannot retain the requested layers refuse them.
+    fn read_mapped(&self, bytes: &[u8], mapping: &LayerMap) -> Result<ReadOutcome, ReadError> {
+        if !mapping.0.is_empty() {
+            return Err(ReadError::NotYet("layer mapping for this format".into()));
+        }
+        self.read(bytes)
+    }
     /// This format's checksum of a model file, to compare with a linked model's
     /// [`ModelSource::External`] `checksum`. `None` for a format that keeps none.
     fn model_checksum(&self, _file: &[u8]) -> Option<u32> {
