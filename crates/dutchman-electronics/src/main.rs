@@ -181,7 +181,7 @@ fn detect(path: &str, json: bool) -> ExitCode {
     if let Err(e) = read {
         let message = format!("cannot read {path}: {e}");
         if json {
-            print_json(&module::error(module::DETECT_SCHEMA, &message));
+            let _ = print_json(&module::error(module::DETECT_SCHEMA, &message));
         } else {
             eprintln!("{message}");
         }
@@ -375,7 +375,7 @@ fn read(args: &ReadArgs) -> ExitCode {
             ExitCode::SUCCESS
         }
         (Err(e), true) => {
-            print_json(&package::error(&e));
+            let _ = print_json(&package::error(&e));
             ExitCode::FAILURE
         }
         (Err(e), false) => {
