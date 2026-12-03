@@ -13,13 +13,13 @@
 use std::collections::{BTreeMap, HashMap};
 
 use board_model::{
-    Board, Contour, CopperItem, EmbeddedFont, Graphic, Hole, HorizontalAnchor, KICAD_LINE_PITCH,
-    Layer, LayerKind, MaskOpening, ModelRef, ModelSource, Note, PadShape, Placement, Point,
-    ReadOutcome, Segment, Severity, Side, StackPosition, Text, TextAnchor, TextFont, Variant,
-    VariantValue, VerticalAnchor,
+    Board, Contour, CopperItem, EmbeddedFont, Graphic, Hole, HorizontalAnchor, Layer, LayerKind,
+    MaskOpening, ModelRef, ModelSource, Note, PadShape, Placement, Point, ReadOutcome, Segment,
+    Severity, Side, StackPosition, Text, TextAnchor, TextFont, Variant, VariantValue,
+    VerticalAnchor, KICAD_LINE_PITCH,
 };
 
-use crate::geom::{Frame, arc_through, circle_segment, place, pts_contour, split_fill};
+use crate::geom::{arc_through, circle_segment, place, pts_contour, split_fill, Frame};
 use crate::outline;
 use crate::padshape;
 use crate::sexpr::Node;
@@ -2035,10 +2035,8 @@ impl Reader {
                     match pts {
                         (Some(s), Some(m), Some(e)) => Some(Contour {
                             // Points on one line are a straight stroke.
-                            segments: vec![
-                                crate::geom::arc_through(s, m, e)
-                                    .map_or(Segment::Line { from: s, to: e }, |a| a.segment()),
-                            ],
+                            segments: vec![crate::geom::arc_through(s, m, e)
+                                .map_or(Segment::Line { from: s, to: e }, |a| a.segment())],
                         }),
                         _ => None,
                     }

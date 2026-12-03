@@ -15,7 +15,7 @@ use board_model::{
     Contour, CopperItem, Graphic, HorizontalAnchor, LayerKind, ModelSource, PadShape, Point,
     ReadOutcome, Segment, Severity, Side, TextFont,
 };
-use kicad_pcb::{Variables, project_variables, read_with};
+use kicad_pcb::{project_variables, read_with, Variables};
 
 const TOLERANCE: f64 = 0.001;
 
@@ -110,9 +110,8 @@ fn only_the_known_gaps_are_warned_about() {
     ));
     // Materials now have specific read-but-unused notes. FR4 and 4.5 are literal inputs
     // in this board's dielectric entries; geometry still cannot use their electrical data.
-    for info in ["2 3D model file(s) named by the board, not stored in it: first R_0603.step"] {
-        assert!(o.notes.iter().any(|n| n.message == info), "{info}");
-    }
+    let info = "2 3D model file(s) named by the board, not stored in it: first R_0603.step";
+    assert!(o.notes.iter().any(|n| n.message == info), "{info}");
 }
 
 #[test]
@@ -454,11 +453,9 @@ fn silkscreen_shapes_on_the_top() {
         .collect();
     // The line, the rectangle's four sides and the polygon's four.
     assert_eq!(lines.len(), 9);
-    assert!(
-        lines
-            .iter()
-            .any(|(f, t, w)| at(*f, 50.0, 20.0) && at(*t, 60.0, 20.0) && near(*w, 0.15))
-    );
+    assert!(lines
+        .iter()
+        .any(|(f, t, w)| at(*f, 50.0, 20.0) && at(*t, 60.0, 20.0) && near(*w, 0.15)));
     for (x, y) in [(80.0, 19.0), (85.0, 24.0), (88.0, 19.0), (93.0, 24.0)] {
         assert!(
             lines.iter().any(|(f, _, _)| at(*f, x, y)),
@@ -490,10 +487,9 @@ fn silkscreen_shapes_on_the_top() {
         && ((e - s).rem_euclid(360.0) - 90.0).abs() < 0.001
         && near(*w, 0.2)));
     // The circle about (75, 22), radius 2.
-    assert!(
-        arcs.iter()
-            .any(|(c, r, ..)| at(*c, 75.0, 22.0) && near(*r, 2.0))
-    );
+    assert!(arcs
+        .iter()
+        .any(|(c, r, ..)| at(*c, 75.0, 22.0) && near(*r, 2.0)));
 }
 
 #[test]
@@ -576,11 +572,9 @@ fn r1_and_r2_on_both_sides_with_models_and_shown_fields() {
     assert!(r1_pads.iter().any(|(_, p, _)| at(*p, 14.2, 58.0)));
     assert!(r1_pads.iter().any(|(_, p, _)| at(*p, 15.8, 58.0)));
     let r2_pads = pads("R2");
-    assert!(
-        r2_pads
-            .iter()
-            .all(|(l, _, r)| *l == layer(&o, "B.Cu") && near(*r, 90.0))
-    );
+    assert!(r2_pads
+        .iter()
+        .all(|(l, _, r)| *l == layer(&o, "B.Cu") && near(*r, 90.0)));
     assert!(r2_pads.iter().any(|(_, p, _)| at(*p, 35.0, 58.8)));
     assert!(r2_pads.iter().any(|(_, p, _)| at(*p, 35.0, 57.2)));
     // The Reference and the shown MPN field of each, where KiCad shows them.
@@ -670,12 +664,11 @@ fn a_zone_inside_a_footprint_is_copper() {
         let d = (from.x - 180.0).hypot(from.y + 150.0);
         assert!((0.7509 - 0.001..=0.7541 + 0.001).contains(&d), "{d}");
     }
-    assert!(
-        o.board
-            .components
-            .iter()
-            .any(|c| c.designator == "U3" && at(c.at, 80.0, 50.0))
-    );
+    assert!(o
+        .board
+        .components
+        .iter()
+        .any(|c| c.designator == "U3" && at(c.at, 80.0, 50.0)));
 }
 
 #[test]
@@ -751,11 +744,9 @@ fn u4s_pad_stack_gives_its_pad_a_bottom() {
         panic!("a plain pad")
     };
     assert!(at(*p, 55.0, 64.0) && *shape == PadShape::Round && near(*size_x, 1.8));
-    assert!(
-        drill
-            .and_then(|h| h.round_diameter())
-            .is_some_and(|d| near(d, 0.8))
-    );
+    assert!(drill
+        .and_then(|h| h.round_diameter())
+        .is_some_and(|d| near(d, 0.8)));
     let (b, w, h) = bottom.unwrap();
     assert!(b == PadShape::Rectangle && near(w, 2.4) && near(h, 1.6));
     // Its inner layers are the front's: no note about them.
