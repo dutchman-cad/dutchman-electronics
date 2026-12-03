@@ -1961,7 +1961,13 @@ fn overlays_with_system_fonts_and_budget(
                 .is_some_and(|l| l.kind == LayerKind::Silkscreen);
         // KiCad unites a text's raw strokes with the rest of the layer (a knockout text cuts
         // them from its box first); its STEP writer then simplifies the united outline.
-        let raw = kicad_silk;
+        let kicad_copper = kicad
+            && !t.knockout
+            && board
+                .layers
+                .get(t.layer)
+                .is_some_and(|l| l.kind == LayerKind::Copper);
+        let raw = kicad_silk || kicad_copper;
         let ink_stroke = |a, b| {
             if raw {
                 silk::raw_stroke(a, b, drawn.pen)
@@ -1973,7 +1979,7 @@ fn overlays_with_system_fonts_and_budget(
         };
         let mut segment = |a: Point, b: Point| match ink_stroke(a, b) {
             Some(p) => {
-                if t.knockout {
+                if t.knockout || kicad_copper {
                     glyph_ink.push(p);
                 } else if raw {
                     pile.strokes.push(p);
@@ -1995,6 +2001,12 @@ fn overlays_with_system_fonts_and_budget(
                     }
                 }
             }
+        }
+        if kicad_copper && added > 0 {
+            let ink = spatial::union(&MultiPolygon::new(std::mem::take(&mut glyph_ink)));
+            let written =
+                step_outline::step_outline(&ink, false, &MultiPolygon::new(Vec::new()), &geometry);
+            pile.polygons.extend(written.0);
         }
         if t.knockout && added > 0 {
             if kicad_silk {
