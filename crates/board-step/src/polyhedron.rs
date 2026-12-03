@@ -82,6 +82,7 @@ pub fn shapes(list: &[Shape], name: &str, description: &str) -> Result<BoardStep
         thickness,
         holes: Vec::new(),
         merged: Vec::new(),
+        edge_holes: Vec::new(),
     })
 }
 

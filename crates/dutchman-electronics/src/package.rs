@@ -1239,11 +1239,23 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
             ),
         }));
     }
-    if list.is_empty() && unions.is_empty() {
+    if list.is_empty() && unions.is_empty() && !step.edge_holes.iter().any(|h| h.plated) {
         return Plating { text: None, notes };
     }
-    match board_step::tubes_and_unions(&list, &unions, 0.0, thickness, PLATING_PART) {
+    match board_step::tubes_unions_and_edges(
+        &list,
+        &unions,
+        &step.edge_holes,
+        PLATING_THICKNESS,
+        0.0,
+        thickness,
+        PLATING_PART,
+    ) {
         Ok(step) => {
+            notes.extend(step.notes.iter().map(note));
+            if step.stats.faces == 0 {
+                return Plating { text: None, notes };
+            }
             notes.push(json!({
                 "severity": "Info",
                 "message": format!(
@@ -3840,6 +3852,151 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kicad")]
+    #[test]
+    fn castellated_fixture_has_four_partial_tubes_and_clipped_copper() {
+        let bytes = include_bytes!("../../kicad-pcb/tests/boards/k10-castellated.kicad_pcb");
+        let package = build(
+            Path::new("castellated.kicad_pcb"),
+            bytes,
+            &[],
+            &[],
+            crate::overlay::Copper::Outer,
+        )
+        .unwrap();
+        let plating = &package
+            .files
+            .iter()
+            .find(|(name, _)| name == "plating.step")
+            .unwrap()
+            .1;
+        assert_eq!(
+            std::str::from_utf8(plating)
+                .unwrap()
+                .matches("MANIFOLD_SOLID_BREP(")
+                .count(),
+            4
+        );
+        let notes = package.manifest["notes"].as_array().unwrap();
+        assert!(
+            !notes.iter().any(|n| n["severity"] == "Dropped"
+                && (n["message"].as_str().unwrap().contains("drilled hole")
+                    || n["message"].as_str().unwrap().contains("edge-hole plating"))),
+            "{notes:?}"
+        );
+        let ring_area = |ring: &Value| {
+            let points = ring.as_array().unwrap();
+            points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .map(|(a, b)| {
+                    a[0].as_f64().unwrap() * b[1].as_f64().unwrap()
+                        - b[0].as_f64().unwrap() * a[1].as_f64().unwrap()
+                })
+                .sum::<f64>()
+                / 2.0
+        };
+        // Integrate each annotated arc instead of treating its interior samples as lines.
+        let exact_ring = |ring: &Value, arcs: &Value| {
+            let points = ring.as_array().unwrap();
+            let mut exact = ring_area(ring);
+            let mut sampled_bound = 0.0;
+            for arc in arcs.as_array().into_iter().flatten() {
+                let from = arc["from"].as_u64().unwrap() as usize;
+                let to = arc["to"].as_u64().unwrap() as usize;
+                let center = [
+                    arc["center"][0].as_f64().unwrap(),
+                    arc["center"][1].as_f64().unwrap(),
+                ];
+                let radius = arc["radius"].as_f64().unwrap();
+                let direction = if arc["ccw"].as_bool().unwrap() {
+                    1.0
+                } else {
+                    -1.0
+                };
+                let relative = |i: usize| {
+                    let p = &points[i];
+                    let v = [
+                        p[0].as_f64().unwrap() - center[0],
+                        p[1].as_f64().unwrap() - center[1],
+                    ];
+                    assert!((v[0].hypot(v[1]) - radius).abs() < 2e-6);
+                    v
+                };
+                let mut i = from;
+                let mut sweep = 0.0;
+                let mut chord_fan = 0.0;
+                let mut max_angle = 0.0_f64;
+                loop {
+                    let j = (i + 1) % points.len();
+                    let (a, b) = (relative(i), relative(j));
+                    let cross = a[0] * b[1] - a[1] * b[0];
+                    let angle = direction * cross.atan2(a[0] * b[0] + a[1] * b[1]);
+                    assert!(angle > 0.0 && angle < std::f64::consts::PI);
+                    let sagitta = radius * (1.0 - (angle / 2.0).cos());
+                    assert!(sagitta <= 0.02, "interior chord exceeds README tolerance");
+                    max_angle = max_angle.max(2.0 * (1.0 - sagitta / radius).acos());
+                    sweep += angle;
+                    chord_fan += cross / 2.0;
+                    i = j;
+                    if i == to {
+                        break;
+                    }
+                    assert!(sweep < 2.0 * std::f64::consts::PI);
+                }
+                exact += direction * radius * radius * sweep / 2.0 - chord_fan;
+                // For sagitta h, a chord subtends alpha = 2*acos(1-h/r).
+                // Its missing circular segment has area r^2*(alpha-sin(alpha))/2.
+                // Since 1-sin(alpha)/alpha increases on (0, pi), the largest
+                // sagitta on this arc bounds the sum by r^2*sweep/2 times
+                // (1-sin(alpha_max)/alpha_max). Sum absolute errors: convex
+                // and concave arc errors can cancel in the shoelace area.
+                sampled_bound +=
+                    radius * radius * sweep / 2.0 * (1.0 - max_angle.sin() / max_angle);
+            }
+            (exact, sampled_bound)
+        };
+        for side in ["top", "bottom"] {
+            // README: four half annuli, 4*pi*(0.8^2 - (0.5-0.025)^2)/2.
+            // KiCad's STEP keeps full pads outside the board: 1.3017924293 mm2
+            // each. Only their on-board halves total 2.6035848586 mm2
+            // (export rounding); this expectation checks our clipped policy.
+            let overlays = package.manifest["overlays"].as_array().unwrap();
+            let (mut sampled, mut exact, mut bound) = (0.0, 0.0, 0.0);
+            let areas: Vec<_> = overlays
+                .iter()
+                .filter(|o| o["name"] == format!("Copper {side}"))
+                .flat_map(|o| o["areas"].as_array().unwrap())
+                .collect();
+            assert_eq!(areas.len(), 4);
+            for a in areas {
+                for point in a["outer"].as_array().unwrap() {
+                    assert!(point[1].as_f64().unwrap() <= -100.0 + 1e-6);
+                }
+                let holes = a["holes"].as_array().unwrap();
+                let (ring_exact, ring_bound) = exact_ring(&a["outer"], &a["outer_arcs"]);
+                sampled += ring_area(&a["outer"]);
+                exact += ring_exact;
+                bound += ring_bound;
+                for (i, hole) in holes.iter().enumerate() {
+                    let (ring_exact, ring_bound) = exact_ring(hole, &a["holes_arcs"][i]);
+                    sampled += ring_area(hole);
+                    exact += ring_exact;
+                    bound += ring_bound;
+                }
+            }
+            assert!(
+                (exact - 0.82875 * std::f64::consts::PI).abs() < 0.001,
+                "{side}: exact {exact}"
+            );
+            // 1e-8 mm2 covers the serialized 1 nm coordinate grid and summation.
+            assert!(
+                (sampled - exact).abs() <= bound + 1e-8,
+                "{side}: sampled {sampled}, exact {exact}, bound {bound}"
+            );
+        }
+    }
+
     /// A board solid that was cut with exactly these holes, 1.6 mm thick.
     fn solid_with(holes: Vec<board_step::CutHole>) -> board_step::BoardStep {
         board_step::BoardStep {
@@ -3849,6 +4006,7 @@ mod tests {
             thickness: 1.6,
             holes,
             merged: Vec::new(),
+            edge_holes: Vec::new(),
         }
     }
 
@@ -3879,10 +4037,8 @@ mod tests {
                     .unwrap()
                     .contains("2 overlapping drilled hole(s)")
         }));
-        assert!(notes
-            .iter()
-            .any(|n| n["severity"] == "Dropped"
-                && n["message"].as_str().unwrap().contains("board edge")));
+        assert!(notes.iter().any(|n| n["severity"] == "Dropped"
+            && n["message"].as_str().unwrap().contains("edge-hole plating")));
     }
 
     #[test]
@@ -4035,7 +4191,7 @@ mod tests {
         };
         // A 20 x 10 board with a 4 x 4 cutout from (8, 3). Via 1 is clear; via 2 touches the
         // board edge (its center is 0.1 from x = 0, less than its 0.25 radius); via 3 is inside
-        // the cutout. board-step cuts only the first, so only it is plated.
+        // the cutout. We cut and plate the first two; the third stays reported.
         let board = Board {
             thickness: Some(1.6),
             outline: Outline {
@@ -4049,22 +4205,22 @@ mod tests {
         assert_eq!(step.holes.len(), 1);
         let p = plating(&board, &step);
         let text = p.text.unwrap();
-        assert_eq!(text.matches("MANIFOLD_SOLID_BREP(").count(), 1);
+        assert_eq!(text.matches("MANIFOLD_SOLID_BREP(").count(), 2);
         let said = p.notes.iter().any(|n| {
             n["severity"] == "Dropped"
                 && n["message"]
-                    == "2 plated drilled hole(s) were not cut into the board, so have no plating"
+                    == "1 plated drilled hole(s) were not cut into the board, so have no plating"
         });
         assert!(said, "{:?}", p.notes);
-        // A board whose only plated hole is not cut has no plating at all.
+        // An edge-only plated board still gets its partial tube.
         let edge = Board {
             copper: vec![via(0.1, 5.0)],
             ..board
         };
         let step = board_step::write(&edge, "t").unwrap();
         let p = plating(&edge, &step);
-        assert!(p.text.is_none());
-        assert_eq!(p.notes.len(), 1);
+        assert_eq!(p.text.unwrap().matches("MANIFOLD_SOLID_BREP(").count(), 1);
+        assert!(p.notes.iter().all(|n| n["severity"] != "Dropped"));
     }
 
     /// The bounding box of an overlay's outer rings: (min x, min y, max x, max y).

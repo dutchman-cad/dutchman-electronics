@@ -73,6 +73,13 @@ at the same depth, we line its entire boundary once and issue a Warning; counts
 still distinguish the original plated drills. Overlaps with different layer
 spans remain reported as dropped. This policy is shared by every reader.
 
+Round through drills crossing the board edge become exact circular notches.
+We clip their pad copper to the board outline and line the notch wall with
+0.025 mm of copper. The partial lining currently requires both bore circles
+to cross the same straight edge. We report corner linings, tangent contacts,
+shaped or partial-depth edge drills, and interacting openings when we cannot
+represent them exactly. The CC0 `k10-castellated` board records the half-hole areas.
+
 ### Filled graphics, pad sides, and mask openings
 
 We carry filled graphics as `Graphic::Area { layer, contour, holes, owner }`, in board
