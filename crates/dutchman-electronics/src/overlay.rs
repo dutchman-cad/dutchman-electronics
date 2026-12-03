@@ -605,13 +605,13 @@ struct Pile {
     copper_strokes: Vec<(usize, Polygon)>,
     /// Letter outlines of TrueType texts: drawn like `polygons`, but not thinned.
     outlined: Vec<Polygon>,
-    /// Raw KiCad silkscreen text and graphic strokes, united and simplified as KiCad's STEP
+    /// Raw KiCad text strokes, united and then simplified as KiCad's STEP
     /// writer does (`step_outline`) before they join `polygons`.
     strokes: Vec<Polygon>,
     /// TrueType ink uses exclusive circle stops at the STEP seam.
     font_ink: Vec<Polygon>,
     font_knockouts: Vec<Polygon>,
-    /// KiCad silkscreen knockout texts: each box with its raw stroke ink cut out. They are
+    /// KiCad knockout texts: each box with its raw stroke ink cut out. They are
     /// united and simplified like `strokes`, and are not thinned, like `outlined`.
     knockouts: Vec<Polygon>,
 }
@@ -715,7 +715,10 @@ fn embedded_face<'a>(
 const KNOCKOUT_MARGIN: f64 = 1.0 / 9.0;
 
 /// Build in the text's local frame, then transform the rectangle with its glyphs.
-fn knockout(text: &board_model::Text, ink: Vec<Polygon>) -> Vec<Polygon> {
+fn knockout(text: &board_model::Text, mut ink: Vec<Polygon>) -> Vec<Polygon> {
+    if let Some(shape) = &text.knockout_shape {
+        ink.extend(shape.holes.iter().filter_map(contour));
+    }
     if let Some(frame) = text.knockout_frame.as_ref().and_then(contour) {
         return frame.difference(&geo::unary_union(&ink)).0;
     }
@@ -727,7 +730,15 @@ fn knockout(text: &board_model::Text, ink: Vec<Polygon>) -> Vec<Polygon> {
         f64::NEG_INFINITY,
         f64::NEG_INFINITY,
     ];
-    for c in ink.iter().flat_map(|p| p.exterior().coords()) {
+    let backing = text
+        .knockout_shape
+        .as_ref()
+        .and_then(|s| contour(&s.bounds));
+    for c in ink
+        .iter()
+        .chain(backing.iter())
+        .flat_map(|p| p.exterior().coords())
+    {
         let dx = c.x - text.at.x;
         let dy = c.y - text.at.y;
         let x = (dx * cos + dy * sin) * mirror;
@@ -748,6 +759,7 @@ fn knockout(text: &board_model::Text, ink: Vec<Polygon>) -> Vec<Polygon> {
     };
     let margin = text
         .knockout_margin
+        .or_else(|| text.knockout_shape.as_ref().map(|s| s.margin))
         .unwrap_or_else(|| (text.height * KNOCKOUT_MARGIN).max(pen / 2.0));
     let world = |x: f64, y: f64| Coord {
         x: text.at.x + x * mirror * cos - y * sin,
@@ -2000,10 +2012,10 @@ fn overlays_with_system_fonts_and_budget(
     for t in board.texts.iter().take(MAX_ITEMS) {
         let pile = match board.layers.get(t.layer).map(|x| (x.kind, x.side)) {
             Some((LayerKind::Silkscreen, Some(Side::Top))) => &mut top.silk,
-            Some((LayerKind::SolderMask, Some(Side::Top))) => &mut top.opening,
+            Some((LayerKind::SolderMask, Some(Side::Top))) if kicad => &mut top.opening,
             Some((LayerKind::Paste, Some(Side::Top))) => &mut top.paste,
             Some((LayerKind::Silkscreen, Some(Side::Bottom))) => &mut bottom.silk,
-            Some((LayerKind::SolderMask, Some(Side::Bottom))) => &mut bottom.opening,
+            Some((LayerKind::SolderMask, Some(Side::Bottom))) if kicad => &mut bottom.opening,
             Some((LayerKind::Paste, Some(Side::Bottom))) => &mut bottom.paste,
             Some((LayerKind::Copper, Some(Side::Top))) => &mut top.masked,
             Some((LayerKind::Copper, Some(Side::Bottom))) => &mut bottom.masked,
@@ -2084,20 +2096,25 @@ fn overlays_with_system_fonts_and_budget(
         texts.cut = texts.cut.saturating_add(drawn.cut);
         let (mut added, mut failed) = (0usize, 0usize);
         let mut glyph_ink = Vec::new();
+        // KiCad unites a text's raw strokes with the rest of the layer (a knockout text cuts
+        // them from its box first); its STEP writer then simplifies the united outline.
         let kicad_silk = kicad
             && board
                 .layers
                 .get(t.layer)
                 .is_some_and(|l| l.kind == LayerKind::Silkscreen);
-        // KiCad unites a text's raw strokes with the rest of the layer (a knockout text cuts
-        // them from its box first); its STEP writer then simplifies the united outline.
+        let kicad_mask = kicad
+            && board
+                .layers
+                .get(t.layer)
+                .is_some_and(|l| l.kind == LayerKind::SolderMask);
         let kicad_copper = kicad
             && !t.knockout
             && board
                 .layers
                 .get(t.layer)
                 .is_some_and(|l| l.kind == LayerKind::Copper);
-        let raw = kicad_silk || kicad_copper;
+        let raw = kicad_silk || kicad_mask || kicad_copper || (kicad && t.knockout);
         let ink_stroke = |a, b| {
             if raw {
                 silk::raw_stroke(a, b, drawn.pen)
@@ -2138,8 +2155,8 @@ fn overlays_with_system_fonts_and_budget(
                 step_outline::step_outline(&ink, false, &MultiPolygon::new(Vec::new()), &geometry);
             pile.polygons.extend(written.0);
         }
-        if t.knockout && added > 0 {
-            if kicad_silk {
+        if t.knockout && (added > 0 || t.knockout_shape.is_some()) {
+            if kicad {
                 pile.knockouts.extend(knockout(t, glyph_ink));
             } else {
                 pile.outlined.extend(knockout(t, glyph_ink));
@@ -2169,8 +2186,38 @@ fn overlays_with_system_fonts_and_budget(
                 *n = n.saturating_add(1);
             }
         }
-        if added == 0 || failed > 0 {
+        if (added == 0 && t.knockout_shape.is_none()) || failed > 0 {
             unusable = unusable.saturating_add(1);
+        }
+    }
+    // Prepare mask text as ink before subtracting it from the coat. Copper
+    // knockouts retain their separate measured outline path.
+    if kicad {
+        let holes = MultiPolygon::new(Vec::new());
+        for (opening, pile) in [
+            (false, &mut top.masked),
+            (false, &mut bottom.masked),
+            (true, &mut top.opening),
+            (true, &mut bottom.opening),
+        ]
+        .into_iter()
+        .chain(inner_piles.iter_mut().map(|p| (false, p)))
+        {
+            for (knockout, ink) in [
+                (false, std::mem::take(&mut pile.strokes)),
+                (true, std::mem::take(&mut pile.knockouts)),
+            ] {
+                if ink.is_empty() {
+                    continue;
+                }
+                let united = spatial::union(&MultiPolygon::new(ink));
+                let prepared = if opening {
+                    step_outline::mask_text_outline(&united, knockout, &geometry)
+                } else {
+                    step_outline::step_outline(&united, knockout, &holes, &geometry)
+                };
+                pile.polygons.extend(prepared.0);
+            }
         }
     }
     drop(boolean_text);

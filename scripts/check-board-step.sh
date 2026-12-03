@@ -107,6 +107,9 @@ for board in "${boards[@]}"; do
     kicad-text-strings) width=96; height=144; thickness=1.51 ;;
     kicad-text-justify-probe) width=72; height=168; thickness=1.51 ;;
     kicad-text-knockout) width=30; height=20; thickness=1.51 ;;
+    kicad-k10-dims-tables) width=180; height=100; thickness=1.51 ;;
+    kicad-k10-qr-mask-probes) width=100; height=360; thickness=1.51 ;;
+    kicad-k10-qr-encoder) width=156; height=180; thickness=1.51 ;;
     kicad-k10-text-vars) width=100; height=80; thickness=1.51 ;;
     kicad-k10-feature-sweep) width=60; height=40; thickness=1.51 ;;
     kicad-bezier-step) width=80; height=150; thickness=1.51 ;;

@@ -14,6 +14,7 @@
 //! becomes a note.
 
 mod appearance;
+mod barcode;
 mod fonts;
 mod geom;
 mod outline;

@@ -535,14 +535,26 @@ pub enum Graphic {
     },
 }
 
+/// A filled backing shared by text and other ink.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextKnockout {
+    pub bounds: Contour,
+    pub holes: Vec<Contour>,
+    pub margin: f64,
+}
+
 /// Text on a layer (silkscreen labels, copper text).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Text {
     /// Draw the glyphs as openings in a filled text box (inverted silkscreen).
     pub knockout: bool,
     /// How far a knockout text's box reaches past its letters' ink on each side, in mm, when
-    /// the file says (Altium's inverted text margin); `None` is KiCad's own margin.
+    /// the file says (Altium's inverted text margin); `None` takes
+    /// `knockout_shape`'s margin, else KiCad's own.
     pub knockout_margin: Option<f64>,
+    /// Additional ink cut out with the glyphs, its minimum backing bounds, and
+    /// the backing margin in millimeters. All contours use board coordinates.
+    pub knockout_shape: Option<TextKnockout>,
     /// Explicit background in board coordinates for inverted text. None fits the glyph bounds.
     pub knockout_frame: Option<Contour>,
     pub layer: usize,

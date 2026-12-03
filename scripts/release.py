@@ -155,7 +155,8 @@ def third_party(target, root=ROOT):
     used = {node["id"] for node in meta["resolve"]["nodes"]}
     parts = ["Third-party software built into dutchman-electronics, with its licenses.\n",
              "Newstroke | Vladimir Uryvaev (vovanium) | CC0-1.0 | http://vovanium.ru/sledy/newstroke/en\n",
-             JSCAD_ELECTRONICS_NOTICE]
+             JSCAD_ELECTRONICS_NOTICE,
+             (root / "LICENSE-qrcodegen.txt").read_text(encoding="utf-8")]
     for pkg in sorted(meta["packages"], key=lambda p: (p["name"], p["version"])):
         if pkg["id"] in members or pkg["id"] not in used:
             continue
