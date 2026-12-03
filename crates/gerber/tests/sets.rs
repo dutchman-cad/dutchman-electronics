@@ -128,19 +128,31 @@ fn altium_all_features_reads_without_a_job_file() {
     assert!(has_note(&out, Severity::Info, ";TYPE="));
     assert!(has_note(&out, Severity::Info, "all-features_PTH_Drill.gbr"));
     assert_eq!(copper_layers(&out), 4);
-    // Every hole of all-features-Plated.TXT, through (Altium writes one file per span).
+    // Every round hole of the three plated Excellon files, through (Altium writes one file per
+    // span). SQH's square hole is a round 0.7 tool in all-features-SquareHoles-Plated.TXT: only
+    // the drill map (all-features_PTH_Drill.gbr) draws it square, and holes come from the
+    // Excellon files.
     assert_eq!(
         vias(&out),
         count(&[
             ("0.300", None, 45),
             ("0.600", None, 1),
-            ("0.700", None, 1),
+            ("0.700", None, 2),
             ("0.800", None, 2),
             ("1.000", None, 8),
             ("3.200", None, 2),
         ])
     );
-    assert!(pads(&out).is_empty());
+    // RND and OCT's plated slots, 0.6 wide, by G85 in all-features-SlotHoles-Plated.TXT.
+    let slots = pads(&out);
+    assert_eq!(slots.len(), 2, "{slots:?}");
+    for (at, hole, plated) in &slots {
+        assert!(*plated, "{at:?}");
+        assert!(
+            matches!(hole, Hole::Slot { width, .. } if (width - 0.6).abs() < 1e-9),
+            "{at:?}: {hole:?}"
+        );
+    }
     assert_eq!(out.board.outline.outer.segments.len(), 8);
     assert_eq!(out.board.outline.cutouts.len(), 1);
 }

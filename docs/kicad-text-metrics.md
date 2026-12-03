@@ -402,3 +402,46 @@ what KiCad draws.
 Before this, every footprint Reference at 150 on a flipped footprint (k10-copper-shapes,
 k10-oval-drills, k10-footprint-zone and k10-mask-shapes) was drawn upside down, a third of a
 millimeter from KiCad's outline.
+
+## Text frames and wrapping
+
+We derive these rules from our original CC0 `k10-text-box` board and controlled
+probes made with KiCad 10.0.8. Its README records dimensions and STEP ink bounds;
+`fixtures/kicad/build_k10_text_box.py` rebuilds it. We use KiCad only as a tool.
+
+A box uses `start` and `end` at zero rotation, or four `pts` corners when rotated.
+Footprint corners are local to the footprint. The first edge defines the text's
+horizontal direction; the next dimension defines its height. Margins are stored
+left, top, right, bottom. We anchor left/center/right text within that inset
+rectangle; vertical justification selects its top/center/bottom. Border width
+is centered on the original edges and does not reduce the inset width. The
+renderer uses the same font and placement as ordinary text.
+
+We wrap after expanding text variables, using the selected font's advances.
+Spaces separate words. We append a word while its advance and the intervening
+spaces fit within box width minus left and right margins; otherwise we start
+a new line and discard the boundary spaces. A word wider than the available
+width stays whole. Explicit newlines and empty lines survive; hyphens do not
+split words in the measured probes. This is a greedy word rule, reusable for
+future Altium text frames (#242); it does not establish Altium's font metrics
+or its wrapping behavior. The font advance callback is shared by wrapping and
+drawing, including embedded TrueType's existing hinted advance rounding.
+
+At size 2 mm the stroke line pitch measured 3.21989 mm, and 4.82983 mm with
+`line_spacing 1.5`; we use the existing 1.61-height pitch multiplied by that
+spacing. Three wrapped lines center as a group, each independently justified.
+The fixture covers left, center and right justification and a footprint box.
+Geometry and wrapping tests compare the result to explicit lines; full package
+boundary comparison remains required before claiming agreement for all glyphs,
+embedded fonts, mirrored boxes, and rotation angles.
+
+KiCad 10.0.8 discarded the fill mode when saving our PCB_TEXTBOX probe. The
+fixture therefore uses a separate filled rectangle for its filled background,
+which the existing area reader draws. We have no native serialized text-box
+fill measurement. Patterned borders receive a note and are drawn solid.
+
+Cell 0's STEP border bounds are X [103.852882,120.147118] and
+Y [-122.147118,-103.852882] mm. Its 0.3 mm border's nominal offset is
+0.15 mm; the STEP polygon reaches 0.147118 mm, a 0.002882 mm faceting
+difference per side, consistent with our existing stroke measurements. We
+retain the nominal stroke geometry instead of changing every graphic's pen.
