@@ -1398,6 +1398,8 @@ fn overlays_with_system_fonts_and_budget(
         .saturating_add(board.graphics.len().saturating_sub(shown_graphics))
         .saturating_add(board.texts.len().saturating_sub(MAX_ITEMS))
         .saturating_add(board.mask_openings.len().saturating_sub(opening_budget));
+    // Share the board outline between drilled-pad clipping and the solder mask.
+    let (outline, cutouts, bad_cutouts, over_cutouts) = mask_outline(board, kicad);
     for item in board.copper.iter().take(MAX_ITEMS) {
         let emptied_before = hole_counts.emptied;
         // The mask opening on each side (top, bottom) of a pad: `None` when that side is tented,
@@ -1674,6 +1676,30 @@ fn overlays_with_system_fonts_and_budget(
             }
             continue;
         }
+        // Only pads whose drill crosses the outline need edge clipping. Keeping this
+        // local preserves the existing geometry of ordinary pads and other copper.
+        let edge_clip = drill.as_ref().and_then(|d| d.as_ref()).and_then(|d| {
+            outline.as_ref().filter(|o| {
+                MultiPolygon::new(vec![d.clone()])
+                    .difference_fast(o)
+                    .unsigned_area()
+                    > 1e-10
+            })
+        });
+        let clip_pad = |shapes: Vec<Polygon>| -> Vec<Polygon> {
+            match edge_clip {
+                Some(clip) => MultiPolygon::new(shapes).intersection_fast(clip).0,
+                None => shapes,
+            }
+        };
+        let shapes = if edge_clip.is_some() {
+            clip_pad(shapes)
+        } else {
+            shapes
+        };
+        if edge_clip.is_some() {
+            bottom_shapes = bottom_shapes.map(clip_pad);
+        }
         let sides: &[Side] = match (on(layer), bare && drill.is_some()) {
             (On::Face(Side::Top), _) => &[Side::Top],
             (On::Face(Side::Bottom), _) => &[Side::Bottom],
@@ -1694,8 +1720,12 @@ fn overlays_with_system_fonts_and_budget(
                     if let Some((_, contours)) =
                         overrides.and_then(|v| v.iter().find(|(i, _)| *i == layer))
                     {
-                        pile.polygons
-                            .extend(contours.iter().filter_map(|c| geometry.contour(c)));
+                        pile.polygons.extend(clip_pad(
+                            contours
+                                .iter()
+                                .filter_map(|c| geometry.contour(c))
+                                .collect(),
+                        ));
                     } else {
                         pile.polygons.extend(shapes.iter().cloned());
                     }
@@ -2083,8 +2113,6 @@ fn overlays_with_system_fonts_and_budget(
     }
     let mut out = Vec::new();
     let mut notes = Vec::new();
-    // The board's face for the solder mask: its outer contour, arcs included, minus its cutouts.
-    let (outline, cutouts, bad_cutouts, over_cutouts) = mask_outline(board, kicad);
     if bad_cutouts > 0 {
         notes.push(json!({
             "severity": "Dropped",
