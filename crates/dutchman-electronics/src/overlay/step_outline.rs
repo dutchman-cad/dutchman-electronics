@@ -564,7 +564,7 @@ pub(super) fn mask_text_outline(
                 }
                 r.points.get_mut(1..)?.reverse();
                 let r = from_seam(r.points);
-                circled(&r.points, r.seam, geometry)
+                circled(&r.points, r.seam, geometry, false)
             })
             .map(|mut points| {
                 if hole {
