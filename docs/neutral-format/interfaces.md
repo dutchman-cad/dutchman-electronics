@@ -26,13 +26,13 @@ Each adapter owns source-specific parsing and target-specific encoding decisions
 
 | Proposed crate | Responsibility and current starting point |
 |---|---|
-| `name-model` | Typed board/project document, units, geometry and invariants; evolve `board-model` after approval |
+| `name-model` | Typed board/project document, units, geometry and invariants; `board-model` moves here and evolves after approval |
 | `name-core` | Codec traits, reports, conversion planning, budgets, resource interfaces; no application-specific types |
 | `name-format-neutral` | JSON/schema and later CBOR encoding/decoding |
-| `name-format-altium` | Adapt `altium-pcbdoc`, including project input; depends only on model/core, never on the CLI |
-| `name-format-kicad` | Adapt `kicad-pcb`; add project writer after documented target scope is proven |
-| `name-format-tscircuit` | Adapt `tscircuit-json`; no implicit executable-source compilation |
-| `name-write-step` | Evolve `board-step` and exact substrate/plating output |
+| `name-format-altium` | `altium-pcbdoc` moves here, including project input; depends only on model/core, never on the CLI |
+| `name-format-kicad` | `kicad-pcb` moves here; add project writer after documented target scope is proven |
+| `name-format-tscircuit` | `tscircuit-json` moves here; no implicit executable-source compilation |
+| `name-write-step` | `board-step` moves here and evolves; exact substrate/plating output |
 | `name-write-ipc2581`, `name-write-fabrication` | Later bounded manufacturing targets |
 | `name-write-parts` | Extract package/overlay projection from the current command crate; preserve its contract |
 | `name-registry` | Assemble optional codecs and their capability tables |
@@ -52,8 +52,10 @@ We start NAME as self-contained crates inside this repository, under their own
 top-level folder, before it has a repository of its own:
 
 - They depend on no Dutchman Electronics crate and no Dutchman code. The
-  dependency runs one way: Dutchman Electronics uses NAME through its public API
-  only, as any other application would.
+  reader, model and STEP crates above move into NAME rather than being wrapped:
+  they already depend on nothing else in this repository. The dependency runs
+  one way: Dutchman Electronics (the command and package crate) uses NAME through
+  its public API only, as any other application would.
 - They carry their own license file, README, documentation and tests, and build
   and test on their own (`cargo test` in that folder alone passes).
 - Their names are neutral: no "Dutchman" in a crate, type, command or document

@@ -91,6 +91,12 @@ thickness and measured/declared stratum totals separately; disagreement produces
 a finding. Dielectric core/prepreg subdivisions remain data. Do not invent an
 evenly spaced stack and label it source data. Rendering may derive one with a note.
 
+Board appearance is separate from stack materials: per-side solder mask color
+and opacity, per-side silkscreen color, surface finish look, and board-edge
+(substrate) color. We keep each as the source states it (a named color such as
+KiCad's "Red", or RGBA) with the resolved RGBA beside it, and absent when the
+source does not say. A writer that cannot carry a color reports the loss.
+
 Mechanical/user roles include assembly, dimensions, adhesive, stiffener, bend,
 route, and user-defined purpose. Role is independent of display name. We align
 this identity/name/kind/side/role separation with layer mapping in issue #167:
@@ -154,6 +160,12 @@ store exact region sets by layer, fill engine/version and input digest when know
 and validity (`current`, `stale`, `unknown`). A saved fill never replaces the zone
 intent. Refill changes derived results and is reported; no implicit refill.
 
+A plain copper region (a solid fill or polygon drawn on a copper layer, Altium's
+fill and region primitives, a KiCad filled graphic on copper) is a copper shape
+with layer, net and exact boundary and holes, not a zone. It has no fill rules,
+engine or validity, and a writer must not turn it into a pour, or a pour into
+it, without reporting the change.
+
 Keepouts and rule areas are spatial regions with layer scope, affected object
 classes (tracks, vias, pads, pours, components), allowed/prohibited operations,
 and optional rule overrides. They hold no copper unless separately specified.
@@ -188,7 +200,10 @@ Storing rules does not claim to run a design-rule checker or autorouter.
 Resources have ID, media type, byte length, SHA-256, original name, and either
 embedded bytes or an unresolved URI/path. Keep native checksum algorithm/value
 separately from SHA-256. Each 3D instance references a resource and local-to-parent
-transform, units, visibility, and appearance. Free 3D bodies use the board frame
+transform, units, visibility, and appearance. A component also states its body
+mode: `shown` (instances listed), `hidden` (the source deliberately shows no body,
+so a writer must not substitute one), or `unknown` (no model is known). An empty
+instance list alone does not say which. Free 3D bodies use the board frame
 with no invented component owner. Analytic spheres and extrusions may be stored
 as typed bodies; meshes retain their mesh character. A STEP file is a resource,
 not the board's electrical design.
