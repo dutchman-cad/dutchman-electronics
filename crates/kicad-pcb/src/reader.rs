@@ -1674,7 +1674,14 @@ impl Reader {
                         targets.push(i);
                     }
                 }
-                _ => {}
+                other => {
+                    if let Some(i) = self
+                        .layer_index(other)
+                        .filter(|i| self.mapped_layers.contains(i))
+                    {
+                        targets.push(i);
+                    }
+                }
             }
         }
         if wildcard {
@@ -2265,6 +2272,7 @@ pub fn read(
             }
         }
     }
+    let original_layers = layers.clone();
     let resolved = canonical.resolve(&layers, &mut mapping_notes)?;
     let mapped_layers = resolved.iter().map(|(index, _)| *index).collect();
     for (index, target) in resolved {
@@ -2484,6 +2492,15 @@ pub fn read(
             }
         }
         r.copper = retained;
+    }
+    if !mapping.0.is_empty() {
+        board_model::map_pad_roles(
+            &mut r.copper,
+            &mut r.graphics,
+            &original_layers,
+            &r.layers,
+            &mut mapping_notes,
+        )?;
     }
     let variants = board_variants(root, &r.variant_entries, &mut r.tally);
     let mut appearance_notes = Vec::new();

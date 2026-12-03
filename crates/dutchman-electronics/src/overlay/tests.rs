@@ -5256,3 +5256,50 @@ fn stroke_and_fill_openings_cut_mask_and_ink_and_finish_copper() {
         }
     }
 }
+
+#[test]
+fn mapped_pad_artwork_keeps_drills_and_routes_mask_openings() {
+    // A 2 mm round pad with a 1.5 mm drill on a 200 mm2 board.
+    // Disabling copper leaves only the drill opening: 200 - pi * 0.75^2.
+    for role in ["none", "copper-Bottom Layer"] {
+        let mut b = mask_pad(
+            PadShape::Round,
+            (2.0, 2.0),
+            Some(1.5),
+            [None, None],
+            [Some(-0.5), None],
+        );
+        let original = b.layers.clone();
+        let mapping = board_model::LayerMap::parse(&format!("Top Layer={role}")).unwrap();
+        let mut notes = vec![];
+        for (i, layer) in mapping.resolve(&b.layers, &mut notes).unwrap() {
+            b.layers[i] = layer;
+        }
+        board_model::map_pad_roles(
+            &mut b.copper,
+            &mut b.graphics,
+            &original,
+            &b.layers,
+            &mut notes,
+        )
+        .unwrap();
+        let (list, _) = overlays(&b, 1.6, "Board");
+        let expected = 200.0 - PI * 0.75 * 0.75;
+        assert!(
+            (area(&whole(&list, "Solder mask top")) - expected).abs() < 0.03,
+            "{role}"
+        );
+        assert!(
+            (area(&whole(&list, "Solder mask bottom")) - expected).abs() < 0.03,
+            "{role}"
+        );
+        assert_eq!(area_or_zero(&list, "Copper top"), 0.0);
+        if role == "none" {
+            assert_eq!(area_or_zero(&list, "Copper bottom"), 0.0);
+            assert_eq!(area_or_zero(&list, "Finish top"), 0.0);
+        } else {
+            // The bottom ring keeps its copper and the opening cannot shrink below the drill.
+            assert!((area_or_zero(&list, "Copper bottom") - PI * (1.0 - 0.75 * 0.75)).abs() < 0.03);
+        }
+    }
+}

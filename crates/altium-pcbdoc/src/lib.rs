@@ -357,6 +357,15 @@ impl InputFormat for Altium {
             }
             None => Vec::new(),
         };
+        if !mapping.0.is_empty() {
+            board_model::map_pad_roles(
+                &mut copper,
+                &mut graphics,
+                &layers.original_layers,
+                &layers.layers,
+                &mut notes,
+            )?;
+        }
         let fonts_header = read_stream(&mut container, "/EmbeddedFonts6/Header")?;
         let fonts6 = read_stream(&mut container, "/EmbeddedFonts6/Data")?;
         let fonts = fonts::read(

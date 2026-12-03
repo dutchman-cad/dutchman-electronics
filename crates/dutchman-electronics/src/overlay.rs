@@ -1401,6 +1401,20 @@ fn overlays_with_system_fonts_and_budget(
         .saturating_add(board.mask_openings.len().saturating_sub(opening_budget));
     // Share the board outline between drilled-pad clipping and the solder mask.
     let (outline, cutouts, bad_cutouts, over_cutouts) = mask_outline(board, kicad);
+    let mapped_drills: std::collections::HashMap<_, _> = board
+        .copper
+        .iter()
+        .take(MAX_ITEMS)
+        .filter_map(|item| match item {
+            CopperItem::PolygonPad {
+                at,
+                shapes,
+                hole: Some(hole),
+                ..
+            } if shapes.is_empty() => Some(((at.x.to_bits(), at.y.to_bits()), *hole)),
+            _ => None,
+        })
+        .collect();
     for item in board.copper.iter().take(MAX_ITEMS) {
         let emptied_before = hole_counts.emptied;
         // The mask opening on each side (top, bottom) of a pad: `None` when that side is tented,
@@ -1627,7 +1641,12 @@ fn overlays_with_system_fonts_and_budget(
                         // The opening is the pad grown by `by` on every side (shrunk when it is
                         // negative), but never smaller than the drill, and never below zero
                         // size: a pad shrunk away has no opening.
-                        let (reach_x, reach_y) = hole.map_or((0.0, 0.0), hole_reach);
+                        let mask_hole = hole.or_else(|| {
+                            mapped_drills
+                                .get(&(at.x.to_bits(), at.y.to_bits()))
+                                .map(|h| h.turned(-*rotation_deg))
+                        });
+                        let (reach_x, reach_y) = mask_hole.map_or((0.0, 0.0), hole_reach);
                         let w = (size_x + 2.0 * by).max(reach_x.max(0.0));
                         let h = (size_y + 2.0 * by).max(reach_y.max(0.0));
                         *open = if *side_tented == Some(true) || w <= 0.0 || h <= 0.0 {
@@ -1672,6 +1691,29 @@ fn overlays_with_system_fonts_and_budget(
                 }
             };
         if shapes.is_empty() && bottom_shapes.as_ref().is_none_or(Vec::is_empty) {
+            // A pad with no artwork can still carry a physical drill after layer mapping.
+            if let Some(Some(hole)) = &drill {
+                holes.polygons.push(hole.clone());
+                if kicad {
+                    ink_holes.polygons.push(hole.clone());
+                    let (at, shaped, plated) = match item {
+                        CopperItem::PolygonPad {
+                            at, hole, plated, ..
+                        } => (*at, *hole, *plated),
+                        _ => (Point::default(), None, false),
+                    };
+                    if plated {
+                        copper_holes.polygons.extend(
+                            shaped
+                                .and_then(|h| h.inset(0.025))
+                                .and_then(|h| geometry.hole_polygon(at, 0.0, h)),
+                        );
+                    } else {
+                        copper_holes.polygons.push(hole.clone());
+                    }
+                }
+                continue;
+            }
             if hole_counts.emptied == emptied_before {
                 unusable = unusable.saturating_add(1);
             }

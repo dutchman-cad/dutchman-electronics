@@ -92,3 +92,51 @@ fn mapped_mask_artwork_opens_the_requested_face() {
                 .any(|a| !a["holes"].as_array().unwrap().is_empty())));
     }
 }
+
+#[test]
+fn altium_pad_overrides_preserve_physical_drills_and_plating() {
+    use board_model::{CopperItem, Graphic, InputFormat, LayerKind};
+    let bytes = include_bytes!("../../altium-pcbdoc/tests/boards/one-plated-pad.PcbDoc");
+    let base = build_selected(
+        Path::new("pad.PcbDoc"),
+        bytes,
+        &[],
+        &[],
+        &Selection::default(),
+    )
+    .unwrap();
+    for role in [
+        "none",
+        "silkscreen-top",
+        "mask-bottom",
+        "copper-Bottom Layer",
+    ] {
+        let mapping = LayerMap::parse(&format!("Top Layer={role}")).unwrap();
+        let out = dutchman_electronics::altium_pcbdoc::Altium
+            .read_mapped(bytes, &mapping)
+            .unwrap();
+        assert_eq!(out.board.copper.iter().filter(|c| matches!(c, CopperItem::PolygonPad { hole: Some(_), plated: true, shapes, .. } if shapes.is_empty())).count(), 1);
+        if role == "silkscreen-top" {
+            assert!(out.board.graphics.iter().any(|g| matches!(g, Graphic::Area { layer, .. } if out.board.layers[*layer].kind == LayerKind::Silkscreen)));
+        }
+        let package = build_selected(
+            Path::new("pad.PcbDoc"),
+            bytes,
+            &[],
+            &[],
+            &Selection {
+                layer_map: Some(&mapping),
+                ..Selection::default()
+            },
+        )
+        .unwrap();
+        for name in ["board.step", "plating.step"] {
+            let original = base.files.iter().find(|(n, _)| n == name).unwrap();
+            assert_eq!(
+                package.files.iter().find(|(n, _)| n == name).unwrap(),
+                original,
+                "{role} {name}"
+            );
+        }
+    }
+}

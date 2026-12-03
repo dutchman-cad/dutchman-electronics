@@ -13,7 +13,9 @@
 
 mod layer_mapping;
 mod mask_opening;
+mod pad_mapping;
 pub use layer_mapping::LayerMap;
+pub use pad_mapping::map_pad_roles;
 
 /// The largest board file this module will open, in bytes. Anything bigger is refused up front.
 pub const MAX_INPUT_BYTES: usize = 256 << 20;

@@ -259,6 +259,7 @@ pub(crate) struct CopperLayers {
     /// The net names of `/Nets6/Data`, by net index.
     pub nets: Vec<String>,
     mapped: std::collections::BTreeMap<u8, usize>,
+    pub(crate) original_layers: Vec<Layer>,
     /// Each plane layer's pull-back from the board edge (`PULLBACKDISTANCE` in the V9 stack), by
     /// the layer's name, in mm.
     pull_backs: std::collections::BTreeMap<String, f64>,
@@ -445,6 +446,7 @@ impl CopperLayers {
             names,
             nets: Vec::new(),
             mapped: Default::default(),
+            original_layers: Vec::new(),
             pull_backs,
             mech,
         }
@@ -471,6 +473,7 @@ impl CopperLayers {
                 });
             }
         }
+        self.original_layers = self.layers.clone();
         let resolved = mapping.resolve(&self.layers, notes)?;
         for (index, target) in resolved {
             for (number, name) in self.names.iter().enumerate() {
@@ -872,7 +875,12 @@ pub(crate) fn pads(
         if read_u16(g, 3) != Some(NO_NET) {
             skipped.with_net += 1;
         }
-        let Some(layer) = layers.copper_index(layer_number) else {
+        let Some(layer) = layers
+            .mapped
+            .get(&layer_number)
+            .copied()
+            .or_else(|| layers.copper_index(layer_number))
+        else {
             *skipped
                 .off_copper
                 .entry(layers.off_copper_label(layer_number))
@@ -941,9 +949,7 @@ pub(crate) fn pads(
         let own_regions: Vec<(usize, &OtherRegion)> = pad_regions
             .iter()
             .enumerate()
-            .filter(|(_, r)| {
-                r.pad_index == Some(count) && layers.copper_index(r.layer) == Some(layer)
-            })
+            .filter(|(_, r)| r.pad_index == Some(count) && r.layer == layer_number)
             .collect();
         if !own_regions.is_empty() {
             used_regions.extend(own_regions.iter().map(|(i, _)| *i));

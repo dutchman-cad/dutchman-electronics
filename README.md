@@ -174,6 +174,11 @@ role's color and height. Mask artwork defines mask openings. Paste artwork gets
 a gray `paste` overlay, 0.015 mm thick above copper and mask. Non-copper artwork
 mapped to copper has no net, plating, or automatic mask opening. Every override
 appears in the manifest notes, including a note about those copper restrictions.
+Copper pads follow their layer's destination too, including the corresponding face
+of a through pad. Moving pad copper to another copper face moves its mask opening
+with it; moving it to a drawing role removes its automatic opening. Physical drills
+and their original plating remain even when pad artwork is switched off. A drawn
+pad on a non-copper layer gains no automatic opening when mapped to copper.
 Inner copper still requires `--copper all`. Mapping currently supports Altium and
 KiCad; other readers refuse explicit mappings.
 
