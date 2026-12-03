@@ -689,13 +689,13 @@ read back and logged.
 
 The STEP model header-1x4.step is my own, written by this repository's board-step crate (CC0 like
 the board): five solids in one file. The housing is a box x -1.270 to 1.270, y -5.080 to 5.080,
-z 0 to 2.500, with four square holes 0.640 x 0.640 through it, centred at x 0 and y 3.810,
-1.270, -1.270 and -3.810. The four pins are boxes 0.640 x 0.640 at those centres, from z -3.000
+z 0 to 2.500, with four square holes 0.640 x 0.640 through it, centered at x 0 and y 3.810,
+1.270, -1.270 and -3.810. The four pins are boxes 0.640 x 0.640 at those centers, from z -3.000
 to 8.500, so on the board they reach through its 1.600 thickness and 1.400 below it. The pins
 fill the holes exactly.
 
 one-step-header.PcbDoc
-    one component: designator J1, comment "HEADER" (hidden), footprint HDR1X4-STEP, centre
+    one component: designator J1, comment "HEADER" (hidden), footprint HDR1X4-STEP, center
     (25.000, 15.000), rotation 0, top side. Designator shown on Top Overlay at (23.600, 21.000),
     height 1.000, stroke 0.150.
     Pads, all on Multi-Layer, 1.700 x 1.700, rotation 0, hole round 1.000, plated:
@@ -705,7 +705,7 @@ one-step-header.PcbDoc
         pad 4 at (25.000, 11.190), round
     Silkscreen (Top Overlay, width 0.150, part of J1): a rectangle (23.600, 9.790) to
     (26.400, 20.210).
-    3D body on Mechanical 1 holding header-1x4.step, embedded, its origin on J1's centre, not
+    3D body on Mechanical 1 holding header-1x4.step, embedded, its origin on J1's center, not
     turned or raised. Altium read back x 23.73 to 26.27, y 9.92 to 20.08, standoff -3.000
     (the pins' tips below the top face) and overall height 8.500. Altium gave the model
     MODELID {AFE25888-7D73-4AF3-9861-6835E8C67860} and stored the file unchanged.
@@ -723,9 +723,9 @@ Mechanical 15 (MECHPAIR1L1=MECHANICAL13, MECHPAIR1L2=MECHANICAL15).
 mechanical-layers.PcbDoc  (from empty-outline)
     Free objects (no net, no component):
         Mechanical 1    track (5.000, 5.000) to (45.000, 5.000), width 0.200
-        Mechanical 1    arc centre (10.000, 20.000), radius 3.000, 0 to 360 degrees (a full
+        Mechanical 1    arc center (10.000, 20.000), radius 3.000, 0 to 360 degrees (a full
                         circle), width 0.150
-        Mechanical 1    arc centre (18.000, 20.000), radius 3.000, 0 to 90 degrees, width 0.150
+        Mechanical 1    arc center (18.000, 20.000), radius 3.000, 0 to 90 degrees, width 0.150
         Mechanical 2    fill (30.000, 10.000) to (34.000, 14.000), rotation 0
         Mechanical 2    text "MECH", stroke font, reference point (20.000, 10.000), height 1.500,
                         stroke 0.150, rotation 0, not mirrored
@@ -740,8 +740,8 @@ mechanical-pair-resistor.PcbDoc  (from one-resistor)
 
 mechanical-pair-bottom-resistor.PcbDoc  (from one-resistor)
     The same, then R1 flipped to the bottom side. Altium shows R1 with rotation 180 (I set only
-    the side), centre still (25, 15), and moved its five tracks to Mechanical 15, the other layer
-    of the pair, mirrored about R1's centre in x:
+    the side), center still (25, 15), and moved its five tracks to Mechanical 15, the other layer
+    of the pair, mirrored about R1's center in x:
         the rectangle (24.100, 14.500) to (25.900, 15.500) as before (it is symmetric), and the
         pin-1 mark now from (25.400, 15.500) to (25.900, 15.000)
 
@@ -756,7 +756,7 @@ radius as the percentage of half the shorter side, and each octagon as the pad's
 its corners cut off at 45 degrees by a quarter of the shorter side.
 
 pad-shapes.PcbDoc  (from empty-outline)
-    Pad  Centre              Layer        Size           Rotation  Shape              Corner
+    Pad  Center              Layer        Size           Rotation  Shape              Corner
     1    (10.000, 15.000)    Top Layer    2.000 x 1.000  0         rounded rectangle  50%: radius 0.250
     2    (20.000, 15.000)    Top Layer    2.000 x 1.000  0         rounded rectangle  25%: radius 0.125
     3    (30.000, 15.000)    Top Layer    2.000 x 1.000  30        rounded rectangle  25%: radius 0.125
@@ -885,7 +885,7 @@ scripts, every scripted change read back and logged:
    (stored as 13391121), opacity 0.6 as before. Silkscreen stays Altium's default.
 9. By script, later the same day, from the board as described so far: J1's extruded body (the
    2.540 x 10.160 box, height 2.500, of dense-board) taken off, and a 3D body on Mechanical 1
-   holding the embedded header-1x4.step of one-step-header put on, its origin on J1's centre
+   holding the embedded header-1x4.step of one-step-header put on, its origin on J1's center
    (3.500, 15.000), not turned or raised. Altium read back x 2.23 to 4.77, y 9.92 to 20.08,
    standoff -3.000 and overall height 8.500, and gave the model MODELID
    {EAA8DA22-03CC-4142-A160-71B7E4E5E84E}; the file is stored unchanged. J2 keeps its extruded
@@ -983,7 +983,7 @@ scripts, every scripted change read back and logged:
         text "INV"               TrueType DejaVu Sans Mono, height 0.700, at 22.600, 28.450
         text "FRM"               TrueType DejaVu Sans Mono, height 0.500, at 26.600, 28.300
         two 3D bodies on D1      Mechanical 1, owned by D1 (the LED at 33.000, 25.500), made as
-                                 small extruded squares centred on 31.200, 28.200 and 31.200,
+                                 small extruded squares centered on 31.200, 28.200 and 31.200,
                                  25.700, changed by hand below
    Every scripted outline was given each corner once (no closing point repeated) and read back
    with that many points. Then by hand, in the Properties panel unless noted:
@@ -1006,7 +1006,7 @@ scripts, every scripted change read back and logged:
                y 25.300 to 26.100; both standoff 0 and overall height 0.800.
         INV    Inverted ticked, Border Mode Margin, Margin Border 0.15mm. Read back: box
                x 22.450 to 23.760, y 28.300 to 29.038
-        FRM    Frame, Width 3mm, Height 0.8mm, justification centre and middle. Read back: box
+        FRM    Frame, Width 3mm, Height 0.8mm, justification center and middle. Read back: box
                x 26.600 to 29.600, y 28.300 to 29.100 (the frame); the panel shows the point the
                justification refers to, 28.1mm, 28.7mm
    Then, in the 2D view, Tools > Polygon Pours > Repour All and Tools > Split Planes > Rebuild
@@ -1500,7 +1500,7 @@ mech-layer-kinds.PcbDoc  (from one-resistor)
                                 height 0.500, stroke 0.080
     Making the Designator pair, Altium put a second ".Designator" text of R1 on Top Designator
     by itself: at (23.984, 14.238), height 1.524, stroke 0.254, rotation 0, box (23.730,
-    13.984) to (26.270, 16.016), centred on R1 (both are stored as ".Designator" in
+    13.984) to (26.270, 16.016), centered on R1 (both are stored as ".Designator" in
     /WideStrings6/Data).
     What the file stores, in /Board6/Data, for each layer of a pair: LAYERnNAME (the name above),
     LAYERnMECHENABLED=TRUE and LAYERnMECHKIND, with n = 60 to 67 for Mechanical 4 to 11:
@@ -1578,10 +1578,10 @@ text-kinds.PcbDoc  (from empty-outline)
         INV     (3, 25)       String, Inverted, Border Mode Margin, Margin Border 0.5mm
         OFS     (18, 25)      String, Inverted, Border Mode Offset, Text Offset 0.3mm
         PLAIN   (33, 25)      none: a plain TrueType string for comparison
-        LT CT RT  y 17        Frame 10mm x 4mm; horizontal left / centre / right; vertical top
+        LT CT RT  y 17        Frame 10mm x 4mm; horizontal left / center / right; vertical top
         LM CM RM  y 10.5      the same, vertical middle
         LB CB RB  y 4         the same, vertical bottom (Altium's default)
-    with x 3, 18 and 33 for the left, centre and right column (the frame's lower-left corner).
+    with x 3, 18 and 33 for the left, center and right column (the frame's lower-left corner).
     Altium offers Inverted only for TrueType (and barcode) texts, not for the stroke font, so
     there is no inverted stroke text. The same three horizontal and three vertical justification
     buttons are offered for a plain string too. Read back after the hand edits (TextKind 1, the
@@ -1592,9 +1592,9 @@ text-kinds.PcbDoc  (from empty-outline)
         frames  location = the frame's lower-left corner, box = the frame, 10.000 x 4.000:
                 LT (3, 17), CT (18, 16.988), RT (33, 17), LM (3, 10.5), CM (18, 10.488),
                 RM (33, 10.5), LB (3, 4), CB (18, 3.988), RB (33, 4)
-    (The script placed the centre column at y 4, 10.5 and 17 like the others; Altium reports it
+    (The script placed the center column at y 4, 10.5 and 17 like the others; Altium reports it
     0.012 lower, from the moment the texts were made.) While a frame is
-    selected, Altium's panel shows the point its justification refers to (x 23 for the centre
+    selected, Altium's panel shows the point its justification refers to (x 23 for the center
     column, 43 for the right one).
 
 pad-shapes-custom.PcbDoc  (from empty-outline)
@@ -1666,7 +1666,7 @@ heights) and from the ComponentBodies6 record. In every record MODEL.2D.X=984.25
 MODEL.2D.Y=590.5512mil (25, 15), MODEL.2D.ROTATION=0.000, unless given otherwise below.
 
 What Altium does:
-- The cylinder's model origin is the centre of its base disc, at MODEL.2D in x and y and at the
+- The cylinder's model origin is the center of its base disc, at MODEL.2D in x and y and at the
   board surface plus MODEL.3D.DZ in z. Upright (no rotation) its axis points up (+z).
 - The panel's Standoff Height of a cylinder or sphere is stored as MODEL.3D.DZ, not in
   STANDOFFHEIGHT. STANDOFFHEIGHT and OVERALLHEIGHT hold the lowest and highest z the turned
@@ -1705,14 +1705,14 @@ bottom side)
     ROTY=0.000 ROTZ=30.000, DZ=19.685mil, STANDOFFHEIGHT=0mil, OVERALLHEIGHT=39.37mil.
 body-led-lying.PcbDoc
     An LED lying on its side, four bodies of R1, all on Mechanical 2. Three were added by my own
-    script as small extruded squares centred where they go, then each changed by hand:
+    script as small extruded squares centered where they go, then each changed by hand:
         lens   R1's own body as in body-cylinder-rotx (radius 0.5, height 2, X 90, Standoff
                0.5): box (24.5, 13) to (25.5, 15), z 0 to 1
         dome   Sphere radius 0.5, Standoff Height 0.5, at (25, 13), the lens's far end: box
                (24.5, 12.5) to (25.5, 13.5), z 0 to 1. MODEL.MODELTYPE=3
                MODEL.SPHERE.RADIUS=19.685mil MODEL.2D.X=984.252mil MODEL.2D.Y=511.811mil
                MODEL.3D.DZ=19.685mil STANDOFFHEIGHT=0mil OVERALLHEIGHT=39.37mil
-               MODEL.CHECKSUM=556445122 (the sphere's centre is at DZ above the board)
+               MODEL.CHECKSUM=556445122 (the sphere's center is at DZ above the board)
         legs   two upright cylinders, radius 0.15, height 1, no rotation, standoff 0, at
                (24.7, 15.3) and (25.3, 15.3), just behind the lens's base: boxes (24.55, 15.15)
                to (24.85, 15.45) and (25.15, 15.15) to (25.45, 15.45), z 0 to 1.
@@ -1722,7 +1722,7 @@ body-led-lying.PcbDoc
                MODEL.CHECKSUM=1001808892
 body-cylinder-tilt-45.PcbDoc
     Rotation X 45, Y 0, Z 0, Standoff Height 0: the cylinder leans 45 degrees towards -y about
-    the centre of its base disc, which stays at (25, 15) on the board surface. Panel Location
+    the center of its base disc, which stays at (25, 15) on the board surface. Panel Location
     (25, 14.293). Box (24.5, 13.232) to (25.5, 15.354): y from 15 - 2 sin 45 - 0.5 cos 45 to
     15 + 0.5 cos 45. Its base disc's lower edge goes 0.354 below the surface: STANDOFFHEIGHT
     -13.9194mil (-0.354 = -0.5 cos 45) and OVERALLHEIGHT 69.5971mil (1.768 = 2 sin 45 +
