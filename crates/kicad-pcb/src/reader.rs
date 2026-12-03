@@ -1038,6 +1038,7 @@ impl Reader {
                     font: board_model::StrokeFont::KiCad,
                 },
                 knockout: barcode.knockout,
+                knockout_frame: None,
                 knockout_shape: barcode.knockout.then_some(board_model::TextKnockout {
                     bounds: symbol_bounds,
                     holes: barcode.modules,
