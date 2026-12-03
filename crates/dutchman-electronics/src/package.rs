@@ -739,6 +739,8 @@ pub struct Selection<'a> {
     pub accept: Accept,
     /// Additional model formats the loader converts.
     pub accept_models: AcceptModels,
+    /// Explicit board-layer roles; empty preserves the reader defaults.
+    pub layer_map: Option<&'a board_model::LayerMap>,
     pub variant: Option<&'a str>,
     pub variants: &'a [board_model::Variant],
     /// Where the 3D models a tscircuit board links by URL come from. `None` downloads nothing
@@ -760,7 +762,32 @@ pub fn build_selected(
     let head = bytes.get(..bytes.len().min(4096)).unwrap_or_default();
     let format = crate::detect(head, extension.as_deref())
         .ok_or_else(|| "not a board file this module reads".to_string())?;
-    let mut outcome = read_board(format.as_ref(), path, bytes, parameters)?;
+    let mut outcome = if let Some(mapping) = selection.layer_map {
+        #[cfg(feature = "kicad")]
+        if format.id() == "kicad_pcb" {
+            let variables = kicad_pcb::Variables {
+                file_name: path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(str::to_string),
+                project: parameters.to_vec(),
+            };
+            kicad_pcb::read_for_step_mapped(bytes, &variables, mapping)
+                .map_err(|e| e.to_string())?
+        } else {
+            format
+                .read_mapped(bytes, mapping)
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(not(feature = "kicad"))]
+        {
+            format
+                .read_mapped(bytes, mapping)
+                .map_err(|e| e.to_string())?
+        }
+    } else {
+        read_board(format.as_ref(), path, bytes, parameters)?
+    };
     if !selection.variants.is_empty() {
         outcome.board.variants = selection.variants.to_vec();
     }

@@ -730,6 +730,7 @@ struct TextCounts {
 #[derive(Default)]
 struct SideFaces {
     masked: Pile,
+    paste: Pile,
     bare: Pile,
     pads: Pile,
     /// The mask openings of the bare pads: each pad grown by the mask expansion.
@@ -1400,6 +1401,20 @@ fn overlays_with_system_fonts_and_budget(
         .saturating_add(board.mask_openings.len().saturating_sub(opening_budget));
     // Share the board outline between drilled-pad clipping and the solder mask.
     let (outline, cutouts, bad_cutouts, over_cutouts) = mask_outline(board, kicad);
+    let mapped_drills: std::collections::HashMap<_, _> = board
+        .copper
+        .iter()
+        .take(MAX_ITEMS)
+        .filter_map(|item| match item {
+            CopperItem::PolygonPad {
+                at,
+                shapes,
+                hole: Some(hole),
+                ..
+            } if shapes.is_empty() => Some(((at.x.to_bits(), at.y.to_bits()), *hole)),
+            _ => None,
+        })
+        .collect();
     for item in board.copper.iter().take(MAX_ITEMS) {
         let emptied_before = hole_counts.emptied;
         // The mask opening on each side (top, bottom) of a pad: `None` when that side is tented,
@@ -1646,7 +1661,12 @@ fn overlays_with_system_fonts_and_budget(
                         // The opening is the pad grown by `by` on every side (shrunk when it is
                         // negative), but never smaller than the drill, and never below zero
                         // size: a pad shrunk away has no opening.
-                        let (reach_x, reach_y) = hole.map_or((0.0, 0.0), hole_reach);
+                        let mask_hole = hole.or_else(|| {
+                            mapped_drills
+                                .get(&(at.x.to_bits(), at.y.to_bits()))
+                                .map(|h| h.turned(-*rotation_deg))
+                        });
+                        let (reach_x, reach_y) = mask_hole.map_or((0.0, 0.0), hole_reach);
                         let w = (size_x + 2.0 * by).max(reach_x.max(0.0));
                         let h = (size_y + 2.0 * by).max(reach_y.max(0.0));
                         *open = if *side_tented == Some(true) || w <= 0.0 || h <= 0.0 {
@@ -1691,6 +1711,29 @@ fn overlays_with_system_fonts_and_budget(
                 }
             };
         if shapes.is_empty() && bottom_shapes.as_ref().is_none_or(Vec::is_empty) {
+            // A pad with no artwork can still carry a physical drill after layer mapping.
+            if let Some(Some(hole)) = &drill {
+                holes.polygons.push(hole.clone());
+                if kicad {
+                    ink_holes.polygons.push(hole.clone());
+                    let (at, shaped, plated) = match item {
+                        CopperItem::PolygonPad {
+                            at, hole, plated, ..
+                        } => (*at, *hole, *plated),
+                        _ => (Point::default(), None, false),
+                    };
+                    if plated {
+                        copper_holes.polygons.extend(
+                            shaped
+                                .and_then(|h| h.inset(0.025))
+                                .and_then(|h| geometry.hole_polygon(at, 0.0, h)),
+                        );
+                    } else {
+                        copper_holes.polygons.push(hole.clone());
+                    }
+                }
+                continue;
+            }
             if hole_counts.emptied == emptied_before {
                 unusable = unusable.saturating_add(1);
             }
@@ -1871,7 +1914,11 @@ fn overlays_with_system_fonts_and_budget(
     for t in board.texts.iter().take(MAX_ITEMS) {
         let pile = match board.layers.get(t.layer).map(|x| (x.kind, x.side)) {
             Some((LayerKind::Silkscreen, Some(Side::Top))) => &mut top.silk,
+            Some((LayerKind::SolderMask, Some(Side::Top))) => &mut top.opening,
+            Some((LayerKind::Paste, Some(Side::Top))) => &mut top.paste,
             Some((LayerKind::Silkscreen, Some(Side::Bottom))) => &mut bottom.silk,
+            Some((LayerKind::SolderMask, Some(Side::Bottom))) => &mut bottom.opening,
+            Some((LayerKind::Paste, Some(Side::Bottom))) => &mut bottom.paste,
             Some((LayerKind::Copper, Some(Side::Top))) => &mut top.masked,
             Some((LayerKind::Copper, Some(Side::Bottom))) => &mut bottom.masked,
             Some((LayerKind::Copper, None)) => {
@@ -2049,7 +2096,11 @@ fn overlays_with_system_fonts_and_budget(
         };
         let pile = match board.layers.get(l).map(|x| (x.kind, x.side)) {
             Some((LayerKind::Silkscreen, Some(Side::Top))) => &mut top.silk,
+            Some((LayerKind::SolderMask, Some(Side::Top))) => &mut top.opening,
+            Some((LayerKind::Paste, Some(Side::Top))) => &mut top.paste,
             Some((LayerKind::Silkscreen, Some(Side::Bottom))) => &mut bottom.silk,
+            Some((LayerKind::SolderMask, Some(Side::Bottom))) => &mut bottom.opening,
+            Some((LayerKind::Paste, Some(Side::Bottom))) => &mut bottom.paste,
             Some((LayerKind::Copper, Some(Side::Top))) => &mut top.masked,
             Some((LayerKind::Copper, Some(Side::Bottom))) => &mut bottom.masked,
             Some((LayerKind::Copper, None)) => {
@@ -2494,6 +2545,18 @@ fn overlays_with_system_fonts_and_budget(
                 finish,
                 (pads.color.to_string(), pads.finish),
             ));
+            if !f.paste.polygons.is_empty() || !f.paste.outlined.is_empty() {
+                built.push(plain(
+                    format!("Paste {side}"),
+                    "paste",
+                    None,
+                    copper_thickness + mask_coat,
+                    flat_silk,
+                    0.015,
+                    f.paste.union().difference_fast(&drilled),
+                    ("#b0b0b0".into(), COPPER_FINISH),
+                ));
+            }
             for (name, lift, flat_lift, shape) in [
                 (
                     format!("Silkscreen {side}"),
