@@ -713,11 +713,11 @@ struct SideFaces {
     pads: Pile,
     /// The mask openings of the bare pads: each pad grown by the mask expansion.
     opening: Pile,
-    /// The drills of vias this side leaves open (not tented): cut from this side's copper, mask
-    /// and laminate only.
+    /// The drills of vias this side leaves open (not tented): cut from this side's copper, mask,
+    /// laminate and silkscreen.
     open_drill: Pile,
-    /// The drills of every via that reaches this side: cut from its silkscreen, which is not
-    /// printed over a via.
+    /// The drills of every via that reaches this side, for drawing policies that cut ink
+    /// even over a tented via (KiCad and tscircuit).
     via_drill: Pile,
     silk: Pile,
     /// Copper pours (regions), for a look that draws the mask over a pour apart from the mask
@@ -1265,8 +1265,8 @@ fn overlays_with_system_fonts_and_budget(
     let bottom = SideFaces::default();
     // The drills of pads cut copper, mask and silkscreen. A tented via side (the file says so, or
     // says nothing) is a solid copper disc under its mask (a small raised dot), not a black hole,
-    // and its drill cuts only the silkscreen, which is not printed over a via. A side the file
-    // says is not tented gets a mask opening and an open drill (`open_drill`). A via reaches only
+    // and its drill leaves the silkscreen whole. A side the file says is not tented gets a mask
+    // opening and an open drill (`open_drill`). A via reaches only
     // the faces and inner layers its span covers. The board part and the plating keep the real
     // hole.
     let mut holes = Pile::default();
@@ -2187,6 +2187,13 @@ fn overlays_with_system_fonts_and_budget(
                 Some(f.via_drill.union())
             };
             let drilled = all_drilled.union_fast(&open_drill);
+            let ink_drilled = if kicad {
+                ink_holes
+                    .union()
+                    .union_fast(via_drill.as_ref().unwrap_or(&open_drill))
+            } else {
+                MultiPolygon::new(Vec::new())
+            };
             let copper_cuts = if kicad {
                 copper_drilled.union_fast(
                     &copper_via_holes
@@ -2204,7 +2211,7 @@ fn overlays_with_system_fonts_and_budget(
                 .difference_fast(&copper_cuts);
             let opening_all = f.opening.union();
             let finish = copper_all.intersection_fast(&opening_all);
-            // Silkscreen is not printed over holes, via caps, or the mask openings.
+            // Default silkscreen is clipped by open drills and mask openings.
             // We thin ink before clipping, then remove any extra points the cuts leave.
             // Both passes precede the split, so its shared mask edges stay exact.
             let mut text = f.silk.outlined_union();
@@ -2214,14 +2221,14 @@ fn overlays_with_system_fonts_and_budget(
                 // concyclic vertices as circles (drill edges become drill circles).
                 // Knockout texts are cut from their boxes before that and go through the
                 // same writer. The other silkscreen shapes keep their own models.
-                let holes = ink_holes.union();
                 let mut united = f.silk.union();
                 for (knockout, pile) in [(false, &f.silk.strokes), (true, &f.silk.knockouts)] {
                     if pile.is_empty() {
                         continue;
                     }
                     let ink = spatial::union(&MultiPolygon::new(pile.clone()));
-                    let written = step_outline::step_outline(&ink, knockout, &holes, &geometry);
+                    let written =
+                        step_outline::step_outline(&ink, knockout, &ink_drilled, &geometry);
                     if knockout {
                         text = text.union_fast(&written);
                     }
@@ -2234,16 +2241,14 @@ fn overlays_with_system_fonts_and_budget(
             let (silk, before) =
                 thin::thin_keeping(&united, if kicad { KICAD_THIN } else { thin::THIN }, &text);
             let silk = if kicad {
-                // The STEP ink is clipped by pad drills, not by mask openings.
-                silk.difference_fast(&ink_holes.union())
+                // KiCad STEP cuts pad and via drills even beneath tented mask.
+                silk.difference_fast(&ink_drilled)
             } else if tscircuit {
                 // tscircuit's view prints silkscreen over pads too; only drills cut it.
                 silk.difference_fast(&drilled)
                     .difference_fast(via_drill.as_ref().unwrap_or(&open_drill))
             } else {
-                silk.difference_fast(&drilled)
-                    .difference_fast(via_drill.as_ref().unwrap_or(&open_drill))
-                    .difference_fast(&opening_all)
+                silk.difference_fast(&drilled).difference_fast(&opening_all)
             };
             let (silk, after) =
                 thin::thin_keeping(&silk, if kicad { KICAD_THIN } else { thin::THIN }, &text);
