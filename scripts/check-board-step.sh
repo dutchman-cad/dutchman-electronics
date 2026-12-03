@@ -102,6 +102,28 @@ for board in "${boards[@]}"; do
   # board thickness less 0.09 mm when there is no stack-up.
   case "$name" in
     altium-four-layer|altium-four-layer-planes|altium-plane-polygon-connect|altium-all-features|altium-vias-blind-buried) width=50; height=30; thickness=1.8122 ;;
+    kicad-four-layer|kicad-k10-four-layer) width=50; height=30; thickness=1.11 ;;
+    kicad-text-justify) width=96; height=432; thickness=1.51 ;;
+    kicad-text-strings) width=96; height=144; thickness=1.51 ;;
+    kicad-text-justify-probe) width=72; height=168; thickness=1.51 ;;
+    kicad-text-knockout) width=30; height=20; thickness=1.51 ;;
+    kicad-k10-text-vars) width=100; height=80; thickness=1.51 ;;
+    kicad-k10-feature-sweep) width=60; height=40; thickness=1.51 ;;
+    kicad-bezier-step) width=80; height=150; thickness=1.51 ;;
+    kicad-bezier-circle-threshold) width=60; height=120; thickness=1.51 ;;
+    kicad-k10-all-features) width=100; height=70; thickness=1.51 ;;
+    kicad-k10-holes-overlap|kicad-k10-holes-turned-overlap|kicad-k10-holes-edge-touch|kicad-k10-holes-point-touch) width=50; height=30; thickness=1.51 ;;
+    kicad-k10-castellated) width=50; height=30; thickness=1.51 ;;
+    kicad-k10-text-upright) width=50; height=30; thickness=1.51 ;;
+    kicad-k10-windows-stock) width=40; height=25; thickness=1.51 ;;
+    kicad-zone-owner-*) width=50; height=30; thickness=1.51 ;;
+    kicad-rim-glyph-*) width=50; height=30; thickness=1.51 ;;
+    kicad-ring-fit-*) width=50; height=30; thickness=1.51 ;;
+    kicad-rims-*) width=20; height=20; thickness=1.51 ;;
+    kicad-silk-via-*) width=20; height=20; thickness=1.51 ;;
+    kicad-embedded-font-probe) width=120; height=320; thickness=1.51 ;;
+    kicad-copper-rule-*) width=20; height=20; thickness=1.51 ;;
+    kicad-silk-*) width=50; height=40; thickness=1.51 ;;
     kicad-overlapping-holes) width=50; height=30; thickness=1.51 ;;
     kicad-*)
       if ! size=$(python3 scripts/kicad-step-size.py "$stem"); then failed=1; continue; fi

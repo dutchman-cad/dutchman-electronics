@@ -1,5 +1,14 @@
 # KiCad STEP layer comparison, November 30, 2026
 
+The latest expanded comparison records **337 outline PASS / 11 FAIL over
+348 layer rows on 74 boards**. The earlier 342-row suite records **337 PASS /
+5 FAIL** after the embedded-font correction. These are different inventories;
+the expanded comparison includes six dimensions-and-tables failures. Projected
+copper rim counting passes **111 of 116** rows. See the
+[copper results](kicad-copper-rims.md#copper-comparison-results) and
+[remaining outline differences](kicad-layer-residuals.md). The measurements below
+record earlier stages and do not describe a new full comparison.
+
 We measured these layers with our layer comparison script, using KiCad only as a
 command-line tool. Inputs are the existing CC0 test boards and our
 synthetic comparison fixtures. No KiCad source was consulted. The comparison
@@ -160,14 +169,9 @@ thickness is already correct. The residual shares the stroke export
 problem described above; changing its thickness would hide an ink-area
 error. No tolerance has been relaxed and no residual has been waived.
 
-We validate with formatting, workspace Clippy with warnings denied,
-and the `kicad-pcb`, `board-step`, and `dutchman-electronics` crate tests.
-The new fixture tests check their dimensions and pen widths; the STEP probe
+The fixture tests check their dimensions and pen widths; the STEP probe
 areas above are observations, not assertions of equality with our output.
-All five Rust checks passed, including the Altium package byte
-identity integration test. The package library
-suite had 317 passing tests and one existing ignored test; its CLI and
-other integration suites passed as well.
+The Altium fixture packages remained byte-identical.
 
 ## Sampled caps, ordered cleanup, and inner radii
 
@@ -255,11 +259,7 @@ and below 0.001% for the radius-1 quarter arc and radius-5 circle. These
 minimal boards have separate mask-presence and Z-plane mismatches, so those
 ink measurements do not count as passing layer rows in the main table.
 
-All five Rust checks passed: formatting, workspace Clippy with
-warnings denied, and tests for `kicad-pcb`, `board-step`, and
-`dutchman-electronics`. The electronics library has 321 passing tests and
-one existing ignored test; its CLI and integration tests, including Altium
-byte identity, also pass.
+The Altium fixture packages remained byte-identical.
 
 ## Boundary distance, drill clipping, and STEP text variables
 
@@ -303,11 +303,9 @@ policy remains covered by the Altium byte-identity test.
 A general post-union glyph-arc recovery experiment regressed the controlled
 through-hole case and was discarded. The retained previous stroke-rule work
 and the narrower fixes do **not** establish identical STEP silkscreen.
-All five Rust checks pass (formatting, workspace Clippy with
-warnings denied, and tests for kicad-pcb, board-step and dutchman-electronics).
 No web, KiCad source, customer boards or restricted sources were used.
 
-Final original-suite counts: **231 PASS / 57 FAIL over 288 layer rows on 60
+At the boundary-distance/drill-clipping stage, original-suite counts were: **231 PASS / 57 FAIL over 288 layer rows on 60
 boards**, with no comparison errors, versus the previous 219 / 69 under the old outline
 rule. Silk failures decrease from 66 to **51**. Text cells remain **361 PASS /
 51 FAIL**, and all **70 silk rim failures remain** (194 rim failures across
@@ -323,7 +321,7 @@ The full requested identical-STEP goal is not achieved.
 
 ## Nanometer union follow-up
 
-The established result remains **336 PASS / 6 FAIL over 342 rows**. The
+Before the embedded-font correction, the result was **336 PASS / 6 FAIL over 342 rows**. The
 three stroke-text rows remain unresolved. Our [nanometer measurements](kicad-union-nm.md)
 record stroke ends, cap rounding differences and crossing vertices confirmed
 in the reference STEP. Final coordinate rounding alone does not establish
@@ -343,8 +341,8 @@ Altium instead keeps silk whole over a via tented on that face; only mask
 openings and open drills cut its ink. This changes drawing policy, with
 no new file-layout knowledge.
 
-The full comparison remains **336 PASS / 6 FAIL over 342 layer rows**,
-matching the baseline. The three new probes separately pass all 16 layer
+At the tented-via stage, the comparison remained **336 PASS / 6 FAIL over
+342 layer rows**, matching that stage's baseline. The three new probes separately pass all 16 layer
 rows, including six silk rows; their drill-boundary Hausdorff distances
 are below 0.000001 mm. The full run reports 78 rim failures separately.
 

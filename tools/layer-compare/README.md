@@ -217,7 +217,10 @@ and pass `--via-metadata target/release/examples/altium-via-drills` to
 `altium_bodies.py`. It reads via identities from the neutral model; we never
 classify a pad hole as a via by diameter alone. Only absent reference via
 openings are omitted, with a note and coordinates. Raw measurements retain
-all holes. The normalized Altium comparison also checks Boolean differences
+all holes. The same example with `--square-pads` supplies square pad drill
+centers, sides and absolute rotations. We omit a matching square only when no
+reference opening intersects it, with a separate “square pad holes not in
+Altium's export” note. Round pads, slots and cutouts remain measured. The normalized Altium comparison also checks Boolean differences
 of placed solids when local model frames differ; original pose deltas remain
 in JSON. See the comparison document for the tolerances and first-run analysis.
 

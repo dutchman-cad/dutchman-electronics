@@ -1,0 +1,32 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We made this original board with fixtures/kicad/build_bezier_circle_threshold.py
+from the published file syntax, and exported it with KiCad 10.0.8 STEP, tracks
+and silk enabled, default origin and optimization. No models or external data.
+
+Outline (100,90)-(160,210), 60 x 120 mm, thickness 1.6, two copper layers.
+Eight rows, y=105+14*i, i=0..7. Each has an identical filled wedge at x=115
+on F.Cu and x=145 on F.SilkS, zero stroke. F.Mask and B.Mask are listed.
+Each wedge has six points on a radius-10 circle centered at (x,y), followed
+by that center. For full sweep s, point j=0..5 is
+(x+10*sin(s*(j/5-.5)), y-10*cos(s*(j/5-.5))), angles in degrees.
+We round the saved coordinates to 0.000001 mm.
+
+Row sweeps: 9, 10, 11, 12.49, 12.5, 12.51, 13, 20 degrees.
+The writer's mandatory line after an arc leaves five of the six sampled
+points on the candidate circle: candidate sweep is 4*s/5.
+STEP observations, identical on copper and silk:
+- 9, 10, 11, 12.49: seven straight edges, no circular edges.
+- 12.5: three straight edges and one circle of radius 9.999990714,
+  sweep 10.000009094 degrees (rounding puts it just above ten).
+- 12.51: three straight edges and one circle of radius 10.000080537,
+  sweep 10.007919290 degrees.
+- 13: three straight edges and one circle, sweep 10.399892895 degrees.
+- 20: three straight edges and one circle, sweep 15.999910783 degrees.
+
+The rejected candidate at 12.49 has nominal sweep 9.992 degrees; the accepted
+12.51 candidate has nominal sweep 10.008. This isolates a ten-degree minimum
+in the STEP circle pass. Merely sharing a circle is insufficient. Our larger
+Bezier probes expose this rule too: omitting the minimum creates twenty
+circles for both large and arch, where STEP writes eight and ten respectively.
+We inspected saved boards and exported STEP geometry only.
