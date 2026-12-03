@@ -92,3 +92,13 @@ Independent STEP cell probes on all six layers:
   mask openings 33.849723 on each face. Caption bounds agree within 0.01 mm;
   module positions use 0.001 mm tolerance. STEP top-mask opening area remains
   35.005235, largely because of the eight extra cells above.
+
+Controlled follow-up: k10-qr-mask-probes.README.txt and its cell snapshots
+isolate these differences between raw barcode polygons and STEP. The eight
+cells form three complete white islands. Scaling, mask expansion, mask web
+width and overlapping copper/silk do not explain them. Text, rotation and
+knockout change the affected cells, including on the back. No general rule
+for reproducing these export defects has been established; we preserve the
+encoded matrix. The additional symbol area at 8 mm is exactly
+8*(8/21)^2 = 1.160997732 mm2; caption simplification accounts for the remaining
+small difference between the full 35.005235 and 33.849723 mm2 areas.

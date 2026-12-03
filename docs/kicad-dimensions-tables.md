@@ -71,3 +71,44 @@ Our ordinary mask opening area is about 33.849723 mm2 per face; STEP gives
 35.005235 on top and 33.844100 on bottom. Full top-mask boundary parity is
 therefore not claimed. Caption outline areas retain small stroke-renderer
 differences on copper and mask; the symbol's geometry is checked cell by cell.
+
+
+### Controlled mask probes
+
+Our CC0 `k10-qr-mask-probes` board isolates this difference from tables,
+dimensions, captions, and neighboring shapes. KiCad 10.0.8's raw barcode
+polygons agree on F.Cu, F.Mask and B.Mask after bottom reflection for four
+payloads, including a version 3 symbol. STEP changes cells after those polygons
+are formed. The eight original cells are three complete white islands of
+four, two, and two modules. Their disappearance adds exactly
+`8*(8/21)^2 = 1.160997732 mm²` to the symbol opening.
+
+The same eight cells disappear at sizes 4, 8 and 16 mm, at a second position,
+and with an overlapping different barcode on copper or silk. Board mask
+expansion 0.2 mm and minimum mask web 0.3 mm leave all sampled cells unchanged.
+Rotation changes the result: CC0 has 7 front/2 back extra openings at 90 degrees
+and 3/3 at 37 degrees. Different payloads also affect the back mask: CC1 has
+4/3 extras and hello 1/5. Knockout has 0/9 extras relative to its raw complement.
+The longer version 3 probe even loses some intended front openings.
+
+These observations rule out a different front-side encoder pattern and do not
+support an expansion or neighboring-layer rule. They locate the discrepancy
+between raw polygons and STEP geometry; they do not establish the exporter's
+internal cause. We retain the encoded geometry because no general rule for
+matching these export defects has been established. The probe README and
+cell snapshots record exact settings and every changed cell. The regression
+checks the three independently measured version 1 matrices on both mask faces at three
+sizes and three rotations.
+
+The longer payload's raw matrix also differs from our encoder's automatic
+pattern. We retain its raw sample to separate raw-to-STEP defects from this
+additional encoder-parity limit; the regression claims parity only for CC0,
+CC1, and hello. Arbitrary payload encoding choices remain unvalidated.
+
+
+The complete board comparison retains two passing silk faces (Hausdorff
+0.002717 mm), two copper failures (0.018660 mm), a bottom-mask failure
+(0.018719 mm), and the top-mask failure (0.761905 mm). Copper net area
+differences are about 0.302%; mask net area differences are below 0.006%.
+These small whole-board percentages do not conceal the local missing islands.
+We do not claim full layer-boundary parity.
