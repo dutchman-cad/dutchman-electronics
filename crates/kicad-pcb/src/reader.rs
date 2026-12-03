@@ -25,9 +25,6 @@ use crate::padshape;
 use crate::sexpr::Node;
 use crate::text_vars::{Fields, Resolver, Scope, Variables};
 
-/// The first board file version written by KiCad 9. Older files get a note instead of a guess.
-pub const FIRST_SUPPORTED_VERSION: u64 = 20_241_229;
-
 /// The name the model gives the one layer that through-hole pads sit on.
 const ALL_COPPER: &str = "*.Cu";
 
@@ -1039,7 +1036,13 @@ impl Reader {
         }
         let mut filled = 0usize;
         for fp in n.children("filled_polygon") {
-            let Some(layer_name) = fp.child("layer").and_then(|l| l.str_at(0)) else {
+            let Some(layer_name) = fp
+                .child("layer")
+                .or_else(|| n.child("layer"))
+                .and_then(|l| l.str_at(0))
+            else {
+                self.tally
+                    .add(Severity::Dropped, "zone fill(s) without a layer");
                 continue;
             };
             let Some(layer) = self.layer_index(layer_name) else {
@@ -2238,43 +2241,12 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
             absurd,
         );
     }
-    let version = root
-        .child("version")
-        .and_then(|v| v.num(0))
-        .map(|v| v as u64);
-    let generator_major = root
-        .child("generator_version")
-        .and_then(|v| v.str_at(0))
-        .and_then(|v| v.split('.').next())
-        .and_then(|v| v.parse::<u32>().ok());
     let name = root
         .child("title_block")
         .and_then(|t| t.child("title"))
         .and_then(|t| t.str_at(0))
         .unwrap_or("")
         .to_string();
-    let too_old = version.is_some_and(|v| v < FIRST_SUPPORTED_VERSION)
-        || generator_major.is_some_and(|m| m < 9);
-    if too_old || version.is_none() {
-        let what = match version {
-            Some(v) => format!(
-                "This board was saved by KiCad 8 or older (file version {v}). We read KiCad 9 and 10 boards: open it in KiCad 9 or 10, save it, and convert again."
-            ),
-            None => "This board file has no version, so we cannot tell which KiCad saved it. We read KiCad 9 and 10 boards: open it in KiCad 9 or 10, save it, and convert again.".to_string(),
-        };
-        return ReadOutcome {
-            board: Board {
-                name,
-                ..Board::default()
-            },
-            notes: vec![Note {
-                severity: Severity::Dropped,
-                message: what,
-            }],
-            ..ReadOutcome::default()
-        };
-    }
-
     let mut layers = read_layers(root);
     let (thickness, stack) = read_stack(root, &mut layers, &mut tally);
     let by_name = layers
