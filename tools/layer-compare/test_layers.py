@@ -18,6 +18,16 @@ class ClassifierTests(unittest.TestCase):
         self.assertIsNone(layers.classify_band(1.645, 1.655, bands))
         self.assertIsNone(layers.classify_band(1.635, 1.635, bands))
 
+    def test_top_origin_requires_body_mode(self):
+        from unittest.mock import patch
+        import contextlib
+        import io
+        with patch('sys.argv', ['layers.py', '--altium-top-origin']), contextlib.redirect_stderr(io.StringIO()) as error:
+            with self.assertRaises(SystemExit) as exit_code:
+                layers.main()
+        self.assertEqual(exit_code.exception.code, 2)
+        self.assertIn('--altium-top-origin requires --mode body', error.getvalue())
+
     def test_ambiguous_bands_fail(self):
         with self.assertRaisesRegex(ValueError, "ambiguous"):
             layers.classify_band(0, .01, [(("mask", "top", 0), 0, .01),

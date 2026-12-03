@@ -602,6 +602,9 @@ struct Pile {
     /// Raw KiCad silkscreen text strokes, united and then simplified as KiCad's STEP
     /// writer does (`step_outline`) before they join `polygons`.
     strokes: Vec<Polygon>,
+    /// TrueType ink uses exclusive circle stops at the STEP seam.
+    font_ink: Vec<Polygon>,
+    font_knockouts: Vec<Polygon>,
     /// KiCad silkscreen knockout texts: each box with its raw stroke ink cut out. They are
     /// united and simplified like `strokes`, and are not thinned, like `outlined`.
     knockouts: Vec<Polygon>,
@@ -629,6 +632,27 @@ impl Pile {
     fn outlined_union(&self) -> MultiPolygon {
         geo::unary_union(&self.outlined)
     }
+}
+
+/// Exact embedded style, or KiCad's synthetic oblique of the matching upright face.
+fn embedded_face<'a>(
+    fonts: &'a [EmbeddedFont],
+    text: &board_model::Text,
+) -> Option<&'a EmbeddedFont> {
+    fonts.iter().find(|f| f.serves(&text.font)).or_else(|| {
+        let TextFont::TrueType {
+            name,
+            bold,
+            italic: true,
+        } = &text.font
+        else {
+            return None;
+        };
+        text.line_pitch?;
+        fonts
+            .iter()
+            .find(|f| f.family.eq_ignore_ascii_case(name) && f.bold == *bold && !f.italic)
+    })
 }
 
 /// Knockout box margin in text heights; measured against kicad-cli; see docs/kicad-text-metrics.md.
@@ -1241,7 +1265,7 @@ fn overlays_with_system_fonts_and_budget(
     for t in board.texts.iter().take(MAX_ITEMS) {
         if !matches!(t.font, TextFont::TrueType { .. })
             || t.line_pitch.is_none()
-            || fonts.iter().any(|f| f.serves(&t.font))
+            || embedded_face(fonts, t).is_some()
             || requested.contains(&t.font)
         {
             continue;
@@ -1374,6 +1398,8 @@ fn overlays_with_system_fonts_and_budget(
         .saturating_add(board.graphics.len().saturating_sub(shown_graphics))
         .saturating_add(board.texts.len().saturating_sub(MAX_ITEMS))
         .saturating_add(board.mask_openings.len().saturating_sub(opening_budget));
+    // Share the board outline between drilled-pad clipping and the solder mask.
+    let (outline, cutouts, bad_cutouts, over_cutouts) = mask_outline(board, kicad);
     for item in board.copper.iter().take(MAX_ITEMS) {
         let emptied_before = hole_counts.emptied;
         // The mask opening on each side (top, bottom) of a pad: `None` when that side is tented,
@@ -1539,18 +1565,38 @@ fn overlays_with_system_fonts_and_budget(
                                     // A polygon cannot be shrunk here: it is opened as itself.
                                     unshrunk = unshrunk.saturating_add(1);
                                 }
-                                Some(
-                                    outlines
-                                        .iter()
-                                        .flat_map(|c| {
-                                            if kicad {
-                                                grown_with_geometry(c, by, &geometry)
-                                            } else {
-                                                grown(c, by)
-                                            }
+                                let curved = outlines.iter().any(|c| {
+                                    c.segments.len() == 2
+                                        && c.segments
+                                            .iter()
+                                            .any(|s| matches!(s, Segment::Line { .. }))
+                                        && c.segments.iter().any(|s| {
+                                            s.sweep_deg().is_some_and(|sweep| {
+                                                (sweep.abs() - 180.0).abs() < 1e-6
+                                            })
                                         })
-                                        .collect(),
-                                )
+                                });
+                                let shapes: Vec<_> = outlines
+                                    .iter()
+                                    .flat_map(|c| {
+                                        if kicad && curved && by == 0.0 {
+                                            step_outline::mask_contour(c).into_iter().collect()
+                                        } else if kicad {
+                                            grown_with_geometry(c, by, &geometry)
+                                        } else {
+                                            grown(c, by)
+                                        }
+                                    })
+                                    .collect();
+                                Some(if kicad && curved && by == 0.0 {
+                                    let mut opening = spatial::union(&MultiPolygon::new(shapes));
+                                    if let Some(face) = geometry.contour(&board.outline.outer) {
+                                        opening = opening.intersection(&face);
+                                    }
+                                    step_outline::mask_opening(&opening, &geometry).0
+                                } else {
+                                    shapes
+                                })
                             }
                         };
                     }
@@ -1650,6 +1696,30 @@ fn overlays_with_system_fonts_and_budget(
             }
             continue;
         }
+        // Only pads whose drill crosses the outline need edge clipping. Keeping this
+        // local preserves the existing geometry of ordinary pads and other copper.
+        let edge_clip = drill.as_ref().and_then(|d| d.as_ref()).and_then(|d| {
+            outline.as_ref().filter(|o| {
+                MultiPolygon::new(vec![d.clone()])
+                    .difference_fast(o)
+                    .unsigned_area()
+                    > 1e-10
+            })
+        });
+        let clip_pad = |shapes: Vec<Polygon>| -> Vec<Polygon> {
+            match edge_clip {
+                Some(clip) => MultiPolygon::new(shapes).intersection_fast(clip).0,
+                None => shapes,
+            }
+        };
+        let shapes = if edge_clip.is_some() {
+            clip_pad(shapes)
+        } else {
+            shapes
+        };
+        if edge_clip.is_some() {
+            bottom_shapes = bottom_shapes.map(clip_pad);
+        }
         let sides: &[Side] = match (on(layer), bare && drill.is_some()) {
             (On::Face(Side::Top), _) => &[Side::Top],
             (On::Face(Side::Bottom), _) => &[Side::Bottom],
@@ -1670,8 +1740,12 @@ fn overlays_with_system_fonts_and_budget(
                     if let Some((_, contours)) =
                         overrides.and_then(|v| v.iter().find(|(i, _)| *i == layer))
                     {
-                        pile.polygons
-                            .extend(contours.iter().filter_map(|c| geometry.contour(c)));
+                        pile.polygons.extend(clip_pad(
+                            contours
+                                .iter()
+                                .filter_map(|c| geometry.contour(c))
+                                .collect(),
+                        ));
                     } else {
                         pile.polygons.extend(shapes.iter().cloned());
                     }
@@ -1826,7 +1900,7 @@ fn overlays_with_system_fonts_and_budget(
         // whose font is missing or unusable falls back to strokes.
         let mut unreadable = false;
         if let TextFont::TrueType { .. } = &t.font {
-            let embedded = fonts.iter().find(|f| f.serves(&t.font));
+            let embedded = embedded_face(fonts, t);
             let local = local_fonts.iter().find(|(wanted, _)| wanted == &t.font);
             let outlined = embedded
                 .map(|font| text::outline(t, &font.data, budget))
@@ -1842,7 +1916,18 @@ fn overlays_with_system_fonts_and_budget(
                         texts.glyphs_over_budget =
                             texts.glyphs_over_budget.saturating_add(o.over_budget);
                         texts.glyphs_failed = texts.glyphs_failed.saturating_add(o.failed);
-                        if t.knockout {
+                        let kicad_silk = kicad
+                            && board
+                                .layers
+                                .get(t.layer)
+                                .is_some_and(|l| l.kind == LayerKind::Silkscreen);
+                        if kicad_silk {
+                            if t.knockout {
+                                pile.font_knockouts.extend(knockout(t, o.areas));
+                            } else {
+                                pile.font_ink.extend(o.areas);
+                            }
+                        } else if t.knockout {
                             pile.outlined.extend(knockout(t, o.areas));
                         } else {
                             pile.outlined.extend(o.areas);
@@ -2048,8 +2133,6 @@ fn overlays_with_system_fonts_and_budget(
     }
     let mut out = Vec::new();
     let mut notes = Vec::new();
-    // The board's face for the solder mask: its outer contour, arcs included, minus its cutouts.
-    let (outline, cutouts, bad_cutouts, over_cutouts) = mask_outline(board, kicad);
     if bad_cutouts > 0 {
         notes.push(json!({
             "severity": "Dropped",
@@ -2212,20 +2295,33 @@ fn overlays_with_system_fonts_and_budget(
             // We thin ink before clipping, then remove any extra points the cuts leave.
             // Both passes precede the split, so its shared mask edges stay exact.
             let mut text = f.silk.outlined_union();
-            let united = if kicad && !(f.silk.strokes.is_empty() && f.silk.knockouts.is_empty()) {
+            let united = if kicad
+                && !(f.silk.strokes.is_empty()
+                    && f.silk.knockouts.is_empty()
+                    && f.silk.font_ink.is_empty()
+                    && f.silk.font_knockouts.is_empty())
+            {
                 // KiCad's STEP writer drops the straight-run vertices of the united text
                 // ink, cuts the drills from what is left, and then writes runs of
                 // concyclic vertices as circles (drill edges become drill circles).
                 // Knockout texts are cut from their boxes before that and go through the
                 // same writer. The other silkscreen shapes keep their own models.
                 let mut united = f.silk.union();
-                for (knockout, pile) in [(false, &f.silk.strokes), (true, &f.silk.knockouts)] {
+                for (knockout, outline_font, pile) in [
+                    (false, false, &f.silk.strokes),
+                    (true, false, &f.silk.knockouts),
+                    (false, true, &f.silk.font_ink),
+                    (true, true, &f.silk.font_knockouts),
+                ] {
                     if pile.is_empty() {
                         continue;
                     }
                     let ink = spatial::union(&MultiPolygon::new(pile.clone()));
-                    let written =
-                        step_outline::step_outline(&ink, knockout, &ink_drilled, &geometry);
+                    let written = if outline_font {
+                        step_outline::font_outline(&ink, knockout, &ink_drilled, &geometry)
+                    } else {
+                        step_outline::step_outline(&ink, knockout, &ink_drilled, &geometry)
+                    };
                     if knockout {
                         text = text.union_fast(&written);
                     }

@@ -9,11 +9,11 @@ mode for those exports; the older Altium layer classifier remains provisional.
 We use Python 3.10 or later, **OCP** (not pythonocc-core), Shapely 2 and NumPy.
 OCP supplies OpenCascade's STEP reader, topology and curve sampling. Shapely
 supplies planar unions and distances; NumPy batches boundary samples.
-The recorded worker checks used cadquery-ocp 8.0.1.1.0, Shapely 2.2.0, and
+The recorded checks used cadquery-ocp 8.0.1.1.0, Shapely 2.2.0, and
 NumPy 2.4.6 with Python 3.11. In an activated Python environment:
 
 ```sh
-python3 -m pip install cadquery-ocp 'shapely>=2,<3' numpy
+python3 -m pip install cadquery-ocp==8.0.1.1.0 'shapely>=2,<3' numpy
 ```
 
 Some OCP releases use `OCP.TDF.TDF_LabelSequence` and
@@ -104,6 +104,28 @@ Hausdorff failure. Both boards' nine layer rows also match the original harness
 numerically on identical inputs. These checks used the recorded package writer
 build `12c37c1`; they establish tool parity rather than a new reader baseline.
 
+## Altium body measurements in CI
+
+We run `altium-bodies` in CI with Python 3.12 and pin OCP to
+`cadquery-ocp==8.0.1.1.0`. We install Shapely 2 and NumPy alongside it.
+To run the same measurement with a release module:
+
+```sh
+python3 tools/layer-compare/altium_bodies.py target/release/dutchman-electronics --output altium-body-results
+```
+
+We include every CC0 `.PcbDoc` with a same-name `.step` in `altium-step`.
+We use file bodies, disable downloads and system font lookup, and compare raw
+coordinates before applying the guarded Altium top-origin translation. We save
+`results.json`, `results.md`, per-board raw measurements and reader replies,
+and the module SHA-256. The table also prints to stdout. Missing counts include
+both missing reference bodies and extra package bodies. Zero components is a
+valid empty comparison; a reader error leaves components explicitly unmeasured.
+Exit 0 means the measurement completed, even when boards differ or cannot be
+measured. Exit 2 means the tool failed (for example, missing dependencies,
+no matching boards, an inaccessible binary, or an unexpected geometry error).
+CI appends the table to its job summary and uploads the reports as an artifact.
+
 ## Board and component bodies
 
 ```sh
@@ -120,6 +142,10 @@ agree within 0.01 mm; opening counts must agree exactly. Cutouts and drills are
 both openings: geometry alone does not distinguish manufacturing purpose.
 
 Component names match exactly, including additional bodies such as `R1 leads`.
+We follow referred assembly definitions and retain the nearest meaningful parent
+name through numeric instance/product wrappers and Extruded/Sphere/Cylinder leaves.
+For multiple leaves under one designator we use `D1`, `D1 body 2`, and so on,
+in export order; that order is an observation, not proof of body identity.
 Only unnamed reference bodies fall back to one-to-one nearest bounding-box
 center. Named missing/extra bodies fail; ambiguous nearest matches are errors.
 We find the reference board by Board/PCB name (including a `_PCB` suffix), or
@@ -177,3 +203,20 @@ area differences. Moving only R1's transform by 0.1 mm in X fails R1's position
 and bounding-box checks; Board and R1 leads still pass. These are self-checks,
 not measurements of an Altium export. The synthetic opening regression also
 moves the square hole 0.1 mm and checks that cap boundaries and hole centers fail.
+
+For the recorded Altium 26.12.2 exports we use `--altium-top-origin` with body
+mode. We observed Board at -T..0 and top components starting at 0 in both initial
+trees. This explicit option translates the entire reference upward by the package
+Board's top Z; it does not fit XY, rotate anything, or change reference thickness.
+We require the reference Board top at Z=0 within 0.00001 mm before applying
+this option. The JSON records `reference_z_shift_mm`. Without the option we retain raw coordinates.
+See [our Altium body measurements](../../docs/altium-step-comparison.md).
+
+For the Altium CI comparison we also build the `altium-via-drills` Rust example
+and pass `--via-metadata target/release/examples/altium-via-drills` to
+`altium_bodies.py`. It reads via identities from the neutral model; we never
+classify a pad hole as a via by diameter alone. Only absent reference via
+openings are omitted, with a note and coordinates. Raw measurements retain
+all holes. The normalized Altium comparison also checks Boolean differences
+of placed solids when local model frames differ; original pose deltas remain
+in JSON. See the comparison document for the tolerances and first-run analysis.
