@@ -541,6 +541,9 @@ pub struct Text {
     /// always uses its font's line height and ignores this). KiCad texts set it
     /// ([`KICAD_LINE_PITCH`]).
     pub line_pitch: Option<f64>,
+    /// Available line width in mm, after frame margins. Words wider than this overflow intact.
+    /// `None` keeps only explicit line breaks.
+    pub wrap_width: Option<f64>,
     /// Where its letter shapes come from.
     pub font: TextFont,
     /// The component it belongs to, as an index into [`Board::components`], for a text that is

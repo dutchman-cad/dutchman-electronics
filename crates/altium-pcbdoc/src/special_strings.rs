@@ -264,6 +264,7 @@ mod tests {
             mirrored: false,
             anchor: board_model::TextAnchor::default(),
             line_pitch: None,
+            wrap_width: None,
             font: TextFont::Stroke {
                 width: 0.15,
                 font: board_model::StrokeFont::Default,

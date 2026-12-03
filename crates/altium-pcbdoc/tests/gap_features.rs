@@ -459,6 +459,11 @@ fn frames_place_their_text_and_inverted_texts_get_a_note() -> Result<(), Box<dyn
             t.at
         );
         assert_eq!(t.anchor, a, "{content}");
+        if a == TextAnchor::default() {
+            assert_eq!(t.wrap_width, None, "{content}");
+        } else {
+            assert!((t.wrap_width.ok_or("missing frame width")? - 10.0).abs() <= TOLERANCE);
+        }
     }
     let mut warnings: Vec<&str> = out
         .notes

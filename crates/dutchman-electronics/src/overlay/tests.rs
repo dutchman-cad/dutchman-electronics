@@ -983,6 +983,7 @@ fn text_on(layer: usize, content: &str, height: f64, at: Point) -> board_model::
         mirrored: false,
         anchor: board_model::TextAnchor::default(),
         line_pitch: None,
+        wrap_width: None,
         font: board_model::TextFont::Stroke {
             width: 0.2,
             font: board_model::StrokeFont::Default,
@@ -3676,6 +3677,7 @@ fn missing_local_face_is_noted_when_drawing_with_lookup_disabled() {
         mirrored: false,
         anchor: Default::default(),
         line_pitch: Some(board_model::KICAD_LINE_PITCH),
+        wrap_width: None,
         font: TextFont::TrueType {
             name: "Our missing family".into(),
             bold: false,
@@ -5253,6 +5255,122 @@ fn stroke_and_fill_openings_cut_mask_and_ink_and_finish_copper() {
             for (x, y) in [(0.8, 2.0), (4.2, 2.0), (8.2, 2.0), (7.0, 3.2)] {
                 assert!(geo::Contains::contains(&finish, &geo::Point::new(x, y)));
             }
+        }
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn custom_half_disk_mask_rims_match_step_faces() {
+    // KiCad 10.0.8 STEP faces of our CC0 fixtures split the outer half-disk
+    // rims: U1/U3/U4 into two circles, and the turned U2 into three.
+    for (bytes, expected, half_disk_circles) in [
+        (
+            include_bytes!("../../../kicad-pcb/tests/boards/pad-arcs.kicad_pcb").as_slice(),
+            [23, 16],
+            [5, 4],
+        ),
+        (
+            include_bytes!("../../../kicad-pcb/tests/boards/k10-all-features.kicad_pcb").as_slice(),
+            [23, 10],
+            [2, 0],
+        ),
+    ] {
+        let board = kicad_pcb::read_for_step(bytes, &kicad_pcb::Variables::default())
+            .unwrap()
+            .board;
+        let (drawn, _) = super::kicad_overlays(
+            &board,
+            &[],
+            board.thickness.unwrap_or(1.6),
+            "Board",
+            Copper::Outer,
+            Mask::Conformal,
+        );
+        for ((side, count), half_disks) in ["top", "bottom"]
+            .into_iter()
+            .zip(expected)
+            .zip(half_disk_circles)
+        {
+            let mask = drawn
+                .iter()
+                .find(|o| o["kind"] == "mask" && o["side"] == side)
+                .unwrap();
+            let arcs: Vec<_> = mask["areas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|area| {
+                    area["outer_arcs"].as_array().into_iter().flatten().chain(
+                        area["holes_arcs"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .flat_map(|h| h.as_array().into_iter().flatten()),
+                    )
+                })
+                .collect();
+            assert_eq!(arcs.len(), count, "{side}");
+            let outer_half_disks = arcs
+                .iter()
+                .filter(|arc| {
+                    let radius = arc["radius"].as_f64().unwrap();
+                    let x = arc["center"][0].as_f64().unwrap();
+                    if expected[1] == 16 {
+                        (1.48..1.51).contains(&radius)
+                            && [106.0, 144.0, 150.0].iter().any(|cx| (x - cx).abs() < 0.02)
+                    } else {
+                        (1.18..1.21).contains(&radius) && (x - 140.0).abs() < 0.02
+                    }
+                })
+                .count();
+            assert_eq!(
+                outer_half_disks, half_disks,
+                "{side}: fitted outer half-disks"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn custom_pad_rings_keep_their_annulus_and_separate_anchor() {
+    use board_model::InputFormat;
+    let outcome = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/pad-arcs.kicad_pcb"
+        ))
+        .unwrap();
+    // README: a radius-1.2 circle stroked at width 0.3, plus a diameter-0.5
+    // anchor. The anchor is disconnected from the annulus. Rotation cannot
+    // change these radii or their combined area.
+    let expected = std::f64::consts::PI * (1.35_f64.powi(2) - 1.05_f64.powi(2) + 0.25_f64.powi(2));
+    for (center, side) in [
+        (p(118.0, -108.0), "top"),
+        (p(116.392305, -116.0), "top"),
+        (p(138.0, -108.0), "bottom"),
+    ] {
+        let mut isolated = outcome.board.clone();
+        isolated.copper.retain(|item| {
+            matches!(item, CopperItem::PolygonPad { at, .. }
+                if (at.x - center.x).hypot(at.y - center.y) < 0.000001)
+        });
+        assert_eq!(isolated.copper.len(), 1);
+        isolated.graphics.clear();
+        isolated.texts.clear();
+        let (list, _) =
+            super::kicad_overlays(&isolated, &[], 1.6, "Board", Copper::Outer, Mask::Conformal);
+        let copper = named(&list, &format!("Copper {side}"));
+        assert_eq!(copper["areas"].as_array().unwrap().len(), 2);
+        // The sampled circular boundaries lose at most 0.0015 mm2 here.
+        assert!((area(copper) - expected).abs() < 0.0015);
+        assert!(covers(copper, center.x, center.y));
+        for angle in 0..36 {
+            let (s, c) = (f64::from(angle) * 10.0).to_radians().sin_cos();
+            assert!(covers(copper, center.x + 1.2 * c, center.y + 1.2 * s));
+            assert!(!covers(copper, center.x + 0.7 * c, center.y + 0.7 * s));
+            assert!(!covers(copper, center.x + 1.351 * c, center.y + 1.351 * s));
+            assert!(covers(copper, center.x + 1.051 * c, center.y + 1.051 * s));
         }
     }
 }
