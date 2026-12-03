@@ -35,7 +35,7 @@ agrees. A bounding box alone does not establish equal solid geometry or rotation
 ## Results (from CI)
 
 The first run below is the baseline, before the comparison corrections described
-below. We retain these measured verdicts; the next CI run must verify the fixes.
+below. We retain these measured verdicts and record the corrected comparison afterward.
 
 | Board | Board solid (worst measure) | Components (PASS / FAIL / missing or extra) | First failure reason |
 |---|---|---|---|
@@ -107,8 +107,34 @@ most 0.01% of the smaller body's volume (minimum allowance 0.000001 mm³),
 allowing export rounding. A matching box alone never passes. JSON keeps the
 original pose deltas, labels the local-frame difference, and records the solid
 check. Regressions cover the README-derived bottom box, a rotated frame, and a
-bored solid with identical bounds that must fail. No baseline component failure
-indicates a placement defect; CI still needs to confirm solid equivalence.
+bored solid with identical bounds that must fail. No baseline component failure indicates a placement defect.
+
+### Verified frame and via corrections
+
+We repeated all 20 comparisons with the frame and via corrections. All 39
+component bodies pass, including R1 on `one-bottom-resistor` and all 36 bodies
+on `all-features`. Nineteen board solids pass. `four-layer`, `one-via`, and
+`vias-tenting` pass when we supply the via drill metadata; the original report
+predated that exclusion. No further via exclusion change is needed.
+
+Relative to the baseline, 27 rows change from FAIL to PASS, 104 unmatched-via
+rows are removed, and no passing rows become failures. Totals change from
+244 PASS / 137 FAIL to 271 PASS / 6 FAIL. The six remaining failures are the
+two cap boundaries, two opening counts, and two unmatched SQH openings on
+`all-features`: reference 17 openings versus package 18 per face. SQH spans
+X=39.249999..39.950000, Y=4.550000..5.250001 mm. We retain this pad hole.
+
+The bottom R1 export has an identity rotation and local origin at approximately
+(24.999996, 15.000001, -2.050000) mm before the board-origin shift. Our
+placement is Rz(180°) Rx(180°), or diag(-1, 1, -1), at (25, 15, 0).
+Applying it to the README box [-0.8, 0.8] × [-0.4, 0.4] × [0, 0.45]
+produces the documented bottom bounds. Translating the export by its substrate
+thickness gives the same solid within export rounding. The top export keeps
+our local frame. We test both actual exports against transformed local boxes,
+and reject a real 0.02 mm height displacement. A symmetric box cannot by itself
+prove an arbitrary mirror axis or rotation sign; we preserve the placement
+conventions already established by the asymmetric and turned-body fixtures.
+Neither reader code nor package bytes change.
 
 We compare every test board with a same-name STEP export (currently 20 pairs).
 The artifact retains raw-coordinate measurements, reader replies, via drill
