@@ -1228,7 +1228,7 @@ fn malformed_polygon_plated_holes_are_reported() {
 #[test]
 fn oval_approximation_is_visible_in_notes() {
     let o = board("feature-sweep/feature-sweep");
-    assert!(o.notes.iter().any(|n| n.severity == Severity::Degraded
+    assert!(o.notes.iter().any(|n| n.severity == Severity::Warning
         && n.message
             .starts_with("2 oval element(s) approximated by pill contours")));
 }

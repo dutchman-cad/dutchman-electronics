@@ -677,4 +677,4 @@ baseline remains 336 PASS / 6 FAIL; the existing failures are retained.
 We track unusual pads, holes, filled markings, panels and unsupported source
 options in [tscircuit feature gaps](tscircuit-feature-gaps.md). Its CC0 probes
 include generated Circuit JSON for offline reader tests and retain measured
-reference differences separately from corrections awaiting verification.
+reference differences separately from measured corrected-package geometry.

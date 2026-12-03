@@ -906,7 +906,7 @@ impl Reader {
             .count();
         if ovals > 0 {
             self.notes.push(Note {
-                severity: Severity::Degraded,
+                severity: Severity::Warning,
                 message: format!("{ovals} oval element(s) approximated by pill contours; elliptical walls and copper differ from tscircuit's view"),
             });
         }
