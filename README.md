@@ -2,6 +2,8 @@
 
 Reads circuit boards into [SolidCraft](https://github.com/tangency-labs/solidcraft) designs, through [Dutchman](https://github.com/dutchman-cad/dutchman).
 
+We record large-board conversion time and peak memory in [the performance measurements](docs/performance.md).
+
 ## Formats
 
 | Format | Status |
