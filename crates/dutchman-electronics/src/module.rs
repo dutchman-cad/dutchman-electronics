@@ -75,6 +75,7 @@ pub fn info() -> Value {
                 "values": crate::overlay::Mask::OPTIONS.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
                 "default": crate::overlay::Mask::default().name(),
             },
+            "accept_model": { "values": crate::package::AcceptModels::FORMATS },
             "accept_overlay": { "values": crate::package::Accept::KINDS },
             // Models a tscircuit board links by URL are downloaded unless this is given (or
             // DUTCHMAN_NO_DOWNLOADS=1); the cache is read either way.
@@ -147,6 +148,10 @@ mod tests {
         assert_eq!(v["name"], "electronics");
         assert_eq!(v["display_name"], "Dutchman Electronics");
         assert_eq!(v["interface"], 1);
+        assert_eq!(
+            v["read_options"]["accept_model"]["values"],
+            json!(["sldprt", "iges", "parasolid_text"])
+        );
         assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(
             v["repository"],
