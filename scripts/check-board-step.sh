@@ -109,6 +109,7 @@ for board in "${boards[@]}"; do
     kicad-text-knockout) width=30; height=20; thickness=1.51 ;;
     kicad-k10-dims-tables) width=180; height=100; thickness=1.51 ;;
     kicad-k10-qr-mask-probes) width=100; height=360; thickness=1.51 ;;
+    kicad-k10-qr-small) width=36; height=30; thickness=1.51 ;;
     kicad-k10-qr-encoder) width=156; height=180; thickness=1.51 ;;
     kicad-k10-text-vars) width=100; height=80; thickness=1.51 ;;
     kicad-k10-feature-sweep) width=60; height=40; thickness=1.51 ;;

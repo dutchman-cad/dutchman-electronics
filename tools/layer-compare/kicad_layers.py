@@ -65,8 +65,10 @@ def main():
     parser.add_argument('module', type=Path)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--kicad-cli', default='kicad-cli')
+    parser.add_argument('--board', action='append', dest='selected',
+                        help='fixture stem to measure (repeatable; default: all)')
     args = parser.parse_args()
-    return run(args.module, args.output.resolve(), args.kicad_cli)
+    return run(args.module, args.output.resolve(), args.kicad_cli, args.selected)
 
 
 if __name__ == '__main__':

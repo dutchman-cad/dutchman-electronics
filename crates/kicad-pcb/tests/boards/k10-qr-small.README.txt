@@ -1,0 +1,36 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We designed this original four-symbol board as a small STEP comparison
+companion to k10-qr-encoder (168 symbols). We wrote it with
+fixtures/kicad/build_k10_qr_small.py --write-only. The same script loads
+our board in KiCad 10.0.8, observes TransformShapeToPolygon, samples cell
+centers and decodes both BCH-protected format-info copies, following
+probe_k10_qr_encoder.py. We use KiCad only as a program, never its source.
+The builder and any measurements are also CC0.
+
+Outline: rectangle (0,0) to (36,30) mm, Edge.Cuts stroke 0.05 mm.
+Board thickness: 1.6 mm, no explicit stack-up; expected STEP core 1.51 mm.
+All symbols are 6 x 6 mm, captions hidden, text height 1.27 mm.
+Positions below are page coordinates (Y down); angles are in degrees.
+Payload strings are quoted to preserve the trailing space in symbol 2.
+
+1. Center (9,8), angle 0, F.Mask, ECC L, knockout no:
+   "0123456789"
+2. Center (27,8), angle 90, F.SilkS, ECC M, knockout no:
+   "ABCD 0123$%*+-./:ABCD "
+3. Center (9,22), angle 0, F.SilkS, ECC Q, knockout yes:
+   "abcdefghijabcdefghija"
+4. Center (27,22), angle 0, B.SilkS, ECC H, knockout no:
+   "Original CC0 QR mask probe 0123456789"
+
+We chose numeric, alphanumeric, byte and mixed payloads with different
+requested correction levels and lengths, targeting versions 1, 2, 3 and 4.
+These four cases are a compact geometry check, not a replacement for the
+168-symbol encoder matrix regression. Rotation, knockout and bottom
+silkscreen exercise placement and polarity in the STEP comparison.
+
+KiCad 10.0.8 polygon observations, STEP export timing and layer rows are
+not yet measured. The target is an export well under 60 seconds with all
+layer export switches enabled. We do not claim parity before measurement.
+Reproduce polygon observations with the builder's --measurements option;
+compare just this board with kicad_layers.py --board k10-qr-small.

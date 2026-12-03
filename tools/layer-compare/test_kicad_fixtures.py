@@ -68,6 +68,40 @@ class RunnerTests(unittest.TestCase):
             self.assertIn('ERROR | bad input', text)
             self.assertIn('ERROR | bad export', text)
 
+    def test_cli_selects_only_requested_board(self):
+        import sys
+        from unittest.mock import patch
+        import kicad_layers
+        with patch.object(sys, 'argv', ['kicad_layers.py', 'module', '--output',
+                                       'out', '--board', 'k10-qr-small']), \
+             patch.object(kicad_layers, 'run', return_value=0) as run:
+            self.assertEqual(kicad_layers.main(), 0)
+            self.assertEqual(run.call_args.args[3], ['k10-qr-small'])
+
+    def test_selected_board_filters_exports_and_rejects_unknown_names(self):
+        import sys
+        import types
+        from unittest.mock import Mock, patch
+        import kicad_layers
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            boards = [root / f'{name}.kicad_pcb' for name in ['one', 'two']]
+            for board in boards:
+                board.write_text('')
+            reply = Mock(stdout='10.0.8', stderr='', returncode=0)
+            geometry = types.SimpleNamespace(compare_layers=Mock(
+                return_value={'board': 'two', 'rows': []}))
+            with patch.object(kicad_layers.kicad_fixtures, 'discover', return_value=(boards, {})), \
+                 patch.object(kicad_layers.subprocess, 'run', return_value=reply) as command, \
+                 patch.dict(sys.modules, {'geometry': geometry}):
+                self.assertEqual(kicad_layers.run(root / 'module', root / 'out',
+                                                 selected=['two']), 0)
+                self.assertEqual(command.call_count, 3)
+                self.assertEqual(geometry.compare_layers.call_args.args[0], str(boards[1]))
+                self.assertFalse((root / 'out/one').exists())
+                with self.assertRaisesRegex(ValueError, 'unknown fixture'):
+                    kicad_layers.run(root / 'module', root / 'out', selected=['absent'])
+
     def test_differences_are_recorded_without_a_tool_error(self):
         import sys
         import types
