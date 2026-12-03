@@ -5199,3 +5199,72 @@ fn kicad_table_copper_keeps_measured_text_circles_and_boundary() {
         );
     }
 }
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_mask_table_text_uses_the_measured_hole_boundary() {
+    use board_model::InputFormat;
+    use geo::{Distance, Euclidean};
+    let board = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/k10-dims-tables.kicad_pcb"
+        ))
+        .unwrap()
+        .board;
+    let (overlays, _) = super::kicad_overlays(
+        &board,
+        &[],
+        board.thickness.unwrap_or(1.6),
+        "board",
+        Copper::Outer,
+        Mask::Conformal,
+    );
+    // Independent STEP witness on the rounded top of the 2 in R2C1.
+    // Preparing solid ink instead of a mask hole leaves this 0.016853 mm away.
+    for (side, x) in [("top", 229.4999995), ("bottom", 259.4999995)] {
+        let mask = overlays
+            .iter()
+            .find(|o| o["name"] == format!("Solder mask {side}"))
+            .unwrap();
+        let circles: usize = mask["areas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| {
+                a["outer_arcs"].as_array().map_or(0, Vec::len)
+                    + a["holes_arcs"].as_array().map_or(0, |holes| {
+                        holes
+                            .iter()
+                            .map(|h| h.as_array().unwrap().len())
+                            .sum::<usize>()
+                    })
+            })
+            .sum();
+        assert_eq!(circles, 118, "{side}");
+        for witness in [
+            geo::Point::new(x, -170.01296598657285),
+            geo::Point::new(x - 0.0125091801193, -169.86110021588766),
+        ] {
+            let gap = mask["areas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|a| a["holes"].as_array().unwrap())
+                .map(|h| {
+                    let ring = LineString::new(
+                        h.as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|p| Coord {
+                                x: p[0].as_f64().unwrap(),
+                                y: p[1].as_f64().unwrap(),
+                            })
+                            .collect(),
+                    );
+                    Euclidean.distance(&witness, &ring)
+                })
+                .fold(f64::INFINITY, f64::min);
+            assert!(gap < 0.002, "{side}: {gap}");
+        }
+    }
+}

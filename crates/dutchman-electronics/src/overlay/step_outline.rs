@@ -535,6 +535,45 @@ fn restarted(
     }
 }
 
+/// Mask text is chorded as ink, then cut from the coat. The circle pass runs
+/// around the resulting hole, opposite to the original ink boundary.
+pub(super) fn mask_text_outline(
+    shape: &MultiPolygon,
+    knockout: bool,
+    geometry: &Geometry,
+) -> MultiPolygon {
+    let ring = |original: &LineString, hole: bool| {
+        chorded(original, hole, knockout)
+            .and_then(|mut r| {
+                if let Some(seam) = r.seam {
+                    r.points.rotate_left(seam);
+                }
+                r.points.get_mut(1..)?.reverse();
+                let r = from_seam(r.points);
+                circled(&r.points, r.seam, geometry)
+            })
+            .map(|mut points| {
+                if hole {
+                    points.reverse();
+                }
+                LineString::from(points)
+            })
+            .unwrap_or_else(|| original.clone())
+    };
+    MultiPolygon::new(
+        shape
+            .0
+            .iter()
+            .map(|p| {
+                Polygon::new(
+                    ring(p.exterior(), false),
+                    p.interiors().iter().map(|h| ring(h, true)).collect(),
+                )
+            })
+            .collect(),
+    )
+}
+
 fn overlaps(a: Rect, b: Rect) -> bool {
     a.min().x <= b.max().x
         && b.min().x <= a.max().x

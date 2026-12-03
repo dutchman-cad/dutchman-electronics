@@ -116,9 +116,25 @@ rectangle. Both faces pass at 0.001921 mm maximum boundary distance.
 Copper area is 62.586713/62.586714 mm2 against 62.420259/62.420237 mm2
 (top/bottom); area differences are 0.266667/0.266703 percent. Caption-only
 boundary distances are 0.000443 mm or less. No QR cells changed.
-Silkscreen still passes at 0.002717 mm. Applying text preparation to mask
-openings reduces the bottom-mask error to 0.016853 mm, at page
-(259.4999995,170.029819), a table character. Its STEP boundary is at
-Y=170.012965987. The mask export has 118 circles versus our 120; that
-remaining difference is unresolved. Top mask retains the independently
-recorded eight-cell export discrepancy, with Hausdorff 0.761905 mm.
+Silkscreen still passes at 0.002717 mm.
+
+Mask table follow-up measurements:
+The remaining 0.016853013 mm difference is the rounded top of the 2 in
+R2C1, at page (259.4999995,170.029819) on B.Mask. STEP reaches
+Y=170.012965986573 there; the same feature is at X-30 on F.Mask.
+This is table text, separate from borders, captions and QR modules.
+We simplify the raw text union as ink first, then fit circles in the
+opposite direction around its hole in the mask coat. Reversing both passes
+instead produces a 0.019325931 mm error on the adjacent curve, whose
+independent STEP witness is (259.487490319881,169.861100215888).
+Both witnesses are regression checks on both mask faces, within 0.002 mm.
+Both mask faces now have 118 circular edges, matching STEP (copper has 120).
+Bottom mask passes: maximum boundary distance 0.001921 mm, package area
+17937.416116 mm2 against reference 17937.582558 mm2 (0.000928 percent).
+Top mask retains the documented eight-cell QR export loss at 0.761905 mm.
+We exclude only the symbol window, page (225.9,177.9)..(234.1,186.1),
+from both full top-mask geometries, leaving all table text, borders and the
+caption. The certified two-sided maximum boundary distance outside that
+window is 0.001921000061 mm, below 0.01 mm. Its worst point is the table
+border at page (225,173.1), nearest STEP Y=173.098079. No other top-mask
+feature exceeds the boundary limit. QR cells and reference values are unchanged.

@@ -1956,14 +1956,14 @@ fn overlays_with_system_fonts_and_budget(
     // as silkscreen. Keep ordinary copper tracks and graphics on their own path.
     if kicad {
         let holes = MultiPolygon::new(Vec::new());
-        for pile in [
-            &mut top.masked,
-            &mut bottom.masked,
-            &mut top.opening,
-            &mut bottom.opening,
+        for (opening, pile) in [
+            (false, &mut top.masked),
+            (false, &mut bottom.masked),
+            (true, &mut top.opening),
+            (true, &mut bottom.opening),
         ]
         .into_iter()
-        .chain(inner_piles.iter_mut())
+        .chain(inner_piles.iter_mut().map(|p| (false, p)))
         {
             for (knockout, ink) in [
                 (false, std::mem::take(&mut pile.strokes)),
@@ -1973,8 +1973,12 @@ fn overlays_with_system_fonts_and_budget(
                     continue;
                 }
                 let united = spatial::union(&MultiPolygon::new(ink));
-                pile.polygons
-                    .extend(step_outline::step_outline(&united, knockout, &holes, &geometry).0);
+                let prepared = if opening {
+                    step_outline::mask_text_outline(&united, knockout, &geometry)
+                } else {
+                    step_outline::step_outline(&united, knockout, &holes, &geometry)
+                };
+                pile.polygons.extend(prepared.0);
             }
         }
     }
