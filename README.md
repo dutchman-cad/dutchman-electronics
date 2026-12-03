@@ -89,6 +89,9 @@ represent them exactly. The CC0 `k10-castellated` board records the half-hole ar
 
 ### Filled graphics, pad sides, and mask openings
 
+We retain an open, connected graphic stroke as `Graphic::Path`, so outline
+preparation can join its pieces before fitting circular edges.
+
 We carry filled graphics as `Graphic::Area { layer, contour, holes, owner }`, in board
 coordinates. We draw them on copper and silkscreen wherever we draw lines and text.
 We also draw graphic lines and arcs on copper layers as copper under the mask.

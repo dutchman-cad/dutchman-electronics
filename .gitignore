@@ -2,5 +2,5 @@
 # Altium writes local backups next to a saved board
 History/
 
-# Local working notes and check logs
-.lane/
+# Local scratch files and verification output
+/.lane/
