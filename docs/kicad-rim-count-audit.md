@@ -165,9 +165,7 @@ copper/mask row tables still apply unchanged. There are no new rim failures.
 We also compare every output file against the baseline binary for all 107
 Altium fixtures in default, laminate/all/conformal, and laminate/all/flat
 modes: all 321 packages remain byte-identical. Strict Clippy passes,
-including test targets. The crate test suite could not obtain a build slot
-within 60 minutes; it remains required in CI. The new regression test
-compiled but was not executed in that validation window.
+including test targets. The crate test suite runs in CI.
 
 ## Written ink edge ownership (measurement pending)
 
@@ -197,3 +195,31 @@ font correction. We require the next measurement to retain every row's
 area/distance status and verify Altium byte identity before reporting new
 rim counts. The three bottom-ink rows remain candidates for this correction,
 not confirmed fixes. Strict Clippy and regression execution remain pending.
+
+## Counting repeated copper heights
+
+We now report projected circular-edge counts for KiCad outer copper, retaining
+the original annotation total as `mod_raw_arcs`. The repeated-height tables
+above record the historical raw-count comparison. We preserve the valid base
+and raised pad geometry. We match circular edges only across touching height
+intervals and keep distinct centers, radii, arc intervals, and same-plane
+multiplicity. Inner copper, mask, silk, finish, and Altium counts retain their
+existing behavior. We document both faces of the padstack reference solids
+and the independent `(14)` polyline-ring diagnostic in
+[the copper measurements](kicad-copper-rims.md#projected-copper-edge-counting).
+
+We retain all earlier geometric residuals: count parity alone does not resolve
+custom-pad refits, thermal curves, glyph curves, or absorbed union boundaries.
+
+The corrected copper diagnostic passes **111 / 116** rows, versus **85 / 116**
+with raw counts. Outer copper passes **91 / 96**; inner copper remains
+**20 / 20**. We retain five failures: all-features top and bottom, dimensions
+and tables top and bottom, and text variables top. Only the all-features pair
+passes the independent outline test. We give the measured counts in
+[the result table](kicad-copper-rims.md#copper-comparison-results).
+
+The full 74-board comparison retains all 348 outline verdicts: **337 PASS /
+11 FAIL**, including the six existing dimensions-and-tables failures. We
+observe no changed reference circle count, raw package annotation count,
+or non-copper rim verdict. No area, volume, or Hausdorff value changes by
+more than 0.0000001 in its reported units.
