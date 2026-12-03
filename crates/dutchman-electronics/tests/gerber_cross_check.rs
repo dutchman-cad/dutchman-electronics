@@ -14,7 +14,7 @@ use std::path::Path;
 
 use dutchman_electronics::overlay::Copper;
 use dutchman_electronics::package::{build_selected, Selection};
-use geo::{Area, BooleanOps, Coord, Euclidean, Length, LineString, MultiPolygon, Polygon, Rect};
+use geo::{Area, BooleanOps, Coord, Euclidean, Length, LineString, MultiPolygon, Polygon};
 use serde_json::Value;
 
 /// One drawing per face: the areas of its overlays united.
@@ -97,12 +97,10 @@ fn perimeter(shape: &MultiPolygon) -> f64 {
         .sum()
 }
 
-/// For every face: (key, reference area, mean outline distance in mm). Nothing inside `left_out`
-/// is compared.
+/// For every face: (key, reference area, mean outline distance in mm).
 fn compare(
     reference: &BTreeMap<String, MultiPolygon>,
     gerber: &BTreeMap<String, MultiPolygon>,
-    left_out: &MultiPolygon,
 ) -> Vec<(String, f64, f64)> {
     let empty = MultiPolygon::new(vec![]);
     let mut keys: Vec<&String> = reference.keys().chain(gerber.keys()).collect();
@@ -110,8 +108,8 @@ fn compare(
     keys.dedup();
     keys.into_iter()
         .map(|k| {
-            let a = reference.get(k).unwrap_or(&empty).difference(left_out);
-            let b = gerber.get(k).unwrap_or(&empty).difference(left_out);
+            let a = reference.get(k).unwrap_or(&empty);
+            let b = gerber.get(k).unwrap_or(&empty);
             // Ink is printed only where the mask is: the KiCad reader's drawing keeps silkscreen
             // over mask openings that every other board's drawing leaves out.
             let (a, b) = match k.strip_prefix("silkscreen ") {
@@ -119,7 +117,7 @@ fn compare(
                     let mask = reference.get(&format!("mask {side}")).unwrap_or(&empty);
                     (a.intersection(mask), b.intersection(mask))
                 }
-                None => (a, b),
+                None => (a.clone(), b.clone()),
             };
             let diff = a.xor(&b).unsigned_area();
             let length = perimeter(&a).max(perimeter(&b)).max(1e-9);
@@ -133,16 +131,10 @@ fn root() -> &'static Path {
 }
 
 /// Checks one set against its board: the same faces, each within its tolerance in mm.
-fn check(
-    board: &str,
-    project: &[(String, String)],
-    set: &str,
-    left_out: &MultiPolygon,
-    tolerance: impl Fn(&str) -> f64,
-) {
+fn check(board: &str, project: &[(String, String)], set: &str, tolerance: impl Fn(&str) -> f64) {
     let reference = drawings(&root().join(board), project);
     let gerber = drawings(&root().join(set), &[]);
-    let found = compare(&reference, &gerber, left_out);
+    let found = compare(&reference, &gerber);
     let report: Vec<String> = found
         .iter()
         .map(|(k, area, d)| format!("{k}: {area:.3} mm², mean distance {d:.5} mm"))
@@ -180,7 +172,6 @@ fn kicad_all_features_gerbers_draw_what_the_kicad_reader_draws() {
         "kicad-pcb/tests/boards/k10-all-features.kicad_pcb",
         &[("PCB_NUMBER".to_string(), "DN-0100".to_string())],
         "gerber/tests/boards/kicad-all-features/k10-all-features-job.gbrjob",
-        &MultiPolygon::new(vec![]),
         |_| KICAD_TOLERANCE,
     );
 }
@@ -192,16 +183,15 @@ fn kicad_oval_drills_gerbers_draw_what_the_kicad_reader_draws() {
         "kicad-pcb/tests/boards/k10-oval-drills.kicad_pcb",
         &[],
         "gerber/tests/boards/kicad-oval-drills/k10-oval-drills-job.gbrjob",
-        &MultiPolygon::new(vec![]),
         |_| KICAD_TOLERANCE,
     );
 }
 
 /// The stated tolerance for Altium's set: 0.02 mm for copper, finish and mask (measured: at most
-/// 0.0024 mm; Altium's Gerbers give 0.00001 mm, its drill files 0.0001 mm).
+/// 0.0074 mm, on the inner planes; Altium's Gerbers give 0.00001 mm, its drill files 0.0001 mm).
 const ALTIUM_TOLERANCE: f64 = 0.02;
 
-/// 0.1 mm for silkscreen (measured: 0.052 mm top, 0.086 mm bottom). The Gerbers are Altium's own
+/// 0.1 mm for silkscreen (measured: 0.052 mm top, 0.084 mm bottom). The Gerbers are Altium's own
 /// drawing of its texts, and the Altium reader's stroke-font glyphs (the designators, "DUTCHMAN
 /// NODE 1") and its inverted text frame ("INV") differ from them by up to 0.34 mm² a glyph, on
 /// either side: the difference is in the Altium reader's texts, not in this reader.
@@ -210,31 +200,10 @@ const ALTIUM_INK_TOLERANCE: f64 = 0.1;
 #[cfg(feature = "altium")]
 #[test]
 fn altium_all_features_gerbers_draw_what_the_altium_reader_draws() {
-    // The Gerbers were made at step 14: step 15's three pads (OCT, RND and SQH, see
-    // altium-pcbdoc/tests/boards/README.txt) came later, so the squares round them are left out.
-    let left_out = MultiPolygon::new(
-        [(28.3, 8.7), (34.1, 6.7), (39.6, 4.9)]
-            .iter()
-            .map(|&(x, y)| {
-                Rect::new(
-                    Coord {
-                        x: x - 2.0,
-                        y: y - 2.0,
-                    },
-                    Coord {
-                        x: x + 2.0,
-                        y: y + 2.0,
-                    },
-                )
-                .to_polygon()
-            })
-            .collect(),
-    );
     check(
         "altium-pcbdoc/tests/boards/all-features.PcbDoc",
         &[],
         "gerber/tests/boards/altium-all-features/all-features_Copper_Signal_Top.gbr",
-        &left_out,
         |face| {
             if face.starts_with("silkscreen") {
                 ALTIUM_INK_TOLERANCE
