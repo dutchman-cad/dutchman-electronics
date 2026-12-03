@@ -42,6 +42,7 @@ jobs:
       - run: cargo build --release -p dutchman-electronics
       - run: python3 -m pip install cadquery-ocp==8.0.1.1.0 'shapely>=2,<3' numpy
       - run: python3 -m unittest discover -s tools/layer-compare -p 'test_*.py' -v
+      - run: cargo test -p dutchman-electronics --example altium-via-drills
       - run: cargo build --release -p dutchman-electronics --example altium-via-drills
       - name: Measure Altium board and component bodies
         run: python3 tools/layer-compare/altium_bodies.py target/release/dutchman-electronics --output altium-body-results --via-metadata target/release/examples/altium-via-drills

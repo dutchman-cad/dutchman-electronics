@@ -59,21 +59,36 @@ fn rounded_graphics_keep_their_four_exact_corners() {
 #[test]
 fn curves_are_open_strokes_and_follow_the_cubic() {
     let o = KiCad.read(BOARD).unwrap();
-    let segments: Vec<_> = o
+    let contour = o
         .board
-        .copper
+        .graphics
         .iter()
-        .filter_map(|c| match c {
-            CopperItem::Track {
-                from, to, width, ..
-            } if from.x >= 128.0 && to.x <= 140.0 => {
+        .find_map(|g| match g {
+            Graphic::Path {
+                layer,
+                contour,
+                width,
+                ..
+            } if o.board.layers[*layer].name == "F.Cu" => {
                 assert!((*width - 0.2).abs() < 0.001);
-                Some((*from, *to))
+                Some(contour)
             }
             _ => None,
         })
+        .unwrap();
+    let segments: Vec<_> = contour
+        .segments
+        .iter()
+        .map(|s| match *s {
+            Segment::Line { from, to } => (from, to),
+            _ => panic!("Bezier centerline uses chords"),
+        })
         .collect();
-    assert!(segments.len() > 4 && segments.len() <= 4096);
+    // B'(0)=(12,18), |B' x B''|=1296. The measured curvature step
+    // sqrt(8*0.005*sqrt(468)/1296) has a retained midpoint.
+    let first_t = (0.04 * 468_f64.sqrt() / 1296.0).sqrt() / 2.0;
+    assert_eq!(segments.len(), 49);
+    assert!((segments[0].1.x - (128.0 + 12.0 * first_t)).abs() < 0.000001);
     assert_eq!(segments.first().unwrap().0.x, 128.0);
     assert_eq!(segments.last().unwrap().1.x, 140.0);
     assert!(segments.windows(2).all(|s| s[0].1 == s[1].0));
@@ -90,7 +105,7 @@ fn curves_are_open_strokes_and_follow_the_cubic() {
                 (x - a.x - u * dx).hypot(y - a.y - u * dy)
             })
             .fold(f64::INFINITY, f64::min);
-        assert!(distance <= 0.001, "{t}: {distance}");
+        assert!(distance <= 0.006, "{t}: {distance}");
     }
     assert!(o
         .notes

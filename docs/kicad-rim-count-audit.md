@@ -1,5 +1,14 @@
 # Circular-edge baseline inventory
 
+The latest expanded comparison records **337 outline PASS / 11 FAIL over
+348 layer rows on 74 boards**. The earlier 342-row suite records **337 PASS /
+5 FAIL** after the embedded-font correction. These are different inventories;
+the expanded comparison includes six dimensions-and-tables failures. Projected
+copper rim counting passes **111 of 116** rows. See the
+[copper results](kicad-copper-rims.md#copper-comparison-results) and
+[remaining outline differences](kicad-layer-residuals.md). The measurements below
+record earlier stages and do not describe a new full comparison.
+
 We inspected the per-board layer reports from `union-final-1008`. These
 are the 78 failing rows before the worker-circle correction. Counts are
 KiCad STEP circular edges / package arc annotations; repeated heights count
@@ -187,14 +196,15 @@ no new circle fit or polygon construction rule and change no existing test
 expectation. Valid repeated pad-height rims remain annotated; absorbed via
 rims remain absent from boundaries that do not contain them.
 
-The comparison locks were busy, so we have not remeasured this change.
-The last measured inventory remains **45 rows: 29 copper, 3 mask, 13 ink**;
-these are baseline counts, not a result for this implementation. The last
-measured area/distance baseline is **337 PASS / 5 FAIL** after the embedded
+We have no separate measurement isolating this change.
+Its measured baseline was **45 rows: 29 copper, 3 mask, 13 ink**;
+these are baseline counts, not a result for this implementation. The
+area/distance baseline was **337 PASS / 5 FAIL** after the embedded
 font correction. We require the next measurement to retain every row's
 area/distance status and verify Altium byte identity before reporting new
 rim counts. The three bottom-ink rows remain candidates for this correction,
-not confirmed fixes. Strict Clippy and regression execution remain pending.
+not confirmed fixes. The later projected-copper measurements below use a
+larger inventory and do not establish a separate ink-ownership reduction.
 
 ## Counting repeated copper heights
 
