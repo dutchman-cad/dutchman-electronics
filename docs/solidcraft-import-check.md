@@ -19,15 +19,30 @@ the test. We retain `--help` and `--version` output with each run. We use the
 existing `eval --in file.step --json-out report.json` interface. We limit each
 package build and import to 120 seconds, and continue after individual failures.
 
-We save packages, raw JSON reports, stdout, stderr, and `results.json` under
-`.lane/solidcraft-import/run-*/`. `SOLIDCRAFT_IMPORT_OUTPUT` changes the parent
-output directory. Fresh run directories prevent stale reports from passing.
+We save packages, raw JSON reports, stdout, stderr, and `results.json` in a
+fresh run directory. `SOLIDCRAFT_IMPORT_OUTPUT` sets the parent output directory.
+Fresh run directories prevent stale reports from passing.
 Every STEP in every package is imported, even when another combination wrote
 identical bytes. Counts therefore describe imports, not unique STEP hashes.
 Installed KiCad libraries and model downloads are disabled for reproducibility;
 model URLs without cached data use the package's ordinary fallback behavior.
 The retained package manifest records those fallbacks and any dropped content.
 This check does not certify unavailable remote models.
+
+For a batch, set `SOLIDCRAFT_IMPORT_BATCH_COUNT` to the number of batches and
+`SOLIDCRAFT_IMPORT_BATCH_INDEX` to a zero-based index. For example, use count
+`8` with indices `0` through `7`, running the command above separately for each
+index. We partition the sorted CC0 inventory by position modulo the batch count;
+all four option combinations stay with their board. The default is one batch
+containing all boards. Invalid indices, zero batches, and counts exceeding the
+fixture count fail before importing. We build the release test for each batch.
+
+We retain the executable's actual version in `version.txt`, `batch.json`, and
+the campaign metadata in `results.json`; the test does not require version
+0.53.0. The current campaign targets **SolidCraft CLI 0.54.1**. `batch.json`
+also records the selected fixture paths, total inventory size, batch index, and
+batch count so we can check coverage when combining results. Results from
+different versions, source revisions, or batch counts must not be combined.
 
 Each file record includes body and face counts, per-body closed/valid flags,
 volume, structured warnings/errors/refused/dropped diagnostics, and text output.
@@ -45,9 +60,12 @@ we preserve raw reports and diagnostics for that review.
 
 ## Measurements
 
-We have not yet measured the fixture matrix with SolidCraft CLI 0.53.0.
-Files checked: **0**; clean: **0**; writer fixes: **0**; confirmed kernel repros:
-**0**. These zeros describe missing measurements, not a successful check.
+The SolidCraft CLI **0.54.1** campaign remains unmeasured as of December 3,
+2026. Files checked: **0**; clean: **0**; writer fixes: **0**; confirmed kernel
+repros: **0**. These zeros describe missing measurements, not a successful check
+or a verified executable version. No per-file geometry evidence is available yet.
+We must complete every batch before reporting matrix totals, classifying writer
+or kernel problems, or certifying the packaged STEP output.
 We have not changed writer code or the frozen Altium package expectations.
 
 ## Kernel repros

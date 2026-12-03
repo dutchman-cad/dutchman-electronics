@@ -80,6 +80,43 @@ fn fixtures(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(boards)
 }
 
+/// Partition the sorted inventory without changing its order or omitting a fixture.
+fn batch(boards: Vec<PathBuf>, index: usize, count: usize) -> Result<Vec<PathBuf>> {
+    if count == 0 || index >= count || count > boards.len() {
+        return Err("batch requires 0 <= index < count <= fixture count".into());
+    }
+    Ok(boards
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, board)| (i % count == index).then_some(board))
+        .collect())
+}
+
+#[test]
+fn batches_cover_inventory_once_and_reject_invalid_ranges() -> Result<()> {
+    let boards: Vec<_> = (0..7).map(|i| PathBuf::from(i.to_string())).collect();
+    let mut combined = Vec::new();
+    for index in 0..3 {
+        let selected = batch(boards.clone(), index, 3)?;
+        assert!(!selected.is_empty());
+        combined.extend(selected);
+    }
+    combined.sort();
+    assert_eq!(combined, boards);
+    for (index, count) in [(0, 0), (3, 3), (0, 8)] {
+        assert!(batch(boards.clone(), index, count).is_err());
+    }
+    Ok(())
+}
+
+fn batch_setting(name: &str, default: usize) -> Result<usize> {
+    match std::env::var(name) {
+        Ok(value) => Ok(value.parse()?),
+        Err(std::env::VarError::NotPresent) => Ok(default),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Keep command output on disk and bound each import, including a stuck kernel.
 fn run(command: &mut Command, log: &Path) -> Result<bool> {
     let stdout = fs::File::create(log)?;
@@ -215,6 +252,15 @@ fn fixture_inventory_includes_each_format_and_requires_cc0() -> Result<()> {
 
 #[test]
 fn every_cc0_package_step_imports() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()?;
+    let inventory = fixtures(&root)?;
+    let fixture_count = inventory.len();
+    let batch_index = batch_setting("SOLIDCRAFT_IMPORT_BATCH_INDEX", 0)?;
+    let batch_count = batch_setting("SOLIDCRAFT_IMPORT_BATCH_COUNT", 1)?;
+    let selected = batch(inventory, batch_index, batch_count)?;
+    let selected_count = selected.len();
     let explicit = std::env::var_os("SOLIDCRAFT_CLI");
     let cli = explicit.clone().unwrap_or_else(|| "solidcraft-cli".into());
     let probe = Command::new(&cli).arg("--help").output();
@@ -232,9 +278,6 @@ fn every_cc0_package_step_imports() -> Result<()> {
     if !help.status.success() {
         return Err("solidcraft-cli --help failed".into());
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()?;
     let output = std::env::var_os("SOLIDCRAFT_IMPORT_OUTPUT")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join(".lane/solidcraft-import"));
@@ -251,9 +294,24 @@ fn every_cc0_package_step_imports() -> Result<()> {
     fs::write(output.join("help.txt"), &help.stdout)?;
     let version = Command::new(&cli).arg("--version").output()?;
     fs::write(output.join("version.txt"), &version.stdout)?;
+    fs::write(output.join("version.stderr"), &version.stderr)?;
+    if !version.status.success() {
+        return Err("solidcraft-cli --version failed".into());
+    }
+    let version = String::from_utf8_lossy(&version.stdout).trim().to_owned();
+    let metadata = json!({
+        "cli_version": version, "batch_index": batch_index, "batch_count": batch_count,
+        "inventory_fixtures": fixture_count, "selected_fixtures": selected_count,
+        "selected_boards": selected.iter().map(|p| p.strip_prefix(&root)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))).collect::<std::result::Result<Vec<_>, _>>()?
+    });
+    fs::write(
+        output.join("batch.json"),
+        serde_json::to_vec_pretty(&metadata)?,
+    )?;
     let mut records = Vec::new();
     let mut failures = Vec::new();
-    for board in fixtures(&root)? {
+    for board in selected {
         let relative = board
             .strip_prefix(&root)?
             .to_string_lossy()
@@ -379,7 +437,7 @@ fn every_cc0_package_step_imports() -> Result<()> {
                     fs::write(
                         output.join("results.json"),
                         serde_json::to_vec_pretty(&json!({
-                            "files_checked": records.len(),
+                            "campaign": metadata, "files_checked": records.len(),
                             "clean": records.iter().filter(|r| r["clean"] == true).count(),
                             "files": records, "failures": failures
                         }))?,
@@ -391,7 +449,7 @@ fn every_cc0_package_step_imports() -> Result<()> {
     fs::write(
         output.join("results.json"),
         serde_json::to_vec_pretty(&json!({
-            "files_checked": records.len(),
+            "campaign": metadata, "files_checked": records.len(),
             "clean": records.iter().filter(|r| r["clean"] == true).count(),
             "files": records, "failures": failures
         }))?,
