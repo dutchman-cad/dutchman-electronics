@@ -262,3 +262,24 @@ and derived area `pi * (1.35² - 1.05² + 0.25²)` = 2.458296 mm². The area
 tolerance is 0.0015 mm² for sampled curves; radial checks use 0.001 mm.
 No renderer change, reference substitution, comparison limit change, or
 Altium expectation update follows from these invalid reference solids.
+
+### Auditing the ring controls
+
+We can reproduce the eight ring-related rows independently with
+`python3 tools/layer-compare/copper_rings.py <module> --output <directory>`.
+This uses fresh exports with the same options and limits as the full comparison.
+`audit.json` retains area, boundary distance and circular-edge counts from the
+ordinary comparison, and adds independent OpenCascade copper-sheet validity
+counts. Barrels remain excluded. Invalid solids do not become passing rows.
+
+The retained 10.0.8 circle measurements already show a containment failure on
+both centered-drill variants of the 0.3 and 0.4 mm controls. The distance between
+the fitted outer and inner centers, plus the inner radius, exceeds the outer
+radius by **0.235440 mm** and **0.132825 mm**, respectively. We derive these
+values directly from the retained centers and radii; the regression in
+`fixtures/kicad/test_copper_rule_evidence.py` checks them within 0.000001 mm.
+These are geometric containment measurements, not new boundary comparisons.
+The offset custom ring retains the same fitted outer circle after translation.
+We keep its mismatch visible rather than replace valid source copper with a
+repaired invalid reference face. The smaller residual on the 0.2 mm controls
+and `ring-fit-20` remains a separate unresolved fitting difference.

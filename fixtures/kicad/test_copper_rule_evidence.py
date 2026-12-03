@@ -88,6 +88,21 @@ class CopperRuleEvidence(unittest.TestCase):
             if 'radius_mm' in a:
                 self.assertAlmostEqual(a['radius_mm'], b['radius_mm'], places=8)
 
+    def test_fitted_ring_holes_cross_outer_circles(self):
+        # Independent containment check on retained KiCad 10.0.8 measurements.
+        # The centered drill changes neither circle: we must not turn these
+        # crossing wires into a target for a valid annular copper face.
+        for width, expected in (('0.3', 0.235440), ('0.4', 0.132825)):
+            for suffix in ('d0', 'd0.3'):
+                record = self.probes[f'ring-w{width}-{suffix}']
+                outer = next(e for w in record['top_wires'] for e in w['edges']
+                             if e['kind'] == 'Circle' and e['sweep_rad'] < 6.283)
+                hole = next(e for w in record['top_wires'] for e in w['edges']
+                            if e['kind'] == 'Circle' and 1.0 < e['radius_mm'] < 1.06)
+                excess = (math.dist(outer['center'], hole['center'])
+                          + hole['radius_mm'] - outer['radius_mm'])
+                self.assertAlmostEqual(excess, expected, delta=0.000001)
+
     def test_united_zone_polygon_does_not_describe_separate_pad_sheet(self):
         for suffix in ('d0', 'd0.3'):
             record = self.probes[f'zone-solid-{suffix}']

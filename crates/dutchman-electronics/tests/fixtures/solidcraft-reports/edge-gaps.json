@@ -1,0 +1,38 @@
+{
+  "bodies": [
+    {
+      "name": "All Features",
+      "closed": true,
+      "faces": 29,
+      "kernel": {
+        "edges": 114,
+        "faces": 42,
+        "shells": 1,
+        "vertices": 76
+      },
+      "volume_mm3": 10479.36717407734,
+      "notes": []
+    }
+  ],
+  "timeline": [
+    {
+      "error": null,
+      "id": 3,
+      "ms": 0.372095,
+      "name": "All Features",
+      "rolled_back": false,
+      "suppressed": false,
+      "type": "BaseFeature",
+      "warning": "solid 'All Features': needs repair before it can be modelled: SMLib's check fails it: 32 failed tests: SmBrep::Test #0 Bad Gap: Edge/Vertex gap across Edgeuse start larger than tol (\u00d78); SmBrep::Test #1 Bad Gap: Vertex/Face gap across Edgeuse start larger than tol (\u00d78); SmBrep::Test #2 Bad Gap: Edge/Vertex gap across Edgeuse end larger than tol (\u00d78); SmBrep::Test #3 Bad Gap: Vertex/Face gap across Edgeuse end larger than tol (\u00d78)"
+    }
+  ],
+  "total": {
+    "area_mm2": 14471.610147097537,
+    "edges": 62,
+    "faces": 29,
+    "mass_g": 13.51838365455977,
+    "open_bodies_skipped": 0,
+    "vertices": 50,
+    "volume_mm3": 10479.36717407734
+  }
+}
