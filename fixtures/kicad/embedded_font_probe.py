@@ -47,7 +47,7 @@ if __name__ == '__main__':
              '(stroke (width 0.1) (type default)) (fill no) (layer "Edge.Cuts"))']
     rows = [CC0, '', 'embedded-font-probe: our controlled DejaVu Sans Mono sweep.',
             'Regular/bold fonts are embedded from embedded-font.',
-            'Italic requests the same family; its resolved KiCad face remains unverified.',
+            'Italic requests the same family; KiCad applies a synthetic 12 degree oblique to regular.',
             'Fonts retain LICENSE-DejaVu.txt, not CC0.',
             'All coordinates in mm, Y down. Outline (100,100)-(220,420); thickness 1.6.',
             'Each glyph is left aligned, vertically centered, unrotated on F.SilkS.',
