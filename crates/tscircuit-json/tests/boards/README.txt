@@ -25,3 +25,6 @@ four-layer         50 x 30, four copper layers; R1 and R2 as in traces-vias, one
 
 sync-project/entry.tsx and outside.ts: original source-input tracking fixtures, covered by
 this CC0 declaration. See sync-project/README.txt for dimensions.
+
+hostile-depth.json: we wrote 65 nested empty arrays (130 delimiters). This
+regression has no geometry and must be refused before constructing a JSON tree.
