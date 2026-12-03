@@ -5191,7 +5191,7 @@ fn bezier_paths_keep_the_step_circular_edge_counts() {
             "../../../kicad-pcb/tests/boards/bezier-step.kicad_pcb"
         ))
         .unwrap();
-    let (drawn, _) = overlays(&read.board, read.board.thickness, "Board");
+    let (drawn, _) = overlays(&read.board, read.board.thickness.unwrap_or(1.6), "Board");
     for kind in ["copper", "silkscreen"] {
         let ink = drawn
             .iter()
@@ -5230,7 +5230,7 @@ fn bezier_paths_match_measured_step_boundaries_within_one_micron() {
         "../../../kicad-pcb/tests/boards/bezier-step.edges.json"
     ))
     .unwrap();
-    let (drawn, _) = overlays(&read.board, read.board.thickness, "Board");
+    let (drawn, _) = overlays(&read.board, read.board.thickness.unwrap_or(1.6), "Board");
     let point = |p: &Value| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap());
     let distance = |p: (f64, f64), a: (f64, f64), b: (f64, f64)| {
         let d = (b.0 - a.0, b.1 - a.1);
