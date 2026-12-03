@@ -61,6 +61,11 @@ The "neutral board model" is plain Rust types in `crates/board-model`: outline, 
 
 Each further format is one new crate that fills the same model.
 
+Reader notes describe design information that the neutral model cannot retain:
+unsupported geometry, electrical grouping and rules, locked flags, and ignored
+Circuit JSON elements. File identifiers and other bookkeeping do not create notes.
+See the [reader loss audit](docs/reader-loss-audit.md).
+
 
 When drilled holes surround an island of laminate, we keep that island as a
 separate exact substrate solid. For a merged opening containing a slot or square,

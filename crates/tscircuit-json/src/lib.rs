@@ -22,6 +22,7 @@ use board_model::{
 use serde_json::Value;
 
 mod alphabet;
+mod loss;
 
 /// The most elements one file may hold before it is refused as hostile.
 const MAX_ELEMENTS: usize = 2_000_000;
@@ -346,6 +347,8 @@ impl Reader {
                 .collect::<Vec<_>>()
         };
 
+        self.notes.extend(loss::notes(elements));
+
         // The board.
         let boards = of("pcb_board");
         let board = boards
@@ -493,7 +496,8 @@ impl Reader {
                 continue;
             };
             match kind {
-                "pcb_board" | "pcb_port" => {}
+                "pcb_board" => {}
+                "pcb_port" => {}
                 "pcb_hole" => match hole_contour(e, 0.0) {
                     Some(c) => {
                         cutouts.push(c);
@@ -645,6 +649,7 @@ impl Reader {
                     let designator =
                         text(e, "source_component_id").and_then(|s| names.get(s).copied());
                     let Some(designator) = designator else {
+                        self.skip("pcb_component elements without a named source component");
                         // Vias and other placed items carry a pcb_component without a name.
                         continue;
                     };
@@ -702,7 +707,10 @@ impl Reader {
                     }
                 }
                 k if k.starts_with("pcb_") => self.skip(&format!("{k} elements (not read yet)")),
-                _ => {}
+                k if k == "cad_component"
+                    || k.starts_with("source_")
+                    || k.starts_with("schematic_") => {}
+                _ => self.skip(&format!("{kind} elements (not part of the board model)")),
             }
         }
 
