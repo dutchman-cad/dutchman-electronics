@@ -117,6 +117,7 @@ impl InputFormat for CircuitJson {
         if bytes.len() > MAX_INPUT_BYTES {
             return Err(ReadError::TooLarge { bytes: bytes.len() });
         }
+        board_model::input_limits::check_json(bytes)?;
         let value: Value = serde_json::from_slice(bytes)
             .map_err(|e| ReadError::Invalid(format!("not JSON: {e}")))?;
         let elements = value
