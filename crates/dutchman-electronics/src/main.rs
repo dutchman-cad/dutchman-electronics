@@ -37,7 +37,7 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
        dutchman-electronics detect <file> [--json]
        dutchman-electronics read <board.PcbDoc|board.kicad_pcb|project.PrjPcb> --out <dir> [--json]
                                 [--param NAME=VALUE]... [--board NAME] [--project FILE]
-                                [--models <dir>]... [--copper outer|all]
+                                [--models <dir>]... [--accept-model FORMAT]... [--copper outer|all]
                                 [--bodies file|standard] [--mask conformal|flat] [--variant NAME]
                                 [--tscircuit-mode follow-build|build] [--no-downloads]
                                 [--accept-overlay laminate]...
@@ -208,6 +208,7 @@ struct ReadArgs {
     mask: dutchman_electronics::overlay::Mask,
     /// Overlay kinds the loader accepts.
     accept: dutchman_electronics::package::Accept,
+    accept_models: dutchman_electronics::package::AcceptModels,
 }
 
 /// Parses the words after `read`, or says what is wrong.
@@ -255,6 +256,10 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
                     .next()
                     .and_then(|value| dutchman_electronics::package::Bodies::parse(value))
                     .ok_or("--bodies needs file or standard")?;
+            }
+            "--accept-model" => {
+                let format = rest.next().ok_or("--accept-model needs a format")?;
+                args.accept_models.accept(format)?;
             }
             "--accept-overlay" => {
                 let kind = rest.next().ok_or_else(|| {
@@ -328,6 +333,7 @@ fn read(args: &ReadArgs) -> ExitCode {
                 copper: args.copper,
                 bodies: args.bodies,
                 accept: args.accept,
+                accept_models: args.accept_models,
                 variant: args.variant.as_deref(),
                 variants: &input.variants,
                 system_paths: system.as_ref(),
@@ -531,6 +537,7 @@ mod tests {
                 bodies: dutchman_electronics::package::Bodies::Standard,
                 mask: dutchman_electronics::overlay::Mask::Conformal,
                 accept: dutchman_electronics::package::Accept { laminate: true },
+                accept_models: dutchman_electronics::package::AcceptModels::default(),
             }
         );
         Ok(())
@@ -563,5 +570,36 @@ mod tests {
         ] {
             assert!(read_args(words).is_err(), "{words:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod model_option_tests {
+    use super::*;
+
+    #[test]
+    fn model_acceptance_is_repeatable_and_validated() {
+        let parsed = read_args(&[
+            "board.PcbDoc",
+            "--out",
+            "out",
+            "--accept-model",
+            "sldprt",
+            "--accept-model",
+            "iges",
+            "--accept-model",
+            "sldprt",
+        ])
+        .unwrap();
+        let mut accepted = dutchman_electronics::package::AcceptModels::default();
+        accepted.accept("sldprt").unwrap();
+        accepted.accept("iges").unwrap();
+        assert_eq!(parsed.accept_models, accepted);
+        assert!(read_args(&["board.PcbDoc", "--out", "out", "--accept-model"]).is_err());
+        assert!(
+            read_args(&["board.PcbDoc", "--out", "out", "--accept-model", "unknown"])
+                .unwrap_err()
+                .contains("accepted formats")
+        );
     }
 }
