@@ -2077,7 +2077,9 @@ fn read_stack(
                     ),
                 }
             }
-            total += t;
+            if name.ends_with(".Cu") || name.ends_with(".Mask") || name.starts_with("dielectric") {
+                total += t;
+            }
             match name {
                 "F.Cu" => {
                     copper[0] = t;
@@ -2401,10 +2403,6 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
             );
         }
     }
-    r.tally.add(
-        Severity::Info,
-        "board(s) whose stack-up materials and copper weights were not read",
-    );
     let scope = Scope {
         title_block: title_block_variables(root),
         properties: root
@@ -2422,6 +2420,7 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
     let variants = board_variants(root, &r.variant_entries, &mut r.tally);
     let mut appearance_notes = Vec::new();
     let appearance = crate::appearance::read(root, &mut appearance_notes);
+    crate::stackup::read(root, &mut appearance_notes);
     let mut notes = r.tally.into_notes();
     notes.extend(appearance_notes);
     notes.extend(resolver.notes());
