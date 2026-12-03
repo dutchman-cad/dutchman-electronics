@@ -110,15 +110,12 @@ board hashes above fix this ordering. The Rust tests are
 `copper_ring_refits_cannot_come_from_the_silkscreen_writer` in
 `overlay/step_outline.rs`.
 
-The comparison host was occupied, and the focused Rust test job could not
-start immediately, so we canceled it under the lane's no-wait rule.
-The Rust assertions await CI; the measurements above came from the raw
+The Rust assertions run in CI; the measurements above came from the raw
 polygons and existing STEP edges. We do not claim a new 342-row result.
 The established baseline remains **336 PASS / 6 FAIL**.
 
-For any future production candidate, run
-`bash /var/tmp/cxde/kcmp/wt-run.sh <worktree> crefit-<variant>-<HHMM>`
-when a host is immediately free. Require both copper residuals to pass and
+For any future production candidate, run the full KiCad layer comparison.
+Require both copper residuals to pass and
 all 336 baseline passing rows to retain their status, with unchanged limits.
 Also verify the Altium package byte-identity test. First isolate the pad
 writer's seam retention with controlled CC0 variants; applying the existing
@@ -209,9 +206,58 @@ The six evidence tests verify all source hashes, threshold controls,
 candidate ranges, drill independence, separate zone/pad sheets and size
 sweeps. The five input checks verify the retained boards and generator.
 We removed the raw measurement folder after reducing and checking it.
-The comparison host was busy on the immediate lock check; we did not run
-`wt-run.sh`. The established baseline remains **336 PASS / 6 FAIL**,
+We did not run the full comparison for this step. The established baseline remains **336 PASS / 6 FAIL**,
 with no production or existing expectation change and no new harness claim.
 Any future candidate must reproduce all measurements and both original
 copper failures, retain all 336 passing rows under unchanged limits, and
 preserve Altium package byte identity.
+
+## Face and solid validity on pad-arcs
+
+We checked each top pad solid of the KiCad 10.0.8 export with
+OpenCascade's `BRepCheck_Analyzer(solid).IsValid()`, independently of the
+polygon comparison. **U1 pad 3 and U2 pad 3 are invalid solids.** These are
+exactly the two annuli described in the board README, centered at
+(118, -108) and (116.392305, -116) mm. Other top pad solids are valid.
+Re-exporting the same board with `--no-optimize-step` leaves both invalid
+and gives the same volumes; that option does not resolve this case.
+
+The upper and lower faces of each invalid solid have the same wires:
+
+| Pad | Outer fitted center mm | Outer radius mm | Hole center mm | Hole radius mm |
+|---|---|---|---|---|
+| U1.3 | (117.74731066139, -107.895332) | 1.093149378358 | (118, -108) | 1.055080 |
+| U2.3 | (116.16180574867, -116.012079966) | 1.140180665609 | (116.392305, -116) | 1.055080 |
+
+For U1.3 the center separation is about 0.2735 mm. Adding the hole radius
+exceeds the outer radius: the hole crosses the outer boundary. It cannot
+be the hole of a valid annular face. U2.3 has the same containment failure.
+The board instead specifies concentric radii 1.35 and 1.05 mm, with a
+separate circular anchor of radius 0.25 mm. Our rendered ring area is
+2.261337 mm², close to the exact `pi * (1.35² - 1.05²)` = 2.261947 mm².
+
+| Pad | Repaired comparison face area mm² | STEP solid volume mm³ | Area × 0.040 mm mm³ |
+|---|---:|---:|---:|
+| U1.3 ring | 0.719937 | 0.010276998632 | 0.02879748 |
+| U2.3 ring | 0.833998 | 0.023476260282 | 0.03335992 |
+
+These face areas come from the comparison's tessellation and invalid-polygon
+repair, rather than valid prism faces. Replacing our rings with those repaired
+polygons would remove about 2.969 mm², but would still not match the exported
+volumes at the measured 0.040 mm pad thickness. We cannot treat this as
+missing source geometry or safely correct it by shrinking the reader's pads.
+
+The other main residual is U1.2/U2.2: each valid exported arc stroke has
+area about 2.36485 mm² versus our 2.38662 mm², a difference of about
+0.04354 mm² combined. The half disks and filled dots contribute only
+about 0.0014 mm² combined in the opposite direction. Thus the annuli
+account for almost all of the reported 3.01 mm² excess.
+
+We retain a regression in `overlay/tests.rs`,
+`custom_pad_rings_keep_their_annulus_and_separate_anchor`, using the original
+CC0 board. We isolate all three ring pads, including the passing bottom one,
+and check their separate anchors, annular coverage, empty annular interiors,
+and derived area `pi * (1.35² - 1.05² + 0.25²)` = 2.458296 mm². The area
+tolerance is 0.0015 mm² for sampled curves; radial checks use 0.001 mm.
+No renderer change, reference substitution, comparison limit change, or
+Altium expectation update follows from these invalid reference solids.

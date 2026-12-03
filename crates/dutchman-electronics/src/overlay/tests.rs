@@ -5331,3 +5331,46 @@ fn custom_half_disk_mask_rims_match_step_faces() {
         }
     }
 }
+
+#[cfg(feature = "kicad")]
+#[test]
+fn custom_pad_rings_keep_their_annulus_and_separate_anchor() {
+    use board_model::InputFormat;
+    let outcome = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/pad-arcs.kicad_pcb"
+        ))
+        .unwrap();
+    // README: a radius-1.2 circle stroked at width 0.3, plus a diameter-0.5
+    // anchor. The anchor is disconnected from the annulus. Rotation cannot
+    // change these radii or their combined area.
+    let expected = std::f64::consts::PI * (1.35_f64.powi(2) - 1.05_f64.powi(2) + 0.25_f64.powi(2));
+    for (center, side) in [
+        (p(118.0, -108.0), "top"),
+        (p(116.392305, -116.0), "top"),
+        (p(138.0, -108.0), "bottom"),
+    ] {
+        let mut isolated = outcome.board.clone();
+        isolated.copper.retain(|item| {
+            matches!(item, CopperItem::PolygonPad { at, .. }
+                if (at.x - center.x).hypot(at.y - center.y) < 0.000001)
+        });
+        assert_eq!(isolated.copper.len(), 1);
+        isolated.graphics.clear();
+        isolated.texts.clear();
+        let (list, _) =
+            super::kicad_overlays(&isolated, &[], 1.6, "Board", Copper::Outer, Mask::Conformal);
+        let copper = named(&list, &format!("Copper {side}"));
+        assert_eq!(copper["areas"].as_array().unwrap().len(), 2);
+        // The sampled circular boundaries lose at most 0.0015 mm2 here.
+        assert!((area(copper) - expected).abs() < 0.0015);
+        assert!(covers(copper, center.x, center.y));
+        for angle in 0..36 {
+            let (s, c) = (f64::from(angle) * 10.0).to_radians().sin_cos();
+            assert!(covers(copper, center.x + 1.2 * c, center.y + 1.2 * s));
+            assert!(!covers(copper, center.x + 0.7 * c, center.y + 0.7 * s));
+            assert!(!covers(copper, center.x + 1.351 * c, center.y + 1.351 * s));
+            assert!(covers(copper, center.x + 1.051 * c, center.y + 1.051 * s));
+        }
+    }
+}
