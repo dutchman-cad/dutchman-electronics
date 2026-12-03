@@ -15,8 +15,12 @@
 //! ([`board_model::CopperItem::Region`]), inner layers in `L` order; the legend as silkscreen
 //! areas; the solder mask as mask openings; the holes from the drill files, round and slotted,
 //! plated or not, blind and buried spans included; thickness, stack-up, finish and colors from the
-//! job file. Dark and clear polarity, negative layers, step-and-repeat and block apertures are
-//! resolved into plain areas. Paste, drill maps and other roles are left out with a note.
+//! job file. A drill file's round hole is square where an X2 drill file of the same plating
+//! (`.FileFunction` `Plated` or `NonPlated`) flashes a square rectangle aperture at its centre with
+//! a side of the hole's diameter, both within the coarser of the two files' coordinate steps; a
+//! flash that matches no hole so is named in an Info note, and a set with no X2 drill file says
+//! that square holes read as round. Dark and clear polarity, negative layers, step-and-repeat and
+//! block apertures are resolved into plain areas. Paste and other roles are left out with a note.
 
 mod aperture;
 mod assemble;
