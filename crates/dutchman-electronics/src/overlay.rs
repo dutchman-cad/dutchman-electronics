@@ -2229,7 +2229,10 @@ fn overlays_with_system_fonts_and_budget(
                     &united,
                     false,
                     &MultiPolygon::new(Vec::new()),
-                    &geometry,
+                    // Paths retain the measured Bezier outline on every layer,
+                    // including copper. Coarser chords can erase short circle runs
+                    // during union and exceed the one-micron boundary budget.
+                    &Geometry::for_format(true, false),
                 )
             }));
             match outlined {

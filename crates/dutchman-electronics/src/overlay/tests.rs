@@ -5657,28 +5657,29 @@ fn bezier_paths_keep_the_step_circular_edge_counts() {
             "../../../kicad-pcb/tests/boards/bezier-step.kicad_pcb"
         ))
         .unwrap();
-    let (drawn, _) = overlays(&read.board, read.board.thickness.unwrap_or(1.6), "Board");
-    for kind in ["copper", "silkscreen"] {
-        let ink = drawn
-            .iter()
-            .find(|o| o["kind"] == kind && o["side"] == "top")
-            .unwrap();
-        for (row, expected) in [11, 11, 12, 6, 8, 10, 2, 2].into_iter().enumerate() {
-            let y = -(105.0 + 18.0 * row as f64);
-            let area = ink["areas"]
-                .as_array()
-                .unwrap()
+    for (drawn, _) in bezier_policy_drawings(&read.board) {
+        for kind in ["copper", "silkscreen"] {
+            let ink = drawn
                 .iter()
-                .find(|a| {
-                    let pts = a["outer"].as_array().unwrap();
-                    pts.iter().all(|p| (p[1].as_f64().unwrap() - y).abs() < 7.0)
-                })
+                .find(|o| o["kind"] == kind && o["side"] == "top")
                 .unwrap();
-            assert_eq!(
-                area["outer_arcs"].as_array().unwrap().len(),
-                expected,
-                "{kind} row {row}"
-            );
+            for (row, expected) in [11, 11, 12, 6, 8, 10, 2, 2].into_iter().enumerate() {
+                let y = -(105.0 + 18.0 * row as f64);
+                let area = ink["areas"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|a| {
+                        let pts = a["outer"].as_array().unwrap();
+                        pts.iter().all(|p| (p[1].as_f64().unwrap() - y).abs() < 7.0)
+                    })
+                    .unwrap();
+                assert_eq!(
+                    area["outer_arcs"].as_array().unwrap().len(),
+                    expected,
+                    "{kind} row {row}"
+                );
+            }
         }
     }
 }
@@ -5696,7 +5697,6 @@ fn bezier_paths_match_measured_step_boundaries_within_one_micron() {
         "../../../kicad-pcb/tests/boards/bezier-step.edges.json"
     ))
     .unwrap();
-    let (drawn, _) = overlays(&read.board, read.board.thickness.unwrap_or(1.6), "Board");
     let point = |p: &Value| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap());
     let distance = |p: (f64, f64), a: (f64, f64), b: (f64, f64)| {
         let d = (b.0 - a.0, b.1 - a.1);
@@ -5709,85 +5709,107 @@ fn bezier_paths_match_measured_step_boundaries_within_one_micron() {
         .clamp(0.0, 1.0);
         (p.0 - a.0 - t * d.0).hypot(p.1 - a.1 - t * d.1)
     };
-    for (row, edges) in reference.as_array().unwrap().iter().enumerate() {
-        let mut theirs = Vec::new();
-        for e in edges.as_array().unwrap() {
-            let a = point(&e["p"]);
-            let b = point(&e["q"]);
-            if let Some(radius) = e["radius"].as_f64() {
-                let c = point(&e["center"]);
-                let start = (a.1 - c.1).atan2(a.0 - c.0);
-                let end = (b.1 - c.1).atan2(b.0 - c.0);
-                let positive = (end - start).rem_euclid(std::f64::consts::TAU);
-                let sweep = e["sweep"].as_f64().unwrap();
-                let signed = if (positive - sweep).abs() < 1e-5 {
-                    sweep
-                } else {
-                    -sweep
-                };
-                // Sagitta <= 0.00001 mm, derived from r*(1-cos(step/2)).
-                let n = (sweep / (2.0 * (1.0 - 0.00001 / radius).clamp(-1.0, 1.0).acos()))
-                    .ceil()
-                    .max(1.0) as usize;
-                let mut last = None;
-                for i in 0..=n {
-                    let t = start + signed * i as f64 / n as f64;
-                    let current = (c.0 + radius * t.cos(), c.1 + radius * t.sin());
-                    if let Some(previous) = last {
-                        theirs.push((previous, current));
+    for (drawn, _) in bezier_policy_drawings(&read.board) {
+        for (row, edges) in reference.as_array().unwrap().iter().enumerate() {
+            let mut theirs = Vec::new();
+            for e in edges.as_array().unwrap() {
+                let a = point(&e["p"]);
+                let b = point(&e["q"]);
+                if let Some(radius) = e["radius"].as_f64() {
+                    let c = point(&e["center"]);
+                    let start = (a.1 - c.1).atan2(a.0 - c.0);
+                    let end = (b.1 - c.1).atan2(b.0 - c.0);
+                    let positive = (end - start).rem_euclid(std::f64::consts::TAU);
+                    let sweep = e["sweep"].as_f64().unwrap();
+                    // Rounded endpoints can put a nearly semicircular cap on either
+                    // side of pi. Choose the direction closest to the measured sweep.
+                    let negative = std::f64::consts::TAU - positive;
+                    let signed = if (positive - sweep).abs() <= (negative - sweep).abs() {
+                        sweep
+                    } else {
+                        -sweep
+                    };
+                    // Sagitta <= 0.00001 mm, derived from r*(1-cos(step/2)).
+                    let n = (sweep / (2.0 * (1.0 - 0.00001 / radius).clamp(-1.0, 1.0).acos()))
+                        .ceil()
+                        .max(1.0) as usize;
+                    let mut last = None;
+                    for i in 0..=n {
+                        let t = start + signed * i as f64 / n as f64;
+                        let current = (c.0 + radius * t.cos(), c.1 + radius * t.sin());
+                        if let Some(previous) = last {
+                            theirs.push((previous, current));
+                        }
+                        last = Some(current);
                     }
-                    last = Some(current);
+                } else {
+                    theirs.push((a, b));
                 }
-            } else {
-                theirs.push((a, b));
             }
-        }
-        for kind in ["copper", "silkscreen"] {
-            let shift = if kind == "copper" { 40.0 } else { 0.0 };
-            let ink = drawn
-                .iter()
-                .find(|o| o["kind"] == kind && o["side"] == "top")
-                .unwrap();
-            let y = -(105.0 + 18.0 * row as f64);
-            let area = ink["areas"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|a| {
-                    a["outer"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .all(|p| (point(p).1 - y).abs() < 7.0)
-                })
-                .unwrap();
-            let points: Vec<_> = area["outer"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|p| {
-                    let (x, y) = point(p);
-                    (x + shift, y)
-                })
-                .collect();
-            let ours: Vec<_> = points
-                .iter()
-                .zip(points.iter().cycle().skip(1))
-                .map(|(a, b)| (*a, *b))
-                .collect();
-            for (source, target) in [(&ours, &theirs), (&theirs, &ours)] {
-                let error = source
+            for kind in ["copper", "silkscreen"] {
+                let shift = if kind == "copper" { 40.0 } else { 0.0 };
+                let ink = drawn
                     .iter()
-                    .flat_map(|&(a, b)| [a, ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0), b])
-                    .map(|p| {
-                        target
+                    .find(|o| o["kind"] == kind && o["side"] == "top")
+                    .unwrap();
+                let y = -(105.0 + 18.0 * row as f64);
+                let area = ink["areas"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|a| {
+                        a["outer"]
+                            .as_array()
+                            .unwrap()
                             .iter()
-                            .map(|&(a, b)| distance(p, a, b))
-                            .fold(f64::INFINITY, f64::min)
+                            .all(|p| (point(p).1 - y).abs() < 7.0)
                     })
-                    .fold(0.0, f64::max);
-                assert!(error <= 0.001, "{kind} row {row}: {error}");
+                    .unwrap();
+                let points: Vec<_> = area["outer"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| {
+                        let (x, y) = point(p);
+                        (x + shift, y)
+                    })
+                    .collect();
+                let ours: Vec<_> = points
+                    .iter()
+                    .zip(points.iter().cycle().skip(1))
+                    .map(|(a, b)| (*a, *b))
+                    .collect();
+                for (source, target) in [(&ours, &theirs), (&theirs, &ours)] {
+                    let error = source
+                        .iter()
+                        .flat_map(|&(a, b)| [a, ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0), b])
+                        .map(|p| {
+                            target
+                                .iter()
+                                .map(|&(a, b)| distance(p, a, b))
+                                .fold(f64::INFINITY, f64::min)
+                        })
+                        .fold(0.0, f64::max);
+                    assert!(error <= 0.001, "{kind} row {row}: {error}");
+                }
             }
         }
     }
+}
+
+#[cfg(feature = "kicad")]
+fn bezier_policy_drawings(board: &Board) -> Vec<(Vec<Value>, Vec<Value>)> {
+    let thickness = board.thickness.unwrap_or(1.6);
+    let mut drawings = vec![overlays(board, thickness, "Board")];
+    for mask in [Mask::Conformal, Mask::Flat] {
+        drawings.push(super::kicad_overlays(
+            board,
+            &[],
+            thickness,
+            "Board",
+            Copper::All,
+            mask,
+        ));
+    }
+    drawings
 }
