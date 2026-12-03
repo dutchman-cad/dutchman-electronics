@@ -25,9 +25,6 @@ use crate::padshape;
 use crate::sexpr::Node;
 use crate::text_vars::{Fields, Resolver, Scope, Variables};
 
-/// The first board file version written by KiCad 9. Older files get a note instead of a guess.
-pub const FIRST_SUPPORTED_VERSION: u64 = 20_241_229;
-
 /// The name the model gives the one layer that through-hole pads sit on.
 const ALL_COPPER: &str = "*.Cu";
 
@@ -66,6 +63,60 @@ impl Tally {
                 },
             })
             .collect()
+    }
+}
+
+/// Count editor and electrical data separately from the geometry it accompanies.
+fn audit_metadata(node: &Node, tally: &mut Tally) {
+    if node.has_flag("locked") || node.child("locked").is_some() {
+        tally.add(
+            Severity::Info,
+            "locked flag(s) (editor state is not retained)",
+        );
+    }
+    if node.head() == Some("net_tie_pad_groups") {
+        for _ in node.args() {
+            tally.add(
+                Severity::Info,
+                "net-tie pad group(s) (electrical grouping is not retained)",
+            );
+        }
+    }
+    for item in node.args() {
+        match item.head() {
+            Some(
+                "solder_paste_margin"
+                | "solder_paste_margin_ratio"
+                | "clearance"
+                | "zone_connect"
+                | "thermal_width"
+                | "thermal_gap"
+                | "teardrops"
+                | "remove_unused_layers"
+                | "keep_end_layers",
+            ) => tally.add(
+                Severity::Info,
+                format!(
+                    "{} field(s) (source metadata is not retained)",
+                    item.head().unwrap_or_default()
+                ),
+            ),
+            Some("duplicate_pad_numbers_are_jumpers")
+                if matches!(node.head(), Some("footprint" | "module")) =>
+            {
+                tally.add(
+                    Severity::Info,
+                    format!(
+                        "{} footprint setting(s) (source metadata is not retained)",
+                        item.head().unwrap_or_default()
+                    ),
+                )
+            }
+            _ => {}
+        }
+        if item.head().is_some() {
+            audit_metadata(item, tally);
+        }
     }
 }
 
@@ -1057,7 +1108,13 @@ impl Reader {
         }
         let mut filled = 0usize;
         for fp in n.children("filled_polygon") {
-            let Some(layer_name) = fp.child("layer").and_then(|l| l.str_at(0)) else {
+            let Some(layer_name) = fp
+                .child("layer")
+                .or_else(|| n.child("layer"))
+                .and_then(|l| l.str_at(0))
+            else {
+                self.tally
+                    .add(Severity::Dropped, "zone fill(s) without a layer");
                 continue;
             };
             let Some(layer) = self.layer_index(layer_name) else {
@@ -1185,8 +1242,7 @@ impl Reader {
                 "pad" => self.pad(item, &frame, owner, footprint_margin),
                 "property" => {
                     // Every field that is shown is a text, through the same path as any other;
-                    // a hidden field is left out without a note (most footprints hide their
-                    // Datasheet and Description).
+                    // hidden fields retain their values for text resolution, without ink.
                     let hidden = item.has_flag("hide") || item.is_yes("hide");
                     if let (Some(spot), Some(text), false) =
                         (Self::text_spot(item), item.str_at(1), hidden)
@@ -1214,7 +1270,33 @@ impl Reader {
                     "footprint zone(s) omitted to match KiCad STEP export",
                 ),
                 "zone" => self.zone(item),
-                _ => {}
+                "at"
+                | "layer"
+                | "model"
+                | "attr"
+                | "variant"
+                | "solder_mask_margin"
+                | "net_tie_pad_groups"
+                | "duplicate_pad_numbers_are_jumpers"
+                | "embedded_fonts"
+                | "locked"
+                | "uuid"
+                | "tstamp"
+                | "path"
+                | "sheetname"
+                | "sheetfile"
+                | "descr"
+                | "tags"
+                | "solder_paste_margin"
+                | "solder_paste_margin_ratio"
+                | "clearance"
+                | "zone_connect"
+                | "thermal_width"
+                | "thermal_gap" => {}
+                other => self.tally.add(
+                    Severity::Dropped,
+                    format!("footprint item(s) of kind \"{other}\" (not read)"),
+                ),
             }
         }
 
@@ -2268,43 +2350,12 @@ pub fn read(
             absurd,
         );
     }
-    let version = root
-        .child("version")
-        .and_then(|v| v.num(0))
-        .map(|v| v as u64);
-    let generator_major = root
-        .child("generator_version")
-        .and_then(|v| v.str_at(0))
-        .and_then(|v| v.split('.').next())
-        .and_then(|v| v.parse::<u32>().ok());
     let name = root
         .child("title_block")
         .and_then(|t| t.child("title"))
         .and_then(|t| t.str_at(0))
         .unwrap_or("")
         .to_string();
-    let too_old = version.is_some_and(|v| v < FIRST_SUPPORTED_VERSION)
-        || generator_major.is_some_and(|m| m < 9);
-    if too_old || version.is_none() {
-        let what = match version {
-            Some(v) => format!(
-                "This board was saved by KiCad 8 or older (file version {v}). We read KiCad 9 and 10 boards: open it in KiCad 9 or 10, save it, and convert again."
-            ),
-            None => "This board file has no version, so we cannot tell which KiCad saved it. We read KiCad 9 and 10 boards: open it in KiCad 9 or 10, save it, and convert again.".to_string(),
-        };
-        return Ok(ReadOutcome {
-            board: Board {
-                name,
-                ..Board::default()
-            },
-            notes: vec![Note {
-                severity: Severity::Dropped,
-                message: what,
-            }],
-            ..ReadOutcome::default()
-        });
-    }
-
     let mut layers = read_layers(root);
     let (thickness, stack) = read_stack(root, &mut layers, &mut tally);
     let mut mapping_notes = Vec::new();
@@ -2372,6 +2423,7 @@ pub fn read(
         shown_layer_names: shown_layer_names(root),
         variant_entries: Vec::new(),
     };
+    audit_metadata(root, &mut r.tally);
     let mut font_notes = Vec::new();
     r.embedded = crate::fonts::read(root, &mut font_notes);
     r.fonts_unused = vec![true; r.embedded.len()];

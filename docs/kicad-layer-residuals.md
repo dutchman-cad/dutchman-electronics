@@ -1,5 +1,10 @@
 # Remaining KiCad STEP differences
 
+The table below records the five failures in the 342-row suite after the
+embedded-font correction. The later [expanded comparison](kicad-copper-rims.md#copper-comparison-results)
+adds six dimensions-and-tables failures, for **337 PASS / 11 FAIL over 348 rows**.
+Historical raw rim counts below precede projected copper-edge counting.
+
 We retain the failures below under the unchanged comparison limits. We summarize the layer comparison in [our layer measurements](kicad-layer-comparison.md). Distances include hole boundaries; coordinates use millimeters, X right and Y up. These measurements do not waive the remaining differences.
 
 | Board | Layer | Hausdorff mm | Net area difference % | Worst direction | Worst reference/package boundary points |
@@ -150,8 +155,9 @@ We now retain the existing ink writer's arc/line ownership through contour
 capture and bottom-worker transfer; see the
 [annotation audit](kicad-rim-count-audit.md#written-ink-edge-ownership-measurement-pending).
 This addresses annotation inference on already-written ink, without adding
-polygon refits or dropping valid rims at repeated pad heights. The comparison
-could not start immediately, so the counts above remain the last measured
-baseline: 45 circular-edge mismatches and 337 PASS / 5 FAIL area/distance
-rows. Updated counts, unchanged area/distance status, and Altium byte identity
-remain to be validated; we claim no measured reduction for this follow-up.
+polygon refits or dropping valid rims at repeated pad heights. This follow-up has no separate measured reduction. Its baseline was
+45 circular-edge mismatches and 337 PASS / 5 FAIL area/distance rows. The later
+[projected copper comparison](kicad-copper-rims.md#copper-comparison-results)
+records an expanded inventory of 348 rows: 337 PASS / 11 FAIL, including six
+dimensions-and-tables failures. That counting change preserves geometry and
+Altium byte identity; it does not isolate an ink-ownership improvement.

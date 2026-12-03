@@ -27,7 +27,49 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: python3 -m pip install -r tools/manifest-schema/requirements.txt
+      - run: python3 -m unittest discover -s tools/manifest-schema -p 'test_*.py' -v
+      - run: cargo build -p dutchman-electronics
+      - run: python3 tools/manifest-schema/check.py target/debug/dutchman-electronics
       - run: python3 -m unittest discover -s tools/layer-compare -p 'test_*.py' -v
+
+  kicad-layers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: cargo build --release -p dutchman-electronics
+      - run: python3 -m pip install cadquery-ocp==8.0.1.1.0 'shapely>=2,<3' numpy
+      - name: Prepare KiCad command-line exporter
+        run: |
+          mkdir -p kicad-results/bin
+          cat > kicad-results/bin/kicad-cli <<'SH'
+          #!/usr/bin/env bash
+          exec docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$PWD:$PWD" -w "$PWD" kicad/kicad:10.0 kicad-cli "$@"
+          SH
+          chmod +x kicad-results/bin/kicad-cli
+      - name: Compare every CC0 KiCad fixture
+        run: python3 tools/layer-compare/kicad_layers.py target/release/dutchman-electronics --kicad-cli "$PWD/kicad-results/bin/kicad-cli" --output kicad-results
+      - name: Publish comparison table
+        if: always()
+        run: |
+          if [ -f kicad-results/results.md ]; then
+            cat kicad-results/results.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kicad-layers
+          path: kicad-results
+          if-no-files-found: warn
 
   altium-bodies:
     runs-on: ubuntu-latest
@@ -41,6 +83,7 @@ jobs:
       - run: cargo build --release -p dutchman-electronics
       - run: python3 -m pip install cadquery-ocp==8.0.1.1.0 'shapely>=2,<3' numpy
       - run: python3 -m unittest discover -s tools/layer-compare -p 'test_*.py' -v
+      - run: cargo test -p dutchman-electronics --example altium-via-drills
       - run: cargo build --release -p dutchman-electronics --example altium-via-drills
       - name: Measure Altium board and component bodies
         run: python3 tools/layer-compare/altium_bodies.py target/release/dutchman-electronics --output altium-body-results --via-metadata target/release/examples/altium-via-drills

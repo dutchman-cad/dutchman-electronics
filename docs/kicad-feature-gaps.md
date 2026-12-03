@@ -35,20 +35,21 @@ the isolated Bezier controls below pass the stronger boundary and edge-count che
 |---|---|---|
 | Hatched B.Cu zone, thickness 0.5, gap 1, angle 45° | Saved fill read, including its holes and bridges; no hatch-specific drop | Filled area 155.7860677273865 mm²; bottom copper comparison passes as above |
 | Board keepout / rule area, no fill/tracks/vias | Dropped note: `1 keep-out zone(s) (they hold no copper)` | Rule outline has no STEP material; its exclusion is already in the saved fill |
-| Net tie group `1,2` | Both touching pad shapes read; group metadata is not retained or separately noted | Net-tie pads have the same physical geometry; no connectivity semantics in the neutral model |
+| Net tie group `1,2` | Both touching pad shapes read; group metadata receives a counted Info note | Net-tie pads have the same physical geometry; no connectivity semantics in the neutral model |
 | F/B.Fab and F/B.CrtYd footprint rectangles | Four counted Dropped notes, one per layer | Reference has no corresponding material; no physical geometry missing |
 | F.Paste-only SMD pad, diameter 3 | Dropped note: `1 pad(s) with no copper layer and no hole` | Paste-only area is 9*pi/4 = 7.068583471 mm²; STEP has no paste material |
 | NPTH with 3 mm copper and 1 mm drill | Copper annuli and hole read; no plating added | Annulus 2*pi mm² per side; no missing annulus or mask opening detected |
-| Locked rectangles and texts | Geometry retained; lock metadata omitted without a separate note | Lock does not change exported geometry |
-| Hidden footprint fields | Suppressed | No exported field geometry |
+| Locked rectangles and texts | Geometry retained; lock metadata receives a counted Info note | Lock does not change exported geometry |
+| Hidden footprint fields | Suppressed as saved; values used for text resolution without a loss note | No exported field geometry |
 | Board text visibility control `HIDDEN` | KiCad saves no hide flag for this board-text setting; the literal text remains visible | Both strings are exported; this is not evidence for hidden board-text support |
 | Mirrored multiline bold italic bottom text | Read, including saved 0.2 mm bold stroke | Bottom silk passes as above |
 | U1 without a model | Package Dropped note: `1 component(s) have no 3D model and are not in the package: U1` | No reference model exists; generic body inference remains outside this probe |
 | Default stack-up | Info: default stack-up assumed; materials/copper weights not read | Substrate top 1.51 mm; all six compared layer Z ranges match |
 
-The net-tie and lock metadata omissions are recorded here explicitly because the
-reader currently omits them without dedicated notes. They do not explain a STEP
-shape difference. We leave electrical-rule semantics for a separate model change.
+We count the one net-tie group and four locked objects as Info notes. They do not
+explain a STEP shape difference. We leave electrical-rule semantics for a separate
+model change. The [reader loss audit](reader-loss-audit.md) lists the record types
+and the deliberate exclusion of bookkeeping and hidden display fields.
 
 ## Baseline layer totals
 

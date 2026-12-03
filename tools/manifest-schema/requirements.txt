@@ -1,0 +1,2 @@
+# MIT; development-only Draft 2020-12 validation, without a runtime Rust dependency.
+jsonschema==4.23.0

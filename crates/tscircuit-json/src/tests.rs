@@ -1078,7 +1078,13 @@ fn brep_pours_keep_their_holes_and_arcs_and_an_uncovered_pour_is_bare() {
     // The uncovered pour is opened in the bottom mask.
     assert_eq!(o.board.mask_openings.len(), 1);
     assert_eq!(o.board.mask_openings[0].side, Side::Bottom);
-    assert!(!has_note(&o, "pcb_copper_pour"), "{:?}", o.notes);
+    assert!(
+        !o.notes
+            .iter()
+            .any(|n| n.severity == Severity::Dropped && n.message.contains("pcb_copper_pour")),
+        "{:?}",
+        o.notes
+    );
 }
 
 #[test]
@@ -1130,6 +1136,59 @@ fn wrl_uses_the_step_placement_frame_on_both_sides() {
         );
         assert!(!has_note(&wrl, "link only to a WRL"));
     }
+}
+
+#[test]
+fn source_records_and_unretained_fields_are_counted() {
+    let fixture = include_bytes!("../tests/boards/components.circuit.json");
+    let elements: Value = serde_json::from_slice(fixture).unwrap();
+    let elements = elements.as_array().unwrap();
+    let read = CircuitJson.read(fixture).unwrap();
+    {
+        let kind = "schematic_component";
+        let count = elements
+            .iter()
+            .filter(|e| text(e, "type") == Some(kind))
+            .count();
+        assert!(count > 0);
+        let prefix = format!("{count} ");
+        assert!(
+            read.notes
+                .iter()
+                .any(|n| n.message.starts_with(&prefix) && n.message.contains(kind)),
+            "{kind}: {:?}",
+            read.notes
+        );
+    }
+    assert!(!has_note(&read, "do_not_place (not retained"));
+    assert!(!has_note(&read, "partially represented"));
+    assert!(!has_note(&read, "source identifier field"));
+    let changed = with(
+        r#"{"type":"pcb_hole","hole_shape":"circle","hole_diameter":1,"x":0,"y":0,"clearance":0.2,"do_not_place":true}"#,
+    );
+    assert!(has_note(
+        &changed,
+        "1 pcb_hole field(s) clearance (not retained"
+    ));
+    assert!(has_note(
+        &changed,
+        "1 pcb_hole field(s) do_not_place (not retained"
+    ));
+}
+
+#[test]
+fn unknown_elements_and_unnamed_placements_are_not_silent() {
+    let read = with(
+        r#"{"type":"future_element"},{"type":"future_element"},{"type":"pcb_component","center":{"x":0,"y":0}}"#,
+    );
+    assert!(has_note(
+        &read,
+        "2 future_element elements (not part of the board model)"
+    ));
+    assert!(has_note(
+        &read,
+        "1 pcb_component elements without a named source component"
+    ));
 }
 
 #[test]

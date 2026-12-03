@@ -217,7 +217,10 @@ and pass `--via-metadata target/release/examples/altium-via-drills` to
 `altium_bodies.py`. It reads via identities from the neutral model; we never
 classify a pad hole as a via by diameter alone. Only absent reference via
 openings are omitted, with a note and coordinates. Raw measurements retain
-all holes. The normalized Altium comparison also checks Boolean differences
+all holes. The same example with `--square-pads` supplies square pad drill
+centers, sides and absolute rotations. We omit a matching square only when no
+reference opening intersects it, with a separate “square pad holes not in
+Altium's export” note. Round pads, slots and cutouts remain measured. The normalized Altium comparison also checks Boolean differences
 of placed solids when local model frames differ; original pose deltas remain
 in JSON. See the comparison document for the tolerances and first-run analysis.
 
@@ -296,3 +299,43 @@ and completed package counts, per-file diagnostics and defect totals by kind.
 The OCP comparison CI job runs the campaign and publishes `validity.json`;
 `test_validity.py` exercises independent boxes, cylinders, open shells, crossed
 wires, reversed orientation, tiny geometry and STEP unit declarations.
+
+## Every KiCad fixture
+
+```sh
+python3 tools/layer-compare/kicad_layers.py target/release/dutchman-electronics --output kicad-results
+```
+
+We discover `.kicad_pcb` files recursively in `crates/kicad-pcb/tests/boards`,
+not from a maintained board list. `kicad-exclusions.json` is the explicit
+exclusion list, keyed by relative fixture path with a nonempty explanation.
+It is currently empty: even known failures are measured. Stale exclusions,
+duplicate stems, and an empty fixture folder fail validation. We compare our
+CC0 fixtures only; open-hardware boards have a separate import check.
+
+We require KiCad CLI **10.0.8** and check its version before exporting. CI uses
+the existing `kicad/kicad:10.0` image family and rejects it if its CLI version
+changes; a newer exporter needs a separately reviewed measurement baseline.
+The reference options are `pcb export step --subst-models --no-dnp
+--include-tracks --include-pads --include-zones --include-silkscreen
+--include-soldermask`, plus `--include-inner-copper` for boards with inner
+layers. These are the same options as the single-board comparison. We keep
+companion project files in place for both writers, disable installed model
+and font lookup and downloads for our package, and request all copper and
+laminate. Old standalone text-variable measurements are not directly comparable.
+
+No KiCad reference STEP files are committed. We retain that practice: every
+reference is generated afresh, with its export command and logs saved alongside
+the package. `results.json` retains every board's rows/errors, version, counts
+and exclusions; `results.md` contains the complete table. Each board continues
+after conversion/export/measurement errors. Differences are measurements (exit
+0); errors return 2. CI uploads both reports and per-board inputs and prints the
+table in its summary. We do not update a historical results table without a run.
+
+`scripts/check-board-step.sh` already discovers boards using folder globs.
+Its independent expected KiCad body sizes now come from
+`scripts/kicad-step-sizes.json`, using each fixture README's outline dimensions
+and the dielectric/inner-copper thickness described in
+[stack-up measurements](../../docs/kicad-stackup.md). Unknown names fail instead
+of silently assuming 50 x 30 mm. The coverage test requires exactly one size
+entry per discovered fixture, including fixtures excluded from layer comparison.
