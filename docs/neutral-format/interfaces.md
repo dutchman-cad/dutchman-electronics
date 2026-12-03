@@ -46,6 +46,29 @@ crate in separately tested steps. Geometry and model crates never depend on the
 registry or CLI. Resource converters and source compilers are optional explicit
 integrations, not transitive requirements for reading a board.
 
+## Repository and packaging
+
+We start NAME as self-contained crates inside this repository, under their own
+top-level folder, before it has a repository of its own:
+
+- They depend on no Dutchman Electronics crate and no Dutchman code. The
+  dependency runs one way: Dutchman Electronics uses NAME through its public API
+  only, as any other application would.
+- They carry their own license file, README, documentation and tests, and build
+  and test on their own (`cargo test` in that folder alone passes).
+- Their names are neutral: no "Dutchman" in a crate, type, command or document
+  name. NAME and `name` remain placeholders until the name is chosen.
+- What is specific to the Dutchman CAD host stays in Dutchman Electronics: the
+  parts package and its manifest, the overlays for the CAD host, and the host
+  protocol. In the table above, `name-write-parts` is therefore a Dutchman
+  Electronics crate built on NAME, not part of NAME.
+
+At format 1.0, NAME moves to its own repository with its history, and Dutchman
+Electronics depends on a pinned released version, as Dutchman pins its mechanical
+CAD conversion library. Until then, a change to NAME and its use in Dutchman
+Electronics may land in one pull request, but NAME's tests must pass without
+Dutchman Electronics.
+
 ## CLI contract
 
 The following are proposed commands, not commands available today:

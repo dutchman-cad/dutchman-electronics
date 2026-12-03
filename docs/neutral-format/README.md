@@ -18,7 +18,7 @@ The first implementation follows only after review, one milestone at a time.
 | [Board model](model.md) | Layers, stackup, geometry, design objects, coordinates, and schematic links |
 | [Document and fidelity](document.md) | Serialization, schema, versions, migrations, validation, and loss notes |
 | [Formats and sources](formats.md) | Current readers, candidate sources to check, writers, and clean-room limits |
-| [Library and CLI](interfaces.md) | Public boundaries, commands, reports, license, and 3D output |
+| [Library and CLI](interfaces.md) | Public boundaries, repository and packaging, commands, reports, license, and 3D output |
 | [Delivery and acceptance](plan.md) | Build order, round-trip equality, and independent export comparisons |
 
 ## Design principles
