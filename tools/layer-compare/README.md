@@ -243,3 +243,43 @@ can accept a nearly round oval, and misses partial arcs and rounded corners.
 It is neither an additional edge count nor part of `rim_ok`. We never promote
 such rings to circular edges. Area, boundary distance, height, and volume rules
 are unchanged. See [the measured copper audit](../../docs/kicad-copper-rims.md).
+
+## Every KiCad fixture
+
+```sh
+python3 tools/layer-compare/kicad_layers.py target/release/dutchman-electronics --output kicad-results
+```
+
+We discover `.kicad_pcb` files recursively in `crates/kicad-pcb/tests/boards`,
+not from a maintained board list. `kicad-exclusions.json` is the explicit
+exclusion list, keyed by relative fixture path with a nonempty explanation.
+It is currently empty: even known failures are measured. Stale exclusions,
+duplicate stems, and an empty fixture folder fail validation. We compare our
+CC0 fixtures only; open-hardware boards have a separate import check.
+
+We require KiCad CLI **10.0.8** and check its version before exporting. CI uses
+the existing `kicad/kicad:10.0` image family and rejects it if its CLI version
+changes; a newer exporter needs a separately reviewed measurement baseline.
+The reference options are `pcb export step --subst-models --no-dnp
+--include-tracks --include-pads --include-zones --include-silkscreen
+--include-soldermask`, plus `--include-inner-copper` for boards with inner
+layers. These are the same options as the single-board comparison. We keep
+companion project files in place for both writers, disable installed model
+and font lookup and downloads for our package, and request all copper and
+laminate. Old standalone text-variable measurements are not directly comparable.
+
+No KiCad reference STEP files are committed. We retain that practice: every
+reference is generated afresh, with its export command and logs saved alongside
+the package. `results.json` retains every board's rows/errors, version, counts
+and exclusions; `results.md` contains the complete table. Each board continues
+after conversion/export/measurement errors. Differences are measurements (exit
+0); errors return 2. CI uploads both reports and per-board inputs and prints the
+table in its summary. We do not update a historical results table without a run.
+
+`scripts/check-board-step.sh` already discovers boards using folder globs.
+Its independent expected KiCad body sizes now come from
+`scripts/kicad-step-sizes.json`, using each fixture README's outline dimensions
+and the dielectric/inner-copper thickness described in
+[stack-up measurements](../../docs/kicad-stackup.md). Unknown names fail instead
+of silently assuming 50 x 30 mm. The coverage test requires exactly one size
+entry per discovered fixture, including fixtures excluded from layer comparison.
