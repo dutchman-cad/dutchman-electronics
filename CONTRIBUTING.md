@@ -11,7 +11,7 @@ An Altium `.PcbDoc` file is a box with labeled drawers inside (a "container"). E
 3. turn that into Rust code that fills a simple "board model",
 4. let Dutchman turn the board model into a SolidCraft design.
 
-You are the one who can make the test boards and say what they should look like. The AI writes most of the code from what you find. That is a real division of labour.
+You are the one who can make the test boards and say what they should look like. The AI writes most of the code from what you find. That is a real division of labor.
 
 ## What you need (once, about 20 minutes)
 
@@ -23,6 +23,9 @@ You are the one who can make the test boards and say what they should look like.
 ## Build and test
 
 In the project folder:
+
+Check local documentation links with `cargo test -p dutchman-electronics --test doc_links`.
+This checks paths and Markdown heading anchors without network access.
 
 ```sh
 cargo build                 # compiles everything
@@ -36,7 +39,9 @@ Run `cargo test` and `cargo clippy` before every pull request. The same checks r
 
 ## Make a test board (the most useful thing you can do)
 
-The rule: **only boards you designed yourself, for testing. Never a customer's board, an employer's board, or anything under an NDA.** If you are not sure it is yours to share, it is not a test board.
+The rule for original fixtures: **only boards you designed yourself, for testing. Never a customer's board, an employer's board, or anything under an NDA.**
+The separate [open-hardware policy](#open-hardware-boards-made-by-others-kicad)
+applies to licensed third-party KiCad boards. If you are not sure it is yours to share, it is not a test board.
 
 Make boards that are as small and boring as possible, one new thing at a time:
 
@@ -185,7 +190,7 @@ Keep one topic per pull request. Small is good.
 - **Clean-room.** We learn the format only from public information and from files you made. Read [LEGAL.md](LEGAL.md) before working on a reader: it lists the allowed and forbidden sources (no Altium SDK or scripting docs for reader code, no decompiled programs, no NDA material, no GPL code such as KiCad's Altium importer). A pull request that changes a reader carries the provenance sentence from LEGAL.md (a box in the pull-request template; CI checks it).
 - **A bad file must never crash the program.** It returns an error with a clear message.
 - **Every change has a test.**
-- **English** for code, comments and messages.
+- **American English** for code, comments and messages.
 
 ## Getting stuck
 

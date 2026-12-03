@@ -1,0 +1,67 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We made this board with fixtures/kicad/build_bezier_step.py from published
+s-expression syntax. KiCad 10.0.8 exported STEP with tracks, pads, zones, silk
+and mask enabled, default origin and optimization. No external models or fonts.
+
+Outline (100,90)-(180,240), 80 x 150 mm, thickness 1.6, two copper layers.
+Page mm, Y down. Each row has an identical cubic on F.Cu at X=110 and F.SilkS
+at X=150. Origin Y=105+18*i. Four control offsets and stroke widths:
+0 sweep: (0,0),(4,-6),(8,6),(12,0); width .2.
+1 thin: same points; width .1. Only width changes.
+2 wide: same points; width .8. Only width changes.
+3 small: (0,0),(1,-1.5),(2,1.5),(3,0); width .2. Quarter scale.
+4 large: (0,0),(8,-12),(16,12),(24,0); width .2. Double scale.
+5 arch: (0,0),(0,-6),(12,-6),(12,0); width .2. No inflection.
+6 shallow: (0,0),(4,-.3),(8,.3),(12,0); width .2. Reduced curvature.
+7 line: (0,0),(4,0),(8,0),(12,0); width .2. Zero curvature control.
+
+Derivation from the board and KiCad tool measurements:
+For Bernstein cubic B(t), v=B'(t), a=B''(t), the forward parameter step is
+h=sqrt(8*0.005*|v|/|v cross a|), limited to 1-t. Evaluate m=B(t+h/2) and its
+tangent v_m. Retain m if the larger endpoint distance to this tangent,
+|(B(s)-m) cross v_m|/|v_m| for s=t,t+h, exceeds 0.005 mm. Keep B(t+h) and
+repeat. Round points to 0.000001 mm. This reproduces every measured point
+below to one nanometer. Neither parameter steps nor chord lengths are uniform.
+
+Sweep: v(0)=(12,-18), a(0)=(0,108), cross magnitude 1296. Therefore
+h=sqrt(.04*sqrt(468)/1296)=0.0258397887112391. Retained midpoint and endpoint
+offsets: (0.155039,-0.223622), (0.310077,-0.429682).
+Small: h doubles, offsets (0.077519,-0.107420), (0.155039,-0.197745).
+Large: h divides by sqrt(2), offsets (0.219258,-0.319928),
+(0.438516,-0.622157).
+Arch: v=(0,-18), a=(72,36), cross magnitude 1296, h=sqrt(.04*18/1296).
+Retained midpoint and endpoint: (0.004961,-0.209632), (0.019686,-0.414264).
+Shallow: v=(12,-.9), a=(0,5.4), cross magnitude 64.8. First full steps:
+(1.034245,-0.058665), (2.169954,-0.085102); no first midpoint.
+Line: zero curvature, only its endpoints in the tool output.
+
+Measured per-curve counts, identical on copper's top face and the silk face:
+             centerline chords   STEP straight edges   STEP circular edges
+sweep                49                  67                    11
+thin                 49                  67                    11
+wide                 49                  65                    12
+small                25                  36                     6
+large                71                 117                     8
+arch                 55                  70                    10
+shallow              10                  20                     2
+line                  1                   2                     2
+Copper repeats its face at the bottom of its extrusion, not extra curves.
+The saved board also lists F.Mask and B.Mask. Its default substrate is 1.51 mm;
+silk Z=1.585 and copper Z=1.51..1.545. Counts were first measured on the same
+probe without mask layers (substrate 1.53, silk 1.605, copper 1.53..1.565).
+Adding mask layers translates the faces in Z and leaves their XY unchanged.
+
+Complete measured centerlines: bezier-step.points.json. We obtained these
+through KiCad's board tool, rebuilding its Bezier point list at 0.005 mm;
+default lists give the same values. We independently measured STEP face edges.
+Both ends are round, radius width/2 within 0.000001 mm. These are not necessarily
+semicircles: the line control has cap sweep 2.748896045 radians, with straight
+chords joining the cap ends. Larger circles also appear along curved sides. The complete measured STEP edges
+are in bezier-step.edges.json, ordered by row. Those measurements retain their
+original Z-independent XY frame. Boundary tests sample each circle from its
+center, radius, endpoints and sweep, with a 0.00001 mm chord-error bound.
+The writer requires at least ten degrees of sweep for a recovered circle;
+bezier-circle-threshold.README.txt records a separate controlled derivation.
+Width controls keep identical centerlines, but have distinct side outlines.
+Disabling STEP optimization leaves these observed face edges unchanged.

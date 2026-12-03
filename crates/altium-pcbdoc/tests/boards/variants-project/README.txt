@@ -114,5 +114,5 @@ Privacy
 - The schematic, the symbol library and variants-project.PrjPcbVariants needed no change.
 - privacy-check reports all six files clean, also with personal watch words; a raw byte scan
   (ASCII and UTF-16) of every file and of the board's and footprint library's streams found no
-  path, user name, printer, licence or e-mail. Altium's History, __Previews and Project Logs
+  path, user name, printer, license or e-mail. Altium's History, __Previews and Project Logs
   folders were not committed.

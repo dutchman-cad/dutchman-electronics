@@ -1,0 +1,216 @@
+//! The fab outputs of our own test boards (tests/boards), read as whole sets.
+
+#![allow(clippy::panic, clippy::type_complexity)]
+
+use std::path::Path;
+
+use std::collections::BTreeMap;
+
+use board_model::{CopperItem, Hole, LayerKind, Point, ReadOutcome, Severity};
+use gerber::{read_set, SetFile};
+
+fn folder(name: &str) -> Vec<SetFile> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/boards")
+        .join(name);
+    let mut files: Vec<SetFile> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_file())
+        .map(|e| SetFile {
+            name: e.file_name().to_string_lossy().into_owned(),
+            bytes: std::fs::read(e.path()).unwrap_or_default(),
+        })
+        .collect();
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    files
+}
+
+fn read(name: &str, entry: &str) -> ReadOutcome {
+    read_files(name, entry, folder(name))
+}
+
+fn read_files(name: &str, entry: &str, files: Vec<SetFile>) -> ReadOutcome {
+    read_set(entry, &files).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// The vias of a set, counted by (drill, span).
+fn vias(out: &ReadOutcome) -> BTreeMap<(String, Option<(usize, usize)>), usize> {
+    let mut found = BTreeMap::new();
+    for c in &out.board.copper {
+        if let CopperItem::Via { drill, layers, .. } = c {
+            *found.entry((format!("{drill:.3}"), *layers)).or_insert(0) += 1;
+        }
+    }
+    found
+}
+
+/// The holes of the set's drill pads: (centre, hole, plated).
+fn pads(out: &ReadOutcome) -> Vec<(Point, Hole, bool)> {
+    out.board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::PolygonPad {
+                at,
+                hole: Some(hole),
+                plated,
+                shapes,
+                ..
+            } if shapes.is_empty() => Some((*at, *hole, *plated)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn has_note(out: &ReadOutcome, severity: Severity, text: &str) -> bool {
+    out.notes
+        .iter()
+        .any(|n| n.severity == severity && n.message.contains(text))
+}
+
+fn count(
+    found: &[(&str, Option<(usize, usize)>, usize)],
+) -> BTreeMap<(String, Option<(usize, usize)>), usize> {
+    found
+        .iter()
+        .map(|(d, span, n)| ((d.to_string(), *span), *n))
+        .collect()
+}
+
+fn copper_layers(out: &ReadOutcome) -> usize {
+    out.board
+        .layers
+        .iter()
+        .filter(|l| matches!(l.kind, LayerKind::Copper | LayerKind::Plane) && l.position.is_some())
+        .count()
+}
+
+#[test]
+fn kicad_all_features_reads_with_its_job_file() {
+    let out = read("kicad-all-features", "k10-all-features-job.gbrjob");
+    assert!(
+        !out.notes.iter().any(|n| n.severity != Severity::Info),
+        "{:#?}",
+        out.notes
+    );
+    assert!(has_note(&out, Severity::Info, "not read (paste"));
+    assert_eq!(copper_layers(&out), 4);
+    assert!((out.board.thickness.unwrap_or_default() - 1.6).abs() < 1e-3);
+    // The spans of the drill files: through, blind L1-L2 and buried L2-L3.
+    assert_eq!(
+        vias(&out),
+        count(&[
+            ("0.200", Some((0, 1)), 1),
+            ("0.400", None, 5),
+            ("0.400", Some((0, 1)), 1),
+            ("0.400", Some((1, 2)), 1),
+            ("0.800", None, 3),
+        ])
+    );
+    let unplated = pads(&out);
+    assert_eq!(unplated.len(), 2);
+    assert!(unplated
+        .iter()
+        .all(|(_, h, plated)| !plated && *h == Hole::Round { diameter: 1.0 }));
+    assert_eq!(out.board.outline.cutouts.len(), 2);
+}
+
+#[test]
+fn altium_all_features_reads_without_a_job_file() {
+    let out = read("altium-all-features", "all-features_Copper_Signal_Top.gbr");
+    assert!(
+        !out.notes.iter().any(|n| n.severity != Severity::Info),
+        "{:#?}",
+        out.notes
+    );
+    assert!(has_note(&out, Severity::Info, "no job file"));
+    assert!(has_note(&out, Severity::Info, ";TYPE="));
+    assert!(has_note(&out, Severity::Info, "all-features_PTH_Drill.gbr"));
+    assert_eq!(copper_layers(&out), 4);
+    // Every hole of all-features-Plated.TXT, through (Altium writes one file per span).
+    assert_eq!(
+        vias(&out),
+        count(&[
+            ("0.300", None, 45),
+            ("0.600", None, 1),
+            ("0.700", None, 1),
+            ("0.800", None, 2),
+            ("1.000", None, 8),
+            ("3.200", None, 2),
+        ])
+    );
+    assert!(pads(&out).is_empty());
+    assert_eq!(out.board.outline.outer.segments.len(), 8);
+    assert_eq!(out.board.outline.cutouts.len(), 1);
+}
+
+/// The 9 slots of kicad-oval-drills/README.txt: (from, to, width, plated).
+const SLOTS: [((f64, f64), (f64, f64), f64, bool); 9] = [
+    ((109.4, -110.0), (110.6, -110.0), 0.8, true),
+    ((118.0, -109.4), (118.0, -110.6), 0.8, true),
+    ((125.48, -110.3), (126.52, -109.7), 0.8, true),
+    ((133.6, -110.0), (134.4, -110.0), 0.8, true),
+    ((110.0, -118.4), (110.0, -117.6), 0.8, true),
+    ((140.3, -110.0), (141.7, -110.0), 1.0, false),
+    ((128.984, -124.3), (127.944, -123.7), 0.8, true),
+    ((121.236, -120.52), (121.836, -119.48), 0.8, true),
+    ((122.846, -126.53), (122.154, -126.13), 0.8, true),
+];
+
+fn check_slots(out: &ReadOutcome) {
+    let found = pads(out);
+    assert_eq!(found.len(), SLOTS.len(), "{found:?}");
+    for (from, to, width, plated) in SLOTS {
+        let at = Point {
+            x: (from.0 + to.0) / 2.0,
+            y: (from.1 + to.1) / 2.0,
+        };
+        let along = (to.0 - from.0).hypot(to.1 - from.1);
+        let turn = (to.1 - from.1).atan2(to.0 - from.0).to_degrees();
+        let hit = found
+            .iter()
+            .find(|(p, _, _)| (p.x - at.x).hypot(p.y - at.y) < 1e-6);
+        let Some((_, hole, is_plated)) = hit else {
+            panic!("no slot at {at:?}: {found:?}");
+        };
+        assert_eq!(*is_plated, plated, "{at:?}");
+        let Hole::Slot {
+            width: w,
+            length,
+            rotation_deg,
+        } = *hole
+        else {
+            panic!("{at:?} is {hole:?}");
+        };
+        assert!((w - width).abs() < 1e-9, "{at:?}: width {w}");
+        assert!(
+            (length - (along + width)).abs() < 1e-6,
+            "{at:?}: length {length}"
+        );
+        // A slot turned half a turn is the same slot.
+        let off = (rotation_deg - turn).rem_euclid(180.0);
+        assert!(
+            off.min(180.0 - off) < 1e-6,
+            "{at:?}: turned {rotation_deg}, not {turn}"
+        );
+    }
+    assert!(vias(out).is_empty());
+}
+
+#[test]
+fn kicad_oval_drills_give_every_slot() {
+    check_slots(&read("kicad-oval-drills", "k10-oval-drills-job.gbrjob"));
+}
+
+#[test]
+fn routed_slots_are_the_same_slots() {
+    // The Gerbers with the drill files KiCad wrote with `--excellon-oval-format route`.
+    let mut files: Vec<SetFile> = folder("kicad-oval-drills")
+        .into_iter()
+        .filter(|f| !f.name.ends_with(".drl"))
+        .collect();
+    files.extend(folder("kicad-oval-drills/route"));
+    let out = read_files("kicad-oval-drills", "k10-oval-drills-job.gbrjob", files);
+    check_slots(&out);
+}

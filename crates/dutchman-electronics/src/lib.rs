@@ -9,6 +9,8 @@ pub use board_model;
 pub mod colors;
 #[cfg(feature = "tscircuit")]
 pub mod download;
+#[cfg(feature = "gerber")]
+mod gerber_set;
 pub mod linked;
 mod model_format;
 pub mod module;
@@ -27,6 +29,8 @@ use board_model::{Detection, InputFormat};
 
 #[cfg(feature = "altium")]
 pub use altium_pcbdoc;
+#[cfg(feature = "gerber")]
+pub use gerber;
 #[cfg(feature = "kicad")]
 pub use kicad_pcb;
 #[cfg(feature = "tscircuit")]
@@ -56,9 +60,17 @@ fn tscircuit() -> Option<Box<dyn InputFormat>> {
     return None;
 }
 
+/// The Gerber X2 fab outputs, when this build includes them.
+fn gerber_x2() -> Option<Box<dyn InputFormat>> {
+    #[cfg(feature = "gerber")]
+    return Some(Box::new(gerber::Gerber));
+    #[cfg(not(feature = "gerber"))]
+    return None;
+}
+
 /// Every input format compiled into this build.
 pub fn formats() -> Vec<Box<dyn InputFormat>> {
-    [altium(), kicad(), tscircuit()]
+    [altium(), kicad(), tscircuit(), gerber_x2()]
         .into_iter()
         .flatten()
         .collect()
@@ -114,13 +126,23 @@ mod tests {
         assert!(detect(b"hello", Some("txt")).is_none());
     }
 
-    #[cfg(all(feature = "altium", feature = "kicad", feature = "tscircuit"))]
+    #[cfg(all(
+        feature = "altium",
+        feature = "kicad",
+        feature = "tscircuit",
+        feature = "gerber"
+    ))]
     #[test]
     fn both_formats_are_listed_and_picked_by_name() {
         let ids: Vec<&str> = formats().iter().map(|f| f.id()).collect();
         assert_eq!(
             ids,
-            vec!["altium_pcbdoc", "kicad_pcb", "tscircuit_circuit_json"]
+            vec![
+                "altium_pcbdoc",
+                "kicad_pcb",
+                "tscircuit_circuit_json",
+                "gerber_x2"
+            ]
         );
         let picked = detect(b"not ole", Some("PcbDoc")).map(|f| f.id());
         assert_eq!(picked, Some("altium_pcbdoc"));
@@ -150,3 +172,6 @@ mod wrl;
 
 #[cfg(feature = "tscircuit")]
 mod texture;
+
+#[cfg(all(test, feature = "tscircuit"))]
+mod mutation_tests;

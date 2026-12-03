@@ -509,6 +509,11 @@ fn read_board(
         };
         return kicad_pcb::read_for_step(bytes, &variables).map_err(|e| e.to_string());
     }
+    // A Gerber set is the folder of the file given: its other files are gathered here.
+    #[cfg(feature = "gerber")]
+    if format.id() == board_model::InputFormat::id(&gerber::Gerber) {
+        return crate::gerber_set::read(path, bytes);
+    }
     let _ = (path, parameters);
     format.read(bytes).map_err(|e| e.to_string())
 }
@@ -739,6 +744,8 @@ pub struct Selection<'a> {
     pub accept: Accept,
     /// Additional model formats the loader converts.
     pub accept_models: AcceptModels,
+    /// Explicit board-layer roles; empty preserves the reader defaults.
+    pub layer_map: Option<&'a board_model::LayerMap>,
     pub variant: Option<&'a str>,
     pub variants: &'a [board_model::Variant],
     /// Where the 3D models a tscircuit board links by URL come from. `None` downloads nothing
@@ -760,7 +767,32 @@ pub fn build_selected(
     let head = bytes.get(..bytes.len().min(4096)).unwrap_or_default();
     let format = crate::detect(head, extension.as_deref())
         .ok_or_else(|| "not a board file this module reads".to_string())?;
-    let mut outcome = read_board(format.as_ref(), path, bytes, parameters)?;
+    let mut outcome = if let Some(mapping) = selection.layer_map {
+        #[cfg(feature = "kicad")]
+        if format.id() == "kicad_pcb" {
+            let variables = kicad_pcb::Variables {
+                file_name: path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(str::to_string),
+                project: parameters.to_vec(),
+            };
+            kicad_pcb::read_for_step_mapped(bytes, &variables, mapping)
+                .map_err(|e| e.to_string())?
+        } else {
+            format
+                .read_mapped(bytes, mapping)
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(not(feature = "kicad"))]
+        {
+            format
+                .read_mapped(bytes, mapping)
+                .map_err(|e| e.to_string())?
+        }
+    } else {
+        read_board(format.as_ref(), path, bytes, parameters)?
+    };
     if !selection.variants.is_empty() {
         outcome.board.variants = selection.variants.to_vec();
     }
@@ -2325,8 +2357,18 @@ pub fn write(dir: &Path, package: &Package) -> Result<(), String> {
         put(name, contents)?;
     }
     // Last, so a folder that holds a manifest holds every file it names.
-    let manifest = serde_json::to_vec_pretty(&package.manifest).map_err(|e| e.to_string())?;
-    put(MANIFEST_FILE, &manifest)
+    // We stream the coordinate tree instead of holding another complete JSON byte buffer.
+    // Flush and close the partial file before publishing it, including on Windows.
+    use std::io::Write;
+    let target = dir.join(MANIFEST_FILE);
+    let partial = dir.join(format!(".{MANIFEST_FILE}.partial"));
+    let cannot = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", target.display());
+    let file = std::fs::File::create(&partial).map_err(|e| cannot(&e))?;
+    let mut writer = std::io::BufWriter::with_capacity(64 * 1024, file);
+    serde_json::to_writer_pretty(&mut writer, &package.manifest).map_err(|e| cannot(&e))?;
+    writer.flush().map_err(|e| cannot(&e))?;
+    drop(writer);
+    std::fs::rename(&partial, &target).map_err(|e| cannot(&e))
 }
 
 /// The failure reply.
@@ -6068,6 +6110,35 @@ mod tscircuit_look_tests {
         assert_eq!(asked.get(), 2);
         assert_eq!(none.manifest["model_sources"]["standard"], 3);
         let _ = std::fs::remove_dir_all(dir);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod streaming_tests {
+    use super::*;
+
+    #[test]
+    fn streamed_manifest_keeps_pretty_bytes_and_publishes_last(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("de-streaming-{}", std::process::id()));
+        let package = Package {
+            manifest: json!({"text": "line\n\"escaped\" μ", "coordinates": (0..8192).map(|i| [f64::from(i) / 3.0, -f64::from(i)]).collect::<Vec<_>>(), "empty": [], "optional": null}),
+            files: vec![("board.step".into(), b"test solid".to_vec())],
+        };
+        let expected = serde_json::to_vec_pretty(&package.manifest)?;
+        let result = write(&dir, &package).and_then(|()| {
+            let bytes = std::fs::read(dir.join(MANIFEST_FILE)).map_err(|e| e.to_string())?;
+            assert_eq!(bytes, expected);
+            assert_eq!(
+                std::fs::read(dir.join("board.step")).map_err(|e| e.to_string())?,
+                b"test solid"
+            );
+            assert!(!dir.join(".manifest.json.partial").exists());
+            Ok(())
+        });
+        std::fs::remove_dir_all(&dir)?;
+        result?;
         Ok(())
     }
 }

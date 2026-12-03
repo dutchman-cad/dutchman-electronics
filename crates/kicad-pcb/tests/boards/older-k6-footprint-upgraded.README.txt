@@ -1,0 +1,27 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We hand-wrote this probe for the KiCad 6 header 20211014; it is not a
+claim that an old KiCad executable produced these bytes.
+Sources: https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/
+and https://dev-docs.kicad.org/en/file-formats/sexpr-intro/
+The documented pre-7 graphic width spelling, footprint reference/value text,
+identifiers and canonical layer names are exercised separately from saved fills.
+The matching -upgraded board is a KiCad 10.0.8 re-save of this file.
+
+Numbers written by us (mm, file Y down): thickness 1.6, outline (0,0)-(20,10).
+Drawing probe: line (2,2)-(6,2), width 0.2; HI at (10,5), size 1, pen 0.15.
+Footprint probe: R1, Test:Probe, value 10k, at (10,5), angle 0; reference at
+local (0,-2), value at (0,2), size 1, pen 0.15; line (-2,0)-(2,0), width 0.2;
+pad 1 at local (0,0), diameter 2, plated drill 1, all copper/mask layers.
+Zone probe: saved rectangular fill (2,2)-(6,4), area 8 mm2; no net;
+clearance 0.5, minimum thickness 0.25, thermal gap/bridge 0.3, hatch 0.5.
+Only the feature named in this file is included in addition to the outline.
+
+We explicitly list Margin and both courtyard layers, which KiCad enables on
+re-save. Saved zone fills use filled_areas_thickness no: points describe the
+copper boundary rather than a legacy centerline with a minimum-width stroke.
+
+We copied the matching original and ran kicad-cli pcb upgrade --force with
+KiCad 10.0.8, without editing or refilling. The numbers above remain the
+derivation; automatic syntax/default migrations are retained. Reproduce with
+fixtures/kicad/upgrade_older.py.

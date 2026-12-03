@@ -41,3 +41,14 @@ all-features.GP1, all-features.GP2
         Layer 2   thermals 1.824 / 1.316 at the 8 +3V3 vias; round clearances at every other
                   hole, DIR's 1.716 and the GND vias' 1.316 among them
     Both also hold the 1.016 wide pull-back tracks along the board edge and round the cutout.
+
+text-frames_Legend_Top.gbr
+    Top Overlay of tests/boards/text-frames.PcbDoc (issue #242), exported on 2026-12-03 from the
+    board before its last save, with File > Fabrication Outputs > Gerber X2 Files and Altium's
+    defaults (millimeters, 0.00001 mm, %FSLAX45Y45*%); the other files were not kept. The
+    TrueType letters are drawn as regions (G36/G37), the stroke font's letters as 205 strokes of
+    D10, a round 0.150 aperture, so the file shows where Altium breaks the lines, how far apart
+    it sets them and how it aligns them in each frame. TF.SameCoordinates, the random GUID
+    Altium writes, was zeroed (the same length) and TF.MD5 recomputed over the changed file, as
+    Altium computes it (every byte before the TF.MD5 line, CR and LF left out); a search for
+    paths, user and computer names found nothing.

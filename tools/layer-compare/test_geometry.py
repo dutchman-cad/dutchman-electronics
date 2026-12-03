@@ -55,6 +55,62 @@ class GeometryTests(unittest.TestCase):
         self.assertFalse(g.omit_absent_vias(Polygon(outer), package, [[5.1, 6, 2]])[1])
         self.assertFalse(g.omit_absent_vias(Polygon(outer), package, [[5, 6, 1.8]])[1])
 
+    def test_only_verified_absent_square_pads_are_omitted(self):
+        import geometry as g
+        from shapely.geometry import Polygon, Point, box
+        from shapely.affinity import rotate
+        outer = box(0, 0, 30, 20)
+        square = rotate(box(4, 5, 6, 7), 30)
+        round_pad = Point(10, 6).buffer(1, quad_segs=64)
+        cutout = box(15, 5, 17, 7)  # same size, but not identified as a pad
+        package = Polygon(outer.exterior.coords,
+                          [p.exterior.coords for p in (square, round_pad, cutout)])
+        pads = [[5, 6, 2, 30]]
+        filtered, omitted = g.omit_absent_square_pads(outer, package, pads)
+        self.assertEqual(omitted, pads)
+        self.assertEqual(len(filtered.interiors), 2)
+        self.assertTrue(Polygon(filtered.interiors[0]).equals(round_pad)
+                        or Polygon(filtered.interiors[1]).equals(round_pad))
+        # Present, undersized, shifted and differently shaped reference openings
+        # all remain measurable, including an opening that only partly overlaps.
+        for opening in (square, box(4.8, 5.8, 5.2, 6.2),
+                        Point(5, 6).buffer(.8), box(5.5, 6, 7, 8)):
+            reference = Polygon(outer.exterior.coords, [opening.exterior.coords])
+            self.assertFalse(g.omit_absent_square_pads(reference, package, pads)[1])
+        for wrong in ([[5.1, 6, 2, 30]], [[5, 6, 1.8, 30]], [[5, 6, 2, 0]],
+                      [[10, 6, 2, 0]], []):
+            self.assertFalse(g.omit_absent_square_pads(outer, package, wrong)[1])
+
+    def test_real_all_features_export_absent_square_pad(self):
+        import geometry as g
+        from pathlib import Path
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+        from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+        from OCP.gp import gp_Pnt
+        path = (Path(__file__).resolve().parents[2]
+                / 'crates/altium-pcbdoc/tests/boards/altium-step/all-features.step')
+        reference = next(b for b in g.reference_bodies(str(path)) if b['name'] == 'Board')
+        # README step 15: SQH at (39.600, 4.900), square side .700, rotation 0.
+        square = BRepPrimAPI_MakeBox(gp_Pnt(39.25, 4.55, -3), .7, .7, 4).Shape()
+        shape = BRepAlgoAPI_Cut(reference['shape'], square).Shape()
+        package = dict(name='Board', shape=shape, bbox=g.bbox(shape))
+        self.assertEqual([len(cap.interiors) for cap in g.board_caps(reference)], [17, 17])
+        self.assertEqual([len(cap.interiors) for cap in g.board_caps(package)], [18, 18])
+        raw = g.board_rows(reference, package)
+        self.assertTrue(any(r['result'] == 'FAIL' for r in raw))
+        notes = []
+        rows = g.board_rows(reference, package, notes=notes,
+                            square_pad_drills=[[39.6, 4.9, .7, 0]])
+        self.assertTrue(all(r['result'] == 'PASS' for r in rows))
+        self.assertEqual(notes, [f"{side}: square pad holes not in Altium's export: 1; "
+                                 + '[[39.6, 4.9, 0.7, 0]]' for side in ('bottom', 'top')])
+        # A real hole in a reference must never be hidden by the exemption.
+        notes = []
+        rows = g.board_rows(package, reference, notes=notes,
+                            square_pad_drills=[[39.6, 4.9, .7, 0]])
+        self.assertFalse(notes)
+        self.assertTrue(any(r['result'] == 'FAIL' for r in rows))
+
     def test_altium_bottom_and_rotated_local_frames(self):
         import geometry as g
         from bodies import IDENTITY
@@ -99,6 +155,82 @@ class GeometryTests(unittest.TestCase):
         rotated = dict(mod, pose=[0, -1, 0, 25, 1, 0, 0, 15, 0, 0, 1, -.45])
         result = g.compare_body_items('rotated', [board, rotated], [board, ref], altium_frames=True)
         self.assertEqual(result['body_rows'][-1]['result'], 'PASS')
+
+    def test_real_exports_exclude_only_documented_via_drills(self):
+        import geometry as g
+        from pathlib import Path
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+        from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+        from OCP.gp import gp_Ax2, gp_Pnt, gp_Dir
+        refs = (Path(__file__).resolve().parents[2]
+                / 'crates/altium-pcbdoc/tests/boards/altium-step')
+        # Centers and drill diameters from the CC0 boards' README.txt.
+        cases = [('one-via', [[25, 15, .5]]),
+                 ('four-layer', [[30, 15, .3]]),
+                 ('vias-tenting', [[x, 15, .3] for x in (8, 16, 24, 32, 40)])]
+        for name, vias in cases:
+            with self.subTest(board=name):
+                reference = next(b for b in g.reference_bodies(str(refs / (name+'.step')))
+                                 if b['name'] == 'Board')
+                # Drill the reference solid using exactly the documented numbers.
+                # This tests real STEP cap sampling, rather than buffered polygons.
+                shape = reference['shape']
+                for x, y, diameter in vias:
+                    drill = BRepPrimAPI_MakeCylinder(
+                        gp_Ax2(gp_Pnt(x, y, -3), gp_Dir(0, 0, 1)), diameter/2, 4).Shape()
+                    shape = BRepAlgoAPI_Cut(shape, drill).Shape()
+                package = dict(name='Board', shape=shape, bbox=g.bbox(shape))
+                self.assertEqual([len(cap.interiors) for cap in g.board_caps(reference)], [0, 0])
+                self.assertEqual([len(cap.interiors) for cap in g.board_caps(package)],
+                                 [len(vias), len(vias)])
+                notes = []
+                rows = g.board_rows(reference, package, vias, notes)
+                self.assertTrue(all(r['result'] == 'PASS' for r in rows))
+                self.assertEqual(len(notes), 2)
+                self.assertTrue(all(f"via holes not in Altium's export: {len(vias)};" in n
+                                    for n in notes))
+
+    def test_exported_resistors_against_transformed_local_boxes(self):
+        import geometry as g
+        from bodies import pose_delta
+        from pathlib import Path
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+        from OCP.gp import gp_Pnt, gp_Trsf, gp_Vec
+        from OCP.TopLoc import TopLoc_Location
+        refs = (Path(__file__).resolve().parents[2]
+                / 'crates/altium-pcbdoc/tests/boards/altium-step')
+        # README: local box 1.6 x .8, height .45, standoff zero.
+        # Bottom: Rz(180) Rx(180) maps (x,y,z) to (-x,y,-z).
+        local = BRepPrimAPI_MakeBox(gp_Pnt(-.8, -.4, 0), 1.6, .8, .45).Shape()
+        for name, signs, origin_z in [('one-resistor', (1, 1, 1), 1.60000188),
+                                      ('one-bottom-resistor', (-1, 1, -1), 0)]:
+            with self.subTest(board=name):
+                exported = g.reference_bodies(str(refs / (name + '.step')))
+                board = next(b for b in exported if b['name'] == 'Board')
+                ref = next(b for b in exported if b['name'] == 'R1')
+                # Export substrate is -T..0; package substrate is 0..T.
+                shift = gp_Trsf()
+                shift.SetTranslation(gp_Vec(0, 0, -board['bbox'][2]))
+                ref['shape'] = ref['shape'].Moved(TopLoc_Location(shift))
+                ref['bbox'] = g.bbox(ref['shape'])
+                ref['pose'][11] -= board['bbox'][2]
+                sx, sy, sz = signs
+                pose = [sx, 0, 0, 25, 0, sy, 0, 15, 0, 0, sz, origin_z]
+                transform = gp_Trsf()
+                transform.SetValues(*pose)
+                shape = BRepBuilderAPI_Transform(local, transform, True).Shape()
+                mod = dict(name='R1', shape=shape, bbox=g.bbox(shape), pose=pose)
+                self.assertLess(max(abs(a-b) for a, b in zip(ref['bbox'], mod['bbox'])), .00001)
+                self.assertTrue(g.equivalent_placed_solids(ref, mod))
+                position, rotation = pose_delta(ref['pose'], pose)
+                self.assertAlmostEqual(position, .45 if sz < 0 else 0, delta=.00001)
+                self.assertAlmostEqual(rotation, 180 if sz < 0 else 0, delta=.00001)
+                # A real standoff error must not be accepted as a frame change.
+                move = gp_Trsf()
+                move.SetTranslation(gp_Vec(0, 0, .02))
+                wrong = dict(mod, shape=shape.Moved(TopLoc_Location(move)))
+                self.assertFalse(g.equivalent_placed_solids(ref, wrong))
 
     def test_packages_self_moved_and_inner_names(self):
         import geometry as g
@@ -176,6 +308,31 @@ class GeometryTests(unittest.TestCase):
                 g, 'reference_bodies', return_value=[substrate]):
             with self.assertRaisesRegex(ValueError, 'top at Z=0'):
                 g.compare_bodies('test', '.', '.', True)
+
+    def test_copper_projected_rims_are_opt_in_and_keep_other_layers(self):
+        import geometry as g
+        from test_rims import area
+        overlays = [dict(kind=kind, side=side, name=name, z=z, thickness=.035,
+                         areas=[area()])
+                    for kind, side, name in [('copper', 'top', 'Copper'),
+                                              ('copper', 'bottom', 'Copper bottom'),
+                                              ('copper', 'inner', 'L2'),
+                                              ('mask', 'top', 'Mask'),
+                                              ('silkscreen', 'bottom', 'Silk')]
+                    for z in (0, .035)]
+        overlays += [dict(kind='copper', side='top', name='Finish', finish='gold',
+                          z=z, thickness=.005, areas=[area()]) for z in (0, .035)]
+        manifest = dict(overlays=overlays)
+        raw = g.mod_layers(manifest)
+        projected = g.mod_layers(manifest, physical_copper_rims=True)
+        for key in raw:
+            expected = 1 if key[0] == 'copper' and key[1] in ('top', 'bottom') else 2
+            self.assertEqual(raw[key]['arcs'], 2)
+            self.assertEqual(projected[key]['arcs'], expected)
+            self.assertEqual(projected[key]['raw_arcs'], 2)
+            self.assertEqual(raw[key]['polyline_circles'], projected[key]['polyline_circles'])
+            self.assertEqual(raw[key]['vol'], projected[key]['vol'])
+            self.assertTrue(raw[key]['geom'].equals_exact(projected[key]['geom'], 0))
 
     def test_nested_instance_locations(self):
         import geometry as g

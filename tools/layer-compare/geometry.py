@@ -259,7 +259,7 @@ def ref_layers(step_path, stem):
 
 
 # ------------------------------------------------------------------ module
-def mod_layers(manifest):
+def mod_layers(manifest, physical_copper_rims=False):
     groups = defaultdict(list)
     for o in manifest.get("overlays", []):
         k = o["kind"]
@@ -298,7 +298,11 @@ def mod_layers(manifest):
             z = o["z"]
             zs += [z, z + t] if o["side"] != "bottom" else [z - t, z]
         u = unary_union(polys) if polys else None
-        out[key] = {"geom": u, "area": u.area if u is not None else 0.0, "vol": vol, "zmin": min(zs), "zmax": max(zs),
+        raw_arcs = arcs
+        if physical_copper_rims and key[0] == "copper" and key[1] in ("top", "bottom"):
+            from rims import copper_rim_counts
+            arcs, raw_arcs = copper_rim_counts(ovs)
+        out[key] = {"raw_arcs": raw_arcs, "geom": u, "area": u.area if u is not None else 0.0, "vol": vol, "zmin": min(zs), "zmax": max(zs),
                     "arcs": arcs, "polyline_circles": circ, "thick": max((o.get("thickness") or 0.0) for o in ovs)}
     return out
 
@@ -340,7 +344,7 @@ def compare_layers(board, package, ref_path, classifier):
     else:
         refl, res["notes"] = band_reference(ref_path, band_layers(manifest))
         D = 0.0
-    modl = mod_layers(manifest)
+    modl = mod_layers(manifest, physical_copper_rims=classifier == "kicad")
     res["ref_body_top"] = D
 
     # module groups by label; inner layers ordered top to bottom
@@ -406,7 +410,7 @@ def compare_layers(board, package, ref_path, classifier):
                 causes.append("thickness/volume differs (ref %.4f vs module %.4f mm3)" % (a["vol"], b["vol"]))
         row.update(ref_area=a["area"], mod_area=b["area"], symdiff_pct=sd_pct, area_diff_pct=area_diff_pct, hausdorff_mm=haus, hausdorff_worst=getattr(edge_distances, "worst", None), edge_p99_mm=p99, ref_z=zref, mod_z=zmod,
                    ref_vol=a["vol"], mod_vol=b["vol"] if a["solid"] else None, vol_diff_pct=vol_diff,
-                   ref_circles=a["circles"], mod_arcs=b["arcs"], mod_polyline_circles=b["polyline_circles"],
+                   ref_circles=a["circles"], mod_arcs=b["arcs"], mod_raw_arcs=b["raw_arcs"], mod_polyline_circles=b["polyline_circles"],
                    area_ok=area_ok, z_ok=z_ok, vol_ok=vol_ok, rim_ok=rim_ok, ref_overlap_pct=overlap, ref_solids=a["n"],
                    ref_thick=a["zmax"] - a["zmin"], mod_thick=b["thick"],
                    result="PASS" if area_ok else "FAIL", cause="; ".join(causes))
@@ -580,6 +584,34 @@ def omit_absent_vias(reference, package, vias):
     return unary_union([package] + fills), omitted
 
 
+def omit_absent_square_pads(reference, package, pads):
+    """We fill only reader-identified square drills absent from the reference.
+
+    We verify the full rotated boundary within 0.001 mm, not just its bounds.
+    As with vias, any intersecting reference opening keeps the drill measured.
+    """
+    from shapely.affinity import rotate, translate
+    omitted, fills = [], []
+    reference_holes = [Polygon(r) for p in shapely.get_parts(reference) for r in p.interiors]
+    for poly in shapely.get_parts(package):
+        for ring in poly.interiors:
+            hole = Polygon(ring)
+            for pad in pads:
+                x, y, side, rotation = pad
+                if side <= 0:
+                    continue
+                half = side / 2
+                square = Polygon([(-half, -half), (half, -half), (half, half), (-half, half)])
+                square = translate(rotate(square, rotation, origin=(0, 0)), x, y)
+                if (hole.centroid.distance(shapely.Point(x, y)) <= .001
+                        and hole.boundary.hausdorff_distance(square.boundary) <= .001
+                        and not any(h.intersects(hole) for h in reference_holes)):
+                    fills.append(hole)
+                    omitted.append(pad)
+                    break
+    return unary_union([package] + fills), omitted
+
+
 def equivalent_placed_solids(a, b):
     """We verify reframed bodies by two Boolean differences, never a fitted pose.
 
@@ -598,7 +630,7 @@ def equivalent_placed_solids(a, b):
     return True
 
 
-def board_rows(a, b, vias=(), notes=None):
+def board_rows(a, b, vias=(), notes=None, square_pad_drills=()):
     from bodies import match_items
     rows = []
     def add(label, distance, av=None, bv=None):
@@ -613,6 +645,10 @@ def board_rows(a, b, vias=(), notes=None):
         gb, omitted = omit_absent_vias(ga, gb, vias)
         if omitted and notes is not None:
             notes.append(f"{side}: via holes not in Altium's export: {len(omitted)}; "
+                         + json.dumps(omitted))
+        gb, omitted = omit_absent_square_pads(ga, gb, square_pad_drills)
+        if omitted and notes is not None:
+            notes.append(f"{side}: square pad holes not in Altium's export: {len(omitted)}; "
                          + json.dumps(omitted))
         distance, _ = edge_distances(ga, gb)
         add(side + ' boundaries (outline, cutouts, drills)', distance, ga.area, gb.area)
@@ -641,7 +677,7 @@ def board_rows(a, b, vias=(), notes=None):
     return rows
 
 
-def compare_body_items(board, package, reference, vias=(), altium_frames=False):
+def compare_body_items(board, package, reference, vias=(), altium_frames=False, square_pad_drills=()):
     from bodies import match_items, component_row
     boards = [item for item in package if item['name'] == 'Board']
     if len(boards) != 1:
@@ -649,7 +685,7 @@ def compare_body_items(board, package, reference, vias=(), altium_frames=False):
     pb = boards[0]
     rb, rc = select_board(reference, pb)
     notes = []
-    rows = board_rows(rb, pb, vias, notes)
+    rows = board_rows(rb, pb, vias, notes, square_pad_drills)
     pc = [item for item in package if item['name'] != 'Board']
     for a, b, method in match_items(rc, pc):
         row = component_row(a, b, method)
@@ -662,7 +698,7 @@ def compare_body_items(board, package, reference, vias=(), altium_frames=False):
     return dict(board=os.path.splitext(os.path.basename(board))[0], rows=[], body_rows=rows, notes=notes)
 
 
-def compare_bodies(board, package, reference, altium_top_origin=False, via_drills=()):
+def compare_bodies(board, package, reference, altium_top_origin=False, via_drills=(), square_pad_drills=()):
     _, items = package_bodies(package)
     refs = reference_bodies(reference)
     if altium_top_origin:
@@ -682,7 +718,7 @@ def compare_bodies(board, package, reference, altium_top_origin=False, via_drill
             item['shape'] = item['shape'].Moved(TopLoc_Location(transform))
             item['bbox'] = bbox(item['shape'])
             item['pose'][11] += top
-    result = compare_body_items(board, items, refs, via_drills, altium_top_origin)
+    result = compare_body_items(board, items, refs, via_drills, altium_top_origin, square_pad_drills)
     result['reference_z_shift_mm'] = top if altium_top_origin else 0
     return result
 
