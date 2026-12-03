@@ -49,11 +49,21 @@ Each document is © Ucamco NV, Gent, Belgium, with all rights reserved. In our o
 - We call the format by its own name and use "Gerber Format" only to say which files the reader
   works with (see LEGAL.md, Trademarks).
 
-## Open question for LEGAL.md
+LEGAL.md names these three documents as allowed sources (section "Gerber and XNC"), as agreed
+on issue #198.
 
-LEGAL.md allows "public vendor documentation with no restriction on use". These
-specifications are public and free to download, and Ucamco asks software developers to
-implement them, but they do attach the conditions above to anyone who builds a software
-interface on them. Before the reader is merged, LEGAL.md should say whether that counts as an
-allowed source, and name these three documents (as it names KiCad's file-format
-documentation).
+## What we learned from our own exports
+
+The reader accepts these things the three documents do not define, because the writers
+put them into the exports of our own test boards (`crates/gerber/tests/boards/`, each folder's
+README.txt says how it was made). Each was checked against the board the file came from.
+
+| What | Where we saw it | What the reader takes it to mean |
+|---|---|---|
+| `SolderMask` and `SolderPaste` as `.FileFunction` values in the job file | KiCad 10.0.8, `kicad-all-features/*.gbrjob` | The same as the Layer Format's `Soldermask` and `Paste`. All role names are compared without regard to case. |
+| `;TYPE=PLATED` and `;TYPE=NON_PLATED` comments in a drill file's header | Altium 26.12.2, `altium-all-features/all-features-Plated.TXT` | Whether the file's holes are plated, for a file without a `TF.FileFunction` attribute. A note says which files' plating came from it. |
+| `;FILE_FORMAT=a:b` comment and `METRIC,LZ` | Altium 26.12.2, the same file | Coordinates without a decimal point have `a` integer and `b` decimal digits, leading zeros kept and trailing zeros left out (checked against the board's hole positions). |
+| `F` and `S` values in a tool declaration (`T01F00S00C0.3000`) | Altium 26.12.2, the same file | Ignored: they do not change the hole. |
+| `FMAT,2` and `G90` in a drill file | KiCad 10.0.8, every `.drl` | Ignored: absolute coordinates, as the XNC body is anyway. |
+| `X..Y..G85X..Y..` in a drill file | KiCad 10.0.8, `kicad-oval-drills/*.drl` | A slot of the tool's width from the first point to the second, the same slot as KiCad's routed export of the same board (`kicad-oval-drills/route/`). |
+| A drill hit giving only `X` or only `Y` (`X0022`, then `Y0035`) | Altium 26.12.2, `altium-all-features/all-features-Plated.TXT` | The coordinate left out keeps its last value, so the hit lies on the same row or column as the one before (checked against the board's hole positions). |
