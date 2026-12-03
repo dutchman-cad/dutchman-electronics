@@ -1,19 +1,20 @@
 # KiCad STEP layer comparison, November 30, 2026
 
-The latest expanded comparison records **337 outline PASS / 11 FAIL over
-348 layer rows on 74 boards**. The earlier 342-row suite records **337 PASS /
-5 FAIL** after the embedded-font correction. These are different inventories;
-the expanded comparison includes six dimensions-and-tables failures. Projected
-copper rim counting passes **111 of 116** rows. See the
-[copper results](kicad-copper-rims.md#copper-comparison-results) and
-[remaining outline differences](kicad-layer-residuals.md). The measurements below
-record earlier stages and do not describe a new full comparison.
+The latest full-fixture comparison records **386 PASS / 28 FAIL over 414 layer
+rows on 139 boards**, with zero comparison errors. On the original 137-board
+inventory, results change from **378 PASS / 126 FAIL (504 rows)** to
+**378 PASS / 28 FAIL (406 rows)**. We remove 98 erroneous package mask sheets
+on disabled sides; both outputs now omit those layers, so they produce no row.
+The two added Bézier fixtures contribute eight passing rows. Earlier
+measurements below use smaller inventories.
 
 We measured these layers with our layer comparison script, using KiCad only as a
 command-line tool. Inputs are the existing CC0 test boards and our
 synthetic comparison fixtures. No KiCad source was consulted. The comparison
-uses union area, symmetric difference below 0.5%, height within 0.01 mm, and
-volume within 0.5%; circular-edge counts belong to a separate workstream.
+uses union area, two-sided boundary distance at most 0.01 mm, net area
+difference at most 0.5%, height within 0.01 mm, and volume within 0.5%.
+Symmetric difference remains a diagnostic; circular-edge counts belong to a
+separate workstream.
 
 ## Heights and pad solids
 
@@ -359,3 +360,563 @@ reference to the board rectangle leaves 2.602193 mm² against our
 column also differs by representation: we write each edge arc in both the
 0.035 mm copper overlay and the 0.005 mm pad cap (16), while KiCad has one
 full circle per pad cap (8).
+
+## Automatic fixture coverage (December 3, 2026)
+
+We now discover all **139** CC0 KiCad boards present in this revision, rather
+than repeating the earlier 60-board campaign. The completed measurement below
+includes the two Bézier fixtures added since the initial 137-board inventory. No fixture is excluded. The
+`kicad_layers.py` runner retains a row or an explicit error for every board;
+its JSON records the exporter version and its Markdown contains the full
+layer table. See [the runner instructions](../tools/layer-compare/README.md#every-kicad-fixture).
+
+| Scope | Boards | Measurement status |
+|---|---:|---|
+| Previously documented original suite | 60 | Historical counts above; different snapshots and rules must not be combined |
+| Previously measured CC0 fixtures | 137 | 378 PASS / 126 FAIL across 504 layer rows; zero errors |
+| Current discovered CC0 fixtures | 139 | 386 PASS / 28 FAIL across 414 layer rows; zero errors |
+| Explicit exclusions | 0 | None |
+| Committed KiCad STEP references | 0 | All 139 references are generated during comparison, not committed |
+
+Coverage includes `k10-feature-sweep`, `k10-castellated`, and all four
+`k10-holes-*` boards, plus the copper-rule, silk-rule and other probe families.
+`bezier-step` and `bezier-circle-threshold` are now discovered too. Their size
+inventory uses 80 × 150 mm and 60 × 120 mm outlines, respectively, with the
+default 1.51 mm substrate (1.6 mm total less two 0.035 mm copper and 0.010 mm
+mask layers). `k10-text-box`, `k10-dims-tables`, `kicad-dot-strokes`, and QR
+boards are absent from this revision; adding their fixture files includes them
+automatically. The count difference of 79 is a scope increase relative to the
+historical 60-board report, not a reconstructed list of that report's inputs.
+
+We measured all 139 boards with KiCad 10.0.8 and unchanged comparison rules.
+The full table below lists every fixture and layer, including failures. It is
+an expanded-scope measurement, not evidence that the remaining 28 rows regressed: the old
+60-board report does not enumerate its full input set, and its standalone
+text-variable setup differs from the companion-project setup used here.
+The mask correction changes only the KiCad package drawing policy.
+
+### Disabled mask sides
+
+All 98 extra mask rows in the initial full comparison came from **51 boards**
+whose layer lists omit that mask side. Each reference command already included
+`--include-soldermask`; this was a package writer error, not an export option
+or a comparison limitation. The table below records the per-board audit.
+Missing openings do not imply missing mask: an enabled mask side with no
+openings is a full board-sized sheet.
+
+The KiCad drawing policy now emits mask only on sides listed as solder mask
+in the neutral model. The reader already retains this information. We keep
+both export options and comparison rules unchanged; absent reference geometry
+continues to fail when the package supplies it. The default drawing policy
+continues to supply its usual coats.
+
+| Board | Mask sides absent from the board layer list and reference |
+|---|---|
+| rim-glyph-1-10 | mask bottom, mask top |
+| rim-glyph-1-20 | mask bottom, mask top |
+| rim-glyph-R-10 | mask bottom, mask top |
+| rim-glyph-R-20 | mask bottom, mask top |
+| rim-glyph-g-10 | mask bottom, mask top |
+| rim-glyph-g-20 | mask bottom, mask top |
+| silk-arc-along | mask bottom, mask top |
+| silk-arc-chords | mask bottom, mask top |
+| silk-arc-turns | mask bottom, mask top |
+| silk-clip-drill | mask bottom |
+| silk-clip-plain | mask bottom |
+| silk-knockout-O | mask bottom, mask top |
+| silk-plain-O | mask bottom, mask top |
+| silk-property-absent | mask bottom |
+| silk-property-present | mask bottom |
+| silk-rule-angle-0 | mask bottom, mask top |
+| silk-rule-angle-15 | mask bottom, mask top |
+| silk-rule-angle-30 | mask bottom, mask top |
+| silk-rule-angle-45 | mask bottom, mask top |
+| silk-rule-angle-90 | mask bottom, mask top |
+| silk-rule-circle-1 | mask bottom, mask top |
+| silk-rule-circle-5 | mask bottom, mask top |
+| silk-rule-radius-0.5 | mask bottom, mask top |
+| silk-rule-radius-1 | mask bottom, mask top |
+| silk-rule-radius-10 | mask bottom, mask top |
+| silk-rule-radius-2 | mask bottom, mask top |
+| silk-rule-radius-5 | mask bottom, mask top |
+| silk-rule-width-0.1 | mask bottom, mask top |
+| silk-rule-width-0.125 | mask bottom, mask top |
+| silk-rule-width-0.15 | mask bottom, mask top |
+| silk-rule-width-0.175 | mask bottom, mask top |
+| silk-rule-width-0.2 | mask bottom, mask top |
+| silk-rule-width-0.225 | mask bottom, mask top |
+| silk-rule-width-0.25 | mask bottom, mask top |
+| silk-rule-width-0.3 | mask bottom, mask top |
+| silk-rule-width-0.35 | mask bottom, mask top |
+| silk-rule-width-0.4 | mask bottom, mask top |
+| silk-rule-width-0.5 | mask bottom, mask top |
+| silk-start-mirrored | mask bottom, mask top |
+| silk-start-turned | mask bottom, mask top |
+| silk-start-upright | mask bottom, mask top |
+| silk-step-arc-15 | mask bottom, mask top |
+| silk-step-arc-20 | mask bottom, mask top |
+| silk-step-join-15 | mask bottom, mask top |
+| silk-step-join-20 | mask bottom, mask top |
+| silk-step-line-15 | mask bottom, mask top |
+| silk-step-line-20 | mask bottom, mask top |
+| silk-step-text-15 | mask bottom, mask top |
+| silk-step-text-20 | mask bottom, mask top |
+| text-justify-probe | mask bottom, mask top |
+| text-knockout | mask bottom, mask top |
+
+### Remaining failure inventory
+
+There are **28 failed rows on 20 boards**: 3 mask differences, 17 copper
+failures, and 8 silkscreen failures. All 98 extra module masks from the initial
+126-failure inventory are eliminated. We retain every other failure; no export
+option, tolerance, classifier, or fixture exclusion changed.
+
+| Board | Failing layers |
+|---|---|
+| copper-rule-circle-offset-drill | mask bottom, mask top |
+| copper-rule-custom-offset-drill | copper bottom, copper top |
+| copper-rule-ring-w0.2-d0.3 | copper bottom, copper top |
+| copper-rule-ring-w0.2-d0 | copper top |
+| copper-rule-ring-w0.3-d0.3 | copper bottom, copper top |
+| copper-rule-ring-w0.3-d0 | copper top |
+| copper-rule-ring-w0.4-d0.3 | copper bottom, copper top |
+| copper-rule-ring-w0.4-d0 | copper top |
+| k10-castellated | copper bottom, copper top |
+| k10-holes-edge-touch | silkscreen top |
+| k10-text-vars | copper top, silkscreen bottom, silkscreen top |
+| pad-arcs | copper top |
+| ring-fit-20 | copper top |
+| ring-fit-30 | copper top |
+| silk-arc-along | silkscreen top |
+| silk-arc-chords | silkscreen top |
+| silk-arc-turns | silkscreen top |
+| silk-clip-drill | mask top |
+| silk-rule-radius-10 | silkscreen top |
+| text-strings | silkscreen top |
+
+The causes and numerical deltas remain in the full table. The outstanding
+mask differences are both sides of `copper-rule-circle-offset-drill` and the
+top of `silk-clip-drill`. Copper rings/custom drills, castellated copper,
+edge-touch silk, text variables, and silk arc probes retain their real
+differences. Circular-rim diagnostics remain separate from these layer verdicts.
+
+### Complete 139-board layer table
+
+Measured 139 boards; excluded 0. Layer verdicts: {'PASS': 386, 'FAIL': 28}. Boards with errors: 0.
+
+| board | layer | reference mm² | package mm² | area diff % | Hausdorff mm | result | details |
+|---|---|---|---|---|---|---|---|
+| bezier-circle-threshold | copper top | 87.686398 | 87.668919 | 0.019933 | 0.005967 | PASS |  |
+| bezier-circle-threshold | mask bottom | 7200.000000 | 7200.000000 | 0.000000 | 0.000000 | PASS |  |
+| bezier-circle-threshold | mask top | 7200.000000 | 7200.000000 | 0.000000 | 0.000000 | PASS |  |
+| bezier-circle-threshold | silkscreen top | 87.686398 | 87.668920 | 0.019933 | 0.005967 | PASS |  |
+| bezier-step | copper top | 30.910057 | 30.910205 | 0.000476 | 0.000480 | PASS |  |
+| bezier-step | mask bottom | 12000.000000 | 12000.000000 | 0.000000 | 0.000000 | PASS |  |
+| bezier-step | mask top | 12000.000000 | 12000.000000 | 0.000000 | 0.000000 | PASS |  |
+| bezier-step | silkscreen top | 30.910057 | 30.910205 | 0.000476 | 0.000480 | PASS |  |
+| copper-rule-chord-0.001-graphic | copper top | 8.000000 | 8.002000 | 0.025000 | 0.001000 | PASS |  |
+| copper-rule-chord-0.001-graphic | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.001-graphic | mask top | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.001-pad | copper top | 8.002000 | 8.002000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.001-pad | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.001-pad | mask top | 392.000000 | 391.998000 | 0.000510 | 0.001000 | PASS |  |
+| copper-rule-chord-0.0029-graphic | copper top | 8.000000 | 8.005800 | 0.072500 | 0.002900 | PASS |  |
+| copper-rule-chord-0.0029-graphic | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.0029-graphic | mask top | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.0029-pad | copper top | 8.005800 | 8.005800 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.0029-pad | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.0029-pad | mask top | 392.000000 | 391.994200 | 0.001480 | 0.002900 | PASS |  |
+| copper-rule-chord-0.0031-graphic | copper top | 8.006200 | 8.006200 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.0031-graphic | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.0031-graphic | mask top | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.0031-pad | copper top | 8.006200 | 8.006200 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.0031-pad | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.0031-pad | mask top | 391.993800 | 391.993800 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.005-graphic | copper top | 8.010000 | 8.010000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.005-graphic | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.005-graphic | mask top | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.005-pad | copper top | 8.010000 | 8.010000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.005-pad | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-chord-0.005-pad | mask top | 391.990000 | 391.990000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-circle-offset-drill | copper bottom | 5.686707 | 5.686679 | 0.000491 | 0.000494 | PASS |  |
+| copper-rule-circle-offset-drill | copper top | 5.686707 | 5.686679 | 0.000491 | 0.000494 | PASS |  |
+| copper-rule-circle-offset-drill | mask bottom | 394.261707 | 394.255930 | 0.001465 | 0.015272 | FAIL | outline differs (area 0.001 %; Hausdorff 0.015271764056813176 mm) |
+| copper-rule-circle-offset-drill | mask top | 394.261707 | 394.255930 | 0.001465 | 0.015272 | FAIL | outline differs (area 0.001 %; Hausdorff 0.015271764056484567 mm) |
+| copper-rule-custom-offset-drill | copper bottom | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0162 vs module 0.0963 mm3) |
+| copper-rule-custom-offset-drill | copper top | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0162 vs module 0.0963 mm3) |
+| copper-rule-custom-offset-drill | mask bottom | 397.576463 | 397.542830 | 0.008460 | 0.005579 | PASS |  |
+| copper-rule-custom-offset-drill | mask top | 397.576463 | 397.542830 | 0.008460 | 0.005579 | PASS |  |
+| copper-rule-ring-w0.2-d0.3 | copper bottom | 1.630508 | 1.654497 | 1.471265 | 0.004007 | FAIL | outline differs (area 1.471 %; Hausdorff 0.004006999998011544 mm); thickness/volume differs (ref 0.0652 vs module 0.0662 mm3) |
+| copper-rule-ring-w0.2-d0.3 | copper top | 1.630508 | 1.654497 | 1.471265 | 0.004007 | FAIL | outline differs (area 1.471 %; Hausdorff 0.004006999998011544 mm); thickness/volume differs (ref 0.0652 vs module 0.0662 mm3) |
+| copper-rule-ring-w0.2-d0.3 | mask bottom | 398.320152 | 398.296664 | 0.005897 | 0.003884 | PASS |  |
+| copper-rule-ring-w0.2-d0.3 | mask top | 398.320152 | 398.296664 | 0.005897 | 0.003884 | PASS |  |
+| copper-rule-ring-w0.2-d0 | copper top | 1.679347 | 1.703336 | 1.428483 | 0.004007 | FAIL | outline differs (area 1.428 %; Hausdorff 0.004006999998011544 mm); thickness/volume differs (ref 0.0672 vs module 0.0681 mm3) |
+| copper-rule-ring-w0.2-d0 | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-ring-w0.2-d0 | mask top | 398.320152 | 398.296664 | 0.005897 | 0.003884 | PASS |  |
+| copper-rule-ring-w0.3-d0.3 | copper bottom | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0162 vs module 0.0963 mm3) |
+| copper-rule-ring-w0.3-d0.3 | copper top | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0162 vs module 0.0963 mm3) |
+| copper-rule-ring-w0.3-d0.3 | mask bottom | 397.576463 | 397.542830 | 0.008460 | 0.005579 | PASS |  |
+| copper-rule-ring-w0.3-d0.3 | mask top | 397.576463 | 397.542830 | 0.008460 | 0.005579 | PASS |  |
+| copper-rule-ring-w0.3-d0 | copper top | 0.915768 | 2.457170 | 168.317907 | 1.100482 | FAIL | outline differs (area 168.318 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0181 vs module 0.0983 mm3) |
+| copper-rule-ring-w0.3-d0 | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-ring-w0.3-d0 | mask top | 397.576463 | 397.542830 | 0.008460 | 0.005579 | PASS |  |
+| copper-rule-ring-w0.4-d0.3 | copper bottom | 1.279656 | 3.162081 | 147.104030 | 1.150475 | FAIL | outline differs (area 147.104 %; Hausdorff 1.1504746774945942 mm); thickness/volume differs (ref 0.0435 vs module 0.1265 mm3) |
+| copper-rule-ring-w0.4-d0.3 | copper top | 1.279656 | 3.162081 | 147.104030 | 1.150475 | FAIL | outline differs (area 147.104 %; Hausdorff 1.1504746774945942 mm); thickness/volume differs (ref 0.0435 vs module 0.1265 mm3) |
+| copper-rule-ring-w0.4-d0.3 | mask bottom | 396.819534 | 396.789080 | 0.007674 | 0.004838 | PASS |  |
+| copper-rule-ring-w0.4-d0.3 | mask top | 396.819534 | 396.789080 | 0.007674 | 0.004838 | PASS |  |
+| copper-rule-ring-w0.4-d0 | copper top | 1.328494 | 3.210920 | 141.696149 | 1.150475 | FAIL | outline differs (area 141.696 %; Hausdorff 1.1504746774945942 mm); thickness/volume differs (ref 0.0455 vs module 0.1284 mm3) |
+| copper-rule-ring-w0.4-d0 | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-ring-w0.4-d0 | mask top | 396.819534 | 396.789080 | 0.007674 | 0.004838 | PASS |  |
+| copper-rule-zone-clearance-d0.3 | copper bottom | 5.673906 | 5.673915 | 0.000149 | 0.000002 | PASS |  |
+| copper-rule-zone-clearance-d0.3 | copper top | 5.673906 | 5.673915 | 0.000149 | 0.000002 | PASS |  |
+| copper-rule-zone-clearance-d0.3 | mask bottom | 394.277255 | 394.277247 | 0.000002 | 0.000002 | PASS |  |
+| copper-rule-zone-clearance-d0.3 | mask top | 394.277255 | 394.277247 | 0.000002 | 0.000002 | PASS |  |
+| copper-rule-zone-clearance-d0 | copper top | 5.722745 | 5.722753 | 0.000149 | 0.000002 | PASS |  |
+| copper-rule-zone-clearance-d0 | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-zone-clearance-d0 | mask top | 394.277255 | 394.277247 | 0.000002 | 0.000002 | PASS |  |
+| copper-rule-zone-solid-d0.3 | copper bottom | 5.673906 | 5.673915 | 0.000149 | 0.000002 | PASS |  |
+| copper-rule-zone-solid-d0.3 | copper top | 5.673906 | 5.673915 | 0.000149 | 0.000002 | PASS |  |
+| copper-rule-zone-solid-d0.3 | mask bottom | 394.277255 | 394.277247 | 0.000002 | 0.000002 | PASS |  |
+| copper-rule-zone-solid-d0.3 | mask top | 394.277255 | 394.277247 | 0.000002 | 0.000002 | PASS |  |
+| copper-rule-zone-solid-d0 | copper top | 5.722745 | 5.722753 | 0.000149 | 0.000002 | PASS |  |
+| copper-rule-zone-solid-d0 | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| copper-rule-zone-solid-d0 | mask top | 394.277255 | 394.277247 | 0.000002 | 0.000002 | PASS |  |
+| embedded-font-probe | mask bottom | 38400.000000 | 38400.000000 | 0.000000 | 0.000000 | PASS |  |
+| embedded-font-probe | mask top | 38400.000000 | 38400.000000 | 0.000000 | 0.000000 | PASS |  |
+| embedded-font-probe | silkscreen top | 446.445303 | 446.441774 | 0.000790 | 0.000611 | PASS |  |
+| embedded-font | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| embedded-font | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| embedded-font | silkscreen top | 20.827262 | 20.827218 | 0.000214 | 0.000800 | PASS |  |
+| empty-outline | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| empty-outline | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| four-layer-stackup | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| four-layer-stackup | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| four-layer | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| four-layer | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-all-features | copper bottom | 13.095002 | 13.095420 | 0.003193 | 0.001900 | PASS |  |
+| k10-all-features | copper inner 1 | 8.154185 | 8.154181 | 0.000047 | 0.000477 | PASS |  |
+| k10-all-features | copper inner 2 | 7.590041 | 7.590056 | 0.000200 | 0.000373 | PASS |  |
+| k10-all-features | copper top | 877.724189 | 877.717600 | 0.000751 | 0.005007 | PASS |  |
+| k10-all-features | mask bottom | 6932.078167 | 6932.067650 | 0.000152 | 0.003048 | PASS |  |
+| k10-all-features | mask top | 6886.382697 | 6886.372133 | 0.000153 | 0.003048 | PASS |  |
+| k10-all-features | silkscreen bottom | 8.815068 | 8.815359 | 0.003294 | 0.000489 | PASS |  |
+| k10-all-features | silkscreen top | 54.876944 | 54.878269 | 0.002414 | 0.000482 | PASS |  |
+| k10-castellated | copper bottom | 5.204408 | 2.602220 | 49.999688 | 0.930067 | FAIL | outline differs (area 50.000 %; Hausdorff 0.9300673955353687 mm); thickness/volume differs (ref 0.2083 vs module 0.1041 mm3) |
+| k10-castellated | copper top | 5.204408 | 2.602220 | 49.999688 | 0.930067 | FAIL | outline differs (area 50.000 %; Hausdorff 0.9300673955353687 mm); thickness/volume differs (ref 0.2083 vs module 0.1041 mm3) |
+| k10-castellated | mask bottom | 1495.983460 | 1495.982073 | 0.000093 | 0.003851 | PASS |  |
+| k10-castellated | mask top | 1495.983460 | 1495.982073 | 0.000093 | 0.003851 | PASS |  |
+| k10-copper-shapes | copper bottom | 26.770412 | 26.718423 | 0.194205 | 0.002943 | PASS |  |
+| k10-copper-shapes | copper top | 151.730661 | 151.730661 | 0.000000 | 0.000001 | PASS |  |
+| k10-copper-shapes | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-copper-shapes | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-copper-shapes | silkscreen bottom | 0.973151 | 0.972373 | 0.079929 | 0.003013 | PASS |  |
+| k10-copper-shapes | silkscreen top | 0.894119 | 0.894208 | 0.010004 | 0.000473 | PASS |  |
+| k10-dnp | copper top | 8.550000 | 8.550000 | 0.000000 | 0.000000 | PASS |  |
+| k10-dnp | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-dnp | mask top | 1491.450000 | 1491.450000 | 0.000000 | 0.000000 | PASS |  |
+| k10-dnp | silkscreen top | 5.335330 | 5.335713 | 0.007192 | 0.000473 | PASS |  |
+| k10-empty-outline | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-empty-outline | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-feature-sweep | copper bottom | 162.070030 | 162.067154 | 0.001774 | 0.005007 | PASS |  |
+| k10-feature-sweep | copper top | 59.418066 | 59.418078 | 0.000020 | 0.000368 | PASS |  |
+| k10-feature-sweep | mask bottom | 2392.934541 | 2392.934540 | 0.000000 | 0.000001 | PASS |  |
+| k10-feature-sweep | mask top | 2386.655502 | 2386.655488 | 0.000001 | 0.000001 | PASS |  |
+| k10-feature-sweep | silkscreen bottom | 4.967214 | 4.967361 | 0.002956 | 0.000493 | PASS |  |
+| k10-feature-sweep | silkscreen top | 46.857941 | 46.790008 | 0.144977 | 0.001921 | PASS |  |
+| k10-footprint-zone | mask bottom | 1498.431253 | 1498.431253 | 0.000000 | 0.000001 | PASS |  |
+| k10-footprint-zone | mask top | 1498.431253 | 1498.431253 | 0.000000 | 0.000001 | PASS |  |
+| k10-footprint-zone | silkscreen bottom | 0.836531 | 0.836020 | 0.061097 | 0.004278 | PASS |  |
+| k10-footprint-zone | silkscreen top | 0.743817 | 0.743884 | 0.008965 | 0.000473 | PASS |  |
+| k10-four-layer-stackup | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-four-layer-stackup | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-four-layer | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-four-layer | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-holes-edge-touch | copper bottom | 5.836474 | 5.836339 | 0.002316 | 0.000493 | PASS | volume: KiCad solids overlap (not fused), double count 11.8 % |
+| k10-holes-edge-touch | copper top | 5.836474 | 5.836339 | 0.002316 | 0.000493 | PASS | volume: KiCad solids overlap (not fused), double count 11.8 % |
+| k10-holes-edge-touch | mask bottom | 1488.948064 | 1488.947920 | 0.000010 | 0.003098 | PASS |  |
+| k10-holes-edge-touch | mask top | 1488.948064 | 1488.947920 | 0.000010 | 0.003098 | PASS |  |
+| k10-holes-edge-touch | silkscreen top | 0.321953 | 0.321327 | 0.194578 | 1.018733 | FAIL | outline differs (area 0.195 %; Hausdorff 1.0187334979380063 mm) |
+| k10-holes-overlap | copper bottom | 5.581657 | 5.581655 | 0.000020 | 0.000001 | PASS | volume: KiCad solids overlap (not fused), double count 42.4 % |
+| k10-holes-overlap | copper top | 5.581657 | 5.581655 | 0.000020 | 0.000001 | PASS | volume: KiCad solids overlap (not fused), double count 42.4 % |
+| k10-holes-overlap | mask bottom | 1490.860473 | 1490.860474 | 0.000000 | 0.000001 | PASS |  |
+| k10-holes-overlap | mask top | 1490.860473 | 1490.860474 | 0.000000 | 0.000001 | PASS |  |
+| k10-holes-overlap | silkscreen top | 0.680828 | 0.680865 | 0.005538 | 0.003239 | PASS |  |
+| k10-holes-point-touch | copper bottom | 7.836643 | 7.836339 | 0.003883 | 0.000468 | PASS | volume: KiCad solids overlap (not fused), double count 7.5 % |
+| k10-holes-point-touch | copper top | 7.836643 | 7.836339 | 0.003883 | 0.000468 | PASS | volume: KiCad solids overlap (not fused), double count 7.5 % |
+| k10-holes-point-touch | mask bottom | 1486.948062 | 1486.947920 | 0.000010 | 0.003098 | PASS |  |
+| k10-holes-point-touch | mask top | 1486.948062 | 1486.947920 | 0.000010 | 0.003098 | PASS |  |
+| k10-holes-point-touch | silkscreen top | 0.718073 | 0.718088 | 0.002132 | 0.003239 | PASS |  |
+| k10-holes-turned-overlap | copper bottom | 5.581624 | 5.581653 | 0.000528 | 0.001110 | PASS | volume: KiCad solids overlap (not fused), double count 42.4 % |
+| k10-holes-turned-overlap | copper top | 5.581624 | 5.581653 | 0.000528 | 0.001110 | PASS | volume: KiCad solids overlap (not fused), double count 42.4 % |
+| k10-holes-turned-overlap | mask bottom | 1490.860480 | 1490.860476 | 0.000000 | 0.000002 | PASS |  |
+| k10-holes-turned-overlap | mask top | 1490.860480 | 1490.860476 | 0.000000 | 0.000002 | PASS |  |
+| k10-holes-turned-overlap | silkscreen top | 0.680904 | 0.680993 | 0.013018 | 0.003238 | PASS |  |
+| k10-mask-shapes | mask bottom | 1473.000000 | 1473.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-mask-shapes | mask top | 1357.311641 | 1357.181351 | 0.009599 | 0.005093 | PASS |  |
+| k10-mask-shapes | silkscreen bottom | 0.893412 | 0.893502 | 0.010021 | 0.000472 | PASS |  |
+| k10-model-placements | copper bottom | 4.400000 | 4.400000 | 0.000000 | 0.000000 | PASS |  |
+| k10-model-placements | copper top | 4.400000 | 4.400000 | 0.000000 | 0.000000 | PASS |  |
+| k10-model-placements | mask bottom | 1495.600000 | 1495.600000 | 0.000000 | 0.000000 | PASS |  |
+| k10-model-placements | mask top | 1495.600000 | 1495.600000 | 0.000000 | 0.000000 | PASS |  |
+| k10-model-placements | silkscreen bottom | 1.868954 | 1.869097 | 0.007655 | 0.000442 | PASS |  |
+| k10-model-placements | silkscreen top | 1.912172 | 1.912356 | 0.009639 | 0.000468 | PASS |  |
+| k10-one-bottom-resistor | copper bottom | 1.710000 | 1.710000 | 0.000000 | 0.000000 | PASS |  |
+| k10-one-bottom-resistor | mask bottom | 1498.290000 | 1498.290000 | 0.000000 | 0.000000 | PASS |  |
+| k10-one-bottom-resistor | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-one-bottom-resistor | silkscreen bottom | 1.001757 | 1.001837 | 0.007974 | 0.000442 | PASS |  |
+| k10-one-resistor | copper top | 1.710000 | 1.710000 | 0.000000 | 0.000000 | PASS |  |
+| k10-one-resistor | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-one-resistor | mask top | 1498.290000 | 1498.290000 | 0.000000 | 0.000000 | PASS |  |
+| k10-one-resistor | silkscreen top | 1.002554 | 1.002643 | 0.008871 | 0.000473 | PASS |  |
+| k10-one-thru-hole-pads | copper bottom | 3.771926 | 3.771933 | 0.000191 | 0.000373 | PASS |  |
+| k10-one-thru-hole-pads | copper top | 3.771926 | 3.771933 | 0.000191 | 0.000373 | PASS |  |
+| k10-one-thru-hole-pads | mask bottom | 1491.939706 | 1491.939692 | 0.000001 | 0.000002 | PASS |  |
+| k10-one-thru-hole-pads | mask top | 1491.939706 | 1491.939692 | 0.000001 | 0.000002 | PASS |  |
+| k10-one-thru-hole-pads | silkscreen top | 0.636667 | 0.636737 | 0.011056 | 0.000473 | PASS |  |
+| k10-one-track-arc-via | copper bottom | 8.517330 | 8.517330 | 0.000000 | 0.000001 | PASS |  |
+| k10-one-track-arc-via | copper top | 7.980001 | 7.980200 | 0.002486 | 0.003421 | PASS |  |
+| k10-one-track-arc-via | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-one-track-arc-via | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-one-zone | copper bottom | 0.392057 | 0.392056 | 0.000016 | 0.000001 | PASS |  |
+| k10-one-zone | copper top | 797.808257 | 797.820843 | 0.001577 | 0.005007 | PASS |  |
+| k10-one-zone | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-one-zone | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-outline-shapes | mask bottom | 1436.489520 | 1436.498846 | 0.000649 | 0.003076 | PASS |  |
+| k10-outline-shapes | mask top | 1436.489520 | 1436.498846 | 0.000649 | 0.003076 | PASS |  |
+| k10-oval-drills | copper bottom | 29.416666 | 29.416679 | 0.000044 | 0.000792 | PASS |  |
+| k10-oval-drills | copper top | 29.416666 | 29.416679 | 0.000044 | 0.000792 | PASS |  |
+| k10-oval-drills | mask bottom | 1458.570683 | 1458.570671 | 0.000001 | 0.000792 | PASS |  |
+| k10-oval-drills | mask top | 1458.570683 | 1458.570671 | 0.000001 | 0.000792 | PASS |  |
+| k10-oval-drills | silkscreen bottom | 0.973151 | 0.972373 | 0.079925 | 0.003013 | PASS |  |
+| k10-oval-drills | silkscreen top | 0.687169 | 0.686940 | 0.033392 | 0.003208 | PASS |  |
+| k10-pad-shapes-turned | copper bottom | 25.142200 | 25.142201 | 0.000002 | 0.000001 | PASS |  |
+| k10-pad-shapes-turned | copper top | 34.534395 | 34.534397 | 0.000006 | 0.000001 | PASS |  |
+| k10-pad-shapes-turned | mask bottom | 1474.857800 | 1474.857799 | 0.000000 | 0.000001 | PASS |  |
+| k10-pad-shapes-turned | mask top | 1465.466838 | 1465.465603 | 0.000084 | 0.005074 | PASS |  |
+| k10-pad-shapes-turned | silkscreen bottom | 1.917687 | 1.917856 | 0.008791 | 0.000468 | PASS |  |
+| k10-pad-shapes-turned | silkscreen top | 1.870459 | 1.870612 | 0.008169 | 0.000473 | PASS |  |
+| k10-pad-shapes | copper bottom | 3.945358 | 3.945713 | 0.008993 | 0.003851 | PASS |  |
+| k10-pad-shapes | copper top | 42.906359 | 42.906716 | 0.000832 | 0.003851 | PASS |  |
+| k10-pad-shapes | mask bottom | 1495.613638 | 1495.613282 | 0.000024 | 0.003851 | PASS |  |
+| k10-pad-shapes | mask top | 1456.652637 | 1456.652278 | 0.000025 | 0.003851 | PASS |  |
+| k10-pad-shapes | silkscreen top | 0.894119 | 0.894208 | 0.010005 | 0.000473 | PASS |  |
+| k10-padstack | copper bottom | 16.585324 | 16.585330 | 0.000033 | 0.000373 | PASS |  |
+| k10-padstack | copper inner 1 | 11.668886 | 11.668899 | 0.000113 | 0.000373 | PASS |  |
+| k10-padstack | copper inner 2 | 11.668886 | 11.668899 | 0.000113 | 0.000373 | PASS |  |
+| k10-padstack | copper top | 15.039167 | 15.039180 | 0.000087 | 0.000373 | PASS |  |
+| k10-padstack | mask bottom | 1481.209647 | 1481.209642 | 0.000000 | 0.000001 | PASS |  |
+| k10-padstack | mask top | 1482.756171 | 1482.755792 | 0.000026 | 0.004616 | PASS |  |
+| k10-padstack | silkscreen bottom | 0.879766 | 0.880234 | 0.053154 | 0.001513 | PASS |  |
+| k10-padstack | silkscreen top | 0.894119 | 0.894208 | 0.010005 | 0.000473 | PASS |  |
+| k10-silk-filled | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-silk-filled | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-silk-filled | silkscreen bottom | 26.770412 | 26.718423 | 0.194205 | 0.002943 | PASS |  |
+| k10-silk-filled | silkscreen top | 151.730661 | 151.730661 | 0.000000 | 0.000001 | PASS |  |
+| k10-silkscreen | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-silkscreen | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-silkscreen | silkscreen top | 10.610678 | 10.610854 | 0.001654 | 0.000479 | PASS |  |
+| k10-text-upright | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-text-upright | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-text-upright | silkscreen bottom | 6.748674 | 6.749860 | 0.017586 | 0.000491 | PASS |  |
+| k10-text-upright | silkscreen top | 10.140780 | 10.142438 | 0.016344 | 0.003069 | PASS |  |
+| k10-text-vars | copper top | 3.476640 | 3.474049 | 0.074512 | 0.011344 | FAIL | outline differs (area 0.075 %; Hausdorff 0.011343520656400617 mm) |
+| k10-text-vars | mask bottom | 8000.000000 | 8000.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-text-vars | mask top | 8000.000000 | 8000.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-text-vars | silkscreen bottom | 34.710693 | 34.706971 | 0.010722 | 0.011488 | FAIL | outline differs (area 0.011 %; Hausdorff 0.011487743078346326 mm) |
+| k10-text-vars | silkscreen top | 146.945408 | 146.922156 | 0.015824 | 0.011580 | FAIL | outline differs (area 0.016 %; Hausdorff 0.01158029712713055 mm) |
+| k10-via-default-open | copper bottom | 0.784113 | 0.784113 | 0.000003 | 0.000001 | PASS |  |
+| k10-via-default-open | copper inner 1 | 0.784113 | 0.784113 | 0.000003 | 0.000001 | PASS |  |
+| k10-via-default-open | copper inner 2 | 0.784113 | 0.784113 | 0.000003 | 0.000001 | PASS |  |
+| k10-via-default-open | copper top | 0.784113 | 0.784113 | 0.000003 | 0.000001 | PASS |  |
+| k10-via-default-open | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-via-default-open | mask top | 1499.498178 | 1499.498178 | 0.000000 | 0.000001 | PASS |  |
+| k10-via-tenting-spans | copper bottom | 1.960283 | 1.960283 | 0.000016 | 0.000001 | PASS |  |
+| k10-via-tenting-spans | copper inner 1 | 2.744396 | 2.744396 | 0.000003 | 0.000001 | PASS |  |
+| k10-via-tenting-spans | copper inner 2 | 2.352339 | 2.352339 | 0.000003 | 0.000001 | PASS |  |
+| k10-via-tenting-spans | copper top | 2.352339 | 2.352339 | 0.000003 | 0.000001 | PASS |  |
+| k10-via-tenting-spans | mask bottom | 1498.996356 | 1498.996356 | 0.000000 | 0.000001 | PASS |  |
+| k10-via-tenting-spans | mask top | 1498.996356 | 1498.996356 | 0.000000 | 0.000001 | PASS |  |
+| k10-windows-stock | copper bottom | 3.120377 | 3.120387 | 0.000300 | 0.000370 | PASS |  |
+| k10-windows-stock | copper top | 6.540377 | 6.540387 | 0.000149 | 0.000370 | PASS |  |
+| k10-windows-stock | mask bottom | 995.463937 | 995.463928 | 0.000001 | 0.000001 | PASS |  |
+| k10-windows-stock | mask top | 992.043937 | 992.043927 | 0.000001 | 0.000001 | PASS |  |
+| k10-windows-stock | silkscreen top | 2.481179 | 2.481421 | 0.009766 | 0.000473 | PASS |  |
+| k10-zone-cutout | copper top | 761.405450 | 761.458056 | 0.006909 | 0.005007 | PASS |  |
+| k10-zone-cutout | mask bottom | 1471.684577 | 1471.731882 | 0.003214 | 0.003016 | PASS |  |
+| k10-zone-cutout | mask top | 1471.684577 | 1471.731882 | 0.003214 | 0.003016 | PASS |  |
+| k10-zone-thermal | copper bottom | 1.959995 | 1.960001 | 0.000264 | 0.000373 | PASS |  |
+| k10-zone-thermal | copper top | 795.056708 | 795.082100 | 0.003194 | 0.005007 | PASS |  |
+| k10-zone-thermal | mask bottom | 1497.991055 | 1497.991050 | 0.000000 | 0.000001 | PASS |  |
+| k10-zone-thermal | mask top | 1497.991055 | 1497.991050 | 0.000000 | 0.000001 | PASS |  |
+| k10-zone-thermal | silkscreen top | 0.636667 | 0.636737 | 0.011056 | 0.000473 | PASS |  |
+| model-placements | copper bottom | 4.400000 | 4.400000 | 0.000000 | 0.000000 | PASS |  |
+| model-placements | copper top | 4.400000 | 4.400000 | 0.000000 | 0.000000 | PASS |  |
+| model-placements | mask bottom | 1495.600000 | 1495.600000 | 0.000000 | 0.000000 | PASS |  |
+| model-placements | mask top | 1495.600000 | 1495.600000 | 0.000000 | 0.000000 | PASS |  |
+| model-placements | silkscreen bottom | 1.768252 | 1.768452 | 0.011330 | 0.000481 | PASS |  |
+| model-placements | silkscreen top | 1.805081 | 1.805273 | 0.010632 | 0.000479 | PASS |  |
+| one-bottom-resistor | copper bottom | 1.710000 | 1.710000 | 0.000000 | 0.000000 | PASS |  |
+| one-bottom-resistor | mask bottom | 1498.290000 | 1498.290000 | 0.000000 | 0.000000 | PASS |  |
+| one-bottom-resistor | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| one-bottom-resistor | silkscreen bottom | 0.949630 | 0.949748 | 0.012366 | 0.000481 | PASS |  |
+| one-resistor | copper top | 1.710000 | 1.710000 | 0.000000 | 0.000000 | PASS |  |
+| one-resistor | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| one-resistor | mask top | 1498.290000 | 1498.290000 | 0.000000 | 0.000000 | PASS |  |
+| one-resistor | silkscreen top | 0.950254 | 0.950371 | 0.012251 | 0.000481 | PASS |  |
+| one-thru-hole-pads | copper bottom | 3.771926 | 3.771933 | 0.000191 | 0.000373 | PASS |  |
+| one-thru-hole-pads | copper top | 3.771926 | 3.771933 | 0.000191 | 0.000373 | PASS |  |
+| one-thru-hole-pads | mask bottom | 1491.939706 | 1491.939692 | 0.000001 | 0.000002 | PASS |  |
+| one-thru-hole-pads | mask top | 1491.939706 | 1491.939692 | 0.000001 | 0.000002 | PASS |  |
+| one-thru-hole-pads | silkscreen top | 0.604411 | 0.604482 | 0.011815 | 0.000478 | PASS |  |
+| one-track-arc-via | copper bottom | 8.517330 | 8.517330 | 0.000000 | 0.000001 | PASS |  |
+| one-track-arc-via | copper top | 7.980001 | 7.980200 | 0.002486 | 0.003421 | PASS |  |
+| one-track-arc-via | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| one-track-arc-via | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| one-zone | copper bottom | 0.392057 | 0.392056 | 0.000016 | 0.000001 | PASS |  |
+| one-zone | copper top | 797.808257 | 797.820843 | 0.001577 | 0.005007 | PASS |  |
+| one-zone | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| one-zone | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| outline-shapes | mask bottom | 1436.489520 | 1436.498846 | 0.000649 | 0.003076 | PASS |  |
+| outline-shapes | mask top | 1436.489520 | 1436.498846 | 0.000649 | 0.003076 | PASS |  |
+| pad-arcs | copper bottom | 15.724920 | 15.800256 | 0.479086 | 0.005578 | PASS |  |
+| pad-arcs | copper top | 21.230676 | 24.241554 | 14.181734 | 1.100482 | FAIL | outline differs (area 14.182 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.8212 vs module 0.9697 mm3) |
+| pad-arcs | mask bottom | 1484.666368 | 1484.588392 | 0.005252 | 0.005579 | PASS |  |
+| pad-arcs | mask top | 1475.866942 | 1475.754913 | 0.007591 | 0.005579 | PASS |  |
+| pad-arcs | silkscreen bottom | 1.813883 | 1.814078 | 0.010721 | 0.000481 | PASS |  |
+| pad-arcs | silkscreen top | 1.769780 | 1.769953 | 0.009805 | 0.000481 | PASS |  |
+| pad-shapes-turned | copper bottom | 25.142200 | 25.142201 | 0.000002 | 0.000001 | PASS |  |
+| pad-shapes-turned | copper top | 34.534395 | 34.534397 | 0.000006 | 0.000001 | PASS |  |
+| pad-shapes-turned | mask bottom | 1474.857800 | 1474.857799 | 0.000000 | 0.000001 | PASS |  |
+| pad-shapes-turned | mask top | 1465.466838 | 1465.465603 | 0.000084 | 0.005074 | PASS |  |
+| pad-shapes-turned | silkscreen bottom | 1.813883 | 1.814078 | 0.010721 | 0.000481 | PASS |  |
+| pad-shapes-turned | silkscreen top | 1.769780 | 1.769953 | 0.009805 | 0.000481 | PASS |  |
+| pad-shapes | copper bottom | 3.945358 | 3.945713 | 0.008993 | 0.003851 | PASS |  |
+| pad-shapes | copper top | 42.906359 | 42.906716 | 0.000832 | 0.003851 | PASS |  |
+| pad-shapes | mask bottom | 1495.613638 | 1495.613282 | 0.000024 | 0.003851 | PASS |  |
+| pad-shapes | mask top | 1456.652637 | 1456.652278 | 0.000025 | 0.003851 | PASS |  |
+| pad-shapes | silkscreen top | 0.845987 | 0.846085 | 0.011643 | 0.000480 | PASS |  |
+| rim-glyph-1-10 | silkscreen top | 0.595896 | 0.595957 | 0.010261 | 0.000428 | PASS | z range differs |
+| rim-glyph-1-20 | silkscreen top | 1.189916 | 1.189961 | 0.003747 | 0.000479 | PASS | z range differs |
+| rim-glyph-R-10 | silkscreen top | 0.913409 | 0.913458 | 0.005320 | 0.000428 | PASS | z range differs |
+| rim-glyph-R-20 | silkscreen top | 1.785426 | 1.785449 | 0.001291 | 0.000480 | PASS | z range differs |
+| rim-glyph-g-10 | silkscreen top | 0.857327 | 0.857377 | 0.005840 | 0.000420 | PASS | z range differs |
+| rim-glyph-g-20 | silkscreen top | 1.624680 | 1.624692 | 0.000731 | 0.000479 | PASS | z range differs |
+| rims-via-no | copper bottom | 0.392057 | 0.392056 | 0.000016 | 0.000001 | PASS |  |
+| rims-via-no | copper top | 0.392057 | 0.392056 | 0.000016 | 0.000001 | PASS |  |
+| rims-via-no | mask bottom | 399.498178 | 399.498178 | 0.000000 | 0.000001 | PASS |  |
+| rims-via-no | mask top | 399.498178 | 399.498178 | 0.000000 | 0.000001 | PASS |  |
+| rims-via-yes | copper bottom | 0.392057 | 0.392056 | 0.000016 | 0.000001 | PASS |  |
+| rims-via-yes | copper top | 0.392057 | 0.392056 | 0.000016 | 0.000001 | PASS |  |
+| rims-via-yes | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| rims-via-yes | mask top | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| rims-zone-large | copper top | 255.515644 | 255.497114 | 0.007252 | 0.006363 | PASS |  |
+| rims-zone-large | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| rims-zone-large | mask top | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| rims-zone-small | copper top | 255.784401 | 255.776334 | 0.003153 | 0.003804 | PASS |  |
+| rims-zone-small | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| rims-zone-small | mask top | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| ring-fit-20 | copper top | 1.679347 | 1.703336 | 1.428483 | 0.004007 | FAIL | outline differs (area 1.428 %; Hausdorff 0.004006999998011544 mm); thickness/volume differs (ref 0.0672 vs module 0.0681 mm3) |
+| ring-fit-20 | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| ring-fit-20 | mask top | 1498.320152 | 1498.296664 | 0.001568 | 0.003884 | PASS |  |
+| ring-fit-30 | copper top | 0.915768 | 2.457170 | 168.317907 | 1.100482 | FAIL | outline differs (area 168.318 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0181 vs module 0.0983 mm3) |
+| ring-fit-30 | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| ring-fit-30 | mask top | 1497.576463 | 1497.542829 | 0.002246 | 0.005579 | PASS |  |
+| silk-arc-along | silkscreen top | 16.709932 | 16.702089 | 0.046934 | 0.010682 | FAIL | outline differs (area 0.047 %; Hausdorff 0.010681857462769987 mm); z range differs |
+| silk-arc-chords | silkscreen top | 27.250859 | 27.181754 | 0.253589 | 0.050358 | FAIL | outline differs (area 0.254 %; Hausdorff 0.050358097466559705 mm); z range differs |
+| silk-arc-turns | silkscreen top | 17.175970 | 17.132255 | 0.254516 | 0.018092 | FAIL | outline differs (area 0.255 %; Hausdorff 0.0180920699550029 mm); z range differs |
+| silk-clip-drill | copper bottom | 1.834987 | 1.834992 | 0.000299 | 0.000370 | PASS |  |
+| silk-clip-drill | copper top | 1.834987 | 1.834992 | 0.000299 | 0.000370 | PASS | z range differs |
+| silk-clip-drill | mask top | 1997.457170 | 1996.860474 | 0.029873 | 0.100494 | FAIL | outline differs (area 0.030 %; Hausdorff 0.10049352961531394 mm) |
+| silk-clip-drill | silkscreen top | 0.492290 | 0.492332 | 0.008650 | 0.000478 | PASS |  |
+| silk-clip-plain | mask top | 2000.000000 | 2000.000000 | 0.000000 | 0.000000 | PASS |  |
+| silk-clip-plain | silkscreen top | 0.634673 | 0.634771 | 0.015534 | 0.000480 | PASS |  |
+| silk-knockout-O | silkscreen top | 4.191616 | 4.191601 | 0.000375 | 0.000026 | PASS | z range differs |
+| silk-plain-O | silkscreen top | 0.809894 | 0.809909 | 0.001903 | 0.000026 | PASS | z range differs |
+| silk-property-absent | mask top | 2000.000000 | 2000.000000 | 0.000000 | 0.000000 | PASS |  |
+| silk-property-absent | silkscreen top | 6.129524 | 6.130173 | 0.010591 | 0.001219 | PASS |  |
+| silk-property-present | mask top | 2000.000000 | 2000.000000 | 0.000000 | 0.000000 | PASS |  |
+| silk-property-present | silkscreen top | 6.129524 | 6.130173 | 0.010591 | 0.001219 | PASS |  |
+| silk-rule-angle-0 | silkscreen top | 1.011930 | 1.011952 | 0.002244 | 0.000479 | PASS | z range differs |
+| silk-rule-angle-15 | silkscreen top | 1.016771 | 1.016794 | 0.002257 | 0.000482 | PASS | z range differs |
+| silk-rule-angle-30 | silkscreen top | 1.011926 | 1.011926 | 0.000005 | 0.000001 | PASS | z range differs |
+| silk-rule-angle-45 | silkscreen top | 1.011925 | 1.011925 | 0.000003 | 0.000001 | PASS | z range differs |
+| silk-rule-angle-90 | silkscreen top | 1.011855 | 1.011877 | 0.002209 | 0.000479 | PASS | z range differs |
+| silk-rule-circle-1 | silkscreen top | 1.231555 | 1.231558 | 0.000224 | 0.000001 | PASS | z range differs |
+| silk-rule-circle-5 | silkscreen top | 6.138961 | 6.138956 | 0.000087 | 0.000001 | PASS | z range differs |
+| silk-rule-radius-0.5 | silkscreen top | 0.186036 | 0.186036 | 0.000311 | 0.000001 | PASS | z range differs |
+| silk-rule-radius-1 | silkscreen top | 0.339396 | 0.339396 | 0.000113 | 0.000001 | PASS | z range differs |
+| silk-rule-radius-10 | silkscreen top | 3.000590 | 3.103736 | 3.437509 | 0.100000 | FAIL | outline differs (area 3.438 %; Hausdorff 0.09999999999999432 mm); z range differs |
+| silk-rule-radius-2 | silkscreen top | 0.647626 | 0.647624 | 0.000195 | 0.000002 | PASS | z range differs |
+| silk-rule-radius-5 | silkscreen top | 1.567042 | 1.567044 | 0.000161 | 0.000001 | PASS | z range differs |
+| silk-rule-width-0.1 | silkscreen top | 0.507765 | 0.507804 | 0.007673 | 0.000428 | PASS | z range differs |
+| silk-rule-width-0.125 | silkscreen top | 0.637153 | 0.637193 | 0.006346 | 0.000456 | PASS | z range differs |
+| silk-rule-width-0.15 | silkscreen top | 0.760318 | 0.760353 | 0.004612 | 0.000478 | PASS | z range differs |
+| silk-rule-width-0.175 | silkscreen top | 0.882010 | 0.882049 | 0.004407 | 0.000487 | PASS | z range differs |
+| silk-rule-width-0.2 | silkscreen top | 1.011930 | 1.011952 | 0.002244 | 0.000479 | PASS | z range differs |
+| silk-rule-width-0.225 | silkscreen top | 1.142819 | 1.142819 | 0.000004 | 0.000000 | PASS | z range differs |
+| silk-rule-width-0.25 | silkscreen top | 1.274700 | 1.274700 | 0.000001 | 0.000001 | PASS | z range differs |
+| silk-rule-width-0.3 | silkscreen top | 1.541372 | 1.541371 | 0.000005 | 0.000001 | PASS | z range differs |
+| silk-rule-width-0.35 | silkscreen top | 1.845853 | 1.845853 | 0.000000 | 0.000001 | PASS | z range differs |
+| silk-rule-width-0.4 | silkscreen top | 2.125273 | 2.125273 | 0.000000 | 0.000001 | PASS | z range differs |
+| silk-rule-width-0.5 | silkscreen top | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS | z range differs |
+| silk-start-mirrored | silkscreen bottom | 20.652177 | 20.655430 | 0.015749 | 0.001219 | PASS |  |
+| silk-start-turned | silkscreen top | 20.695594 | 20.697989 | 0.011574 | 0.002771 | PASS | z range differs |
+| silk-start-upright | silkscreen top | 20.754075 | 20.757397 | 0.016008 | 0.001219 | PASS | z range differs |
+| silk-step-arc-15 | silkscreen top | 1.160149 | 1.160280 | 0.011289 | 0.002032 | PASS | z range differs |
+| silk-step-arc-20 | silkscreen top | 1.567042 | 1.567044 | 0.000161 | 0.000001 | PASS | z range differs |
+| silk-step-join-15 | silkscreen top | 1.505525 | 1.505569 | 0.002923 | 0.000481 | PASS | z range differs |
+| silk-step-join-20 | silkscreen top | 2.000321 | 2.000343 | 0.001135 | 0.000479 | PASS | z range differs |
+| silk-step-line-15 | silkscreen top | 0.760318 | 0.760353 | 0.004612 | 0.000478 | PASS | z range differs |
+| silk-step-line-20 | silkscreen top | 1.011930 | 1.011952 | 0.002244 | 0.000479 | PASS | z range differs |
+| silk-step-text-15 | silkscreen top | 0.441945 | 0.441977 | 0.007229 | 0.000478 | PASS | z range differs |
+| silk-step-text-20 | silkscreen top | 0.591516 | 0.591538 | 0.003778 | 0.000479 | PASS | z range differs |
+| silk-via-control | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| silk-via-control | mask top | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| silk-via-control | silkscreen bottom | 4.000000 | 4.000000 | 0.000000 | 0.000000 | PASS |  |
+| silk-via-control | silkscreen top | 4.000000 | 4.000000 | 0.000000 | 0.000000 | PASS |  |
+| silk-via-open | copper bottom | 0.392057 | 0.392056 | 0.000016 | 0.000001 | PASS |  |
+| silk-via-open | copper top | 0.392057 | 0.392056 | 0.000016 | 0.000001 | PASS |  |
+| silk-via-open | mask bottom | 399.498178 | 399.498178 | 0.000000 | 0.000001 | PASS |  |
+| silk-via-open | mask top | 399.498178 | 399.498178 | 0.000000 | 0.000001 | PASS |  |
+| silk-via-open | silkscreen bottom | 3.874744 | 3.874744 | 0.000002 | 0.000001 | PASS |  |
+| silk-via-open | silkscreen top | 3.874744 | 3.874744 | 0.000002 | 0.000001 | PASS |  |
+| silk-via-tented | copper bottom | 0.392057 | 0.392056 | 0.000016 | 0.000001 | PASS |  |
+| silk-via-tented | copper top | 0.392057 | 0.392056 | 0.000016 | 0.000001 | PASS |  |
+| silk-via-tented | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| silk-via-tented | mask top | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
+| silk-via-tented | silkscreen bottom | 3.874744 | 3.874744 | 0.000002 | 0.000001 | PASS |  |
+| silk-via-tented | silkscreen top | 3.874744 | 3.874744 | 0.000002 | 0.000001 | PASS |  |
+| silkscreen | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| silkscreen | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| silkscreen | silkscreen top | 10.610678 | 10.610854 | 0.001654 | 0.000479 | PASS |  |
+| text-justify-probe | silkscreen top | 125.910828 | 125.913325 | 0.001983 | 0.000587 | PASS | z range differs |
+| text-justify | mask bottom | 41472.000000 | 41472.000000 | 0.000000 | 0.000000 | PASS |  |
+| text-justify | mask top | 41472.000000 | 41472.000000 | 0.000000 | 0.000000 | PASS |  |
+| text-justify | silkscreen bottom | 78.820597 | 78.820595 | 0.000003 | 0.000113 | PASS |  |
+| text-justify | silkscreen top | 224.243439 | 224.244756 | 0.000588 | 0.000548 | PASS |  |
+| text-knockout | silkscreen top | 5.222813 | 5.222790 | 0.000433 | 0.000480 | PASS | z range differs |
+| text-strings | mask bottom | 13824.000000 | 13824.000000 | 0.000000 | 0.000000 | PASS |  |
+| text-strings | mask top | 13824.000000 | 13824.000000 | 0.000000 | 0.000000 | PASS |  |
+| text-strings | silkscreen top | 61.237169 | 61.234379 | 0.004556 | 0.011344 | FAIL | outline differs (area 0.005 %; Hausdorff 0.01134352065642071 mm) |
+| via-default-open | copper bottom | 0.784113 | 0.784113 | 0.000003 | 0.000001 | PASS |  |
+| via-default-open | copper inner 1 | 0.784113 | 0.784113 | 0.000003 | 0.000001 | PASS |  |
+| via-default-open | copper inner 2 | 0.784113 | 0.784113 | 0.000003 | 0.000001 | PASS |  |
+| via-default-open | copper top | 0.784113 | 0.784113 | 0.000003 | 0.000001 | PASS |  |
+| via-default-open | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| via-default-open | mask top | 1499.498178 | 1499.498178 | 0.000000 | 0.000001 | PASS |  |
+| via-tenting-spans | copper bottom | 1.960283 | 1.960283 | 0.000016 | 0.000001 | PASS |  |
+| via-tenting-spans | copper inner 1 | 2.744396 | 2.744396 | 0.000003 | 0.000001 | PASS |  |
+| via-tenting-spans | copper inner 2 | 2.352339 | 2.352339 | 0.000003 | 0.000001 | PASS |  |
+| via-tenting-spans | copper top | 2.352339 | 2.352339 | 0.000003 | 0.000001 | PASS |  |
+| via-tenting-spans | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| via-tenting-spans | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| zone-owner-board | copper top | 100.000000 | 100.000000 | 0.000000 | 0.000000 | PASS |  |
+| zone-owner-board | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| zone-owner-board | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| zone-owner-footprint | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| zone-owner-footprint | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| zone-thermal | copper bottom | 1.959995 | 1.960001 | 0.000264 | 0.000373 | PASS |  |
+| zone-thermal | copper top | 795.056708 | 795.082100 | 0.003194 | 0.005007 | PASS |  |
+| zone-thermal | mask bottom | 1497.991055 | 1497.991050 | 0.000000 | 0.000001 | PASS |  |
+| zone-thermal | mask top | 1497.991055 | 1497.991050 | 0.000000 | 0.000001 | PASS |  |
+| zone-thermal | silkscreen top | 0.604411 | 0.604482 | 0.011815 | 0.000478 | PASS |  |
