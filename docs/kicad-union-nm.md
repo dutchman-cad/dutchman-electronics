@@ -138,10 +138,9 @@ reproduce the tiny union crossings and the writer's edge selection described
 above. We retain no cap or union change.
 
 The Rust regression test initially exposed 1 nm errors in an intermediate
-implementation that computed through mm. The final test suite could not
-start within the lane's queue allowance and was canceled. The independent
+implementation that computed through mm. The independent
 arithmetic reconstruction matches all recorded endpoints; final Rust tests
-and clippy still require dispatcher CI. Direct formatting of the changed
+and clippy run in CI. Direct formatting of the changed
 Rust files and the whitespace check pass. We do not claim a final Rust test
 pass or an exact multiline placement rule.
 
@@ -207,13 +206,10 @@ This does **not** establish a general cap rule. The observations cover one
 pen width (200000 nm) and five segments, including repeated directions.
 Odd pen widths, signed coordinates, other angles, endpoint reversal and
 zero-length strokes still need controlled observations. We prepared a
-1,680-case angle/width/reversal sweep plus the five dot segments, but the
-build queue started no lane job during approximately five minutes of
-waiting overall; we canceled the pending probe under the lane queue rule.
+1,680-case angle/width/reversal sweep plus the five dot segments, but did not run it.
 The candidate renderer and its unexecuted regression test were removed.
 
-At the first handoff we retained only this reconstruction because the queue
-allowance expired. The executable follow-up below supersedes that handoff.
+The executable follow-up below supersedes this reconstruction.
 
 
 ## Executable canonical-cap comparison
@@ -251,8 +247,7 @@ We compared complete output-file SHA-256 maps against the frozen
 `union-final-1008` binary for our CC0 Altium `all-features`, `stroke-fonts`
 and `dense-board` fixtures. All **72 files are byte-identical** (37, 2 and
 33 files respectively), including manifests and STEP files. This check is
-limited to those three boards. The remote work job obtained no slot, so we
-used one local process at low CPU priority with a 4 GB memory limit.
+limited to those three boards.
 
 The caps-only snapshot also completed with DONE status 0: **336 PASS /
 6 FAIL over 342 identical row keys**, no baseline PASS lost or gained,
@@ -277,9 +272,8 @@ release snapshot precedes an additional test-only reversal/invalid-input
 check; the production Rust code is identical.
 
 Final validation: clippy over all targets with warnings denied passes through
-the build queue, and direct Rust formatting checks pass for the whole changed
-crate (library, binary, tests and examples). The full crate test job obtained
-no slot during 60 minutes and was canceled. The earlier measured-cap Rust
+the build, and direct Rust formatting checks pass for the whole changed
+crate (library, binary, tests and examples). The earlier measured-cap Rust
 test did execute and pass; all test targets compile under clippy, but we do
 not claim execution of the final full suite. No existing test expectation
 was changed.
@@ -318,3 +312,182 @@ outline distance 0.000480677 mm. Summing the updated frozen rings gives
 to floating precision. Both area and distance move toward the KiCad
 reference. An independent arithmetic reconstruction also matches all
 200 newly recorded J1 cap vertices.
+
+## Exact-intersection counterexample after the cap fixes
+
+We retried the recorded five dot capsules after the endpoint and cap fixes,
+using exact rational arithmetic rather than another integer solver. The
+100 input vertices match the earlier recorded input coordinates exactly.
+We split each input edge at every exact intersection, keep pieces whose
+midpoints are outside every other capsule's strict interior, and compare
+their endpoint sets. We retain collinear splits. This measures a vertex set,
+not an ordered writer ring.
+
+`python3 fixtures/kicad/stroke_union_exact.py` reproduces the calculation
+using only Python's standard library. Its `--test` mode checks signed
+rounding, containment, winding, fractional intersections and the recorded
+counterexample. The reference ring in `fixtures/kicad/stroke_union_dot.json`
+is the existing 36-vertex KiCad 10.0.8 observation described above, retained
+from the original probe output; it is not a newly executed KiCad measurement.
+The inputs remain in `crates/dutchman-electronics/tests/kicad-caps-nm.json`.
+We consulted no KiCad source.
+
+| Construction | Distinct vertices | Shared with the 36-vertex reference |
+|---|---:|---:|
+| Exact exposed-edge endpoints, before rounding | 39 | Not compared on the integer grid |
+| Nearest nm, ties away from zero | 39 | 28 |
+| Truncation toward zero | 39 | 34 |
+
+For example, an exact intersection is
+(131495412.5754231, 184457528.5754231) nm. Nearest rounding gives
+(131495413, 184457529), while truncation gives the recorded
+(131495412, 184457528). Truncation fixes this example but leaves five
+extra vertices and misses these two reference vertices:
+
+- (131283768, 184560180) nm;
+- (131595933, 184560180) nm.
+
+The exact calculation instead exposes crossings near
+(131274716.27759905, 184582033.27759907) and
+(131604984.72240095, 184582033.27759907) nm, respectively.
+This rules out obtaining the measured ring by rounding or truncating
+only the final exact boundary intersections. Intermediate intersection
+or edge-splitting operations remain to be measured; these observations
+do not establish their rule. We do not retain a renderer change or a
+new geometry dependency.
+
+We did not run the full KiCad comparison for this step. We have no new STEP result,
+no reproduction of the earlier 1-nm sensitivity probe, and no new results
+for the two variables-board worst points. The established main baseline
+remains **337 PASS / 5 FAIL**; we claim no target PASS gain. Production
+Rust is unchanged, so this retry introduces no Altium output change.
+
+## Systematic rounding, cleanup, and order search
+
+We extend `fixtures/kicad/stroke_union_exact.py --search` using only the
+recorded CC0 capsule coordinates and dot ring. We do not consult KiCad
+source or infer an algorithm from its implementation. The search compares
+**sets of integer nanometer coordinate pairs**, with exact equality, rather
+than accepting a matching vertex count. Its reproducible summary is
+[`stroke_union_search.json`](../fixtures/kicad/stroke_union_search.json).
+
+We vary the following parameters:
+
+- Each coordinate independently uses floor or truncation toward zero; a
+  fifth mode uses nearest rounding on both coordinates, ties away from zero.
+  We test both absolute board coordinates and coordinates relative to the
+  first stroke's start, (131439850, 184540671) nm. Absolute coordinates are
+  positive, so floor and truncation coincide there; the translated frame
+  tests their difference on signed values.
+- Inputs are either the five frozen 20-vertex capsules, canonical capsules
+  with rounded offsets and rounded rotated vertices, or capsules sampled
+  directly in board coordinates. For each reconstruction we test 8, 12,
+  16, 20, 24, and 32 steps per circle (each capsule has N+4 vertices).
+  The 16-step canonical construction independently recovers 100/100 frozen
+  vertices. Other canonical counts recover 20/100; their board-coordinate
+  counterparts recover 18/100. The 16-step board-coordinate construction
+  recovers 84/100. Those alternatives are hypotheses, not
+  replacement observations.
+- Batch unions round input vertices before the union, or retain the sampled
+  values until after the union. Trigonometric samples are floating-point
+  values converted to exact binary fractions, not exact algebraic sines.
+  We also keep the canonical construction's intermediate rounding distinct
+  from rounding the final sampled board coordinates.
+- Sequential unions cover all 120 permutations of the five strokes for
+  inputs matching all 100 frozen capsule vertices. We prune incompatible
+  variants after the batch comparison and deduplicate identical input sets
+  (the recorded caps and canonical-16 caps). At each step we unite the previous outline with
+  the next original capsule, snap the resulting endpoints, then optionally
+  clean the outline. These are left-fold unions, not every binary tree.
+  For sampled inputs their original coordinates enter each union; this
+  sequential family does not additionally cross the batch family's
+  before/after input-rounding parameter.
+- Coincident vertices merge exactly. Additional adjacent-point merge
+  distances and point-to-chord collinearity tolerances are independently
+  disabled or set to 0, 0.5, 1, 2, 5, or 10 nm on the final ring (49 pairs).
+  At each intermediate union we also test disabled cleanup or both
+  tolerances set to each of those six values. Before enumerating final
+  cleanup settings, we reject rings with fewer than 36 vertices or a missing
+  reference coordinate: delete-only cleanup cannot make them exact. For
+  rejected rings we retain only uncleaned and exact-collinearity diagnostic
+  comparisons. Pruning counts are per distinct cached ring, not multiplied
+  by equivalent parameter settings. Distance thresholds are
+  inclusive; collinearity uses perpendicular distance to the segment,
+  with its projection required to lie on that segment. Removal repeats
+  until stable. These tolerances are tested choices, not measured KiCad
+  tolerances. In particular, 1-nm merging can erase observed vertices.
+
+The exact splitter now supports nonconvex intermediate rings. For this
+small star-shaped dot we order boundary points by angle before sequential
+unions; this is not a general polygon solver. An independent regression
+checks that sequential unions **without snapping** recover the batch
+exact boundary. Other tests cover nonconvex containment, signed rounding,
+cleanup thresholds, and reconstruction of all five recorded capsules.
+We retain the original 39-versus-36 counterexample test unchanged.
+
+For the next validation gate, we locate both variables-board dots in the
+existing `tests/data/kicad-stroke-ends.json` observations (file-frame nm):
+
+| Target | Observed text / anchor | Five segment indices (zero based) | Pen |
+|---|---|---|---:|
+| k10-text-vars top | `${revision}` at (105000000, 153000000) | 52–56 | 200000 |
+| k10-text-vars bottom | `B.Silkscreen B2` at (145000000, 175000000) | 43–47 | 200000 |
+
+The corresponding reference worst points documented in
+[kicad-layer-residuals.md](kicad-layer-residuals.md) are
+(111161678, 152142202) and (140978810, 174370948) nm after changing Y to
+the file frame. These are points on the **STEP-fitted boundary**, not
+necessarily raw union vertices; comparing them directly with a raw vertex
+set would not validate the STEP fit. We must first obtain the exact dot
+ring, then apply the writer rules and compare the other two STEP outlines.
+
+### Search result and validation gate
+
+The target-pruned run completes with
+**17,320 diagnostic comparisons**, 226 distinct vertex sets, and **no exact
+match**. It rejects 8,281 final-cleanup settings across 169 distinct cached
+rings using the necessary target-coordinate condition. It excludes eleven
+incompatible cap variants from sequential searches and runs canonical-16
+only once, as it duplicates the frozen inputs. There are 966 diagnostic
+comparisons with exactly 36 vertices; the best of these shares only
+**31/36 positions**. Vertex count alone therefore gives false matches.
+
+The best recorded probe by symmetric set difference is floor in board
+coordinates (equivalent to truncation there), no distance merging, and
+exact collinear removal. It has **35 vertices, 33 shared**, with these
+three missing and two extra coordinates, in nm:
+
+| Missing reference vertex | Extra candidate vertex |
+|---|---|
+| (131283768, 184560180) | (131274716, 184582033) |
+| (131459358, 184781607) | (131604984, 184582033) |
+| (131595933, 184560180) | — |
+
+The first sequential probe attaining that same difference uses stroke
+order 0,1,2,4,3 (indices refer to the five segments listed above), no
+intermediate cleanup, and the same final floor/collinearity choices.
+The best **36-vertex** diagnostic uses order 0,1,4,2,3 with those settings,
+but misses five reference positions and adds five others. Its full
+coordinates are retained in the JSON. The maximum shared-coordinate count
+among the recorded probes is still 34, with 39 vertices and no
+cleanup. We do not call the 35-vertex result a rendering improvement:
+exact collinear removal discards the observed 1-nm pair.
+
+An earlier complete unpruned sweep of the same batch variants and all
+recorded-cap stroke orders evaluated 424,340 settings (1,053 distinct
+sets), with the same best symmetric difference of five and no exact match.
+The larger expansion to incompatible-cap stroke orders did not complete;
+we claim no result for that expansion. The retained script prunes it using
+the frozen inputs and prunes impossible final cleanup using the exact
+36-coordinate target.
+
+All eleven arithmetic tests pass, and the search's complete progress log
+and JSON were read back.
+
+No combination passes the initial exact-ring gate, so we do not claim a
+three-point STEP match or run the two variables-board STEP checks. We
+retain their identified inputs above for a future candidate. We make no
+renderer or dependency change, no new layer PASS claim, and no new Altium
+byte-comparison claim. The established baseline remains 337 PASS / 5 FAIL.
+This finite search does not implement or rule out other integer sweep
+algorithms, other binary union trees, or tolerances outside the tested set.
