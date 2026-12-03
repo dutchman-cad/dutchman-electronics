@@ -1255,7 +1255,7 @@ mod tests {
                 let scope = arcs::Scope::new();
                 let draw = || {
                     let c = from_seam(kept.iter().map(|&(x, y)| Coord { x, y }).collect());
-                    circled(&c.points, c.seam, &geometry()).unwrap()
+                    circled(&c.points, c.seam, &geometry(), false).unwrap()
                 };
                 let points = if worker {
                     let (points, capture) = std::thread::scope(|threads| {
