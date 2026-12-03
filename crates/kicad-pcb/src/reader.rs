@@ -809,6 +809,7 @@ impl Reader {
             mirrored,
             anchor,
             line_pitch,
+            wrap_width: None,
             font: text_font,
             knockout: node.child("layer").is_some_and(|l| l.has_flag("knockout"))
                 || node.is_yes("knockout"),

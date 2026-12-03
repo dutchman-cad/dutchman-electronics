@@ -983,6 +983,7 @@ fn text_on(layer: usize, content: &str, height: f64, at: Point) -> board_model::
         mirrored: false,
         anchor: board_model::TextAnchor::default(),
         line_pitch: None,
+        wrap_width: None,
         font: board_model::TextFont::Stroke {
             width: 0.2,
             font: board_model::StrokeFont::Default,
@@ -3676,6 +3677,7 @@ fn missing_local_face_is_noted_when_drawing_with_lookup_disabled() {
         mirrored: false,
         anchor: Default::default(),
         line_pitch: Some(board_model::KICAD_LINE_PITCH),
+        wrap_width: None,
         font: TextFont::TrueType {
             name: "Our missing family".into(),
             bold: false,
