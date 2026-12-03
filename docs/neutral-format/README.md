@@ -58,13 +58,18 @@ measurement documents. This proposal specifies our own format; it does not
 claim new knowledge of proprietary file layouts. Our [legal policy](../../LEGAL.md)
 and [test-board policy](../../CONTRIBUTING.md) continue to apply.
 
-## Open questions for the owner
+## Decisions and open questions
+
+Decided:
+
+- Units: binary64 millimeters and degrees, as recommended in [the model](model.md#units-and-precision). Integer nanometers cannot hold Altium's mil-based grid exactly.
+- Frame: the proposed top-datum coordinate frame, with explicit migration of current 3D placements.
+- Compact form: deterministic CBOR, after JSON is stable.
+- First editable KiCad writer: the newest stable KiCad release whose file formats are published.
+- Next readers: Eagle / Fusion Electronics XML (published DTD), then EasyEDA, once their source terms are cleared.
+
+Open for the owner:
 
 1. Do we approve the design-format scope and the milestone order in [the plan](plan.md)?
-2. Do we approve binary64 millimeters and degrees as recommended in [the model](model.md#units-and-precision), rather than integer nanometers?
-3. Do we approve the proposed top-datum coordinate frame and explicit migration of current 3D placements?
-4. Do we approve dual Apache-2.0 OR MIT licensing for new code and specification text, subject to rights review for existing contributions?
-5. Do we approve deterministic CBOR as the optional compact representation after JSON is stable?
-6. Which KiCad target release should the first editable project writer prove, after checking published documentation for both project files?
-7. Which candidate format should follow the three existing readers once its source terms are cleared?
-8. What repository and public name should replace NAME and `name`?
+2. Do we approve dual Apache-2.0 OR MIT licensing for new code and specification text, subject to rights review for existing contributions?
+3. What repository and public name should replace NAME and `name`?
