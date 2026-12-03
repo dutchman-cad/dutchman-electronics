@@ -1,0 +1,21 @@
+[package]
+name = "gerber"
+description = "Reads a board's Gerber X2 layers, Excellon (XNC) drill files and Gerber job file into the neutral board model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+board-model = { path = "../board-model" }
+# Unites and cuts the areas of a layer where dark and clear objects meet (polarity, negative
+# layers). MIT or Apache-2.0; its boolean operations come from i_overlay (MIT). The same version
+# the overlays in dutchman-electronics use.
+geo = { version = "0.33", default-features = false }
+# Reads the Gerber job file (.gbrjob), which is JSON. MIT or Apache-2.0.
+serde_json = "1"
+
+[lints]
+workspace = true

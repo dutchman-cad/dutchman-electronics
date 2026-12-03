@@ -1,10 +1,23 @@
 # kicad-pcb
 
-Reads KiCad `.kicad_pcb` boards (KiCad 9 and 10) into the neutral board model in `board-model`.
+Reads KiCad `.kicad_pcb` boards (KiCad 6 through 10) into the neutral board model in `board-model`.
 No Dutchman dependencies; the reader fills the neutral `board-model` types.
 
-An older file (before KiCad 9, file version 20241229) is not guessed at: the reader returns an
-empty board with a `Dropped` note that says to open and save the file in KiCad 9 or later.
+Supported `(version N)` headers range from `20211014` through `20260206`, inclusive:
+KiCad 6 (`20211014`), 7 (`20221018`), 8 (`20240108`), 9 (`20241229`), and
+10 (`20260206`). The header, rather than the optional generator label, decides support.
+Missing, malformed, duplicate, earlier and later headers return `ReadError::Invalid`;
+unsupported headers name the version. Open and save an unsupported board in a supported
+KiCad release before converting it. Legacy `.brd` and pre-6 syntax are not supported.
+
+The original hand-written `older-k6-` through `older-k9-` probes cover graphic `width`
+versus `stroke`, `fp_text` reference/value versus `property`, `tstamp` versus `uuid`,
+old layer numbering with canonical names and display aliases, through-hole pads, board
+text, and saved zone fills whose layer is inherited from the zone. The compatibility
+test compares their complete board models against their KiCad 10 upgrades, allowing
+only item ordering to differ. This covers these syntaxes, not every historical feature.
+Previously pre-9 headers returned an empty board with a Dropped note, and future headers
+were accepted without a limit.
 
 ## What it reads
 

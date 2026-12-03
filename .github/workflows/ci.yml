@@ -27,6 +27,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: python3 -m pip install -r tools/manifest-schema/requirements.txt
+      - run: python3 -m unittest discover -s tools/manifest-schema -p 'test_*.py' -v
+      - run: cargo build -p dutchman-electronics
+      - run: python3 tools/manifest-schema/check.py target/debug/dutchman-electronics
       - run: python3 -m unittest discover -s tools/layer-compare -p 'test_*.py' -v
 
   kicad-layers:

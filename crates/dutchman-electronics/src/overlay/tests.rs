@@ -5816,6 +5816,40 @@ fn bezier_policy_drawings(board: &Board) -> Vec<(Vec<Value>, Vec<Value>)> {
 
 #[cfg(feature = "kicad")]
 #[test]
+fn kicad_mask_sheets_follow_enabled_sides_even_without_openings() {
+    use board_model::InputFormat;
+    // This CC0 board has a 50 x 40 mm outline and no mask layers or openings.
+    let source = include_str!("../../../kicad-pcb/tests/boards/silk-step-line-20.kicad_pcb");
+    for (top, bottom) in [(false, false), (true, false), (false, true), (true, true)] {
+        let layers = format!(
+            "{} {} (25 \"Edge.Cuts\" user)",
+            if top { "(1 \"F.Mask\" user)" } else { "" },
+            if bottom { "(3 \"B.Mask\" user)" } else { "" },
+        );
+        let input = source.replacen("(25 \"Edge.Cuts\" user)", &layers, 1);
+        let read = kicad_pcb::KiCad.read(input.as_bytes()).unwrap();
+        for mode in [Mask::Conformal, Mask::Flat] {
+            let (list, _) =
+                super::kicad_overlays(&read.board, &[], 1.6, "Board", Copper::All, mode);
+            for (side, enabled) in [("top", top), ("bottom", bottom)] {
+                let name = format!("Solder mask {side}");
+                assert_eq!(list.iter().any(|item| item["name"] == name), enabled);
+                if enabled {
+                    assert!((area(named(&list, &name)) - 2000.0).abs() < 0.001);
+                }
+            }
+            assert!(area(named(&list, "Silkscreen top")) > 0.0);
+        }
+        // The neutral drawing policy still supplies its default coats.
+        let (list, _) = overlays(&read.board, 1.6, "Board");
+        for side in ["top", "bottom"] {
+            assert!((area(named(&list, &format!("Solder mask {side}"))) - 2000.0).abs() < 0.001);
+        }
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
 fn custom_pad_rings_controls_preserve_specified_copper() {
     use board_model::InputFormat;
     // Each README specifies radius 1.2, a diameter-0.5 anchor and, where
