@@ -1,0 +1,70 @@
+# NAME neutral PCB design format
+
+**Status: proposal for review. Nothing described here has been built by this
+change.** NAME and `name` are branding placeholders for the owner to replace.
+We propose a neutral PCB design format, a converter library, and a command-line
+interface. We preserve editable design intent as well as physical geometry.
+We can use the same document for board editing, manufacturing exports, and 3D
+assembly output. Schematic design follows in a later phase.
+
+We use “must” for a proposed requirement and “may” for an optional capability.
+Review approval does not claim that any existing reader meets these requirements.
+The first implementation follows only after review, one milestone at a time.
+
+## Specification map
+
+| Page | Contract |
+|---|---|
+| [Board model](model.md) | Layers, stackup, geometry, design objects, coordinates, and schematic links |
+| [Document and fidelity](document.md) | Serialization, schema, versions, migrations, validation, and loss notes |
+| [Formats and sources](formats.md) | Current readers, candidate sources to check, writers, and clean-room limits |
+| [Library and CLI](interfaces.md) | Public boundaries, commands, reports, license, and 3D output |
+| [Delivery and acceptance](plan.md) | Build order, round-trip equality, and independent export comparisons |
+
+## Design principles
+
+We keep one format-neutral model. Readers produce it; writers consume it. Neither
+side owns the model. The model has no source-format switches and no CAD application
+types. Source metadata and uninterpreted source bytes live beside it.
+
+We keep exact curve definitions. A circle remains a circle, an arc remains an
+arc, and a Bézier remains a Bézier. A display mesh or an export approximation never
+replaces that definition. “Exact” means preserving the mathematical carrier and
+its parameters at the declared numeric precision, not infinite-precision arithmetic.
+
+We preserve unknown values as unknown. We distinguish source values, inherited
+rules, explicit overrides, and derived display values. We report every omission,
+substitution, approximation, and unresolved dependency on both decode and encode.
+Retaining unknown bytes does not count as understanding their design meaning.
+
+## Basis and scope
+
+We learned the architectural shape from cadmpeg's public project documents:
+[README](https://github.com/cadmpeg/cadmpeg/blob/main/README.md),
+[architecture](https://github.com/cadmpeg/cadmpeg/blob/main/docs/architecture.md),
+[CAD IR](https://github.com/cadmpeg/cadmpeg/blob/main/docs/cad-ir.md),
+[format support](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md),
+[source policy](https://github.com/cadmpeg/cadmpeg/blob/main/docs/source-policy.md),
+[resource caps](https://github.com/cadmpeg/cadmpeg/blob/main/docs/decode-resource-caps.md),
+[roadmap](https://github.com/cadmpeg/cadmpeg/blob/main/docs/roadmap.md), and
+[legal policy](https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md).
+We reviewed local copies without fetching external material. We adopt the separation
+of neutral semantics, source fidelity, codecs, validation, and explicit losses;
+we do not adopt mechanical B-rep as the PCB design model or copy its wire format.
+
+The current baseline comes from our [board model](../../crates/board-model/src/lib.rs),
+[readers](formats.md#existing-readers), [README](../../README.md), and the linked
+measurement documents. This proposal specifies our own format; it does not
+claim new knowledge of proprietary file layouts. Our [legal policy](../../LEGAL.md)
+and [test-board policy](../../CONTRIBUTING.md) continue to apply.
+
+## Open questions for the owner
+
+1. Do we approve the design-format scope and the milestone order in [the plan](plan.md)?
+2. Do we approve binary64 millimeters and degrees as recommended in [the model](model.md#units-and-precision), rather than integer nanometers?
+3. Do we approve the proposed top-datum coordinate frame and explicit migration of current 3D placements?
+4. Do we approve dual Apache-2.0 OR MIT licensing for new code and specification text, subject to rights review for existing contributions?
+5. Do we approve deterministic CBOR as the optional compact representation after JSON is stable?
+6. Which KiCad target release should the first editable project writer prove, after checking published documentation for both project files?
+7. Which candidate format should follow the three existing readers once its source terms are cleared?
+8. What repository and public name should replace NAME and `name`?

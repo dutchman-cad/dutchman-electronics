@@ -1,0 +1,140 @@
+# Library, command line, and 3D output
+
+## Library boundary
+
+We propose pure Rust on Windows, macOS, and Linux, with unsafe code forbidden.
+Applications can decode bytes without launching a process. A reader receives
+bounded bytes and options, returning a neutral document plus a structured report,
+or a typed refusal. It does not open files, execute source, download models, or
+search system fonts. An explicit resource resolver, owned by the caller, supplies
+linked project files, models, and fonts under a declared policy.
+
+A writer receives a validated document, target release, resource resolver,
+encoding options, and loss policy. It first returns a conversion plan listing
+unsupported features, required resources, approximations, and refusals, then writes
+to a bounded sink or staged artifact directory. No incomplete destination is
+published on failure. The plan and final report use the same stable note codes.
+
+Shared functions cover detect, decode, canonical dump, semantic check, plan,
+encode, and semantic comparison. `DecodeResult`, `CheckReport`, `ConversionPlan`,
+`EncodeResult`, and `Refusal` are versioned public contracts, not CLI-only strings.
+The registry describes format/release identities separately from implementation
+capabilities. Detection ambiguity is explicit; an extension is only a hint.
+Each adapter owns source-specific parsing and target-specific encoding decisions.
+
+## Proposed crate layout and migration
+
+| Proposed crate | Responsibility and current starting point |
+|---|---|
+| `name-model` | Typed board/project document, units, geometry and invariants; evolve `board-model` after approval |
+| `name-core` | Codec traits, reports, conversion planning, budgets, resource interfaces; no application-specific types |
+| `name-format-neutral` | JSON/schema and later CBOR encoding/decoding |
+| `name-format-altium` | Adapt `altium-pcbdoc`, including project input; depends only on model/core, never on the CLI |
+| `name-format-kicad` | Adapt `kicad-pcb`; add project writer after documented target scope is proven |
+| `name-format-tscircuit` | Adapt `tscircuit-json`; no implicit executable-source compilation |
+| `name-write-step` | Evolve `board-step` and exact substrate/plating output |
+| `name-write-ipc2581`, `name-write-fabrication` | Later bounded manufacturing targets |
+| `name-write-parts` | Extract package/overlay projection from the current command crate; preserve its contract |
+| `name-registry` | Assemble optional codecs and their capability tables |
+| `name` | Public library facade with feature-selected codecs; ordinary application dependency |
+| `name-cli` | `name` executable, filesystem/resource policy, reports and command dispatch |
+
+These are proposed responsibilities, not a demand to rename everything at once.
+We first add adapters while keeping current crates and entry points usable. We
+move model references, variant handling, and resource policy out of the command
+crate in separately tested steps. Geometry and model crates never depend on the
+registry or CLI. Resource converters and source compilers are optional explicit
+integrations, not transitive requirements for reading a board.
+
+## CLI contract
+
+The following are proposed commands, not commands available today:
+
+```text
+name decode input.PcbDoc --out board.name.json --json
+name dump input.kicad_pcb --out board.name.json --json
+name check board.name.json --json
+name convert board.name.json --to kicad --target-version RELEASE --out project/ --json
+```
+
+`decode` parses native or neutral input and writes the normalized neutral artifact
+plus decode report; it does not imply semantic validation succeeded. `dump` is the
+canonical JSON inspection path and accepts the same inputs, optionally using
+`--out -` for stdout. `check` decodes/parses and validates the document, returning
+findings and inherited decode notes. `convert` decodes, checks, plans losses, then
+encodes. Invalid structure always refuses conversion. `--from` resolves explicit
+format selection; `--to` and target release must select a supported writer envelope.
+`formats --json` lists read/write capabilities by release and feature domain.
+
+`--json` reserves stdout for exactly one report object with `report_version`,
+command, status (`ok`, `refused`, `failed`), source and target identities,
+artifact paths/digests, validation findings, notes, loss counts, and a structured
+refusal or null. Human progress goes to stderr. `--out -` and `--json` conflict;
+artifact stdout instead permits `--report FILE` for machine-readable diagnostics.
+Usage errors with `--json` still produce a report. Missing inputs or unwritable
+reports cannot turn a failure into status `ok`.
+
+Default conversion allows representational loss with a report; `--strict` refuses
+Degraded/Dropped notes and unresolved semantic coverage before output is published.
+Approximation, font substitution, resource fetching, refill, generated component
+bodies, and source execution each require an explicit option even without strict
+mode. The CLI is offline by default. An explicit allowed-code policy can approve
+known losses without suppressing their notes. No overwrite occurs without an
+explicit option. Unknown output versions and ambiguous formats refuse.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Operation completed under the chosen policy; notes may still exist |
+| 1 | Invalid input or structural/semantic validation error |
+| 2 | Usage or option error |
+| 3 | Unsupported format/version/feature or strict loss-policy refusal |
+| 4 | File/resource I/O, missing required resource, or checksum failure |
+| 5 | Resource/work/output budget exceeded |
+| 6 | Unexpected internal failure; never a successful partial artifact |
+
+When several failures apply, report all known findings and use the first fatal
+stage's code. Reports distinguish refusal causes from loss severity. Cancellation
+uses a structured failure when reporting is still possible; platform termination
+status is outside this portable exit-code contract.
+
+## License and application use
+
+We propose **Apache-2.0 OR MIT** for new library code, CLI code, schema, and original
+specification text, subject to owner approval. This gives applications a choice:
+Apache-2.0 provides an explicit patent grant; MIT provides a short permissive option
+and a route compatible with GPL versions that cannot use Apache-2.0. GPL applications
+can use the library subject to their own combined-work obligations; that does not
+require us to read their source. Any application may implement the format.
+
+The repository currently declares Apache-2.0. This proposal does not relicense
+existing work: existing contributions and adapted documentation require a rights
+review and contributor authorization before offering MIT for the whole library.
+Dependencies still follow the repository's MIT/Apache-2.0/BSD policy and need a
+stated reason. Third-party models, fonts, fixtures, and attributed documents keep
+their own licenses; embedding them does not grant redistribution rights. We must
+publish clear notices for exceptions. No implementation may depend on copyleft
+PCB code to learn or translate a file format.
+
+## 3D projection on the same model
+
+The 3D path is another writer pipeline:
+
+```text
+source board -> reader -> neutral design -> 3D projection -> STEP / parts package -> CAD application
+                           |
+                           +-> editable project / fabrication output
+```
+
+The projection consumes stack planes, outline, drill operations, copper and mask
+geometry, text/fonts, fitted variant, component model instances, and free bodies.
+It derives substrate and plating solids, coatings/overlays, and placements without
+mutating the design. Appearance defaults, assumed plating, model substitution,
+text outlines, tessellation, and overlay simplification are reported projection
+choices. Saved fill validity is checked before using it. A 3D preview is not a
+refill engine or evidence that design rules survived.
+
+The existing parts-package adapter translates the proposed top-datum frame to
+today's package frame, retains model deduplication and transforms, and maps new
+notes to the current report vocabulary without losing details in the separate
+report. CAD integration stays outside the neutral model. A source-tool STEP
+comparison tests this projection; it does not prove connectivity, rules, or editability.
