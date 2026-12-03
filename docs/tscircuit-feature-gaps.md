@@ -114,13 +114,13 @@ outline points expose coordinates and castellations, but no arc field in this
 props version. Existing polygon outlines remain covered by `shaped-outline`;
 we do not invent an arc field or claim arc coverage.
 
-## Verification remaining
+## Verification
 
 We added offline reader regressions for generated filled ink, polygon pad and
 drill placement, route-only via dimensions, explicit oval degradation, malformed
-polygon pads, filled shapes without a pen, and panel omission notes. Formatting
-and whitespace checks pass. Strict Clippy, Rust tests, package-level comparisons
-of the corrections and the frozen Altium identity check remain for CI. We changed
-only the tscircuit reader; no shared geometry, package policy or Altium hashes
-were changed. We have not rerun the full 11-board set and do not replace its
-previous baseline with these probe results.
+polygon pads, filled shapes without a pen, and panel omission notes. Formatting,
+strict Clippy, the Rust test suites and the frozen Altium identity check pass.
+We changed only the tscircuit reader; no shared geometry, package policy or
+Altium hashes changed. We have not rerun the full 11-board comparison against
+tscircuit's own exports with these corrections, so its earlier results stand as
+the baseline.
