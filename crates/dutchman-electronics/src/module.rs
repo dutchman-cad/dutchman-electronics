@@ -75,6 +75,8 @@ pub fn info() -> Value {
                 "values": crate::overlay::Mask::OPTIONS.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
                 "default": crate::overlay::Mask::default().name(),
             },
+            "layer": { "flag": "--layer", "repeatable": true, "syntax": "layer=role", "roles": ["silkscreen-top", "silkscreen-bottom", "copper-<n or name>", "mask-top", "mask-bottom", "paste-top", "paste-bottom", "mechanical", "none"] },
+            "layer_map": { "flag": "--layer-map", "format": "text", "syntax": "layer = role" },
             "accept_model": { "values": crate::package::AcceptModels::FORMATS },
             "accept_overlay": { "values": crate::package::Accept::KINDS },
             // Models a tscircuit board links by URL are downloaded unless this is given (or
@@ -148,6 +150,8 @@ mod tests {
         assert_eq!(v["name"], "electronics");
         assert_eq!(v["display_name"], "Dutchman Electronics");
         assert_eq!(v["interface"], 1);
+        assert_eq!(v["read_options"]["layer"]["repeatable"], true);
+        assert_eq!(v["read_options"]["layer_map"]["flag"], "--layer-map");
         assert_eq!(
             v["read_options"]["accept_model"]["values"],
             json!(["sldprt", "iges", "parasolid_text"])

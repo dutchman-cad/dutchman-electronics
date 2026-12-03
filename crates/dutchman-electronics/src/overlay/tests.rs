@@ -5374,3 +5374,89 @@ fn custom_pad_rings_keep_their_annulus_and_separate_anchor() {
         }
     }
 }
+
+#[cfg(feature = "kicad")]
+#[test]
+fn copper_text_uses_the_measured_step_writer() {
+    use board_model::InputFormat;
+    let outcome = kicad_pcb::KiCad
+        .read(include_bytes!(
+            "../../../kicad-pcb/tests/boards/k10-text-vars.kicad_pcb"
+        ))
+        .unwrap();
+    let (list, _) = super::kicad_overlays(
+        &outcome.board,
+        &outcome.fonts,
+        1.51,
+        "Board",
+        Copper::All,
+        Mask::Conformal,
+    );
+    let copper = list.iter().find(|o| o["name"] == "Copper top").unwrap();
+    // KiCad 10.0.8 STEP from our CC0 board: 3.476639714775 mm², 26 circular edges.
+    assert!((area(copper) / 3.476639714775 - 1.0).abs() < 0.005);
+    let circles: usize = copper["areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            a["outer_arcs"].as_array().map_or(0, Vec::len)
+                + a["holes_arcs"].as_array().map_or(0, |holes| {
+                    holes
+                        .iter()
+                        .map(|h| h.as_array().map_or(0, Vec::len))
+                        .sum::<usize>()
+                })
+        })
+        .sum();
+    assert_eq!(circles, 26);
+    // One micron inside the measured bottom of the u, beyond the old round-stroke boundary.
+    assert!(covers(copper, 109.316416, -159.799414));
+}
+
+#[test]
+fn mapped_pad_artwork_keeps_drills_and_routes_mask_openings() {
+    // A 2 mm round pad with a 1.5 mm drill on a 200 mm2 board.
+    // Disabling copper leaves only the drill opening: 200 - pi * 0.75^2.
+    for role in ["none", "copper-Bottom Layer"] {
+        let mut b = mask_pad(
+            PadShape::Round,
+            (2.0, 2.0),
+            Some(1.5),
+            [None, None],
+            [Some(-0.5), None],
+        );
+        let original = b.layers.clone();
+        let mapping = board_model::LayerMap::parse(&format!("Top Layer={role}")).unwrap();
+        let mut notes = vec![];
+        for (i, layer) in mapping.resolve(&b.layers, &mut notes).unwrap() {
+            b.layers[i] = layer;
+        }
+        board_model::map_pad_roles(
+            &mut b.copper,
+            &mut b.graphics,
+            &original,
+            &b.layers,
+            &mut notes,
+        )
+        .unwrap();
+        let (list, _) = overlays(&b, 1.6, "Board");
+        let expected = 200.0 - PI * 0.75 * 0.75;
+        assert!(
+            (area(&whole(&list, "Solder mask top")) - expected).abs() < 0.03,
+            "{role}"
+        );
+        assert!(
+            (area(&whole(&list, "Solder mask bottom")) - expected).abs() < 0.03,
+            "{role}"
+        );
+        assert_eq!(area_or_zero(&list, "Copper top"), 0.0);
+        if role == "none" {
+            assert_eq!(area_or_zero(&list, "Copper bottom"), 0.0);
+            assert_eq!(area_or_zero(&list, "Finish top"), 0.0);
+        } else {
+            // The bottom ring keeps its copper and the opening cannot shrink below the drill.
+            assert!((area_or_zero(&list, "Copper bottom") - PI * (1.0 - 0.75 * 0.75)).abs() < 0.03);
+        }
+    }
+}

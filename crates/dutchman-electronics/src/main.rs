@@ -37,7 +37,7 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
        dutchman-electronics detect <file> [--json]
        dutchman-electronics read <board.PcbDoc|board.kicad_pcb|project.PrjPcb> --out <dir> [--json]
                                 [--param NAME=VALUE]... [--board NAME] [--project FILE]
-                                [--models <dir>]... [--accept-model FORMAT]... [--copper outer|all]
+                                [--models <dir>]... [--layer NAME=ROLE]... [--layer-map FILE] [--accept-model FORMAT]... [--copper outer|all]
                                 [--bodies file|standard] [--mask conformal|flat] [--variant NAME]
                                 [--tscircuit-mode follow-build|build] [--no-downloads]
                                 [--accept-overlay laminate]...
@@ -223,6 +223,7 @@ struct ReadArgs {
     /// Overlay kinds the loader accepts.
     accept: dutchman_electronics::package::Accept,
     accept_models: dutchman_electronics::package::AcceptModels,
+    layer_map: board_model::LayerMap,
 }
 
 /// Parses the words after `read`, or says what is wrong.
@@ -233,6 +234,21 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
     while let Some(word) = rest.next() {
         match *word {
             "--json" => args.json = true,
+            "--layer" => args
+                .layer_map
+                .push(rest.next().ok_or("--layer needs layer=role")?)?,
+            "--layer-map" => {
+                use std::io::Read;
+                let path = rest.next().ok_or("--layer-map needs a file")?;
+                let mut text = String::new();
+                std::fs::File::open(path)
+                    .and_then(|f| f.take(65537).read_to_string(&mut text))
+                    .map_err(|e| format!("layer map {path}: {e}"))?;
+                let map = board_model::LayerMap::parse(&text)?;
+                for (name, role) in map.0 {
+                    args.layer_map.push(&format!("{name}={role}"))?;
+                }
+            }
             "--out" => out = Some(rest.next().ok_or("--out needs a folder")?.to_string()),
             "--board" => {
                 args.board = Some(rest.next().ok_or("--board needs a name")?.to_string());
@@ -348,6 +364,7 @@ fn read(args: &ReadArgs) -> ExitCode {
                 bodies: args.bodies,
                 accept: args.accept,
                 accept_models: args.accept_models,
+                layer_map: (!args.layer_map.0.is_empty()).then_some(&args.layer_map),
                 variant: args.variant.as_deref(),
                 variants: &input.variants,
                 system_paths: system.as_ref(),
@@ -549,6 +566,7 @@ mod tests {
                 mask: dutchman_electronics::overlay::Mask::Conformal,
                 accept: dutchman_electronics::package::Accept { laminate: true },
                 accept_models: dutchman_electronics::package::AcceptModels::default(),
+                layer_map: board_model::LayerMap::default(),
             }
         );
         Ok(())
@@ -611,6 +629,57 @@ mod model_option_tests {
             read_args(&["board.PcbDoc", "--out", "out", "--accept-model", "unknown"])
                 .unwrap_err()
                 .contains("accepted formats")
+        );
+    }
+}
+
+#[cfg(test)]
+mod layer_option_tests {
+    use super::*;
+    #[test]
+    fn layer_options_are_repeatable_and_validated() {
+        let args = read_args(&[
+            "b.PcbDoc",
+            "--out",
+            "out",
+            "--layer",
+            "Mechanical 10=silkscreen-top",
+            "--layer",
+            "Top Overlay=none",
+        ])
+        .unwrap();
+        assert_eq!(args.layer_map.0.len(), 2);
+        assert!(read_args(&["b.PcbDoc", "--out", "out", "--layer", "bad"]).is_err());
+        assert!(read_args(&["b.PcbDoc", "--out", "out", "--layer"]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod layer_file_tests {
+    use super::*;
+    #[test]
+    fn file_entries_and_inline_entries_follow_command_order() {
+        let path = std::env::temp_dir().join(format!(
+            "electronics-layer-options-{}.txt",
+            std::process::id()
+        ));
+        std::fs::write(&path, "# artwork\nUser.1 = silkscreen-top\nUser.2 = none\n").unwrap();
+        let words = [
+            "b.kicad_pcb",
+            "--out",
+            "out",
+            "--layer-map",
+            path.to_str().unwrap(),
+            "--layer",
+            "User.1=silkscreen-bottom",
+        ];
+        let args = read_args(&words);
+        std::fs::remove_file(path).unwrap();
+        let args = args.unwrap();
+        assert_eq!(args.layer_map.0.len(), 3);
+        assert_eq!(
+            args.layer_map.0[2],
+            ("User.1".into(), "silkscreen-bottom".into())
         );
     }
 }
