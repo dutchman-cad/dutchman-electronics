@@ -142,3 +142,36 @@ fn non_copper_pad_mapped_to_copper_is_covered_artwork() {
         .iter()
         .any(|n| n.message.contains("no mask opening")));
 }
+
+#[test]
+fn mask_text_is_default_and_paste_artwork_needs_mapping() {
+    // Reuse the CC0 board's known line, rectangle, and text on each face.
+    for (name, id, role, default_texts) in [
+        ("F.Mask", 39, "mask-top", 1),
+        ("B.Mask", 38, "mask-bottom", 1),
+        ("F.Paste", 35, "paste-top", 0),
+        ("B.Paste", 34, "paste-bottom", 0),
+    ] {
+        let source = std::str::from_utf8(BOARD)
+            .unwrap()
+            .replace("50 \"User.1\"", &format!("{id} \"{name}\""))
+            .replace("User.1", name);
+        let default = KiCad.read(source.as_bytes()).unwrap();
+        assert_eq!(default.board.texts.len(), default_texts, "{name}");
+        assert!(default.board.graphics.is_empty(), "{name}");
+        if default_texts == 0 {
+            assert!(default.notes.iter().any(|n| n.message.contains(name)));
+        } else {
+            assert_eq!(default.board.mask_openings.len(), 2, "{name}");
+        }
+        let mapping = LayerMap::parse(&format!("{name}={role}")).unwrap();
+        let mapped = KiCad.read_mapped(source.as_bytes(), &mapping).unwrap();
+        assert_eq!(mapped.board.texts.len(), 1, "{name}");
+        if default_texts == 0 {
+            assert_eq!(mapped.board.graphics.len(), 2, "{name}");
+        } else {
+            assert!(mapped.board.graphics.is_empty(), "{name}");
+            assert_eq!(mapped.board.mask_openings, default.board.mask_openings);
+        }
+    }
+}

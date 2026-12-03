@@ -269,6 +269,7 @@ mod tests {
                 width: 0.15,
                 font: board_model::StrokeFont::Default,
             },
+            knockout_shape: None,
             knockout_frame: None,
             knockout: false,
             component,

@@ -294,6 +294,20 @@ derive both stops from the bold counters at 1 and 1.333333 mm and separate
 the measured-polygon replay from package validation. All 105 font regression
 cases now use the original 0.001 mm boundary limit without exceptions.
 
+## Mask text boundaries
+
+We measure table text on both mask faces of our CC0 `k10-dims-tables`
+board. Its raw text union is simplified as ink before subtraction from the
+coat; circle fitting follows the resulting hole boundary in the opposite
+direction. Reversing the simplification too produces a different curve.
+We retain the chord-pass seam when reversing the boundary for circle fitting.
+The board README records two independent STEP witnesses that distinguish
+these orders. Both mask faces now match all 118 reference circular edges.
+Bottom-mask boundary distance falls from 0.016853 mm to 0.001921 mm.
+Top mask outside the QR symbol also measures 0.001921 mm; its documented
+QR export loss remains 0.761905 mm. Copper and silkscreen retain their
+existing drawing paths and measured results.
+
 ## Decimal-dot crossings
 
 We measured the six decimal dots in the `0.1uF` strings of our CC0

@@ -57,6 +57,24 @@ def windows_program(imports, delayed=()):
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_qrcodegen_notice_is_in_bundle_and_archive(self):
+        import json
+        meta = {"workspace_members": [], "resolve": {"nodes": []}, "packages": []}
+        with patch.object(release.subprocess, "check_output", return_value=json.dumps(meta)):
+            notice = release.third_party("x86_64-unknown-linux-gnu")
+        self.assertIn("Copyright (c) Project Nayuki.", notice)
+        self.assertIn("Permission is hereby granted", notice)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name in ["binary", "README.md"]:
+                (root / name).write_text(name)
+            (root / "LICENSE-qrcodegen.txt").write_text((release.ROOT / "LICENSE-qrcodegen.txt").read_text())
+            archive = release.package(root / "binary", "x86_64-unknown-linux-gnu", root, notices=notice)
+            with tarfile.open(archive) as contents:
+                texts = {Path(n).name: contents.extractfile(n).read().decode() for n in contents.getnames()}
+            self.assertIn("Project Nayuki", texts["LICENSE-qrcodegen.txt"])
+            self.assertIn("Project Nayuki", texts["THIRD-PARTY-LICENSES.txt"])
+
     def test_tags_name_the_cargo_version_exactly(self):
         release.check_tag("v0.1.0", "0.1.0")
         release.check_tag("v0.2.0-rc.1", "0.2.0-rc.1")
