@@ -5855,8 +5855,7 @@ fn custom_pad_rings_controls_preserve_specified_copper() {
     // Each README specifies radius 1.2, a diameter-0.5 anchor and, where
     // present, a diameter-0.3 plated drill (0.025 mm lining on either wall).
     // We keep these concentric rings even when an exported STEP is invalid.
-    let root =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../kicad-pcb/tests/boards");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../kicad-pcb/tests/boards");
     for width in [0.2_f64, 0.3, 0.4] {
         for drill in [0.0_f64, 0.3] {
             let name = format!("copper-rule-ring-w{width}-d{drill}");
@@ -5872,8 +5871,8 @@ fn custom_pad_rings_controls_preserve_specified_copper() {
             );
             let bore = if drill > 0.0 { 0.125_f64 } else { 0.0 };
             let expected = std::f64::consts::PI
-                * ((1.2 + width / 2.0).powi(2) - (1.2 - width / 2.0).powi(2)
-                    + 0.25_f64.powi(2) - bore.powi(2));
+                * ((1.2 + width / 2.0).powi(2) - (1.2 - width / 2.0).powi(2) + 0.25_f64.powi(2)
+                    - bore.powi(2));
             for side in if drill > 0.0 {
                 &["top", "bottom"][..]
             } else {
