@@ -1,6 +1,6 @@
 # Contributing to Dutchman Electronics
 
-You design boards. You do not have to be a programmer. We write the instructions for hardware engineers, including contributors with little software experience.
+You design boards. You do not have to be a programmer. This project is built to be worked on by a hardware engineer together with an AI assistant (Claude or similar), and everything here is written for that.
 
 ## The idea in one minute
 
@@ -11,14 +11,14 @@ An Altium `.PcbDoc` file is a box with labeled drawers inside (a "container"). E
 3. turn that into Rust code that fills a simple "board model",
 4. let Dutchman turn the board model into a SolidCraft design.
 
-You are the one who can make the test boards and say what they should look like. We turn those observations into reader code and tests.
+You are the one who can make the test boards and say what they should look like. The AI writes most of the code from what you find. That is a real division of labor.
 
 ## What you need (once, about 20 minutes)
 
 - Git and a GitHub account.
 - Rust: install from https://rustup.rs (it gives you `cargo`, the Rust build tool).
 - Altium Designer, to make your own test boards.
-- A text editor and a terminal for commands in the project folder.
+- An AI assistant that can read and run commands in the project folder (for example Claude Code).
 
 ## Build and test
 
@@ -179,7 +179,7 @@ The targets are `altium_pcbdoc`, `altium_project`, `kicad_pcb`, `package_build` 
 
 1. Pick one roadmap step in the README, or an open issue. Comment "I'll take this" so nobody doubles up.
 2. Make a branch: `git switch -c outline`.
-3. Read AGENTS.md and the roadmap step. Implement the step with a test that checks the numbers in your test board's README.txt.
+3. Tell your AI: read AGENTS.md and the roadmap step, here is my test board and its README.txt, make the next step work with a test that checks the numbers.
 4. Run `cargo test` and `cargo clippy --all-targets -- -D warnings`.
 5. Push, open a pull request, say in the first sentence what changed in plain words.
 
