@@ -8,7 +8,8 @@
 //! `--models <dir>` (repeatable) for folders that hold linked model files, and `--copper all` to
 //! draw inner copper layers too (the default, `--copper outer`, draws the top and bottom only),
 //! and `--bodies standard` to give recognized packages a standard body in place of a plain
-//! extruded one (the default); `--bodies file` keeps the board's own extruded bodies.
+//! extruded one (the default); `--bodies file` keeps the board's own extruded bodies, and
+//! `--bodies none` gives the parts no bodies at all (no models are looked for or downloaded).
 //! `--mask conformal|flat` chooses copper relief (the default) or a flat coat.
 //! `--variant NAME` applies an assembly variant; without it we use the base design and omit DNP parts.
 //! `--accept-overlay <kind>` (repeatable; only `laminate` today) to say which newer overlay kinds
@@ -41,7 +42,7 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
        dutchman-electronics read <board.PcbDoc|board.kicad_pcb|project.PrjPcb|job.gbrjob|fab.zip> --out <dir> [--json]
                                 [--param NAME=VALUE]... [--board NAME] [--project FILE]
                                 [--models <dir>]... [--layer NAME=ROLE]... [--layer-map FILE] [--accept-model FORMAT]... [--copper outer|all]
-                                [--bodies file|standard] [--mask conformal|flat] [--variant NAME]
+                                [--bodies file|standard|none] [--mask conformal|flat] [--variant NAME]
                                 [--tscircuit-mode follow-build|build] [--no-downloads]
                                 [--accept-overlay laminate]... [--entry NAME]
        dutchman-electronics --version
@@ -308,7 +309,7 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
                 args.bodies = rest
                     .next()
                     .and_then(|value| dutchman_electronics::package::Bodies::parse(value))
-                    .ok_or("--bodies needs file or standard")?;
+                    .ok_or("--bodies needs file, standard or none")?;
             }
             "--accept-model" => {
                 let format = rest.next().ok_or("--accept-model needs a format")?;
@@ -536,6 +537,22 @@ mod tests {
         for kind in dutchman_electronics::package::Accept::KINDS {
             assert!(read_args(&["b.PcbDoc", "--out", "d", "--accept-overlay", kind]).is_ok());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn bodies_none_round_trips_and_a_bad_value_names_every_choice() -> Result<(), String> {
+        use dutchman_electronics::package::Bodies;
+        assert_eq!(Bodies::parse("none"), Some(Bodies::None));
+        assert_eq!(Bodies::None.name(), "none");
+        let args = read_args(&["b.PcbDoc", "--out", "d", "--bodies", "none"])?;
+        assert_eq!(args.bodies, Bodies::None);
+        let err = read_args(&["b.PcbDoc", "--out", "d", "--bodies", "nothing"]).err();
+        assert_eq!(
+            err.as_deref(),
+            Some("--bodies needs file, standard or none")
+        );
+        assert!(USAGE.contains("[--bodies file|standard|none]"));
         Ok(())
     }
 

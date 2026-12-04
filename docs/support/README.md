@@ -26,6 +26,6 @@ For package options and conversion notes, see the
 [package description](../../README.md#module-interface). We show outer copper by
 default; `--copper all` also includes inner copper. We use standard replacement
 bodies by default where applicable; `--bodies file` keeps the board's own usable
-bodies. The [standard-body description](../../README.md#standard-bodies)
+bodies, and `--bodies none` places no bodies at all. The [standard-body description](../../README.md#standard-bodies)
 explains this choice. Check the notes and missing-model report before relying
 on a component envelope.
