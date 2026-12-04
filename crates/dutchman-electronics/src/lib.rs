@@ -25,6 +25,8 @@ mod tsc_bodies;
 #[cfg(feature = "tscircuit")]
 mod tsx;
 mod variant;
+#[cfg(feature = "gerber")]
+mod zip;
 use board_model::{Detection, InputFormat};
 
 #[cfg(feature = "altium")]
@@ -88,9 +90,25 @@ pub fn extension_of(path: &std::path::Path) -> Option<String> {
         .map(str::to_ascii_lowercase)
 }
 
+/// True when a file's first bytes are a ZIP archive's. A ZIP is read as a Gerber set (a ZIP of
+/// fab outputs), when this build reads Gerber.
+pub fn is_zip(head: &[u8]) -> bool {
+    #[cfg(feature = "gerber")]
+    return zip::is_zip(head);
+    #[cfg(not(feature = "gerber"))]
+    {
+        let _ = head;
+        false
+    }
+}
+
 /// Picks the format for a file: the first that says [`Detection::Yes`], else the first that
-/// says [`Detection::MaybeByName`].
+/// says [`Detection::MaybeByName`]. A ZIP goes to the Gerber reader, which says whether it holds
+/// a Gerber set.
 pub fn detect(head: &[u8], extension: Option<&str>) -> Option<Box<dyn InputFormat>> {
+    if is_zip(head) {
+        return gerber_x2();
+    }
     let mut by_name = None;
     for format in formats() {
         match format.detect(head, extension) {
