@@ -430,3 +430,71 @@ We map those coordinates to fixture items using their README measurements and
 independent program polygon probes. A nearby item alone does not establish a
 geometry rule. These exports describe tessellated boundaries with the same
 0.0005 mm curve chord error as the comparison.
+
+## Additional Gerber reference for invalid STEP layers
+
+We retain the STEP result and add **Gerber reference: PASS/FAIL (area %, Hausdorff
+mm)** in a separate column and the `gerber_reference` JSON field. We use the
+same net union-area tolerance (0.5%) and two-sided boundary tolerance (0.01 mm).
+An invalid STEP reference remains FAIL even when the Gerber reference passes.
+Export/import errors produce ERROR, never an inferred PASS.
+
+```sh
+python3 tools/layer-compare/gerber_reference.py target/release/dutchman-electronics --output gerber-results --kicad-cli kicad-cli
+```
+
+We require KiCad 10.0.8. We export Gerber X2 with `pcb export gerbers --layers
+F.Cu,B.Cu,F.Mask,B.Mask,F.SilkS,B.SilkS,Edge.Cuts`, retaining attributes and the
+absolute origin. We import the fresh set through `crates/gerber` using our
+module's `read` command, retaining command replies and import notes. The existing
+reader resolves flashed/drawn apertures, arcs, regions, and dark/clear polarity.
+Mask dark shapes describe openings: the reader turns these into openings and the
+package writer forms the remaining coat. We compare that coat to our package's
+mask, rather than comparing openings directly to coat material. Both imports
+share our package writer; this check is independent of the STEP exporter, but
+is not independent validation of that shared writer or Gerber reader. We refuse
+warning/dropped/error notes in the Gerber package rather than accepting a partial
+reference. Informational notes remain in JSON.
+
+Gerber copper has no drill subtraction. We intersect both planar unions with
+the original package Board's cap on the measured side. This removes the same
+round drills, slots, off-center drills, square holes, cutouts, and material past
+the board outline from both sides. The reference domain comes from our Board,
+not the invalid reference layer. This deliberately excludes plated linings and
+is not a check of drill correctness. Gerber also retains small shapes and
+boundaries that the STEP exporter can simplify; those differences remain
+measured and may fail the unchanged limits. We do not fit or shift coordinates.
+
+We select invalid faces/solids on the ten named problem boards, requiring exactly
+17 invalid STEP rows. We also measure all layers on `bezier-step`,
+`k10-holes-overlap`, and `zone-thermal`, requiring their original STEP verdicts
+to be valid PASS controls. A changed invalid-row count or failing STEP control
+is a coverage error. An output directory must be fresh to prevent stale files
+from becoming reference material. Exit 0 means every additional check passes,
+1 means a Gerber difference, and 2 means an export/import/coverage error. Original
+STEP failures remain visible and do not determine this command's exit status.
+
+<!-- gerber-results-start -->
+
+Measurements are pending. We have no Gerber area or Hausdorff numbers yet.
+The following inventory names the requested checks; it does not assert results.
+For ring boards we select only rows whose exported STEP faces or solids are
+invalid, rather than guessing which side fails.
+
+| Board | Requested layers | Gerber verdict | Area % | Hausdorff mm |
+|---|---|---|---|---|
+| copper-rule-custom-offset-drill | copper top, bottom | PENDING | — | — |
+| copper-rule-ring-w0.3-d0 | invalid copper rows | PENDING | — | — |
+| copper-rule-ring-w0.3-d0.3 | invalid copper rows | PENDING | — | — |
+| copper-rule-ring-w0.4-d0 | invalid copper rows | PENDING | — | — |
+| copper-rule-ring-w0.4-d0.3 | invalid copper rows | PENDING | — | — |
+| pad-arcs | copper top | PENDING | — | — |
+| ring-fit-30 | copper top | PENDING | — | — |
+| k10-dims-tables | copper top, mask top | PENDING | — | — |
+| k10-qr-mask-probes | copper top, mask top, bottom | PENDING | — | — |
+| k10-qr-small | mask top, silkscreen top | PENDING | — | — |
+| bezier-step | all layers (valid control) | PENDING | — | — |
+| k10-holes-overlap | all layers (valid control) | PENDING | — | — |
+| zone-thermal | all layers (valid control) | PENDING | — | — |
+
+<!-- gerber-results-end -->

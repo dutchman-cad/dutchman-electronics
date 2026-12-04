@@ -45,23 +45,45 @@ def classify_band(zmin, zmax, bands):
     return next(iter(matches), None)
 
 
+def gerber_cell(row):
+    check = row.get("gerber_reference")
+    if check is None:
+        return "-"
+    if check["result"] == "ERROR":
+        return "ERROR: " + check["error"]
+    area, distance = check.get("area_diff_pct"), check.get("hausdorff_mm")
+    area = "-" if area is None else f"{area:.6f}"
+    distance = "-" if distance is None else f"{distance:.6f}"
+    return f"{check['result']} ({area} %, {distance} mm)"
+
+
 def table(results):
     def cell(value):
         return str(value).replace("|", "\\|").replace("\n", " ")
     def number(value):
         return "-" if value is None else f"{value:.6f}"
-    lines = ["| board | layer | reference mm² | package mm² | area diff % | Hausdorff mm | result | details |",
-             "|---|---|---|---|---|---|---|---|"]
+    with_gerber = any("gerber_reference" in row for result in results
+                      for row in result.get("rows", []))
+    lines = ["| board | layer | reference mm² | package mm² | area diff % | Hausdorff mm | result | Gerber reference | details |",
+             "|---|---|---|---|---|---|---|---|---|"]
+    if not with_gerber:
+        lines[0] = lines[0].replace(" Gerber reference |", "")
+        lines[1] = "|---|---|---|---|---|---|---|---|"
+    def append(fields):
+        if not with_gerber:
+            del fields[7]
+        lines.append("| " + " | ".join(map(cell, fields)) + " |")
     for result in results:
         for row in result.get("rows", []):
             fields = [result["board"], row["layer"], number(row.get("ref_area")),
                       number(row.get("mod_area")), number(row.get("area_diff_pct")),
-                      number(row.get("hausdorff_mm")), row["result"], row.get("cause", "")]
-            lines.append("| " + " | ".join(map(cell, fields)) + " |")
+                      number(row.get("hausdorff_mm")), row["result"], gerber_cell(row), row.get("cause", "")]
+            append(fields)
         for note in result.get("notes", []) + ([result["error"]] if "error" in result else []):
-            lines.append(f"| {cell(result['board'])} | - | - | - | - | - | ERROR | {cell(note)} |")
+            append([result['board'], '-', '-', '-', '-', '-', 'ERROR', '-', note])
         if not result.get("rows") and not result.get("notes") and "error" not in result:
-            lines.append(f"| {cell(result['board'])} | (no layers) | - | - | - | - | EMPTY | No comparable geometry |")
+            append([result['board'], '(no layers)', '-', '-', '-', '-', 'EMPTY', '-',
+                    'No comparable geometry'])
     return "\n".join(lines) + "\n"
 
 
