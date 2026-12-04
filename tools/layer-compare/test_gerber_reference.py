@@ -155,6 +155,18 @@ class DirectPolygonTests(unittest.TestCase):
         self.assertEqual(shape.area, 12.)
         self.assertTrue(self.read('').is_empty)
 
+    def test_cut_in_contour_keeps_its_hole(self):
+        # One contour: a 4 mm square whose 2 mm hole is joined to the outline
+        # by a zero-width cut line along y = 1, as exporters write zone fills.
+        shape = self.read('G36*X0Y0D02*X4000000Y0D01*X4000000Y4000000D01*'
+                          'X0Y4000000D01*X0Y1000000D01*X1000000Y1000000D01*'
+                          'X1000000Y3000000D01*X3000000Y3000000D01*'
+                          'X3000000Y1000000D01*X1000000Y1000000D01*'
+                          'X0Y1000000D01*X0Y0D01*G37*')
+        self.assertTrue(shape.is_valid)
+        self.assertAlmostEqual(shape.area, 12.)
+        self.assertEqual(shape.bounds, (0., 0., 4., 4.))
+
     def test_macro_rotation_and_unknown_command_rejected(self):
         shape = self.read('%AMFreePoly0*4,1,4,0,0,2,0,2,1,0,1,0,0,$1*%'
                           '%ADD10FreePoly0,90*%D10*X10000000Y0D03*')

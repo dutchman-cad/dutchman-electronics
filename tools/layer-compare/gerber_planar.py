@@ -99,7 +99,16 @@ def read_layer(text):
             for contour in contours:
                 polygon = Polygon(contour)
                 if not polygon.is_valid:
-                    raise ValueError('invalid region contour')
+                    # Exporters join a fill's holes to its outline with zero-width
+                    # cut-in lines, so a contour may touch itself; we keep the
+                    # filled polygons and drop the zero-area cut lines.
+                    from shapely.validation import make_valid
+                    fixed = make_valid(polygon)
+                    parts = [g for g in getattr(fixed, 'geoms', [fixed])
+                             if g.geom_type in ('Polygon', 'MultiPolygon')]
+                    if not parts:
+                        raise ValueError('invalid region contour')
+                    polygon = unary_union(parts)
                 shape = shape.symmetric_difference(polygon)
             emit(shape)
             region = None
