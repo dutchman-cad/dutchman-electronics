@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  test:
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,10 +15,68 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-      - run: python3 -m unittest discover -s scripts/tests -p test_release.py -v
+      - run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+
+  rust-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [readers, module, cli-0, cli-1, cli-2, cli-3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: tests-${{ matrix.suite }}
+      - name: Run Rust tests
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          case "$SUITE" in
+            readers) cargo test --locked --workspace --exclude dutchman-electronics ;;
+            module) python3 scripts/ci-tests.py module ;;
+            cli-*) python3 scripts/ci-tests.py cli --index "${SUITE#cli-}" --count 4 ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always() && startsWith(matrix.suite, 'cli-')
+        with:
+          name: timings-${{ matrix.suite }}
+          path: cli-timings-*.json
+          if-no-files-found: warn
+
+  # Keep the existing required check name; failed or canceled shards cannot pass it.
+  test:
+    if: always()
+    needs: [lint, rust-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          LINT_RESULT: ${{ needs.lint.result }}
+          TEST_RESULT: ${{ needs.rust-tests.result }}
+        run: test "$LINT_RESULT" = success && test "$TEST_RESULT" = success
+
+  release-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-tools
+      - run: cargo test --locked -p dutchman-electronics --example altium-via-drills
+      - run: cargo build --locked --release -p dutchman-electronics --bins --example altium-via-drills
+      - run: cargo build --locked --release -p board-step --example sphere
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-tools
+          path: |
+            target/release/dutchman-electronics
+            target/release/examples/altium-via-drills
+            target/release/examples/sphere
+          if-no-files-found: error
 
   layer-compare:
     runs-on: ubuntu-latest
@@ -72,19 +130,20 @@ jobs:
           if-no-files-found: warn
 
   altium-bodies:
+    needs: release-tools
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: cargo build --release -p dutchman-electronics
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-tools
+          path: target/release
+      - run: chmod +x target/release/dutchman-electronics target/release/examples/*
       - run: python3 -m pip install cadquery-ocp==8.0.1.1.0 'shapely>=2,<3' numpy
       - run: python3 -m unittest discover -s tools/layer-compare -p 'test_*.py' -v
-      - run: cargo test -p dutchman-electronics --example altium-via-drills
-      - run: cargo build --release -p dutchman-electronics --example altium-via-drills
       - name: Measure Altium board and component bodies
         run: python3 tools/layer-compare/altium_bodies.py target/release/dutchman-electronics --output altium-body-results --via-metadata target/release/examples/altium-via-drills
       - name: Check STEP validity across all CC0 fixtures and body/mask modes
@@ -149,15 +208,23 @@ jobs:
   # most people have, and the newest one) and cadmpeg. Every test board is opened: the Altium
   # ones, the KiCad CC0 ones and the open-hardware KiCad boards by others.
   board-step-readers:
+    needs: release-tools
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["0.46.2", "0.47.0"]
     runs-on: ubuntu-latest
     env:
-      SOLIDCRAFT_VERSIONS: "0.46.2 0.47.0"
+      SOLIDCRAFT_VERSIONS: ${{ matrix.version }}
+      DUTCHMAN_SPHERE_EXAMPLE: target/release/examples/sphere
       CADMPEG_VERSION: "0.6.12"
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p dutchman-electronics
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-tools
+          path: target/release
+      - run: chmod +x target/release/dutchman-electronics target/release/examples/*
       - name: Cache the readers
         id: readers
         uses: actions/cache@v4
