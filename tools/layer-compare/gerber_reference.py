@@ -41,42 +41,69 @@ def planar_check(reference, module, domain, measure):
     passed = ((a.is_empty and b.is_empty) or
               (not a.is_empty and not b.is_empty and distance is not None and
                distance <= 0.01 and area is not None and area <= 0.5))
-    return dict(result='PASS' if passed else 'FAIL', area_diff_pct=area,
-                hausdorff_mm=distance, ref_area=a.area, mod_area=b.area)
+    result = dict(result='PASS' if passed else 'FAIL', area_diff_pct=area,
+                  hausdorff_mm=distance, ref_area=a.area, mod_area=b.area)
+    if a.is_empty != b.is_empty:
+        result['cause'] = 'empty reference' if a.is_empty else 'empty package layer'
+    return result
 
 
-def add_reference(result, package, gerber_package, control=False):
+def without_dimensions(text):
+    """We exclude source objects with the `dimension` type before plotting.
+
+    X2 NonConductor also labels retained text/table graphics; mask dimensions
+    have no distinguishing X2 attribute. Filtering that attribute is unsafe.
+    """
+    import re
+    tokens = list(re.finditer(r'"(?:\\.|[^"\\])*"|[()]|[^\s()]+', text))
+    stack, removals = [], []
+    for index, token in enumerate(tokens):
+        if token.group() == '(':
+            stack.append((token.start(), index + 1 < len(tokens) and
+                          tokens[index + 1].group() == 'dimension'))
+        elif token.group() == ')':
+            if not stack:
+                raise ValueError('unbalanced board')
+            start, dimension = stack.pop()
+            if dimension:
+                removals.append((start, token.end()))
+    if stack:
+        raise ValueError('unbalanced board')
+    for start, end in reversed(removals):
+        text = text[:start] + text[end:]
+    return text
+
+
+def add_reference(result, package, gerber_folder, control=False):
     import geometry as g
-    from shapely.geometry import GeometryCollection, Polygon
+    import gerber_planar
+    from shapely.geometry import GeometryCollection, mapping
     manifest, bodies = g.package_bodies(package)
     boards = [body for body in bodies if body['name'] == 'Board']
     if len(boards) != 1:
         raise ValueError('expected one package Board for drill and outline clipping')
-    # The cap retains slots, square holes, cutouts, and off-center drills.
     bottom, top = g.board_caps(boards[0])
-    gerber = json.loads((gerber_package / 'manifest.json').read_text())
-    # A dropped drawing cannot establish a passing reference.
-    bad = [n for n in gerber.get('notes', []) if n.get('severity', '').lower() in
-           ('warning', 'dropped', 'error')]
-    if bad:
-        raise ValueError(f'Gerber import needs inspection: {bad}')
-    for overlay in gerber.get('overlays', []):
-        if overlay['kind'] not in ('copper', 'mask', 'silkscreen'):
-            continue
-        for area in overlay['areas']:
-            if not Polygon(area['outer'], area['holes']).is_valid:
-                raise ValueError('invalid planar Gerber reference; no repair accepted')
-    refs, mods = g.mod_layers(gerber), g.mod_layers(manifest)
+    refs = gerber_planar.reference_layers(gerber_folder, dict(top=top, bottom=bottom))
+    mods = g.mod_layers(manifest)
+    differences = package.parent / 'gerber-differences'
+    differences.mkdir(exist_ok=True)
     for row in selected_rows(result, control):
         kind, side = row['layer'].split()
         if side not in ('top', 'bottom'):
             raise ValueError(f'unsupported Gerber comparison layer: {row["layer"]}')
         key = (kind, side, 0)
         domain = top if side == 'top' else bottom
-        row['gerber_reference'] = planar_check(
-            refs.get(key, {}).get('geom', GeometryCollection()),
-            mods.get(key, {}).get('geom', GeometryCollection()), domain, g.edge_distances)
-    result['gerber_notes'] = gerber.get('notes', [])
+        a = refs.get(key, GeometryCollection())
+        b = mods.get(key, {}).get('geom')
+        b = (b if b is not None else GeometryCollection()).intersection(domain)
+        row['gerber_reference'] = planar_check(a, b, domain, g.edge_distances)
+        features = [dict(type='Feature', properties=dict(material=label, area_mm2=shape.area),
+                         geometry=mapping(shape)) for label, shape in
+                    [('missing', a.difference(b)), ('extra', b.difference(a))]]
+        (differences / f'{kind}-{side}.geojson').write_text(json.dumps(
+            dict(type='FeatureCollection', features=features), allow_nan=False) + '\n')
+    result['gerber_notes'] = ['Source dimension objects excluded before plotting; '
+                              'ink clipped to the remaining mask coat; direct polygon reference.']
 
 
 def record_command(command, path, env):
@@ -105,27 +132,23 @@ def run(module, output, cli='kicad-cli'):
         work = output / board.stem
         work.mkdir(parents=True, exist_ok=True)
         package, reference = work / 'package', work / 'reference.step'
-        fab, fab_package = work / 'gerbers', work / 'gerber-package'
+        fab = work / 'gerbers'
+        plot_board = work / board.name
         # A fresh folder prevents stale layers from entering the Gerber set.
         result = dict(board=board.stem, rows=[])
         try:
             fab.mkdir(exist_ok=False)
+            plot_board.write_text(without_dimensions(board.read_text()))
             commands = [
                 [str(module.resolve()), 'read', str(board), '--out', str(package),
                  '--json', '--copper', 'all', '--accept-overlay', 'laminate'],
                 kicad_fixtures.export_command(cli, board, reference),
-                export_command(cli, board, fab),
+                export_command(cli, plot_board, fab),
             ]
             for index, command in enumerate(commands):
                 record_command(command, work / f'command-{index}.json', env)
             result = g.compare_layers(str(board), str(package), str(reference), 'kicad')
-            entries = sorted(fab.glob('*.gbrjob'))
-            if len(entries) != 1:
-                raise ValueError('expected one exported Gerber job file')
-            record_command([str(module.resolve()), 'read', str(entries[0]), '--out',
-                            str(fab_package), '--json', '--copper', 'all',
-                            '--accept-overlay', 'laminate'], work / 'command-3.json', env)
-            add_reference(result, package, fab_package, board.stem in CONTROLS)
+            add_reference(result, package, fab, board.stem in CONTROLS)
         except Exception as error:
             result['error'] = str(error)
             for row in selected_rows(result, board.stem in CONTROLS):

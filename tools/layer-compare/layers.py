@@ -51,6 +51,8 @@ def gerber_cell(row):
         return "-"
     if check["result"] == "ERROR":
         return "ERROR: " + check["error"]
+    if check.get("cause"):
+        return f"{check['result']}: {check['cause']} (reference {check['ref_area']:.6f} mm², package {check['mod_area']:.6f} mm²)"
     area, distance = check.get("area_diff_pct"), check.get("hausdorff_mm")
     area = "-" if area is None else f"{area:.6f}"
     distance = "-" if distance is None else f"{distance:.6f}"
