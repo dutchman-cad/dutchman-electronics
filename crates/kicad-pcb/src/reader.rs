@@ -2897,12 +2897,14 @@ pub fn read(
             nets.insert(id as i64, name.to_string());
         }
     }
-    // `pad_to_mask_clearance`: how far the solder mask opens past each pad's edge.
+    // We measured zero effective expansion in the CC0 silk-clip-drill board when
+    // setup omits this value. Preserve that default instead of the generic fab margin.
     let mask_expansion = root
         .child("setup")
         .and_then(|s| s.child("pad_to_mask_clearance"))
         .and_then(|c| c.num(0))
-        .filter(|c| *c >= 0.0);
+        .filter(|c| *c >= 0.0)
+        .or(Some(0.0));
     let mut r = Reader {
         step,
         layers,

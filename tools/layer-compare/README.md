@@ -412,3 +412,21 @@ coincident circles across heights. Package entries retain the side, height,
 area index, and outer/hole role. These measurements do not repair invalid
 reference solids or change comparison verdicts. We explain the retained
 thin-ring measurements in [the ring probes](../../docs/kicad-ring-fit-probes.md#thin-ring-inner-edges).
+
+## Difference polygons
+
+We can export a measured layer's missing and extra material as separate GeoJSON
+polygons, including interior rings, ordered by area. Coordinates stay in the
+shared export frame, in millimeters with Y up. The summary retains the largest
+ten pieces' areas and bounds and the worst Hausdorff point and its nearest
+point on the opposite boundary. We use the same boundary measurement and
+copper outline clipping as the layer comparison; tolerances stay unchanged.
+
+```sh
+python3 tools/layer-compare/difference_polygons.py output/board/package output/board/reference.step --stem board --layer 'mask top' --output output/board/differences
+```
+
+We map those coordinates to fixture items using their README measurements and
+independent program polygon probes. A nearby item alone does not establish a
+geometry rule. These exports describe tessellated boundaries with the same
+0.0005 mm curve chord error as the comparison.
