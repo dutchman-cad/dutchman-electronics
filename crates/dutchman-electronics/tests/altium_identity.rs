@@ -11,6 +11,7 @@
 //! Center/top frame anchoring and the stroke frame pitch (text-frames-2) again change
 //! only manifest.json, in the "Silkscreen top" and "Silkscreen top over copper" overlays
 //! of text-frames, text-frames-2, text-kinds and all-features, in all three modes.
+//! The text-frames-3 board added its three entries; no existing hash changed.
 //! We derive every intended frozen hash change field by field before updating the hashes.
 //! Save dumps from the old revision and the changed revision into separate, empty directories:
 //! ```sh

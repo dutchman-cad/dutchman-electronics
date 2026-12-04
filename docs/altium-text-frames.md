@@ -39,9 +39,8 @@ Default stroke pitch is **1.1996 × height + 2.4 × pen width**, in millimeters.
 At pen width 0.15 mm the measured pitches are 1.55961 mm at height 1 and
 2.15941 mm at height 1.5. Scaling the complete old pitch by 1.5 gave a
 0.180486 mm worst edge error on the larger text; the fixed 0.36 mm term
-accounts for that difference. Both boards use a 0.15 mm pen, so we cannot yet
-tell whether that term follows the pen width (as 2.4 pens) or stays constant;
-we write it as 2.4 pens until a board with another pen width settles it. Center justification centers the stroke ink vertically;
+accounts for that difference. Both boards use a 0.15 mm pen; the third board
+(below) uses 0.25 mm and shows that the term follows the pen width, as 2.4 pens. Center justification centers the stroke ink vertically;
 top justification puts the upper ink edge half a pen width below the frame top.
 Bottom justification retains its half-pen ink inset. Horizontal ink alignment
 retains the same half-pen side inset and per-line centering as the first board.
@@ -77,8 +76,40 @@ The worst per-text ink-edge differences across the second board are:
 These measurements cover Default stroke at heights 1 and 1.5, pen 0.15,
 and DejaVu Sans Mono at heights 1.4 and 2.1, with left, center, right,
 bottom, center, and top justification. The two stroke sizes determine the
-height term; other pen widths and fonts remain unmeasured. Ordinary
+height term; the third board below adds a 0.25 mm pen. Other fonts remain unmeasured. Ordinary
 text without a frame keeps its existing layout.
+
+## A wider pen
+
+Our CC0 `text-frames-3.PcbDoc` is the second board's seven stroke texts with
+a 0.25 mm pen instead of 0.15 mm (the TrueType texts deleted, nothing else
+changed). We compare it with `text-frames-3_Legend_Top.gbr` (315 line draws
+with a 0.25 mm round aperture, no regions) in the same way.
+
+The measured ink-bottom pitch is 1.79961 mm at height 1 and 2.39941 mm at
+height 1.5: 1.1996 × height + 0.6 mm, so the second term is 2.4 pen widths
+(0.6 mm at 0.25), not a fixed 0.36 mm (that would give 1.5596 and 2.1594 mm).
+Our pitch agrees within 0.00002 mm. Vertical edges agree within 0.0005 mm, the
+half-pen ink insets at the frame's left, bottom and top included.
+
+The wider pen exposes one difference we do not yet reproduce. At height 1,
+SAMPLE's ink is 5.91484 mm wide; with a half-pen inset on each side it needs
+6.16484 mm, more than the 6 mm frame. Altium then lays the text out in a frame
+widened by 0.16484 mm on the right (the box it reports), while the file still
+stores 6 mm. We justify in the stored 6 mm, so right-justified lines are
+0.16484 mm left of Altium's and centered lines 0.08242 mm. The comparison
+records that shift as an expected difference and keeps the second board's
+tolerances otherwise. The 9 mm frame at height 1.5 is not widened.
+
+| Text (height 1 unless noted) | Worst edge, raw (mm) | After the recorded shift (mm) |
+|---|---:|---:|
+| Left, vertically center or top | 0.047438 | 0.047438 |
+| Centered, vertically center or top | 0.106137 | 0.023723 |
+| Right, vertically center or top | 0.164836 | 0.047443 |
+| Left, bottom, height 1.5 | 0.071154 | 0.071154 |
+
+The remaining 0.047 and 0.071 mm are the substitute Hershey E on SAMPLE's free
+edge, as on the second board.
 
 ## Package identity re-derivation
 
