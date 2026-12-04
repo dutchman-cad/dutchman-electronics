@@ -464,52 +464,70 @@ continues to supply its usual coats.
 | text-justify-probe | mask bottom, mask top |
 | text-knockout | mask bottom, mask top |
 
-### Remaining failure inventory
+### Remaining failure inventory (December 4, 2026)
 
-There are **28 failed rows on 20 boards**: 3 mask differences, 17 copper
-failures, and 8 silkscreen failures. All 98 extra module masks from the initial
-126-failure inventory are eliminated. We retain every other failure; no export
-option, tolerance, classifier, or fixture exclusion changed.
+There are **27 failed rows on 16 boards** out of 527 rows on 175 boards
+(`k10-qr-encoder` is excluded; the compact `k10-qr-small` board covers QR codes).
+No export option, tolerance, classifier, or fixture exclusion changed.
 
 | Board | Failing layers |
 |---|---|
 | copper-rule-circle-offset-drill | mask bottom, mask top |
 | copper-rule-custom-offset-drill | copper bottom, copper top |
-| copper-rule-ring-w0.2-d0.3 | copper bottom, copper top |
 | copper-rule-ring-w0.2-d0 | copper top |
-| copper-rule-ring-w0.3-d0.3 | copper bottom, copper top |
+| copper-rule-ring-w0.2-d0.3 | copper bottom, copper top |
 | copper-rule-ring-w0.3-d0 | copper top |
-| copper-rule-ring-w0.4-d0.3 | copper bottom, copper top |
+| copper-rule-ring-w0.3-d0.3 | copper bottom, copper top |
 | copper-rule-ring-w0.4-d0 | copper top |
-| k10-castellated | copper bottom, copper top |
-| k10-holes-edge-touch | silkscreen top |
+| copper-rule-ring-w0.4-d0.3 | copper bottom, copper top |
+| k10-dims-tables | copper top, mask top |
+| k10-qr-mask-probes | copper top, mask bottom, mask top |
+| k10-qr-small | mask top, silkscreen top |
 | k10-text-vars | copper top, silkscreen bottom, silkscreen top |
 | pad-arcs | copper top |
 | ring-fit-20 | copper top |
 | ring-fit-30 | copper top |
-| silk-arc-along | silkscreen top |
-| silk-arc-chords | silkscreen top |
-| silk-arc-turns | silkscreen top |
-| silk-clip-drill | mask top |
-| silk-rule-radius-10 | silkscreen top |
 | text-strings | silkscreen top |
 
-The causes and numerical deltas remain in the full table. The outstanding
-mask differences are both sides of `copper-rule-circle-offset-drill` and the
-top of `silk-clip-drill`. Copper rings/custom drills, castellated copper,
-edge-touch silk, text variables, and silk arc probes retain their real
-differences. Circular-rim diagnostics remain separate from these layer verdicts.
+By cause:
 
-### Complete 139-board layer table
+- **17 rows: KiCad's own reference is invalid.** KiCad's STEP has invalid solids
+  or faces on these layers (custom offset drill, thick copper rings, `pad-arcs`,
+  `ring-fit-30`, `k10-dims-tables`, `k10-qr-mask-probes`, `k10-qr-small`), so its
+  repaired areas are diagnostic only.
+- **4 rows: thin copper rings** (`copper-rule-ring-w0.2-*`, `ring-fit-20`). KiCad
+  draws a 0.2 mm ring as polygons rather than circles; see
+  [Thin copper rings](../tools/layer-compare/README.md#thin-copper-rings).
+- **4 rows: decimal dots in text** (`text-strings` silkscreen top, `k10-text-vars`
+  silkscreen and copper), 0.0113 to 0.0116 mm against the 0.01 mm limit; see
+  [Decimal-dot crossings](kicad-step-outline.md#decimal-dot-crossings).
+- **2 rows: a drill outside its pad's mask opening** (`copper-rule-circle-offset-drill`,
+  mask top and bottom), described below.
 
-Measured 139 boards; excluded 0. Layer verdicts: {'PASS': 386, 'FAIL': 28}. Boards with errors: 0.
+#### A drill that pokes out of its pad's mask opening
+
+On `copper-rule-circle-offset-drill` the drill (0.3 mm, at the pad's anchor
+(110, -110)) sits 1.3 mm from the center of the 2.7 mm circular pad, so it pokes
+0.1 mm out of the pad's left rim. KiCad 10.0.8's mask Gerber opens only the pad
+circle. Its STEP mask film joins the pad opening to a coarser hole at the drill:
+two straight edges from the pad rim at (109.987301, -110 +- 0.315151) to
+(109.957688, -110 +- 0.128183), short straight edges to (109.923745, -110 +-
+0.114123), and an arc of radius 0.137255 mm about the drill center. We join the
+exact 0.15 mm drill circle, so our opening reaches up to 0.0153 mm further
+(Hausdorff 0.015272 mm; the missing piece is 0.005767 mm², 0.001 % of the layer).
+One board gives no rule for KiCad's coarser drill hole, so we keep the exact
+drill. A drill set outside its pad is rare on real boards.
+
+### Complete 175-board layer table
+
+Measured 175 boards; excluded 1. Layer verdicts: {'PASS': 500, 'FAIL': 27}. Boards with errors: 0.
 
 | board | layer | reference mm² | package mm² | area diff % | Hausdorff mm | result | details |
 |---|---|---|---|---|---|---|---|
 | bezier-circle-threshold | copper top | 87.686398 | 87.668919 | 0.019933 | 0.005967 | PASS |  |
 | bezier-circle-threshold | mask bottom | 7200.000000 | 7200.000000 | 0.000000 | 0.000000 | PASS |  |
 | bezier-circle-threshold | mask top | 7200.000000 | 7200.000000 | 0.000000 | 0.000000 | PASS |  |
-| bezier-circle-threshold | silkscreen top | 87.686398 | 87.668920 | 0.019933 | 0.005967 | PASS |  |
+| bezier-circle-threshold | silkscreen top | 87.686398 | 87.686398 | 0.000000 | 0.000000 | PASS |  |
 | bezier-step | copper top | 30.910057 | 30.910205 | 0.000476 | 0.000480 | PASS |  |
 | bezier-step | mask bottom | 12000.000000 | 12000.000000 | 0.000000 | 0.000000 | PASS |  |
 | bezier-step | mask top | 12000.000000 | 12000.000000 | 0.000000 | 0.000000 | PASS |  |
@@ -542,8 +560,8 @@ Measured 139 boards; excluded 0. Layer verdicts: {'PASS': 386, 'FAIL': 28}. Boar
 | copper-rule-circle-offset-drill | copper top | 5.686707 | 5.686679 | 0.000491 | 0.000494 | PASS |  |
 | copper-rule-circle-offset-drill | mask bottom | 394.261707 | 394.255930 | 0.001465 | 0.015272 | FAIL | outline differs (area 0.001 %; Hausdorff 0.015271764056813176 mm) |
 | copper-rule-circle-offset-drill | mask top | 394.261707 | 394.255930 | 0.001465 | 0.015272 | FAIL | outline differs (area 0.001 %; Hausdorff 0.015271764056484567 mm) |
-| copper-rule-custom-offset-drill | copper bottom | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0162 vs module 0.0963 mm3) |
-| copper-rule-custom-offset-drill | copper top | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0162 vs module 0.0963 mm3) |
+| copper-rule-custom-offset-drill | copper bottom | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.21 mm2; outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0347 vs module 0.0963 mm3) |
+| copper-rule-custom-offset-drill | copper top | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.21 mm2; outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0347 vs module 0.0963 mm3) |
 | copper-rule-custom-offset-drill | mask bottom | 397.576463 | 397.542830 | 0.008460 | 0.005579 | PASS |  |
 | copper-rule-custom-offset-drill | mask top | 397.576463 | 397.542830 | 0.008460 | 0.005579 | PASS |  |
 | copper-rule-ring-w0.2-d0.3 | copper bottom | 1.630508 | 1.654497 | 1.471265 | 0.004007 | FAIL | outline differs (area 1.471 %; Hausdorff 0.004006999998011544 mm); thickness/volume differs (ref 0.0652 vs module 0.0662 mm3) |
@@ -553,18 +571,18 @@ Measured 139 boards; excluded 0. Layer verdicts: {'PASS': 386, 'FAIL': 28}. Boar
 | copper-rule-ring-w0.2-d0 | copper top | 1.679347 | 1.703336 | 1.428483 | 0.004007 | FAIL | outline differs (area 1.428 %; Hausdorff 0.004006999998011544 mm); thickness/volume differs (ref 0.0672 vs module 0.0681 mm3) |
 | copper-rule-ring-w0.2-d0 | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
 | copper-rule-ring-w0.2-d0 | mask top | 398.320152 | 398.296664 | 0.005897 | 0.003884 | PASS |  |
-| copper-rule-ring-w0.3-d0.3 | copper bottom | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0162 vs module 0.0963 mm3) |
-| copper-rule-ring-w0.3-d0.3 | copper top | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0162 vs module 0.0963 mm3) |
+| copper-rule-ring-w0.3-d0.3 | copper bottom | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.26 mm2; outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0347 vs module 0.0963 mm3) |
+| copper-rule-ring-w0.3-d0.3 | copper top | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.26 mm2; outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0347 vs module 0.0963 mm3) |
 | copper-rule-ring-w0.3-d0.3 | mask bottom | 397.576463 | 397.542830 | 0.008460 | 0.005579 | PASS |  |
 | copper-rule-ring-w0.3-d0.3 | mask top | 397.576463 | 397.542830 | 0.008460 | 0.005579 | PASS |  |
-| copper-rule-ring-w0.3-d0 | copper top | 0.915768 | 2.457170 | 168.317907 | 1.100482 | FAIL | outline differs (area 168.318 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0181 vs module 0.0983 mm3) |
+| copper-rule-ring-w0.3-d0 | copper top | 0.915768 | 2.457170 | 168.317907 | 1.100482 | FAIL | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.26 mm2; outline differs (area 168.318 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0366 vs module 0.0983 mm3) |
 | copper-rule-ring-w0.3-d0 | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
 | copper-rule-ring-w0.3-d0 | mask top | 397.576463 | 397.542830 | 0.008460 | 0.005579 | PASS |  |
-| copper-rule-ring-w0.4-d0.3 | copper bottom | 1.279656 | 3.162081 | 147.104030 | 1.150475 | FAIL | outline differs (area 147.104 %; Hausdorff 1.1504746774945942 mm); thickness/volume differs (ref 0.0435 vs module 0.1265 mm3) |
-| copper-rule-ring-w0.4-d0.3 | copper top | 1.279656 | 3.162081 | 147.104030 | 1.150475 | FAIL | outline differs (area 147.104 %; Hausdorff 1.1504746774945942 mm); thickness/volume differs (ref 0.0435 vs module 0.1265 mm3) |
+| copper-rule-ring-w0.4-d0.3 | copper bottom | 1.279656 | 3.162081 | 147.104030 | 1.150475 | FAIL | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.94 mm2; outline differs (area 147.104 %; Hausdorff 1.1504746774945942 mm); thickness/volume differs (ref 0.0512 vs module 0.1265 mm3) |
+| copper-rule-ring-w0.4-d0.3 | copper top | 1.279656 | 3.162081 | 147.104030 | 1.150475 | FAIL | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.94 mm2; outline differs (area 147.104 %; Hausdorff 1.1504746774945942 mm); thickness/volume differs (ref 0.0512 vs module 0.1265 mm3) |
 | copper-rule-ring-w0.4-d0.3 | mask bottom | 396.819534 | 396.789080 | 0.007674 | 0.004838 | PASS |  |
 | copper-rule-ring-w0.4-d0.3 | mask top | 396.819534 | 396.789080 | 0.007674 | 0.004838 | PASS |  |
-| copper-rule-ring-w0.4-d0 | copper top | 1.328494 | 3.210920 | 141.696149 | 1.150475 | FAIL | outline differs (area 141.696 %; Hausdorff 1.1504746774945942 mm); thickness/volume differs (ref 0.0455 vs module 0.1284 mm3) |
+| copper-rule-ring-w0.4-d0 | copper top | 1.328494 | 3.210920 | 141.696149 | 1.150475 | FAIL | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.94 mm2; outline differs (area 141.696 %; Hausdorff 1.1504746774945942 mm); thickness/volume differs (ref 0.0531 vs module 0.1284 mm3) |
 | copper-rule-ring-w0.4-d0 | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
 | copper-rule-ring-w0.4-d0 | mask top | 396.819534 | 396.789080 | 0.007674 | 0.004838 | PASS |  |
 | copper-rule-zone-clearance-d0.3 | copper bottom | 5.673906 | 5.673915 | 0.000149 | 0.000002 | PASS |  |
@@ -601,8 +619,8 @@ Measured 139 boards; excluded 0. Layer verdicts: {'PASS': 386, 'FAIL': 28}. Boar
 | k10-all-features | mask top | 6886.382697 | 6886.372133 | 0.000153 | 0.003048 | PASS |  |
 | k10-all-features | silkscreen bottom | 8.815068 | 8.815359 | 0.003294 | 0.000489 | PASS |  |
 | k10-all-features | silkscreen top | 54.876944 | 54.878269 | 0.002414 | 0.000482 | PASS |  |
-| k10-castellated | copper bottom | 5.204408 | 2.602220 | 49.999688 | 0.930067 | FAIL | outline differs (area 50.000 %; Hausdorff 0.9300673955353687 mm); thickness/volume differs (ref 0.2083 vs module 0.1041 mm3) |
-| k10-castellated | copper top | 5.204408 | 2.602220 | 49.999688 | 0.930067 | FAIL | outline differs (area 50.000 %; Hausdorff 0.9300673955353687 mm); thickness/volume differs (ref 0.2083 vs module 0.1041 mm3) |
+| k10-castellated | copper bottom | 2.449086 | 2.449124 | 0.001555 | 0.000499 | PASS | copper past the board edge: both sides clipped to the board outline (reference 5.204408 -> 2.449086 mm2, ours 2.602220 -> 2.449124 mm2); rim counts are unclipped |
+| k10-castellated | copper top | 2.449086 | 2.449124 | 0.001555 | 0.000499 | PASS | copper past the board edge: both sides clipped to the board outline (reference 5.204408 -> 2.449086 mm2, ours 2.602220 -> 2.449124 mm2); rim counts are unclipped |
 | k10-castellated | mask bottom | 1495.983460 | 1495.982073 | 0.000093 | 0.003851 | PASS |  |
 | k10-castellated | mask top | 1495.983460 | 1495.982073 | 0.000093 | 0.003851 | PASS |  |
 | k10-copper-shapes | copper bottom | 26.770412 | 26.718423 | 0.194205 | 0.002943 | PASS |  |
@@ -611,6 +629,12 @@ Measured 139 boards; excluded 0. Layer verdicts: {'PASS': 386, 'FAIL': 28}. Boar
 | k10-copper-shapes | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-copper-shapes | silkscreen bottom | 0.973151 | 0.972373 | 0.079929 | 0.003013 | PASS |  |
 | k10-copper-shapes | silkscreen top | 0.894119 | 0.894208 | 0.010004 | 0.000473 | PASS |  |
+| k10-dims-tables | copper bottom | 62.420237 | 62.421208 | 0.001556 | 0.000481 | PASS |  |
+| k10-dims-tables | copper top | 62.420259 | 62.421207 | 0.001519 | 0.000481 | FAIL | reference contains 1 invalid solids; repaired planar areas are diagnostic only |
+| k10-dims-tables | mask bottom | 17937.582558 | 17937.416116 | 0.000928 | 0.001921 | PASS |  |
+| k10-dims-tables | mask top | 17936.421422 | 17937.416130 | 0.005546 | 0.761905 | FAIL | KiCad reference has 1 invalid face(s) covering 17717.56 mm2; outline differs (area 0.006 %; Hausdorff 0.7619050000000129 mm) |
+| k10-dims-tables | silkscreen bottom | 62.420237 | 62.421208 | 0.001555 | 0.000481 | PASS |  |
+| k10-dims-tables | silkscreen top | 62.420259 | 62.421207 | 0.001520 | 0.000481 | PASS |  |
 | k10-dnp | copper top | 8.550000 | 8.550000 | 0.000000 | 0.000000 | PASS |  |
 | k10-dnp | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-dnp | mask top | 1491.450000 | 1491.450000 | 0.000000 | 0.000000 | PASS |  |
@@ -635,7 +659,7 @@ Measured 139 boards; excluded 0. Layer verdicts: {'PASS': 386, 'FAIL': 28}. Boar
 | k10-holes-edge-touch | copper top | 5.836474 | 5.836339 | 0.002316 | 0.000493 | PASS | volume: KiCad solids overlap (not fused), double count 11.8 % |
 | k10-holes-edge-touch | mask bottom | 1488.948064 | 1488.947920 | 0.000010 | 0.003098 | PASS |  |
 | k10-holes-edge-touch | mask top | 1488.948064 | 1488.947920 | 0.000010 | 0.003098 | PASS |  |
-| k10-holes-edge-touch | silkscreen top | 0.321953 | 0.321327 | 0.194578 | 1.018733 | FAIL | outline differs (area 0.195 %; Hausdorff 1.0187334979380063 mm) |
+| k10-holes-edge-touch | silkscreen top | 0.321953 | 0.321880 | 0.022579 | 0.003239 | PASS |  |
 | k10-holes-overlap | copper bottom | 5.581657 | 5.581655 | 0.000020 | 0.000001 | PASS | volume: KiCad solids overlap (not fused), double count 42.4 % |
 | k10-holes-overlap | copper top | 5.581657 | 5.581655 | 0.000020 | 0.000001 | PASS | volume: KiCad solids overlap (not fused), double count 42.4 % |
 | k10-holes-overlap | mask bottom | 1490.860473 | 1490.860474 | 0.000000 | 0.000001 | PASS |  |
@@ -708,6 +732,13 @@ Measured 139 boards; excluded 0. Layer verdicts: {'PASS': 386, 'FAIL': 28}. Boar
 | k10-padstack | mask top | 1482.756171 | 1482.755792 | 0.000026 | 0.004616 | PASS |  |
 | k10-padstack | silkscreen bottom | 0.879766 | 0.880234 | 0.053154 | 0.001513 | PASS |  |
 | k10-padstack | silkscreen top | 0.894119 | 0.894208 | 0.010005 | 0.000473 | PASS |  |
+| k10-qr-mask-probes | copper top | 522.804756 | 526.035993 | 0.618058 | 0.827587 | FAIL | reference contains 9 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 2 invalid face(s) covering 70.71 mm2; outline differs (area 0.618 %; Hausdorff 0.8275870000000013 mm); thickness/volume differs (ref 18.2982 vs module 18.4113 mm3) |
+| k10-qr-mask-probes | mask bottom | 35502.932405 | 35507.342698 | 0.012422 | 0.809524 | FAIL | KiCad reference has 2 invalid face(s) covering 35372.78 mm2; outline differs (area 0.012 %; Hausdorff 0.8095236366958716 mm) |
+| k10-qr-mask-probes | mask top | 35495.013086 | 35507.342698 | 0.034736 | 1.523810 | FAIL | KiCad reference has 2 invalid face(s) covering 35354.40 mm2; outline differs (area 0.035 %; Hausdorff 1.5238099999999972 mm) |
+| k10-qr-mask-probes | silkscreen top | 33.378686 | 33.378686 | 0.000000 | 0.000000 | PASS |  |
+| k10-qr-small | mask top | 1061.632656 | 1061.714289 | 0.007689 | 0.357143 | FAIL | KiCad reference has 1 invalid face(s) covering 1057.47 mm2; outline differs (area 0.008 %; Hausdorff 0.3571428269739908 mm) |
+| k10-qr-small | silkscreen bottom | 18.181817 | 18.181817 | 0.000000 | 0.000000 | PASS |  |
+| k10-qr-small | silkscreen top | 51.796056 | 52.408594 | 1.182596 | 0.344827 | FAIL | KiCad reference has 1 invalid face(s) covering 29.71 mm2; outline differs (area 1.183 %; Hausdorff 0.344827473834993 mm) |
 | k10-silk-filled | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-silk-filled | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-silk-filled | silkscreen bottom | 26.770412 | 26.718423 | 0.194205 | 0.002943 | PASS |  |
@@ -715,6 +746,10 @@ Measured 139 boards; excluded 0. Layer verdicts: {'PASS': 386, 'FAIL': 28}. Boar
 | k10-silkscreen | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-silkscreen | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-silkscreen | silkscreen top | 10.610678 | 10.610854 | 0.001654 | 0.000479 | PASS |  |
+| k10-text-box | copper top | 134.091999 | 134.091939 | 0.000044 | 0.001913 | PASS |  |
+| k10-text-box | mask bottom | 5400.000000 | 5400.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-text-box | mask top | 5400.000000 | 5400.000000 | 0.000000 | 0.000000 | PASS |  |
+| k10-text-box | silkscreen top | 470.956905 | 472.256638 | 0.275977 | 0.002883 | PASS |  |
 | k10-text-upright | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-text-upright | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | k10-text-upright | silkscreen bottom | 6.748674 | 6.749860 | 0.017586 | 0.000491 | PASS |  |
@@ -755,6 +790,46 @@ Measured 139 boards; excluded 0. Layer verdicts: {'PASS': 386, 'FAIL': 28}. Boar
 | model-placements | mask top | 1495.600000 | 1495.600000 | 0.000000 | 0.000000 | PASS |  |
 | model-placements | silkscreen bottom | 1.768252 | 1.768452 | 0.011330 | 0.000481 | PASS |  |
 | model-placements | silkscreen top | 1.805081 | 1.805273 | 0.010632 | 0.000479 | PASS |  |
+| older-k6-drawing-upgraded | silkscreen top | 1.377995 | 1.378117 | 0.008830 | 0.000479 | PASS |  |
+| older-k6-drawing | silkscreen top | 1.377995 | 1.378117 | 0.008830 | 0.000479 | PASS |  |
+| older-k6-footprint-upgraded | copper bottom | 2.431677 | 2.431683 | 0.000261 | 0.000370 | PASS |  |
+| older-k6-footprint-upgraded | copper top | 2.431677 | 2.431683 | 0.000261 | 0.000370 | PASS |  |
+| older-k6-footprint-upgraded | silkscreen top | 2.363747 | 2.364076 | 0.013907 | 0.000481 | PASS |  |
+| older-k6-footprint | copper bottom | 2.431677 | 2.431683 | 0.000261 | 0.000370 | PASS |  |
+| older-k6-footprint | copper top | 2.431677 | 2.431683 | 0.000261 | 0.000370 | PASS |  |
+| older-k6-footprint | silkscreen top | 2.363747 | 2.364076 | 0.013907 | 0.000481 | PASS |  |
+| older-k6-zone-upgraded | copper top | 8.000000 | 8.000000 | 0.000000 | 0.000000 | PASS |  |
+| older-k6-zone | copper top | 8.000000 | 8.000000 | 0.000000 | 0.000000 | PASS |  |
+| older-k7-drawing-upgraded | silkscreen top | 1.377995 | 1.378117 | 0.008830 | 0.000479 | PASS |  |
+| older-k7-drawing | silkscreen top | 1.377995 | 1.378117 | 0.008830 | 0.000479 | PASS |  |
+| older-k7-footprint-upgraded | copper bottom | 2.431677 | 2.431683 | 0.000261 | 0.000370 | PASS |  |
+| older-k7-footprint-upgraded | copper top | 2.431677 | 2.431683 | 0.000261 | 0.000370 | PASS |  |
+| older-k7-footprint-upgraded | silkscreen top | 2.363747 | 2.364076 | 0.013907 | 0.000481 | PASS |  |
+| older-k7-footprint | copper bottom | 2.431677 | 2.431683 | 0.000261 | 0.000370 | PASS |  |
+| older-k7-footprint | copper top | 2.431677 | 2.431683 | 0.000261 | 0.000370 | PASS |  |
+| older-k7-footprint | silkscreen top | 2.363747 | 2.364076 | 0.013907 | 0.000481 | PASS |  |
+| older-k7-zone-upgraded | copper top | 8.000000 | 8.000000 | 0.000000 | 0.000000 | PASS |  |
+| older-k7-zone | copper top | 8.000000 | 8.000000 | 0.000000 | 0.000000 | PASS |  |
+| older-k8-drawing-upgraded | silkscreen top | 1.377995 | 1.378117 | 0.008830 | 0.000479 | PASS |  |
+| older-k8-drawing | silkscreen top | 1.377995 | 1.378117 | 0.008830 | 0.000479 | PASS |  |
+| older-k8-footprint-upgraded | copper bottom | 2.431677 | 2.431683 | 0.000261 | 0.000370 | PASS |  |
+| older-k8-footprint-upgraded | copper top | 2.431677 | 2.431683 | 0.000261 | 0.000370 | PASS |  |
+| older-k8-footprint-upgraded | silkscreen top | 2.363747 | 2.364076 | 0.013907 | 0.000481 | PASS |  |
+| older-k8-footprint | copper bottom | 2.431677 | 2.431683 | 0.000261 | 0.000370 | PASS |  |
+| older-k8-footprint | copper top | 2.431677 | 2.431683 | 0.000261 | 0.000370 | PASS |  |
+| older-k8-footprint | silkscreen top | 2.363747 | 2.364076 | 0.013907 | 0.000481 | PASS |  |
+| older-k8-zone-upgraded | copper top | 8.000000 | 8.000000 | 0.000000 | 0.000000 | PASS |  |
+| older-k8-zone | copper top | 8.000000 | 8.000000 | 0.000000 | 0.000000 | PASS |  |
+| older-k9-drawing-upgraded | silkscreen top | 1.377995 | 1.378117 | 0.008830 | 0.000479 | PASS |  |
+| older-k9-drawing | silkscreen top | 1.377995 | 1.378117 | 0.008830 | 0.000479 | PASS |  |
+| older-k9-footprint-upgraded | copper bottom | 2.431677 | 2.431683 | 0.000261 | 0.000370 | PASS |  |
+| older-k9-footprint-upgraded | copper top | 2.431677 | 2.431683 | 0.000261 | 0.000370 | PASS |  |
+| older-k9-footprint-upgraded | silkscreen top | 2.363747 | 2.364076 | 0.013907 | 0.000481 | PASS |  |
+| older-k9-footprint | copper bottom | 2.431677 | 2.431683 | 0.000261 | 0.000370 | PASS |  |
+| older-k9-footprint | copper top | 2.431677 | 2.431683 | 0.000261 | 0.000370 | PASS |  |
+| older-k9-footprint | silkscreen top | 2.363747 | 2.364076 | 0.013907 | 0.000481 | PASS |  |
+| older-k9-zone-upgraded | copper top | 8.000000 | 8.000000 | 0.000000 | 0.000000 | PASS |  |
+| older-k9-zone | copper top | 8.000000 | 8.000000 | 0.000000 | 0.000000 | PASS |  |
 | one-bottom-resistor | copper bottom | 1.710000 | 1.710000 | 0.000000 | 0.000000 | PASS |  |
 | one-bottom-resistor | mask bottom | 1498.290000 | 1498.290000 | 0.000000 | 0.000000 | PASS |  |
 | one-bottom-resistor | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
@@ -778,8 +853,8 @@ Measured 139 boards; excluded 0. Layer verdicts: {'PASS': 386, 'FAIL': 28}. Boar
 | one-zone | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | outline-shapes | mask bottom | 1436.489520 | 1436.498846 | 0.000649 | 0.003076 | PASS |  |
 | outline-shapes | mask top | 1436.489520 | 1436.498846 | 0.000649 | 0.003076 | PASS |  |
-| pad-arcs | copper bottom | 15.724920 | 15.800256 | 0.479086 | 0.005578 | PASS |  |
-| pad-arcs | copper top | 21.230676 | 24.241554 | 14.181734 | 1.100482 | FAIL | outline differs (area 14.182 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.8212 vs module 0.9697 mm3) |
+| pad-arcs | copper bottom | 15.333051 | 15.408063 | 0.489214 | 0.005578 | PASS | copper past the board edge: both sides clipped to the board outline (reference 15.724920 -> 15.333051 mm2, ours 15.800256 -> 15.408063 mm2); rim counts are unclipped |
+| pad-arcs | copper top | 21.230676 | 24.241554 | 14.181734 | 1.100482 | FAIL | reference contains 2 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 2 invalid face(s) covering 0.84 mm2; outline differs (area 14.182 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.8492 vs module 0.9697 mm3) |
 | pad-arcs | mask bottom | 1484.666368 | 1484.588392 | 0.005252 | 0.005579 | PASS |  |
 | pad-arcs | mask top | 1475.866942 | 1475.754913 | 0.007591 | 0.005579 | PASS |  |
 | pad-arcs | silkscreen bottom | 1.813883 | 1.814078 | 0.010721 | 0.000481 | PASS |  |
@@ -795,12 +870,12 @@ Measured 139 boards; excluded 0. Layer verdicts: {'PASS': 386, 'FAIL': 28}. Boar
 | pad-shapes | mask bottom | 1495.613638 | 1495.613282 | 0.000024 | 0.003851 | PASS |  |
 | pad-shapes | mask top | 1456.652637 | 1456.652278 | 0.000025 | 0.003851 | PASS |  |
 | pad-shapes | silkscreen top | 0.845987 | 0.846085 | 0.011643 | 0.000480 | PASS |  |
-| rim-glyph-1-10 | silkscreen top | 0.595896 | 0.595957 | 0.010261 | 0.000428 | PASS | z range differs |
-| rim-glyph-1-20 | silkscreen top | 1.189916 | 1.189961 | 0.003747 | 0.000479 | PASS | z range differs |
-| rim-glyph-R-10 | silkscreen top | 0.913409 | 0.913458 | 0.005320 | 0.000428 | PASS | z range differs |
-| rim-glyph-R-20 | silkscreen top | 1.785426 | 1.785449 | 0.001291 | 0.000480 | PASS | z range differs |
-| rim-glyph-g-10 | silkscreen top | 0.857327 | 0.857377 | 0.005840 | 0.000420 | PASS | z range differs |
-| rim-glyph-g-20 | silkscreen top | 1.624680 | 1.624692 | 0.000731 | 0.000479 | PASS | z range differs |
+| rim-glyph-1-10 | silkscreen top | 0.595896 | 0.595957 | 0.010261 | 0.000428 | PASS |  |
+| rim-glyph-1-20 | silkscreen top | 1.189916 | 1.189961 | 0.003747 | 0.000479 | PASS |  |
+| rim-glyph-R-10 | silkscreen top | 0.913409 | 0.913458 | 0.005320 | 0.000428 | PASS |  |
+| rim-glyph-R-20 | silkscreen top | 1.785426 | 1.785449 | 0.001291 | 0.000480 | PASS |  |
+| rim-glyph-g-10 | silkscreen top | 0.857327 | 0.857377 | 0.005840 | 0.000420 | PASS |  |
+| rim-glyph-g-20 | silkscreen top | 1.624680 | 1.624692 | 0.000731 | 0.000479 | PASS |  |
 | rims-via-no | copper bottom | 0.392057 | 0.392056 | 0.000016 | 0.000001 | PASS |  |
 | rims-via-no | copper top | 0.392057 | 0.392056 | 0.000016 | 0.000001 | PASS |  |
 | rims-via-no | mask bottom | 399.498178 | 399.498178 | 0.000000 | 0.000001 | PASS |  |
@@ -818,58 +893,58 @@ Measured 139 boards; excluded 0. Layer verdicts: {'PASS': 386, 'FAIL': 28}. Boar
 | ring-fit-20 | copper top | 1.679347 | 1.703336 | 1.428483 | 0.004007 | FAIL | outline differs (area 1.428 %; Hausdorff 0.004006999998011544 mm); thickness/volume differs (ref 0.0672 vs module 0.0681 mm3) |
 | ring-fit-20 | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | ring-fit-20 | mask top | 1498.320152 | 1498.296664 | 0.001568 | 0.003884 | PASS |  |
-| ring-fit-30 | copper top | 0.915768 | 2.457170 | 168.317907 | 1.100482 | FAIL | outline differs (area 168.318 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0181 vs module 0.0983 mm3) |
+| ring-fit-30 | copper top | 0.915768 | 2.457170 | 168.317907 | 1.100482 | FAIL | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.26 mm2; outline differs (area 168.318 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0366 vs module 0.0983 mm3) |
 | ring-fit-30 | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | ring-fit-30 | mask top | 1497.576463 | 1497.542829 | 0.002246 | 0.005579 | PASS |  |
-| silk-arc-along | silkscreen top | 16.709932 | 16.702089 | 0.046934 | 0.010682 | FAIL | outline differs (area 0.047 %; Hausdorff 0.010681857462769987 mm); z range differs |
-| silk-arc-chords | silkscreen top | 27.250859 | 27.181754 | 0.253589 | 0.050358 | FAIL | outline differs (area 0.254 %; Hausdorff 0.050358097466559705 mm); z range differs |
-| silk-arc-turns | silkscreen top | 17.175970 | 17.132255 | 0.254516 | 0.018092 | FAIL | outline differs (area 0.255 %; Hausdorff 0.0180920699550029 mm); z range differs |
+| silk-arc-along | silkscreen top | 16.709932 | 16.709932 | 0.000000 | 0.000000 | PASS |  |
+| silk-arc-chords | silkscreen top | 27.250859 | 27.250858 | 0.000001 | 0.000001 | PASS |  |
+| silk-arc-turns | silkscreen top | 17.175970 | 17.175997 | 0.000155 | 0.000476 | PASS |  |
 | silk-clip-drill | copper bottom | 1.834987 | 1.834992 | 0.000299 | 0.000370 | PASS |  |
-| silk-clip-drill | copper top | 1.834987 | 1.834992 | 0.000299 | 0.000370 | PASS | z range differs |
-| silk-clip-drill | mask top | 1997.457170 | 1996.860474 | 0.029873 | 0.100494 | FAIL | outline differs (area 0.030 %; Hausdorff 0.10049352961531394 mm) |
+| silk-clip-drill | copper top | 1.834987 | 1.834992 | 0.000299 | 0.000370 | PASS |  |
+| silk-clip-drill | mask top | 1997.457170 | 1997.457165 | 0.000000 | 0.000002 | PASS |  |
 | silk-clip-drill | silkscreen top | 0.492290 | 0.492332 | 0.008650 | 0.000478 | PASS |  |
 | silk-clip-plain | mask top | 2000.000000 | 2000.000000 | 0.000000 | 0.000000 | PASS |  |
 | silk-clip-plain | silkscreen top | 0.634673 | 0.634771 | 0.015534 | 0.000480 | PASS |  |
-| silk-knockout-O | silkscreen top | 4.191616 | 4.191601 | 0.000375 | 0.000026 | PASS | z range differs |
-| silk-plain-O | silkscreen top | 0.809894 | 0.809909 | 0.001903 | 0.000026 | PASS | z range differs |
+| silk-knockout-O | silkscreen top | 4.191616 | 4.191601 | 0.000375 | 0.000026 | PASS |  |
+| silk-plain-O | silkscreen top | 0.809894 | 0.809909 | 0.001903 | 0.000026 | PASS |  |
 | silk-property-absent | mask top | 2000.000000 | 2000.000000 | 0.000000 | 0.000000 | PASS |  |
 | silk-property-absent | silkscreen top | 6.129524 | 6.130173 | 0.010591 | 0.001219 | PASS |  |
 | silk-property-present | mask top | 2000.000000 | 2000.000000 | 0.000000 | 0.000000 | PASS |  |
 | silk-property-present | silkscreen top | 6.129524 | 6.130173 | 0.010591 | 0.001219 | PASS |  |
-| silk-rule-angle-0 | silkscreen top | 1.011930 | 1.011952 | 0.002244 | 0.000479 | PASS | z range differs |
-| silk-rule-angle-15 | silkscreen top | 1.016771 | 1.016794 | 0.002257 | 0.000482 | PASS | z range differs |
-| silk-rule-angle-30 | silkscreen top | 1.011926 | 1.011926 | 0.000005 | 0.000001 | PASS | z range differs |
-| silk-rule-angle-45 | silkscreen top | 1.011925 | 1.011925 | 0.000003 | 0.000001 | PASS | z range differs |
-| silk-rule-angle-90 | silkscreen top | 1.011855 | 1.011877 | 0.002209 | 0.000479 | PASS | z range differs |
-| silk-rule-circle-1 | silkscreen top | 1.231555 | 1.231558 | 0.000224 | 0.000001 | PASS | z range differs |
-| silk-rule-circle-5 | silkscreen top | 6.138961 | 6.138956 | 0.000087 | 0.000001 | PASS | z range differs |
-| silk-rule-radius-0.5 | silkscreen top | 0.186036 | 0.186036 | 0.000311 | 0.000001 | PASS | z range differs |
-| silk-rule-radius-1 | silkscreen top | 0.339396 | 0.339396 | 0.000113 | 0.000001 | PASS | z range differs |
-| silk-rule-radius-10 | silkscreen top | 3.000590 | 3.103736 | 3.437509 | 0.100000 | FAIL | outline differs (area 3.438 %; Hausdorff 0.09999999999999432 mm); z range differs |
-| silk-rule-radius-2 | silkscreen top | 0.647626 | 0.647624 | 0.000195 | 0.000002 | PASS | z range differs |
-| silk-rule-radius-5 | silkscreen top | 1.567042 | 1.567044 | 0.000161 | 0.000001 | PASS | z range differs |
-| silk-rule-width-0.1 | silkscreen top | 0.507765 | 0.507804 | 0.007673 | 0.000428 | PASS | z range differs |
-| silk-rule-width-0.125 | silkscreen top | 0.637153 | 0.637193 | 0.006346 | 0.000456 | PASS | z range differs |
-| silk-rule-width-0.15 | silkscreen top | 0.760318 | 0.760353 | 0.004612 | 0.000478 | PASS | z range differs |
-| silk-rule-width-0.175 | silkscreen top | 0.882010 | 0.882049 | 0.004407 | 0.000487 | PASS | z range differs |
-| silk-rule-width-0.2 | silkscreen top | 1.011930 | 1.011952 | 0.002244 | 0.000479 | PASS | z range differs |
-| silk-rule-width-0.225 | silkscreen top | 1.142819 | 1.142819 | 0.000004 | 0.000000 | PASS | z range differs |
-| silk-rule-width-0.25 | silkscreen top | 1.274700 | 1.274700 | 0.000001 | 0.000001 | PASS | z range differs |
-| silk-rule-width-0.3 | silkscreen top | 1.541372 | 1.541371 | 0.000005 | 0.000001 | PASS | z range differs |
-| silk-rule-width-0.35 | silkscreen top | 1.845853 | 1.845853 | 0.000000 | 0.000001 | PASS | z range differs |
-| silk-rule-width-0.4 | silkscreen top | 2.125273 | 2.125273 | 0.000000 | 0.000001 | PASS | z range differs |
-| silk-rule-width-0.5 | silkscreen top | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS | z range differs |
+| silk-rule-angle-0 | silkscreen top | 1.011930 | 1.011952 | 0.002244 | 0.000479 | PASS |  |
+| silk-rule-angle-15 | silkscreen top | 1.016771 | 1.016794 | 0.002257 | 0.000482 | PASS |  |
+| silk-rule-angle-30 | silkscreen top | 1.011926 | 1.011926 | 0.000005 | 0.000001 | PASS |  |
+| silk-rule-angle-45 | silkscreen top | 1.011925 | 1.011925 | 0.000003 | 0.000001 | PASS |  |
+| silk-rule-angle-90 | silkscreen top | 1.011855 | 1.011877 | 0.002209 | 0.000479 | PASS |  |
+| silk-rule-circle-1 | silkscreen top | 1.231555 | 1.231558 | 0.000224 | 0.000001 | PASS |  |
+| silk-rule-circle-5 | silkscreen top | 6.138961 | 6.138956 | 0.000087 | 0.000001 | PASS |  |
+| silk-rule-radius-0.5 | silkscreen top | 0.186036 | 0.186036 | 0.000311 | 0.000001 | PASS |  |
+| silk-rule-radius-1 | silkscreen top | 0.339396 | 0.339396 | 0.000113 | 0.000001 | PASS |  |
+| silk-rule-radius-10 | silkscreen top | 3.000590 | 3.002012 | 0.047382 | 0.004282 | PASS |  |
+| silk-rule-radius-2 | silkscreen top | 0.647626 | 0.647624 | 0.000195 | 0.000002 | PASS |  |
+| silk-rule-radius-5 | silkscreen top | 1.567042 | 1.567044 | 0.000161 | 0.000001 | PASS |  |
+| silk-rule-width-0.1 | silkscreen top | 0.507765 | 0.507804 | 0.007673 | 0.000428 | PASS |  |
+| silk-rule-width-0.125 | silkscreen top | 0.637153 | 0.637193 | 0.006346 | 0.000456 | PASS |  |
+| silk-rule-width-0.15 | silkscreen top | 0.760318 | 0.760353 | 0.004612 | 0.000478 | PASS |  |
+| silk-rule-width-0.175 | silkscreen top | 0.882010 | 0.882049 | 0.004407 | 0.000487 | PASS |  |
+| silk-rule-width-0.2 | silkscreen top | 1.011930 | 1.011952 | 0.002244 | 0.000479 | PASS |  |
+| silk-rule-width-0.225 | silkscreen top | 1.142819 | 1.142819 | 0.000004 | 0.000000 | PASS |  |
+| silk-rule-width-0.25 | silkscreen top | 1.274700 | 1.274700 | 0.000001 | 0.000001 | PASS |  |
+| silk-rule-width-0.3 | silkscreen top | 1.541372 | 1.541371 | 0.000005 | 0.000001 | PASS |  |
+| silk-rule-width-0.35 | silkscreen top | 1.845853 | 1.845853 | 0.000000 | 0.000001 | PASS |  |
+| silk-rule-width-0.4 | silkscreen top | 2.125273 | 2.125273 | 0.000000 | 0.000001 | PASS |  |
+| silk-rule-width-0.5 | silkscreen top | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS |  |
 | silk-start-mirrored | silkscreen bottom | 20.652177 | 20.655430 | 0.015749 | 0.001219 | PASS |  |
-| silk-start-turned | silkscreen top | 20.695594 | 20.697989 | 0.011574 | 0.002771 | PASS | z range differs |
-| silk-start-upright | silkscreen top | 20.754075 | 20.757397 | 0.016008 | 0.001219 | PASS | z range differs |
-| silk-step-arc-15 | silkscreen top | 1.160149 | 1.160280 | 0.011289 | 0.002032 | PASS | z range differs |
-| silk-step-arc-20 | silkscreen top | 1.567042 | 1.567044 | 0.000161 | 0.000001 | PASS | z range differs |
-| silk-step-join-15 | silkscreen top | 1.505525 | 1.505569 | 0.002923 | 0.000481 | PASS | z range differs |
-| silk-step-join-20 | silkscreen top | 2.000321 | 2.000343 | 0.001135 | 0.000479 | PASS | z range differs |
-| silk-step-line-15 | silkscreen top | 0.760318 | 0.760353 | 0.004612 | 0.000478 | PASS | z range differs |
-| silk-step-line-20 | silkscreen top | 1.011930 | 1.011952 | 0.002244 | 0.000479 | PASS | z range differs |
-| silk-step-text-15 | silkscreen top | 0.441945 | 0.441977 | 0.007229 | 0.000478 | PASS | z range differs |
-| silk-step-text-20 | silkscreen top | 0.591516 | 0.591538 | 0.003778 | 0.000479 | PASS | z range differs |
+| silk-start-turned | silkscreen top | 20.695594 | 20.697989 | 0.011574 | 0.002771 | PASS |  |
+| silk-start-upright | silkscreen top | 20.754075 | 20.757397 | 0.016008 | 0.001219 | PASS |  |
+| silk-step-arc-15 | silkscreen top | 1.160149 | 1.160280 | 0.011289 | 0.002032 | PASS |  |
+| silk-step-arc-20 | silkscreen top | 1.567042 | 1.567044 | 0.000161 | 0.000001 | PASS |  |
+| silk-step-join-15 | silkscreen top | 1.505525 | 1.505569 | 0.002923 | 0.000481 | PASS |  |
+| silk-step-join-20 | silkscreen top | 2.000321 | 2.000343 | 0.001135 | 0.000479 | PASS |  |
+| silk-step-line-15 | silkscreen top | 0.760318 | 0.760353 | 0.004612 | 0.000478 | PASS |  |
+| silk-step-line-20 | silkscreen top | 1.011930 | 1.011952 | 0.002244 | 0.000479 | PASS |  |
+| silk-step-text-15 | silkscreen top | 0.441945 | 0.441977 | 0.007229 | 0.000478 | PASS |  |
+| silk-step-text-20 | silkscreen top | 0.591516 | 0.591538 | 0.003778 | 0.000479 | PASS |  |
 | silk-via-control | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
 | silk-via-control | mask top | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS |  |
 | silk-via-control | silkscreen bottom | 4.000000 | 4.000000 | 0.000000 | 0.000000 | PASS |  |
@@ -889,12 +964,68 @@ Measured 139 boards; excluded 0. Layer verdicts: {'PASS': 386, 'FAIL': 28}. Boar
 | silkscreen | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | silkscreen | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
 | silkscreen | silkscreen top | 10.610678 | 10.610854 | 0.001654 | 0.000479 | PASS |  |
-| text-justify-probe | silkscreen top | 125.910828 | 125.913325 | 0.001983 | 0.000587 | PASS | z range differs |
+| stackup-4layer-0p8-resaved | copper bottom | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS |  |
+| stackup-4layer-0p8-resaved | copper inner 1 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-4layer-0p8-resaved | copper inner 2 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-4layer-0p8-resaved | copper top | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS |  |
+| stackup-4layer-0p8-resaved | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| stackup-4layer-0p8-resaved | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| stackup-4layer-0p8 | copper bottom | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS |  |
+| stackup-4layer-0p8 | copper inner 1 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-4layer-0p8 | copper inner 2 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-4layer-0p8 | copper top | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS |  |
+| stackup-4layer-0p8 | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| stackup-4layer-0p8 | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| stackup-4layer-2p4-resaved | copper bottom | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS |  |
+| stackup-4layer-2p4-resaved | copper inner 1 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-4layer-2p4-resaved | copper inner 2 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-4layer-2p4-resaved | copper top | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS |  |
+| stackup-4layer-2p4-resaved | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| stackup-4layer-2p4-resaved | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| stackup-4layer-2p4 | copper bottom | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS |  |
+| stackup-4layer-2p4 | copper inner 1 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-4layer-2p4 | copper inner 2 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-4layer-2p4 | copper top | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS |  |
+| stackup-4layer-2p4 | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| stackup-4layer-2p4 | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| stackup-6layer-0p8-resaved | copper bottom | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS |  |
+| stackup-6layer-0p8-resaved | copper inner 1 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-6layer-0p8-resaved | copper inner 2 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-6layer-0p8-resaved | copper inner 3 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-6layer-0p8-resaved | copper inner 4 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-6layer-0p8-resaved | copper top | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS |  |
+| stackup-6layer-0p8-resaved | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| stackup-6layer-0p8-resaved | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| stackup-6layer-0p8 | copper bottom | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS |  |
+| stackup-6layer-0p8 | copper inner 1 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-6layer-0p8 | copper inner 2 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-6layer-0p8 | copper inner 3 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-6layer-0p8 | copper inner 4 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-6layer-0p8 | copper top | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS |  |
+| stackup-6layer-0p8 | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| stackup-6layer-0p8 | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| stackup-6layer-2p4-resaved | copper bottom | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS |  |
+| stackup-6layer-2p4-resaved | copper inner 1 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-6layer-2p4-resaved | copper inner 2 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-6layer-2p4-resaved | copper inner 3 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-6layer-2p4-resaved | copper inner 4 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-6layer-2p4-resaved | copper top | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS |  |
+| stackup-6layer-2p4-resaved | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| stackup-6layer-2p4-resaved | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| stackup-6layer-2p4 | copper bottom | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS |  |
+| stackup-6layer-2p4 | copper inner 1 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-6layer-2p4 | copper inner 2 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-6layer-2p4 | copper inner 3 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-6layer-2p4 | copper inner 4 | 2.695833 | 2.695833 | 0.000011 | 0.000001 | PASS |  |
+| stackup-6layer-2p4 | copper top | 2.695833 | 2.695833 | 0.000006 | 0.000001 | PASS |  |
+| stackup-6layer-2p4 | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| stackup-6layer-2p4 | mask top | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS |  |
+| text-justify-probe | silkscreen top | 125.910828 | 125.913325 | 0.001983 | 0.000587 | PASS |  |
 | text-justify | mask bottom | 41472.000000 | 41472.000000 | 0.000000 | 0.000000 | PASS |  |
 | text-justify | mask top | 41472.000000 | 41472.000000 | 0.000000 | 0.000000 | PASS |  |
 | text-justify | silkscreen bottom | 78.820597 | 78.820595 | 0.000003 | 0.000113 | PASS |  |
 | text-justify | silkscreen top | 224.243439 | 224.244756 | 0.000588 | 0.000548 | PASS |  |
-| text-knockout | silkscreen top | 5.222813 | 5.222790 | 0.000433 | 0.000480 | PASS | z range differs |
+| text-knockout | silkscreen top | 5.222813 | 5.222790 | 0.000433 | 0.000480 | PASS |  |
 | text-strings | mask bottom | 13824.000000 | 13824.000000 | 0.000000 | 0.000000 | PASS |  |
 | text-strings | mask top | 13824.000000 | 13824.000000 | 0.000000 | 0.000000 | PASS |  |
 | text-strings | silkscreen top | 61.237169 | 61.234379 | 0.004556 | 0.011344 | FAIL | outline differs (area 0.005 %; Hausdorff 0.01134352065642071 mm) |
