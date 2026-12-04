@@ -3,9 +3,7 @@ import json
 import math
 from pathlib import Path
 import unittest
-from unittest.mock import patch
 
-import kicad_layers
 import thin_rings
 
 
@@ -50,10 +48,3 @@ class ThinRingsTests(unittest.TestCase):
         self.assertEqual([e['radius_mm'] for e in measured], [1.3, 1.1, 1.3, 1.1])
         self.assertEqual([e['role'] for e in measured], ['outer', 'hole-0'] * 2)
         self.assertEqual([e['side'] for e in measured], ['top'] * 2 + ['bottom'] * 2)
-
-    def test_cli_selects_repeated_boards(self):
-        with patch('sys.argv', ['kicad_layers.py', 'module', '--output', 'output',
-                                '--board', 'ring-fit-20', '--board', 'ring-fit-30']), \
-                patch.object(kicad_layers, 'run', return_value=0) as run:
-            self.assertEqual(kicad_layers.main(), 0)
-        self.assertEqual(run.call_args.kwargs['selected'], ['ring-fit-20', 'ring-fit-30'])

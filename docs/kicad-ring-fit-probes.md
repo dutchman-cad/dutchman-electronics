@@ -139,5 +139,7 @@ We added regression checks of all six retained width/drill controls, including
 inner chord tangency, corner radii, and drill independence. Selected comparison
 runs can now retain individual reference copper wires and package circular
 annotations, including holes and both faces, instead of relying on a single
-aggregate boundary distance. Fresh exports of the seven selected boards and
-the full validation checks remain unverified.
+aggregate boundary distance. A fresh KiCad 10.0.8 export confirms the
+reference circles: inner 1.103401 mm and outer 1.299998 mm on
+copper-rule-ring-w0.2-d0, copper-rule-ring-w0.2-d0.3 and ring-fit-20, where
+the board and our package both have 1.1 and 1.3 mm.

@@ -65,9 +65,8 @@ def main():
     parser.add_argument('module', type=Path)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--kicad-cli', default='kicad-cli')
-    parser.add_argument('--board', action='append', help='fixture stem; repeat to select several')
     args = parser.parse_args()
-    return run(args.module, args.output.resolve(), args.kicad_cli, selected=args.board)
+    return run(args.module, args.output.resolve(), args.kicad_cli)
 
 
 if __name__ == '__main__':
