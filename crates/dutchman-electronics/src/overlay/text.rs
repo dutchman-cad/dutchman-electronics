@@ -444,7 +444,9 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     // First lay the glyphs out from the left end of each line's baseline, noting each line's
     // advance width; then shift every line by its anchor.
     let line_units = if frame {
-        // Two sizes in text-frames-2 separate the height and pen terms.
+        // Measured at heights 1 and 1.5 with a 0.15 mm pen: 1.1996 mm per mm of
+        // height plus 0.36 mm, written as 2.4 pens. How it varies with the pen is
+        // unmeasured; both CC0 frame boards use 0.15 mm.
         (1.1996 * text.height + 2.4 * pen) / scale
     } else {
         text.line_pitch

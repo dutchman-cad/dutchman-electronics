@@ -8,6 +8,9 @@
 //! inside a silkscreen overlay's areas (outer/holes and their arc annotations).
 //! All other fields and package files compare exactly. The field audit and
 //! old/new ink boxes are recorded in docs/altium-text-frames.md.
+//! Center/top frame anchoring and the stroke frame pitch (text-frames-2) again change
+//! only manifest.json, in the "Silkscreen top" and "Silkscreen top over copper" overlays
+//! of text-frames, text-frames-2, text-kinds and all-features, in all three modes.
 //! We derive every intended frozen hash change field by field before updating the hashes.
 //! Save dumps from the old revision and the changed revision into separate, empty directories:
 //! ```sh

@@ -38,8 +38,10 @@ of the font's advance cells.
 Default stroke pitch is **1.1996 × height + 2.4 × pen width**, in millimeters.
 At pen width 0.15 mm the measured pitches are 1.55961 mm at height 1 and
 2.15941 mm at height 1.5. Scaling the complete old pitch by 1.5 gave a
-0.180486 mm worst edge error on the larger text. The fixed pen term accounts
-for that difference. Center justification centers the stroke ink vertically;
+0.180486 mm worst edge error on the larger text; the fixed 0.36 mm term
+accounts for that difference. Both boards use a 0.15 mm pen, so we cannot yet
+tell whether that term follows the pen width (as 2.4 pens) or stays constant;
+we write it as 2.4 pens until a board with another pen width settles it. Center justification centers the stroke ink vertically;
 top justification puts the upper ink edge half a pen width below the frame top.
 Bottom justification retains its half-pen ink inset. Horizontal ink alignment
 retains the same half-pen side inset and per-line centering as the first board.
@@ -74,8 +76,8 @@ The worst per-text ink-edge differences across the second board are:
 
 These measurements cover Default stroke at heights 1 and 1.5, pen 0.15,
 and DejaVu Sans Mono at heights 1.4 and 2.1, with left, center, right,
-bottom, center, and top justification. The two stroke sizes determine a
-height-plus-pen fit; other pen widths and fonts remain unmeasured. Ordinary
+bottom, center, and top justification. The two stroke sizes determine the
+height term; other pen widths and fonts remain unmeasured. Ordinary
 text without a frame keeps its existing layout.
 
 ## Package identity re-derivation
