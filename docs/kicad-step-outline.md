@@ -387,3 +387,22 @@ while the pen radius is 0.1 mm: KiCad's broad fitted arcs bulge about
 0.009 mm outside the round stroke ends, and our outline stays on them. The
 residual is therefore the fitted dot edge, not text placement, and it stays
 until the dot union itself can be reproduced.
+
+## Filled artwork and the board edge
+
+We apply the same chord and circle passes to filled silkscreen artwork as to
+stroke polygons. The controlled `silk-arc-along`, `silk-arc-chords`, and
+`silk-arc-turns` boards exercise those passes with filled chains rather than text.
+Keeping their input chords as the final outline loses the measured circular edges.
+
+We clip silkscreen at the board outline. On `silk-rule-radius-10`, the 0.2 mm
+stroke of the quarter circle centered at (110, 110) reaches page Y = 99.9 mm,
+while the board starts at Y = 100 mm. The reference retains a straight boundary
+at Y = 100 mm. The 0.100 mm discrepancy comes from the overhanging stroke,
+not a special rule for 10 mm circles. The radius-5 control stays inside the board.
+
+These probes have no mask layers. We measure a core top of 1.53 mm and a flat
+silkscreen face at Z = 1.605 mm. The default stack calculation must subtract
+only the mask sheets present in the file. Subtracting two absent 0.01 mm masks
+instead places the ink at 1.585 mm. Both sheets have zero thickness, but their
+absolute heights differ by 0.020 mm; the height comparison correctly reports it.

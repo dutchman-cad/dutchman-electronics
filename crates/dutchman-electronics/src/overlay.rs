@@ -2344,8 +2344,18 @@ fn overlays_with_system_fonts_and_budget(
         {
             unusable = unusable.saturating_add(1);
         }
+        // Straight-edged filled chains take the stroke circle pass; filled
+        // circles and arcs already carry their exact curves.
+        let chained = match g {
+            Graphic::Line { .. } => true,
+            Graphic::Area { contour, holes, .. } => std::iter::once(contour)
+                .chain(holes)
+                .flat_map(|c| &c.segments)
+                .all(|s| matches!(s, Segment::Line { .. })),
+            _ => false,
+        };
         if kicad
-            && matches!(g, Graphic::Line { .. })
+            && chained
             && board
                 .layers
                 .get(l)
@@ -2415,7 +2425,9 @@ fn overlays_with_system_fonts_and_budget(
         } else {
             all_drilled.clone()
         };
-        let face = outline.map(|o| o.difference_fast(&cutouts.union()));
+        let face = outline
+            .as_ref()
+            .map(|o| o.difference_fast(&cutouts.union()));
         let process_side = |side: &'static str, f: &SideFaces, sign: f64| {
             let mut built = Vec::new();
             let mut slivers = Vec::new();
@@ -2582,8 +2594,15 @@ fn overlays_with_system_fonts_and_budget(
             let (silk, before) =
                 thin::thin_keeping(&united, if kicad { KICAD_THIN } else { thin::THIN }, &text);
             let silk = if kicad {
-                // KiCad STEP cuts pad and via drills even beneath tented mask.
-                silk.difference_fast(&ink_drilled)
+                // KiCad clips ink at the board edge and cuts even tented drills. Ink
+                // wholly on the board skips the clip, so its coordinates stay as drawn.
+                let clipped = match outline.as_ref() {
+                    Some(outline) if silk.difference_fast(outline).unsigned_area() > 0.0 => {
+                        silk.intersection_fast(outline)
+                    }
+                    _ => silk.clone(),
+                };
+                clipped.difference_fast(&ink_drilled)
             } else if tscircuit {
                 // tscircuit's view prints silkscreen over pads too; only drills cut it.
                 silk.difference_fast(&drilled)
