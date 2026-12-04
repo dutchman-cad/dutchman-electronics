@@ -11,7 +11,7 @@ use board_model::{
 
 use crate::drill::{self, DrillFile, PlatingSource};
 use crate::job::{self, Job};
-use crate::layer::{self, LayerFile, Object, Path};
+use crate::layer::{self, LayerFile, Object, Path, RectangleFlash};
 use crate::shape::{self, Area, Bounds};
 use crate::SetFile;
 
@@ -24,6 +24,11 @@ const JOIN: f64 = 1e-3;
 const DEFAULT_COPPER: f64 = 0.035;
 /// Board thickness when the job file gives none, in mm (as board-step assumes).
 const DEFAULT_THICKNESS: f64 = 1.6;
+/// The coordinate step taken for a file that states none (coordinates with a decimal point), in
+/// mm, when matching an X2 drill file's square flashes to the drill files' holes.
+const UNSTATED_STEP: f64 = 0.001;
+/// The most flash-against-hole comparisons a set gets when looking for square holes.
+const MAX_SQUARE_CHECKS: usize = 10_000_000;
 
 /// What a layer file is for, from its `.FileFunction`.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +40,11 @@ enum Role {
     Mask(Side),
     Legend(Side),
     Profile,
+    /// An X2 drill or rout file, `Plated` or `NonPlated`: read only for its square flashes, which
+    /// tell a square hole from the round tool the drill files give it.
+    Drill {
+        plated: bool,
+    },
     /// A role this reader does not use (paste, drill maps, drawings...), by its name.
     Unused(String),
 }
@@ -46,7 +56,7 @@ impl Role {
             Role::Mask(s) => Some(format!("{} solder mask", side_name(*s))),
             Role::Legend(s) => Some(format!("{} legend", side_name(*s))),
             Role::Profile => Some("profile".into()),
-            Role::Unused(_) => None,
+            Role::Drill { .. } | Role::Unused(_) => None,
         }
     }
 }
@@ -87,7 +97,8 @@ fn role(function: &[String]) -> Option<Role> {
         "legend" => Role::Legend(side_of(function.get(1))?),
         "profile" => Role::Profile,
         "paste" | "solderpaste" => Role::Unused("paste".into()),
-        "plated" | "nonplated" => Role::Unused("drill or rout in Gerber form".into()),
+        "plated" => Role::Drill { plated: true },
+        "nonplated" => Role::Drill { plated: false },
         other => Role::Unused(other.into()),
     })
 }
@@ -247,6 +258,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
     let mut unused: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut by_role: BTreeMap<String, (Role, &str, &LayerFile)> = BTreeMap::new();
     let mut drills: Vec<(&str, &DrillFile)> = Vec::new();
+    let mut x2_drills: Vec<(&str, bool, &LayerFile)> = Vec::new();
     for r in &read {
         match &r.kind {
             Kind::Layer(l) => {
@@ -264,6 +276,10 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                     no_role.push(r.name.clone());
                     continue;
                 };
+                if let Role::Drill { plated } = role {
+                    x2_drills.push((r.name.as_str(), plated, l.as_ref()));
+                    continue;
+                }
                 let Some(key) = role.key() else {
                     if let Role::Unused(what) = &role {
                         unused.entry(what.clone()).or_default().push(r.name.clone());
@@ -299,6 +315,16 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             format!(
                 "left out, because neither they nor the job file say what they are for: {}",
                 names(&no_role)
+            ),
+        );
+    }
+    if !x2_drills.is_empty() {
+        let list: Vec<String> = x2_drills.iter().map(|(n, _, _)| n.to_string()).collect();
+        notes.add(
+            Severity::Info,
+            format!(
+                "read only for their square holes (drill files in Gerber form): {}",
+                names(&list)
             ),
         );
     }
@@ -461,7 +487,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         let want_image = match role {
             Role::Mask(_) => negative,
             Role::Copper { .. } | Role::Legend(_) => !negative,
-            Role::Profile | Role::Unused(_) => continue,
+            Role::Profile | Role::Drill { .. } | Role::Unused(_) => continue,
         };
         let areas = match areas_of(&file.objects, want_image, board_area.as_ref()) {
             Ok(Some(a)) => a,
@@ -528,13 +554,14 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                     });
                 }
             }
-            Role::Profile | Role::Unused(_) => {}
+            Role::Profile | Role::Drill { .. } | Role::Unused(_) => {}
         }
     }
 
     holes(
         &mut board,
         &drills,
+        &x2_drills,
         job.map(|(_, j)| j),
         &copper_index,
         count,
@@ -909,6 +936,7 @@ fn appearance(job: Option<&Job>, notes: &mut Notes) -> Appearance {
 fn holes(
     board: &mut Board,
     drills: &[(&str, &DrillFile)],
+    x2_drills: &[(&str, bool, &LayerFile)],
     job: Option<&Job>,
     copper_index: &BTreeMap<u32, usize>,
     count: u32,
@@ -916,6 +944,7 @@ fn holes(
     notes: &mut Notes,
 ) {
     let mut from_comment = Vec::new();
+    let mut squares = SquareFlashes::new(drills, x2_drills);
     for (name, file) in drills {
         for w in &file.warnings {
             notes.add(Severity::Warning, format!("{name}: {w}"));
@@ -978,9 +1007,7 @@ fn holes(
                 }
                 None => (
                     h.at,
-                    Hole::Round {
-                        diameter: h.diameter,
-                    },
+                    squares.hole(h.at, h.diameter, plated, file.resolution),
                 ),
             };
             if plated && hole.is_round() {
@@ -1018,5 +1045,135 @@ fn holes(
                 names(&from_comment)
             ),
         );
+    }
+    squares.notes(!drills.is_empty() && x2_drills.is_empty(), notes);
+}
+
+/// The rectangle flashes of a set's X2 drill files, found by position. A drill file's round
+/// hole is square where an X2 drill file of the same plating flashes a square at its centre,
+/// as wide as the round tool, within the coarser of the two files' coordinate steps.
+struct SquareFlashes<'a> {
+    flashes: Vec<(&'a str, bool, RectangleFlash, f64)>,
+    matched: Vec<bool>,
+    /// Flash indices by grid cell of `cell` mm.
+    grid: BTreeMap<(i64, i64), Vec<usize>>,
+    cell: f64,
+    checks: usize,
+}
+
+impl<'a> SquareFlashes<'a> {
+    fn new(drills: &[(&str, &DrillFile)], x2_drills: &[(&'a str, bool, &'a LayerFile)]) -> Self {
+        let flashes: Vec<_> = x2_drills
+            .iter()
+            .flat_map(|(name, plated, file)| {
+                let step = file.resolution.unwrap_or(UNSTATED_STEP);
+                file.rectangles
+                    .iter()
+                    .map(move |f| (*name, *plated, *f, step))
+            })
+            .collect();
+        let cell = flashes
+            .iter()
+            .map(|f| f.3)
+            .chain(
+                drills
+                    .iter()
+                    .map(|(_, d)| d.resolution.unwrap_or(UNSTATED_STEP)),
+            )
+            .fold(UNSTATED_STEP, f64::max)
+            * 2.0;
+        let mut grid: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+        for (i, f) in flashes.iter().enumerate() {
+            grid.entry(Self::key(f.2.at, cell)).or_default().push(i);
+        }
+        SquareFlashes {
+            matched: vec![false; flashes.len()],
+            flashes,
+            grid,
+            cell,
+            checks: 0,
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn key(at: Point, cell: f64) -> (i64, i64) {
+        ((at.x / cell).floor() as i64, (at.y / cell).floor() as i64)
+    }
+
+    /// The hole a drill file's round hole is: square where a flash says so, else round.
+    fn hole(&mut self, at: Point, diameter: f64, plated: bool, step: Option<f64>) -> Hole {
+        let round = Hole::Round { diameter };
+        if self.flashes.is_empty() {
+            return round;
+        }
+        let step = step.unwrap_or(UNSTATED_STEP);
+        let (cx, cy) = Self::key(at, self.cell);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                let Some(list) = self.grid.get(&(cx + dx, cy + dy)) else {
+                    continue;
+                };
+                for &i in list {
+                    self.checks += 1;
+                    if self.checks > MAX_SQUARE_CHECKS {
+                        return round;
+                    }
+                    let Some(&(_, flash_plated, f, flash_step)) = self.flashes.get(i) else {
+                        continue;
+                    };
+                    let within = step.max(flash_step) + 1e-9;
+                    if flash_plated == plated
+                        && shape::dist(f.at, at) <= within
+                        && (f.x - diameter).abs() <= within
+                        && (f.y - diameter).abs() <= within
+                    {
+                        if let Some(m) = self.matched.get_mut(i) {
+                            *m = true;
+                        }
+                        return Hole::Square {
+                            side: diameter,
+                            rotation_deg: f.rotation_deg.rem_euclid(90.0),
+                        };
+                    }
+                }
+            }
+        }
+        round
+    }
+
+    /// Notes for the flashes that made no hole square, and for a set without X2 drill files.
+    fn notes(&self, no_x2_drill_file: bool, notes: &mut Notes) {
+        if no_x2_drill_file {
+            notes.add(
+                Severity::Info,
+                "the set has no drill file in Gerber form: the holes are as the drill files give \
+                 them, so a square hole is read as a round one"
+                    .into(),
+            );
+        }
+        if self.checks > MAX_SQUARE_CHECKS {
+            notes.add(
+                Severity::Warning,
+                format!(
+                    "more than {MAX_SQUARE_CHECKS} comparisons of square flashes with holes: \
+                     the remaining holes were read as round"
+                ),
+            );
+            return;
+        }
+        for ((name, plated, f, _), matched) in self.flashes.iter().zip(&self.matched) {
+            if *matched {
+                continue;
+            }
+            let kind = if *plated { "plated" } else { "non-plated" };
+            notes.add(
+                Severity::Info,
+                format!(
+                    "{name}: the {:.4} x {:.4} mm rectangle at ({:.4}, {:.4}) mm matches no {kind} \
+                     round hole of the drill files there of the same size; a hole there stays round",
+                    f.x, f.y, f.at.x, f.at.y
+                ),
+            );
+        }
     }
 }
