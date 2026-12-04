@@ -75,8 +75,6 @@ fn only_the_known_gaps_are_warned_about() -> Result<(), Box<dyn std::error::Erro
         "1 region(s) of KIND 0 on Mechanical 13 not read yet",
         "1 text(s) on Mechanical 2 (not a copper or overlay layer) not read yet",
         "2 copper item(s) on inner layers are left out",
-        // Step 13: INV's letters are not cut from a filled box yet.
-        "the inverted text \"INV\" at (22.600, 28.450), margin 0.150 is drawn as plain letters",
     ];
     let unexpected: Vec<&str> = out
         .notes
@@ -1144,8 +1142,8 @@ fn the_planes_match_altiums_gerbers() -> Result<(), Box<dyn std::error::Error>> 
 }
 
 /// Step 13: two TrueType texts in DejaVu Sans Mono on Top Overlay. "INV" (height 0.7 at
-/// (22.6, 28.45)) is inverted, which is not drawn yet (one of the known gaps): it is kept as
-/// plain letters at its place. "FRM" (height 0.5) is set in a frame 3 x 0.8 from (26.6, 28.3),
+/// (22.6, 28.45)) is inverted with a 0.15 margin: a knockout text whose box reaches 0.15 past its
+/// letters (Altium's box: x 22.450 to 23.760, y 28.300 to 29.038). "FRM" (height 0.5) is set in a frame 3 x 0.8 from (26.6, 28.3),
 /// justified centre and middle, so it is anchored by its center at the frame's center
 /// (28.1, 28.7), the point Altium's panel shows.
 #[test]
@@ -1173,6 +1171,8 @@ fn inverted_and_framed_texts() -> Result<(), Box<dyn std::error::Error>> {
         (inv.anchor.horizontal, inv.anchor.vertical),
         (HorizontalAnchor::Left, VerticalAnchor::Baseline)
     );
+    assert!(inv.knockout && near(inv.knockout_margin.ok_or("no margin")?, 0.15));
+    assert!(!text("FRM")?.knockout);
     let frm = text("FRM")?;
     assert!(near(frm.wrap_width.ok_or("missing frame width")?, 3.0));
     assert!(near(frm.at.x, 28.1) && near(frm.at.y, 28.7) && near(frm.height, 0.5));

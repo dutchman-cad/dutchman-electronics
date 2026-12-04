@@ -189,6 +189,7 @@ dependencies = [
  "gerber",
  "image",
  "kicad-pcb",
+ "miniz_oxide 0.9.1",
  "rstar",
  "serde_json",
  "sha2",

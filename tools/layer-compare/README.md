@@ -340,21 +340,55 @@ and the dielectric/inner-copper thickness described in
 of silently assuming 50 x 30 mm. The coverage test requires exactly one size
 entry per discovered fixture, including fixtures excluded from layer comparison.
 
-### Castellated copper comparison
+### Copper within the board outline
 
-For our CC0 `k10-castellated` fixture, we compare copper inside its documented
-rectangular Edge.Cuts outline: X = 100..150 mm, Y = -130..-100 mm in model
-coordinates. The four pads sit on Y = -100 mm. A physical castellated pad
-retains half of its annulus and its plated half-hole lining. We clip both
-reference and package copper to this domain, preserving copper between the
-0.475 mm bore radius and the 0.5 mm drill radius. We do not clip against the
-drilled substrate cap, which would remove that lining.
-
-We retain `raw_ref_area`, `raw_mod_area`, `raw_ref_vol`, and `raw_mod_vol` in
-JSON. Each normalized row includes a note in JSON and the Markdown table.
+KiCad's STEP keeps a castellated pad whole past the board edge, while our copper
+stops at the edge as the real board does. For every KiCad board we take the
+exterior rings of the top cap of KiCad's own board solid as the board outline and
+clip both the reference and the package copper to it. A row whose copper area
+changes by more than 1e-6 mm² carries a note in JSON and the Markdown table, and
+keeps `raw_ref_area`, `raw_mod_area`, `raw_ref_vol` and `raw_mod_vol` in JSON.
 Volume is recomputed from each clipped cap and its own thickness, including
-separate raised pad caps. Circular rim counts remain diagnostics of the
-unclipped geometry. We apply this policy only to this documented fixture;
-other boards retain their original comparison. We keep the fixture measured
-rather than adding an exclusion. To measure just this board, we pass
-`--board k10-castellated` to `kicad_layers.py` (repeatable for several boards).
+separate raised pad caps. Circular rim counts remain diagnostics of the unclipped
+geometry. On `k10-castellated` the clipped copper keeps half of each annulus and
+its plated half-hole lining.
+
+The KiCad comparison also checks each copper sheet solid with OpenCascade's
+`BRepCheck_Analyzer` before measuring repaired planar projections. Each row's
+`ref_invalid_solids` contains the bounding boxes of invalid reference sheets;
+its cause names the defect. Such a row remains FAIL even if the repaired
+projection meets the outline limits. Numerical areas and distances remain
+available for diagnosis. This distinguishes the invalid top rings U1.3/U2.3
+on `pad-arcs` from source copper errors; see the measured circles and
+containment failures in [the copper measurements](../../docs/kicad-copper-outline.md).
+
+For a focused export and comparison, repeat `--board` with fixture stems:
+
+```sh
+python3 tools/layer-compare/kicad_layers.py target/release/dutchman-electronics --output kicad-results --board pad-arcs --board k10-pad-shapes
+```
+
+### Invalid reference faces
+
+We also check each original horizontal reference face contributing to a layer,
+including standalone mask and silkscreen faces and copper solid caps. We record
+`ref_invalid_faces` and `ref_invalid_face_area` in every row, including missing
+layers. The area is the sum of absolute STEP surface areas of invalid faces in
+mm², before projection repair; overlapping faces are counted separately. We show
+“KiCad reference has N invalid face(s) covering X mm2” in the details column.
+We retain FAIL for invalid references, with unchanged outline tolerances and
+numerical measurements.
+
+Our recorded inspection of the CC0 `k10-qr-small` STEP from KiCad 10.0.8 found:
+
+| Layer | Z mm | Faces | Invalid faces | Invalid face area mm² | Total face area mm² | Result |
+|---|---|---|---|---|---|---|
+| Silkscreen bottom | -0.075 | 93 | 0 | 0 | — | PASS |
+| Mask top | 1.570 | 6 | 1 | 1057.47 | 1061.55 | FAIL |
+| Silkscreen top | 1.595 | 54 | 1 | 29.71 | 50.87 | FAIL |
+
+We observed about 0.35 mm Hausdorff error on the two failing layers despite
+matching source polygons. These are prior measurements, not a new run of the
+face diagnostics. We retain the prior full comparison baseline of 730/760 PASS;
+a fresh complete FAIL split by reference validity remains unmeasured. We do not
+infer that other failing rows have valid references until we check their faces.

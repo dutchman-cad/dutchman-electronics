@@ -105,14 +105,13 @@ fn only_the_known_gaps_are_warned_about() {
         .filter(|m| !known.contains(m))
         .collect();
     assert!(unexpected.is_empty(), "{unexpected:?}");
-    // The Info notes on what is not read: the stack-up's materials and copper weights, and the model
-    // files the board names but does not hold.
-    for info in [
-        "1 board(s) whose stack-up materials and copper weights were not read",
-        "2 3D model file(s) named by the board, not stored in it: first R_0603.step",
-    ] {
-        assert!(o.notes.iter().any(|n| n.message == info), "{info}");
-    }
+    assert!(o.notes.iter().any(
+        |n| n.message.contains("stack-up field(s)") && n.message.contains("(material \"FR4\")")
+    ));
+    // Materials now have specific read-but-unused notes. FR4 and 4.5 are literal inputs
+    // in this board's dielectric entries; geometry still cannot use their electrical data.
+    let info = "2 3D model file(s) named by the board, not stored in it: first R_0603.step";
+    assert!(o.notes.iter().any(|n| n.message == info), "{info}");
 }
 
 #[test]
@@ -280,10 +279,11 @@ fn u1_has_a_pad_of_every_shape() {
     let half_disc = std::f64::consts::PI * 1.44 / 2.0;
     assert!(d.iter().any(|a| (a - half_disc).abs() < 0.001), "{d:?}");
     if let CopperItem::PolygonPad { shapes, .. } = pad_at(40.0) {
-        assert!(shapes.iter().any(|c| c
-            .segments
-            .iter()
-            .any(|s| matches!(s, Segment::Arc { radius, .. } if near(*radius, 1.2)))));
+        assert!(shapes.iter().any(|c| {
+            c.segments
+                .iter()
+                .any(|s| matches!(s, Segment::Arc { radius, .. } if near(*radius, 1.2)))
+        }));
     }
     let (l, s, w, _, d, plated) = plain(44.0);
     assert!(l == all && s == PadShape::Round && near(w, 1.6) && d == Some(0.8) && plated);

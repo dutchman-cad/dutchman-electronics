@@ -134,3 +134,13 @@ Creative Commons license (CC0, CC-BY 4.0 or CC-BY-SA 4.0), each with its license
 `README.txt` naming the source, commit, attribution and the numbers KiCad itself gives for the
 board; `tests/open_hardware.rs` checks the reader against those numbers. The rules are in
 CONTRIBUTING.md.
+
+The four CC0 stack-up material probes also have KiCad 10.0.8 re-saves
+(`stackup-*-resaved.kicad_pcb`). Their measured STEP body heights are
+0.640 mm for the 0.8 mm boards and 2.240 mm for the 2.4 mm boards.
+These measurements confirm that the physical stack uses copper, mask and
+dielectric thicknesses; silk and paste do not enlarge the body. The body
+itself contains dielectrics and inner copper. Each probe README records
+every measured copper Z band, checked within 0.001 mm by the package
+regression. Fabrication fields, including dielectric colors and electrical
+properties, remain in grouped Info notes when geometry cannot use them.
