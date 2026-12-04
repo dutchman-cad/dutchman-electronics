@@ -133,6 +133,47 @@ pub fn detect(head: &[u8], extension: Option<&str>) -> Value {
     })
 }
 
+/// The `detect <file> --json` reply for a ZIP, read whole: `yes` and `gerber_x2` when it holds
+/// a Gerber set, else `no`. A `message` says what was found when it is not a Gerber set, or that
+/// `read` needs `--entry` when the ZIP holds more than one candidate.
+pub fn detect_zip(bytes: &[u8]) -> Value {
+    #[cfg(feature = "gerber")]
+    {
+        use crate::gerber_set::NoEntry;
+        let (yes, message) = match crate::gerber_set::zip_entry(bytes) {
+            Ok(_) => (true, None),
+            Err(NoEntry::Choose(m)) => (true, Some(m)),
+            Err(NoEntry::NotASet(m) | NoEntry::Broken(m)) => (false, Some(m)),
+        };
+        let mut reply = json!({
+            "schema": DETECT_SCHEMA,
+            "ok": true,
+            "detection": if yes { "yes" } else { "no" },
+            "format": if yes { Value::from(board_model::InputFormat::id(&gerber::Gerber)) } else { Value::Null },
+        });
+        if let (Some(message), Some(map)) = (message, reply.as_object_mut()) {
+            map.insert("message".into(), Value::from(message));
+        }
+        reply
+    }
+    #[cfg(not(feature = "gerber"))]
+    {
+        let _ = bytes;
+        detect_zip_error("this build reads no Gerber sets, so no ZIP")
+    }
+}
+
+/// The `detect` reply for a ZIP that is not looked into: `no`, with the reason as `message`.
+pub fn detect_zip_error(message: &str) -> Value {
+    json!({
+        "schema": DETECT_SCHEMA,
+        "ok": true,
+        "detection": "no",
+        "format": Value::Null,
+        "message": message,
+    })
+}
+
 /// A failure reply in the same shape, for when a command cannot run at all.
 pub fn error(schema: &str, message: &str) -> Value {
     json!({ "schema": schema, "ok": false, "error": message })

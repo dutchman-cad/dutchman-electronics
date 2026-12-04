@@ -13,6 +13,9 @@
 //! `--variant NAME` applies an assembly variant; without it we use the base design and omit DNP parts.
 //! `--accept-overlay <kind>` (repeatable; only `laminate` today) to say which newer overlay kinds
 //! the loader draws: without `laminate` there is no laminate overlay and the mask is opaque.
+//! A Gerber set is read from its folder (give the job file or a layer file) or from a ZIP of fab
+//! outputs; `--entry NAME` picks the file inside the ZIP to enter the set by when the ZIP holds
+//! more than one candidate (several job files, or several boards' layer files).
 //! For people: `formats`, `streams <file>` and
 //! `privacy-check <file> [--watch WORD]... [--all-text]`.
 
@@ -35,12 +38,12 @@ fn read_board_file(path: &str) -> Result<Vec<u8>, String> {
 
 const USAGE: &str = "usage: dutchman-electronics info [--json]
        dutchman-electronics detect <file> [--json]
-       dutchman-electronics read <board.PcbDoc|board.kicad_pcb|project.PrjPcb> --out <dir> [--json]
+       dutchman-electronics read <board.PcbDoc|board.kicad_pcb|project.PrjPcb|job.gbrjob|fab.zip> --out <dir> [--json]
                                 [--param NAME=VALUE]... [--board NAME] [--project FILE]
                                 [--models <dir>]... [--layer NAME=ROLE]... [--layer-map FILE] [--accept-model FORMAT]... [--copper outer|all]
                                 [--bodies file|standard] [--mask conformal|flat] [--variant NAME]
                                 [--tscircuit-mode follow-build|build] [--no-downloads]
-                                [--accept-overlay laminate]...
+                                [--accept-overlay laminate]... [--entry NAME]
        dutchman-electronics --version
        dutchman-electronics formats
        dutchman-electronics streams <board.PcbDoc>
@@ -188,13 +191,25 @@ fn detect(path: &str, json: bool) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let extension = dutchman_electronics::extension_of(std::path::Path::new(path));
-    let reply = module::detect(&head, extension.as_deref());
+    // A ZIP keeps its list of files at its end: it is read whole to say whether it holds a
+    // Gerber set.
+    let reply = if dutchman_electronics::is_zip(&head) {
+        match dutchman_electronics::package::read_file(std::path::Path::new(path)) {
+            Ok(bytes) => module::detect_zip(&bytes),
+            Err(message) => module::detect_zip_error(&message),
+        }
+    } else {
+        module::detect(&head, extension.as_deref())
+    };
     if json {
         return print_json(&reply);
     } else {
         let format = text(&reply, "format", "none");
         let detection = text(&reply, "detection", "no");
         println!("{detection} ({format})");
+        if let Some(message) = reply.get("message").and_then(|m| m.as_str()) {
+            println!("{message}");
+        }
     }
     ExitCode::SUCCESS
 }
@@ -224,6 +239,8 @@ struct ReadArgs {
     accept: dutchman_electronics::package::Accept,
     accept_models: dutchman_electronics::package::AcceptModels,
     layer_map: board_model::LayerMap,
+    /// For a ZIP of Gerber fab outputs: the file inside it to enter the set by.
+    entry: Option<String>,
 }
 
 /// Parses the words after `read`, or says what is wrong.
@@ -255,6 +272,12 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
             }
             "--variant" => {
                 args.variant = Some(rest.next().ok_or("--variant needs a name")?.to_string());
+            }
+            "--entry" => {
+                let name = rest
+                    .next()
+                    .ok_or("--entry needs a file name inside the ZIP")?;
+                args.entry = Some(name.to_string());
             }
             "--project" => {
                 args.project = Some(rest.next().ok_or("--project needs a file")?.to_string());
@@ -365,6 +388,7 @@ fn read(args: &ReadArgs) -> ExitCode {
                 accept: args.accept,
                 accept_models: args.accept_models,
                 layer_map: (!args.layer_map.0.is_empty()).then_some(&args.layer_map),
+                entry: args.entry.as_deref(),
                 variant: args.variant.as_deref(),
                 variants: &input.variants,
                 system_paths: system.as_ref(),
@@ -544,6 +568,8 @@ mod tests {
             "laminate",
             "--accept-overlay",
             "laminate",
+            "--entry",
+            "Project Outputs/board.gbrjob",
         ])?;
         assert_eq!(
             args,
@@ -567,6 +593,7 @@ mod tests {
                 accept: dutchman_electronics::package::Accept { laminate: true },
                 accept_models: dutchman_electronics::package::AcceptModels::default(),
                 layer_map: board_model::LayerMap::default(),
+                entry: Some("Project Outputs/board.gbrjob".into()),
             }
         );
         Ok(())
@@ -596,6 +623,7 @@ mod tests {
             &["b.PcbDoc", "--out", "d", "--bodies", "all"],
             &["b.PcbDoc", "--out", "d", "--accept-overlay"],
             &["b.PcbDoc", "--out", "d", "--accept-overlay", "glass"],
+            &["b.zip", "--out", "d", "--entry"],
         ] {
             assert!(read_args(words).is_err(), "{words:?}");
         }

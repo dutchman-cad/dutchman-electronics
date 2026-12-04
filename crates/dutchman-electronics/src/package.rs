@@ -497,6 +497,7 @@ fn read_board(
     path: &Path,
     bytes: &[u8],
     parameters: &[(String, String)],
+    entry: Option<&str>,
 ) -> Result<board_model::ReadOutcome, String> {
     #[cfg(feature = "kicad")]
     if format.id() == board_model::InputFormat::id(&kicad_pcb::KiCad) {
@@ -509,12 +510,12 @@ fn read_board(
         };
         return kicad_pcb::read_for_step(bytes, &variables).map_err(|e| e.to_string());
     }
-    // A Gerber set is the folder of the file given: its other files are gathered here.
+    // A Gerber set is the folder of the file given, or a ZIP: its other files are gathered here.
     #[cfg(feature = "gerber")]
     if format.id() == board_model::InputFormat::id(&gerber::Gerber) {
-        return crate::gerber_set::read(path, bytes);
+        return crate::gerber_set::read(path, bytes, entry);
     }
-    let _ = (path, parameters);
+    let _ = (path, parameters, entry);
     format.read(bytes).map_err(|e| e.to_string())
 }
 
@@ -746,6 +747,8 @@ pub struct Selection<'a> {
     pub accept_models: AcceptModels,
     /// Explicit board-layer roles; empty preserves the reader defaults.
     pub layer_map: Option<&'a board_model::LayerMap>,
+    /// For a ZIP of Gerber fab outputs: the file inside it to enter the set by (`--entry`).
+    pub entry: Option<&'a str>,
     pub variant: Option<&'a str>,
     pub variants: &'a [board_model::Variant],
     /// Where the 3D models a tscircuit board links by URL come from. `None` downloads nothing
@@ -767,6 +770,12 @@ pub fn build_selected(
     let head = bytes.get(..bytes.len().min(4096)).unwrap_or_default();
     let format = crate::detect(head, extension.as_deref())
         .ok_or_else(|| "not a board file this module reads".to_string())?;
+    if let (Some(name), false) = (selection.entry, crate::is_zip(head)) {
+        return Err(format!(
+            "--entry {name} picks a file inside a ZIP, but {} is not a ZIP",
+            path.display()
+        ));
+    }
     let mut outcome = if let Some(mapping) = selection.layer_map {
         #[cfg(feature = "kicad")]
         if format.id() == "kicad_pcb" {
@@ -791,7 +800,7 @@ pub fn build_selected(
                 .map_err(|e| e.to_string())?
         }
     } else {
-        read_board(format.as_ref(), path, bytes, parameters)?
+        read_board(format.as_ref(), path, bytes, parameters, selection.entry)?
     };
     if !selection.variants.is_empty() {
         outcome.board.variants = selection.variants.to_vec();
@@ -5495,7 +5504,7 @@ mod base_manifest_regression {
             .join("../altium-pcbdoc/tests/boards/one-resistor.PcbDoc");
         let bytes = std::fs::read(&path).unwrap();
         let format = altium_pcbdoc::Altium;
-        let mut outcome = read_board(&format, &path, &bytes, &[]).unwrap();
+        let mut outcome = read_board(&format, &path, &bytes, &[], None).unwrap();
         assert!(outcome.board.variants.is_empty());
         assert!(!outcome.board.components.is_empty());
         assert!(outcome.board.components.iter().all(|p| p.fitted));
