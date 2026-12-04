@@ -6183,3 +6183,73 @@ fn kicad_mask_table_text_uses_the_measured_hole_boundary() {
         }
     }
 }
+
+#[test]
+fn kicad_silk_arc_probe_geometry_matches_exported_faces() {
+    use board_model::InputFormat;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../kicad-pcb/tests/boards");
+    // Areas measured from KiCad 10.0.8 STEP on our CC0 probes. The filled
+    // chains must reach the circle writer; the large stroked arc meets Edge.Cuts.
+    for (name, expected) in [
+        ("silk-arc-along", 16.709932),
+        ("silk-arc-chords", 27.250859),
+        ("silk-arc-turns", 17.175970),
+        ("silk-rule-radius-10", 3.000590),
+    ] {
+        let read = kicad_pcb::KiCad
+            .read(&std::fs::read(root.join(format!("{name}.kicad_pcb"))).unwrap())
+            .unwrap();
+        let (list, _) = super::kicad_overlays(
+            &read.board,
+            &read.fonts,
+            read.board.thickness.unwrap(),
+            "Board",
+            Copper::All,
+            Mask::Conformal,
+        );
+        let silk = named(&list, "Silkscreen top");
+        assert!(
+            (area(silk) - expected).abs() / expected <= 0.005,
+            "{name}: {}",
+            area(silk)
+        );
+        assert!((silk["z"].as_f64().unwrap() - 1.605).abs() < 0.001);
+        assert!(silk.get("thickness").is_none());
+        let apex = match name {
+            "silk-arc-along" => Some((124.0, -110.0)),
+            "silk-arc-chords" => Some((144.0, -105.2805)),
+            "silk-arc-turns" => Some((119.0, -105.0)),
+            _ => None,
+        };
+        if let Some((x, y)) = apex {
+            // Measured circular apices, within the fixture's 0.001 mm budget.
+            // Distance to the segments avoids depending on tessellation phase.
+            let distance = silk["areas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|a| a["outer"].as_array().unwrap().windows(2))
+                .map(|pair| {
+                    let ax = pair[0][0].as_f64().unwrap();
+                    let ay = pair[0][1].as_f64().unwrap();
+                    let dx = pair[1][0].as_f64().unwrap() - ax;
+                    let dy = pair[1][1].as_f64().unwrap() - ay;
+                    let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy))
+                        .clamp(0.0, 1.0);
+                    (x - ax - t * dx).hypot(y - ay - t * dy)
+                })
+                .fold(f64::INFINITY, f64::min);
+            assert!(distance < 0.001, "{name}: apex distance {distance}");
+        }
+        if name == "silk-rule-radius-10" {
+            for point in silk["areas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|a| a["outer"].as_array().unwrap())
+            {
+                assert!(point[1].as_f64().unwrap() <= -100.0 + 0.001);
+            }
+        }
+    }
+}

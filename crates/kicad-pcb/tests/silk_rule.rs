@@ -73,3 +73,14 @@ fn step_text_display_keeps_board_properties_literal() {
     assert_eq!(step.board.texts.first().unwrap().content, "${BOARD_NOTE}");
     assert!(step.notes.iter().any(|n| n.message.contains("BOARD_NOTE")));
 }
+
+#[test]
+fn silk_probes_without_mask_layers_have_the_measured_core_height() {
+    // KiCad 10.0.8 exports our CC0 radius-10 board with a 1.53 mm core
+    // and a flat ink face at 1.605 mm, not the 1.585 mm of a masked stack.
+    let board = KiCad
+        .read(include_bytes!("boards/silk-rule-radius-10.kicad_pcb"))
+        .unwrap()
+        .board;
+    assert!((board.thickness.unwrap() - 1.53).abs() < 0.001);
+}

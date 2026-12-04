@@ -2345,7 +2345,7 @@ fn overlays_with_system_fonts_and_budget(
             unusable = unusable.saturating_add(1);
         }
         if kicad
-            && matches!(g, Graphic::Line { .. })
+            && matches!(g, Graphic::Line { .. } | Graphic::Area { .. })
             && board
                 .layers
                 .get(l)
@@ -2582,8 +2582,11 @@ fn overlays_with_system_fonts_and_budget(
             let (silk, before) =
                 thin::thin_keeping(&united, if kicad { KICAD_THIN } else { thin::THIN }, &text);
             let silk = if kicad {
-                // KiCad STEP cuts pad and via drills even beneath tented mask.
-                silk.difference_fast(&ink_drilled)
+                // KiCad clips ink at the board edge and cuts even tented drills.
+                let clipped = outline
+                    .as_ref()
+                    .map_or_else(|| silk.clone(), |outline| silk.intersection_fast(outline));
+                clipped.difference_fast(&ink_drilled)
             } else if tscircuit {
                 // tscircuit's view prints silkscreen over pads too; only drills cut it.
                 silk.difference_fast(&drilled)

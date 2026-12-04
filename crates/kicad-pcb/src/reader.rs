@@ -2689,7 +2689,17 @@ fn read_stack(
         }
     } else {
         total = general.unwrap_or(1.6);
-        body = total - 0.09;
+        // Only enabled mask sheets contribute to the default total thickness.
+        // Our CC0 silk arc probes have neither mask side and export a 1.53 mm core.
+        let masks = ["F.Mask", "B.Mask"]
+            .iter()
+            .filter(|name| {
+                layers.iter().any(|l| l.name == **name)
+                    || listed
+                        .is_some_and(|s| s.children("layer").any(|l| l.str_at(0) == Some(**name)))
+            })
+            .count();
+        body = total - 0.07 - masks as f64 * 0.01;
         tally.add(Severity::Info, "board(s) with no stack-up: the default stack-up was assumed; inner copper layers are placed evenly through the thickness");
         let names: Vec<_> = layers
             .iter()
