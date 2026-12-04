@@ -38,6 +38,10 @@ Some writers put things in their files that these documents do not define. The r
 
 The file roles the reader accepts, compared without regard to case: `Copper`, `Plated`, `NonPlated`, `Profile`, `Soldermask`, `Legend` and `Paste`, as the Layer Format Specification spells them; and `SolderMask` and `SolderPaste`, which KiCad 10.0.8 writes in its job files (our export `crates/gerber/tests/boards/kicad-all-features`).
 
+### ZIP archives
+
+A Gerber set may come as one ZIP. The command reads the archive itself (`crates/dutchman-electronics/src/zip.rs`), derived only from PKWARE's public ZIP specification, APPNOTE.TXT version 6.3.10. Its terms allow using it to write programs that read and write ZIP files and forbid copying or passing on the document, so we never commit it, copy none of its text and cite sections. Deflate data is inflated with the `miniz_oxide` crate (MIT, Zlib or Apache-2.0). Never from another ZIP reader's code. Details are in [docs/gerber-sources.md](docs/gerber-sources.md).
+
 ## Forbidden sources
 
 Reader code and format descriptions must not be derived from, and must not contain, any of these:
