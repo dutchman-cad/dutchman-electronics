@@ -1,5 +1,5 @@
 //! Standard bodies: realistic exact solids for the common packages, for parts that have no
-//! usable 3D model (`read --bodies file|standard`).
+//! usable 3D model (`read --bodies file|standard`; `--bodies none` gives no bodies at all).
 //!
 //! A package is recognized from its pads first (how many, how they sit, their pitch and the
 //! distance between the rows) and the footprint's name second: the name only breaks a tie
@@ -34,12 +34,19 @@ pub enum Bodies {
     /// body too (the default). An embedded or linked STEP model is always kept.
     #[default]
     Standard,
+    /// No bodies at all: the parts are placed on the board but get no embedded or linked model,
+    /// no extruded body and no standard body, and no missing-model notes, as for a part whose
+    /// models are all hidden. Linked models are not looked for or downloaded.
+    None,
 }
 
 impl Bodies {
     /// Accepted command-line values and their policies.
-    pub const OPTIONS: &'static [(&'static str, Self)] =
-        &[("standard", Self::Standard), ("file", Self::File)];
+    pub const OPTIONS: &'static [(&'static str, Self)] = &[
+        ("standard", Self::Standard),
+        ("file", Self::File),
+        ("none", Self::None),
+    ];
 
     /// Parses an advertised command-line value.
     pub fn parse(value: &str) -> Option<Self> {

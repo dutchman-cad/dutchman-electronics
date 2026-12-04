@@ -1652,7 +1652,7 @@ fn info_advertises_supported_read_options() -> Result<(), Box<dyn std::error::Er
     assert_eq!(
         v["read_options"],
         serde_json::json!({
-            "bodies": {"values": ["standard", "file"], "default": "standard"},
+            "bodies": {"values": ["standard", "file", "none"], "default": "standard"},
             "copper": {"values": ["outer", "all"], "default": "outer"},
             "mask": {"values": ["conformal", "flat"], "default": "conformal"},
             "accept_overlay": {"values": ["laminate"]},
