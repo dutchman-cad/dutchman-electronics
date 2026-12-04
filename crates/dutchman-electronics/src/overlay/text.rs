@@ -444,7 +444,10 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     // First lay the glyphs out from the left end of each line's baseline, noting each line's
     // advance width; then shift every line by its anchor.
     let line_units = if frame {
-        1.55961 * cap
+        // Measured at heights 1 and 1.5 with a 0.15 mm pen: 1.1996 mm per mm of
+        // height plus 0.36 mm, written as 2.4 pens. How it varies with the pen is
+        // unmeasured; both CC0 frame boards use 0.15 mm.
+        (1.1996 * text.height + 2.4 * pen) / scale
     } else {
         text.line_pitch
             .map_or(LINE_UNITS / CAP_UNITS * cap, |p| p * cap)
@@ -1189,7 +1192,7 @@ pub(super) fn outline_face(
     // Frame justification follows each line's ink, including its bearing, rather
     // than its advance cell. Bottom placement uses the last line's actual ink.
     let mut line_ink = vec![(f64::INFINITY, f64::NEG_INFINITY); widths.len()];
-    let mut bottom = f64::INFINITY;
+    let mut line_top = vec![f64::NEG_INFINITY; widths.len()];
     let mut line_bottom = vec![f64::INFINITY; widths.len()];
     for &(gid, x, row) in &placed {
         if let Some(b) = ink(gid) {
@@ -1197,14 +1200,34 @@ pub(super) fn outline_face(
                 edges.0 = edges.0.min(x + f64::from(b.x_min));
                 edges.1 = edges.1.max(x + f64::from(b.x_max));
             }
-            bottom = bottom.min(f64::from(b.y_min) * scale + (line - row) * line_step);
+            if let Some(y) = line_top.get_mut(row as usize) {
+                *y = y.max(f64::from(b.y_max));
+            }
             if let Some(y) = line_bottom.get_mut(row as usize) {
                 *y = y.min(f64::from(b.y_min));
             }
         }
     }
-    if frame && bottom.is_finite() && text.anchor.vertical == VerticalAnchor::Bottom {
-        rise = below_first;
+    if frame {
+        // Normalize each line to its ink bottom, then anchor the complete ink box.
+        // The second CC0 frame board measures both center and top placement.
+        let mut bottom = f64::INFINITY;
+        let mut top = f64::NEG_INFINITY;
+        for (row, (&lo, &hi)) in line_bottom.iter().zip(&line_top).enumerate() {
+            if lo.is_finite() && hi.is_finite() {
+                let y = -(row as f64) * line_step;
+                bottom = bottom.min(y);
+                top = top.max(y + (hi - lo) * scale);
+            }
+        }
+        if bottom.is_finite() && top.is_finite() {
+            rise = match text.anchor.vertical {
+                VerticalAnchor::Baseline => 0.0,
+                VerticalAnchor::Bottom => -bottom,
+                VerticalAnchor::Center => -(bottom + top) / 2.0,
+                VerticalAnchor::Top => -top,
+            };
+        }
     }
     let (sin, cos) = text.rotation_deg.to_radians().sin_cos();
     let mirror = if text.mirrored { -1.0 } else { 1.0 };
