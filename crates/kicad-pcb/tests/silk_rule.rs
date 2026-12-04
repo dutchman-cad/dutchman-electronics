@@ -82,5 +82,6 @@ fn silk_probes_without_mask_layers_have_the_measured_core_height() {
         .read(include_bytes!("boards/silk-rule-radius-10.kicad_pcb"))
         .unwrap()
         .board;
-    assert!((board.thickness.unwrap() - 1.53).abs() < 0.001);
+    assert!((board.thickness.unwrap() - 1.6).abs() < 0.001);
+    assert!((board.stack.unwrap().body_top - 1.53).abs() < 0.001);
 }

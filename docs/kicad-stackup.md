@@ -109,3 +109,5 @@ At general thickness 1.6 mm their core top is 1.53 mm and their ink plane is
 0.035 mm copper layers, with 0.01 mm for each mask side present in the file.
 A listed mask layer in an otherwise incomplete stack remains present when we
 fall back to the default dielectric calculation.
+The same radius-10 board with only F.Mask added exports a 1.52 mm core, and
+with both mask layers 1.51 mm, so each mask side present takes 0.01 mm.

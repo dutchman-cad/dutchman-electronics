@@ -2344,8 +2344,18 @@ fn overlays_with_system_fonts_and_budget(
         {
             unusable = unusable.saturating_add(1);
         }
+        // Straight-edged filled chains take the stroke circle pass; filled
+        // circles and arcs already carry their exact curves.
+        let chained = match g {
+            Graphic::Line { .. } => true,
+            Graphic::Area { contour, holes, .. } => std::iter::once(contour)
+                .chain(holes)
+                .flat_map(|c| &c.segments)
+                .all(|s| matches!(s, Segment::Line { .. })),
+            _ => false,
+        };
         if kicad
-            && matches!(g, Graphic::Line { .. } | Graphic::Area { .. })
+            && chained
             && board
                 .layers
                 .get(l)
@@ -2415,7 +2425,9 @@ fn overlays_with_system_fonts_and_budget(
         } else {
             all_drilled.clone()
         };
-        let face = outline.map(|o| o.difference_fast(&cutouts.union()));
+        let face = outline
+            .as_ref()
+            .map(|o| o.difference_fast(&cutouts.union()));
         let process_side = |side: &'static str, f: &SideFaces, sign: f64| {
             let mut built = Vec::new();
             let mut slivers = Vec::new();

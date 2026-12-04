@@ -6202,7 +6202,7 @@ fn kicad_silk_arc_probe_geometry_matches_exported_faces() {
         let (list, _) = super::kicad_overlays(
             &read.board,
             &read.fonts,
-            read.board.thickness.unwrap(),
+            read.board.stack.as_ref().unwrap().body_top,
             "Board",
             Copper::All,
             Mask::Conformal,
@@ -6234,8 +6234,7 @@ fn kicad_silk_arc_probe_geometry_matches_exported_faces() {
                     let ay = pair[0][1].as_f64().unwrap();
                     let dx = pair[1][0].as_f64().unwrap() - ax;
                     let dy = pair[1][1].as_f64().unwrap() - ay;
-                    let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy))
-                        .clamp(0.0, 1.0);
+                    let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
                     (x - ax - t * dx).hypot(y - ay - t * dy)
                 })
                 .fold(f64::INFINITY, f64::min);

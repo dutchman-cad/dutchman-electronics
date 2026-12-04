@@ -5,7 +5,8 @@
 use board_model::{InputFormat, Severity};
 
 fn board(t: f64, n: usize, entries: Option<&[(&str, f64)]>) -> board_model::ReadOutcome {
-    let mut layers = String::from("(0 F.Cu signal) (2 B.Cu signal)");
+    let mut layers =
+        String::from("(0 F.Cu signal) (2 B.Cu signal) (1 F.Mask user) (3 B.Mask user)");
     for i in 1..n - 1 {
         layers += &format!("({} In{i}.Cu signal)", i + 3);
     }
@@ -31,7 +32,7 @@ fn check(o: &board_model::ReadOutcome, d: f64, cu: [f64; 2], inner: &[(f64, f64)
     near(s.part_plane[0], d + cu[0] + 0.05);
     near(s.part_plane[1], -(cu[1] + 0.05));
     let mut bands = Vec::new();
-    for l in &o.board.layers {
+    for l in o.board.layers.iter().filter(|l| l.name.ends_with(".Cu")) {
         let p = l.position.unwrap();
         let z = d - p.depth - p.thickness;
         match l.name.as_str() {
@@ -45,6 +46,21 @@ fn check(o: &board_model::ReadOutcome, d: f64, cu: [f64; 2], inner: &[(f64, f64)
     for ((a, b), (c, d)) in bands.iter().zip(inner) {
         near(*a, *c);
         near(*b, *d);
+    }
+}
+#[test]
+fn default_core_counts_only_the_mask_layers_present() {
+    // KiCad 10.0.8 STEP exports of one CC0 board at thickness 1.6: core top
+    // 1.53 with no mask layer, 1.52 with F.Mask only, 1.51 with both.
+    for (masks, d) in [
+        ("", 1.53),
+        ("(1 F.Mask user)", 1.52),
+        ("(1 F.Mask user) (3 B.Mask user)", 1.51),
+    ] {
+        let o = kicad_pcb::KiCad
+            .read(format!("(kicad_pcb (version 20241229) (general (thickness 1.6)) (layers (0 F.Cu signal) (2 B.Cu signal) {masks}))").as_bytes())
+            .unwrap();
+        near(o.board.stack.as_ref().unwrap().body_top, d);
     }
 }
 #[test]
