@@ -30,12 +30,13 @@ const ALL_COPPER: &str = "*.Cu";
 
 /// What the reader counted and could not use, turned into notes at the end.
 #[derive(Default)]
-struct Tally {
+pub(crate) struct Tally {
     counts: BTreeMap<(u8, String), usize>,
+    details: BTreeMap<String, std::collections::BTreeSet<String>>,
 }
 
 impl Tally {
-    fn add(&mut self, severity: Severity, what: impl Into<String>) {
+    pub(crate) fn add(&mut self, severity: Severity, what: impl Into<String>) {
         let rank = match severity {
             Severity::Dropped => 0,
             Severity::Warning => 1,
@@ -45,7 +46,16 @@ impl Tally {
         *n = n.saturating_add(1);
     }
 
+    pub(crate) fn field(&mut self, category: &str, detail: String) {
+        self.add(Severity::Info, category);
+        self.details
+            .entry(category.into())
+            .or_default()
+            .insert(detail);
+    }
+
     fn into_notes(self) -> Vec<Note> {
+        let details = self.details;
         self.counts
             .into_iter()
             .map(|((rank, what), n)| Note {
@@ -56,10 +66,17 @@ impl Tally {
                 },
                 message: if what.starts_with("the stack-up adds up to") {
                     what
-                } else if n == 1 {
-                    format!("1 {what}")
                 } else {
-                    format!("{n} {what}")
+                    format!(
+                        "{n} {what}{}",
+                        details
+                            .get(&what)
+                            .map(|v| format!(
+                                ": {}",
+                                v.iter().cloned().collect::<Vec<_>>().join("; ")
+                            ))
+                            .unwrap_or_default()
+                    )
                 },
             })
             .collect()
@@ -2658,7 +2675,9 @@ fn read_stack(
                     ),
                 }
             }
-            total += t;
+            if name.ends_with(".Cu") || name.ends_with(".Mask") || name.starts_with("dielectric") {
+                total += t;
+            }
             match name {
                 "F.Cu" => {
                     copper[0] = t;
@@ -2677,10 +2696,7 @@ fn read_stack(
                     positions.insert(name.to_string(), (body, t));
                     body += t;
                 }
-                _ if t > 0.0 => tally.add(
-                    Severity::Info,
-                    "nonphysical stack-up layer thickness(es) excluded from the body",
-                ),
+
                 _ => {}
             }
         }
@@ -2987,10 +3003,6 @@ pub fn read(
             );
         }
     }
-    r.tally.add(
-        Severity::Info,
-        "board(s) whose stack-up materials and copper weights were not read",
-    );
     let scope = Scope {
         title_block: title_block_variables(root),
         properties: root
@@ -3087,6 +3099,7 @@ pub fn read(
     let variants = board_variants(root, &r.variant_entries, &mut r.tally);
     let mut appearance_notes = Vec::new();
     let appearance = crate::appearance::read(root, &mut appearance_notes);
+    crate::stackup::read(root, &mut r.tally);
     let mut notes = r.tally.into_notes();
     notes.extend(appearance_notes);
     notes.extend(mapping_notes);
