@@ -430,3 +430,37 @@ We map those coordinates to fixture items using their README measurements and
 independent program polygon probes. A nearby item alone does not establish a
 geometry rule. These exports describe tessellated boundaries with the same
 0.0005 mm curve chord error as the comparison.
+
+## Gerber crosscheck
+
+We export Gerber X2 with its job file, Excellon drills, and a layer-bearing STEP
+from the same CC0 fixture using KiCad 10.0.8. We compare the Gerber package
+against that STEP and against our KiCad-reader package:
+
+```sh
+python3 tools/layer-compare/gerber_crosscheck.py path/to/dutchman-electronics --output gerber-results
+```
+
+We select 20 varied fixtures by default, including `bezier-step`. Repeat
+`--board <stem>` to select other fixtures, and use `--kicad-cli <executable>`
+for an alternate executable or wrapper. We require exactly version 10.0.8.
+We keep the companion project file and the original XY origin. Both package
+reads request all copper and laminate, with system fonts, model downloads,
+and external KiCad lookup disabled.
+
+We write `results.json` and `results.md` after each board. Each board's folder
+retains export commands, exit statuses, reader replies, Gerber files, STEP,
+both packages, and signed difference polygons for failed outer layers.
+Substrate cap rows include the outline, cutouts, and drills. The JSON also
+retains the package comparison's thickness and opening checks and component
+losses; we expect component losses because fabrication outputs carry no 3D
+models. Reader notes and explicit Gerber draw/move/flash/region command counts
+are retained separately. Command counts are not tessellated point counts.
+
+Layer PASS uses the existing 0.5% net area and 0.01 mm boundary tolerances.
+Exit 0 means measurements completed, including measured differences; exit 2
+means at least one board could not be measured or had classification errors.
+A missing export is an ERROR, never a passing empty board. We preserve a
+successful package comparison even when the STEP comparison fails. We use a
+fresh output directory for each measurement to avoid mixing older exports.
+See [the crosscheck status](../../docs/gerber-crosscheck.md).
