@@ -15,8 +15,12 @@
 //! ([`board_model::CopperItem::Region`]), inner layers in `L` order; the legend as silkscreen
 //! areas; the solder mask as mask openings; the holes from the drill files, round and slotted,
 //! plated or not, blind and buried spans included; thickness, stack-up, finish and colors from the
-//! job file. Dark and clear polarity, negative layers, step-and-repeat and block apertures are
-//! resolved into plain areas. Paste, drill maps and other roles are left out with a note.
+//! job file. A drill file's round hole is square where an X2 drill file of the same plating
+//! (`.FileFunction` `Plated` or `NonPlated`) flashes a square rectangle aperture at its centre with
+//! a side of the hole's diameter, both within the coarser of the two files' coordinate steps; a
+//! flash that matches no hole so is named in an Info note, and a set with no X2 drill file says
+//! that square holes read as round. Dark and clear polarity, negative layers, step-and-repeat and
+//! block apertures are resolved into plain areas. Paste and other roles are left out with a note.
 
 mod aperture;
 mod assemble;
@@ -41,6 +45,39 @@ pub struct SetFile {
 /// so a caller gathering a folder can leave the others unread.
 pub fn is_set_file(head: &[u8]) -> bool {
     assemble::looks(head) != assemble::Looks::Other
+}
+
+/// What a set file is, by its first bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetFileKind {
+    /// A Gerber job file.
+    Job,
+    /// A Gerber layer file; `function` when it states its `.FileFunction`, so it can enter a set.
+    Layer { function: bool },
+    /// A drill file.
+    Drill,
+}
+
+/// What a file is by its first bytes, for a caller that has to pick a set's entry itself (a
+/// ZIP has no file the user named); `None` for a file that is not one of a set's.
+pub fn set_file_kind(head: &[u8]) -> Option<SetFileKind> {
+    match assemble::looks(head) {
+        assemble::Looks::Job => Some(SetFileKind::Job),
+        assemble::Looks::Layer => Some(SetFileKind::Layer {
+            function: assemble::states_function(head),
+        }),
+        assemble::Looks::Drill => Some(SetFileKind::Drill),
+        assemble::Looks::Other => None,
+    }
+}
+
+/// The `.ProjectId` file attribute a layer file states in its first bytes, whole, as
+/// [`read_set`] compares it to tell one board's files from another's.
+pub fn layer_project(head: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(head);
+    let (_, rest) = text.split_once("%TF.ProjectId,")?;
+    let value = rest.split('*').next().unwrap_or_default().trim();
+    Some(value.to_string())
 }
 
 /// Reads one board's fab files. `entry` is the name of the file the user gave, one of `files`:
@@ -132,6 +169,26 @@ mod tests {
         assert_eq!(g.detect(b"M48\nMETRIC\n", Some("drl")), Detection::No);
         assert!(is_set_file(b"M48\n"));
         assert!(!is_set_file(b"(kicad_pcb"));
+    }
+
+    #[test]
+    fn kinds_and_projects_by_content() {
+        assert_eq!(set_file_kind(b"{\n \"Header\": {"), Some(SetFileKind::Job));
+        assert_eq!(
+            set_file_kind(b"%TF.FileFunction,Legend,Top*%\n%FSLAX46Y46*%"),
+            Some(SetFileKind::Layer { function: true })
+        );
+        assert_eq!(
+            set_file_kind(b"G04 x*\n%FSLAX46Y46*%"),
+            Some(SetFileKind::Layer { function: false })
+        );
+        assert_eq!(set_file_kind(b"M48\n"), Some(SetFileKind::Drill));
+        assert_eq!(set_file_kind(b"readme"), None);
+        assert_eq!(
+            layer_project(b"%TF.ProjectId,k10,0000,C1*%\n").as_deref(),
+            Some("k10,0000,C1")
+        );
+        assert_eq!(layer_project(b"%FSLAX46Y46*%"), None);
     }
 
     #[test]

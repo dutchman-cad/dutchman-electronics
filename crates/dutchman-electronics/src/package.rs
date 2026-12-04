@@ -497,6 +497,7 @@ fn read_board(
     path: &Path,
     bytes: &[u8],
     parameters: &[(String, String)],
+    entry: Option<&str>,
 ) -> Result<board_model::ReadOutcome, String> {
     #[cfg(feature = "kicad")]
     if format.id() == board_model::InputFormat::id(&kicad_pcb::KiCad) {
@@ -509,12 +510,12 @@ fn read_board(
         };
         return kicad_pcb::read_for_step(bytes, &variables).map_err(|e| e.to_string());
     }
-    // A Gerber set is the folder of the file given: its other files are gathered here.
+    // A Gerber set is the folder of the file given, or a ZIP: its other files are gathered here.
     #[cfg(feature = "gerber")]
     if format.id() == board_model::InputFormat::id(&gerber::Gerber) {
-        return crate::gerber_set::read(path, bytes);
+        return crate::gerber_set::read(path, bytes, entry);
     }
-    let _ = (path, parameters);
+    let _ = (path, parameters, entry);
     format.read(bytes).map_err(|e| e.to_string())
 }
 
@@ -746,6 +747,8 @@ pub struct Selection<'a> {
     pub accept_models: AcceptModels,
     /// Explicit board-layer roles; empty preserves the reader defaults.
     pub layer_map: Option<&'a board_model::LayerMap>,
+    /// For a ZIP of Gerber fab outputs: the file inside it to enter the set by (`--entry`).
+    pub entry: Option<&'a str>,
     pub variant: Option<&'a str>,
     pub variants: &'a [board_model::Variant],
     /// Where the 3D models a tscircuit board links by URL come from. `None` downloads nothing
@@ -767,6 +770,12 @@ pub fn build_selected(
     let head = bytes.get(..bytes.len().min(4096)).unwrap_or_default();
     let format = crate::detect(head, extension.as_deref())
         .ok_or_else(|| "not a board file this module reads".to_string())?;
+    if let (Some(name), false) = (selection.entry, crate::is_zip(head)) {
+        return Err(format!(
+            "--entry {name} picks a file inside a ZIP, but {} is not a ZIP",
+            path.display()
+        ));
+    }
     let mut outcome = if let Some(mapping) = selection.layer_map {
         #[cfg(feature = "kicad")]
         if format.id() == "kicad_pcb" {
@@ -791,7 +800,7 @@ pub fn build_selected(
                 .map_err(|e| e.to_string())?
         }
     } else {
-        read_board(format.as_ref(), path, bytes, parameters)?
+        read_board(format.as_ref(), path, bytes, parameters, selection.entry)?
     };
     if !selection.variants.is_empty() {
         outcome.board.variants = selection.variants.to_vec();
@@ -4428,11 +4437,10 @@ mod tests {
             assert!(degraded, "{board}: {}", m["notes"]);
             overlay_bounds(&o)
         };
-        // The Default stroke font keeps Altium's character advance, so a text's width follows
-        // Altium's bounding rectangle (README.txt: one-text x 9.800 to 17.531, one-rotated-text
-        // y 14.800 to 20.532, one-bottom-text x 34.468 to 40.200). Altium's rectangle reaches a
-        // pen width beyond the strokes and its letters are narrower than Hershey's, so ours may
-        // differ by a few tenths of a millimeter; the old proportional spacing was 0.5 off.
+        // The Default stroke font keeps Altium's grid, so a text starts its ink at the position
+        // and its width follows Altium's bounding rectangle (README.txt: one-text x 9.800 to
+        // 17.531, one-rotated-text y 14.800 to 20.532, one-bottom-text x 34.468 to 40.200).
+        // Altium's rectangle reaches a pen width beyond the strokes, our overlay half a pen.
         let wide = |a: f64, b: f64| (a - b).abs() < 0.4;
         // "TEST" at (10, 10): runs right from x 10.
         let (x0, y0, x1, y1) = silk("one-text", "Silkscreen top");
@@ -4441,11 +4449,11 @@ mod tests {
         // "ROT" at (25, 15), turned 90 degrees: runs up from y 15, capitals left of x 25.
         let (x0, y0, x1, y1) = silk("one-rotated-text", "Silkscreen top");
         assert!(near(x0, 22.9) && near(x1, 25.1), "{x0} {x1}");
-        assert!(y0 > 15.0 && wide(y1, 20.532), "{y0} {y1}");
+        assert!(near(y0, 14.9) && wide(y1, 20.532), "{y0} {y1}");
         // "BOT" at (40, 10), mirrored on the bottom: runs left from x 40.
         let (x0, y0, x1, y1) = silk("one-bottom-text", "Silkscreen bottom");
         assert!(near(y0, 9.9) && near(y1, 12.1), "{y0} {y1}");
-        assert!(x1 < 40.0 && wide(x0, 34.468), "{x0} {x1}");
+        assert!(near(x1, 40.1) && wide(x0, 34.468), "{x0} {x1}");
     }
 
     #[cfg(feature = "altium")]
@@ -5495,7 +5503,7 @@ mod base_manifest_regression {
             .join("../altium-pcbdoc/tests/boards/one-resistor.PcbDoc");
         let bytes = std::fs::read(&path).unwrap();
         let format = altium_pcbdoc::Altium;
-        let mut outcome = read_board(&format, &path, &bytes, &[]).unwrap();
+        let mut outcome = read_board(&format, &path, &bytes, &[], None).unwrap();
         assert!(outcome.board.variants.is_empty());
         assert!(!outcome.board.components.is_empty());
         assert!(outcome.board.components.iter().all(|p| p.fitted));

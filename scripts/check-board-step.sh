@@ -130,6 +130,8 @@ for board in "${boards[@]}"; do
     kicad-copper-rule-*) width=20; height=20; thickness=1.51 ;;
     kicad-silk-*) width=50; height=40; thickness=1.51 ;;
     kicad-older-*) width=20; height=10; thickness=1.51 ;;
+    kicad-stackup-*-0p8|kicad-stackup-*-0p8-resaved) width=50; height=30; thickness=0.64 ;;
+    kicad-stackup-*-2p4|kicad-stackup-*-2p4-resaved) width=50; height=30; thickness=2.24 ;;
     kicad-overlapping-holes) width=50; height=30; thickness=1.51 ;;
     kicad-*)
       if ! size=$(python3 scripts/kicad-step-size.py "$stem"); then failed=1; continue; fi

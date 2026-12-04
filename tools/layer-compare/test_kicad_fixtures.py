@@ -68,16 +68,6 @@ class RunnerTests(unittest.TestCase):
             self.assertIn('ERROR | bad input', text)
             self.assertIn('ERROR | bad export', text)
 
-    def test_cli_selects_only_requested_board(self):
-        import sys
-        from unittest.mock import patch
-        import kicad_layers
-        with patch.object(sys, 'argv', ['kicad_layers.py', 'module', '--output',
-                                       'out', '--board', 'k10-qr-small']), \
-             patch.object(kicad_layers, 'run', return_value=0) as run:
-            self.assertEqual(kicad_layers.main(), 0)
-            self.assertEqual(run.call_args.args[3], ['k10-qr-small'])
-
     def test_selected_board_filters_exports_and_rejects_unknown_names(self):
         import sys
         import types
@@ -122,3 +112,14 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(report['counts'], {'FAIL': 1})
             self.assertEqual(report['results'], [measured])
             self.assertTrue((root / 'out/one/command-1.json').is_file())
+
+
+class SelectionTests(unittest.TestCase):
+    def test_cli_forwards_repeated_board_selection(self):
+        from unittest.mock import patch
+        import kicad_layers
+        with patch('sys.argv', ['kicad_layers.py', 'module', '--output', 'out',
+                                '--board', 'pad-arcs', '--board', 'k10-pad-shapes']), \
+             patch.object(kicad_layers, 'run', return_value=0) as run:
+            self.assertEqual(kicad_layers.main(), 0)
+        self.assertEqual(run.call_args.kwargs['selected'], ['pad-arcs', 'k10-pad-shapes'])

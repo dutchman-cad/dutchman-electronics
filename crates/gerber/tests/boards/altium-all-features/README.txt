@@ -76,7 +76,8 @@ Altium splits the plated holes into three Excellon files by hole shape, 63 holes
     SquareHoles  one tool, 0.700: SQH at (39.6, 4.9). The file gives only a round tool of the
                  square's side; the drill map (all-features_PTH_Drill.gbr) draws it as
                  R,0.70000X0.70000 with the attribute "Pad Free-SQH (39.6mm,4.9mm)". Our reader
-                 takes holes from the Excellon files, so it reads SQH's hole as round.
+                 takes holes from the Excellon files and makes SQH's hole square from that
+                 flash (same plating, same centre, side equal to the tool).
 The board has no non-plated hole, so Altium wrote no non-plated Excellon file;
 all-features_NPTH_Drill.gbr holds only the round board cutout (center 46.500, 5.500, radius
 1.500) as a region.

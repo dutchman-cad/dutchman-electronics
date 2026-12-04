@@ -19,6 +19,9 @@ altium-pcbdoc = { path = "../altium-pcbdoc", optional = true }
 kicad-pcb = { path = "../kicad-pcb", optional = true }
 tscircuit-json = { path = "../tscircuit-json", optional = true }
 gerber = { path = "../gerber", optional = true }
+# Inflates the deflate entries of a ZIP of Gerber fab outputs; the archive itself is read by our
+# own code (src/zip.rs). Already in the tree through `image`. MIT, Zlib or Apache-2.0.
+miniz_oxide = { version = "0.9", optional = true }
 # Writes the JSON replies Dutchman reads (info, detect, and later the parts manifest).
 # MIT or Apache-2.0.
 serde_json = "1"
@@ -57,7 +60,7 @@ default = ["altium", "kicad", "tscircuit", "gerber"]
 altium = ["dep:altium-pcbdoc"]
 kicad = ["dep:kicad-pcb"]
 tscircuit = ["dep:tscircuit-json", "dep:ureq"]
-gerber = ["dep:gerber"]
+gerber = ["dep:gerber", "dep:miniz_oxide"]
 
 [lints]
 workspace = true

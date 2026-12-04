@@ -1,0 +1,23 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Original text probe derived from our four-layer rectangle, with a hand-authored stack-up.
+We re-saved the companion -resaved board in KiCad 10.0.8 and measured its STEP export.
+Physical dimensions, colors and finish were preserved; body and copper Z bands passed within 0.001 mm.
+KiCad omitted the silk thickness and castellated_pads fields, added default mask electrical values, and populated unused editor layers.
+
+- Outline: 50 x 30 mm, corners (100,100) and (150,130), KiCad Y down.
+- Board thickness: 2.4 mm; 6 copper layers, each 0.070 mm (nominal 2 oz).
+- Dielectric thicknesses, top to bottom: [0.12, 0.34, 0.56, 0.66, 0.28] mm.
+- Dielectrics alternate prepreg/core starting with prepreg; material FR4, epsilon_r 4.2, loss_tangent 0.018.
+- Both masks: LPI, 0.010 mm, top Red and bottom Blue.
+- Both silkscreens: Epoxy, 0.012 mm, top White and bottom Yellow.
+- Finish ENIG; dielectric_constraints, edge_plating and castellated_pads yes; edge_connector bevelled.
+- Expected body thickness from first principles: 2.24 mm (dielectrics plus inner copper).
+- Each copper layer has a 5 x 0.5 mm track, x 105..110, y 105 + layer index from top (KiCad coordinates).
+
+Measured KiCad 10.0.8 STEP export (--include-tracks --include-inner-copper --include-zones):
+- Body Z band: [0.000, 2.240] mm.
+- Copper Z bands, bottom to top: [-0.070, 0.000], [0.280, 0.350], [1.010, 1.080], [1.640, 1.710], [2.050, 2.120], [2.240, 2.310] mm.
+- Measurement: fixtures/kicad/stackup_materials_probe.py; tolerance 0.001 mm.
+
+The measured body confirms the Cu/mask/dielectric-only physical stack rule: silk and paste thicknesses do not enlarge the body.
