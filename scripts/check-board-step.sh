@@ -100,6 +100,8 @@ for board in "${boards[@]}"; do
   # The outline's width and height, and the board body's thickness, in mm. A KiCad body is the core
   # KiCad itself exports (docs/kicad-stackup.md): the stack-up's dielectrics and inner copper, or the
   # board thickness less 0.07 mm and 0.01 mm per mask layer present when there is no stack-up.
+  # Mixed groups take the core from kicad-step-sizes.json: it depends on each board's mask layers.
+  z_from_sizes() { python3 scripts/kicad-step-size.py "$1" | awk '{print $3}'; }
   case "$name" in
     altium-four-layer|altium-four-layer-planes|altium-plane-polygon-connect|altium-all-features|altium-vias-blind-buried) width=50; height=30; thickness=1.8122 ;;
     kicad-four-layer|kicad-k10-four-layer) width=50; height=30; thickness=1.11 ;;
@@ -121,15 +123,15 @@ for board in "${boards[@]}"; do
     kicad-k10-castellated) width=50; height=30; thickness=1.51 ;;
     kicad-k10-text-upright) width=50; height=30; thickness=1.51 ;;
     kicad-k10-windows-stock) width=40; height=25; thickness=1.51 ;;
-    kicad-zone-owner-*) width=50; height=30; thickness=1.51 ;;
-    kicad-rim-glyph-*) width=50; height=30; thickness=1.51 ;;
-    kicad-ring-fit-*) width=50; height=30; thickness=1.51 ;;
-    kicad-rims-*) width=20; height=20; thickness=1.51 ;;
-    kicad-silk-via-*) width=20; height=20; thickness=1.51 ;;
+    kicad-zone-owner-*) width=50; height=30; thickness=$(z_from_sizes "$stem") ;;
+    kicad-rim-glyph-*) width=50; height=30; thickness=$(z_from_sizes "$stem") ;;
+    kicad-ring-fit-*) width=50; height=30; thickness=$(z_from_sizes "$stem") ;;
+    kicad-rims-*) width=20; height=20; thickness=$(z_from_sizes "$stem") ;;
+    kicad-silk-via-*) width=20; height=20; thickness=$(z_from_sizes "$stem") ;;
     kicad-embedded-font-probe) width=120; height=320; thickness=1.51 ;;
-    kicad-copper-rule-*) width=20; height=20; thickness=1.51 ;;
-    kicad-silk-*) width=50; height=40; thickness=1.51 ;;
-    kicad-older-*) width=20; height=10; thickness=1.51 ;;
+    kicad-copper-rule-*) width=20; height=20; thickness=$(z_from_sizes "$stem") ;;
+    kicad-silk-*) width=50; height=40; thickness=$(z_from_sizes "$stem") ;;
+    kicad-older-*) width=20; height=10; thickness=$(z_from_sizes "$stem") ;;
     kicad-stackup-*-0p8|kicad-stackup-*-0p8-resaved) width=50; height=30; thickness=0.64 ;;
     kicad-stackup-*-2p4|kicad-stackup-*-2p4-resaved) width=50; height=30; thickness=2.24 ;;
     kicad-overlapping-holes) width=50; height=30; thickness=1.51 ;;
