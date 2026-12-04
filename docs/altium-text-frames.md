@@ -25,11 +25,58 @@ when a font omits it. Horizontal justification follows each line's ink box,
 including its bearings. Its edge tolerance is 0.002 mm for the residual between
 flattened outlines and Altium's exported boundaries.
 
-These observations cover Default stroke at height 1 mm, pen 0.15 mm, and
-DejaVu Sans Mono at height 1.4 mm, with left, center and right justification.
-Other sizes and fonts use the same scaled rules; this fixture does not measure
-them, or top and center vertical justification. Ordinary text without a frame
-keeps its existing layout.
+## Center, top, and scaled frames
+
+We also compare every line of the fourteen texts in our CC0
+`text-frames-2.PcbDoc` with `text-frames-2_Legend_Top.gbr` (315 line draws
+and the embedded-font regions). Each text wraps into SAMPLE above TEXT.
+We assign every Gerber primitive to exactly one of the frame boxes recorded
+in the board README, then compare all four ink edges of each line. This checks
+line breaks, horizontal alignment, pitch, and vertical placement independently
+of the font's advance cells.
+
+Default stroke pitch is **1.1996 × height + 2.4 × pen width**, in millimeters.
+At pen width 0.15 mm the measured pitches are 1.55961 mm at height 1 and
+2.15941 mm at height 1.5. Scaling the complete old pitch by 1.5 gave a
+0.180486 mm worst edge error on the larger text. The fixed pen term accounts
+for that difference. Center justification centers the stroke ink vertically;
+top justification puts the upper ink edge half a pen width below the frame top.
+Bottom justification retains its half-pen ink inset. Horizontal ink alignment
+retains the same half-pen side inset and per-line centering as the first board.
+The substitute Hershey E leaves SAMPLE's free edge about 0.04744 mm short
+at height 1 and 0.07115 mm short at height 1.5; centered lines split that
+residual across both edges. We retain the first board's tolerances and scale
+only the new larger text's allowed horizontal shape residual by its height.
+Vertical edges and line pitch must agree within 0.001 mm.
+
+For DejaVu Sans Mono, measured ink-bottom pitch is 1.05238–1.05239 mm at
+height 1.4 and 1.57857 mm at height 2.1: the existing 1.2-cap-height rule
+scales with text height. We first put each line's ink bottom at its line
+position, then anchor the resulting complete ink box: its bottom at the
+bottom anchor, its midpoint at the center anchor, or its top at the top anchor.
+This includes SAMPLE's rounded-letter overshoot; using only the T cap height
+would miss it. At height 1.4 the exported SAMPLE ink is 0.90937 mm tall and
+TEXT is 0.87699 mm tall. Centered ink spans y 13.25710–15.21886, centered on
+the frame's y 14.238; top-justified ink reaches y 10.48798 at the frame top.
+The previous ascender-based placement missed by 0.038466 mm (center) and
+0.206986 mm (top). The edge tolerance remains 0.002 mm, including at 2.1.
+
+The worst per-text ink-edge differences across the second board are:
+
+| Font / placement | Before (mm) | After (mm) |
+|---|---:|---:|
+| Default, center or top, height 1, left/right | 0.047438 | 0.047438 |
+| Default, center or top, height 1, centered horizontally | 0.023722 | 0.023722 |
+| Default, bottom left, height 1.5 | 0.180486 | 0.071154 |
+| DejaVu, center, height 1.4 | 0.038466 | 0.001004 |
+| DejaVu, top, height 1.4 | 0.206986 | 0.001004 |
+| DejaVu, bottom left, height 2.1 | 0.001497 | 0.001497 |
+
+These measurements cover Default stroke at heights 1 and 1.5, pen 0.15,
+and DejaVu Sans Mono at heights 1.4 and 2.1, with left, center, right,
+bottom, center, and top justification. The two stroke sizes determine a
+height-plus-pen fit; other pen widths and fonts remain unmeasured. Ordinary
+text without a frame keeps its existing layout.
 
 ## Package identity re-derivation
 
