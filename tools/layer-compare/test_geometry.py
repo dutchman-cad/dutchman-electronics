@@ -7,6 +7,145 @@ AVAILABLE = all(importlib.util.find_spec(name) for name in ('OCP', 'shapely', 'n
 
 @unittest.skipUnless(AVAILABLE, 'requires OCP, Shapely 2 and NumPy')
 class GeometryTests(unittest.TestCase):
+    def test_flat_reference_faces_are_checked_before_projection_repair(self):
+        import math
+        import geometry as g
+        from unittest.mock import patch
+        from OCP.BRepBuilderAPI import (BRepBuilderAPI_MakeEdge,
+                                       BRepBuilderAPI_MakeWire, BRepBuilderAPI_MakeFace)
+        from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Pln
+
+        def circle(x, radius):
+            curve = gp_Circ(gp_Ax2(gp_Pnt(x, 0, 1.595), gp_Dir(0, 0, 1)), radius)
+            return BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(curve).Edge()).Wire()
+
+        # We give a unit disk an offset radius-0.8 hole that crosses its rim.
+        # Its signed surface area is pi * (1 - 0.8**2), before any repair.
+        maker = BRepBuilderAPI_MakeFace(circle(0, 1))
+        maker.Add(g.TopoDS.Wire(circle(.5, .8).Reversed()))
+        invalid = maker.Face()
+        valid = BRepBuilderAPI_MakeFace(gp_Pln(), 0, 2, 0, 3).Face()
+        self.assertFalse(g.BRepCheck_Analyzer(invalid).IsValid())
+        self.assertTrue(g.BRepCheck_Analyzer(valid).IsValid())
+
+        # We put two copies in one layer to check counts and summed areas;
+        # a valid face on the other side must receive zero diagnostics.
+        labels = {'bad1': invalid, 'bad2': invalid, 'good': valid}
+        class Step:
+            def free(self): return ['root']
+            def children(self, root): return list(labels)
+            def shape(self, label): return labels[label]
+
+        with patch.object(g.c, 'Step', return_value=Step()), \
+             patch.object(g.c, 'label_name', return_value='synthetic_silkscreen'):
+            reference, _ = g.ref_layers('unused.step', 'synthetic')
+        top = reference['silkscreen', 'top', 0]
+        bottom = reference['silkscreen', 'bottom', 0]
+        self.assertEqual(top['invalid_solids'], [])
+        self.assertEqual(top['invalid_faces'], 2)
+        self.assertAlmostEqual(top['invalid_face_area'], 2 * math.pi * (1 - .8**2))
+        self.assertEqual(bottom['invalid_faces'], 0)
+        self.assertEqual(bottom['invalid_face_area'], 0.)
+        self.assertAlmostEqual(bottom['area'], 6.)
+
+    def test_invalid_face_details_survive_matching_differing_and_missing_layers(self):
+        import geometry as g
+        import layers
+        from unittest.mock import patch, mock_open
+        from shapely.geometry import box
+        reference = dict(geom=box(0, 0, 1, 1), area=1., sumarea=1., vol=None,
+                         zmin=1.595, zmax=1.595, solid=False, n=1, circles=0,
+                         kind='flat faces', invalid_faces=1, invalid_face_area=.75)
+        module = dict(reference, arcs=0, raw_arcs=0, polyline_circles=0, thick=0.)
+        key = ('silkscreen', 'top', 0)
+        note = 'KiCad reference has 1 invalid face(s) covering 0.75 mm2'
+        for mode in ('matching', 'differing', 'missing', 'valid'):
+            with self.subTest(mode=mode):
+                ref = dict(reference)
+                mod = dict(module)
+                if mode == 'differing':
+                    mod.update(geom=box(0, 0, 2, 1), area=2.)
+                if mode == 'valid':
+                    ref.update(invalid_faces=0, invalid_face_area=0.)
+                with patch('builtins.open', mock_open(read_data='{}')), \
+                     patch.object(g, 'ref_layers', return_value=({key: ref}, 1.6)), \
+                     patch.object(g, 'mod_layers', return_value={} if mode == 'missing' else {key: mod}):
+                    result = g.compare_layers('board.kicad_pcb', 'package', 'reference.step', 'kicad')
+                row = result['rows'][0]
+                # An invalid reference face is reported but never fails a matching layer.
+                self.assertEqual(row['result'], 'PASS' if mode in ('valid', 'matching') else 'FAIL')
+                self.assertEqual(row['ref_invalid_faces'], ref['invalid_faces'])
+                self.assertEqual(row['ref_invalid_face_area'], ref['invalid_face_area'])
+                if mode == 'valid':
+                    self.assertNotIn('invalid face', row['cause'])
+                else:
+                    self.assertIn(note, row['cause'])
+                    self.assertIn(note, layers.table([result]))
+                if mode == 'matching':
+                    self.assertTrue(row['area_ok'])
+                    self.assertEqual(row['hausdorff_mm'], 0.)
+                if mode == 'differing':
+                    self.assertFalse(row['area_ok'])
+                    self.assertIn('outline differs', row['cause'])
+
+    def test_measured_pad_arcs_invalid_rings_are_reported_per_side(self):
+        import geometry as g
+        from unittest.mock import patch
+        from OCP.BRepBuilderAPI import (BRepBuilderAPI_MakeEdge,
+                                       BRepBuilderAPI_MakeWire, BRepBuilderAPI_MakeFace)
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+        from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Vec
+
+        def ring(x, y, radius, hole_x, hole_y, hole_radius, z):
+            def wire(cx, cy, r):
+                circle = gp_Circ(gp_Ax2(gp_Pnt(cx, cy, z), gp_Dir(0, 0, 1)), r)
+                return BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(circle).Edge()).Wire()
+            face = BRepBuilderAPI_MakeFace(wire(x, y, radius))
+            face.Add(g.TopoDS.Wire(wire(hole_x, hole_y, hole_radius).Reversed()))
+            return BRepPrimAPI_MakePrism(face.Face(), gp_Vec(0, 0, .04)).Shape()
+
+        # Measured KiCad 10.0.8 STEP circles, documented in kicad-copper-outline.md.
+        # Closing their tiny seams as circles retains the hole-containment defect.
+        top = [ring(117.74731066139, -107.895332, 1.093149378358,
+                    118, -108, 1.055080, 1.6),
+               ring(116.16180574867, -116.012079966, 1.140180665609,
+                    116.392305, -116, 1.055080, 1.6)]
+        bottom = ring(138, -108, 1.35, 138, -108, 1.05, -.04)
+        labels = {index: shape for index, shape in enumerate([*top, bottom])}
+
+        class Step:
+            def free(self): return ['root']
+            def children(self, root): return list(labels)
+            def shape(self, label): return labels[label]
+
+        with patch.object(g.c, 'Step', return_value=Step()), \
+             patch.object(g.c, 'label_name', return_value='pad-arcs_pad'):
+            reference, _ = g.ref_layers('unused.step', 'pad-arcs')
+        self.assertEqual(len(reference['copper', 'top', 0]['invalid_solids']), 2)
+        self.assertEqual(reference['copper', 'bottom', 0]['invalid_solids'], [])
+        self.assertEqual(reference['copper', 'top', 0]['invalid_faces'], 2)
+        self.assertEqual(reference['copper', 'bottom', 0]['invalid_faces'], 0)
+        for bounds in reference['copper', 'top', 0]['invalid_solids']:
+            self.assertEqual(len(bounds), 6)
+
+    def test_invalid_reference_cannot_pass_even_when_planar_areas_match(self):
+        import geometry as g
+        from unittest.mock import patch, mock_open
+        from shapely.geometry import box
+        reference = dict(geom=box(0, 0, 1, 1), area=1., sumarea=1., vol=.04,
+                         zmin=1.6, zmax=1.64, solid=True, n=1, circles=0,
+                         kind='solids', invalid_solids=[[0, 0, 1.6, 1, 1, 1.64]])
+        module = dict(reference, arcs=0, raw_arcs=0, polyline_circles=0, thick=.04)
+        with patch('builtins.open', mock_open(read_data='{}')), \
+             patch.object(g, 'ref_layers', return_value=({('copper', 'top', 0): reference}, 1.6)), \
+             patch.object(g, 'mod_layers', return_value={('copper', 'top', 0): module}):
+            row = g.compare_layers('board.kicad_pcb', 'package', 'reference.step', 'kicad')['rows'][0]
+        self.assertTrue(row['area_ok'])
+        self.assertEqual(row['hausdorff_mm'], 0.)
+        self.assertEqual(row['result'], 'FAIL')
+        self.assertEqual(row['ref_invalid_solids'], reference['invalid_solids'])
+        self.assertIn('1 invalid solids', row['cause'])
+
     def board(self, square_shift=0):
         import geometry as g
         from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder

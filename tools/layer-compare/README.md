@@ -339,3 +339,43 @@ and the dielectric/inner-copper thickness described in
 [stack-up measurements](../../docs/kicad-stackup.md). Unknown names fail instead
 of silently assuming 50 x 30 mm. The coverage test requires exactly one size
 entry per discovered fixture, including fixtures excluded from layer comparison.
+
+The KiCad comparison also checks each copper sheet solid with OpenCascade's
+`BRepCheck_Analyzer` before measuring repaired planar projections. Each row's
+`ref_invalid_solids` contains the bounding boxes of invalid reference sheets;
+its cause names the defect. Such a row remains FAIL even if the repaired
+projection meets the outline limits. Numerical areas and distances remain
+available for diagnosis. This distinguishes the invalid top rings U1.3/U2.3
+on `pad-arcs` from source copper errors; see the measured circles and
+containment failures in [the copper measurements](../../docs/kicad-copper-outline.md).
+
+For a focused export and comparison, repeat `--board` with fixture stems:
+
+```sh
+python3 tools/layer-compare/kicad_layers.py target/release/dutchman-electronics --output kicad-results --board pad-arcs --board k10-pad-shapes
+```
+
+### Invalid reference faces
+
+We also check each original horizontal reference face contributing to a layer,
+including standalone mask and silkscreen faces and copper solid caps. We record
+`ref_invalid_faces` and `ref_invalid_face_area` in every row, including missing
+layers. The area is the sum of absolute STEP surface areas of invalid faces in
+mm², before projection repair; overlapping faces are counted separately. We show
+“KiCad reference has N invalid face(s) covering X mm2” in the details column.
+We retain FAIL for invalid references, with unchanged outline tolerances and
+numerical measurements.
+
+Our recorded inspection of the CC0 `k10-qr-small` STEP from KiCad 10.0.8 found:
+
+| Layer | Z mm | Faces | Invalid faces | Invalid face area mm² | Total face area mm² | Result |
+|---|---|---|---|---|---|---|
+| Silkscreen bottom | -0.075 | 93 | 0 | 0 | — | PASS |
+| Mask top | 1.570 | 6 | 1 | 1057.47 | 1061.55 | FAIL |
+| Silkscreen top | 1.595 | 54 | 1 | 29.71 | 50.87 | FAIL |
+
+We observed about 0.35 mm Hausdorff error on the two failing layers despite
+matching source polygons. These are prior measurements, not a new run of the
+face diagnostics. We retain the prior full comparison baseline of 730/760 PASS;
+a fresh complete FAIL split by reference validity remains unmeasured. We do not
+infer that other failing rows have valid references until we check their faces.
