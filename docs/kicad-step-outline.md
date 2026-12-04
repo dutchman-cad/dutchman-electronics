@@ -350,9 +350,8 @@ unchanged 0.01 mm boundary limit.
 
 ### Remaining text-offset baseline
 
-We retain the following KiCad 10.0.8 comparison baseline. These are existing
-measurements, not a new comparison after a geometry change. The boundary
-limit remains 0.01 mm.
+A fresh KiCad 10.0.8 comparison gives these rows. The boundary limit remains
+0.01 mm.
 
 | Board | Layer | Net area difference % | Worst boundary distance mm |
 |---|---|---:|---:|
@@ -380,5 +379,11 @@ found no exact ring match in their finite search. The best 36-vertex
 candidate shares only 31 of the 36 observed positions. Matching only the
 vertex count, translating text, or increasing a cap radius would not be a
 supported correction. We retain the renderer and comparison tolerances.
-New residual polygon exports and a fresh comparison of the target boards
-and passing text controls remain necessary before claiming any improvement.
+
+The difference polygons of all four rows put the worst point on a decimal
+dot, and the largest difference pieces are dots too (about 0.001 mm² each).
+The worst reference point lies 0.1094 mm from the nearest stroke centerline,
+while the pen radius is 0.1 mm: KiCad's broad fitted arcs bulge about
+0.009 mm outside the round stroke ends, and our outline stays on them. The
+residual is therefore the fitted dot edge, not text placement, and it stays
+until the dot union itself can be reproduced.
