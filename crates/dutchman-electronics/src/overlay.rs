@@ -2591,8 +2591,13 @@ fn overlays_with_system_fonts_and_budget(
             } else {
                 f.silk.union()
             };
+            let thin_silk = if kicad {
+                thin::thin_ink
+            } else {
+                thin::thin_keeping
+            };
             let (silk, before) =
-                thin::thin_keeping(&united, if kicad { KICAD_THIN } else { thin::THIN }, &text);
+                thin_silk(&united, if kicad { KICAD_THIN } else { thin::THIN }, &text);
             let silk = if kicad {
                 // KiCad clips ink at the board edge and cuts even tented drills. Ink
                 // wholly on the board skips the clip, so its coordinates stay as drawn.
@@ -2611,7 +2616,7 @@ fn overlays_with_system_fonts_and_budget(
                 silk.difference_fast(&drilled).difference_fast(&opening_all)
             };
             let (silk, after) =
-                thin::thin_keeping(&silk, if kicad { KICAD_THIN } else { thin::THIN }, &text);
+                thin_silk(&silk, if kicad { KICAD_THIN } else { thin::THIN }, &text);
             let mut silk_slivers = before.saturating_add(after);
             // It lies on the mask coat, so over copper it sits higher than over bare laminate.
             // "Over copper" means over the copper and the skirt of coat round it.

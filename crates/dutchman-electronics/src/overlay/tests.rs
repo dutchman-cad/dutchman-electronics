@@ -6254,3 +6254,67 @@ fn kicad_silk_arc_probe_geometry_matches_exported_faces() {
         }
     }
 }
+
+#[test]
+fn kicad_touching_slots_keep_the_two_notch_ink_pieces() {
+    use board_model::InputFormat;
+    let source = include_bytes!("../../../kicad-pcb/tests/boards/k10-holes-edge-touch.kicad_pcb");
+    let read = kicad_pcb::KiCad.read(source).unwrap();
+    let (list, _) = super::kicad_overlays(
+        &read.board,
+        &read.fonts,
+        read.board.stack.as_ref().unwrap().body_top,
+        "Board",
+        Copper::All,
+        Mask::Conformal,
+    );
+    let silk = named(&list, "Silkscreen top");
+    // The two ink pieces KiCad 10.0.8 keeps in the notches between the touching
+    // slot ends on the CC0 edge-touch board (areas and bounds from its STEP).
+    // The layer comparison holds every boundary point to 0.01 mm, so the bounds
+    // use that limit. Our pieces are smaller (0.000463 mm2 for the right notch)
+    // because the slot rims are tessellated differently; the test asks that
+    // each piece is there and holds at least half of KiCad's area.
+    for (expected_area, expected_bounds) in [
+        (0.000551571, [111.0, -110.510886, 111.089928, -110.491615]),
+        (0.000135523, [108.95453, -110.50298, 109.0, -110.497019]),
+    ] {
+        let pieces = silk["areas"].as_array().unwrap();
+        let piece = pieces
+            .iter()
+            .find(|a| {
+                let ring = a["outer"].as_array().unwrap();
+                ring.iter().all(|p| {
+                    let (x, y) = (p[0].as_f64().unwrap(), p[1].as_f64().unwrap());
+                    x >= expected_bounds[0] - 0.01
+                        && x <= expected_bounds[2] + 0.01
+                        && y >= expected_bounds[1] - 0.01
+                        && y <= expected_bounds[3] + 0.01
+                })
+            })
+            .unwrap_or_else(|| panic!("missing notch {expected_bounds:?}"));
+        let actual_area = ring_area(&piece["outer"]).abs();
+        assert!(
+            actual_area >= 0.5 * expected_area && actual_area <= expected_area * 1.005,
+            "notch {expected_bounds:?}: {actual_area}"
+        );
+        let mut bounds = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for p in piece["outer"].as_array().unwrap() {
+            let (x, y) = (p[0].as_f64().unwrap(), p[1].as_f64().unwrap());
+            bounds = [
+                bounds[0].min(x),
+                bounds[1].min(y),
+                bounds[2].max(x),
+                bounds[3].max(y),
+            ];
+        }
+        for (actual, expected) in bounds.into_iter().zip(expected_bounds) {
+            assert!((actual - expected).abs() <= 0.01, "{bounds:?}");
+        }
+    }
+}
