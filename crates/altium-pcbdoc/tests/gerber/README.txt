@@ -52,3 +52,13 @@ text-frames_Legend_Top.gbr
     Altium writes, was zeroed (the same length) and TF.MD5 recomputed over the changed file, as
     Altium computes it (every byte before the TF.MD5 line, CR and LF left out); a search for
     paths, user and computer names found nothing.
+
+text-frames-2_Legend_Top.gbr
+    Top Overlay of tests/boards/text-frames-2.PcbDoc (issue #242), exported on 2026-12-03 from
+    the board before its last save, with File > Fabrication Outputs > Gerber X2 Files and
+    Altium's defaults (millimeters, 0.00001 mm, %FSLAX45Y45*%); the other files were not kept.
+    The TrueType letters are drawn as regions (G36/G37), the stroke font's letters as 315 strokes
+    of D10, a round 0.150 aperture, so the file shows where Altium sets the lines of centre and
+    top justified frames and of a second text size. TF.SameCoordinates was zeroed and TF.MD5
+    recomputed, as for text-frames_Legend_Top.gbr; a search for paths, user and computer names
+    found nothing.

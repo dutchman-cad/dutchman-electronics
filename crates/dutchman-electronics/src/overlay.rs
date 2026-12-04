@@ -758,9 +758,9 @@ fn knockout(text: &board_model::Text, mut ink: Vec<Polygon>) -> Vec<Polygon> {
         _ => text.height * 0.1,
     };
     let margin = text
-        .knockout_shape
-        .as_ref()
-        .map_or((text.height * KNOCKOUT_MARGIN).max(pen / 2.0), |s| s.margin);
+        .knockout_margin
+        .or_else(|| text.knockout_shape.as_ref().map(|s| s.margin))
+        .unwrap_or_else(|| (text.height * KNOCKOUT_MARGIN).max(pen / 2.0));
     let world = |x: f64, y: f64| Coord {
         x: text.at.x + x * mirror * cos - y * sin,
         y: text.at.y + x * mirror * sin + y * cos,

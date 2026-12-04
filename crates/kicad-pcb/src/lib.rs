@@ -11,7 +11,8 @@
 //! placement, side, rotation and 3D model references; tracks, arcs, vias, pads and filled zones;
 //! silkscreen lines, arcs, circles, polygons and texts, with their text variables filled in
 //! ([`read_with`]); per-side stack-up mask and silk colors and copper finish. Anything else
-//! becomes a note.
+//! becomes a note. Stack-up material names, electrical properties, coating specifications and
+//! fabrication flags are retained as Info notes where the neutral model has no matching field.
 
 mod appearance;
 mod barcode;
@@ -21,6 +22,7 @@ mod outline;
 mod padshape;
 mod reader;
 pub mod sexpr;
+mod stackup;
 mod text_vars;
 
 pub use text_vars::{project_variables, Variables, MAX_DEPTH, MAX_LEN};
