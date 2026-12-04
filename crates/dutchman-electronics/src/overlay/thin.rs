@@ -730,15 +730,26 @@ mod ink_tests {
 
     #[test]
     fn tiny_valid_ink_survives_but_degenerate_rings_do_not() {
-        let ink = Polygon::new(LineString::from(vec![
-            (0.0, 0.0), (0.09, 0.0), (0.09, 0.006), (0.0, 0.006), (0.0, 0.0),
-        ]), vec![]);
-        let spike = Polygon::new(LineString::from(vec![
-            (1.0, 0.0), (1.1, 0.0), (1.2, 0.0), (1.0, 0.0),
-        ]), vec![]);
+        let ink = Polygon::new(
+            LineString::from(vec![
+                (0.0, 0.0),
+                (0.09, 0.0),
+                (0.09, 0.006),
+                (0.0, 0.006),
+                (0.0, 0.0),
+            ]),
+            vec![],
+        );
+        let spike = Polygon::new(
+            LineString::from(vec![(1.0, 0.0), (1.1, 0.0), (1.2, 0.0), (1.0, 0.0)]),
+            vec![],
+        );
         let shape = MultiPolygon::new(vec![ink.clone(), spike]);
         let keep = MultiPolygon::new(vec![]);
-        assert_eq!(thin_ink(&shape, THIN, &keep), (MultiPolygon::new(vec![ink]), 1));
+        assert_eq!(
+            thin_ink(&shape, THIN, &keep),
+            (MultiPolygon::new(vec![ink]), 1)
+        );
         assert_eq!(thin_keeping(&shape, THIN, &keep), (keep, 2));
     }
 }

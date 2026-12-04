@@ -1997,10 +1997,6 @@ fn overlays_with_system_fonts_and_budget(
                 };
                 ink_holes.polygons.extend(ink_hole);
             }
-            #[cfg(test)]
-            if let Some(p) = &hole {
-                trace_silk("hole_polygon", &MultiPolygon::new(vec![p.clone()]));
-            }
             holes.polygons.extend(hole);
             bad
         });
@@ -2538,8 +2534,6 @@ fn overlays_with_system_fonts_and_budget(
             } else {
                 MultiPolygon::new(Vec::new())
             };
-            #[cfg(test)]
-            trace_silk("hole_union", &ink_drilled);
             let copper_cuts = if kicad {
                 copper_drilled.union_fast(
                     &copper_via_holes
@@ -2583,15 +2577,11 @@ fn overlays_with_system_fonts_and_budget(
                         continue;
                     }
                     let ink = spatial::union(&MultiPolygon::new(pile.clone()));
-                    #[cfg(test)]
-                    trace_silk("raw_ink", &ink);
                     let written = if outline_font {
                         step_outline::font_outline(&ink, knockout, &ink_drilled, &geometry)
                     } else {
                         step_outline::step_outline(&ink, knockout, &ink_drilled, &geometry)
                     };
-                    #[cfg(test)]
-                    trace_silk("step_prepared", &written);
                     if knockout {
                         text = text.union_fast(&written);
                     }
@@ -2601,13 +2591,13 @@ fn overlays_with_system_fonts_and_budget(
             } else {
                 f.silk.union()
             };
-            #[cfg(test)]
-            trace_silk("before_first_filter", &united);
-            let thin_silk = if kicad { thin::thin_ink } else { thin::thin_keeping };
+            let thin_silk = if kicad {
+                thin::thin_ink
+            } else {
+                thin::thin_keeping
+            };
             let (silk, before) =
                 thin_silk(&united, if kicad { KICAD_THIN } else { thin::THIN }, &text);
-            #[cfg(test)]
-            trace_silk("after_first_filter", &silk);
             let silk = if kicad {
                 // KiCad clips ink at the board edge and cuts even tented drills. Ink
                 // wholly on the board skips the clip, so its coordinates stay as drawn.
@@ -2625,12 +2615,8 @@ fn overlays_with_system_fonts_and_budget(
             } else {
                 silk.difference_fast(&drilled).difference_fast(&opening_all)
             };
-            #[cfg(test)]
-            trace_silk("cut_before_second_filter", &silk);
             let (silk, after) =
                 thin_silk(&silk, if kicad { KICAD_THIN } else { thin::THIN }, &text);
-            #[cfg(test)]
-            trace_silk("after_second_filter", &silk);
             let mut silk_slivers = before.saturating_add(after);
             // It lies on the mask coat, so over copper it sits higher than over bare laminate.
             // "Over copper" means over the copper and the skirt of coat round it.
@@ -3478,18 +3464,4 @@ impl Geometry {
             }
         }
     }
-}
-
-/// Optional polygon evidence from fixture tests; never compiled into the command.
-#[cfg(test)]
-fn trace_silk(stage: &str, shape: &MultiPolygon) {
-    if std::env::var_os("DUTCHMAN_TRACE_SILK").is_none() {
-        return;
-    }
-    let polygons: Vec<_> = shape.iter().map(|p| {
-        let points = |r: &geo::LineString| r.0.iter().map(|c| [c.x, c.y]).collect::<Vec<_>>();
-        serde_json::json!({"area": p.unsigned_area(), "outer": points(p.exterior()),
-            "holes": p.interiors().iter().map(points).collect::<Vec<_>>()})
-    }).collect();
-    eprintln!("SILK_TRACE {}", serde_json::json!({"stage": stage, "polygons": polygons}));
 }
