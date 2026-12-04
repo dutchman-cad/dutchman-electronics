@@ -68,3 +68,30 @@ README.txt says how it was made). Each was checked against the board the file ca
 | `X..Y..G85X..Y..` in a drill file | KiCad 10.0.8, `kicad-oval-drills/*.drl` | A slot of the tool's width from the first point to the second, the same slot as KiCad's routed export of the same board (`kicad-oval-drills/route/`). |
 | A drill hit giving only `X` or only `Y` (`X0022`, `Y0005`) | Altium 26.12.2, `altium-all-features/all-features-RoundHoles-Plated.TXT` | The coordinate left out keeps its last value, so the hit lies on the same row or column as the one before (checked against the board's hole positions). |
 | Round, slot and square holes in three files (`-RoundHoles-`, `-SlotHoles-`, `-SquareHoles-Plated.TXT`), the square hole as a round tool of its side | Altium 26.12.2, `altium-all-features/` | Every file is read alike. The square hole is square because the X2 drill file of the same plating (`all-features_PTH_Drill.gbr`, `Plated,1,4,PTH,Drill`) flashes `R,0.70000X0.70000` at its centre, the tool's diameter (agreed on issue 198); without that flash it would be a round hole of the tool's diameter. |
+
+## ZIP archives: PKWARE's APPNOTE.TXT
+
+A Gerber set can be passed as one ZIP of fab outputs (issue #309). The command reads the archive
+itself (`crates/dutchman-electronics/src/zip.rs`), from PKWARE's public ZIP specification,
+*APPNOTE.TXT - .ZIP File Format Specification* (version 6.3.10, revised 2022-11-01), published at
+`https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT`. Its section 1.4 permits using it to
+make programs that read and write ZIP files, and forbids passing the document on, so it is not in
+this repository; we copy none of its text and cite sections ("APPNOTE 4.3.12"). Deflate
+data is inflated with the `miniz_oxide` crate (MIT, Zlib or Apache-2.0). No other ZIP reader's
+code was used.
+
+What we took from it:
+
+| What | APPNOTE | How the reader uses it |
+|---|---|---|
+| End of central directory record, its comment | 4.3.16 | Found from the end of the file; one whose comment runs past the end is an error. Several disks are refused. |
+| Central directory file header | 4.3.12 | The list of entries, at most `gerber::MAX_SET_FILES` of them; a directory cut short is an error. |
+| Local file header | 4.3.7 | Must be where the directory says and agree with it (method, encryption, name, and the CRC-32 and sizes unless a data descriptor (4.3.9) follows); entries' data may not overlap or run into the directory. |
+| General purpose bit flags | 4.4.4 | Bit 0 and bit 6 (encryption) and bit 13 (masked headers) refuse an entry; bit 3 (data descriptor) takes the sizes from the directory; bit 11 says the name is UTF-8. |
+| Compression methods | 4.4.5 | Only 0 (stored) and 8 (deflate) are read; 99 is taken as encrypted; others are refused with a note. |
+| CRC-32 | 4.4.7 | The common CRC-32 (ISO 3309, reflected polynomial 0xEDB88320; APPNOTE gives its magic number 0xdebb20e3 and the all-ones conditioning). Checked for every file of the set read; a mismatch is an error (the archive is damaged). |
+| File names | 4.4.17 | Forward slashes only. A name with `..`, a leading `/`, a drive letter or colon, a backslash, or an empty part is refused with a note. |
+| ZIP64 extended information extra field | 4.5.3 | Read for an entry's sizes and offset; an entry beyond the limits is refused. A ZIP64 end record (4.3.14, 4.3.15) is not read: an archive that needs one is beyond the limits. |
+
+Sizes in the headers are never trusted for memory: every entry is inflated with a limit, and the
+set may inflate to at most the model's input limit in all, counted while inflating.
