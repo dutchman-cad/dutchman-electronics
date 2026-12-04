@@ -388,6 +388,31 @@ while the pen radius is 0.1 mm: KiCad's broad fitted arcs bulge about
 residual is therefore the fitted dot edge, not text placement, and it stays
 until the dot union itself can be reproduced.
 
+### Reconstruction acceptance inputs
+
+We distinguish the requested 2.0 mm control from the six recorded dots:
+our recorded large dots have text height **2.5 mm**, not 2.0 mm. We retain
+both justifications as separate observations, since nanometer crossings
+can depend on placement.
+
+| Text anchor X, Y (file mm) | Text height mm | Pen width mm | Recorded raw vertices | Recorded STEP circles |
+|---|---:|---:|---:|---:|
+| 112, 136 | 1.0 | 0.15 | 33 | 3 |
+| 136, 136 | 1.0 | 0.15 | 33 | 3 |
+| 112, 184 | 1.5 | 0.20 | 36 | 3 |
+| 136, 184 | 1.5 | 0.20 | 36 | 3 |
+| 112, 232 | 2.5 | 0.30 | 31 | 3 |
+| 136, 232 | 2.5 | 0.30 | 31 | 3 |
+
+We require a candidate to reconstruct all six rings within 0.001 mm and
+then reproduce their fitted outlines. Coordinate sets and cyclic vertex
+order must also be compared: a small raw boundary distance alone cannot
+establish that the nanometer crossings driving the broad circles survive.
+Our current capsule sampler emits 20 vertices per stroke at each of these
+three pen widths. These are sampler counts, not new measurements of the
+program's text union. We have no new program observations establishing a
+reconstruction rule, and retain the existing geometry and tolerances.
+
 ## Filled artwork and the board edge
 
 We apply the same chord and circle passes to filled silkscreen artwork as to
