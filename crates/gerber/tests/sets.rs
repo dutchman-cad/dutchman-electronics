@@ -126,25 +126,52 @@ fn altium_all_features_reads_without_a_job_file() {
     );
     assert!(has_note(&out, Severity::Info, "no job file"));
     assert!(has_note(&out, Severity::Info, ";TYPE="));
-    assert!(has_note(&out, Severity::Info, "all-features_PTH_Drill.gbr"));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "read only for their square holes (drill files in Gerber form): all-features_NPTH_Drill.gbr, all-features_PTH_Drill.gbr"
+    ));
+    assert!(!has_note(&out, Severity::Info, "rectangle at"));
     assert_eq!(copper_layers(&out), 4);
     // Every round hole of the three plated Excellon files, through (Altium writes one file per
-    // span). SQH's square hole is a round 0.7 tool in all-features-SquareHoles-Plated.TXT: only
-    // the drill map (all-features_PTH_Drill.gbr) draws it square, and holes come from the
-    // Excellon files.
+    // span), but SQH's.
     assert_eq!(
         vias(&out),
         count(&[
             ("0.300", None, 45),
             ("0.600", None, 1),
-            ("0.700", None, 2),
+            ("0.700", None, 1),
             ("0.800", None, 2),
             ("1.000", None, 8),
             ("3.200", None, 2),
         ])
     );
+    // SQH's square hole is a round 0.7 tool in all-features-SquareHoles-Plated.TXT; the X2
+    // drill file all-features_PTH_Drill.gbr flashes R,0.70000X0.70000 at its centre.
+    let found = pads(&out);
+    let square: Vec<_> = found
+        .iter()
+        .filter(|(_, h, _)| matches!(h, Hole::Square { .. }))
+        .collect();
+    assert_eq!(square.len(), 1, "{found:?}");
+    let (at, hole, plated) = square[0];
+    assert!(*plated);
+    assert!(
+        (at.x - 39.6).abs() < 1e-9 && (at.y - 4.9).abs() < 1e-9,
+        "{at:?}"
+    );
+    assert_eq!(
+        *hole,
+        Hole::Square {
+            side: 0.7,
+            rotation_deg: 0.0
+        }
+    );
     // RND and OCT's plated slots, 0.6 wide, by G85 in all-features-SlotHoles-Plated.TXT.
-    let slots = pads(&out);
+    let slots: Vec<_> = found
+        .iter()
+        .filter(|(_, h, _)| !matches!(h, Hole::Square { .. }))
+        .collect();
     assert_eq!(slots.len(), 2, "{slots:?}");
     for (at, hole, plated) in &slots {
         assert!(*plated, "{at:?}");
@@ -155,6 +182,89 @@ fn altium_all_features_reads_without_a_job_file() {
     }
     assert_eq!(out.board.outline.outer.segments.len(), 8);
     assert_eq!(out.board.outline.cutouts.len(), 1);
+}
+
+/// all-features with its X2 drill file changed by `edit`: SQH's hole stays round, with a note
+/// naming the flash's position, `flash` (as the note gives it).
+fn altium_sqh_stays_round(flash: &str, edit: impl Fn(String) -> String) {
+    let files: Vec<SetFile> = folder("altium-all-features")
+        .into_iter()
+        .map(|f| {
+            if f.name == "all-features_PTH_Drill.gbr" {
+                let text = String::from_utf8(f.bytes).unwrap_or_default();
+                let changed = edit(text.clone());
+                assert_ne!(changed, text);
+                SetFile {
+                    name: f.name,
+                    bytes: changed.into_bytes(),
+                }
+            } else {
+                f
+            }
+        })
+        .collect();
+    let out = read_files(
+        "altium-all-features",
+        "all-features_Copper_Signal_Top.gbr",
+        files,
+    );
+    assert!(
+        !pads(&out)
+            .iter()
+            .any(|(_, h, _)| matches!(h, Hole::Square { .. })),
+        "{:?}",
+        pads(&out)
+    );
+    assert_eq!(vias(&out).get(&("0.700".to_string(), None)), Some(&2));
+    assert!(
+        has_note(&out, Severity::Info, &format!("at {flash} mm matches no")),
+        "{:#?}",
+        out.notes
+    );
+}
+
+#[test]
+fn a_square_flash_of_another_size_leaves_the_hole_round() {
+    altium_sqh_stays_round("(39.6000, 4.9000)", |t| {
+        t.replace("%ADD80R,0.70000X0.70000*%", "%ADD80R,0.80000X0.80000*%")
+    });
+}
+
+#[test]
+fn a_square_flash_elsewhere_leaves_the_hole_round() {
+    // The flash moved 0.001 mm, ten times the files' coarser step (0.0001 mm in the drill file).
+    altium_sqh_stays_round("(39.6010, 4.9000)", |t| {
+        t.replace("X3960000Y490000D02*", "X3960100Y490000D02*")
+    });
+}
+
+#[test]
+fn a_square_flash_of_the_other_plating_leaves_the_hole_round() {
+    altium_sqh_stays_round("(39.6000, 4.9000)", |t| {
+        t.replace(
+            "%TF.FileFunction,Plated,1,4,PTH,Drill*%",
+            "%TF.FileFunction,NonPlated,1,4,NPTH,Drill*%",
+        )
+    });
+}
+
+#[test]
+fn a_set_without_x2_drill_files_says_square_holes_read_round() {
+    let files: Vec<SetFile> = folder("altium-all-features")
+        .into_iter()
+        .filter(|f| !f.name.ends_with("_Drill.gbr"))
+        .collect();
+    let out = read_files(
+        "altium-all-features",
+        "all-features_Copper_Signal_Top.gbr",
+        files,
+    );
+    assert_eq!(vias(&out).get(&("0.700".to_string(), None)), Some(&2));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "no drill file in Gerber form"
+    ));
 }
 
 /// The 9 slots of kicad-oval-drills/README.txt: (from, to, width, plated).

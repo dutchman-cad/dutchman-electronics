@@ -35,6 +35,9 @@ pub(crate) struct DrillFile {
     /// `Some(true)` plated, `Some(false)` not, from a `;TYPE=` comment.
     pub type_comment: Option<bool>,
     pub holes: Vec<DrillHole>,
+    /// The step between coordinates in mm, when the file gives them in a fixed format
+    /// (`;FILE_FORMAT=`); coordinates with a decimal point give none.
+    pub resolution: Option<f64>,
     pub warnings: Vec<String>,
 }
 
@@ -390,6 +393,9 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
             "{} hole(s) before any tool was selected were left out",
             counts.no_tool
         ));
+    }
+    if let (Some(f), Some(unit)) = (fixed, unit) {
+        out.resolution = Some(10f64.powi(-(f.decimals as i32)) * unit);
     }
     Ok(out)
 }

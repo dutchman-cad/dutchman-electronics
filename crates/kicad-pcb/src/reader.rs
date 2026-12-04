@@ -925,6 +925,7 @@ impl Reader {
             knockout_frame: None,
             knockout: node.child("layer").is_some_and(|l| l.has_flag("knockout"))
                 || node.is_yes("knockout"),
+            knockout_margin: None,
             component: None,
         });
         let shown = self
@@ -1038,6 +1039,7 @@ impl Reader {
                     font: board_model::StrokeFont::KiCad,
                 },
                 knockout: barcode.knockout,
+                knockout_margin: None,
                 knockout_frame: None,
                 knockout_shape: barcode.knockout.then_some(board_model::TextKnockout {
                     bounds: symbol_bounds,

@@ -991,6 +991,7 @@ fn text_on(layer: usize, content: &str, height: f64, at: Point) -> board_model::
         knockout_shape: None,
         knockout_frame: None,
         knockout: false,
+        knockout_margin: None,
         component: None,
     }
 }
@@ -1068,7 +1069,7 @@ fn texts_past_the_segment_budget_are_counted_not_drawn() {
 fn a_text_whose_strokes_all_fail_is_one_unusable_item_not_drawn() {
     // Near the coordinate limit, so the text passes the checks but its strokes fall outside.
     let mut b = board(vec![], vec![]);
-    b.texts.push(text_on(3, "HHHH", 2.0, p(24_999.9, 10.0)));
+    b.texts.push(text_on(3, "HHHH", 2.0, p(24_999.99, 10.0)));
     let (_, notes) = overlays(&b, 1.6, "Board");
     let m = messages(&notes);
     assert!(
@@ -3688,6 +3689,7 @@ fn missing_local_face_is_noted_when_drawing_with_lookup_disabled() {
         knockout_shape: None,
         knockout_frame: None,
         knockout: false,
+        knockout_margin: None,
         component: None,
     });
     let (drawn, notes) = super::overlays_with_system_fonts(

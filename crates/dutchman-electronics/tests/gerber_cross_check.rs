@@ -191,18 +191,26 @@ fn kicad_oval_drills_gerbers_draw_what_the_kicad_reader_draws() {
 /// 0.0074 mm, on the inner planes; Altium's Gerbers give 0.00001 mm, its drill files 0.0001 mm).
 const ALTIUM_TOLERANCE: f64 = 0.02;
 
-/// 0.1 mm for silkscreen (measured: 0.052 mm top, 0.084 mm bottom). The Gerbers are Altium's own
-/// drawing of its texts, and the Altium reader's stroke-font glyphs (the designators, "DUTCHMAN
-/// NODE 1") and its inverted text frame ("INV") differ from them by up to 0.34 mm² a glyph, on
-/// either side: the difference is in the Altium reader's texts, not in this reader.
-const ALTIUM_INK_TOLERANCE: f64 = 0.1;
+/// 0.04 mm for silkscreen (measured: 0.0147 mm top, 0.0272 mm bottom). The Gerbers are Altium's
+/// own drawing of its texts, and what is left is in the letter shapes, not in this reader: the
+/// package draws Altium's Default stroke font (the designators, "DUTCHMAN NODE 1", "v1 CC0") in
+/// Roman Simplex on Altium's grid, and Altium's own Default glyphs differ ("1" alone, with its
+/// foot, is 0.1 mm² a glyph); Sans Serif and Serif are Altium's Hershey shapes, but their
+/// advances are a fitted factor per kind of character, so "Serif" is up to 0.06 mm off per
+/// letter.
+const ALTIUM_INK_TOLERANCE: f64 = 0.04;
 
 #[cfg(feature = "altium")]
 #[test]
 fn altium_all_features_gerbers_draw_what_the_altium_reader_draws() {
+    // Altium resolved the project's parameters (all-features.PrjPcb, see the set's README.txt)
+    // in ".PCBNumber" and ".BoardRevision".
     check(
         "altium-pcbdoc/tests/boards/all-features.PcbDoc",
-        &[],
+        &[
+            ("PCBNumber".to_string(), "DN-0001".to_string()),
+            ("BoardRevision".to_string(), "A".to_string()),
+        ],
         "gerber/tests/boards/altium-all-features/all-features_Copper_Signal_Top.gbr",
         |face| {
             if face.starts_with("silkscreen") {

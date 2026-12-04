@@ -1,1 +1,3 @@
-{}
+{
+  "k10-qr-encoder.kicad_pcb": "KiCad 10.0.8's own STEP export of its 168 QR symbols does not finish within the 900 s per-board limit on CI runners, before our reader is involved. Its QR modules are checked against the decoded matrices by the barcode tests in crates/kicad-pcb instead."
+}

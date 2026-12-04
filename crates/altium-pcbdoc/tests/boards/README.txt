@@ -1,5 +1,5 @@
 Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
-Exception: the TrueType font files embedded in one-dejavu-text, one-dejavu-bold-text, one-dejavu-italic-text, all-features, text-kinds and text-frames are not CC0; they keep the DejaVu / Bitstream Vera license (LICENSE-DejaVu.txt). Everything else in those six boards is CC0.
+Exception: the TrueType font files embedded in one-dejavu-text, one-dejavu-bold-text, one-dejavu-italic-text, all-features, text-kinds, text-frames and text-frames-2 are not CC0; they keep the DejaVu / Bitstream Vera license (LICENSE-DejaVu.txt). Everything else in those seven boards is CC0.
 
 (The first line covers every board in this folder: empty-outline, outline-with-hole, one-track,
 one-resistor, one-via, one-plated-pad, one-rotated-pad, one-oval-pad, one-bottom-track,
@@ -1624,6 +1624,40 @@ text-frames.PcbDoc  (from empty-outline)
     tests/gerber/text-frames_Legend_Top.gbr. The DejaVu Sans Mono font file Altium embeds was
     kept (the exception at the top of this file); the board went through the same privacy steps
     as the others.
+
+text-frames-2.PcbDoc  (from empty-outline)
+    For issue #242, after text-frames: frames justified to the centre and the top, and a second
+    text size per font. By my own script on 2026-12-03, fourteen texts "SAMPLE TEXT" on Top
+    Overlay, rotation 0, no component, stroke width 0.15, height 1.000: in the stroke font
+    (Default) at x 3, 13, 23 on y 24 and y 18 and at (33, 19), and in TrueType DejaVu Sans Mono
+    (not bold, not italic) at x 3, 13, 23 on y 12 and y 6 and at (33, 4). Then by hand in the
+    Properties panel: all fourteen Frame, Width 6mm, Height 4.5mm; Text Height 1.4mm on the six
+    TrueType texts of the rows; vertical justification centre on the rows at y 24 and y 12, top
+    on the rows at y 18 and y 6; horizontal justification left (Altium's default), centre and
+    right at x 3, 13 and 23 in every row; on the two texts at x 33 Width 9mm, Text Height 1.5mm
+    (stroke) and 2.1mm (TrueType), justification left and bottom (Altium's defaults). Altium
+    sets every text on two lines, "SAMPLE" over "TEXT". Read back after the hand edits (box =
+    the frame; the location Altium shows is its justification point):
+        row / column            font       height  box from          to
+        y 24, centre            stroke     1.0     (2.85, 23.85)     (8.85, 28.35)    left
+                                                   (12.85, 23.85)    (18.85, 28.35)   centre
+                                                   (22.85, 23.85)    (28.85, 28.35)   right
+        y 18, top               stroke     1.0     (2.85, 17.85)     (8.85, 22.35)    left
+                                                   (12.85, 17.85)    (18.85, 22.35)   centre
+                                                   (22.85, 17.85)    (28.85, 22.35)   right
+        y 12, centre            TrueType   1.4     (3, 11.988)       (9, 16.488)      left
+                                                   (13, 11.988)      (19, 16.488)     centre
+                                                   (23, 11.988)      (29, 16.488)     right
+        y 6, top                TrueType   1.4     (3, 5.988)        (9, 10.488)      left
+                                                   (13, 5.988)       (19, 10.488)     centre
+                                                   (23, 5.988)       (29, 10.488)     right
+        x 33, bottom            stroke     1.5     (32.85, 18.85)    (41.85, 23.35)   left
+        x 33, bottom            TrueType   2.1     (33, 3.988)       (42, 8.488)      left
+    As on text-frames, making the stroke texts frames moved them 0.15 down and left, and the
+    TrueType texts were 0.012 lower from the moment they were made. Altium's own Gerber X2 of
+    Top Overlay is tests/gerber/text-frames-2_Legend_Top.gbr. The DejaVu Sans Mono font file
+    Altium embeds was kept (the exception at the top of this file); the board went through the
+    same privacy steps as the others.
 
 pad-shapes-custom.PcbDoc  (from empty-outline)
     By my own script, three free SMD pads on Top Layer (no net, simple pad stack) and an
