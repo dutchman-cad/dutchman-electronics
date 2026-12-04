@@ -34,6 +34,12 @@ united. A pad drill (the same half-step polygon of the drill circle) is cut
 from the ink in the middle of the STEP writer's work: after its chord pass,
 before its circles (rule 3 below).
 
+The CC0 `bezier-circle-threshold` wedges also isolate a ten-degree minimum
+for a written circular edge. A candidate spanning nominally 9.992 degrees stays
+straight, while 10.008 degrees becomes a circle; their README records the saved
+coordinates and measured sweeps. Without this minimum the large and arch
+Bezier probes incorrectly gain twelve and ten circular edges, respectively.
+
 ## The STEP writer's rules
 
 Outlines run clockwise and holes counter-clockwise (Y up). Lengths are in
@@ -245,18 +251,18 @@ The package now applies these hints and adaptive sampling to KiCad text.
 Altium keeps its existing unhinted font outlines. The 70 regular/bold effective
 boundaries agree within 0.0000571 mm across
 all seven sizes. The embedded-font row now passes and the full comparison is
-337 PASS / 5 FAIL, with no passing row lost. The stricter probe STEP goal
-remains open: 20 regular/bold cases exceed 0.001 mm, up to 0.007901 mm.
-The 35 italic cases still need a verified face. The probe document records
-these limits and the buildq checks that could not start within 60 minutes.
+337 PASS / 5 FAIL, with no passing row lost. At this stage, 20 regular/bold STEP probes still exceeded 0.001 mm.
+The later synthetic-oblique, closed-curve, and counter bridge corrections
+resolve all 105 effective and STEP boundaries within 0.001 mm, with a maximum
+difference of 0.000611437 mm; see the [final font measurements](kicad-embedded-font-probes.md#counter-bridge-seam-follow-up).
 
 ## Scope in the package
 
 The package applies these rules to KiCad stroke-font text on the silkscreen
 layers, plain and knockout. Silkscreen lines, arcs, circles and filled shapes
 keep their earlier measured models. TrueType uses the fixed nominal outline
-sampling above; reproducing its later STEP chord/circle fitting to the stricter
-probe limit remains open.
+sampling above and the exclusive seam stops measured below for its later
+STEP chord/circle fitting.
 
 ## Nanometer union follow-up
 
@@ -265,3 +271,138 @@ After the embedded-font follow-up, the result is
 record stroke ends, cap rounding differences and crossing vertices confirmed
 in the reference STEP. Final coordinate rounding alone does not establish
 KiCad's placement or union behavior.
+
+## Embedded-font STEP follow-up
+
+We send KiCad TrueType silkscreen through the same measured chord/circle
+writer as stroke text, including knockout ink after subtraction from its box.
+Other formats keep their previous TrueType path. The [font probe evidence](kicad-embedded-font-probes.md#synthetic-oblique-follow-up)
+distinguishes synthetic 12 degree oblique from an installed oblique face,
+records the fixed-point rounding, and retains all 105 STEP reference rings.
+The first follow-up harness run retains 337 PASS / 5 FAIL over 342 rows.
+
+### Closed TrueType curves at the seam
+
+The remaining embedded-font `o` probes distinguish the seam stops from the
+stroke-text rules: for TrueType we stop **before** the first circle's start
+and **before** the chord-pass start, preserving a straight edge there.
+Circles may still cross the circle-pass start over earlier straight edges.
+Thresholds, run growth, and the two-kept-vertex start rule remain unchanged.
+We keep the stroke path's inclusive stops. The
+[closed-curve measurements](kicad-embedded-font-probes.md#closed-curve-circle-stops)
+derive both stops from the bold counters at 1 and 1.333333 mm and separate
+the measured-polygon replay from package validation. All 105 font regression
+cases now use the original 0.001 mm boundary limit without exceptions.
+
+## Mask text boundaries
+
+We measure table text on both mask faces of our CC0 `k10-dims-tables`
+board. Its raw text union is simplified as ink before subtraction from the
+coat; circle fitting follows the resulting hole boundary in the opposite
+direction. Reversing the simplification too produces a different curve.
+We retain the chord-pass seam when reversing the boundary for circle fitting.
+The board README records two independent STEP witnesses that distinguish
+these orders. Both mask faces now match all 118 reference circular edges.
+Bottom-mask boundary distance falls from 0.016853 mm to 0.001921 mm.
+Top mask outside the QR symbol also measures 0.001921 mm; its documented
+QR export loss remains 0.761905 mm. Copper and silkscreen retain their
+existing drawing paths and measured results.
+
+## Decimal-dot crossings
+
+We measured the six decimal dots in the `0.1uF` strings of our CC0
+`text-strings` board with KiCad 10.0.8. The regression data in
+`crates/dutchman-electronics/tests/data/kicad-dot-outlines.json` records
+stroke endpoints, pen widths, united raw rings, and STEP edge endpoints,
+centers and radii. Coordinates are in millimeters, Y up.
+
+The worst reference point, (110.789513860, -184.727332779), belongs to the
+centered size-1.5 dot. Its lower-right STEP arc has center
+(110.632255712, -184.566559132) and radius 0.224896178 mm. Replacing that
+arc with a 0.1 mm cap leaves a 0.011343521 mm boundary error. This is a
+choice of surviving vertices and circles, rather than a text-position error.
+The raw ring includes distinct crossings only a few nanometers apart.
+
+The two extra circles belong to the left sides of the size-2.5 dots,
+centered near (109.678572, -233.021900) and
+(128.302633, -233.021900). KiCad writes each side as three lines, through
+Y = -232.938565, -232.986188, -233.051164 and -233.105236 mm, rather than
+as a radius-0.15 mm cap. Each reference dot has three circles, not four.
+
+The worst points on `k10-text-vars` silkscreen belong to the decimal dots
+in the filename on top and the layer name on the bottom. Copper's worst
+point belongs to the lower curve of the `u` in `F.Cu`; its measured broad
+circle is recorded separately in [the copper evidence](kicad-copper-outline.md).
+
+The existing outline rules reproduce the circles of all six measured raw
+dot rings. Constructing those rings from the five individually measured
+capsules is still unresolved: preserving nanometer and collinear union
+vertices alone does not reproduce them. We retain no union change.
+The three silkscreen comparison failures and their limits are unchanged.
+
+Ordinary copper text now uses raw strokes and the same outline writer,
+independently of pad shapes. For `k10-text-vars`, this corrects the broad
+`u` curve and restores its 26 circular edges. The area difference falls
+from 0.991% to approximately 0.075%, and the volume difference from 0.97%
+to approximately 0.09%. The worst remaining copper point is on its decimal
+dot, about 0.011344 mm from the reference, so that row still fails the
+unchanged 0.01 mm boundary limit.
+
+### Remaining text-offset baseline
+
+A fresh KiCad 10.0.8 comparison gives these rows. The boundary limit remains
+0.01 mm.
+
+| Board | Layer | Net area difference % | Worst boundary distance mm |
+|---|---|---:|---:|
+| k10-text-vars | copper top | 0.075 | 0.011344 |
+| k10-text-vars | silkscreen bottom | 0.011 | 0.011488 |
+| k10-text-vars | silkscreen top | 0.016 | 0.011580 |
+| text-strings | silkscreen top | 0.005 | 0.011344 |
+
+We distinguish the raw stroke union from the later fitted outline. Our
+recorded `text-strings` dots at text sizes 1, 1.5, and 2.5 mm have 33, 36,
+and 31 raw vertices respectively, for both center and right justification.
+Each of the six recorded STEP outlines has three circular edges. The
+size-1.5 dots have fitted radii 0.230883, 0.230886, and 0.224896 mm,
+although their pen radius is 0.1 mm. Their broad edges are therefore not
+explained by moving a 0.1 mm round stroke end.
+
+We already test the six measured raw rings against their measured STEP
+circles in `measured_decimal_dot_rings_keep_the_step_circles`. That test
+isolates outline fitting; it does not test reconstruction of the raw rings
+from stroke capsules. The separate exact-cap regression pins the measured
+capsule coordinates. Neither test establishes the missing union rule.
+
+The [exact-intersection and order measurements](kicad-union-nm.md#systematic-rounding-cleanup-and-order-search)
+found no exact ring match in their finite search. The best 36-vertex
+candidate shares only 31 of the 36 observed positions. Matching only the
+vertex count, translating text, or increasing a cap radius would not be a
+supported correction. We retain the renderer and comparison tolerances.
+
+The difference polygons of all four rows put the worst point on a decimal
+dot, and the largest difference pieces are dots too (about 0.001 mm² each).
+The worst reference point lies 0.1094 mm from the nearest stroke centerline,
+while the pen radius is 0.1 mm: KiCad's broad fitted arcs bulge about
+0.009 mm outside the round stroke ends, and our outline stays on them. The
+residual is therefore the fitted dot edge, not text placement, and it stays
+until the dot union itself can be reproduced.
+
+## Filled artwork and the board edge
+
+We apply the same chord and circle passes to filled silkscreen artwork as to
+stroke polygons. The controlled `silk-arc-along`, `silk-arc-chords`, and
+`silk-arc-turns` boards exercise those passes with filled chains rather than text.
+Keeping their input chords as the final outline loses the measured circular edges.
+
+We clip silkscreen at the board outline. On `silk-rule-radius-10`, the 0.2 mm
+stroke of the quarter circle centered at (110, 110) reaches page Y = 99.9 mm,
+while the board starts at Y = 100 mm. The reference retains a straight boundary
+at Y = 100 mm. The 0.100 mm discrepancy comes from the overhanging stroke,
+not a special rule for 10 mm circles. The radius-5 control stays inside the board.
+
+These probes have no mask layers. We measure a core top of 1.53 mm and a flat
+silkscreen face at Z = 1.605 mm. The default stack calculation must subtract
+only the mask sheets present in the file. Subtracting two absent 0.01 mm masks
+instead places the ink at 1.585 mm. Both sheets have zero thickness, but their
+absolute heights differ by 0.020 mm; the height comparison correctly reports it.

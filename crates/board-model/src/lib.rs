@@ -11,7 +11,14 @@
 //!
 //! All lengths are millimeters, all angles degrees, counter-clockwise, Y up.
 
+mod layer_mapping;
 mod mask_opening;
+mod pad_mapping;
+pub use layer_mapping::LayerMap;
+pub use pad_mapping::map_pad_roles;
+
+/// Resource checks for untrusted serialized input.
+pub mod input_limits;
 
 /// The largest board file this module will open, in bytes. Anything bigger is refused up front.
 pub const MAX_INPUT_BYTES: usize = 256 << 20;
@@ -494,6 +501,13 @@ pub enum CopperItem {
 /// `side` say which layer it is. `owner` is the designator of the component it belongs to, if any.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Graphic {
+    /// One open stroked path. Keep its pieces together through outline preparation.
+    Path {
+        layer: usize,
+        contour: Contour,
+        width: f64,
+        owner: Option<String>,
+    },
     /// A filled area minus its holes, in board coordinates, with either winding.
     Area {
         layer: usize,
@@ -521,11 +535,28 @@ pub enum Graphic {
     },
 }
 
+/// A filled backing shared by text and other ink.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextKnockout {
+    pub bounds: Contour,
+    pub holes: Vec<Contour>,
+    pub margin: f64,
+}
+
 /// Text on a layer (silkscreen labels, copper text).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Text {
     /// Draw the glyphs as openings in a filled text box (inverted silkscreen).
     pub knockout: bool,
+    /// How far a knockout text's box reaches past its letters' ink on each side, in mm, when
+    /// the file says (Altium's inverted text margin); `None` takes
+    /// `knockout_shape`'s margin, else KiCad's own.
+    pub knockout_margin: Option<f64>,
+    /// Additional ink cut out with the glyphs, its minimum backing bounds, and
+    /// the backing margin in millimeters. All contours use board coordinates.
+    pub knockout_shape: Option<TextKnockout>,
+    /// Explicit background in board coordinates for inverted text. None fits the glyph bounds.
+    pub knockout_frame: Option<Contour>,
     pub layer: usize,
     pub at: Point,
     pub content: String,
@@ -541,6 +572,10 @@ pub struct Text {
     /// always uses its font's line height and ignores this). KiCad texts set it
     /// ([`KICAD_LINE_PITCH`]).
     pub line_pitch: Option<f64>,
+    /// Available line width of a text frame or text box, in mm, after frame margins.
+    /// Wrapping uses the selected font after text variables have been expanded.
+    /// Words wider than this overflow intact; `None` keeps only explicit line breaks.
+    pub wrap_width: Option<f64>,
     /// Where its letter shapes come from.
     pub font: TextFont,
     /// The component it belongs to, as an index into [`Board::components`], for a text that is
@@ -875,7 +910,8 @@ pub struct EmbeddedModel {
     pub id: String,
     /// The model's file name as the board gives it, e.g. "box-1608.step".
     pub name: String,
-    /// The STEP file itself.
+    /// The unpacked file bytes (usually STEP; the package writer negotiates other formats).
+    /// The historical field name is retained for compatibility.
     pub step: Vec<u8>,
 }
 
@@ -968,6 +1004,13 @@ pub trait InputFormat {
     fn detect(&self, head: &[u8], extension: Option<&str>) -> Detection;
     /// Reads the whole file into the neutral model.
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError>;
+    /// Reads with explicit layer roles. Readers that cannot retain the requested layers refuse them.
+    fn read_mapped(&self, bytes: &[u8], mapping: &LayerMap) -> Result<ReadOutcome, ReadError> {
+        if !mapping.0.is_empty() {
+            return Err(ReadError::NotYet("layer mapping for this format".into()));
+        }
+        self.read(bytes)
+    }
     /// This format's checksum of a model file, to compare with a linked model's
     /// [`ModelSource::External`] `checksum`. `None` for a format that keeps none.
     fn model_checksum(&self, _file: &[u8]) -> Option<u32> {

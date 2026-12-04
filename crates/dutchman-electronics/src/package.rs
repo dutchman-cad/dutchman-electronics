@@ -1,8 +1,9 @@
 //! `read <file> --out <dir> --json`: a board file into a placed-parts package
 //! (`dutchman.parts/1`, dutchman-cad/dutchman#1005) that Dutchman writes into SolidCraft.
 //!
-//! The package is a folder of STEP files plus a small manifest printed on stdout:
+//! The package is a folder of model files (STEP by default) plus a manifest printed on stdout:
 //! - `models`: each geometry file once, `{id, file}` (file names relative to the folder),
+//!   with `format` for a negotiated non-STEP file; absent means STEP,
 //! - `parts`: placed instances, `{name, model, transform, notes}`; `name` is the stable
 //!   identity (the board itself is `Board`, each component its designator),
 //! - `overlays`: copper, silkscreen and solder mask as flat areas on the board's faces (see
@@ -26,6 +27,7 @@ use board_model::{
 use serde_json::{json, Value};
 
 use crate::colors::{hex, pad_look, BOARD_COLOR, BOARD_FINISH, BODY_FINISH, TSCIRCUIT_EDGE_COLOR};
+pub use crate::model_format::AcceptModels;
 pub use crate::standard::Bodies;
 use crate::standard::{Recognizer, Standard};
 
@@ -495,6 +497,7 @@ fn read_board(
     path: &Path,
     bytes: &[u8],
     parameters: &[(String, String)],
+    entry: Option<&str>,
 ) -> Result<board_model::ReadOutcome, String> {
     #[cfg(feature = "kicad")]
     if format.id() == board_model::InputFormat::id(&kicad_pcb::KiCad) {
@@ -507,7 +510,12 @@ fn read_board(
         };
         return kicad_pcb::read_for_step(bytes, &variables).map_err(|e| e.to_string());
     }
-    let _ = (path, parameters);
+    // A Gerber set is the folder of the file given, or a ZIP: its other files are gathered here.
+    #[cfg(feature = "gerber")]
+    if format.id() == board_model::InputFormat::id(&gerber::Gerber) {
+        return crate::gerber_set::read(path, bytes, entry);
+    }
+    let _ = (path, parameters, entry);
     format.read(bytes).map_err(|e| e.to_string())
 }
 
@@ -735,6 +743,12 @@ pub struct Selection<'a> {
     /// Whether solder mask follows copper relief.
     pub mask: crate::overlay::Mask,
     pub accept: Accept,
+    /// Additional model formats the loader converts.
+    pub accept_models: AcceptModels,
+    /// Explicit board-layer roles; empty preserves the reader defaults.
+    pub layer_map: Option<&'a board_model::LayerMap>,
+    /// For a ZIP of Gerber fab outputs: the file inside it to enter the set by (`--entry`).
+    pub entry: Option<&'a str>,
     pub variant: Option<&'a str>,
     pub variants: &'a [board_model::Variant],
     /// Where the 3D models a tscircuit board links by URL come from. `None` downloads nothing
@@ -756,7 +770,38 @@ pub fn build_selected(
     let head = bytes.get(..bytes.len().min(4096)).unwrap_or_default();
     let format = crate::detect(head, extension.as_deref())
         .ok_or_else(|| "not a board file this module reads".to_string())?;
-    let mut outcome = read_board(format.as_ref(), path, bytes, parameters)?;
+    if let (Some(name), false) = (selection.entry, crate::is_zip(head)) {
+        return Err(format!(
+            "--entry {name} picks a file inside a ZIP, but {} is not a ZIP",
+            path.display()
+        ));
+    }
+    let mut outcome = if let Some(mapping) = selection.layer_map {
+        #[cfg(feature = "kicad")]
+        if format.id() == "kicad_pcb" {
+            let variables = kicad_pcb::Variables {
+                file_name: path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(str::to_string),
+                project: parameters.to_vec(),
+            };
+            kicad_pcb::read_for_step_mapped(bytes, &variables, mapping)
+                .map_err(|e| e.to_string())?
+        } else {
+            format
+                .read_mapped(bytes, mapping)
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(not(feature = "kicad"))]
+        {
+            format
+                .read_mapped(bytes, mapping)
+                .map_err(|e| e.to_string())?
+        }
+    } else {
+        read_board(format.as_ref(), path, bytes, parameters, selection.entry)?
+    };
     if !selection.variants.is_empty() {
         outcome.board.variants = selection.variants.to_vec();
     }
@@ -972,12 +1017,13 @@ fn build_outcome_selected(
         let recognizer = Recognizer::new(&board)
             .with_tscircuit(format.id() == "tscircuit_circuit_json")
             .with_kicad(format.id() == "kicad_pcb");
-        let mut placed = components_with(
+        let mut placed = components_accepting(
             &board.components,
             &outcome.models,
             step.thickness,
             &board.free_models,
             Some((&recognizer, bodies)),
+            (MAX_BODIES, selection.accept_models),
         );
         if let Some(stack) = &board.stack {
             for part in &mut placed.parts {
@@ -995,12 +1041,13 @@ fn build_outcome_selected(
                 }
             }
         }
-        models.extend(
-            placed
-                .models
-                .iter()
-                .map(|(id, file, _)| json!({ "id": id, "file": file })),
-        );
+        models.extend(placed.models.iter().map(|(id, file, _)| {
+            let mut entry = json!({ "id": id, "file": file });
+            if let (Some(format), Some(map)) = (placed.formats.get(id), entry.as_object_mut()) {
+                map.insert("format".into(), json!(format));
+            }
+            entry
+        }));
         files.extend(
             placed
                 .models
@@ -1178,7 +1225,7 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
             s.inset(PLATING_THICKNESS).map_or(0.0, |b| b.width() / 2.0)
         });
         if room <= board_step::TOLERANCE || list.len() >= board_step::MAX_TUBES {
-            left_out = left_out.saturating_add(hole.also.saturating_add(1));
+            left_out = left_out.saturating_add(hole.plated_count);
             continue;
         }
         list.push(board_step::Tube {
@@ -1195,10 +1242,12 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
             .iter()
             .all(|(_, radius)| radius - PLATING_THICKNESS > board_step::TOLERANCE);
         if !lined || list.len().saturating_add(unions.len()) >= board_step::MAX_TUBES {
-            left_out = left_out.saturating_add(merged.circles.len().saturating_add(merged.also));
+            left_out = left_out.saturating_add(merged.plated_count);
             continue;
         }
         let tube = board_step::UnionTube {
+            outline: merged.outline.clone(),
+            islands: merged.islands.clone(),
             circles: merged.circles.clone(),
             wall: PLATING_THICKNESS,
             span: merged.span,
@@ -1213,7 +1262,7 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
         )
         .is_err()
         {
-            left_out = left_out.saturating_add(merged.circles.len().saturating_add(merged.also));
+            left_out = left_out.saturating_add(merged.plated_count);
             continue;
         }
         unions.push(tube);
@@ -1237,11 +1286,23 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
             ),
         }));
     }
-    if list.is_empty() && unions.is_empty() {
+    if list.is_empty() && unions.is_empty() && !step.edge_holes.iter().any(|h| h.plated) {
         return Plating { text: None, notes };
     }
-    match board_step::tubes_and_unions(&list, &unions, 0.0, thickness, PLATING_PART) {
+    match board_step::tubes_unions_and_edges(
+        &list,
+        &unions,
+        &step.edge_holes,
+        PLATING_THICKNESS,
+        0.0,
+        thickness,
+        PLATING_PART,
+    ) {
         Ok(step) => {
+            notes.extend(step.notes.iter().map(note));
+            if step.stats.faces == 0 {
+                return Plating { text: None, notes };
+            }
             notes.push(json!({
                 "severity": "Info",
                 "message": format!(
@@ -1343,6 +1404,7 @@ fn unique_name(used: &mut std::collections::BTreeSet<String>, base: &str) -> Str
 /// What the bodies of a package share: equal bodies share one model file.
 #[derive(Default)]
 struct Models {
+    accepted: AcceptModels,
     /// Embedded model id to model id in the package.
     unpacked: std::collections::BTreeMap<String, String>,
     /// Extruded body (outline and heights) to model id.
@@ -1371,8 +1433,15 @@ fn body_model(
                 return Ok(model_id.clone());
             }
             match embedded.iter().find(|m| &m.id == id) {
-                Some(m) if crate::linked::is_step(&m.step) => {
+                Some(m)
+                    if crate::linked::is_step(&m.step)
+                        || ctx.accepted.format(&m.name, &m.step).is_some() =>
+                {
                     let model_id = format!("model-{}", placed.models.len().saturating_add(1));
+                    let extra = ctx
+                        .accepted
+                        .format(&m.name, &m.step)
+                        .filter(|_| !crate::linked::is_step(&m.step));
                     let file = match m
                         .id
                         .strip_prefix("scaled:")
@@ -1382,6 +1451,16 @@ fn body_model(
                     {
                         Some(scale) => format!("{model_id}@x{scale}.step"),
                         None => format!("{model_id}.step"),
+                    };
+                    let file = if let Some(format) = extra {
+                        placed.formats.insert(model_id.clone(), format);
+                        let suffix = match format {
+                            "parasolid_text" => "x_t",
+                            other => other,
+                        };
+                        format!("{model_id}.{suffix}")
+                    } else {
+                        file
                     };
                     placed.models.push((model_id.clone(), file, m.step.clone()));
                     ctx.unpacked.insert(m.id.clone(), model_id.clone());
@@ -1517,9 +1596,10 @@ fn body_part(
     Ok(part)
 }
 
-/// The placed components: model files `(id, file, STEP file)`, parts, and package notes.
+/// The placed components: model files `(id, file, bytes)`, parts, and package notes.
 #[derive(Default)]
 struct Placed {
+    formats: std::collections::BTreeMap<String, &'static str>,
     models: Vec<(String, String, Vec<u8>)>,
     parts: Vec<Value>,
     notes: Vec<Value>,
@@ -1592,6 +1672,7 @@ fn components(list: &[Placement], embedded: &[EmbeddedModel], thickness: f64) ->
 /// [`components`], and with `standard` (what recognizes a part's package, and which bodies are
 /// wanted) a part with no model at all gets the standard body of its package; with
 /// [`Bodies::Standard`] so does one whose model is a plain extruded body.
+#[cfg(test)]
 fn components_with(
     list: &[Placement],
     embedded: &[EmbeddedModel],
@@ -1603,6 +1684,7 @@ fn components_with(
 }
 
 /// The package body limit is supplied separately so small tests can reach it.
+#[cfg(test)]
 fn components_with_limit(
     list: &[Placement],
     embedded: &[EmbeddedModel],
@@ -1611,6 +1693,25 @@ fn components_with_limit(
     standard: Option<(&Recognizer<'_>, Bodies)>,
     max_bodies: usize,
 ) -> Placed {
+    components_accepting(
+        list,
+        embedded,
+        thickness,
+        free,
+        standard,
+        (max_bodies, AcceptModels::default()),
+    )
+}
+
+fn components_accepting(
+    list: &[Placement],
+    embedded: &[EmbeddedModel],
+    thickness: f64,
+    free: &[ModelRef],
+    standard: Option<(&Recognizer<'_>, Bodies)>,
+    limits: (usize, AcceptModels),
+) -> Placed {
+    let (max_bodies, accepted) = limits;
     let mut placed = Placed::default();
     // Equal standard bodies share their two model files.
     let mut standard_models: std::collections::BTreeMap<String, String> = Default::default();
@@ -1624,7 +1725,10 @@ fn components_with_limit(
     let mut used =
         std::collections::BTreeSet::from([BOARD_PART.to_string(), PLATING_PART.to_string()]);
     // Equal extruded bodies share one model file; so do parts naming the same embedded model.
-    let mut ctx = Models::default();
+    let mut ctx = Models {
+        accepted,
+        ..Models::default()
+    };
     let (mut no_model, mut missing, mut external, mut failed) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut bodies_placed = 0usize;
@@ -1643,9 +1747,11 @@ fn components_with_limit(
         // were not found; a plain extruded body is replaced when `--bodies standard` asks.
         let all_external = p.models.iter().all(|m| match &m.source {
             ModelSource::External { .. } => true,
-            ModelSource::Embedded { id } => !embedded
-                .iter()
-                .any(|e| &e.id == id && crate::linked::is_step(&e.step)),
+            ModelSource::Embedded { id } => !embedded.iter().any(|e| {
+                &e.id == id
+                    && (crate::linked::is_step(&e.step)
+                        || accepted.format(&e.name, &e.step).is_some())
+            }),
             _ => false,
         });
         let extruded_body = !p.models.is_empty()
@@ -1690,6 +1796,7 @@ fn components_with_limit(
                 }
             }
         }
+        let mut replacement = None;
         if let (true, Some((recognizer, _))) = (wants_standard, standard) {
             if let Some(message) = recognizer.rejection_note(p) {
                 placed
@@ -1711,15 +1818,21 @@ fn components_with_limit(
                         } else {
                             &mut recognized
                         };
-                        list.entry(found.package.clone()).or_default().push(name);
-                        record_component_status(
-                            &mut placed,
-                            p,
-                            Some("standard"),
-                            false,
-                            all_external && !p.models.is_empty(),
-                        );
-                        continue;
+                        list.entry(found.package.clone())
+                            .or_default()
+                            .push(name.clone());
+                        if !extruded_body || p.models.len() == 1 {
+                            record_component_status(
+                                &mut placed,
+                                p,
+                                Some("standard"),
+                                false,
+                                all_external && !p.models.is_empty(),
+                            );
+                            continue;
+                        }
+                        // Altium supplies the lowest body first, also for ordinary file bodies.
+                        replacement = Some(found);
                     }
                     // The file's own extruded body is better than none.
                     Err(why) if extruded_body => placed.notes.push(json!({
@@ -1751,9 +1864,13 @@ fn components_with_limit(
         if p.models.len() > MAX_BODIES_PER_PART {
             over_part.push(format!("{name} ({})", p.models.len()));
         }
-        let mut component_source = None;
-        let mut successful = 0usize;
+        let mut component_source = replacement.as_ref().map(|_| "standard");
+        let mut successful = usize::from(replacement.is_some());
         for (k, model) in p.models.iter().take(MAX_BODIES_PER_PART).enumerate() {
+            if k == 0 && replacement.is_some() {
+                bodies_placed = bodies_placed.saturating_add(1);
+                continue;
+            }
             if bodies_placed >= max_bodies {
                 total_over = total_over
                     .saturating_add(p.models.len().min(MAX_BODIES_PER_PART).saturating_sub(k));
@@ -1771,11 +1888,17 @@ fn components_with_limit(
             } else {
                 unique_name(&mut used, &format!("{name} body {}", k.saturating_add(1)))
             };
+            let source = crate::linked::model_source(model);
+            let adjusted = replacement.as_ref().and_then(|found| {
+                p.models
+                    .first()
+                    .map(|main| retained_body(model, main, found, &body_name, &mut placed.notes))
+            });
+            let model = adjusted.as_ref().unwrap_or(model);
             let outcome = body_model(&mut ctx, model, embedded, &mut placed)
                 .and_then(|id| body_part(model, &body_name, &id, &frame, group, &mut placed.notes));
             match outcome {
                 Ok(mut part) => {
-                    let source = crate::linked::model_source(model);
                     component_source.get_or_insert(source);
                     if let Some(map) = part.as_object_mut() {
                         map.insert(
@@ -2025,6 +2148,104 @@ fn generic_parts(
     Ok(())
 }
 
+/// The horizontal base and top planes of an upright extrusion in the component frame.
+/// A turn about Z preserves these planes; a tilt does not establish top-surface attachment.
+fn upright_planes(model: &ModelRef) -> Option<(f64, f64)> {
+    let ModelSource::Extruded {
+        standoff, height, ..
+    } = &model.source
+    else {
+        return None;
+    };
+    let [rx, ry, _] = model.rotation_deg;
+    let [_, _, dz] = model.offset;
+    let (base, top) = (standoff + dz, height + dz);
+    (rx == 0.0 && ry == 0.0 && base.is_finite() && top.is_finite() && top > base)
+        .then_some((base, top))
+}
+
+/// An upright body's footprint in the component frame, using the overlay contour sampler.
+fn body_footprint(model: &ModelRef) -> Option<geo::Polygon<f64>> {
+    use geo::{CoordsIter, MapCoords};
+    upright_planes(model)?;
+    let ModelSource::Extruded { outline, .. } = &model.source else {
+        return None;
+    };
+    let polygon = crate::overlay::contour(outline)?;
+    let [_, _, rz] = model.rotation_deg;
+    let [dx, dy, _] = model.offset;
+    if ![rz, dx, dy].iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let (sin, cos) = rz.to_radians().sin_cos();
+    let transformed = polygon.map_coords(|p| geo::Coord {
+        x: p.x * cos - p.y * sin + dx,
+        y: p.x * sin + p.y * cos + dy,
+    });
+    let finite = transformed
+        .coords_iter()
+        .all(|p| p.x.is_finite() && p.y.is_finite());
+    finite.then_some(transformed)
+}
+
+/// Keeps an extra body's geometry and placement, lifting only an upright body whose base
+/// matched the old upright body's top within 0.001 mm and is below the standard body's top.
+/// Both old and new footprints must overlap the extra's footprint.
+fn retained_body(
+    model: &ModelRef,
+    main: &ModelRef,
+    found: &Standard,
+    name: &str,
+    notes: &mut Vec<Value>,
+) -> ModelRef {
+    use geo::Intersects;
+    let mut kept = model.clone();
+    let footprint = body_footprint(model);
+    if let Some(footprint) = &footprint {
+        let overlaps_standard = found
+            .body
+            .iter()
+            .filter(|s| s.axis == board_step::Axis::Z)
+            .filter_map(|s| crate::overlay::contour(&s.outline))
+            .any(|outline| footprint.intersects(&outline));
+        if !overlaps_standard {
+            return kept;
+        }
+    }
+    let on_old_body = footprint
+        .as_ref()
+        .zip(body_footprint(main))
+        .is_some_and(|(extra, main)| extra.intersects(&main));
+    let top = found
+        .body
+        .iter()
+        .filter(|s| s.axis == board_step::Axis::Z)
+        .map(|s| s.from.max(s.to))
+        .filter(|z| z.is_finite())
+        .reduce(f64::max);
+    if let Some(top) = top {
+        match (upright_planes(model), upright_planes(main)) {
+            (Some((base, _)), Some((_, old_top)))
+                if on_old_body && base < top && (base - old_top).abs() <= 0.001 => {
+                let dz = model.offset[2] + (top - base);
+                if dz.is_finite() {
+                    kept.offset[2] = dz;
+                    notes.push(json!({
+                        "severity": "Info",
+                        "message": format!("{name}: lifted onto the standard body's top surface; its base was on the replaced body's top (within 0.001 mm)"),
+                    }));
+                }
+            }
+            (Some((base, _)), _) if base >= top => {}
+            _ => notes.push(json!({
+                "severity": "Degraded",
+                "message": format!("{name}: kept at its original placement; it may overlap the standard body, but attachment to the replaced body's top was not established"),
+            })),
+        }
+    }
+    kept
+}
+
 /// Adds the two models of a standard body (once for equal ones) and its two parts, the body
 /// named `name` and the leads "<name> leads" (made unique), in the component's group.
 fn standard_parts(
@@ -2145,8 +2366,18 @@ pub fn write(dir: &Path, package: &Package) -> Result<(), String> {
         put(name, contents)?;
     }
     // Last, so a folder that holds a manifest holds every file it names.
-    let manifest = serde_json::to_vec_pretty(&package.manifest).map_err(|e| e.to_string())?;
-    put(MANIFEST_FILE, &manifest)
+    // We stream the coordinate tree instead of holding another complete JSON byte buffer.
+    // Flush and close the partial file before publishing it, including on Windows.
+    use std::io::Write;
+    let target = dir.join(MANIFEST_FILE);
+    let partial = dir.join(format!(".{MANIFEST_FILE}.partial"));
+    let cannot = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", target.display());
+    let file = std::fs::File::create(&partial).map_err(|e| cannot(&e))?;
+    let mut writer = std::io::BufWriter::with_capacity(64 * 1024, file);
+    serde_json::to_writer_pretty(&mut writer, &package.manifest).map_err(|e| cannot(&e))?;
+    writer.flush().map_err(|e| cannot(&e))?;
+    drop(writer);
+    std::fs::rename(&partial, &target).map_err(|e| cannot(&e))
 }
 
 /// The failure reply.
@@ -2157,6 +2388,77 @@ pub fn error(message: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "altium")]
+    #[test]
+    fn negotiated_models_keep_bytes_and_step_placement() -> Result<(), Box<dyn std::error::Error>> {
+        use board_model::InputFormat;
+        let bytes = include_bytes!("../../altium-pcbdoc/tests/boards/one-step-resistor.PcbDoc");
+        let outcome = altium_pcbdoc::Altium.read(bytes)?;
+        let selection = Selection {
+            bodies: Bodies::File,
+            ..Selection::default()
+        };
+        let reference =
+            build_outcome_selected(outcome.clone(), &altium_pcbdoc::Altium, "test", &selection)?;
+        // Synthetic signatures test only the package contract, not new Altium layouts.
+        let mut iges = vec![b' '; 80];
+        iges[72..80].copy_from_slice(b"S      1");
+        for (name, format, data) in [
+            (
+                "box.SLDPRT",
+                "sldprt",
+                vec![0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1],
+            ),
+            ("box.IGS", "iges", iges),
+            (
+                "box.X_T",
+                "parasolid_text",
+                b"**ABCDEFGHIJKLMNOPQRSTUVWXYZ".to_vec(),
+            ),
+        ] {
+            let mut modified = outcome.clone();
+            modified.models[0].name = name.into();
+            modified.models[0].step = data.clone();
+            let legacy = components(&modified.board.components, &modified.models, 1.6);
+            assert!(legacy.parts.is_empty());
+            assert!(legacy.notes.iter().any(|n| n["severity"] == "Dropped"
+                && n["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("not a STEP file")));
+            let mut accepted = AcceptModels::default();
+            accepted.accept(format)?;
+            let negotiated = Selection {
+                accept_models: accepted,
+                bodies: Bodies::File,
+                ..Selection::default()
+            };
+            let pkg =
+                build_outcome_selected(modified, &altium_pcbdoc::Altium, "test", &negotiated)?;
+            assert_eq!(pkg.manifest["parts"], reference.manifest["parts"]);
+            let entry = pkg.manifest["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["format"] == format)
+                .unwrap();
+            assert_eq!(
+                pkg.files
+                    .iter()
+                    .find(|(file, _)| file == entry["file"].as_str().unwrap())
+                    .unwrap()
+                    .1,
+                data
+            );
+            assert!(reference.manifest["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|m| m.get("format").is_none()));
+        }
+        Ok(())
+    }
 
     #[test]
     fn saved_version_survives_a_cut_utf8_character() {
@@ -3716,9 +4018,155 @@ mod tests {
             at: Point { x, y: 1.0 },
             radius,
             plated,
+            plated_count: usize::from(plated),
             span: None,
             also: 0,
             shape: None,
+        }
+    }
+
+    #[cfg(feature = "kicad")]
+    #[test]
+    fn castellated_fixture_has_four_partial_tubes_and_clipped_copper() {
+        let bytes = include_bytes!("../../kicad-pcb/tests/boards/k10-castellated.kicad_pcb");
+        let package = build(
+            Path::new("castellated.kicad_pcb"),
+            bytes,
+            &[],
+            &[],
+            crate::overlay::Copper::Outer,
+        )
+        .unwrap();
+        let plating = &package
+            .files
+            .iter()
+            .find(|(name, _)| name == "plating.step")
+            .unwrap()
+            .1;
+        assert_eq!(
+            std::str::from_utf8(plating)
+                .unwrap()
+                .matches("MANIFOLD_SOLID_BREP(")
+                .count(),
+            4
+        );
+        let notes = package.manifest["notes"].as_array().unwrap();
+        assert!(
+            !notes.iter().any(|n| n["severity"] == "Dropped"
+                && (n["message"].as_str().unwrap().contains("drilled hole")
+                    || n["message"].as_str().unwrap().contains("edge-hole plating"))),
+            "{notes:?}"
+        );
+        let ring_area = |ring: &Value| {
+            let points = ring.as_array().unwrap();
+            points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .map(|(a, b)| {
+                    a[0].as_f64().unwrap() * b[1].as_f64().unwrap()
+                        - b[0].as_f64().unwrap() * a[1].as_f64().unwrap()
+                })
+                .sum::<f64>()
+                / 2.0
+        };
+        // Integrate each annotated arc instead of treating its interior samples as lines.
+        let exact_ring = |ring: &Value, arcs: &Value| {
+            let points = ring.as_array().unwrap();
+            let mut exact = ring_area(ring);
+            let mut sampled_bound = 0.0;
+            for arc in arcs.as_array().into_iter().flatten() {
+                let from = arc["from"].as_u64().unwrap() as usize;
+                let to = arc["to"].as_u64().unwrap() as usize;
+                let center = [
+                    arc["center"][0].as_f64().unwrap(),
+                    arc["center"][1].as_f64().unwrap(),
+                ];
+                let radius = arc["radius"].as_f64().unwrap();
+                let direction = if arc["ccw"].as_bool().unwrap() {
+                    1.0
+                } else {
+                    -1.0
+                };
+                let relative = |i: usize| {
+                    let p = &points[i];
+                    let v = [
+                        p[0].as_f64().unwrap() - center[0],
+                        p[1].as_f64().unwrap() - center[1],
+                    ];
+                    assert!((v[0].hypot(v[1]) - radius).abs() < 2e-6);
+                    v
+                };
+                let mut i = from;
+                let mut sweep = 0.0;
+                let mut chord_fan = 0.0;
+                let mut max_angle = 0.0_f64;
+                loop {
+                    let j = (i + 1) % points.len();
+                    let (a, b) = (relative(i), relative(j));
+                    let cross = a[0] * b[1] - a[1] * b[0];
+                    let angle = direction * cross.atan2(a[0] * b[0] + a[1] * b[1]);
+                    assert!(angle > 0.0 && angle < std::f64::consts::PI);
+                    let sagitta = radius * (1.0 - (angle / 2.0).cos());
+                    assert!(sagitta <= 0.02, "interior chord exceeds README tolerance");
+                    max_angle = max_angle.max(2.0 * (1.0 - sagitta / radius).acos());
+                    sweep += angle;
+                    chord_fan += cross / 2.0;
+                    i = j;
+                    if i == to {
+                        break;
+                    }
+                    assert!(sweep < 2.0 * std::f64::consts::PI);
+                }
+                exact += direction * radius * radius * sweep / 2.0 - chord_fan;
+                // For sagitta h, a chord subtends alpha = 2*acos(1-h/r).
+                // Its missing circular segment has area r^2*(alpha-sin(alpha))/2.
+                // Since 1-sin(alpha)/alpha increases on (0, pi), the largest
+                // sagitta on this arc bounds the sum by r^2*sweep/2 times
+                // (1-sin(alpha_max)/alpha_max). Sum absolute errors: convex
+                // and concave arc errors can cancel in the shoelace area.
+                sampled_bound +=
+                    radius * radius * sweep / 2.0 * (1.0 - max_angle.sin() / max_angle);
+            }
+            (exact, sampled_bound)
+        };
+        for side in ["top", "bottom"] {
+            // README: four half annuli, 4*pi*(0.8^2 - (0.5-0.025)^2)/2.
+            // KiCad's STEP keeps full pads outside the board: 1.3017924293 mm2
+            // each. Only their on-board halves total 2.6035848586 mm2
+            // (export rounding); this expectation checks our clipped policy.
+            let overlays = package.manifest["overlays"].as_array().unwrap();
+            let (mut sampled, mut exact, mut bound) = (0.0, 0.0, 0.0);
+            let areas: Vec<_> = overlays
+                .iter()
+                .filter(|o| o["name"] == format!("Copper {side}"))
+                .flat_map(|o| o["areas"].as_array().unwrap())
+                .collect();
+            assert_eq!(areas.len(), 4);
+            for a in areas {
+                for point in a["outer"].as_array().unwrap() {
+                    assert!(point[1].as_f64().unwrap() <= -100.0 + 1e-6);
+                }
+                let holes = a["holes"].as_array().unwrap();
+                let (ring_exact, ring_bound) = exact_ring(&a["outer"], &a["outer_arcs"]);
+                sampled += ring_area(&a["outer"]);
+                exact += ring_exact;
+                bound += ring_bound;
+                for (i, hole) in holes.iter().enumerate() {
+                    let (ring_exact, ring_bound) = exact_ring(hole, &a["holes_arcs"][i]);
+                    sampled += ring_area(hole);
+                    exact += ring_exact;
+                    bound += ring_bound;
+                }
+            }
+            assert!(
+                (exact - 0.82875 * std::f64::consts::PI).abs() < 0.001,
+                "{side}: exact {exact}"
+            );
+            // 1e-8 mm2 covers the serialized 1 nm coordinate grid and summation.
+            assert!(
+                (sampled - exact).abs() <= bound + 1e-8,
+                "{side}: sampled {sampled}, exact {exact}, bound {bound}"
+            );
         }
     }
 
@@ -3731,6 +4179,7 @@ mod tests {
             thickness: 1.6,
             holes,
             merged: Vec::new(),
+            edge_holes: Vec::new(),
         }
     }
 
@@ -3761,10 +4210,8 @@ mod tests {
                     .unwrap()
                     .contains("2 overlapping drilled hole(s)")
         }));
-        assert!(notes
-            .iter()
-            .any(|n| n["severity"] == "Dropped"
-                && n["message"].as_str().unwrap().contains("board edge")));
+        assert!(notes.iter().any(|n| n["severity"] == "Dropped"
+            && n["message"].as_str().unwrap().contains("edge-hole plating")));
     }
 
     #[test]
@@ -3829,6 +4276,9 @@ mod tests {
 
         // A union whose outline cannot be lined leaves both usable tubes intact.
         step.merged.push(board_step::MergedHole {
+            outline: None,
+            islands: vec![],
+            plated_count: 2,
             circles: vec![
                 (Point { x: 15.0, y: 5.0 }, 0.5),
                 (
@@ -3891,6 +4341,8 @@ mod tests {
     fn unlined_contained_drills_are_all_counted() {
         let mut small = cut(1.0, 0.025, true);
         small.also = 2;
+        // The outer drill and both contained drills are plated.
+        small.plated_count = 3;
         let p = plating(&Board::default(), &solid_with(vec![small]));
         assert!(p.text.is_none());
         assert!(p.notes[0]["message"]
@@ -3912,7 +4364,7 @@ mod tests {
         };
         // A 20 x 10 board with a 4 x 4 cutout from (8, 3). Via 1 is clear; via 2 touches the
         // board edge (its center is 0.1 from x = 0, less than its 0.25 radius); via 3 is inside
-        // the cutout. board-step cuts only the first, so only it is plated.
+        // the cutout. We cut and plate the first two; the third stays reported.
         let board = Board {
             thickness: Some(1.6),
             outline: Outline {
@@ -3926,22 +4378,22 @@ mod tests {
         assert_eq!(step.holes.len(), 1);
         let p = plating(&board, &step);
         let text = p.text.unwrap();
-        assert_eq!(text.matches("MANIFOLD_SOLID_BREP(").count(), 1);
+        assert_eq!(text.matches("MANIFOLD_SOLID_BREP(").count(), 2);
         let said = p.notes.iter().any(|n| {
             n["severity"] == "Dropped"
                 && n["message"]
-                    == "2 plated drilled hole(s) were not cut into the board, so have no plating"
+                    == "1 plated drilled hole(s) were not cut into the board, so have no plating"
         });
         assert!(said, "{:?}", p.notes);
-        // A board whose only plated hole is not cut has no plating at all.
+        // An edge-only plated board still gets its partial tube.
         let edge = Board {
             copper: vec![via(0.1, 5.0)],
             ..board
         };
         let step = board_step::write(&edge, "t").unwrap();
         let p = plating(&edge, &step);
-        assert!(p.text.is_none());
-        assert_eq!(p.notes.len(), 1);
+        assert_eq!(p.text.unwrap().matches("MANIFOLD_SOLID_BREP(").count(), 1);
+        assert!(p.notes.iter().all(|n| n["severity"] != "Dropped"));
     }
 
     /// The bounding box of an overlay's outer rings: (min x, min y, max x, max y).
@@ -3985,11 +4437,10 @@ mod tests {
             assert!(degraded, "{board}: {}", m["notes"]);
             overlay_bounds(&o)
         };
-        // The Default stroke font keeps Altium's character advance, so a text's width follows
-        // Altium's bounding rectangle (README.txt: one-text x 9.800 to 17.531, one-rotated-text
-        // y 14.800 to 20.532, one-bottom-text x 34.468 to 40.200). Altium's rectangle reaches a
-        // pen width beyond the strokes and its letters are narrower than Hershey's, so ours may
-        // differ by a few tenths of a millimeter; the old proportional spacing was 0.5 off.
+        // The Default stroke font keeps Altium's grid, so a text starts its ink at the position
+        // and its width follows Altium's bounding rectangle (README.txt: one-text x 9.800 to
+        // 17.531, one-rotated-text y 14.800 to 20.532, one-bottom-text x 34.468 to 40.200).
+        // Altium's rectangle reaches a pen width beyond the strokes, our overlay half a pen.
         let wide = |a: f64, b: f64| (a - b).abs() < 0.4;
         // "TEST" at (10, 10): runs right from x 10.
         let (x0, y0, x1, y1) = silk("one-text", "Silkscreen top");
@@ -3998,11 +4449,11 @@ mod tests {
         // "ROT" at (25, 15), turned 90 degrees: runs up from y 15, capitals left of x 25.
         let (x0, y0, x1, y1) = silk("one-rotated-text", "Silkscreen top");
         assert!(near(x0, 22.9) && near(x1, 25.1), "{x0} {x1}");
-        assert!(y0 > 15.0 && wide(y1, 20.532), "{y0} {y1}");
+        assert!(near(y0, 14.9) && wide(y1, 20.532), "{y0} {y1}");
         // "BOT" at (40, 10), mirrored on the bottom: runs left from x 40.
         let (x0, y0, x1, y1) = silk("one-bottom-text", "Silkscreen bottom");
         assert!(near(y0, 9.9) && near(y1, 12.1), "{y0} {y1}");
-        assert!(x1 < 40.0 && wide(x0, 34.468), "{x0} {x1}");
+        assert!(near(x1, 40.1) && wide(x0, 34.468), "{x0} {x1}");
     }
 
     #[cfg(feature = "altium")]
@@ -4431,6 +4882,172 @@ mod tests {
             assert!(file.ends_with(".step"));
             assert!(bytes.starts_with(b"ISO-10303-21"));
         }
+    }
+
+    #[test]
+    fn standard_qfn_keeps_its_dot_and_only_lifts_a_top_attached_dot() {
+        // Original neutral-model fixture: QFN-24, 4 x 4 mm prism, 0.4 mm white dot.
+        // Standard QFN geometry ends at z = 0.85. Exercise unchanged, lifted,
+        // detached, and already-higher dots on rotated parts on both board sides.
+        for side in [Side::Top, Side::Bottom] {
+            for (old_top, base, expected, warning, dx) in [
+                (0.9, 0.9, 0.9, false, 0.2),
+                (0.6, 0.6, 0.85, false, 0.2),
+                (0.6, 0.6005, 0.85, false, 0.2),
+                (0.6, 0.65, 0.65, true, 0.2),
+                (0.6, 1.1, 1.1, false, 0.2),
+                (0.6, 0.6, 0.6, false, 10.0),
+            ] {
+                let mut p = part("U1", 12.0, 9.0, 90.0, side);
+                p.footprint = "QFN-24".into();
+                p.models[0].source = ModelSource::Extruded {
+                    outline: rect(-2.0, -2.0, 2.0, 2.0),
+                    standoff: 0.1,
+                    height: old_top - 0.1,
+                };
+                p.models[0].offset[2] = 0.1;
+                let mut dot = p.models[0].clone();
+                dot.source = ModelSource::Extruded {
+                    outline: Contour {
+                        segments: vec![Segment::Arc {
+                            center: Point { x: -1.4, y: 1.4 },
+                            radius: 0.2,
+                            start_deg: 0.0,
+                            end_deg: 0.0,
+                            clockwise: false,
+                        }],
+                    },
+                    standoff: 0.0,
+                    height: 0.05,
+                };
+                dot.offset = [dx, -0.1, base];
+                dot.rotation_deg[2] = 30.0;
+                dot.color = Some(board_model::Color {
+                    r: 255,
+                    g: 255,
+                    b: 255,
+                    opacity: Some(0.8),
+                });
+                p.models.push(dot);
+                let frame = part_frame(&p, 1.6);
+                let mut copper = Vec::new();
+                for i in 0..6 {
+                    let along = (f64::from(i) - 2.5) * 0.5;
+                    for (x, y, w, h) in [
+                        (-2.0, along, 0.6, 0.25),
+                        (2.0, along, 0.6, 0.25),
+                        (along, -2.0, 0.25, 0.6),
+                        (along, 2.0, 0.25, 0.6),
+                    ] {
+                        let at = apply(&json!(frame), [x, y, 0.0]);
+                        let mut pad = smd_pad("U1", at[0], at[1]);
+                        if let CopperItem::Pad {
+                            size_x,
+                            size_y,
+                            rotation_deg,
+                            ..
+                        } = &mut pad
+                        {
+                            *size_x = w;
+                            *size_y = h;
+                            *rotation_deg = 90.0;
+                        }
+                        copper.push(pad);
+                    }
+                }
+                let board = Board {
+                    components: vec![p],
+                    copper,
+                    ..Board::default()
+                };
+                let recognizer = Recognizer::new(&board);
+                let run = |mode| {
+                    components_with(&board.components, &[], 1.6, &[], Some((&recognizer, mode)))
+                };
+                let file = run(Bodies::File);
+                let standard = run(Bodies::Standard);
+                assert_eq!(names(&file), ["U1", "U1 body 2"]);
+                assert_eq!(names(&standard), ["U1", "U1 leads", "U1 body 2"]);
+                assert_eq!(standard.sources.get("standard"), Some(&1));
+                assert_eq!(file.sources.get("board"), Some(&1));
+                assert!(standard.missing_models.is_empty());
+                let extra = standard.parts.last().unwrap();
+                assert_eq!(extra["model_source"], "board");
+                assert_eq!(extra["model_source"], file.parts[1]["model_source"]);
+                assert_eq!(extra["color"], "#ffffff");
+                assert_eq!(extra["opacity"], 0.8);
+                assert_eq!(extra["group"], file.parts[1]["group"]);
+                let spot = apply(&extra["transform"], [0.0, 0.0, 0.0]);
+                let want = apply(&json!(frame), [dx, -0.1, expected]);
+                assert!(close(spot, want), "{spot:?} != {want:?}");
+                let geometry = |placed: &Placed, part: &Value| {
+                    let id = part["model"].as_str().unwrap();
+                    let (_, _, bytes) = placed
+                        .models
+                        .iter()
+                        .find(|(model, _, _)| model == id)
+                        .unwrap();
+                    String::from_utf8(bytes.clone())
+                        .unwrap()
+                        .replace(id, "same-model")
+                };
+                assert_eq!(geometry(&standard, extra), geometry(&file, &file.parts[1]));
+                assert_eq!(
+                    standard.notes.iter().any(|n| n["severity"] == "Degraded"),
+                    warning
+                );
+                if base == expected {
+                    assert_eq!(extra["transform"], file.parts[1]["transform"]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_dot_beside_the_old_body_is_not_treated_as_top_attached() {
+        let mut p = part("R1", 0.0, 0.0, 0.0, Side::Top);
+        let board = Board {
+            components: vec![p.clone()],
+            copper: vec![smd_pad("R1", -0.8, 0.0), smd_pad("R1", 0.8, 0.0)],
+            ..Board::default()
+        };
+        let found = Recognizer::new(&board).recognize(&p).unwrap();
+        p.models[0].source = ModelSource::Extruded {
+            outline: rect(4.0, 4.0, 5.0, 5.0),
+            standoff: 0.0,
+            height: 0.1,
+        };
+        let mut extra = p.models[0].clone();
+        extra.source = ModelSource::Extruded {
+            outline: rect(-0.1, -0.1, 0.1, 0.1),
+            standoff: 0.1,
+            height: 0.15,
+        };
+        let mut notes = Vec::new();
+        assert_eq!(
+            retained_body(&extra, &p.models[0], &found, "extra", &mut notes),
+            extra
+        );
+        assert_eq!(notes[0]["severity"], "Degraded");
+    }
+
+    #[test]
+    fn tilted_extras_are_kept_without_guessing_top_attachment() {
+        let p = part("R1", 0.0, 0.0, 0.0, Side::Top);
+        let board = Board {
+            components: vec![p.clone()],
+            copper: vec![smd_pad("R1", -0.8, 0.0), smd_pad("R1", 0.8, 0.0)],
+            ..Board::default()
+        };
+        let found = Recognizer::new(&board).recognize(&p).unwrap();
+        let mut extra = p.models[0].clone();
+        extra.rotation_deg[0] = 45.0;
+        let mut notes = Vec::new();
+        assert_eq!(
+            retained_body(&extra, &p.models[0], &found, "extra", &mut notes),
+            extra
+        );
+        assert_eq!(notes[0]["severity"], "Degraded");
     }
 
     #[test]
@@ -4886,7 +5503,7 @@ mod base_manifest_regression {
             .join("../altium-pcbdoc/tests/boards/one-resistor.PcbDoc");
         let bytes = std::fs::read(&path).unwrap();
         let format = altium_pcbdoc::Altium;
-        let mut outcome = read_board(&format, &path, &bytes, &[]).unwrap();
+        let mut outcome = read_board(&format, &path, &bytes, &[], None).unwrap();
         assert!(outcome.board.variants.is_empty());
         assert!(!outcome.board.components.is_empty());
         assert!(outcome.board.components.iter().all(|p| p.fitted));
@@ -5501,6 +6118,35 @@ mod tscircuit_look_tests {
         assert_eq!(asked.get(), 2);
         assert_eq!(none.manifest["model_sources"]["standard"], 3);
         let _ = std::fs::remove_dir_all(dir);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod streaming_tests {
+    use super::*;
+
+    #[test]
+    fn streamed_manifest_keeps_pretty_bytes_and_publishes_last(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("de-streaming-{}", std::process::id()));
+        let package = Package {
+            manifest: json!({"text": "line\n\"escaped\" μ", "coordinates": (0..8192).map(|i| [f64::from(i) / 3.0, -f64::from(i)]).collect::<Vec<_>>(), "empty": [], "optional": null}),
+            files: vec![("board.step".into(), b"test solid".to_vec())],
+        };
+        let expected = serde_json::to_vec_pretty(&package.manifest)?;
+        let result = write(&dir, &package).and_then(|()| {
+            let bytes = std::fs::read(dir.join(MANIFEST_FILE)).map_err(|e| e.to_string())?;
+            assert_eq!(bytes, expected);
+            assert_eq!(
+                std::fs::read(dir.join("board.step")).map_err(|e| e.to_string())?,
+                b"test solid"
+            );
+            assert!(!dir.join(".manifest.json.partial").exists());
+            Ok(())
+        });
+        std::fs::remove_dir_all(&dir)?;
+        result?;
         Ok(())
     }
 }

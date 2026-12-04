@@ -1,10 +1,24 @@
 # kicad-pcb
 
-Reads KiCad `.kicad_pcb` boards (KiCad 9 and 10) into the neutral board model in `board-model`.
-No Dutchman dependencies; the only dependency is `board-model`.
+Reads KiCad `.kicad_pcb` boards (KiCad 6 through 10) into the neutral board model in `board-model`.
+No Dutchman dependencies; the reader fills the neutral `board-model` types.
 
-An older file (before KiCad 9, file version 20241229) is not guessed at: the reader returns an
-empty board with a `Dropped` note that says to open and save the file in KiCad 9 or later.
+Supported `(version N)` headers range from `20211014` through `20260206`, inclusive:
+KiCad 6 (`20211014`), 7 (`20221018`), 8 (`20240108`), 9 (`20241229`), and
+10 (`20260206`). The header, rather than the optional generator label, decides support.
+Missing and duplicate headers return `ReadError::Invalid`. A non-numeric, earlier or later
+version returns an empty board with one Dropped note that names the version. Open and
+save an unsupported board in a supported
+KiCad release before converting it. Legacy `.brd` and pre-6 syntax are not supported.
+
+The original hand-written `older-k6-` through `older-k9-` probes cover graphic `width`
+versus `stroke`, `fp_text` reference/value versus `property`, `tstamp` versus `uuid`,
+old layer numbering with canonical names and display aliases, through-hole pads, board
+text, and saved zone fills whose layer is inherited from the zone. The compatibility
+test compares their complete board models against their KiCad 10 upgrades, allowing
+only item ordering to differ. This covers these syntaxes, not every historical feature.
+Previously pre-9 headers returned an empty board with a Dropped note, and future headers
+were accepted without a limit.
 
 ## What it reads
 
@@ -22,20 +36,16 @@ empty board with a `Dropped` note that says to open and save the file in KiCad 9
 
 Everything else is a note: keep-out zones, zones without a saved fill, dimensions, text boxes,
 drawings on layers other than silkscreen, copper and `Edge.Cuts`, extra model references, model
-scales other than 1, filled silkscreen shapes (drawn as outlines), and so on. External 3D model
+scales other than 1, and so on. Filled silkscreen shapes retain their fill. External 3D model
 files are named in an `Info` note, like Altium's external models.
 
-Texts: KiCad places a text by its justification (centered unless `left`/`right`, `top`/`bottom`
-say otherwise; each line is justified on its own). The reader does not move the text: it keeps the
-anchor point and carries the justification in `Text.anchor`, in the text's own frame (so on the
-bottom side, `left` is the end the mirrored letters start from). The overlay resolves it from the
-glyphs it draws: horizontally by each line's advance width, vertically by KiCad's text box (see
-`board_model::TextAnchor`; the box, the line pitch of 1.61 heights and the side gap were fitted
-to KiCad's own Gerber export of the `text-justify` board, `tests/gerber/text-justify-*`, against
-the Roman Simplex shapes we draw, so they also absorb the difference between those shapes and
-KiCad's on the letters used, "HIH"). KiCad's
-stroke font is drawn in the Roman Simplex shapes at their own advances (`StrokeFont::KiCad`), and a
-pen wider than a quarter of the text's height is cut to that, as the export shows.
+Texts keep their saved anchor and justification in the neutral model. KiCad
+stroke text uses the CC0 newstroke glyph data from its author's distribution,
+with placement derived from our test boards and KiCad exports. Embedded
+TrueType text uses measured fixed-size hinting, advances, and synthetic oblique
+rules. See [text metrics](../../docs/kicad-text-metrics.md),
+[STEP outline rules](../../docs/kicad-step-outline.md), and
+[font probes](../../docs/kicad-embedded-font-probes.md) for evidence and limits.
 
 ## What is not exact
 
@@ -49,21 +59,14 @@ pen wider than a quarter of the text's height is cut to that, as the export show
 - Numbers beyond 100 m for a position or 10 m for a size make the item holding them unreadable
   (dropped with a note). A file may hold at most 4 million nodes (about 100 bytes each once
   read).
-- Text placement (the box constants above) is fitted to KiCad's export of "HIH" in sizes 1 to 3 mm
-  and pens 0.15 to 0.5 mm: the justified edges agree within 0.02 mm (largest 0.015 mm), turned and
-  mirrored texts included. Other letters differ in shape and width (we draw Roman Simplex, KiCad
-  its own font), so a text of other letters is only as close as those widths are: on the
-  `text-strings` board ("R1", "GND", "0.1uF", "J3" at 1 to 2.5 mm, centered and right-justified)
-  the vertical edges agree within 0.01 mm, the right edge of a right-justified string within 0.29
-  heights (worst for "R1", whose "1" is wider in KiCad's font; "GND" and "J3" end exactly with
-  KiCad's) and the middle of a centered one within 0.15 heights. A text in an
-  embedded TrueType font is anchored by the font's own box (ascender line to descender line, the
-  advance widths of its letters, without the side gap; a left anchor puts the ink's left edge at
-  the point): KiCad's
-  placement of those was not measured. The pen width of a text that sets none (0.12 of its height,
-  from KiCad's 0.15 mm pen on a 1.27 mm text) is our own estimate.
-- A slotted hole is read as a round hole as wide as the slot's narrow side; a hole set off-center
-  in its pad is drawn centered (a warning).
+- Text is not identical to KiCad STEP on every board. The remaining stroke-text
+  union differences and measured boundary errors are recorded in
+  [the residuals](../../docs/kicad-layer-residuals.md). The 105 embedded-font
+  probes meet a 0.001 mm boundary limit; this is measured coverage, not a
+  guarantee for arbitrary fonts or text.
+- Oval drills retain their slot shape, offset, and rotation. A drill longer along
+  the pad's Y axis is represented as a slot turned 90 degrees in the pad, with
+  an Info note; see the [measured drill fixture](tests/boards/k10-oval-drills.README.txt).
 - A zone's fill is one ring in the file, with a zero-width bridge out to each hole. The reader cuts
   the ring into simple loops wherever it passes a vertex twice (the bridges collapse to nothing),
   calls the loops that wind like the biggest one copper and the others holes, and puts each hole in
@@ -75,8 +78,9 @@ pen wider than a quarter of the text's height is cut to that, as the export show
   `gr_poly`, `gr_rect` and `gr_circle` primitives, and `gr_line`, `gr_arc` and unfilled polygons,
   rectangles and circles drawn with their width as round-ended strokes (an unfilled circle is a ring
   of that width). An arc inside a `gr_poly`'s points and a `gr_arc` stroke are kept as exact arcs in
-  the pad's contour, so the outline tessellates them as it does every other arc. Curves (`gr_curve`,
-  `bezier`) and strokes without width are left out with a note; a stroke width on a filled primitive
+  the pad's contour, so the outline tessellates them as it does every other arc.
+  Unsupported custom-pad curves and strokes without width are left out with a note;
+  a stroke width on a filled primitive
   is not added to it (a warning). A pad with a chamfer keeps the rounding of its other corners
   (`roundrect_rratio`), as KiCad's own Gerber export shows. Corners of trapezoid, chamfered and custom
   pads are checked against that export (`tests/gerber`) for pads turned, in turned footprints and on
@@ -130,3 +134,13 @@ Creative Commons license (CC0, CC-BY 4.0 or CC-BY-SA 4.0), each with its license
 `README.txt` naming the source, commit, attribution and the numbers KiCad itself gives for the
 board; `tests/open_hardware.rs` checks the reader against those numbers. The rules are in
 CONTRIBUTING.md.
+
+The four CC0 stack-up material probes also have KiCad 10.0.8 re-saves
+(`stackup-*-resaved.kicad_pcb`). Their measured STEP body heights are
+0.640 mm for the 0.8 mm boards and 2.240 mm for the 2.4 mm boards.
+These measurements confirm that the physical stack uses copper, mask and
+dielectric thicknesses; silk and paste do not enlarge the body. The body
+itself contains dielectrics and inner copper. Each probe README records
+every measured copper Z band, checked within 0.001 mm by the package
+regression. Fabrication fields, including dielectric colors and electrical
+properties, remain in grouped Info notes when geometry cannot use them.

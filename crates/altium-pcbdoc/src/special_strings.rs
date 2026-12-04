@@ -264,11 +264,15 @@ mod tests {
             mirrored: false,
             anchor: board_model::TextAnchor::default(),
             line_pitch: None,
+            wrap_width: None,
             font: TextFont::Stroke {
                 width: 0.15,
                 font: board_model::StrokeFont::Default,
             },
+            knockout_shape: None,
+            knockout_frame: None,
             knockout: false,
+            knockout_margin: None,
             component,
         }
     }

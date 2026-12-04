@@ -9,11 +9,11 @@ mode for those exports; the older Altium layer classifier remains provisional.
 We use Python 3.10 or later, **OCP** (not pythonocc-core), Shapely 2 and NumPy.
 OCP supplies OpenCascade's STEP reader, topology and curve sampling. Shapely
 supplies planar unions and distances; NumPy batches boundary samples.
-The recorded worker checks used cadquery-ocp 8.0.1.1.0, Shapely 2.2.0, and
+The recorded checks used cadquery-ocp 8.0.1.1.0, Shapely 2.2.0, and
 NumPy 2.4.6 with Python 3.11. In an activated Python environment:
 
 ```sh
-python3 -m pip install cadquery-ocp 'shapely>=2,<3' numpy
+python3 -m pip install cadquery-ocp==8.0.1.1.0 'shapely>=2,<3' numpy
 ```
 
 Some OCP releases use `OCP.TDF.TDF_LabelSequence` and
@@ -104,6 +104,28 @@ Hausdorff failure. Both boards' nine layer rows also match the original harness
 numerically on identical inputs. These checks used the recorded package writer
 build `12c37c1`; they establish tool parity rather than a new reader baseline.
 
+## Altium body measurements in CI
+
+We run `altium-bodies` in CI with Python 3.12 and pin OCP to
+`cadquery-ocp==8.0.1.1.0`. We install Shapely 2 and NumPy alongside it.
+To run the same measurement with a release module:
+
+```sh
+python3 tools/layer-compare/altium_bodies.py target/release/dutchman-electronics --output altium-body-results
+```
+
+We include every CC0 `.PcbDoc` with a same-name `.step` in `altium-step`.
+We use file bodies, disable downloads and system font lookup, and compare raw
+coordinates before applying the guarded Altium top-origin translation. We save
+`results.json`, `results.md`, per-board raw measurements and reader replies,
+and the module SHA-256. The table also prints to stdout. Missing counts include
+both missing reference bodies and extra package bodies. Zero components is a
+valid empty comparison; a reader error leaves components explicitly unmeasured.
+Exit 0 means the measurement completed, even when boards differ or cannot be
+measured. Exit 2 means the tool failed (for example, missing dependencies,
+no matching boards, an inaccessible binary, or an unexpected geometry error).
+CI appends the table to its job summary and uploads the reports as an artifact.
+
 ## Board and component bodies
 
 ```sh
@@ -120,6 +142,10 @@ agree within 0.01 mm; opening counts must agree exactly. Cutouts and drills are
 both openings: geometry alone does not distinguish manufacturing purpose.
 
 Component names match exactly, including additional bodies such as `R1 leads`.
+We follow referred assembly definitions and retain the nearest meaningful parent
+name through numeric instance/product wrappers and Extruded/Sphere/Cylinder leaves.
+For multiple leaves under one designator we use `D1`, `D1 body 2`, and so on,
+in export order; that order is an observation, not proof of body identity.
 Only unnamed reference bodies fall back to one-to-one nearest bounding-box
 center. Named missing/extra bodies fail; ambiguous nearest matches are errors.
 We find the reference board by Board/PCB name (including a `_PCB` suffix), or
@@ -177,3 +203,212 @@ area differences. Moving only R1's transform by 0.1 mm in X fails R1's position
 and bounding-box checks; Board and R1 leads still pass. These are self-checks,
 not measurements of an Altium export. The synthetic opening regression also
 moves the square hole 0.1 mm and checks that cap boundaries and hole centers fail.
+
+For the recorded Altium 26.12.2 exports we use `--altium-top-origin` with body
+mode. We observed Board at -T..0 and top components starting at 0 in both initial
+trees. This explicit option translates the entire reference upward by the package
+Board's top Z; it does not fit XY, rotate anything, or change reference thickness.
+We require the reference Board top at Z=0 within 0.00001 mm before applying
+this option. The JSON records `reference_z_shift_mm`. Without the option we retain raw coordinates.
+See [our Altium body measurements](../../docs/altium-step-comparison.md).
+
+For the Altium CI comparison we also build the `altium-via-drills` Rust example
+and pass `--via-metadata target/release/examples/altium-via-drills` to
+`altium_bodies.py`. It reads via identities from the neutral model; we never
+classify a pad hole as a via by diameter alone. Only absent reference via
+openings are omitted, with a note and coordinates. Raw measurements retain
+all holes. The same example with `--square-pads` supplies square pad drill
+centers, sides and absolute rotations. We omit a matching square only when no
+reference opening intersects it, with a separate “square pad holes not in
+Altium's export” note. Round pads, slots and cutouts remain measured. The normalized Altium comparison also checks Boolean differences
+of placed solids when local model frames differ; original pose deltas remain
+in JSON. See the comparison document for the tolerances and first-run analysis.
+
+## Copper circular rims
+
+For KiCad outer copper only, `mod_arcs` counts each projected circular edge
+once across the base and raised pad overlays. We compare center, radius,
+endpoints, and arc midpoint on a 0.000001 mm grid; full circles ignore their
+seam. Complementary arcs and repeated edges on the same plane stay distinct.
+We take the largest multiplicity at any one plane for each edge identity
+within touching height intervals; separated intervals remain distinct.
+We group sides separately and never combine inner copper layers, surface
+finish, mask, or silkscreen. Altium comparisons retain their original counts.
+This is a boundary diagnostic; it does not assert identical solid topology.
+
+`mod_raw_arcs` retains the annotation total before projecting repeated heights.
+`mod_polyline_circles` is the unchanged heuristic count of complete rings with
+at least 12 vertices and less than 1% radial spread. It counts both heights,
+can accept a nearly round oval, and misses partial arcs and rounded corners.
+It is neither an additional edge count nor part of `rim_ok`. We never promote
+such rings to circular edges. Area, boundary distance, height, and volume rules
+are unchanged. See [the measured copper audit](../../docs/kicad-copper-rims.md).
+
+## STEP validity
+
+We audit every `.step` and `.stp` in a package, including unreferenced files,
+plus missing STEP files declared by its manifest:
+
+```sh
+python3 tools/layer-compare/validity.py output/one-track --json validity.json
+python3 tools/layer-compare/validity_campaign.py target/release/dutchman-electronics --output output/step-validity
+```
+
+The audit needs only OCP. It checks BRepCheck validity, shell closure, free and
+nonmanifold edges, BOPAlgo_ArgumentAnalyzer self-intersections, tiny edges and
+faces, positive signed solid volume, and the STEP reader's declared length
+units. We require every length context to declare millimeters, independently
+of the manifest's `units`. We analyze transferred geometry without additional
+repair or sewing; OpenCascade's STEP transfer itself can normalize geometry.
+This checks the geometry a consumer receives, not strict Part 21 syntax or
+all possible numerical pathologies.
+
+The campaign packages every CC0 fixture in all four body and mask modes. It
+exits nonzero when any defect remains. `EXPECTED` in `validity_campaign.py`
+lists defects a board's own geometry makes unavoidable, with the reason; the
+report keeps them under `expected` and they do not fail the run. Currently one
+is listed: `k10-holes-point-touch`, whose two slots touch at a single point by
+design, so its board face boundary meets itself there (self-intersection).
+
+On 1,004 packages from 251 fixtures (1,916 STEP files), that is the only defect
+the audit finds.
+
+Default tiny thresholds are 0.000001 mm for edge length and 0.000000000001 mm²
+for face area; `--tiny-edge-mm` and `--tiny-face-mm2` can change them. The JSON
+reports each solid, remaining shell and standalone face separately. Cylindrical
+seams count twice, and degenerate pole edges are excluded from free/tiny edge
+counts. Free sheet boundaries are valid only when explicitly selected with
+`--sheet relative/path.step`; this still requires valid, non-self-intersecting
+faces. A closed shell without a solid wrapper fails the default solid policy.
+Edges without faces and standalone vertices are also reported.
+
+Imported model source tags become notes, never silent exclusions or automatic
+repairs. A source tag alone does not establish vendor provenance. We investigate
+reported input-model defects before changing the writer or accepting a model.
+All defects still affect the exit code: 0 means no defects, 1 means defects
+(including per-file read/analysis errors), and 2 means a tool/dependency error.
+Counts are occurrences per shape or file, rather than a count of bad edges;
+per-shape fields retain the actual edge/face counts.
+
+The campaign discovers all documented CC0 boards in the three readers' test
+board folders, rejects missing declarations, and builds standard/file bodies
+with conformal/flat mask. It uses saved Circuit JSON instead of compiling TSX,
+disables downloads, installed model libraries and system fonts, and retains
+conversion errors with reader logs. Results include a module hash, expected
+and completed package counts, per-file diagnostics and defect totals by kind.
+The OCP comparison CI job runs the campaign and publishes `validity.json`;
+`test_validity.py` exercises independent boxes, cylinders, open shells, crossed
+wires, reversed orientation, tiny geometry and STEP unit declarations.
+
+## Every KiCad fixture
+
+```sh
+python3 tools/layer-compare/kicad_layers.py target/release/dutchman-electronics --output kicad-results
+```
+
+To measure just the small QR fixture, append `--board k10-qr-small`.
+
+We discover `.kicad_pcb` files recursively in `crates/kicad-pcb/tests/boards`,
+not from a maintained board list. `kicad-exclusions.json` is the explicit
+exclusion list, keyed by relative fixture path with a nonempty explanation.
+It is currently empty: even known failures are measured. Stale exclusions,
+duplicate stems, and an empty fixture folder fail validation. We compare our
+CC0 fixtures only; open-hardware boards have a separate import check.
+
+We require KiCad CLI **10.0.8** and check its version before exporting. CI uses
+the existing `kicad/kicad:10.0` image family and rejects it if its CLI version
+changes; a newer exporter needs a separately reviewed measurement baseline.
+The reference options are `pcb export step --subst-models --no-dnp
+--include-tracks --include-pads --include-zones --include-silkscreen
+--include-soldermask`, plus `--include-inner-copper` for boards with inner
+layers. These are the same options as the single-board comparison. We keep
+companion project files in place for both writers, disable installed model
+and font lookup and downloads for our package, and request all copper and
+laminate. Old standalone text-variable measurements are not directly comparable.
+
+No KiCad reference STEP files are committed. We retain that practice: every
+reference is generated afresh, with its export command and logs saved alongside
+the package. `results.json` retains every board's rows/errors, version, counts
+and exclusions; `results.md` contains the complete table. Each board continues
+after conversion/export/measurement errors. Differences are measurements (exit
+0); errors return 2. CI uploads both reports and per-board inputs and prints the
+table in its summary. We do not update a historical results table without a run.
+
+`scripts/check-board-step.sh` already discovers boards using folder globs.
+Its independent expected KiCad body sizes now come from
+`scripts/kicad-step-sizes.json`, using each fixture README's outline dimensions
+and the dielectric/inner-copper thickness described in
+[stack-up measurements](../../docs/kicad-stackup.md). Unknown names fail instead
+of silently assuming 50 x 30 mm. The coverage test requires exactly one size
+entry per discovered fixture, including fixtures excluded from layer comparison.
+
+### Copper within the board outline
+
+KiCad's STEP keeps a castellated pad whole past the board edge, while our copper
+stops at the edge as the real board does. For every KiCad board we take the
+exterior rings of the top cap of KiCad's own board solid as the board outline and
+clip both the reference and the package copper to it. A row whose copper area
+changes by more than 1e-6 mm² carries a note in JSON and the Markdown table, and
+keeps `raw_ref_area`, `raw_mod_area`, `raw_ref_vol` and `raw_mod_vol` in JSON.
+Volume is recomputed from each clipped cap and its own thickness, including
+separate raised pad caps. Circular rim counts remain diagnostics of the unclipped
+geometry. On `k10-castellated` the clipped copper keeps half of each annulus and
+its plated half-hole lining.
+
+The KiCad comparison also checks each copper sheet solid with OpenCascade's
+`BRepCheck_Analyzer` before measuring repaired planar projections. Each row's
+`ref_invalid_solids` contains the bounding boxes of invalid reference sheets;
+its cause names the defect. Such a row remains FAIL even if the repaired
+projection meets the outline limits. Numerical areas and distances remain
+available for diagnosis. This distinguishes the invalid top rings U1.3/U2.3
+on `pad-arcs` from source copper errors; see the measured circles and
+containment failures in [the copper measurements](../../docs/kicad-copper-outline.md).
+
+For a focused export and comparison, repeat `--board` with fixture stems:
+
+```sh
+python3 tools/layer-compare/kicad_layers.py target/release/dutchman-electronics --output kicad-results --board pad-arcs --board k10-pad-shapes
+```
+
+### Invalid reference faces
+
+We also check each original horizontal reference face contributing to a layer,
+including standalone mask and silkscreen faces and copper solid caps. We record
+`ref_invalid_faces` and `ref_invalid_face_area` in every row, including missing
+layers. The area is the sum of absolute STEP surface areas of invalid faces in
+mm², before projection repair; overlapping faces are counted separately. We show
+“KiCad reference has N invalid face(s) covering X mm2” in the details column.
+We retain FAIL for invalid references, with unchanged outline tolerances and
+numerical measurements.
+
+Our recorded inspection of the CC0 `k10-qr-small` STEP from KiCad 10.0.8 found:
+
+| Layer | Z mm | Faces | Invalid faces | Invalid face area mm² | Total face area mm² | Result |
+|---|---|---|---|---|---|---|
+| Silkscreen bottom | -0.075 | 93 | 0 | 0 | — | PASS |
+| Mask top | 1.570 | 6 | 1 | 1057.47 | 1061.55 | FAIL |
+| Silkscreen top | 1.595 | 54 | 1 | 29.71 | 50.87 | FAIL |
+
+We observed about 0.35 mm Hausdorff error on the two failing layers despite
+matching source polygons. These are prior measurements, not a new run of the
+face diagnostics. We retain the prior full comparison baseline of 730/760 PASS;
+a fresh complete FAIL split by reference validity remains unmeasured. We do not
+infer that other failing rows have valid references until we check their faces.
+
+### Thin copper rings
+
+For a selected ring comparison, we accept repeated `--board` fixture stems:
+
+```sh
+python3 tools/layer-compare/kicad_layers.py /path/to/dutchman-electronics --output /path/to/results --board ring-fit-20 --board ring-fit-30
+python3 tools/layer-compare/thin_rings.py /path/to/results
+```
+
+We retain exact reference copper wires and annotated package circles in
+`radii.json`, with centers, radii, and sheet positions. Reference wires keep
+straight seam edges too. We retain all copper sheet faces and plating wires;
+we identify each by its component, face, and coordinates rather than merging
+coincident circles across heights. Package entries retain the side, height,
+area index, and outer/hole role. These measurements do not repair invalid
+reference solids or change comparison verdicts. We explain the retained
+thin-ring measurements in [the ring probes](../../docs/kicad-ring-fit-probes.md#thin-ring-inner-edges).

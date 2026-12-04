@@ -3,8 +3,8 @@
 //!
 //! A stroke text is drawn at the text's height and pen width, in the font family closest to the
 //! one it names ([`StrokeFont`]): Roman Simplex for Sans Serif (`rowmans.jhf`), Times Roman for
-//! Serif (`timesr.jhf`), and for Default the Roman Simplex glyphs on a fixed advance, see
-//! [`default_advance`]. A TrueType text whose font file the board does not embed (or that does
+//! Serif (`timesr.jhf`), and for Default the Roman Simplex glyphs on Altium's grid, see
+//! [`DEFAULT_GRID`]. A TrueType text whose font file the board does not embed (or that does
 //! not parse) is drawn in Roman Simplex as well. Letter shapes then differ from the CAD program's
 //! (and, in Default, so does nothing else about where the text lies: its width and placement
 //! follow the CAD program's), which the package says in a Degraded note.
@@ -63,7 +63,7 @@ pub(super) struct Glyph {
 }
 
 /// The glyphs a stroke font is drawn with. Default has no free equivalent: it takes the Roman
-/// Simplex shapes (see [`default_advance`] for its spacing).
+/// Simplex shapes (see [`DEFAULT_GRID`] for its spacing).
 fn font(which: StrokeFont) -> &'static [Glyph] {
     static SIMPLEX: OnceLock<Vec<Glyph>> = OnceLock::new();
     static TIMES: OnceLock<Vec<Glyph>> = OnceLock::new();
@@ -82,52 +82,66 @@ fn font(which: StrokeFont) -> &'static [Glyph] {
     }
 }
 
-/// The advance, in mm, Altium's Default stroke font puts between two characters at text height
-/// `h`: the same for every character (the font is monospaced). Fitted to the right ends of our
-/// own test boards' text rectangles (`crates/altium-pcbdoc/tests/boards/README.txt`), a
-/// rectangle reaching one stroke width past the ink on each side, with the first character at
-/// the reference point; each sample is the advance at which our centered Roman Simplex glyphs
-/// end where Altium's ink does:
-/// - height 2.0, stroke 0.2 (one-text "TEST" against one-rotated-text "ROT", which end in the
-///   same letter): (17.53097 - 10) - (20.53162 - 15) = 1.99935 mm;
-/// - height 1.5, stroke 0.15 (special-strings "L: Top Overlay" against "Top Overlay", three
-///   characters more): (22.144 - 17.895) / 3 = 1.41633 mm;
-/// - height 1.2, stroke 0.15 (stroke-fonts, Default's three lines, right ends 32.740, 32.140 and
-///   34.340 for 26, 26 and 29 characters): 1.18392, 1.16375 and 1.12747 mm. The lines differ
-///   because our glyph shapes end differently from Altium's (and the digit line holds "[]",
-///   which Altium draws as one box); the sample is their mean, 1.15838 mm.
+/// One step of the grid Altium's Default stroke font is laid out on, as a share of the text
+/// height. Measured in Altium's Gerber export of our all-features board
+/// (`crates/gerber/tests/boards/altium-all-features`, Legend_Top and Legend_Bot), which draws each
+/// stroke text as its pen's centerlines: at heights 0.6, 0.7, 0.8 and 1.2 every corner lies on a
+/// grid of 0.99967 h / 6 from the text's position (0.19993 at 1.2: "DUTCHMAN NODE 1"), a capital
+/// reaches 6 steps up, and each character's ink starts at the left end of its cell and is at most
+/// [`DEFAULT_INK_STEPS`] wide ("D", "M", "A", "N", "R", "-", "/", "0": 4 steps; "1": 2; ".": 1).
 ///
-/// The three points are not on one line (the advance is 0.965, 0.944 and 1.000 of the height),
-/// so the advance is the straight pieces through them, and beyond the ends the nearest piece
-/// continued. It is exact at 1.5 and 2.0, and within 0.03 mm per character at 1.2.
-const DEFAULT_ADVANCES: [(f64, f64); 3] = [(1.2, 1.15838), (1.5, 1.41633), (2.0, 1.99935)];
-/// The narrowest advance, as a share of the height, so a very small text keeps its letters apart.
-const MIN_ADVANCE: f64 = 0.5;
+/// The next character follows [`DEFAULT_ADVANCE_STEPS`] on, a space included, or
+/// [`DEFAULT_NARROW_STEPS`] after a narrow one ("1", "." and ":" in our exports). The same
+/// numbers give the README's rectangles of the other boards (each reaches one stroke width past
+/// the ink): one-text "TEST" against one-rotated-text "ROT" differ by 6 steps at height 2.0
+/// (1.99935 mm), special-strings "L: Top Overlay" against "Top Overlay" by 6 + 5 + 6 steps at 1.5
+/// (4.249 mm), and stroke-fonts' capitals end at 32.740 with only "I" narrow.
+///
+/// Which characters are narrow is Altium's own data, which we do not have; we take as narrow
+/// every character whose Roman Simplex ink is at most a third of the capital height wide
+/// ([`default_narrow`]). On stroke-fonts' lower-case and digit lines this puts the right end one
+/// step short and about one and a half steps short of Altium's.
+const DEFAULT_GRID: f64 = 0.99967 / 6.0;
+const DEFAULT_ADVANCE_STEPS: f64 = 6.0;
+const DEFAULT_NARROW_STEPS: f64 = 5.0;
+const DEFAULT_INK_STEPS: f64 = 4.0;
 
-fn default_advance(height: f64) -> f64 {
-    let [(h0, a0), (h1, a1), (h2, a2)] = DEFAULT_ADVANCES;
-    let (ha, aa, hb, ab) = if height <= h1 {
-        (h0, a0, h1, a1)
-    } else {
-        (h1, a1, h2, a2)
-    };
-    (aa + (height - ha) * (ab - aa) / (hb - ha)).max(MIN_ADVANCE * height)
+/// The left and right end of a glyph's ink, in font units (`None` for a glyph without strokes).
+fn ink_x(glyph: &Glyph) -> Option<(f64, f64)> {
+    glyph
+        .strokes
+        .iter()
+        .flatten()
+        .fold(None, |range, &(x, _)| match range {
+            None => Some((x, x)),
+            Some((a, b)) => Some((f64::min(a, x), f64::max(b, x))),
+        })
+}
+
+/// True for a character the Default font advances by [`DEFAULT_NARROW_STEPS`]: one whose Roman
+/// Simplex ink is at most a third of a capital wide. A space has no ink but a full cell.
+fn default_narrow(c: char, glyph: &Glyph) -> bool {
+    !c.is_whitespace() && ink_x(glyph).is_some_and(|(a, b)| b - a <= CAP_UNITS / 3.0)
 }
 
 /// How far Altium's proportional stroke fonts (Sans Serif and Serif) advance, as a share of the
 /// Hershey glyph's own width, for the three kinds of character we measured: capitals, lower
 /// case, and the rest (digits, space and punctuation, which the board holds in one line, so
 /// they share one factor). The Hershey shapes are not scaled, only the spacing is tightened.
-/// Fitted at height 1.2 to the right ends of the stroke-fonts text rectangles (see
-/// [`DEFAULT_ADVANCES`] for how the rectangle relates to the ink): per line, the factor `k` for
-/// which our ink ends at the rectangle's right end less one stroke width, i.e.
-/// `k = (target - last glyph's ink width) / (sum of the other glyphs' widths)`:
-/// - Sans Serif: A-Z 29.218, a-z 24.711, digits and punctuation 28.03: 0.9263, 0.8982, 0.8644;
-/// - Serif: A-Z 31.075, a-z 28.133, digits and punctuation 26.79: 0.9353, 0.9237, 0.8370.
+/// A line's ink starts at the text's position: each stroke-fonts rectangle starts one stroke
+/// width before it (the rectangle reaches one stroke width past the ink on each side), and in
+/// Altium's Gerber of all-features "Sans" and "Serif" start their "S" there, so the first glyph's
+/// left bearing is left out. Fitted at height 1.2 to the right ends of the stroke-fonts text
+/// rectangles: per line, the factor `k` for which our ink ends at the rectangle's right end less
+/// one stroke width, i.e. `k = (target - last glyph's width up to its ink's right end + first
+/// glyph's left bearing) / (sum of the other glyphs' widths)`:
+/// - Sans Serif: A-Z 29.218, a-z 24.711, digits and punctuation 28.03: 0.9284, 0.9052, 0.8702;
+/// - Serif: A-Z 31.075, a-z 28.133, digits and punctuation 26.79: 0.9373, 0.9300, 0.8429.
 ///
 /// The punctuation set is a single measurement, so the factor is a mean over those characters
 /// (Altium sets punctuation much tighter than Hershey does); a line with other mixes is only
-/// as close as its mix is to these.
+/// as close as its mix is to these. In all-features' "Sans" the "a", "n" and "s" then start
+/// within 0.02 mm of where Altium's Gerber starts them.
 #[derive(Clone, Copy)]
 struct Tightness {
     upper: f64,
@@ -136,14 +150,14 @@ struct Tightness {
 }
 
 const SANS_SERIF_TIGHTNESS: Tightness = Tightness {
-    upper: 0.9263,
-    lower: 0.8982,
-    other: 0.8644,
+    upper: 0.9284,
+    lower: 0.9052,
+    other: 0.8702,
 };
 const SERIF_TIGHTNESS: Tightness = Tightness {
-    upper: 0.9353,
-    lower: 0.9237,
-    other: 0.8370,
+    upper: 0.9373,
+    lower: 0.9300,
+    other: 0.8429,
 };
 
 impl Tightness {
@@ -229,6 +243,56 @@ fn usable(text: &Text) -> bool {
         && text.rotation_deg.is_finite()
 }
 
+/// Greedy breaks measured with the drawing path's advances, in mm. Preserve explicit breaks
+/// and whitespace unless the whitespace becomes a wrap boundary. A word is never split.
+/// Limit the input before inserting breaks so layout and dropped-character counts agree.
+fn wrapped_chars(
+    text: &Text,
+    inner_width: Option<f64>,
+    advance: impl Fn(char) -> f64,
+) -> Vec<char> {
+    let input: String = text.content.chars().take(MAX_CHARS).collect();
+    let Some(limit) = inner_width.filter(|w| positive(*w)) else {
+        return input.chars().collect();
+    };
+    let mut output = String::new();
+    for (row, paragraph) in input.split('\n').enumerate() {
+        if row > 0 {
+            output.push('\n');
+        }
+        let mut chars = paragraph.chars().filter(|&c| c != '\r').peekable();
+        let (mut width, mut has_word) = (0.0, false);
+        let mut spaces = String::new();
+        while let Some(c) = chars.next() {
+            if c.is_whitespace() {
+                spaces.push(c);
+                continue;
+            }
+            let mut word = String::from(c);
+            while chars.peek().is_some_and(|c| !c.is_whitespace()) {
+                if let Some(c) = chars.next() {
+                    word.push(c);
+                }
+            }
+            let space_width: f64 = spaces.chars().map(&advance).sum();
+            let word_width: f64 = word.chars().map(&advance).sum();
+            if has_word && width + space_width + word_width > limit {
+                output.push('\n');
+                width = 0.0;
+            } else {
+                output.push_str(&spaces);
+                width += space_width;
+            }
+            spaces.clear();
+            output.push_str(&word);
+            width += word_width;
+            has_word = true;
+        }
+        output.push_str(&spaces);
+    }
+    output.chars().collect()
+}
+
 /// The pen strokes of `text`, or `None` when its height (zero, or over [`MAX_HEIGHT`]), pen
 /// width, position (beyond the overlay limit) or rotation is not usable. Nothing is drawn before
 /// those checks.
@@ -285,10 +349,13 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
         BASELINE
     };
     let scale = text.height / cap;
-    // Default: every character takes a cell of one advance; its glyph is centered in it, and
-    // squeezed sideways when wider than the cell. The others run on the glyphs' widths times a fitted
-    // factor per kind of character ([`Tightness`]), each glyph starting at its own pen position.
-    let cell = (which == StrokeFont::Default).then(|| default_advance(text.height) / scale);
+    // Default: every character takes a cell on Altium's grid ([`DEFAULT_GRID`], here in font
+    // units); its ink starts at the cell's left end and is squeezed sideways when wider than
+    // [`DEFAULT_INK_STEPS`]. The others run on the glyphs' widths times a fitted factor per kind
+    // of character ([`Tightness`]), each glyph starting at its own pen position.
+    let grid = (which == StrokeFont::Default).then(|| DEFAULT_GRID * text.height / scale);
+    // Frame texts wrap in the stored frame width (#242).
+    let frame = text.wrap_width.is_some() && !kicad;
     // (A TrueType text drawn in strokes keeps the glyphs' own widths: nothing was measured for it.)
     let tightness = match (&text.font, which) {
         (TextFont::TrueType { .. }, _)
@@ -303,6 +370,55 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
         (_, StrokeFont::SansSerif) => Some(SANS_SERIF_TIGHTNESS),
         (_, StrokeFont::Serif) => Some(SERIF_TIGHTNESS),
     };
+    let glyph_for = |c: char| {
+        if kicad {
+            newstroke.get(&c)
+        } else {
+            u32::from(c)
+                .checked_sub(FIRST)
+                .and_then(|i| usize::try_from(i).ok())
+                .and_then(|i| glyphs.get(i))
+        }
+    };
+    let glyph_advance = |c: char, glyph: &Glyph, width: f64| {
+        if kicad {
+            (width * (text.height * 1_000_000.0 / cap)).round()
+        } else if let Some(grid) = grid {
+            grid * if default_narrow(c, glyph) {
+                DEFAULT_NARROW_STEPS
+            } else {
+                DEFAULT_ADVANCE_STEPS
+            }
+        } else {
+            width * tightness.map_or(1.0, |t| t.of(c))
+        }
+    };
+    // Frame widths are the stored widths; do not subtract the ordinary text box gaps.
+    let side_gap = if frame || kicad || text.anchor == board_model::TextAnchor::default() {
+        0.0
+    } else {
+        TEXT_SIDE_GAP_PER_HEIGHT * text.height + TEXT_SIDE_GAP_PER_PEN * pen
+    };
+    let chars = wrapped_chars(
+        text,
+        text.wrap_width
+            .map(|w| (w - 2.0 * side_gap).max(f64::MIN_POSITIVE)),
+        |c| {
+            let glyph = glyph_for(c).unwrap_or(question);
+            let width = (glyph.right - glyph.left)
+                * if kicad {
+                    super::newstroke::ADVANCE
+                } else {
+                    1.0
+                };
+            let advance = glyph_advance(c, glyph, width);
+            if kicad {
+                advance / 1_000_000.0
+            } else {
+                advance * scale
+            }
+        },
+    );
     let (sin, cos) = text.rotation_deg.to_radians().sin_cos();
     let mirror = if text.mirrored { -1.0 } else { 1.0 };
     let place = |x: f64, y: f64| {
@@ -327,59 +443,85 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     };
     // First lay the glyphs out from the left end of each line's baseline, noting each line's
     // advance width; then shift every line by its anchor.
-    let line_units = text
-        .line_pitch
-        .map_or(LINE_UNITS / CAP_UNITS * cap, |p| p * cap);
+    let line_units = if frame {
+        // Measured at heights 1 and 1.5 with a 0.15 mm pen: 1.1996 mm per mm of
+        // height plus 0.36 mm, written as 2.4 pens. How it varies with the pen is
+        // unmeasured; both CC0 frame boards use 0.15 mm.
+        (1.1996 * text.height + 2.4 * pen) / scale
+    } else {
+        text.line_pitch
+            .map_or(LINE_UNITS / CAP_UNITS * cap, |p| p * cap)
+    };
     let mut placed: Vec<(&Glyph, f64, f64, usize)> = Vec::new();
     let mut widths: Vec<f64> = Vec::new();
     let (mut pen_x, mut line) = (0.0f64, 0usize);
-    for c in text.content.chars().take(MAX_CHARS) {
+    let mut line_start = true;
+    for c in chars {
         match c {
             '\n' => {
                 widths.push(pen_x);
                 pen_x = 0.0;
                 line += 1;
+                line_start = true;
                 continue;
             }
             '\r' => continue,
             _ => {}
         }
-        let found = if kicad {
-            newstroke.get(&c)
-        } else {
-            u32::from(c)
-                .checked_sub(FIRST)
-                .and_then(|i| usize::try_from(i).ok())
-                .and_then(|i| glyphs.get(i))
-        };
+        let found = glyph_for(c);
         let glyph = found.unwrap_or_else(|| {
             drawn.missing = drawn.missing.saturating_add(1);
             question
         });
+        // Altium starts a Sans Serif or Serif line's ink at the position, without the first
+        // glyph's left bearing ([`Tightness`]).
+        if std::mem::take(&mut line_start) && tightness.is_some() {
+            if let Some((a, _)) = ink_x(glyph) {
+                pen_x -= a - glyph.left;
+            }
+        }
         let width = (glyph.right - glyph.left)
             * if kicad {
                 super::newstroke::ADVANCE
             } else {
                 1.0
             };
-        let (squeeze, inset) = match cell {
-            Some(cell) if width > cell => (cell / width, 0.0),
-            Some(cell) => (1.0, (cell - width) / 2.0),
-            None => (1.0, 0.0),
+        // `inset` moves the glyph's left edge so that its ink starts at the pen position.
+        let (squeeze, inset) = match (grid, ink_x(glyph)) {
+            (Some(grid), Some((a, b))) => {
+                let widest = DEFAULT_INK_STEPS * grid;
+                let squeeze = if b - a > widest {
+                    widest / (b - a)
+                } else {
+                    1.0
+                };
+                (squeeze, -(a - glyph.left) * squeeze)
+            }
+            _ => (1.0, 0.0),
         };
         placed.push((glyph, pen_x + inset, squeeze, line));
-        pen_x += if kicad {
-            (width * (text.height * 1_000_000.0 / cap)).round()
-        } else {
-            cell.unwrap_or_else(|| width * tightness.map_or(1.0, |t| t.of(c)))
-        };
+        pen_x += glyph_advance(c, glyph, width);
     }
     widths.push(pen_x);
-    let rise = if kicad {
+    let rise = if frame {
+        frame_stroke_rise(text, pen, widths.len(), line_units * scale)
+    } else if kicad {
         kicad_rise(text, thickness, widths.len(), line_units * scale)
     } else {
         baseline_rise(text, widths.len(), line_units * scale)
     };
+    let mut line_ink = vec![(f64::INFINITY, f64::NEG_INFINITY); widths.len()];
+    if frame {
+        for &(glyph, x0, squeeze, line) in &placed {
+            if let Some(edges) = line_ink.get_mut(line) {
+                for &(x, _) in glyph.strokes.iter().flatten() {
+                    let x = x0 + (x - glyph.left) * squeeze;
+                    edges.0 = edges.0.min(x);
+                    edges.1 = edges.1.max(x);
+                }
+            }
+        }
+    }
     for (glyph, x0, squeeze, line) in placed {
         // The line's box reaches the side gap past its advance width on each side.
         // The default anchor is the bare left end of the baseline, with no box around it.
@@ -391,6 +533,15 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
         let mut shift = widths.get(line).map_or(0.0, |w| {
             horizontal_share(text.anchor.horizontal) * (w + 2.0 * gap) - gap
         });
+        if frame {
+            if let Some(&(left, right)) = line_ink
+                .get(line)
+                .filter(|(l, r)| l.is_finite() && r.is_finite())
+            {
+                let share = horizontal_share(text.anchor.horizontal);
+                shift = left + share * (right - left) - (1.0 - 2.0 * share) * pen / scale;
+            }
+        }
         if kicad {
             // Whole-nanometer advances and justification, measured from our CC0 boards.
             // Stroke points remain fractional until transformed to board coordinates.
@@ -476,6 +627,17 @@ fn baseline_rise(text: &Text, lines: usize, pitch: f64) -> f64 {
         VerticalAnchor::Top => -first_baseline_below_top,
         VerticalAnchor::Center => box_height / 2.0 - first_baseline_below_top,
         VerticalAnchor::Bottom => TEXT_BASELINE_GAP * h + below_first,
+    }
+}
+
+// The frame export places the stroke centerline one pen width above its bottom.
+fn frame_stroke_rise(text: &Text, pen: f64, lines: usize, pitch: f64) -> f64 {
+    let below = lines.saturating_sub(1) as f64 * pitch;
+    match text.anchor.vertical {
+        VerticalAnchor::Baseline => 0.0,
+        VerticalAnchor::Bottom => pen + below,
+        VerticalAnchor::Center => (below - text.height) / 2.0,
+        VerticalAnchor::Top => -text.height - pen,
     }
 }
 
@@ -676,20 +838,34 @@ impl OutlineBuilder for Flatten {
 }
 
 /// Bridges the hinted pixel outline into the same bounded curve flattener.
-struct HintedPen<'a>(&'a mut Flatten);
+struct HintedPen<'a>(&'a mut Flatten, bool);
+
+impl HintedPen<'_> {
+    fn x(&self, x: f32, y: f32) -> f32 {
+        if !self.1 {
+            return x;
+        }
+        // The two 16.16 transform products round separately to 26.6 pixels.
+        // cos(12 degrees) and sin(12 degrees), measured on our CC0 italic sweep.
+        let product =
+            |v: f32, coefficient: f64| (f64::from(v) * 64.0 * coefficient / 65536.0).round() / 64.0;
+        (product(x, 64103.0) + product(y, 13626.0)) as f32
+    }
+}
 
 impl skrifa::outline::OutlinePen for HintedPen<'_> {
     fn move_to(&mut self, x: f32, y: f32) {
-        self.0.move_to(x, y);
+        self.0.move_to(self.x(x, y), y);
     }
     fn line_to(&mut self, x: f32, y: f32) {
-        self.0.line_to(x, y);
+        self.0.line_to(self.x(x, y), y);
     }
     fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
-        self.0.quad_to(cx, cy, x, y);
+        self.0.quad_to(self.x(cx, cy), cy, self.x(x, y), y);
     }
     fn curve_to(&mut self, cx: f32, cy: f32, dx: f32, dy: f32, x: f32, y: f32) {
-        self.0.curve_to(cx, cy, dx, dy, x, y);
+        self.0
+            .curve_to(self.x(cx, cy), cy, self.x(dx, dy), dy, self.x(x, y), y);
     }
     fn close(&mut self) {
         self.0.close();
@@ -926,7 +1102,33 @@ pub(super) fn outline_face(
     } else {
         text.height / span
     };
-    let line_step = (span + f64::from(face.line_gap().max(0))) * scale;
+    // Our text-frames export puts consecutive lines' ink bottoms 1.2 cap heights apart.
+    let frame = text.wrap_width.is_some() && !kicad;
+    let line_step = if frame {
+        // DejaVu Sans Mono omits sCapHeight: its T is 1493 units high in
+        // a 2384-unit hhea span. Use the measured ratio without outlining
+        // an extra, potentially hostile composite glyph outside the budget.
+        face.capital_height()
+            .map_or(span * 1493.0 / 2384.0, f64::from)
+            * scale
+            * 1.2
+    } else if text.wrap_width.is_some() && kicad {
+        text.line_pitch.unwrap_or(board_model::KICAD_LINE_PITCH) * text.height
+    } else {
+        (span + f64::from(face.line_gap().max(0))) * scale
+    };
+    let glyph_advance = |gid| {
+        let advance = face.glyph_hor_advance(gid).map_or(0.0, f64::from);
+        if kicad {
+            let pixels = advance * KICAD_FONT_PPEM / f64::from(face.units_per_em());
+            (pixels * 2.0).round() / 2.0 * f64::from(face.units_per_em()) / KICAD_FONT_PPEM
+        } else {
+            advance
+        }
+    };
+    let chars = wrapped_chars(text, text.wrap_width, |c| {
+        glyph_advance(face.glyph_index(c).unwrap_or(GlyphId(0))) * scale
+    });
     let mut out = Outlined {
         cut: text.content.chars().count().saturating_sub(MAX_CHARS),
         ..Outlined::default()
@@ -935,7 +1137,7 @@ pub(super) fn outline_face(
     let mut placed: Vec<(GlyphId, f64, f64)> = Vec::new();
     let mut widths: Vec<f64> = Vec::new();
     let (mut pen_x, mut line) = (0.0f64, 0.0f64);
-    for c in text.content.chars().take(MAX_CHARS) {
+    for c in chars {
         match c {
             '\n' => {
                 widths.push(pen_x);
@@ -951,15 +1153,7 @@ pub(super) fn outline_face(
             GlyphId(0)
         });
         placed.push((gid, pen_x, line));
-        let advance = face.glyph_hor_advance(gid).map_or(0.0, f64::from);
-        // The original embedded-font fixture advances by 215.5 nominal pixels
-        // per character, rather than the unrounded 215.5341796875.
-        pen_x += if kicad {
-            let pixels = advance * KICAD_FONT_PPEM / f64::from(face.units_per_em());
-            (pixels * 2.0).round() / 2.0 * f64::from(face.units_per_em()) / KICAD_FONT_PPEM
-        } else {
-            advance
-        };
+        pen_x += glyph_advance(gid);
     }
     widths.push(pen_x);
     // A text anchored by its left end keeps the ink's left edge at x (above); one anchored by its
@@ -970,7 +1164,7 @@ pub(super) fn outline_face(
     let ascent = f64::from(face.ascender()) * scale;
     let descent = f64::from(face.descender()) * scale;
     let below_first = widths.len().saturating_sub(1) as f64 * line_step;
-    let rise = match text.anchor.vertical {
+    let mut rise = match text.anchor.vertical {
         VerticalAnchor::Center if kicad => -0.415 * text.height + below_first / 2.0,
         VerticalAnchor::Baseline => 0.0,
         VerticalAnchor::Top => -ascent,
@@ -995,6 +1189,46 @@ pub(super) fn outline_face(
         .filter_map(|&(gid, x, _)| ink(gid).map(|b| x + f64::from(b.x_min)))
         .fold(f64::INFINITY, f64::min);
     let ink_left = if ink_left.is_finite() { ink_left } else { 0.0 };
+    // Frame justification follows each line's ink, including its bearing, rather
+    // than its advance cell. Bottom placement uses the last line's actual ink.
+    let mut line_ink = vec![(f64::INFINITY, f64::NEG_INFINITY); widths.len()];
+    let mut line_top = vec![f64::NEG_INFINITY; widths.len()];
+    let mut line_bottom = vec![f64::INFINITY; widths.len()];
+    for &(gid, x, row) in &placed {
+        if let Some(b) = ink(gid) {
+            if let Some(edges) = line_ink.get_mut(row as usize) {
+                edges.0 = edges.0.min(x + f64::from(b.x_min));
+                edges.1 = edges.1.max(x + f64::from(b.x_max));
+            }
+            if let Some(y) = line_top.get_mut(row as usize) {
+                *y = y.max(f64::from(b.y_max));
+            }
+            if let Some(y) = line_bottom.get_mut(row as usize) {
+                *y = y.min(f64::from(b.y_min));
+            }
+        }
+    }
+    if frame {
+        // Normalize each line to its ink bottom, then anchor the complete ink box.
+        // The second CC0 frame board measures both center and top placement.
+        let mut bottom = f64::INFINITY;
+        let mut top = f64::NEG_INFINITY;
+        for (row, (&lo, &hi)) in line_bottom.iter().zip(&line_top).enumerate() {
+            if lo.is_finite() && hi.is_finite() {
+                let y = -(row as f64) * line_step;
+                bottom = bottom.min(y);
+                top = top.max(y + (hi - lo) * scale);
+            }
+        }
+        if bottom.is_finite() && top.is_finite() {
+            rise = match text.anchor.vertical {
+                VerticalAnchor::Baseline => 0.0,
+                VerticalAnchor::Bottom => -bottom,
+                VerticalAnchor::Center => -(bottom + top) / 2.0,
+                VerticalAnchor::Top => -top,
+            };
+        }
+    }
     let (sin, cos) = text.rotation_deg.to_radians().sin_cos();
     let mirror = if text.mirrored { -1.0 } else { 1.0 };
     let place = |c: Coord| {
@@ -1050,12 +1284,34 @@ pub(super) fn outline_face(
                 curve_tolerance(text.height)
             },
             scale,
-            shift_x: match text.anchor.horizontal {
-                HorizontalAnchor::Left if kicad => x,
-                HorizontalAnchor::Left => x - ink_left,
-                h => x - widths.get(line as usize).copied().unwrap_or(0.0) * horizontal_share(h),
+            shift_x: if frame {
+                let (left, right) = line_ink
+                    .get(line as usize)
+                    .copied()
+                    .filter(|(l, r)| l.is_finite() && r.is_finite())
+                    .unwrap_or((0.0, 0.0));
+                x - left - (right - left) * horizontal_share(text.anchor.horizontal)
+            } else {
+                match text.anchor.horizontal {
+                    HorizontalAnchor::Left if kicad => x,
+                    HorizontalAnchor::Left => x - ink_left,
+                    h => {
+                        x - widths.get(line as usize).copied().unwrap_or(0.0) * horizontal_share(h)
+                    }
+                }
             },
-            shift_y: rise - line * line_step,
+            shift_y: rise
+                - line * line_step
+                - if frame {
+                    line_bottom
+                        .get(line as usize)
+                        .copied()
+                        .filter(|y| y.is_finite())
+                        .unwrap_or(0.0)
+                        * scale
+                } else {
+                    0.0
+                },
             rings: Vec::new(),
             ring: Vec::new(),
             last: Coord { x: 0.0, y: 0.0 },
@@ -1069,7 +1325,18 @@ pub(super) fn outline_face(
             flat.shift_x *= KICAD_FONT_PPEM / f64::from(face.units_per_em());
             outlines
                 .get(skrifa::GlyphId::new(u32::from(gid.0)))
-                .is_some_and(|glyph| glyph.draw(hinter, &mut HintedPen(&mut flat)).is_ok())
+                .is_some_and(|glyph| {
+                    glyph
+                        .draw(
+                            hinter,
+                            &mut HintedPen(
+                                &mut flat,
+                                matches!(text.font, TextFont::TrueType { italic: true, .. })
+                                    && !face.is_italic(),
+                            ),
+                        )
+                        .is_ok()
+                })
         } else {
             face.outline_glyph(gid, &mut flat).is_some()
         };
@@ -1119,12 +1386,188 @@ mod tests {
             mirrored,
             anchor: board_model::TextAnchor::default(),
             line_pitch: None,
+            wrap_width: None,
             font: TextFont::Stroke {
                 width: 0.2,
                 font: board_model::StrokeFont::Default,
             },
+            knockout_shape: None,
+            knockout_frame: None,
             knockout: false,
+            knockout_margin: None,
             component: None,
+        }
+    }
+
+    #[test]
+    fn text_box_wrap_matches_explicit_lines_and_spacing() {
+        let mut boxed = text_in("HH HH HH HH HH HH", StrokeFont::KiCad, 2.0);
+        boxed.wrap_width = Some(14.0);
+        boxed.line_pitch = Some(board_model::KICAD_LINE_PITCH);
+        boxed.anchor = board_model::TextAnchor {
+            horizontal: HorizontalAnchor::Center,
+            vertical: VerticalAnchor::Center,
+        };
+        let mut explicit = boxed.clone();
+        explicit.wrap_width = None;
+        explicit.content = "HH HH\nHH HH\nHH HH".into();
+        assert_eq!(
+            draw(&boxed).unwrap().strokes,
+            draw(&explicit).unwrap().strokes
+        );
+        boxed.line_pitch = Some(2.415);
+        explicit.line_pitch = boxed.line_pitch;
+        assert_eq!(
+            draw(&boxed).unwrap().strokes,
+            draw(&explicit).unwrap().strokes
+        );
+    }
+
+    #[test]
+    fn wrapping_preserves_long_words_empty_lines_and_bounded_work() {
+        let mut t = text("abcdef gh\n\nijk", 0.0, false);
+        t.wrap_width = Some(3.0);
+        assert_eq!(
+            wrapped_chars(&t, t.wrap_width, |_| 1.0)
+                .into_iter()
+                .collect::<String>(),
+            "abcdef\ngh\n\nijk"
+        );
+        t.content = "a ".repeat(MAX_CHARS);
+        assert!(
+            wrapped_chars(&t, t.wrap_width, |_| 1.0)
+                .into_iter()
+                .collect::<String>()
+                .len()
+                <= 2 * MAX_CHARS
+        );
+        t.wrap_width = None;
+        t.content = "a  b\n\nlongword".into();
+        assert_eq!(
+            wrapped_chars(&t, t.wrap_width, |_| 1.0)
+                .into_iter()
+                .collect::<String>(),
+            t.content
+        );
+    }
+
+    #[test]
+    fn greedy_wrap_preserves_words_breaks_and_character_budget() {
+        let mut t = text("AA BB", 0.0, false);
+        let layout = |t: &Text, width| {
+            wrapped_chars(t, Some(width), |_| 1.0)
+                .into_iter()
+                .collect::<String>()
+        };
+        assert_eq!(layout(&t, 5.0), "AA BB");
+        assert_eq!(layout(&t, 4.9), "AA\nBB");
+        t.content = "AAAAAA BB\r\n\nCC DD\n".into();
+        assert_eq!(layout(&t, 3.0), "AAAAAA\nBB\n\nCC\nDD\n");
+        t.content = "AA  BB".into();
+        assert_eq!(layout(&t, 6.0), "AA  BB");
+        assert_eq!(layout(&t, 5.0), "AA\nBB");
+        t.content = "A ".repeat(MAX_CHARS);
+        assert_eq!(
+            wrapped_chars(&t, Some(1.0), |_| 1.0)
+                .iter()
+                .filter(|&&c| c == 'A')
+                .count(),
+            MAX_CHARS / 2
+        );
+    }
+
+    #[test]
+    fn stroke_frames_preserve_explicit_breaks_and_transform_every_anchor() {
+        for font in [
+            StrokeFont::Default,
+            StrokeFont::SansSerif,
+            StrokeFont::Serif,
+        ] {
+            for horizontal in [
+                HorizontalAnchor::Left,
+                HorizontalAnchor::Center,
+                HorizontalAnchor::Right,
+            ] {
+                for vertical in [
+                    VerticalAnchor::Top,
+                    VerticalAnchor::Center,
+                    VerticalAnchor::Bottom,
+                ] {
+                    for (rotation, mirrored) in [(0.0, false), (37.0, true)] {
+                        let mut t = text("HH HH", rotation, mirrored);
+                        t.height = 2.0;
+                        t.anchor = board_model::TextAnchor {
+                            horizontal,
+                            vertical,
+                        };
+                        t.font = TextFont::Stroke { width: 0.2, font };
+                        // Two Hs fit, but two words do not. For Default, each cell is
+                        // 1.99935 mm; proportional H advances are below that at this size.
+                        t.wrap_width = Some(6.0);
+                        let actual = draw(&t).unwrap();
+                        t.wrap_width = Some(100.0);
+                        t.content = "HH\nHH".into();
+                        let expected = draw(&t).unwrap();
+                        assert_eq!(
+                            actual.strokes, expected.strokes,
+                            "{font:?} {horizontal:?} {vertical:?}"
+                        );
+                        t.content = "HH HH".into();
+                        t.wrap_width = Some(100.0);
+                        let actual = draw(&t).unwrap();
+                        t.wrap_width = Some(100.0);
+                        assert_eq!(actual.strokes, draw(&t).unwrap().strokes);
+                        t.content = "HHHHHH".into();
+                        t.wrap_width = Some(1.0);
+                        let actual = draw(&t).unwrap();
+                        t.wrap_width = Some(100.0);
+                        assert_eq!(actual.strokes, draw(&t).unwrap().strokes);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn truetype_frames_use_font_advances_for_every_anchor() {
+        // Our synthetic font advances 500 units with a 1000-unit span. At height 2,
+        // "AA BB" is 5 mm; each two-character word is 2 mm.
+        let font = font_of(&[square_glyph()]);
+        for horizontal in [
+            HorizontalAnchor::Left,
+            HorizontalAnchor::Center,
+            HorizontalAnchor::Right,
+        ] {
+            for vertical in [
+                VerticalAnchor::Top,
+                VerticalAnchor::Center,
+                VerticalAnchor::Bottom,
+            ] {
+                for (width, content, expected) in [
+                    (5.0, "AA BB", "AA BB"),
+                    (4.99, "AA BB", "AA\nBB"),
+                    (1.0, "AAAAAA", "AAAAAA"),
+                    (4.99, "AA BB\r\n\nAA", "AA\nBB\r\n\nAA"),
+                ] {
+                    let mut t = text_in_font();
+                    t.height = 2.0;
+                    t.content = content.into();
+                    t.anchor = board_model::TextAnchor {
+                        horizontal,
+                        vertical,
+                    };
+                    t.wrap_width = Some(width);
+                    let actual = outline(&t, &font, 10_000).ok().unwrap().unwrap();
+                    t.wrap_width = Some(100.0);
+                    t.content = expected.into();
+                    let expected = outline(&t, &font, 10_000).ok().unwrap().unwrap();
+                    assert_eq!(
+                        actual.areas, expected.areas,
+                        "{horizontal:?} {vertical:?} {width}"
+                    );
+                    assert_eq!(actual.cut, 0);
+                }
+            }
         }
     }
 
@@ -1247,19 +1690,20 @@ mod tests {
     }
 
     #[test]
-    fn default_advance_matches_the_measured_heights() {
+    fn default_grid_matches_the_readme_rectangles() {
+        let end = |s: &str, h: f64| bounds(&draw(&text_in(s, StrokeFont::Default, h)).unwrap()).2;
         // README.txt of the Altium test boards: "TEST" (one-text) ends at x 17.53097 from a
         // position of 10, "ROT" (one-rotated-text, turned up) at y 20.53162 from 15; both end in
-        // the same letter, so the extra character is one advance: 1.99935 at height 2.0.
+        // the same letter, so the extra character is one cell of 6 steps at height 2.0.
         let at_2 = (17.53097 - 10.0) - (20.53162 - 15.0);
-        assert!(near(default_advance(2.0), at_2, 1e-9));
+        assert!(near(end("TEST", 2.0) - end("ROT", 2.0), at_2, 1e-4));
         // special-strings: "L: Top Overlay" ends at 22.144, "Top Overlay" at 17.895, both from
-        // x = 2: three more characters, at height 1.5.
-        assert!(near(default_advance(1.5), (22.144 - 17.895) / 3.0, 1e-5));
-        // Between and beyond the measured heights it keeps rising.
-        assert!(default_advance(1.8) > default_advance(1.5));
-        assert!(default_advance(5.0) > default_advance(2.0));
-        assert!(default_advance(0.8) < default_advance(1.2));
+        // x = 2 at height 1.5: "L", the narrow ":" and a space, 6 + 5 + 6 steps.
+        assert!(near(
+            end("L: Top Overlay", 1.5) - end("Top Overlay", 1.5),
+            22.144 - 17.895,
+            1e-3
+        ));
     }
 
     /// The text of the stroke-fonts board's nine lines (README.txt) at height 1.2, stroke 0.15,
@@ -1299,44 +1743,36 @@ mod tests {
     }
 
     #[test]
-    fn default_lines_end_within_three_percent_of_the_stroke_fonts_board() {
-        // One advance fits all three lines, and our letter shapes end differently from
-        // Altium's (the digit line also holds "[]", one box in Altium), so the three lines come
-        // out up to 2.3 % apart in width, 0.7 mm of 30.
-        for (font, content, right) in &STROKE_FONT_LINES[..3] {
+    fn default_lines_end_where_the_stroke_fonts_board_says() {
+        // The capitals have one narrow letter ("I"), as in Altium, and end where Altium's do.
+        // Which lower-case letters, digits and signs Altium sets narrow we do not know; taking
+        // ours by their Roman Simplex width leaves those two lines a step or two short.
+        for ((font, content, right), by) in STROKE_FONT_LINES[..3].iter().zip([0.002, 0.25, 0.35]) {
             let ink = bounds(&stroke_fonts_line(*font, content)).2;
-            let (ours, theirs) = (ink + 0.15 - 1.85, right - 1.85);
-            assert!(
-                (ours / theirs - 1.0).abs() < 0.03,
-                "{content} {ours} {theirs}"
-            );
+            assert!(near(ink + 0.15, *right, by), "{content} {ink} {right}");
         }
     }
 
     #[test]
-    fn default_text_runs_on_a_fixed_advance() {
-        for h in [1.5, 2.0, 5.0] {
-            let advance = default_advance(h);
-            // The same letter again moves by exactly one advance, whatever the letter.
-            for c in ["T", "i", "W", "."] {
+    fn default_text_runs_on_altium_s_grid() {
+        for h in [0.8, 1.5, 2.0, 5.0] {
+            let step = DEFAULT_GRID * h;
+            // The same letter again moves by 6 steps, or 5 after a narrow one.
+            for (c, steps) in [("T", 6.0), ("W", 6.0), ("i", 5.0), (".", 5.0), ("1", 5.0)] {
                 let one = bounds(&draw(&text_in(c, StrokeFont::Default, h)).unwrap());
                 let two = bounds(&draw(&text_in(&c.repeat(2), StrokeFont::Default, h)).unwrap());
-                assert!(near(two.2 - one.2, advance, 1e-9), "{c} {h}");
-                // And its ink stays inside its own cell.
+                assert!(near(two.2 - one.2, steps * step, 1e-9), "{c} {h}");
+                // Its ink starts at the position and is at most 4 steps wide.
                 assert!(
-                    one.0 >= 10.0 - 1e-9 && one.2 <= 10.0 + advance + 1e-9,
+                    near(one.0, 10.0, 1e-9) && one.2 <= 10.0 + 4.0 * step + 1e-9,
                     "{c} {one:?}"
                 );
             }
         }
-    }
-
-    #[test]
-    fn default_text_has_the_width_of_its_character_count() {
-        // The right end of a text of n characters ending in the same letter grows by one advance
-        // per character, so "TEST" and "ROT" differ by one (see the README rectangles).
-        let end = |s: &str| bounds(&draw(&text_in(s, StrokeFont::Default, 2.0)).unwrap()).2;
-        assert!(near(end("TEST") - end("ROT"), 1.99935, 1e-9));
+        // A space has no ink but a whole cell: "T T" puts its second T 12 steps on.
+        let tt = bounds(&draw(&text_in("T T", StrokeFont::Default, 1.2)).unwrap());
+        let t = bounds(&draw(&text_in("T", StrokeFont::Default, 1.2)).unwrap());
+        assert!(near(tt.2 - t.2, 12.0 * DEFAULT_GRID * 1.2, 1e-9));
     }
 
     #[test]
@@ -1347,8 +1783,8 @@ mod tests {
         let (x0, y0, _, y1) = bounds(&d);
         assert!(close(y0, 10.0) && close(y1, 12.1), "{y0} {y1}");
         assert!(
-            x0 > 10.0,
-            "the left bearing keeps the stroke right of the position"
+            close(x0, 10.0),
+            "the first glyph's ink starts at the position, without its left bearing"
         );
         assert_eq!((d.pen, d.missing, d.cut), (0.2, 0, 0));
     }
@@ -1565,6 +2001,24 @@ mod tests {
             italic: false,
         };
         t
+    }
+
+    #[test]
+    fn true_type_wrapping_uses_font_advances() {
+        let font = font_of(&[square_glyph()]);
+        let mut boxed = text_in_font();
+        boxed.content = "AA AA AA".into();
+        // Each advance is 500 units at 2.1 mm per 1000 units; two words
+        // plus the intervening space occupy 5.25 mm.
+        boxed.wrap_width = Some(5.3);
+        // Frame text has its own line pitch, so the explicit breaks sit in a frame
+        // too wide to wrap: only the break points differ between the two.
+        let mut explicit = boxed.clone();
+        explicit.wrap_width = Some(1000.0);
+        explicit.content = "AA AA\nAA".into();
+        let a = outline(&boxed, &font, 10_000).ok().unwrap().unwrap();
+        let b = outline(&explicit, &font, 10_000).ok().unwrap().unwrap();
+        assert_eq!(a.areas, b.areas);
     }
 
     #[test]
@@ -1962,3 +2416,7 @@ mod kicad_gerber {
 #[cfg(all(test, feature = "kicad"))]
 #[path = "text_probe_tests.rs"]
 mod probe_tests;
+
+#[cfg(all(test, feature = "altium"))]
+#[path = "frame_tests.rs"]
+mod frame_tests;

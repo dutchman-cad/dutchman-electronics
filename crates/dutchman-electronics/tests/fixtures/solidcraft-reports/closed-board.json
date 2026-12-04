@@ -1,0 +1,38 @@
+{
+  "bodies": [
+    {
+      "name": "all-features",
+      "closed": true,
+      "faces": 82,
+      "kernel": {
+        "edges": 426,
+        "faces": 144,
+        "shells": 1,
+        "vertices": 284
+      },
+      "volume_mm3": 2638.5699054641655,
+      "notes": []
+    }
+  ],
+  "timeline": [
+    {
+      "error": null,
+      "id": 3,
+      "ms": 12.359968,
+      "name": "all-features",
+      "rolled_back": false,
+      "suppressed": false,
+      "type": "BaseFeature",
+      "warning": null
+    }
+  ],
+  "total": {
+    "area_mm2": 3402.701478420655,
+    "edges": 180,
+    "faces": 82,
+    "mass_g": 3.4037551780487734,
+    "open_bodies_skipped": 0,
+    "vertices": 160,
+    "volume_mm3": 2638.5699054641655
+  }
+}

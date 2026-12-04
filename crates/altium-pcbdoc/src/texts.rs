@@ -35,10 +35,16 @@
 //! its location as the frame's lower-left corner (LB at (3, 4), CM at (18, 10.488) of a 10 x 4
 //! frame), and Altium sets the letters inside it by its justification, so the text is placed at
 //! the frame's point for that justification (the corner, the middle of a side or the center) and
-//! anchored there by the same part of its own box. Where inside the frame Altium puts the letters
+//! anchored there by the same part of its own box. We retain the frame width for word wrapping
+//! with the advances available when drawing. We have not identified a separate word-wrap flag
+//! from controlled CC0 fixtures. Where inside the frame Altium puts the letters
 //! exactly is not measured; the frame and its point are the file's. An inverted text (its
-//! letters cut out of a filled box) is drawn as plain letters, with a note: the board model has
-//! filled areas, but the letters' shapes come from the font only when the package draws them. A text with no characters (`empty-texts`) shows
+//! letters cut out of a filled box) in Border Mode Margin is a knockout text whose box reaches
+//! the margin past the letters (`text-kinds`: INV's box is its text box plus 0.5 on each side;
+//! all-features: INV's box, x 22.450 to 23.760 and y 28.300 to 29.038, is 0.15 past the letters
+//! Altium's Gerber draws). One in Border Mode Offset is drawn as plain letters, with a note:
+//! where its box lies is not worked out (OFS's box is not the text box plus the offset on every
+//! side). A text with no characters (`empty-texts`) shows
 //! nothing in Altium and is left out without a note. A component's designator text is shown only when its
 //! component has `NAMEON=TRUE`, its comment text only with `COMMENTON=TRUE` (`one-resistor`
 //! shows "R1" and hides "10k").
@@ -77,6 +83,8 @@ const INVERTED_AT: usize = 110;
 const INVERT_MARGIN_AT: usize = 111;
 const INVERT_OFFSET_AT: usize = 133;
 const INVERT_BY_OFFSET_AT: usize = 231;
+/// The widest inverted-text margin taken as real, in mm.
+const MAX_MARGIN: f64 = 100.0;
 /// `text-kinds`: byte 230 is 1 on a text frame, whose width and height are at bytes 124..128 and
 /// 128..132 (10.000 and 4.000; on a plain string they hold Altium's own text box), and byte 132
 /// is the justification: 1, 2, 3 left top, middle, bottom; 4, 5, 6 centre; 7, 8, 9 right (3 on
@@ -187,6 +195,7 @@ pub(crate) fn read(
                         font: stroke_font(body.get(STROKE_FONT_AT).copied(), &mut unknown_fonts),
                     }
                 };
+                let mut knockout_margin = None;
                 if body.get(INVERTED_AT) == Some(&1) {
                     let by_offset = body.get(INVERT_BY_OFFSET_AT) == Some(&1);
                     let border = i32_mm(
@@ -197,16 +206,21 @@ pub(crate) fn read(
                             INVERT_MARGIN_AT
                         },
                     );
-                    inverted.push(format!(
-                        "\"{content}\" at ({:.3}, {:.3}), {} {:.3}",
-                        at_point.x,
-                        at_point.y,
-                        if by_offset { "offset" } else { "margin" },
-                        border.unwrap_or_default()
-                    ));
+                    knockout_margin = border
+                        .filter(|m| !by_offset && m.is_finite() && (0.0..=MAX_MARGIN).contains(m));
+                    if knockout_margin.is_none() {
+                        inverted.push(format!(
+                            "\"{content}\" at ({:.3}, {:.3}), {} {:.3}",
+                            at_point.x,
+                            at_point.y,
+                            if by_offset { "offset" } else { "margin" },
+                            border.unwrap_or_default()
+                        ));
+                    }
                 }
-                let (at_point, anchor) = framed(body, at_point, rotation_deg, mirrored)
-                    .unwrap_or((at_point, TextAnchor::default()));
+                let frame = framed(body, at_point, rotation_deg, mirrored);
+                let wrap_width = frame.and_then(|_| i32_mm(body, FRAME_WIDTH_AT));
+                let (at_point, anchor) = frame.unwrap_or((at_point, TextAnchor::default()));
                 texts.push(Text {
                     layer,
                     at: at_point,
@@ -216,8 +230,12 @@ pub(crate) fn read(
                     mirrored,
                     anchor,
                     line_pitch: None,
+                    wrap_width,
                     font,
-                    knockout: false,
+                    knockout_shape: None,
+                    knockout_frame: None,
+                    knockout: knockout_margin.is_some(),
+                    knockout_margin,
                     component,
                 });
             }
@@ -240,8 +258,8 @@ pub(crate) fn read(
         notes.push(Note {
             severity: Severity::Warning,
             message: format!(
-                "the inverted text {what} is drawn as plain letters: its letters cut out of a \
-                 filled box are not drawn yet"
+                "the inverted text {what} is drawn as plain letters: the box of an inverted \
+                 text with a border offset (or an unusable margin) is not drawn yet"
             ),
         });
     }
@@ -381,6 +399,75 @@ fn geometry(body: &[u8]) -> Option<(Point, f64, f64, bool, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn synthetic_frames_retain_width_and_all_justification_points() {
+        for code in 1u8..=9 {
+            let mut body = vec![0u8; 232];
+            body[0] = 33;
+            body[COMPONENT_AT..COMPONENT_AT + 2].copy_from_slice(&NO_COMPONENT.to_le_bytes());
+            body[STROKE_FONT_AT] = 1;
+            for (offset, units) in [
+                (13, 1_000_000i32),
+                (17, 2_000_000),
+                (21, 500_000),
+                (STROKE_WIDTH_AT, 50_000),
+                (FRAME_WIDTH_AT, 3_000_000),
+                (FRAME_HEIGHT_AT, 1_000_000),
+            ] {
+                body[offset..offset + 4].copy_from_slice(&units.to_le_bytes());
+            }
+            body[FRAME_AT] = 1;
+            body[JUSTIFICATION_AT] = code;
+            let mut record = vec![TEXT_RECORD];
+            record.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            record.extend_from_slice(&body);
+            let content = b"\x0bSAMPLE TEXT";
+            record.extend_from_slice(&(content.len() as u32).to_le_bytes());
+            record.extend_from_slice(content);
+            let mut layers = CopperLayers::new(&crate::board::Properties::parse(
+                b"|LAYER33NAME=Top Overlay",
+            ));
+            let mut notes = Vec::new();
+            let result = read(
+                &record,
+                &BTreeMap::new(),
+                &Components::default(),
+                &mut layers,
+                &mut notes,
+            )
+            .unwrap();
+            let t = &result.texts[0];
+            assert!(notes.is_empty(), "{notes:?}");
+            assert_eq!(t.content, "SAMPLE TEXT");
+            assert_eq!(t.wrap_width, Some(3_000_000.0 * MM_PER_UNIT));
+            let column = (code - 1) / 3;
+            let row = (code - 1) % 3;
+            assert_eq!(
+                t.anchor.horizontal,
+                [
+                    HorizontalAnchor::Left,
+                    HorizontalAnchor::Center,
+                    HorizontalAnchor::Right
+                ][usize::from(column)]
+            );
+            assert_eq!(
+                t.anchor.vertical,
+                [
+                    VerticalAnchor::Top,
+                    VerticalAnchor::Center,
+                    VerticalAnchor::Bottom
+                ][usize::from(row)]
+            );
+            assert!(
+                (t.at.x - (1_000_000.0 + f64::from(column) * 1_500_000.0) * MM_PER_UNIT).abs()
+                    < 1e-9
+            );
+            assert!(
+                (t.at.y - (3_000_000.0 - f64::from(row) * 500_000.0) * MM_PER_UNIT).abs() < 1e-9
+            );
+        }
+    }
 
     #[test]
     fn hostile_streams_are_errors_or_notes_not_panics() {

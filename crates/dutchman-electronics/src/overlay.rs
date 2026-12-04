@@ -39,7 +39,11 @@ mod spatial;
 mod validity;
 use spatial::LocalOps;
 
-use geo::{Area, BooleanOps, Coord, Intersects, LineString, MultiPolygon, Polygon};
+use geo::{Area, BooleanOps, BoundingRect, Coord, Intersects, LineString, MultiPolygon, Polygon};
+use rstar::{
+    primitives::{GeomWithData, Rectangle},
+    RTree, AABB,
+};
 use serde_json::{json, Value};
 
 use crate::colors::{
@@ -373,7 +377,8 @@ fn grown_with_geometry(c: &Contour, by: f64, geometry: &Geometry) -> Vec<Polygon
     out
 }
 
-fn contour(c: &Contour) -> Option<Polygon> {
+/// Samples a closed contour for planar overlap checks and overlay drawing.
+pub(crate) fn contour(c: &Contour) -> Option<Polygon> {
     Geometry {
         chord: CHORD,
         min_sides: MIN_CIRCLE_SIDES,
@@ -596,12 +601,17 @@ fn drawn_region(
 #[derive(Default)]
 struct Pile {
     polygons: Vec<Polygon>,
+    /// Copper stroke polygons before the STEP contour passes, separate from mask geometry.
+    copper_strokes: Vec<(usize, Polygon)>,
     /// Letter outlines of TrueType texts: drawn like `polygons`, but not thinned.
     outlined: Vec<Polygon>,
-    /// Raw KiCad silkscreen text strokes, united and then simplified as KiCad's STEP
+    /// Raw KiCad text strokes, united and then simplified as KiCad's STEP
     /// writer does (`step_outline`) before they join `polygons`.
     strokes: Vec<Polygon>,
-    /// KiCad silkscreen knockout texts: each box with its raw stroke ink cut out. They are
+    /// TrueType ink uses exclusive circle stops at the STEP seam.
+    font_ink: Vec<Polygon>,
+    font_knockouts: Vec<Polygon>,
+    /// KiCad knockout texts: each box with its raw stroke ink cut out. They are
     /// united and simplified like `strokes`, and are not thinned, like `outlined`.
     knockouts: Vec<Polygon>,
 }
@@ -624,17 +634,94 @@ impl Pile {
         ))
     }
 
+    fn copper_union(&self) -> MultiPolygon {
+        let mut polygons = self.polygons.clone();
+        for (index, raw) in &self.copper_strokes {
+            if let Some(polygon) = polygons.get_mut(*index) {
+                *polygon = raw.clone();
+            }
+        }
+        polygons.extend(self.outlined.iter().cloned());
+        spatial::union(&MultiPolygon::new(polygons))
+    }
+
+    fn copper_outline(&self, drills: &MultiPolygon, geometry: &Geometry) -> MultiPolygon {
+        let envelope =
+            |r: geo::Rect| AABB::from_corners([r.min().x, r.min().y], [r.max().x, r.max().y]);
+        let strokes = RTree::bulk_load(
+            self.copper_strokes
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (_, p))| {
+                    p.bounding_rect().map(|r| {
+                        GeomWithData::new(
+                            Rectangle::from_corners([r.min().x, r.min().y], [r.max().x, r.max().y]),
+                            i,
+                        )
+                    })
+                })
+                .collect(),
+        );
+        let mut written = Vec::new();
+        for polygon in self.copper_union().0 {
+            let touches_stroke = polygon.bounding_rect().is_some_and(|bounds| {
+                strokes
+                    .locate_in_envelope_intersecting(&envelope(bounds))
+                    .any(|entry| {
+                        self.copper_strokes
+                            .get(entry.data)
+                            .is_some_and(|(_, p)| p.intersects(&polygon))
+                    })
+            });
+            let shape = MultiPolygon::new(vec![polygon]);
+            if touches_stroke {
+                written.extend(step_outline::step_outline(&shape, false, drills, geometry).0);
+            } else {
+                // Independent filled graphics and vias retain their source curves.
+                written.extend(shape.difference_fast(drills).0);
+            }
+        }
+        MultiPolygon::new(written)
+    }
+
     /// The letter outlines alone, as one shape.
     fn outlined_union(&self) -> MultiPolygon {
         geo::unary_union(&self.outlined)
     }
 }
 
+/// Exact embedded style, or KiCad's synthetic oblique of the matching upright face.
+fn embedded_face<'a>(
+    fonts: &'a [EmbeddedFont],
+    text: &board_model::Text,
+) -> Option<&'a EmbeddedFont> {
+    fonts.iter().find(|f| f.serves(&text.font)).or_else(|| {
+        let TextFont::TrueType {
+            name,
+            bold,
+            italic: true,
+        } = &text.font
+        else {
+            return None;
+        };
+        text.line_pitch?;
+        fonts
+            .iter()
+            .find(|f| f.family.eq_ignore_ascii_case(name) && f.bold == *bold && !f.italic)
+    })
+}
+
 /// Knockout box margin in text heights; measured against kicad-cli; see docs/kicad-text-metrics.md.
 const KNOCKOUT_MARGIN: f64 = 1.0 / 9.0;
 
 /// Build in the text's local frame, then transform the rectangle with its glyphs.
-fn knockout(text: &board_model::Text, ink: Vec<Polygon>) -> Vec<Polygon> {
+fn knockout(text: &board_model::Text, mut ink: Vec<Polygon>) -> Vec<Polygon> {
+    if let Some(shape) = &text.knockout_shape {
+        ink.extend(shape.holes.iter().filter_map(contour));
+    }
+    if let Some(frame) = text.knockout_frame.as_ref().and_then(contour) {
+        return frame.difference(&geo::unary_union(&ink)).0;
+    }
     let (sin, cos) = text.rotation_deg.to_radians().sin_cos();
     let mirror = if text.mirrored { -1.0 } else { 1.0 };
     let mut bounds = [
@@ -643,7 +730,15 @@ fn knockout(text: &board_model::Text, ink: Vec<Polygon>) -> Vec<Polygon> {
         f64::NEG_INFINITY,
         f64::NEG_INFINITY,
     ];
-    for c in ink.iter().flat_map(|p| p.exterior().coords()) {
+    let backing = text
+        .knockout_shape
+        .as_ref()
+        .and_then(|s| contour(&s.bounds));
+    for c in ink
+        .iter()
+        .chain(backing.iter())
+        .flat_map(|p| p.exterior().coords())
+    {
         let dx = c.x - text.at.x;
         let dy = c.y - text.at.y;
         let x = (dx * cos + dy * sin) * mirror;
@@ -662,7 +757,10 @@ fn knockout(text: &board_model::Text, ink: Vec<Polygon>) -> Vec<Polygon> {
         board_model::TextFont::Stroke { width, .. } => width.min(text.height / 4.0),
         _ => text.height * 0.1,
     };
-    let margin = (text.height * KNOCKOUT_MARGIN).max(pen / 2.0);
+    let margin = text
+        .knockout_margin
+        .or_else(|| text.knockout_shape.as_ref().map(|s| s.margin))
+        .unwrap_or_else(|| (text.height * KNOCKOUT_MARGIN).max(pen / 2.0));
     let world = |x: f64, y: f64| Coord {
         x: text.at.x + x * mirror * cos - y * sin,
         y: text.at.y + x * mirror * sin + y * cos,
@@ -705,15 +803,16 @@ struct TextCounts {
 #[derive(Default)]
 struct SideFaces {
     masked: Pile,
+    paste: Pile,
     bare: Pile,
     pads: Pile,
     /// The mask openings of the bare pads: each pad grown by the mask expansion.
     opening: Pile,
-    /// The drills of vias this side leaves open (not tented): cut from this side's copper, mask
-    /// and laminate only.
+    /// The drills of vias this side leaves open (not tented): cut from this side's copper, mask,
+    /// laminate and silkscreen.
     open_drill: Pile,
-    /// The drills of every via that reaches this side: cut from its silkscreen, which is not
-    /// printed over a via.
+    /// The drills of every via that reaches this side, for drawing policies that cut ink
+    /// even over a tented via (KiCad and tscircuit).
     via_drill: Pile,
     silk: Pile,
     /// Copper pours (regions), for a look that draws the mask over a pour apart from the mask
@@ -1240,7 +1339,7 @@ fn overlays_with_system_fonts_and_budget(
     for t in board.texts.iter().take(MAX_ITEMS) {
         if !matches!(t.font, TextFont::TrueType { .. })
             || t.line_pitch.is_none()
-            || fonts.iter().any(|f| f.serves(&t.font))
+            || embedded_face(fonts, t).is_some()
             || requested.contains(&t.font)
         {
             continue;
@@ -1261,8 +1360,8 @@ fn overlays_with_system_fonts_and_budget(
     let bottom = SideFaces::default();
     // The drills of pads cut copper, mask and silkscreen. A tented via side (the file says so, or
     // says nothing) is a solid copper disc under its mask (a small raised dot), not a black hole,
-    // and its drill cuts only the silkscreen, which is not printed over a via. A side the file
-    // says is not tented gets a mask opening and an open drill (`open_drill`). A via reaches only
+    // and its drill leaves the silkscreen whole. A side the file says is not tented gets a mask
+    // opening and an open drill (`open_drill`). A via reaches only
     // the faces and inner layers its span covers. The board part and the plating keep the real
     // hole.
     let mut holes = Pile::default();
@@ -1373,6 +1472,22 @@ fn overlays_with_system_fonts_and_budget(
         .saturating_add(board.graphics.len().saturating_sub(shown_graphics))
         .saturating_add(board.texts.len().saturating_sub(MAX_ITEMS))
         .saturating_add(board.mask_openings.len().saturating_sub(opening_budget));
+    // Share the board outline between drilled-pad clipping and the solder mask.
+    let (outline, cutouts, bad_cutouts, over_cutouts) = mask_outline(board, kicad);
+    let mapped_drills: std::collections::HashMap<_, _> = board
+        .copper
+        .iter()
+        .take(MAX_ITEMS)
+        .filter_map(|item| match item {
+            CopperItem::PolygonPad {
+                at,
+                shapes,
+                hole: Some(hole),
+                ..
+            } if shapes.is_empty() => Some(((at.x.to_bits(), at.y.to_bits()), *hole)),
+            _ => None,
+        })
+        .collect();
     for item in board.copper.iter().take(MAX_ITEMS) {
         let emptied_before = hole_counts.emptied;
         // The mask opening on each side (top, bottom) of a pad: `None` when that side is tented,
@@ -1538,18 +1653,38 @@ fn overlays_with_system_fonts_and_budget(
                                     // A polygon cannot be shrunk here: it is opened as itself.
                                     unshrunk = unshrunk.saturating_add(1);
                                 }
-                                Some(
-                                    outlines
-                                        .iter()
-                                        .flat_map(|c| {
-                                            if kicad {
-                                                grown_with_geometry(c, by, &geometry)
-                                            } else {
-                                                grown(c, by)
-                                            }
+                                let curved = outlines.iter().any(|c| {
+                                    c.segments.len() == 2
+                                        && c.segments
+                                            .iter()
+                                            .any(|s| matches!(s, Segment::Line { .. }))
+                                        && c.segments.iter().any(|s| {
+                                            s.sweep_deg().is_some_and(|sweep| {
+                                                (sweep.abs() - 180.0).abs() < 1e-6
+                                            })
                                         })
-                                        .collect(),
-                                )
+                                });
+                                let shapes: Vec<_> = outlines
+                                    .iter()
+                                    .flat_map(|c| {
+                                        if kicad && curved && by == 0.0 {
+                                            step_outline::mask_contour(c).into_iter().collect()
+                                        } else if kicad {
+                                            grown_with_geometry(c, by, &geometry)
+                                        } else {
+                                            grown(c, by)
+                                        }
+                                    })
+                                    .collect();
+                                Some(if kicad && curved && by == 0.0 {
+                                    let mut opening = spatial::union(&MultiPolygon::new(shapes));
+                                    if let Some(face) = geometry.contour(&board.outline.outer) {
+                                        opening = opening.intersection(&face);
+                                    }
+                                    step_outline::mask_opening(&opening, &geometry).0
+                                } else {
+                                    shapes
+                                })
                             }
                         };
                     }
@@ -1599,7 +1734,12 @@ fn overlays_with_system_fonts_and_budget(
                         // The opening is the pad grown by `by` on every side (shrunk when it is
                         // negative), but never smaller than the drill, and never below zero
                         // size: a pad shrunk away has no opening.
-                        let (reach_x, reach_y) = hole.map_or((0.0, 0.0), hole_reach);
+                        let mask_hole = hole.or_else(|| {
+                            mapped_drills
+                                .get(&(at.x.to_bits(), at.y.to_bits()))
+                                .map(|h| h.turned(-*rotation_deg))
+                        });
+                        let (reach_x, reach_y) = mask_hole.map_or((0.0, 0.0), hole_reach);
                         let w = (size_x + 2.0 * by).max(reach_x.max(0.0));
                         let h = (size_y + 2.0 * by).max(reach_y.max(0.0));
                         *open = if *side_tented == Some(true) || w <= 0.0 || h <= 0.0 {
@@ -1644,10 +1784,57 @@ fn overlays_with_system_fonts_and_budget(
                 }
             };
         if shapes.is_empty() && bottom_shapes.as_ref().is_none_or(Vec::is_empty) {
+            // A pad with no artwork can still carry a physical drill after layer mapping.
+            if let Some(Some(hole)) = &drill {
+                holes.polygons.push(hole.clone());
+                if kicad {
+                    ink_holes.polygons.push(hole.clone());
+                    let (at, shaped, plated) = match item {
+                        CopperItem::PolygonPad {
+                            at, hole, plated, ..
+                        } => (*at, *hole, *plated),
+                        _ => (Point::default(), None, false),
+                    };
+                    if plated {
+                        copper_holes.polygons.extend(
+                            shaped
+                                .and_then(|h| h.inset(0.025))
+                                .and_then(|h| geometry.hole_polygon(at, 0.0, h)),
+                        );
+                    } else {
+                        copper_holes.polygons.push(hole.clone());
+                    }
+                }
+                continue;
+            }
             if hole_counts.emptied == emptied_before {
                 unusable = unusable.saturating_add(1);
             }
             continue;
+        }
+        // Only pads whose drill crosses the outline need edge clipping. Keeping this
+        // local preserves the existing geometry of ordinary pads and other copper.
+        let edge_clip = drill.as_ref().and_then(|d| d.as_ref()).and_then(|d| {
+            outline.as_ref().filter(|o| {
+                MultiPolygon::new(vec![d.clone()])
+                    .difference_fast(o)
+                    .unsigned_area()
+                    > 1e-10
+            })
+        });
+        let clip_pad = |shapes: Vec<Polygon>| -> Vec<Polygon> {
+            match edge_clip {
+                Some(clip) => MultiPolygon::new(shapes).intersection_fast(clip).0,
+                None => shapes,
+            }
+        };
+        let shapes = if edge_clip.is_some() {
+            clip_pad(shapes)
+        } else {
+            shapes
+        };
+        if edge_clip.is_some() {
+            bottom_shapes = bottom_shapes.map(clip_pad);
         }
         let sides: &[Side] = match (on(layer), bare && drill.is_some()) {
             (On::Face(Side::Top), _) => &[Side::Top],
@@ -1669,8 +1856,12 @@ fn overlays_with_system_fonts_and_budget(
                     if let Some((_, contours)) =
                         overrides.and_then(|v| v.iter().find(|(i, _)| *i == layer))
                     {
-                        pile.polygons
-                            .extend(contours.iter().filter_map(|c| geometry.contour(c)));
+                        pile.polygons.extend(clip_pad(
+                            contours
+                                .iter()
+                                .filter_map(|c| geometry.contour(c))
+                                .collect(),
+                        ));
                     } else {
                         pile.polygons.extend(shapes.iter().cloned());
                     }
@@ -1727,6 +1918,31 @@ fn overlays_with_system_fonts_and_budget(
             } else {
                 &mut f.masked
             };
+            if kicad {
+                let raw: Vec<Polygon> = match item {
+                    CopperItem::Track {
+                        from, to, width, ..
+                    } => silk::raw_stroke(*from, *to, *width).into_iter().collect(),
+                    CopperItem::TrackArc {
+                        center,
+                        radius,
+                        start_deg,
+                        end_deg,
+                        width,
+                        ..
+                    } => silk::raw_arc_stroke(
+                        &geometry, *center, *radius, *start_deg, *end_deg, *width,
+                    ),
+                    _ => Vec::new(),
+                };
+                if raw.len() == shapes.len() {
+                    target.copper_strokes.extend(
+                        raw.into_iter()
+                            .enumerate()
+                            .map(|(i, p)| (target.polygons.len() + i, p)),
+                    );
+                }
+            }
             target.polygons.extend(shapes.iter().cloned());
             if let Some(open) = open {
                 // A pad whose opening cannot be drawn is opened as the pad itself.
@@ -1796,7 +2012,11 @@ fn overlays_with_system_fonts_and_budget(
     for t in board.texts.iter().take(MAX_ITEMS) {
         let pile = match board.layers.get(t.layer).map(|x| (x.kind, x.side)) {
             Some((LayerKind::Silkscreen, Some(Side::Top))) => &mut top.silk,
+            Some((LayerKind::SolderMask, Some(Side::Top))) if kicad => &mut top.opening,
+            Some((LayerKind::Paste, Some(Side::Top))) => &mut top.paste,
             Some((LayerKind::Silkscreen, Some(Side::Bottom))) => &mut bottom.silk,
+            Some((LayerKind::SolderMask, Some(Side::Bottom))) if kicad => &mut bottom.opening,
+            Some((LayerKind::Paste, Some(Side::Bottom))) => &mut bottom.paste,
             Some((LayerKind::Copper, Some(Side::Top))) => &mut top.masked,
             Some((LayerKind::Copper, Some(Side::Bottom))) => &mut bottom.masked,
             Some((LayerKind::Copper, None)) => {
@@ -1825,7 +2045,7 @@ fn overlays_with_system_fonts_and_budget(
         // whose font is missing or unusable falls back to strokes.
         let mut unreadable = false;
         if let TextFont::TrueType { .. } = &t.font {
-            let embedded = fonts.iter().find(|f| f.serves(&t.font));
+            let embedded = embedded_face(fonts, t);
             let local = local_fonts.iter().find(|(wanted, _)| wanted == &t.font);
             let outlined = embedded
                 .map(|font| text::outline(t, &font.data, budget))
@@ -1841,7 +2061,18 @@ fn overlays_with_system_fonts_and_budget(
                         texts.glyphs_over_budget =
                             texts.glyphs_over_budget.saturating_add(o.over_budget);
                         texts.glyphs_failed = texts.glyphs_failed.saturating_add(o.failed);
-                        if t.knockout {
+                        let kicad_silk = kicad
+                            && board
+                                .layers
+                                .get(t.layer)
+                                .is_some_and(|l| l.kind == LayerKind::Silkscreen);
+                        if kicad_silk {
+                            if t.knockout {
+                                pile.font_knockouts.extend(knockout(t, o.areas));
+                            } else {
+                                pile.font_ink.extend(o.areas);
+                            }
+                        } else if t.knockout {
                             pile.outlined.extend(knockout(t, o.areas));
                         } else {
                             pile.outlined.extend(o.areas);
@@ -1865,14 +2096,25 @@ fn overlays_with_system_fonts_and_budget(
         texts.cut = texts.cut.saturating_add(drawn.cut);
         let (mut added, mut failed) = (0usize, 0usize);
         let mut glyph_ink = Vec::new();
+        // KiCad unites a text's raw strokes with the rest of the layer (a knockout text cuts
+        // them from its box first); its STEP writer then simplifies the united outline.
         let kicad_silk = kicad
             && board
                 .layers
                 .get(t.layer)
                 .is_some_and(|l| l.kind == LayerKind::Silkscreen);
-        // KiCad unites a text's raw strokes with the rest of the layer (a knockout text cuts
-        // them from its box first); its STEP writer then simplifies the united outline.
-        let raw = kicad_silk;
+        let kicad_mask = kicad
+            && board
+                .layers
+                .get(t.layer)
+                .is_some_and(|l| l.kind == LayerKind::SolderMask);
+        let kicad_copper = kicad
+            && !t.knockout
+            && board
+                .layers
+                .get(t.layer)
+                .is_some_and(|l| l.kind == LayerKind::Copper);
+        let raw = kicad_silk || kicad_mask || kicad_copper || (kicad && t.knockout);
         let ink_stroke = |a, b| {
             if raw {
                 silk::raw_stroke(a, b, drawn.pen)
@@ -1884,7 +2126,7 @@ fn overlays_with_system_fonts_and_budget(
         };
         let mut segment = |a: Point, b: Point| match ink_stroke(a, b) {
             Some(p) => {
-                if t.knockout {
+                if t.knockout || kicad_copper {
                     glyph_ink.push(p);
                 } else if raw {
                     pile.strokes.push(p);
@@ -1907,8 +2149,14 @@ fn overlays_with_system_fonts_and_budget(
                 }
             }
         }
-        if t.knockout && added > 0 {
-            if kicad_silk {
+        if kicad_copper && added > 0 {
+            let ink = spatial::union(&MultiPolygon::new(std::mem::take(&mut glyph_ink)));
+            let written =
+                step_outline::step_outline(&ink, false, &MultiPolygon::new(Vec::new()), &geometry);
+            pile.polygons.extend(written.0);
+        }
+        if t.knockout && (added > 0 || t.knockout_shape.is_some()) {
+            if kicad {
                 pile.knockouts.extend(knockout(t, glyph_ink));
             } else {
                 pile.outlined.extend(knockout(t, glyph_ink));
@@ -1938,20 +2186,55 @@ fn overlays_with_system_fonts_and_budget(
                 *n = n.saturating_add(1);
             }
         }
-        if added == 0 || failed > 0 {
+        if (added == 0 && t.knockout_shape.is_none()) || failed > 0 {
             unusable = unusable.saturating_add(1);
+        }
+    }
+    // Prepare mask text as ink before subtracting it from the coat. Copper
+    // knockouts retain their separate measured outline path.
+    if kicad {
+        let holes = MultiPolygon::new(Vec::new());
+        for (opening, pile) in [
+            (false, &mut top.masked),
+            (false, &mut bottom.masked),
+            (true, &mut top.opening),
+            (true, &mut bottom.opening),
+        ]
+        .into_iter()
+        .chain(inner_piles.iter_mut().map(|p| (false, p)))
+        {
+            for (knockout, ink) in [
+                (false, std::mem::take(&mut pile.strokes)),
+                (true, std::mem::take(&mut pile.knockouts)),
+            ] {
+                if ink.is_empty() {
+                    continue;
+                }
+                let united = spatial::union(&MultiPolygon::new(ink));
+                let prepared = if opening {
+                    step_outline::mask_text_outline(&united, knockout, &geometry)
+                } else {
+                    step_outline::step_outline(&united, knockout, &holes, &geometry)
+                };
+                pile.polygons.extend(prepared.0);
+            }
         }
     }
     drop(boolean_text);
     for g in board.graphics.iter().take(shown_graphics) {
         let l = match g {
             Graphic::Area { layer, .. }
+            | Graphic::Path { layer, .. }
             | Graphic::Line { layer, .. }
             | Graphic::Arc { layer, .. } => *layer,
         };
         let pile = match board.layers.get(l).map(|x| (x.kind, x.side)) {
             Some((LayerKind::Silkscreen, Some(Side::Top))) => &mut top.silk,
+            Some((LayerKind::SolderMask, Some(Side::Top))) => &mut top.opening,
+            Some((LayerKind::Paste, Some(Side::Top))) => &mut top.paste,
             Some((LayerKind::Silkscreen, Some(Side::Bottom))) => &mut bottom.silk,
+            Some((LayerKind::SolderMask, Some(Side::Bottom))) => &mut bottom.opening,
+            Some((LayerKind::Paste, Some(Side::Bottom))) => &mut bottom.paste,
             Some((LayerKind::Copper, Some(Side::Top))) => &mut top.masked,
             Some((LayerKind::Copper, Some(Side::Bottom))) => &mut bottom.masked,
             Some((LayerKind::Copper, None)) => {
@@ -1970,9 +2253,50 @@ fn overlays_with_system_fonts_and_budget(
                 continue;
             }
         };
+        if let Graphic::Path { contour, width, .. } = g {
+            let mut raw = Vec::new();
+            for segment in contour.segments.iter().take(4096) {
+                if let Segment::Line { from, to } = *segment {
+                    if let Some(p) = silk::raw_stroke(from, to, *width) {
+                        let count = p.exterior().0.len();
+                        if count > hole_budget {
+                            unusable = unusable.saturating_add(1);
+                            break;
+                        }
+                        hole_budget -= count;
+                        raw.push(p);
+                    } else {
+                        unusable = unusable.saturating_add(1);
+                    }
+                } else {
+                    unusable = unusable.saturating_add(1);
+                }
+            }
+            if contour.segments.len() > 4096 {
+                unusable = unusable.saturating_add(1);
+            }
+            let outlined = catch_unwind(AssertUnwindSafe(|| {
+                let united = spatial::union(&MultiPolygon::new(raw));
+                step_outline::step_outline(
+                    &united,
+                    false,
+                    &MultiPolygon::new(Vec::new()),
+                    // Paths retain the measured Bezier outline on every layer,
+                    // including copper. Coarser chords can erase short circle runs
+                    // during union and exceed the one-micron boundary budget.
+                    &Geometry::for_format(true, false),
+                )
+            }));
+            match outlined {
+                Ok(shapes) => pile.outlined.extend(shapes.0),
+                Err(_) => unusable = unusable.saturating_add(1),
+            }
+            continue;
+        }
         let emptied_before = hole_counts.emptied;
         let budget_before = hole_counts.budget_dropped;
         let shapes = match g {
+            Graphic::Path { .. } => Vec::new(),
             Graphic::Area { contour, holes, .. } => drawn_region(
                 &geometry,
                 contour,
@@ -1988,7 +2312,7 @@ fn overlays_with_system_fonts_and_budget(
                     .get(l)
                     .is_some_and(|l| l.kind == LayerKind::Silkscreen)
             {
-                silk::stroke(&geometry, *from, *to, *width)
+                silk::raw_stroke(*from, *to, *width)
             } else {
                 geometry.stroke(*from, *to, *width)
             }
@@ -2020,7 +2344,27 @@ fn overlays_with_system_fonts_and_budget(
         {
             unusable = unusable.saturating_add(1);
         }
-        pile.polygons.extend(shapes);
+        // Straight-edged filled chains take the stroke circle pass; filled
+        // circles and arcs already carry their exact curves.
+        let chained = match g {
+            Graphic::Line { .. } => true,
+            Graphic::Area { contour, holes, .. } => std::iter::once(contour)
+                .chain(holes)
+                .flat_map(|c| &c.segments)
+                .all(|s| matches!(s, Segment::Line { .. })),
+            _ => false,
+        };
+        if kicad
+            && chained
+            && board
+                .layers
+                .get(l)
+                .is_some_and(|l| l.kind == LayerKind::Silkscreen)
+        {
+            pile.strokes.extend(shapes);
+        } else {
+            pile.polygons.extend(shapes);
+        }
     }
 
     for opening in board.mask_openings.iter().take(opening_budget) {
@@ -2047,8 +2391,6 @@ fn overlays_with_system_fonts_and_budget(
     }
     let mut out = Vec::new();
     let mut notes = Vec::new();
-    // The board's face for the solder mask: its outer contour, arcs included, minus its cutouts.
-    let (outline, cutouts, bad_cutouts, over_cutouts) = mask_outline(board, kicad);
     if bad_cutouts > 0 {
         notes.push(json!({
             "severity": "Dropped",
@@ -2083,7 +2425,9 @@ fn overlays_with_system_fonts_and_budget(
         } else {
             all_drilled.clone()
         };
-        let face = outline.map(|o| o.difference_fast(&cutouts.union()));
+        let face = outline
+            .as_ref()
+            .map(|o| o.difference_fast(&cutouts.union()));
         let process_side = |side: &'static str, f: &SideFaces, sign: f64| {
             let mut built = Vec::new();
             let mut slivers = Vec::new();
@@ -2183,6 +2527,13 @@ fn overlays_with_system_fonts_and_budget(
                 Some(f.via_drill.union())
             };
             let drilled = all_drilled.union_fast(&open_drill);
+            let ink_drilled = if kicad {
+                ink_holes
+                    .union()
+                    .union_fast(via_drill.as_ref().unwrap_or(&open_drill))
+            } else {
+                MultiPolygon::new(Vec::new())
+            };
             let copper_cuts = if kicad {
                 copper_drilled.union_fast(
                     &copper_via_holes
@@ -2200,24 +2551,37 @@ fn overlays_with_system_fonts_and_budget(
                 .difference_fast(&copper_cuts);
             let opening_all = f.opening.union();
             let finish = copper_all.intersection_fast(&opening_all);
-            // Silkscreen is not printed over holes, via caps, or the mask openings.
+            // Default silkscreen is clipped by open drills and mask openings.
             // We thin ink before clipping, then remove any extra points the cuts leave.
             // Both passes precede the split, so its shared mask edges stay exact.
             let mut text = f.silk.outlined_union();
-            let united = if kicad && !(f.silk.strokes.is_empty() && f.silk.knockouts.is_empty()) {
+            let united = if kicad
+                && !(f.silk.strokes.is_empty()
+                    && f.silk.knockouts.is_empty()
+                    && f.silk.font_ink.is_empty()
+                    && f.silk.font_knockouts.is_empty())
+            {
                 // KiCad's STEP writer drops the straight-run vertices of the united text
                 // ink, cuts the drills from what is left, and then writes runs of
                 // concyclic vertices as circles (drill edges become drill circles).
                 // Knockout texts are cut from their boxes before that and go through the
                 // same writer. The other silkscreen shapes keep their own models.
-                let holes = ink_holes.union();
                 let mut united = f.silk.union();
-                for (knockout, pile) in [(false, &f.silk.strokes), (true, &f.silk.knockouts)] {
+                for (knockout, outline_font, pile) in [
+                    (false, false, &f.silk.strokes),
+                    (true, false, &f.silk.knockouts),
+                    (false, true, &f.silk.font_ink),
+                    (true, true, &f.silk.font_knockouts),
+                ] {
                     if pile.is_empty() {
                         continue;
                     }
                     let ink = spatial::union(&MultiPolygon::new(pile.clone()));
-                    let written = step_outline::step_outline(&ink, knockout, &holes, &geometry);
+                    let written = if outline_font {
+                        step_outline::font_outline(&ink, knockout, &ink_drilled, &geometry)
+                    } else {
+                        step_outline::step_outline(&ink, knockout, &ink_drilled, &geometry)
+                    };
                     if knockout {
                         text = text.union_fast(&written);
                     }
@@ -2230,16 +2594,21 @@ fn overlays_with_system_fonts_and_budget(
             let (silk, before) =
                 thin::thin_keeping(&united, if kicad { KICAD_THIN } else { thin::THIN }, &text);
             let silk = if kicad {
-                // The STEP ink is clipped by pad drills, not by mask openings.
-                silk.difference_fast(&ink_holes.union())
+                // KiCad clips ink at the board edge and cuts even tented drills. Ink
+                // wholly on the board skips the clip, so its coordinates stay as drawn.
+                let clipped = match outline.as_ref() {
+                    Some(outline) if silk.difference_fast(outline).unsigned_area() > 0.0 => {
+                        silk.intersection_fast(outline)
+                    }
+                    _ => silk.clone(),
+                };
+                clipped.difference_fast(&ink_drilled)
             } else if tscircuit {
                 // tscircuit's view prints silkscreen over pads too; only drills cut it.
                 silk.difference_fast(&drilled)
                     .difference_fast(via_drill.as_ref().unwrap_or(&open_drill))
             } else {
-                silk.difference_fast(&drilled)
-                    .difference_fast(via_drill.as_ref().unwrap_or(&open_drill))
-                    .difference_fast(&opening_all)
+                silk.difference_fast(&drilled).difference_fast(&opening_all)
             };
             let (silk, after) =
                 thin::thin_keeping(&silk, if kicad { KICAD_THIN } else { thin::THIN }, &text);
@@ -2288,8 +2657,16 @@ fn overlays_with_system_fonts_and_budget(
             // drills, split into the part over copper and the rest over bare laminate. Both come
             // from one cut of the united openings, so no sliver is left where edges meet, and
             // together they are the whole mask, no area counted twice.
+            // Our CC0 exports retain a full sheet with no openings, but omit a side
+            // absent from the board's layer list, even with --include-soldermask.
+            let mask_enabled = !kicad
+                || board.layers.iter().any(|layer| {
+                    layer.kind == LayerKind::SolderMask
+                        && layer.side == Some(if sign > 0.0 { Side::Top } else { Side::Bottom })
+                });
             let mask = face
                 .as_ref()
+                .filter(|_| mask_enabled)
                 .map(|face| face.difference_fast(&drilled.union_fast(&opening_all)));
             let mut mask_slivers = 0usize;
             let mut mask_piece = |shape| {
@@ -2354,7 +2731,13 @@ fn overlays_with_system_fonts_and_budget(
                     0.0,
                     FLAT_COPPER_LIFT,
                     copper_thickness,
-                    copper_all,
+                    if kicad && !f.masked.copper_strokes.is_empty() {
+                        f.masked
+                            .copper_outline(&copper_cuts, &geometry)
+                            .union_fast(&f.bare.union().difference_fast(&copper_cuts))
+                    } else {
+                        copper_all
+                    },
                     (COPPER_COLOR.to_string(), COPPER_FINISH),
                 )
             });
@@ -2380,6 +2763,18 @@ fn overlays_with_system_fonts_and_budget(
                 finish,
                 (pads.color.to_string(), pads.finish),
             ));
+            if !f.paste.polygons.is_empty() || !f.paste.outlined.is_empty() {
+                built.push(plain(
+                    format!("Paste {side}"),
+                    "paste",
+                    None,
+                    copper_thickness + mask_coat,
+                    flat_silk,
+                    0.015,
+                    f.paste.union().difference_fast(&drilled),
+                    ("#b0b0b0".into(), COPPER_FINISH),
+                ));
+            }
             for (name, lift, flat_lift, shape) in [
                 (
                     format!("Silkscreen {side}"),

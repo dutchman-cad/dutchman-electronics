@@ -513,6 +513,127 @@ pub fn split_fill(frame: &Frame, pts: &Node) -> Option<FillSplit> {
     })
 }
 
+/// Place a Y-up contour centered at `center` (KiCad coordinates) through a footprint frame.
+pub fn in_frame(c: &Contour, center: (f64, f64), f: &Frame) -> Contour {
+    let angle = f.sin.atan2(f.cos).to_degrees();
+    crate::padshape::placed(c, f.point(center.0, center.1), angle)
+}
+
+/// Curvature steps measured on our CC0 Bezier probes (see bezier-step.README.txt).
+/// Singular curvature uses the bounded control-hull subdivision below.
+pub fn bezier(a: Point, b: Point, c: Point, d: Point) -> Option<Contour> {
+    let points = [a, b, c, d];
+    if points.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
+        return None;
+    }
+    let evaluate = |t: f64| {
+        let u = 1.0 - t;
+        Point {
+            x: u.powi(3) * a.x + 3.0 * u * u * t * b.x + 3.0 * u * t * t * c.x + t.powi(3) * d.x,
+            y: u.powi(3) * a.y + 3.0 * u * u * t * b.y + 3.0 * u * t * t * c.y + t.powi(3) * d.y,
+        }
+    };
+    let velocity = |t: f64| {
+        let u = 1.0 - t;
+        Point {
+            x: 3.0 * u * u * (b.x - a.x) + 6.0 * u * t * (c.x - b.x) + 3.0 * t * t * (d.x - c.x),
+            y: 3.0 * u * u * (b.y - a.y) + 6.0 * u * t * (c.y - b.y) + 3.0 * t * t * (d.y - c.y),
+        }
+    };
+    let acceleration = |t: f64| Point {
+        x: 6.0 * (1.0 - t) * (c.x - 2.0 * b.x + a.x) + 6.0 * t * (d.x - 2.0 * c.x + b.x),
+        y: 6.0 * (1.0 - t) * (c.y - 2.0 * b.y + a.y) + 6.0 * t * (d.y - 2.0 * c.y + b.y),
+    };
+    let rounded = |p: Point| Point {
+        x: (p.x * 1e6).round() / 1e6,
+        y: (p.y * 1e6).round() / 1e6,
+    };
+    let mut t = 0.0;
+    let mut from = rounded(a);
+    let mut segments = Vec::new();
+    for _ in 0..4096 {
+        if t >= 1.0 {
+            return Some(Contour { segments });
+        }
+        let v = velocity(t);
+        let acc = acceleration(t);
+        let cross = (v.x * acc.y - v.y * acc.x).abs();
+        if cross <= 1e-15 {
+            return bezier_bounded(a, b, c, d);
+        }
+        let dt = (0.04 * v.x.hypot(v.y) / cross).sqrt().min(1.0 - t);
+        if !dt.is_finite() || dt <= 1e-12 {
+            return None;
+        }
+        let next = t + dt;
+        let middle = evaluate(t + dt / 2.0);
+        let tangent = velocity(t + dt / 2.0);
+        let length = tangent.x.hypot(tangent.y);
+        if length <= 1e-15 {
+            return bezier_bounded(a, b, c, d);
+        }
+        let distance =
+            |p: Point| ((p.x - middle.x) * tangent.y - (p.y - middle.y) * tangent.x).abs() / length;
+        if distance(evaluate(t)).max(distance(evaluate(next))) > 0.005 {
+            let to = rounded(middle);
+            segments.push(Segment::Line { from, to });
+            from = to;
+        }
+        let to = rounded(if next >= 1.0 { d } else { evaluate(next) });
+        segments.push(Segment::Line { from, to });
+        if segments.len() > 4096 {
+            return None;
+        }
+        from = to;
+        t = next;
+    }
+    None
+}
+
+/// Subdivide a cubic using its control hull as a 0.001 mm chord-error bound.
+/// At most 4096 chords; reject a curve that cannot meet the bound at that depth.
+fn bezier_bounded(a: Point, b: Point, c: Point, d: Point) -> Option<Contour> {
+    fn midpoint(a: Point, b: Point) -> Point {
+        Point {
+            x: (a.x + b.x) / 2.0,
+            y: (a.y + b.y) / 2.0,
+        }
+    }
+    fn distance(p: Point, a: Point, d: Point) -> f64 {
+        let (dx, dy) = (d.x - a.x, d.y - a.y);
+        let len2 = dx * dx + dy * dy;
+        let t = if len2 > 0.0 {
+            (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        dist(
+            p,
+            Point {
+                x: a.x + t * dx,
+                y: a.y + t * dy,
+            },
+        )
+    }
+    let mut stack = vec![(a, b, c, d, 0u8)];
+    let mut segments = Vec::new();
+    while let Some((a, b, c, d, depth)) = stack.pop() {
+        if distance(b, a, d).max(distance(c, a, d)) <= 0.001 {
+            segments.push(Segment::Line { from: a, to: d });
+        } else {
+            if depth >= 12 {
+                return None;
+            }
+            let (ab, bc, cd) = (midpoint(a, b), midpoint(b, c), midpoint(c, d));
+            let (abc, bcd) = (midpoint(ab, bc), midpoint(bc, cd));
+            let m = midpoint(abc, bcd);
+            stack.push((m, bcd, cd, d, depth + 1));
+            stack.push((a, ab, abc, m, depth + 1));
+        }
+    }
+    Some(Contour { segments })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -543,5 +664,24 @@ mod tests {
         let p = f.point(-0.8, 0.0);
         assert!((p.x - 25.0).abs() < 1e-9);
         assert!((p.y - (-15.0 - 0.8)).abs() < 1e-9);
+    }
+    #[test]
+    fn coincident_curve_is_bounded_and_extreme_curve_is_refused() {
+        let a = Point { x: 0.0, y: 0.0 };
+        let same = bezier(a, a, a, a);
+        assert!(same.is_some_and(|c| c.segments.len() == 1));
+        assert!(bezier(
+            a,
+            Point {
+                x: 99_999.0,
+                y: 99_999.0
+            },
+            Point {
+                x: -99_999.0,
+                y: 99_999.0
+            },
+            a,
+        )
+        .is_none());
     }
 }

@@ -420,8 +420,8 @@ fn plane_and_pour_joins_follow_the_rules_for_single_pads() -> Result<(), Box<dyn
 /// text-kinds: twelve DejaVu Sans Mono texts on Top Overlay. The nine 10 x 4 frames (stored at
 /// their lower-left corners, x 3, 18 and 33) are placed at their justification's point of the
 /// frame, anchored there by the same part of the text's box; PLAIN, INV and OFS keep their
-/// location and Altium's left-baseline anchor. INV (margin 0.5) and OFS (offset 0.3) are
-/// inverted, which is not drawn yet: a note names each.
+/// location and Altium's left-baseline anchor. INV (margin 0.5) is a knockout text with that
+/// margin; OFS (offset 0.3) is inverted too, but its box is not drawn yet: a note names it.
 #[test]
 fn frames_place_their_text_and_inverted_texts_get_a_note() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -459,6 +459,17 @@ fn frames_place_their_text_and_inverted_texts_get_a_note() -> Result<(), Box<dyn
             t.at
         );
         assert_eq!(t.anchor, a, "{content}");
+        match content {
+            "INV" => assert!(
+                t.knockout && (t.knockout_margin.ok_or("no margin")? - 0.5).abs() <= TOLERANCE
+            ),
+            _ => assert!(!t.knockout && t.knockout_margin.is_none(), "{content}"),
+        }
+        if a == TextAnchor::default() {
+            assert_eq!(t.wrap_width, None, "{content}");
+        } else {
+            assert!((t.wrap_width.ok_or("missing frame width")? - 10.0).abs() <= TOLERANCE);
+        }
     }
     let mut warnings: Vec<&str> = out
         .notes
@@ -470,10 +481,9 @@ fn frames_place_their_text_and_inverted_texts_get_a_note() -> Result<(), Box<dyn
     assert_eq!(
         warnings,
         [
-            "the inverted text \"INV\" at (3.000, 25.000), margin 0.500 is drawn as plain \
-             letters: its letters cut out of a filled box are not drawn yet",
             "the inverted text \"OFS\" at (18.000, 25.000), offset 0.300 is drawn as plain \
-             letters: its letters cut out of a filled box are not drawn yet",
+             letters: the box of an inverted text with a border offset (or an unusable margin) \
+             is not drawn yet",
         ]
     );
     Ok(())
@@ -681,5 +691,135 @@ fn the_gnd_plane_matches_altiums_gerber() -> Result<(), Box<dyn std::error::Erro
             "{s:?}"
         );
     }
+    Ok(())
+}
+
+/// text-frames (#242): "SAMPLE TEXT" in 6 x 3 frames, once in the stroke font (height 1, stroke
+/// 0.15) and once in DejaVu Sans Mono (height 1.4), left, centre and right justified, and a word
+/// too long for its frame. Each is placed at its justification's point of the frame, with the
+/// frame's width to wrap in. Altium moved the stroke frames 0.15 down and left (their lower-left
+/// corner is at x 2.85, 12.85, 22.85 and 32.85, y 19.85), and it stores each long word's frame
+/// as wide as the word: 13.962 in the stroke font, 9.981 in TrueType.
+#[test]
+fn text_frames_keep_their_width_to_wrap_in() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::{HorizontalAnchor as H, TextAnchor, TextFont, VerticalAnchor as V};
+    let out = read("text-frames.PcbDoc")?;
+    let want = [
+        ("SAMPLE TEXT", false, 2.85, 19.85, H::Left, 6.0),
+        ("SAMPLE TEXT", false, 15.85, 19.85, H::Center, 6.0),
+        ("SAMPLE TEXT", false, 28.85, 19.85, H::Right, 6.0),
+        ("SAMPLETEXTWORD", false, 32.85, 19.85, H::Left, 13.962),
+        ("SAMPLE TEXT", true, 3.0, 7.988, H::Left, 6.0),
+        ("SAMPLE TEXT", true, 16.0, 7.988, H::Center, 6.0),
+        ("SAMPLE TEXT", true, 29.0, 7.988, H::Right, 6.0),
+        ("SAMPLETEXTWORD", true, 33.0, 7.988, H::Left, 9.981),
+    ];
+    assert_eq!(out.board.texts.len(), want.len());
+    for (content, truetype, x, y, horizontal, width) in want {
+        let t = out
+            .board
+            .texts
+            .iter()
+            .find(|t| {
+                t.content == content
+                    && (t.at.x - x).abs() <= TOLERANCE
+                    && (t.at.y - y).abs() <= TOLERANCE
+            })
+            .ok_or(format!("{content} at ({x}, {y})"))?;
+        assert_eq!(
+            t.anchor,
+            TextAnchor {
+                horizontal,
+                vertical: V::Bottom
+            },
+            "{content} at ({x}, {y})"
+        );
+        let wrap = t.wrap_width.ok_or("missing frame width")?;
+        assert!(
+            (wrap - width).abs() <= TOLERANCE,
+            "{content} at ({x}, {y}): {wrap}"
+        );
+        let height = if truetype { 1.4 } else { 1.0 };
+        assert!(
+            (t.height - height).abs() <= TOLERANCE,
+            "{content}: {}",
+            t.height
+        );
+        assert_eq!(
+            matches!(t.font, TextFont::TrueType { .. }),
+            truetype,
+            "{content} at ({x}, {y})"
+        );
+    }
+    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    Ok(())
+}
+
+/// text-frames-2 (#242): "SAMPLE TEXT" in frames justified to the centre and the top of the
+/// frame, and at a second size. Rows of three 6 x 4.5 frames, left, centre and right justified:
+/// the stroke font (height 1, stroke 0.15) centred vertically at y 23.85 and at the top at
+/// y 17.85, DejaVu Sans Mono (height 1.4) centred at y 11.988 and at the top at y 5.988. Then
+/// one 9 x 4.5 frame per font at the bottom left: the stroke font at height 1.5, DejaVu Sans
+/// Mono at 2.1. Each text is placed at its justification's point of the frame.
+#[test]
+fn text_frames_2_place_centre_and_top_justified_texts() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::{HorizontalAnchor as H, TextAnchor, TextFont, VerticalAnchor as V};
+    let out = read("text-frames-2.PcbDoc")?;
+    let mut want = Vec::new();
+    for (truetype, left, bottom, vertical, height) in [
+        (false, 2.85, 23.85, V::Center, 1.0),
+        (false, 2.85, 17.85, V::Top, 1.0),
+        (true, 3.0, 11.988, V::Center, 1.4),
+        (true, 3.0, 5.988, V::Top, 1.4),
+    ] {
+        let y = match vertical {
+            V::Center => bottom + 2.25,
+            _ => bottom + 4.5,
+        };
+        for (column, horizontal) in [(0.0, H::Left), (13.0, H::Center), (26.0, H::Right)] {
+            want.push((
+                truetype,
+                left + column,
+                y,
+                horizontal,
+                vertical,
+                6.0,
+                height,
+            ));
+        }
+    }
+    want.push((false, 32.85, 18.85, H::Left, V::Bottom, 9.0, 1.5));
+    want.push((true, 33.0, 3.988, H::Left, V::Bottom, 9.0, 2.1));
+    assert_eq!(out.board.texts.len(), want.len());
+    for (truetype, x, y, horizontal, vertical, width, height) in want {
+        let t = out
+            .board
+            .texts
+            .iter()
+            .find(|t| (t.at.x - x).abs() <= TOLERANCE && (t.at.y - y).abs() <= TOLERANCE)
+            .ok_or(format!("no text at ({x}, {y})"))?;
+        assert_eq!(t.content, "SAMPLE TEXT");
+        assert_eq!(
+            t.anchor,
+            TextAnchor {
+                horizontal,
+                vertical
+            },
+            "at ({x}, {y})"
+        );
+        let wrap = t.wrap_width.ok_or("missing frame width")?;
+        assert!((wrap - width).abs() <= TOLERANCE, "at ({x}, {y}): {wrap}");
+        assert!(
+            (t.height - height).abs() <= TOLERANCE,
+            "at ({x}, {y}): {}",
+            t.height
+        );
+        assert_eq!(
+            matches!(t.font, TextFont::TrueType { .. }),
+            truetype,
+            "at ({x}, {y})"
+        );
+    }
+    assert!(out.notes.is_empty(), "{:?}", out.notes);
     Ok(())
 }

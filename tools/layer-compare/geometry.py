@@ -30,6 +30,7 @@ class TopoDS:
     Wire = getattr(_TopoDS, "Wire", None) or _TopoDS.Wire_s
     Edge = getattr(_TopoDS, "Edge", None) or _TopoDS.Edge_s
 
+from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRep import BRep_Builder
 
 TOL_AREA, TOL_VOL, TOL_Z = 0.5, 0.5, 0.01
@@ -199,29 +200,53 @@ def circular_ring(pts):
 
 
 # ------------------------------------------------------------------ reference
+def reference_face_validity(faces):
+    """We check original contributing faces before repairing planar projections.
+
+    Area is the sum of absolute OpenCascade surface areas, without unioning
+    overlaps or measuring the repaired polygons. Invalid faces are diagnostic.
+    """
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    count, area = 0, 0.0
+    for face in faces:
+        if not BRepCheck_Analyzer(face).IsValid():
+            props = GProp_GProps()
+            BRepGProp.SurfaceProperties_s(face, props)
+            count += 1
+            area += abs(props.Mass())
+    return dict(invalid_faces=count, invalid_face_area=area)
+
+
 def ref_layers(step_path, stem):
     ref = c.Step(step_path)
     comps = defaultdict(list)
-    D = None
+    D, pcb = None, None
     for top in ref.free():
         for comp in ref.children(top):
             n = c.label_name(comp)
             if not n or n.startswith("=>"):
                 n = c.label_name(ref.referred(comp))
             if n == stem + "_PCB":
-                D = bbox(ref.shape(comp))[5]
+                pcb = ref.shape(comp)
+                D = bbox(pcb)[5]
             elif n.startswith(stem + "_"):
                 comps[n[len(stem) + 1:]].append(ref.shape(comp))
     if D is None:
         D = 1.51
-    groups = defaultdict(lambda: {"caps": [], "vol": 0.0, "n": 0, "zmin": 1e9, "zmax": -1e9, "solid": True, "pad_extra": False})
+    groups = defaultdict(lambda: {"caps": [], "slabs": [], "vol": 0.0, "n": 0, "zmin": 1e9, "zmax": -1e9, "solid": True, "pad_extra": False, "invalid_solids": []})
 
     def add(key, sh, solid, cap_faces, vol=0.0):
         g = groups[key]
         g["caps"] += cap_faces
+        if solid:
+            bounds = bbox(sh)
+            g["slabs"].extend((f, bounds[5] - bounds[2]) for f in cap_faces)
         g["vol"] += vol
         g["n"] += 1
         g["solid"] = solid
+        if solid and not BRepCheck_Analyzer(sh).IsValid():
+            g["invalid_solids"].append(list(bbox(sh)))
         b = bbox(sh)
         g["zmin"], g["zmax"] = min(g["zmin"], b[2]), max(g["zmax"], b[5])
 
@@ -249,17 +274,26 @@ def ref_layers(step_path, stem):
             add(key, sh, False, [f for f in fl if is_horizontal_plane(f) is not None])
     out = {}
     for key, g in groups.items():
-        polys = [p for p in (face_poly(f) for f in g["caps"]) if p is not None and not p.is_empty]
+        face_validity = reference_face_validity(g["caps"])
+        slabs = [(face_poly(f), t) for f, t in g["slabs"]]
+        caps = [p for p, _ in slabs] if g["solid"] else map(face_poly, g["caps"])
+        polys = [p for p in caps if p is not None and not p.is_empty]
         u = unary_union(polys) if polys else None
         out[key] = {"geom": u, "area": u.area if u is not None else 0.0,
-                    "sumarea": sum(p.area for p in polys), "vol": g["vol"] if g["solid"] else None,
+                    "slabs": slabs, "sumarea": sum(p.area for p in polys), "vol": g["vol"] if g["solid"] else None,
                     "zmin": g["zmin"], "zmax": g["zmax"], "solid": g["solid"], "n": g["n"],
+                    "invalid_solids": g["invalid_solids"],
+                    **face_validity,
                     "circles": circle_count(g["caps"]), "kind": "solids" if g["solid"] else "flat faces"}
+    if pcb is not None:
+        outline = board_outline(pcb)
+        if outline is not None:
+            out[OUTLINE_KEY] = {"geom": outline}
     return out, D
 
 
 # ------------------------------------------------------------------ module
-def mod_layers(manifest):
+def mod_layers(manifest, physical_copper_rims=False):
     groups = defaultdict(list)
     for o in manifest.get("overlays", []):
         k = o["kind"]
@@ -278,6 +312,7 @@ def mod_layers(manifest):
     out = {}
     for key, ovs in groups.items():
         polys, vol, zs, rings, circ, arcs = [], 0.0, [], 0, 0, 0
+        slabs = []
         for o in ovs:
             t = o.get("thickness") or 0.0
             ps = []
@@ -294,11 +329,16 @@ def mod_layers(manifest):
             u = unary_union(ps) if ps else None
             if u is not None:
                 vol += u.area * t
+                slabs.append((u, t))
                 polys.append(u)
             z = o["z"]
             zs += [z, z + t] if o["side"] != "bottom" else [z - t, z]
         u = unary_union(polys) if polys else None
-        out[key] = {"geom": u, "area": u.area if u is not None else 0.0, "vol": vol, "zmin": min(zs), "zmax": max(zs),
+        raw_arcs = arcs
+        if physical_copper_rims and key[0] == "copper" and key[1] in ("top", "bottom"):
+            from rims import copper_rim_counts
+            arcs, raw_arcs = copper_rim_counts(ovs)
+        out[key] = {"slabs": slabs, "raw_arcs": raw_arcs, "geom": u, "area": u.area if u is not None else 0.0, "vol": vol, "zmin": min(zs), "zmax": max(zs),
                     "arcs": arcs, "polyline_circles": circ, "thick": max((o.get("thickness") or 0.0) for o in ovs)}
     return out
 
@@ -309,22 +349,65 @@ def dump_tree(step_path):
     ref = c.Step(step_path)
     lines = []
 
-    def walk(label, depth):
-        n = c.label_name(label)
-        if not n or n.startswith("=>"):
-            n = "%s -> %r" % (n, c.label_name(ref.referred(label)))
-        try:
-            b = bbox(ref.shape(label))
-            box = " z %.4f..%.4f  xy %.3f,%.3f..%.3f,%.3f  faces %d" % (b[2], b[5], b[0], b[1], b[3], b[4], len(faces_of(ref.shape(label))))
-        except Exception as e:  # noqa: BLE001
-            box = " (no shape: %s)" % e
+    from OCP.TopLoc import TopLoc_Location
+    def walk(label, parent, depth):
+        if depth > 64:
+            raise ValueError('STEP assembly nesting exceeds 64')
+        referred = ref.referred(label) if ref.st.IsReference_s(label) else label
+        location = parent.Multiplied(ref.st.GetLocation_s(label))
+        name = c.label_name(label)
+        target = c.label_name(referred)
+        n = name if label == referred else f'{name} -> {target}'
+        shape = ref.shape(referred).Located(location)
+        b = bbox(shape)
+        box = " z %.4f..%.4f  xy %.3f,%.3f..%.3f,%.3f  faces %d" % (b[2], b[5], b[0], b[1], b[3], b[4], len(faces_of(shape)))
         lines.append("  " * depth + repr(n) + box)
-        if depth < 6:
-            for ch in ref.children(label):
-                walk(ch, depth + 1)
+        for child in ref.children(referred):
+            walk(child, location, depth + 1)
     for top in ref.free():
-        walk(top, 0)
+        walk(top, TopLoc_Location(), 0)
     return "\n".join(lines)
+
+
+def clip_copper_layer(layer, domain):
+    """We intersect cap geometry and each thickness contribution independently.
+
+    A drilled substrate cap is unsuitable as a clipping domain: its drill
+    notches would remove the copper lining between the bore and drill radii.
+    """
+    clipped = dict(layer)
+    geom = layer["geom"]
+    clipped["geom"] = geom.intersection(domain) if geom is not None else None
+    clipped["area"] = clipped["geom"].area if clipped["geom"] is not None else 0.0
+    slabs = [(p.intersection(domain), t) for p, t in layer["slabs"] if p is not None]
+    clipped["vol"] = sum(p.area * t for p, t in slabs)
+    if "sumarea" in layer:
+        clipped["sumarea"] = sum(p.area for p, _ in slabs)
+    return clipped
+
+
+OUTLINE_KEY = ("board", "outline", 0)
+
+
+def board_outline(pcb):
+    """We take the board's outer outline from the reference board solid's top cap.
+
+    Only exterior rings count: drills and cutouts are holes in the cap, and
+    clipping copper to them would remove plated hole linings.
+    """
+    from shapely.geometry import Polygon
+    top = bbox(pcb)[5]
+    rings = []
+    for face in faces_of(pcb):
+        z = is_horizontal_plane(face)
+        if z is None or abs(z - top) > 1e-6:
+            continue
+        poly = face_poly(face)
+        if poly is None or poly.is_empty:
+            continue
+        for part in getattr(poly, "geoms", [poly]):
+            rings.append(Polygon(part.exterior))
+    return unary_union(rings) if rings else None
 
 
 def compare_layers(board, package, ref_path, classifier):
@@ -338,8 +421,9 @@ def compare_layers(board, package, ref_path, classifier):
     else:
         refl, res["notes"] = band_reference(ref_path, band_layers(manifest))
         D = 0.0
-    modl = mod_layers(manifest)
+    modl = mod_layers(manifest, physical_copper_rims=classifier == "kicad")
     res["ref_body_top"] = D
+    domain = refl.pop(OUTLINE_KEY, {}).get("geom") if classifier == "kicad" else None
 
     # module groups by label; inner layers ordered top to bottom
     def labelled(d, inner_key_pos):
@@ -367,12 +451,33 @@ def compare_layers(board, package, ref_path, classifier):
         if a is not None and a["area"] <= 0 and (b is None or b["area"] <= 0):
             continue
         row = {"layer": f"{key[0]} {key[1]}", "ref_kind": a["kind"] if a else "-", "ref_present": a is not None, "mod_present": b is not None}
+        invalid = a.get("invalid_solids", []) if a else []
+        row["ref_invalid_solids"] = invalid
+        invalid_faces = a.get("invalid_faces", 0) if a else 0
+        invalid_face_area = a.get("invalid_face_area", 0.0) if a else 0.0
+        row.update(ref_invalid_faces=invalid_faces, ref_invalid_face_area=invalid_face_area)
+        causes = []
+        if invalid:
+            causes.append(f"reference contains {len(invalid)} invalid solids; repaired planar areas are diagnostic only")
+        if invalid_faces:
+            causes.append(f"KiCad reference has {invalid_faces} invalid face(s) covering {invalid_face_area:.2f} mm2")
         if a is None or b is None:
-            row.update(result="FAIL", cause="layer missing in module" if a else "layer extra in module (reference has none)",
+            row.update(result="FAIL", cause="; ".join(causes + ["layer missing in module" if a else "layer extra in module (reference has none)"]),
                        ref_area=a["area"] if a else None, mod_area=b["area"] if b else None,
                        hausdorff_mm=None, edge_p99_mm=None, area_diff_pct=None)
             res["rows"].append(row)
             continue
+        normalization = ""
+        if domain is not None and key[0] == "copper":
+            ca, cb = clip_copper_layer(a, domain), clip_copper_layer(b, domain)
+            if abs(ca["area"] - a["area"]) > 1e-6 or abs(cb["area"] - b["area"]) > 1e-6:
+                row.update(raw_ref_area=a["area"], raw_mod_area=b["area"],
+                           raw_ref_vol=a["vol"], raw_mod_vol=b["vol"])
+                normalization = ("copper past the board edge: both sides clipped to the board outline "
+                                 "(reference %.6f -> %.6f mm2, ours %.6f -> %.6f mm2); rim counts are unclipped"
+                                 % (a["area"], ca["area"], b["area"], cb["area"]))
+                row["normalization_note"] = normalization
+            a, b = ca, cb
         ga, gb = a["geom"], b["geom"]
         sd = ga.symmetric_difference(gb).area if (ga is not None and gb is not None) else a["area"] + b["area"]
         sd_pct = 100 * sd / a["area"] if a["area"] else 0.0
@@ -391,7 +496,8 @@ def compare_layers(board, package, ref_path, classifier):
             vol_ok = abs(vol_diff) < TOL_VOL
         rim_ok = a["circles"] == b["arcs"]
         overlap = 100 * (a["sumarea"] / a["area"] - 1) if a["area"] else 0.0
-        causes = []
+        if normalization:
+            causes.append(normalization)
         if not area_ok:
             causes.append("outline differs (area %.3f %%; Hausdorff %s mm)" % (area_diff_pct, haus))
         if not z_ok:
@@ -404,10 +510,10 @@ def compare_layers(board, package, ref_path, classifier):
                 causes.append("thickness/volume differs (ref %.4f vs module %.4f mm3)" % (a["vol"], b["vol"]))
         row.update(ref_area=a["area"], mod_area=b["area"], symdiff_pct=sd_pct, area_diff_pct=area_diff_pct, hausdorff_mm=haus, hausdorff_worst=getattr(edge_distances, "worst", None), edge_p99_mm=p99, ref_z=zref, mod_z=zmod,
                    ref_vol=a["vol"], mod_vol=b["vol"] if a["solid"] else None, vol_diff_pct=vol_diff,
-                   ref_circles=a["circles"], mod_arcs=b["arcs"], mod_polyline_circles=b["polyline_circles"],
+                   ref_circles=a["circles"], mod_arcs=b["arcs"], mod_raw_arcs=b["raw_arcs"], mod_polyline_circles=b["polyline_circles"],
                    area_ok=area_ok, z_ok=z_ok, vol_ok=vol_ok, rim_ok=rim_ok, ref_overlap_pct=overlap, ref_solids=a["n"],
                    ref_thick=a["zmax"] - a["zmin"], mod_thick=b["thick"],
-                   result="PASS" if area_ok else "FAIL", cause="; ".join(causes))
+                   result="FAIL" if invalid else ("PASS" if area_ok else "FAIL"), cause="; ".join(causes))
         res["rows"].append(row)
     res["module_overlay_kinds"] = sorted({f"{k[0]} {k[1]}" for k in modl})
     return res
@@ -493,30 +599,29 @@ def package_bodies(package):
 
 
 def reference_bodies(path):
-    """Walk instance labels with accumulated locations, retaining assembly names."""
+    """We retain names from designator assemblies and accumulate instance locations."""
     from OCP.TopLoc import TopLoc_Location
+    from bodies import product_name
     ref = c.Step(path)
-    result = []
+    result, counts = [], defaultdict(int)
 
-    def walk(label, parent, depth):
+    def walk(label, parent, depth, inherited=''):
         if depth > 64:
             raise ValueError('STEP assembly nesting exceeds 64')
         referred = ref.referred(label) if ref.st.IsReference_s(label) else label
         location = parent.Multiplied(ref.st.GetLocation_s(label))
+        name = product_name(c.label_name(label), c.label_name(referred), inherited)
         children = ref.children(referred)
         if children:
             for child in children:
-                walk(child, location, depth + 1)
+                walk(child, location, depth + 1, name)
             return
         shape = ref.shape(referred).Located(location)
         if not c.solids(shape):
             raise ValueError('non-solid reference body: ' + c.label_name(label))
-        name = c.label_name(label)
-        if not name or name.startswith('=>'):
-            name = c.label_name(referred)
-        # STEP-generated numeric/product names carry no designator information.
-        if name.isdigit() or name.lower() in ('open cascade step translator', 'opencascade'):
-            name = ''
+        counts[name] += 1
+        if name and counts[name] > 1:
+            name = f'{name} body {counts[name]}'
         trsf = location.Transformation()
         pose = [trsf.Value(i, j) for i in range(1, 4) for j in range(1, 5)]
         result.append(dict(name=name, shape=shape, bbox=bbox(shape), pose=pose))
@@ -555,7 +660,77 @@ def board_caps(body):
     return caps
 
 
-def board_rows(a, b):
+def omit_absent_vias(reference, package, vias):
+    """We fill only isolated, circular drill rings identified by the board reader.
+
+    A reference opening intersecting the drill keeps it in the comparison, even
+    if its size is wrong. Pad holes and cutouts never qualify by size alone.
+    """
+    omitted, fills = [], []
+    reference_holes = [Polygon(r) for p in shapely.get_parts(reference) for r in p.interiors]
+    for poly in shapely.get_parts(package):
+        for ring in poly.interiors:
+            hole = Polygon(ring)
+            x0, y0, x1, y1 = hole.bounds
+            for via in vias:
+                x, y, diameter = via
+                if (hole.centroid.distance(shapely.Point(x, y)) <= .001
+                        and max(abs(x1-x0-diameter), abs(y1-y0-diameter)) <= .001
+                        and circular_ring(list(ring.coords)[:-1])
+                        and not any(h.intersects(hole) for h in reference_holes)):
+                    fills.append(hole)
+                    omitted.append(via)
+                    break
+    return unary_union([package] + fills), omitted
+
+
+def omit_absent_square_pads(reference, package, pads):
+    """We fill only reader-identified square drills absent from the reference.
+
+    We verify the full rotated boundary within 0.001 mm, not just its bounds.
+    As with vias, any intersecting reference opening keeps the drill measured.
+    """
+    from shapely.affinity import rotate, translate
+    omitted, fills = [], []
+    reference_holes = [Polygon(r) for p in shapely.get_parts(reference) for r in p.interiors]
+    for poly in shapely.get_parts(package):
+        for ring in poly.interiors:
+            hole = Polygon(ring)
+            for pad in pads:
+                x, y, side, rotation = pad
+                if side <= 0:
+                    continue
+                half = side / 2
+                square = Polygon([(-half, -half), (half, -half), (half, half), (-half, half)])
+                square = translate(rotate(square, rotation, origin=(0, 0)), x, y)
+                if (hole.centroid.distance(shapely.Point(x, y)) <= .001
+                        and hole.boundary.hausdorff_distance(square.boundary) <= .001
+                        and not any(h.intersects(hole) for h in reference_holes)):
+                    fills.append(hole)
+                    omitted.append(pad)
+                    break
+    return unary_union([package] + fills), omitted
+
+
+def equivalent_placed_solids(a, b):
+    """We verify reframed bodies by two Boolean differences, never a fitted pose.
+
+    We allow only 0.01% residual volume (at least 1e-6 mm^3) for export
+    rounding, and still require the original 0.01 mm bounding-box check.
+    """
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    volumes = [abs(c.volume(item['shape']).Mass()) for item in (a, b)]
+    if min(volumes) <= 0:
+        return False
+    limit = max(1e-6, min(volumes) * .0001)
+    for left, right in ((a, b), (b, a)):
+        cut = BRepAlgoAPI_Cut(left['shape'], right['shape'])
+        if not cut.IsDone() or abs(c.volume(cut.Shape()).Mass()) > limit:
+            return False
+    return True
+
+
+def board_rows(a, b, vias=(), notes=None, square_pad_drills=()):
     from bodies import match_items
     rows = []
     def add(label, distance, av=None, bv=None):
@@ -567,8 +742,16 @@ def board_rows(a, b):
     for side, ga, gb in zip(('bottom', 'top'), board_caps(a), board_caps(b)):
         zindex = 2 if side == 'bottom' else 5
         add(side + ' face Z', abs(a['bbox'][zindex]-b['bbox'][zindex]), a['bbox'][zindex], b['bbox'][zindex])
+        gb, omitted = omit_absent_vias(ga, gb, vias)
+        if omitted and notes is not None:
+            notes.append(f"{side}: via holes not in Altium's export: {len(omitted)}; "
+                         + json.dumps(omitted))
+        gb, omitted = omit_absent_square_pads(ga, gb, square_pad_drills)
+        if omitted and notes is not None:
+            notes.append(f"{side}: square pad holes not in Altium's export: {len(omitted)}; "
+                         + json.dumps(omitted))
         distance, _ = edge_distances(ga, gb)
-        add(side + ' boundaries (outline, cutouts, drills)', distance)
+        add(side + ' boundaries (outline, cutouts, drills)', distance, ga.area, gb.area)
         def holes(geom):
             result = []
             for poly in shapely.get_parts(geom):
@@ -583,6 +766,8 @@ def board_rows(a, b):
         for i, (ah, bh, _) in enumerate(match_items(ha, hb), 1):
             if ah is None or bh is None:
                 add(f'{side} opening {i}', None, 'present' if ah else 'missing', 'present' if bh else 'missing')
+                rows[-1].update(ref_bbox=ah['bbox'] if ah else None,
+                                mod_bbox=bh['bbox'] if bh else None)
                 continue
             ac, bc = ah['geom'].centroid, bh['geom'].centroid
             size_a = [ah['bbox'][j+3]-ah['bbox'][j] for j in (0, 1)]
@@ -592,22 +777,50 @@ def board_rows(a, b):
     return rows
 
 
-def compare_body_items(board, package, reference):
+def compare_body_items(board, package, reference, vias=(), altium_frames=False, square_pad_drills=()):
     from bodies import match_items, component_row
     boards = [item for item in package if item['name'] == 'Board']
     if len(boards) != 1:
         raise ValueError('package must have exactly one Board part')
     pb = boards[0]
     rb, rc = select_board(reference, pb)
-    rows = board_rows(rb, pb)
+    notes = []
+    rows = board_rows(rb, pb, vias, notes, square_pad_drills)
     pc = [item for item in package if item['name'] != 'Board']
-    rows += [component_row(a, b, method) for a, b, method in match_items(rc, pc)]
-    return dict(board=os.path.splitext(os.path.basename(board))[0], rows=[], body_rows=rows, notes=[])
+    for a, b, method in match_items(rc, pc):
+        row = component_row(a, b, method)
+        if (altium_frames and a is not None and b is not None
+                and row['result'] == 'FAIL' and row['bbox_mm'] <= .01):
+            row['placed_solid_equivalent'] = equivalent_placed_solids(a, b)
+            if row['placed_solid_equivalent']:
+                row.update(result='PASS', cause='equivalent placed solid; different local model frame')
+        rows.append(row)
+    return dict(board=os.path.splitext(os.path.basename(board))[0], rows=[], body_rows=rows, notes=notes)
 
 
-def compare_bodies(board, package, reference):
+def compare_bodies(board, package, reference, altium_top_origin=False, via_drills=(), square_pad_drills=()):
     _, items = package_bodies(package)
-    return compare_body_items(board, items, reference_bodies(reference))
+    refs = reference_bodies(reference)
+    if altium_top_origin:
+        from OCP.gp import gp_Trsf, gp_Vec
+        from OCP.TopLoc import TopLoc_Location
+        boards = [item for item in items if item['name'] == 'Board']
+        if len(boards) != 1:
+            raise ValueError('package must have exactly one Board part')
+        package_board = boards[0]
+        reference_board, _ = select_board(refs, package_board)
+        if abs(reference_board['bbox'][5]) > 0.00001:
+            raise ValueError('Altium top-origin requires reference Board top at Z=0')
+        top = package_board['bbox'][5]
+        transform = gp_Trsf()
+        transform.SetTranslation(gp_Vec(0, 0, top))
+        for item in refs:
+            item['shape'] = item['shape'].Moved(TopLoc_Location(transform))
+            item['bbox'] = bbox(item['shape'])
+            item['pose'][11] += top
+    result = compare_body_items(board, items, refs, via_drills, altium_top_origin, square_pad_drills)
+    result['reference_z_shift_mm'] = top if altium_top_origin else 0
+    return result
 
 
 def compare_packages(board, package, reference):

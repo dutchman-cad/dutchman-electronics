@@ -1,5 +1,14 @@
 # Circular-edge baseline inventory
 
+The latest expanded comparison records **337 outline PASS / 11 FAIL over
+348 layer rows on 74 boards**. The earlier 342-row suite records **337 PASS /
+5 FAIL** after the embedded-font correction. These are different inventories;
+the expanded comparison includes six dimensions-and-tables failures. Projected
+copper rim counting passes **111 of 116** rows. See the
+[copper results](kicad-copper-rims.md#copper-comparison-results) and
+[remaining outline differences](kicad-layer-residuals.md). The measurements below
+record earlier stages and do not describe a new full comparison.
+
 We inspected the per-board layer reports from `union-final-1008`. These
 are the 78 failing rows before the worker-circle correction. Counts are
 KiCad STEP circular edges / package arc annotations; repeated heights count
@@ -165,6 +174,62 @@ copper/mask row tables still apply unchanged. There are no new rim failures.
 We also compare every output file against the baseline binary for all 107
 Altium fixtures in default, laminate/all/conformal, and laminate/all/flat
 modes: all 321 packages remain byte-identical. Strict Clippy passes,
-including test targets. The crate test suite could not obtain a build slot
-within 60 minutes; it remains required in CI. The new regression test
-compiled but was not executed in that validation window.
+including test targets. The crate test suite runs in CI.
+
+## Written ink edge ownership (measurement pending)
+
+We found another annotation provenance gap in the 13-row ink group. The ink
+writer already chooses line and circle edges, but recorded only circle
+candidates when flattening its output. Later annotation recovery inferred
+ownership from nearby circles instead of retaining those choices. We now
+record each completed written contour's arc runs and straight edges. When
+a written ring rejects its curved outline as invalid, we record the fallback
+as straight edges. We transfer these contour labels with the bottom worker's
+circles, retaining their metadata and existing capture limits.
+
+Our regression uses the previously measured upright n, upright 8, and turned
+n from the CC0 silk-start boards. We check their recorded circle endpoints
+on both threads and require unchanged fallback coordinates. A separate
+negative case checks that 32 explicitly written straight edges remain lines
+even when their vertices share an unrelated candidate circle. We introduce
+no new circle fit or polygon construction rule and change no existing test
+expectation. Valid repeated pad-height rims remain annotated; absorbed via
+rims remain absent from boundaries that do not contain them.
+
+We have no separate measurement isolating this change.
+Its measured baseline was **45 rows: 29 copper, 3 mask, 13 ink**;
+these are baseline counts, not a result for this implementation. The
+area/distance baseline was **337 PASS / 5 FAIL** after the embedded
+font correction. We require the next measurement to retain every row's
+area/distance status and verify Altium byte identity before reporting new
+rim counts. The three bottom-ink rows remain candidates for this correction,
+not confirmed fixes. The later projected-copper measurements below use a
+larger inventory and do not establish a separate ink-ownership reduction.
+
+## Counting repeated copper heights
+
+We now report projected circular-edge counts for KiCad outer copper, retaining
+the original annotation total as `mod_raw_arcs`. The repeated-height tables
+above record the historical raw-count comparison. We preserve the valid base
+and raised pad geometry. We match circular edges only across touching height
+intervals and keep distinct centers, radii, arc intervals, and same-plane
+multiplicity. Inner copper, mask, silk, finish, and Altium counts retain their
+existing behavior. We document both faces of the padstack reference solids
+and the independent `(14)` polyline-ring diagnostic in
+[the copper measurements](kicad-copper-rims.md#projected-copper-edge-counting).
+
+We retain all earlier geometric residuals: count parity alone does not resolve
+custom-pad refits, thermal curves, glyph curves, or absorbed union boundaries.
+
+The corrected copper diagnostic passes **111 / 116** rows, versus **85 / 116**
+with raw counts. Outer copper passes **91 / 96**; inner copper remains
+**20 / 20**. We retain five failures: all-features top and bottom, dimensions
+and tables top and bottom, and text variables top. Only the all-features pair
+passes the independent outline test. We give the measured counts in
+[the result table](kicad-copper-rims.md#copper-comparison-results).
+
+The full 74-board comparison retains all 348 outline verdicts: **337 PASS /
+11 FAIL**, including the six existing dimensions-and-tables failures. We
+observe no changed reference circle count, raw package annotation count,
+or non-copper rim verdict. No area, volume, or Hausdorff value changes by
+more than 0.0000001 in its reported units.

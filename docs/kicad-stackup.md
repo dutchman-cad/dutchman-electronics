@@ -10,7 +10,7 @@ We observed these measurements only from kicad-cli 10.0.8 STEP exports of our ow
 
 1. **Board body:** z from 0 to D, where
    - with stack-up: D = (sum of all dielectric layers) + (sum of all INNER copper layers) = everything between B.Cu's top face and F.Cu's bottom face;
-   - without stack-up: D = T - 0.09 (= T - 2*(0.035 + 0.01)), for 2, 4 and 6 layers alike (T = 0.4 gives 0.31, 1.6 gives 1.51, 3.2 gives 3.11; a 4-layer board without stack-up at T 1.6 also gives 1.51).
+   - without stack-up and with both mask layers: D = T - 0.09 (= T - 2*(0.035 + 0.01)), for 2, 4 and 6 layers alike (T = 0.4 gives 0.31, 1.6 gives 1.51, 3.2 gives 3.11; a 4-layer board without stack-up at T 1.6 also gives 1.51).
    The STEP has one body solid; it has no separate dielectric solids.
 2. **Bottom copper** (tracks, zones, pads): z from -cuB to 0. **Top copper:** D to D + cuF. Tracks and zones give identical bands.
 3. **Pads:** same bands plus EXTRA = 0.005 on the outward face only: top D .. D + cuF + 0.005, bottom -(cuB + 0.005) .. 0 (zero EXTRA with `--no-extra-pad-thickness`, which changes nothing else).
@@ -21,7 +21,7 @@ We observed these measurements only from kicad-cli 10.0.8 STEP exports of our ow
 6. **Part model plane** (model z = 0 before the model's own offset): top parts at z = D + cuF + 0.05, bottom parts at z = -(cuB + 0.05), and a bottom part's model is mirrored (model point z lands at -(cuB + 0.05 + offset z + z_model)). The 0.05 is a constant, independent of the mask and of the extra pad flag.
 7. Mask and silkscreen heights seen earlier (flat faces): silkscreen faces at D + cuF + 0.04 (top) and -(cuB + 0.04) (bottom), see [our layer comparison](kicad-layer-comparison.md).
 
-What the module (0.1.3) does instead: body 0 .. general T, top plane = T, bottom plane 0, copper top at T.
+Before the correction, module 0.1.3 used: body 0 .. general T, top plane = T, bottom plane 0, copper top at T.
 
 ## Plated through-hole lining (our choice)
 
@@ -68,7 +68,7 @@ Let D = sum of the dielectric layers' thicknesses in the stack-up (core + prepre
 - **Mask faces** (`--include-soldermask`, flat faces): bottom face at z = -(cu + 0.015) (a: -0.05, b: -0.085), same in case c with no mask layer and independent of the mask thickness. Top face not read separately (taken as D + cu + 0.015 by symmetry; not measured).
 - The `--no-extra-pad-thickness` flag changes only the pad solids, not the body, not the model plane, not the mask.
 
-Module today (0.1.3): body 0 .. 1.6 (general thickness), top plane 1.6, bottom plane 0.0. To match: body 0..D, top plane D + cu + 0.05, bottom plane -(cu + 0.05).
+Before the stack-up correction (0.1.3), the module used body 0 .. 1.6 (general thickness), top plane 1.6, bottom plane 0.0. The measured target is: body 0..D, top plane D + cu + 0.05, bottom plane -(cu + 0.05).
 
 ## Numbers (measured)
 
@@ -99,3 +99,17 @@ Not tested: asymmetric copper (top vs bottom), inner copper layers and several d
 We deliberately retain the measured 0.05 mm component gap above outer copper on both sides. It is independent of mask thickness. We draw mask as a solid coat with the recorded thickness (default 0.01 mm); KiCad's flat STEP mask faces instead use a fixed 0.015 mm above copper. We place the flat coat above outer copper on both sides. The conformal coat keeps its relief over bare laminate and drapes the copper edges up to the same outer envelope. Silkscreen follows that coat. We retain the laminate sheet at the body face.
 
 We line through holes across the body (0..D). The measurement table does not give barrel bounds, so we do not claim a measured extension through the outer copper. Blind and buried linings retain their layer spans clipped to the body.
+
+## Default stack without mask layers
+
+We also exported the CC0 `silk-arc-along`, `silk-arc-chords`, `silk-arc-turns`,
+and `silk-rule-radius-10` boards, whose layer tables contain neither mask side.
+At general thickness 1.6 mm their core top is 1.53 mm and their ink plane is
+1.605 mm. The absent mask layers contribute no thickness: we subtract the two
+0.035 mm copper layers, with 0.01 mm for each mask side present in the file.
+A listed mask layer in an otherwise incomplete stack remains present when we
+fall back to the default dielectric calculation.
+The same radius-10 board with only F.Mask added exports a 1.52 mm core, and
+with both mask layers 1.51 mm, so each mask side present takes 0.01 mm.
+Without a layer table at all it also exports 1.51 mm: KiCad then uses its
+default layers, which include both masks.

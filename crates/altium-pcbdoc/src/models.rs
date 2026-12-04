@@ -427,6 +427,8 @@ fn unpack_within(
         let step = read(&s.stream).and_then(|data| {
             let data = data.ok_or("the stream is missing")?;
             miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&data, budget).map_err(|e| {
+                // Failed attempts also produced bytes and must consume the shared budget.
+                budget = budget.saturating_sub(e.output.len());
                 if e.status == miniz_oxide::inflate::TINFLStatus::HasMoreOutput {
                     format!("all models together unpack to more than {limit} bytes")
                 } else {
@@ -1102,6 +1104,31 @@ mod tests {
         assert!(notes.iter().all(|n| n.severity == Severity::Dropped));
         assert!(notes[0].message.contains("bad.step") && notes[0].message.contains("U1"));
         assert!(notes[1].message.contains("missing") && notes[1].message.contains("U2"));
+    }
+
+    #[test]
+    fn failed_decompression_spends_the_shared_budget() {
+        let damaged = include_bytes!("../tests/hostile/bad-checksum.zlib");
+        let mut parts = vec![part("U1", "bad"), part("R1", "good")];
+        let mut notes = Vec::new();
+        // BTreeMap visits "bad" before "good". The bad checksum consumes all 13 bytes.
+        let models = unpack_within(
+            &mut parts,
+            &mut Vec::new(),
+            &stored(),
+            |path| {
+                if path == "/Models/1" {
+                    Ok(Some(damaged.to_vec()))
+                } else {
+                    streams(path)
+                }
+            },
+            13,
+            &mut notes,
+        );
+        assert!(models.is_empty());
+        assert_eq!(notes.len(), 2);
+        assert!(parts.iter().all(|p| p.models.is_empty()));
     }
 
     #[test]
