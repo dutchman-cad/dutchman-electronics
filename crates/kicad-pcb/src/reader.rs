@@ -25,9 +25,6 @@ use crate::padshape;
 use crate::sexpr::Node;
 use crate::text_vars::{Fields, Resolver, Scope, Variables};
 
-/// The first board file version written by KiCad 9. Older files get a note instead of a guess.
-pub const FIRST_SUPPORTED_VERSION: u64 = 20_241_229;
-
 /// The name the model gives the one layer that through-hole pads sit on.
 const ALL_COPPER: &str = "*.Cu";
 
@@ -66,6 +63,60 @@ impl Tally {
                 },
             })
             .collect()
+    }
+}
+
+/// Count editor and electrical data separately from the geometry it accompanies.
+fn audit_metadata(node: &Node, tally: &mut Tally) {
+    if node.has_flag("locked") || node.child("locked").is_some() {
+        tally.add(
+            Severity::Info,
+            "locked flag(s) (editor state is not retained)",
+        );
+    }
+    if node.head() == Some("net_tie_pad_groups") {
+        for _ in node.args() {
+            tally.add(
+                Severity::Info,
+                "net-tie pad group(s) (electrical grouping is not retained)",
+            );
+        }
+    }
+    for item in node.args() {
+        match item.head() {
+            Some(
+                "solder_paste_margin"
+                | "solder_paste_margin_ratio"
+                | "clearance"
+                | "zone_connect"
+                | "thermal_width"
+                | "thermal_gap"
+                | "teardrops"
+                | "remove_unused_layers"
+                | "keep_end_layers",
+            ) => tally.add(
+                Severity::Info,
+                format!(
+                    "{} field(s) (source metadata is not retained)",
+                    item.head().unwrap_or_default()
+                ),
+            ),
+            Some("duplicate_pad_numbers_are_jumpers")
+                if matches!(node.head(), Some("footprint" | "module")) =>
+            {
+                tally.add(
+                    Severity::Info,
+                    format!(
+                        "{} footprint setting(s) (source metadata is not retained)",
+                        item.head().unwrap_or_default()
+                    ),
+                )
+            }
+            _ => {}
+        }
+        if item.head().is_some() {
+            audit_metadata(item, tally);
+        }
     }
 }
 
@@ -158,6 +209,7 @@ struct Reader {
     step: bool,
     layers: Vec<Layer>,
     by_name: HashMap<String, usize>,
+    mapped_layers: std::collections::HashSet<usize>,
     nets: HashMap<i64, String>,
     tally: Tally,
     copper: Vec<CopperItem>,
@@ -216,6 +268,47 @@ enum Shape {
     Poly(Contour),
     /// Open, bounded approximation of a cubic curve.
     Open(Contour),
+}
+
+/// Closed text-box borders have square inner corners, unlike separately capped
+/// lines. Our STEP export measures the outer arc endpoints half a polygon step
+/// from each tangent (0.147118 mm reach for a 0.15 mm radius).
+fn text_box_border(
+    origin: Point,
+    u: Point,
+    v: Point,
+    width: f64,
+    height: f64,
+    pen: f64,
+) -> (Contour, Vec<Contour>) {
+    let h = pen / 2.0;
+    let place = |x: f64, y: f64| Point {
+        x: origin.x + x * u.x + y * v.x,
+        y: origin.y + x * u.y + y * v.y,
+    };
+    let outer = padshape::rounded_chamfered_rect(
+        width + pen,
+        height + pen,
+        h,
+        0.0,
+        padshape::Corners::default(),
+    );
+    let contour = padshape::placed(
+        &outer,
+        place(width / 2.0, height / 2.0),
+        u.y.atan2(u.x).to_degrees(),
+    );
+    let holes = if width > pen && height > pen {
+        vec![outline::polygon(&[
+            place(h, h),
+            place(width - h, h),
+            place(width - h, height - h),
+            place(h, height - h),
+        ])]
+    } else {
+        Vec::new()
+    };
+    (contour, holes)
 }
 
 impl Reader {
@@ -320,7 +413,7 @@ impl Reader {
                 let contour = crate::geom::bezier(*a, *b, *c, *d)?;
                 self.tally.add(
                     Severity::Info,
-                    "Bezier curve(s) approximated by chords within 0.001 mm",
+                    "Bezier curve(s) approximated by measured STEP curvature chords (singular curves use a 0.001 mm control-hull bound)",
                 );
                 Some(Shape::Open(contour))
             }
@@ -390,7 +483,8 @@ impl Reader {
             .is_some_and(|x| matches!(x.str_at(0), Some("yes") | Some("solid")))
             || n.is_yes("fill");
         match kind_of {
-            Some(LayerKind::Silkscreen) => {
+            Some(LayerKind::Silkscreen | LayerKind::Paste)
+                if kind_of == Some(LayerKind::Silkscreen) || self.mapped_layers.contains(&layer) => {
                 let owner = owner.map(str::to_string);
                 // A filled circle or polygon (rectangles are polygons) is an area, with its
                 // stroke drawn round its edge when it has one, as on copper; any other shape is
@@ -462,7 +556,13 @@ impl Reader {
                 width,
                 owner,
             }),
-            Shape::Poly(c) | Shape::Open(c) => {
+            Shape::Open(contour) => self.graphics.push(Graphic::Path {
+                layer,
+                contour,
+                width,
+                owner,
+            }),
+            Shape::Poly(c) => {
                 for s in &c.segments {
                     match *s {
                         Segment::Line { from, to } => self.graphics.push(Graphic::Line {
@@ -506,7 +606,12 @@ impl Reader {
     /// and the stroke together); any other shape is its stroke alone.
     fn copper_shape(&mut self, layer: usize, shape: Shape, width: f64, filled: bool) {
         match shape {
-            Shape::Open(c) => self.copper_edge(layer, &c, width),
+            Shape::Open(contour) => self.graphics.push(Graphic::Path {
+                layer,
+                contour,
+                width,
+                owner: None,
+            }),
             Shape::Line(from, to) => self.copper.push(CopperItem::Track {
                 layer,
                 from,
@@ -718,10 +823,15 @@ impl Reader {
             );
             return;
         };
-        if !matches!(
+        let supported = matches!(
             self.layers.get(layer).map(|l| l.kind),
-            Some(LayerKind::Silkscreen) | Some(LayerKind::Copper)
-        ) {
+            Some(LayerKind::Silkscreen | LayerKind::Copper | LayerKind::SolderMask)
+        ) || (self.mapped_layers.contains(&layer)
+            && matches!(
+                self.layers.get(layer).map(|l| l.kind),
+                Some(LayerKind::Paste | LayerKind::SolderMask)
+            ));
+        if !supported {
             self.tally.add(
                 Severity::Dropped,
                 format!(
@@ -811,8 +921,11 @@ impl Reader {
             line_pitch,
             wrap_width: None,
             font: text_font,
+            knockout_shape: None,
+            knockout_frame: None,
             knockout: node.child("layer").is_some_and(|l| l.has_flag("knockout"))
                 || node.is_yes("knockout"),
+            knockout_margin: None,
             component: None,
         });
         let shown = self
@@ -821,6 +934,274 @@ impl Reader {
             .cloned()
             .unwrap_or_else(|| layer_name.to_string());
         self.sources.push((content.to_string(), owner, shown));
+    }
+
+    fn barcode(&mut self, node: &Node) {
+        let Some(layer_name) = node.child("layer").and_then(|l| l.str_at(0)) else {
+            self.tally
+                .add(Severity::Dropped, "barcode(s) without a layer");
+            return;
+        };
+        let Some(layer) = self.layer_index(layer_name) else {
+            self.tally
+                .add(Severity::Dropped, "barcode(s) on an unknown layer");
+            return;
+        };
+        if !matches!(
+            self.layers.get(layer).map(|l| (l.kind, l.side)),
+            Some((LayerKind::Silkscreen | LayerKind::Copper, _))
+                | Some((LayerKind::SolderMask, Some(_)))
+        ) {
+            self.tally
+                .add(Severity::Dropped, "barcode(s) on an unsupported layer");
+            return;
+        }
+        let mirrored = self
+            .layers
+            .get(layer)
+            .is_some_and(|l| l.side == Some(Side::Bottom));
+        let barcode = match crate::barcode::read(node, mirrored) {
+            Ok(b) => b,
+            Err(message) => {
+                self.tally.add(Severity::Dropped, message);
+                return;
+            }
+        };
+        let symbol_bounds = outline::polygon(&[
+            barcode
+                .frame
+                .point(-barcode.width / 2.0, -barcode.height / 2.0),
+            barcode
+                .frame
+                .point(barcode.width / 2.0, -barcode.height / 2.0),
+            barcode
+                .frame
+                .point(barcode.width / 2.0, barcode.height / 2.0),
+            barcode
+                .frame
+                .point(-barcode.width / 2.0, barcode.height / 2.0),
+        ]);
+        let modules = if barcode.knockout {
+            Vec::new()
+        } else {
+            barcode.modules.clone()
+        };
+        for contour in modules {
+            match self.layers.get(layer).map(|l| (l.kind, l.side)) {
+                Some((LayerKind::Silkscreen, _)) => self.graphics.push(Graphic::Area {
+                    layer,
+                    contour,
+                    holes: Vec::new(),
+                    owner: None,
+                }),
+                Some((LayerKind::Copper, _)) => {
+                    self.copper_shape(layer, Shape::Poly(contour), 0.0, true)
+                }
+                Some((LayerKind::SolderMask, Some(side))) => {
+                    self.mask_shape(side, Shape::Poly(contour), 0.0, true)
+                }
+                _ => {
+                    self.tally
+                        .add(Severity::Dropped, "barcode(s) on an unsupported layer");
+                    return;
+                }
+            }
+        }
+        if barcode.show_text || barcode.knockout {
+            // Measured default-pen caption anchor: 1 mm below the symbol,
+            // plus 0.761848 mm at the stored 1.27 mm text height.
+            let at = barcode.frame.point(
+                0.0,
+                barcode.height / 2.0 + 1.0 + barcode.text_height * 0.59988,
+            );
+            let content = if barcode.show_text {
+                barcode.text
+            } else {
+                String::new()
+            };
+            self.sources
+                .push((content.clone(), None, layer_name.to_string()));
+            self.texts.push(Text {
+                layer,
+                at,
+                content,
+                height: barcode.text_height,
+                rotation_deg: barcode.angle,
+                mirrored,
+                anchor: TextAnchor {
+                    horizontal: HorizontalAnchor::Center,
+                    vertical: VerticalAnchor::Center,
+                },
+                line_pitch: Some(KICAD_LINE_PITCH),
+                wrap_width: None,
+                font: TextFont::Stroke {
+                    width: 0.0,
+                    font: board_model::StrokeFont::KiCad,
+                },
+                knockout: barcode.knockout,
+                knockout_margin: None,
+                knockout_frame: None,
+                knockout_shape: barcode.knockout.then_some(board_model::TextKnockout {
+                    bounds: symbol_bounds,
+                    holes: barcode.modules,
+                    margin: barcode.height / 10.0,
+                }),
+                component: None,
+            });
+        }
+    }
+
+    /// Tables saved by our CC0 KiCad 10 probe: cells give their own bounds.
+    fn table(&mut self, node: &Node) {
+        let Some(layer) = node.child("layer").cloned() else {
+            self.tally
+                .add(Severity::Dropped, "table(s) without a layer");
+            return;
+        };
+        let Some(cells) = node.child("cells") else {
+            self.tally.add(Severity::Dropped, "table(s) without cells");
+            return;
+        };
+        let cells: Vec<_> = cells.children("table_cell").collect();
+        let bounds: Vec<_> = cells
+            .iter()
+            .filter_map(|c| Some((c.child("start")?.pair()?, c.child("end")?.pair()?)))
+            .collect();
+        if bounds.len() != cells.len() || bounds.is_empty() {
+            self.tally
+                .add(Severity::Dropped, "table(s) with unreadable cell bounds");
+            return;
+        }
+        let xmin = bounds
+            .iter()
+            .map(|(a, b)| a.0.min(b.0))
+            .fold(f64::INFINITY, f64::min);
+        let xmax = bounds
+            .iter()
+            .map(|(a, b)| a.0.max(b.0))
+            .fold(f64::NEG_INFINITY, f64::max);
+        let ymin = bounds
+            .iter()
+            .map(|(a, b)| a.1.min(b.1))
+            .fold(f64::INFINITY, f64::min);
+        let ymax = bounds
+            .iter()
+            .map(|(a, b)| a.1.max(b.1))
+            .fold(f64::NEG_INFINITY, f64::max);
+        let border = node.child("border");
+        let separators = node.child("separators");
+        let header_y = node
+            .child("row_heights")
+            .and_then(|n| n.num(0))
+            .map(|h| ymin + h);
+        for style in [border, separators].into_iter().flatten() {
+            if style
+                .child("stroke")
+                .and_then(|n| n.child("type"))
+                .and_then(|n| n.str_at(0))
+                .is_some_and(|t| !matches!(t, "default" | "solid"))
+            {
+                self.tally.add(
+                    Severity::Warning,
+                    "table stroke(s) with a non-solid style were drawn solid",
+                );
+            }
+        }
+        let mut edges = std::collections::BTreeSet::new();
+        for (cell, (a, b)) in cells.iter().zip(bounds) {
+            let left = a.0.min(b.0);
+            let right = a.0.max(b.0);
+            let top = a.1.min(b.1);
+            let bottom = a.1.max(b.1);
+            for (x1, y1, x2, y2, external, horizontal) in [
+                (left, top, right, top, top == ymin, true),
+                (left, bottom, right, bottom, bottom == ymax, true),
+                (left, top, left, bottom, left == xmin, false),
+                (right, top, right, bottom, right == xmax, false),
+            ] {
+                let header = !external
+                    && horizontal
+                    && header_y == Some(y1)
+                    && border.is_some_and(|n| n.is_yes("header"));
+                let style = if external || header {
+                    border
+                } else {
+                    separators
+                };
+                let flag = if header {
+                    "header"
+                } else if external {
+                    "external"
+                } else if horizontal {
+                    "rows"
+                } else {
+                    "cols"
+                };
+                if !style.is_some_and(|n| n.is_yes(flag)) {
+                    continue;
+                }
+                let Some(width) = style.and_then(Self::stroke_width) else {
+                    self.tally.add(
+                        Severity::Dropped,
+                        "table border segment(s) with unreadable widths",
+                    );
+                    continue;
+                };
+                if !edges.insert((
+                    x1.to_bits(),
+                    y1.to_bits(),
+                    x2.to_bits(),
+                    y2.to_bits(),
+                    width.to_bits(),
+                )) {
+                    continue;
+                }
+                let number = |v: f64| Node::Atom(v.to_string());
+                let line = Node::List(vec![
+                    Node::Atom("gr_line".into()),
+                    Node::List(vec![Node::Atom("start".into()), number(x1), number(y1)]),
+                    Node::List(vec![Node::Atom("end".into()), number(x2), number(y2)]),
+                    Node::List(vec![Node::Atom("width".into()), number(width)]),
+                    layer.clone(),
+                ]);
+                self.graphic_item("line", &line, &Frame::IDENTITY, None);
+            }
+            let Some(content) = cell.str_at(0) else {
+                self.tally
+                    .add(Severity::Dropped, "table cell(s) without readable text");
+                continue;
+            };
+            let margins = cell.child("margins");
+            let margin = |i| margins.and_then(|m| m.num(i)).unwrap_or(0.5);
+            let justify = cell.child("effects").and_then(|e| e.child("justify"));
+            let has = |w| justify.is_some_and(|j| j.has_flag(w));
+            let x = if has("left") {
+                left + margin(0)
+            } else if has("right") {
+                right - margin(2)
+            } else {
+                (left + margin(0) + right - margin(2)) / 2.0
+            };
+            let y = if has("top") {
+                top + margin(1)
+            } else if has("bottom") {
+                bottom - margin(3)
+            } else {
+                (top + margin(1) + bottom - margin(3)) / 2.0
+            };
+            let mut text_node = (*cell).clone();
+            if let Node::List(items) = &mut text_node {
+                items.retain(|n| n.head() != Some("layer"));
+                items.push(layer.clone());
+            }
+            self.text(
+                content,
+                &text_node,
+                TextSpot { x, y, angle: 0.0 },
+                &Frame::IDENTITY,
+                None,
+            );
+        }
     }
 
     /// The embedded font a text's `face` names, in the style the text asks for or else the
@@ -873,6 +1254,168 @@ impl Reader {
             }
         }
         Some(tf)
+    }
+
+    /// Geometry from our CC0 k10-text-box, saved by KiCad 10.0.8.
+    fn text_box(&mut self, n: &Node, f: &Frame, owner: Option<usize>, name: Option<&str>) {
+        if self.read_text_box(n, f, owner, name).is_none() {
+            self.tally.add(
+                Severity::Dropped,
+                "text box(es) with invalid corners, margins or stroke",
+            );
+        }
+    }
+
+    fn read_text_box(
+        &mut self,
+        n: &Node,
+        f: &Frame,
+        owner: Option<usize>,
+        name: Option<&str>,
+    ) -> Option<()> {
+        let points: Vec<Point> = if let Some(pts) = n.child("pts") {
+            pts.children("xy")
+                .take(5)
+                .map(|p| place(f, p))
+                .collect::<Option<_>>()?
+        } else {
+            let (x0, y0) = n.child("start")?.pair()?;
+            let (x1, y1) = n.child("end")?.pair()?;
+            [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+                .map(|(x, y)| f.point(x, y))
+                .to_vec()
+        };
+        let [a, b, c, d] = points.as_slice() else {
+            return None;
+        };
+        let width = crate::geom::dist(*a, *b);
+        let height = crate::geom::dist(*a, *d);
+        if width <= 0.0 || height <= 0.0 {
+            return None;
+        }
+        let u = Point {
+            x: (b.x - a.x) / width,
+            y: (b.y - a.y) / width,
+        };
+        let v = Point {
+            x: (d.x - a.x) / height,
+            y: (d.y - a.y) / height,
+        };
+        if (u.x * v.x + u.y * v.y).abs() > 1e-6
+            || (c.x - b.x - d.x + a.x).abs() > 0.001
+            || (c.y - b.y - d.y + a.y).abs() > 0.001
+        {
+            return None;
+        }
+        let margins = n.child("margins")?;
+        let [left, top, right, bottom] = [0, 1, 2, 3].map(|i| margins.num(i).filter(|v| *v >= 0.0));
+        let (left, top, right, bottom) = (left?, top?, right?, bottom?);
+        if left + right >= width || top + bottom >= height {
+            return None;
+        }
+        let spacing = match n
+            .child("effects")
+            .and_then(|e| e.child("font"))
+            .and_then(|f| f.child("line_spacing"))
+        {
+            Some(s) => s.num(0).filter(|s| *s > 0.0 && *s <= 100.0)?,
+            None => 1.0,
+        };
+        let pen = Self::stroke_width(n)?;
+        let layer_name = n.child("layer")?.str_at(0)?;
+        let layer = self.layer_index(layer_name)?;
+        let contour = outline::polygon(&points);
+        let border = n.is_yes("border");
+        // Native text-box backgrounds are knockout text, not a separate fill token.
+        if n.child("fill").is_some() {
+            self.tally.add(
+                Severity::Dropped,
+                "text box fill token(s) not accepted by KiCad",
+            );
+        }
+        if border {
+            let shape = Shape::Poly(contour);
+            match self.layers.get(layer)?.kind {
+                LayerKind::Silkscreen => {
+                    if border && pen > 0.0 {
+                        let (contour, holes) = text_box_border(*a, u, v, width, height, pen);
+                        self.graphics.push(Graphic::Area {
+                            layer,
+                            contour,
+                            holes,
+                            owner: name.map(str::to_string),
+                        });
+                    }
+                }
+                LayerKind::Copper => self.copper_shape(layer, shape, pen, false),
+                _ => self.tally.add(
+                    Severity::Dropped,
+                    "text box border(s) on an unsupported layer",
+                ),
+            }
+        }
+        if let Some(stroke) = n
+            .child("stroke")
+            .and_then(|s| s.child("type"))
+            .and_then(|s| s.str_at(0))
+        {
+            if !matches!(stroke, "default" | "solid") {
+                self.tally.add(
+                    Severity::Warning,
+                    "text box border(s) drawn solid instead of patterned",
+                );
+            }
+        }
+        let justify = n.child("effects").and_then(|e| e.child("justify"));
+        let has = |s| justify.is_some_and(|j| j.has_flag(s));
+        // Our STEP probes with border widths 0, 0.3 and 0.6 mm place start/end
+        // boxes half the stored border width outward at left/right justification,
+        // even with the border disabled. The rotated pts box has no such shift.
+        let side_offset = if n.child("pts").is_none() {
+            pen / 2.0
+        } else {
+            0.0
+        };
+        let x = if has("left") {
+            left - side_offset
+        } else if has("right") {
+            width - right + side_offset
+        } else {
+            (width + left - right) / 2.0
+        };
+        let y = if has("top") {
+            top
+        } else if has("bottom") {
+            height - bottom
+        } else {
+            (height + top - bottom) / 2.0
+        };
+        let at = Point {
+            x: a.x + x * u.x + y * v.x,
+            y: a.y + x * u.y + y * v.y,
+        };
+        let angle = u.y.atan2(u.x).to_degrees();
+        let before = self.texts.len();
+        self.text(
+            n.str_at(0)?,
+            n,
+            TextSpot {
+                x: at.x,
+                y: -at.y,
+                angle,
+            },
+            &Frame::IDENTITY,
+            owner,
+        );
+        if let Some(text) = self.texts.get_mut(before) {
+            text.rotation_deg = angle;
+            if text.knockout {
+                text.knockout_frame = Some(outline::polygon(&points));
+            }
+            text.wrap_width = Some(width - left - right);
+            text.line_pitch = Some(KICAD_LINE_PITCH * spacing);
+        }
+        Some(())
     }
 
     fn text_spot(node: &Node) -> Option<TextSpot> {
@@ -1039,7 +1582,13 @@ impl Reader {
         }
         let mut filled = 0usize;
         for fp in n.children("filled_polygon") {
-            let Some(layer_name) = fp.child("layer").and_then(|l| l.str_at(0)) else {
+            let Some(layer_name) = fp
+                .child("layer")
+                .or_else(|| n.child("layer"))
+                .and_then(|l| l.str_at(0))
+            else {
+                self.tally
+                    .add(Severity::Dropped, "zone fill(s) without a layer");
                 continue;
             };
             let Some(layer) = self.layer_index(layer_name) else {
@@ -1167,8 +1716,7 @@ impl Reader {
                 "pad" => self.pad(item, &frame, owner, footprint_margin),
                 "property" => {
                     // Every field that is shown is a text, through the same path as any other;
-                    // a hidden field is left out without a note (most footprints hide their
-                    // Datasheet and Description).
+                    // hidden fields retain their values for text resolution, without ink.
                     let hidden = item.has_flag("hide") || item.is_yes("hide");
                     if let (Some(spot), Some(text), false) =
                         (Self::text_spot(item), item.str_at(1), hidden)
@@ -1184,7 +1732,7 @@ impl Reader {
                 h if h.starts_with("fp_") => {
                     let kind = h.trim_start_matches("fp_");
                     if kind == "text_box" {
-                        self.tally.add(Severity::Dropped, "text box(es) (not read)");
+                        self.text_box(item, &frame, Some(fields_at), owner);
                     } else {
                         self.graphic_item(kind, item, &frame, owner);
                     }
@@ -1196,7 +1744,33 @@ impl Reader {
                     "footprint zone(s) omitted to match KiCad STEP export",
                 ),
                 "zone" => self.zone(item),
-                _ => {}
+                "at"
+                | "layer"
+                | "model"
+                | "attr"
+                | "variant"
+                | "solder_mask_margin"
+                | "net_tie_pad_groups"
+                | "duplicate_pad_numbers_are_jumpers"
+                | "embedded_fonts"
+                | "locked"
+                | "uuid"
+                | "tstamp"
+                | "path"
+                | "sheetname"
+                | "sheetfile"
+                | "descr"
+                | "tags"
+                | "solder_paste_margin"
+                | "solder_paste_margin_ratio"
+                | "clearance"
+                | "zone_connect"
+                | "thermal_width"
+                | "thermal_gap" => {}
+                other => self.tally.add(
+                    Severity::Dropped,
+                    format!("footprint item(s) of kind \"{other}\" (not read)"),
+                ),
             }
         }
 
@@ -1705,7 +2279,14 @@ impl Reader {
                         targets.push(i);
                     }
                 }
-                _ => {}
+                other => {
+                    if let Some(i) = self
+                        .layer_index(other)
+                        .filter(|i| self.mapped_layers.contains(i))
+                    {
+                        targets.push(i);
+                    }
+                }
             }
         }
         if wildcard {
@@ -2225,7 +2806,12 @@ fn board_variants(root: &Node, entries: &[FootprintVariant], tally: &mut Tally) 
     variants
 }
 
-pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
+pub fn read(
+    mut root: Node,
+    variables: &Variables,
+    step: bool,
+    mapping: &board_model::LayerMap,
+) -> Result<ReadOutcome, board_model::ReadError> {
     let absurd = crate::sexpr::limit_numbers(&mut root);
     let root = &root;
     let mut tally = Tally::default();
@@ -2238,45 +2824,36 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
             absurd,
         );
     }
-    let version = root
-        .child("version")
-        .and_then(|v| v.num(0))
-        .map(|v| v as u64);
-    let generator_major = root
-        .child("generator_version")
-        .and_then(|v| v.str_at(0))
-        .and_then(|v| v.split('.').next())
-        .and_then(|v| v.parse::<u32>().ok());
     let name = root
         .child("title_block")
         .and_then(|t| t.child("title"))
         .and_then(|t| t.str_at(0))
         .unwrap_or("")
         .to_string();
-    let too_old = version.is_some_and(|v| v < FIRST_SUPPORTED_VERSION)
-        || generator_major.is_some_and(|m| m < 9);
-    if too_old || version.is_none() {
-        let what = match version {
-            Some(v) => format!(
-                "This board was saved by KiCad 8 or older (file version {v}). We read KiCad 9 and 10 boards: open it in KiCad 9 or 10, save it, and convert again."
-            ),
-            None => "This board file has no version, so we cannot tell which KiCad saved it. We read KiCad 9 and 10 boards: open it in KiCad 9 or 10, save it, and convert again.".to_string(),
-        };
-        return ReadOutcome {
-            board: Board {
-                name,
-                ..Board::default()
-            },
-            notes: vec![Note {
-                severity: Severity::Dropped,
-                message: what,
-            }],
-            ..ReadOutcome::default()
-        };
-    }
-
     let mut layers = read_layers(root);
     let (thickness, stack) = read_stack(root, &mut layers, &mut tally);
+    let mut mapping_notes = Vec::new();
+    let shown = shown_layer_names(root);
+    let mut canonical = mapping.clone();
+    for (name, _) in &mut canonical.0 {
+        if !layers.iter().any(|l| l.name == *name) {
+            let matches: Vec<_> = shown
+                .iter()
+                .filter(|(_, alias)| alias.as_str() == name.as_str())
+                .collect();
+            if let [(key, _)] = matches.as_slice() {
+                *name = key.as_str().to_string();
+            }
+        }
+    }
+    let original_layers = layers.clone();
+    let resolved = canonical.resolve(&layers, &mut mapping_notes)?;
+    let mapped_layers = resolved.iter().map(|(index, _)| *index).collect();
+    for (index, target) in resolved {
+        if let Some(layer) = layers.get_mut(index) {
+            *layer = target;
+        }
+    }
     let by_name = layers
         .iter()
         .enumerate()
@@ -2298,6 +2875,7 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
         step,
         layers,
         by_name,
+        mapped_layers,
         nets,
         tally,
         copper: Vec::new(),
@@ -2319,6 +2897,7 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
         shown_layer_names: shown_layer_names(root),
         variant_entries: Vec::new(),
     };
+    audit_metadata(root, &mut r.tally);
     let mut font_notes = Vec::new();
     r.embedded = crate::fonts::read(root, &mut font_notes);
     r.fonts_unused = vec![true; r.embedded.len()];
@@ -2331,12 +2910,19 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
         match head {
             "version" | "generator" | "generator_version" | "general" | "paper" | "title_block"
             | "layers" | "setup" | "net" | "embedded_fonts" | "embedded_files" | "uuid"
-            | "property" | "variants" => {}
+            | "property" | "variants" | "group" => {}
             "footprint" | "module" => r.footprint(item),
+            "dimension" | "image" => r.tally.add(
+                Severity::Info,
+                format!("board item(s) of kind \"{head}\" were left out; KiCad 10 STEP export leaves them out too"),
+            ),
+            "table" => r.table(item),
+            "barcode" => r.barcode(item),
             "segment" => r.segment(item),
             "arc" => r.track_arc(item),
             "via" => r.via(item),
             "zone" => r.zone(item),
+            "gr_text_box" => r.text_box(item, &Frame::IDENTITY, None, None),
             "gr_text" => {
                 if let (Some(spot), Some(text)) = (Reader::text_spot(item), item.str_at(0)) {
                     r.text(text, item, spot, &Frame::IDENTITY, None);
@@ -2419,18 +3005,98 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
     for (text, (raw, owner, layer)) in r.texts.iter_mut().zip(&r.sources) {
         text.content = resolver.resolve(raw, *owner, layer);
     }
+    if !mapping.0.is_empty() {
+        let mut retained = Vec::new();
+        for item in r.copper {
+            let graphic =
+                match &item {
+                    CopperItem::Track {
+                        layer,
+                        from,
+                        to,
+                        width,
+                        ..
+                    } if r.layers.get(*layer).is_some_and(|l| {
+                        !matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
+                    }) =>
+                    {
+                        Some(Graphic::Line {
+                            layer: *layer,
+                            from: *from,
+                            to: *to,
+                            width: *width,
+                            owner: None,
+                        })
+                    }
+                    CopperItem::TrackArc {
+                        layer,
+                        center,
+                        radius,
+                        start_deg,
+                        end_deg,
+                        width,
+                        ..
+                    } if r.layers.get(*layer).is_some_and(|l| {
+                        !matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
+                    }) =>
+                    {
+                        Some(Graphic::Arc {
+                            layer: *layer,
+                            center: *center,
+                            radius: *radius,
+                            start_deg: *start_deg,
+                            end_deg: *end_deg,
+                            width: *width,
+                            owner: None,
+                        })
+                    }
+                    CopperItem::Region {
+                        layer,
+                        contour,
+                        holes,
+                    } if r.layers.get(*layer).is_some_and(|l| {
+                        !matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
+                    }) =>
+                    {
+                        Some(Graphic::Area {
+                            layer: *layer,
+                            contour: contour.clone(),
+                            holes: holes.clone(),
+                            owner: None,
+                        })
+                    }
+                    _ => None,
+                };
+            if let Some(graphic) = graphic {
+                r.graphics.push(graphic);
+            } else {
+                retained.push(item);
+            }
+        }
+        r.copper = retained;
+    }
+    if !mapping.0.is_empty() {
+        board_model::map_pad_roles(
+            &mut r.copper,
+            &mut r.graphics,
+            &original_layers,
+            &r.layers,
+            &mut mapping_notes,
+        )?;
+    }
     let variants = board_variants(root, &r.variant_entries, &mut r.tally);
     let mut appearance_notes = Vec::new();
     let appearance = crate::appearance::read(root, &mut appearance_notes);
     let mut notes = r.tally.into_notes();
     notes.extend(appearance_notes);
+    notes.extend(mapping_notes);
     notes.extend(resolver.notes());
     notes.sort_by_key(|n| match n.severity {
         Severity::Dropped => 0,
         Severity::Warning => 1,
         Severity::Info => 2,
     });
-    ReadOutcome {
+    Ok(ReadOutcome {
         board: Board {
             name,
             thickness,
@@ -2450,7 +3116,7 @@ pub fn read(mut root: Node, variables: &Variables, step: bool) -> ReadOutcome {
         notes,
         models: Vec::new(),
         fonts: r.fonts_used,
-    }
+    })
 }
 
 #[cfg(test)]

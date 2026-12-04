@@ -107,10 +107,16 @@ for board in "${boards[@]}"; do
     kicad-text-strings) width=96; height=144; thickness=1.51 ;;
     kicad-text-justify-probe) width=72; height=168; thickness=1.51 ;;
     kicad-text-knockout) width=30; height=20; thickness=1.51 ;;
+    kicad-k10-dims-tables) width=180; height=100; thickness=1.51 ;;
+    kicad-k10-qr-mask-probes) width=100; height=360; thickness=1.51 ;;
+    kicad-k10-qr-encoder) width=156; height=180; thickness=1.51 ;;
     kicad-k10-text-vars) width=100; height=80; thickness=1.51 ;;
     kicad-k10-feature-sweep) width=60; height=40; thickness=1.51 ;;
+    kicad-bezier-step) width=80; height=150; thickness=1.51 ;;
+    kicad-bezier-circle-threshold) width=60; height=120; thickness=1.51 ;;
     kicad-k10-all-features) width=100; height=70; thickness=1.51 ;;
     kicad-k10-holes-overlap|kicad-k10-holes-turned-overlap|kicad-k10-holes-edge-touch|kicad-k10-holes-point-touch) width=50; height=30; thickness=1.51 ;;
+    kicad-k10-text-box) width=90; height=60; thickness=1.51 ;;
     kicad-k10-castellated) width=50; height=30; thickness=1.51 ;;
     kicad-k10-text-upright) width=50; height=30; thickness=1.51 ;;
     kicad-k10-windows-stock) width=40; height=25; thickness=1.51 ;;
@@ -122,10 +128,14 @@ for board in "${boards[@]}"; do
     kicad-embedded-font-probe) width=120; height=320; thickness=1.51 ;;
     kicad-copper-rule-*) width=20; height=20; thickness=1.51 ;;
     kicad-silk-*) width=50; height=40; thickness=1.51 ;;
+    kicad-older-*) width=20; height=10; thickness=1.51 ;;
+    kicad-overlapping-holes) width=50; height=30; thickness=1.51 ;;
+    kicad-*)
+      if ! size=$(python3 scripts/kicad-step-size.py "$stem"); then failed=1; continue; fi
+      read -r width height thickness <<< "$size" ;;
     open-GB-CARTPP-XC) width=80; height=55; thickness=0.91 ;;
     open-Franzininho-DIY) width=51.0675; height=30.03; thickness=1.51 ;;
     open-*) echo "::error::no expected size for $name"; failed=1; continue ;;
-    kicad-*) width=50; height=30; thickness=1.51 ;;
     *) width=50; height=30; thickness=1.6 ;;
   esac
   "$module" read "$board" --out "$dir" --json > "$work/$name.manifest.json"

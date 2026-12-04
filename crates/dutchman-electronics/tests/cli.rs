@@ -232,7 +232,10 @@ fn read_says_why_an_older_kicad_file_is_refused() -> Result<(), Box<dyn std::err
     let dir = std::env::temp_dir().join(format!("de-read-old-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let board = dir.join("old.kicad_pcb");
-    std::fs::write(&board, "(kicad_pcb (version 20211014) (generator pcbnew))")?;
+    std::fs::write(
+        &board,
+        "(kicad_pcb (version 20171130) (host pcbnew 5.1.12))",
+    )?;
     let result = run(&[
         "read",
         &board.to_string_lossy(),
@@ -247,7 +250,8 @@ fn read_says_why_an_older_kicad_file_is_refused() -> Result<(), Box<dyn std::err
     assert!(
         v["error"]
             .as_str()
-            .is_some_and(|e| e.starts_with("This board was saved by KiCad 8 or older")),
+            .is_some_and(|e| e
+                .starts_with("This board's KiCad file version 20171130 is outside what we read")),
         "{v}"
     );
     Ok(())
@@ -1653,6 +1657,12 @@ fn info_advertises_supported_read_options() -> Result<(), Box<dyn std::error::Er
             "mask": {"values": ["conformal", "flat"], "default": "conformal"},
             "accept_overlay": {"values": ["laminate"]},
             "accept_model": {"values": ["sldprt", "iges", "parasolid_text"]},
+            "layer": {
+                "flag": "--layer", "repeatable": true, "syntax": "layer=role",
+                "roles": ["silkscreen-top", "silkscreen-bottom", "copper-<n or name>",
+                    "mask-top", "mask-bottom", "paste-top", "paste-bottom", "mechanical", "none"],
+            },
+            "layer_map": {"flag": "--layer-map", "format": "text", "syntax": "layer = role"},
             "no_downloads": {"flag": "--no-downloads", "environment": "DUTCHMAN_NO_DOWNLOADS"},
         })
     );
@@ -2415,5 +2425,146 @@ fn kicad_overlays_are_byte_identical_to_main() -> Result<(), Box<dyn std::error:
             "{name}: overlay values match but frozen JSON serialization differs"
         );
     }
+    Ok(())
+}
+
+/// A ZIP of `files` (name inside the ZIP, bytes), stored without compression; enough for the
+/// command to read, so no binary ZIP is committed. The format is PKWARE's APPNOTE.TXT.
+#[cfg(feature = "gerber")]
+fn stored_zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut c = u32::MAX;
+        for &b in data {
+            c ^= u32::from(b);
+            for _ in 0..8 {
+                c = if c & 1 != 0 {
+                    0xEDB8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
+            }
+        }
+        !c
+    }
+    let (mut out, mut central) = (Vec::new(), Vec::new());
+    for (name, data) in files {
+        let offset = out.len() as u32;
+        let size = data.len() as u32;
+        // Flags, method (stored), time and date, CRC-32, the two sizes, name and extra lengths.
+        let mut common = vec![0u8; 8];
+        common.extend(crc32(data).to_le_bytes());
+        common.extend(size.to_le_bytes());
+        common.extend(size.to_le_bytes());
+        common.extend((name.len() as u16).to_le_bytes());
+        common.extend(0u16.to_le_bytes());
+        out.extend(0x0403_4b50u32.to_le_bytes());
+        out.extend(20u16.to_le_bytes());
+        out.extend(&common);
+        out.extend(name.as_bytes());
+        out.extend(data);
+        central.extend(0x0201_4b50u32.to_le_bytes());
+        central.extend(20u16.to_le_bytes());
+        central.extend(20u16.to_le_bytes());
+        central.extend(&common);
+        // Comment length, disk, internal and external attributes.
+        central.extend([0u8; 10]);
+        central.extend(offset.to_le_bytes());
+        central.extend(name.as_bytes());
+    }
+    let start = out.len() as u32;
+    out.extend(&central);
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    out.extend([0u8; 4]);
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((central.len() as u32).to_le_bytes());
+    out.extend(start.to_le_bytes());
+    out.extend(0u16.to_le_bytes());
+    out
+}
+
+/// The files of one of the gerber crate's CC0 test sets, under `folder` inside a ZIP.
+#[cfg(feature = "gerber")]
+fn gerber_set(name: &str, folder: &str) -> Result<Vec<(String, Vec<u8>)>, std::io::Error> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../gerber/tests/boards")
+        .join(name);
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            files.push((format!("{folder}{name}"), std::fs::read(entry.path())?));
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+#[cfg(feature = "gerber")]
+#[test]
+fn a_zip_of_fab_outputs_is_detected_and_read() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(format!("de-zip-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let one = dir.join("one.zip");
+    let mut both = gerber_set("kicad-all-features", "a/")?;
+    both.extend(gerber_set("kicad-oval-drills", "b/")?);
+    let two = dir.join("two.zip");
+    let other = dir.join("other.zip");
+    let written = std::fs::write(
+        &one,
+        stored_zip(&gerber_set("kicad-all-features", "Project Outputs/")?),
+    )
+    .and_then(|()| std::fs::write(&two, stored_zip(&both)))
+    .and_then(|()| std::fs::write(&other, stored_zip(&[("notes.txt".into(), b"hi".to_vec())])));
+    let out = dir.join("out");
+    let path = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    let detected = [
+        run(&["detect", &path(&one), "--json"]),
+        run(&["detect", &path(&two), "--json"]),
+        run(&["detect", &path(&other), "--json"]),
+    ];
+    let read_one = run(&["read", &path(&one), "--out", &path(&out), "--json"]);
+    let read_two = run(&["read", &path(&two), "--out", &path(&out), "--json"]);
+    let read_two_entry = run(&[
+        "read",
+        &path(&two),
+        "--out",
+        &path(&out),
+        "--json",
+        "--entry",
+        "b/k10-oval-drills-job.gbrjob",
+    ]);
+    std::fs::remove_dir_all(&dir).ok();
+    written?;
+    let [one_detected, two_detected, other_detected] = detected;
+    let (ok, v) = one_detected?;
+    assert!(ok);
+    assert_eq!(v["detection"], "yes");
+    assert_eq!(v["format"], "gerber_x2");
+    let (_, v) = two_detected?;
+    assert_eq!(v["detection"], "yes");
+    let message = v["message"].as_str().unwrap_or_default();
+    assert!(message.contains("--entry"), "{v}");
+    let (_, v) = other_detected?;
+    assert_eq!(v["detection"], "no");
+    let message = v["message"].as_str().unwrap_or_default();
+    assert!(message.contains("is not a Gerber set"), "{v}");
+    let (ok, v) = read_one?;
+    assert!(ok, "{v}");
+    assert_eq!(v["source"]["format"], "gerber_x2");
+    let (ok, v) = read_two?;
+    assert!(!ok);
+    let error = v["error"].as_str().unwrap_or_default();
+    assert!(error.contains("holds 2 Gerber job files"), "{v}");
+    let (ok, v) = read_two_entry?;
+    assert!(ok, "{v}");
+    let left_out = v["notes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| n["message"].as_str())
+        .any(|m| m.ends_with("left out: a/"));
+    assert!(left_out, "{v}");
     Ok(())
 }

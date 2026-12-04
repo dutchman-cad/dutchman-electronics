@@ -1,0 +1,202 @@
+//! Gerber reader: reads one board's fab outputs (Gerber X2 layer files, Excellon (XNC) drill
+//! files and the Gerber job file) into the neutral model in the `board-model` crate.
+//!
+//! Everything here comes from Ucamco's Gerber Layer Format Specification (2026.05), Gerber Job
+//! Format Specification (2020.08) and XNC Format Specification (2021.11), and from fab outputs
+//! we exported from our own test boards; docs/gerber-sources.md lists the documents and what
+//! the exports taught us, LEGAL.md says why. Sections are cited as "Layer Format 4.10".
+//!
+//! A board is a folder of files: [`read_set`] takes them all, with the one the user named (the
+//! job file or any X2 layer file). Each file says what it is by its contents, never by its name:
+//! layer files by `.FileFunction` (or, failing that, the job file's `FilesAttributes`), drill files
+//! by `TF.FileFunction` or Altium's `;TYPE=` comment.
+//!
+//! What is read: the outline from the profile; each copper layer as filled areas
+//! ([`board_model::CopperItem::Region`]), inner layers in `L` order; the legend as silkscreen
+//! areas; the solder mask as mask openings; the holes from the drill files, round and slotted,
+//! plated or not, blind and buried spans included; thickness, stack-up, finish and colors from the
+//! job file. A drill file's round hole is square where an X2 drill file of the same plating
+//! (`.FileFunction` `Plated` or `NonPlated`) flashes a square rectangle aperture at its centre with
+//! a side of the hole's diameter, both within the coarser of the two files' coordinate steps; a
+//! flash that matches no hole so is named in an Info note, and a set with no X2 drill file says
+//! that square holes read as round. Dark and clear polarity, negative layers, step-and-repeat and
+//! block apertures are resolved into plain areas. Paste and other roles are left out with a note.
+
+mod aperture;
+mod assemble;
+mod drill;
+mod job;
+mod layer;
+mod shape;
+
+use board_model::{Detection, InputFormat, ReadError, ReadOutcome, MAX_INPUT_BYTES};
+
+/// The most files of a set [`read_set`] looks at.
+pub const MAX_SET_FILES: usize = 1000;
+
+/// One file of a set: its name in the folder (no folder part) and its bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SetFile {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Whether a file's first bytes look like one of a set's files (a job, layer or drill file),
+/// so a caller gathering a folder can leave the others unread.
+pub fn is_set_file(head: &[u8]) -> bool {
+    assemble::looks(head) != assemble::Looks::Other
+}
+
+/// What a set file is, by its first bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetFileKind {
+    /// A Gerber job file.
+    Job,
+    /// A Gerber layer file; `function` when it states its `.FileFunction`, so it can enter a set.
+    Layer { function: bool },
+    /// A drill file.
+    Drill,
+}
+
+/// What a file is by its first bytes, for a caller that has to pick a set's entry itself (a
+/// ZIP has no file the user named); `None` for a file that is not one of a set's.
+pub fn set_file_kind(head: &[u8]) -> Option<SetFileKind> {
+    match assemble::looks(head) {
+        assemble::Looks::Job => Some(SetFileKind::Job),
+        assemble::Looks::Layer => Some(SetFileKind::Layer {
+            function: assemble::states_function(head),
+        }),
+        assemble::Looks::Drill => Some(SetFileKind::Drill),
+        assemble::Looks::Other => None,
+    }
+}
+
+/// The `.ProjectId` file attribute a layer file states in its first bytes, whole, as
+/// [`read_set`] compares it to tell one board's files from another's.
+pub fn layer_project(head: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(head);
+    let (_, rest) = text.split_once("%TF.ProjectId,")?;
+    let value = rest.split('*').next().unwrap_or_default().trim();
+    Some(value.to_string())
+}
+
+/// Reads one board's fab files. `entry` is the name of the file the user gave, one of `files`:
+/// a Gerber job file or an X2 layer file. Every other file is read when it says by its content
+/// that it is a job, layer or drill file of the same board.
+pub fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, ReadError> {
+    if files.len() > MAX_SET_FILES {
+        return Err(ReadError::Invalid(format!(
+            "more than {MAX_SET_FILES} files in the set"
+        )));
+    }
+    let total = files
+        .iter()
+        .map(|f| f.bytes.len())
+        .fold(0usize, usize::saturating_add);
+    if total > MAX_INPUT_BYTES {
+        return Err(ReadError::TooLarge { bytes: total });
+    }
+    assemble::read_set(entry, files)
+}
+
+/// Gerber X2 fab outputs, entered by the job file or one of the layer files.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Gerber;
+
+impl InputFormat for Gerber {
+    fn id(&self) -> &'static str {
+        "gerber_x2"
+    }
+
+    fn name(&self) -> &'static str {
+        "Gerber X2 fab outputs (.gbrjob, .gbr)"
+    }
+
+    fn extensions(&self) -> &'static [&'static str] {
+        &["gbrjob", "gbr"]
+    }
+
+    fn detect(&self, head: &[u8], extension: Option<&str>) -> Detection {
+        let looks = assemble::looks(head);
+        if looks == assemble::Looks::Job
+            || (looks == assemble::Looks::Layer && assemble::states_function(head))
+        {
+            return Detection::Yes;
+        }
+        match extension.map(str::to_ascii_lowercase).as_deref() {
+            Some("gbrjob" | "gbr") => Detection::MaybeByName,
+            _ => Detection::No,
+        }
+    }
+
+    /// Reads one file on its own, as a set of one: a layer file gives a board with that layer
+    /// only. A job file needs its folder: read it with [`read_set`].
+    fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
+        if bytes.len() > MAX_INPUT_BYTES {
+            return Err(ReadError::TooLarge { bytes: bytes.len() });
+        }
+        let head = bytes.get(..65536).unwrap_or(bytes);
+        if assemble::looks(head) == assemble::Looks::Job {
+            return Err(ReadError::NotYet(
+                "a Gerber job file read without its folder; give the file's path".into(),
+            ));
+        }
+        let files = [SetFile {
+            name: "layer.gbr".into(),
+            bytes: bytes.to_vec(),
+        }];
+        assemble::read_set("layer.gbr", &files)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_by_content_and_name() {
+        let g = Gerber;
+        assert_eq!(
+            g.detect(b"%TF.FileFunction,Copper,L1,Top*%\n%FSLAX46Y46*%", None),
+            Detection::Yes
+        );
+        assert_eq!(g.detect(b"{\n \"Header\": {", Some("json")), Detection::Yes);
+        assert_eq!(g.detect(b"%FSLAX46Y46*%", Some("GTL")), Detection::No);
+        assert_eq!(
+            g.detect(b"%FSLAX46Y46*%", Some("GBR")),
+            Detection::MaybeByName
+        );
+        assert_eq!(g.detect(b"M48\nMETRIC\n", Some("drl")), Detection::No);
+        assert!(is_set_file(b"M48\n"));
+        assert!(!is_set_file(b"(kicad_pcb"));
+    }
+
+    #[test]
+    fn kinds_and_projects_by_content() {
+        assert_eq!(set_file_kind(b"{\n \"Header\": {"), Some(SetFileKind::Job));
+        assert_eq!(
+            set_file_kind(b"%TF.FileFunction,Legend,Top*%\n%FSLAX46Y46*%"),
+            Some(SetFileKind::Layer { function: true })
+        );
+        assert_eq!(
+            set_file_kind(b"G04 x*\n%FSLAX46Y46*%"),
+            Some(SetFileKind::Layer { function: false })
+        );
+        assert_eq!(set_file_kind(b"M48\n"), Some(SetFileKind::Drill));
+        assert_eq!(set_file_kind(b"readme"), None);
+        assert_eq!(
+            layer_project(b"%TF.ProjectId,k10,0000,C1*%\n").as_deref(),
+            Some("k10,0000,C1")
+        );
+        assert_eq!(layer_project(b"%FSLAX46Y46*%"), None);
+    }
+
+    #[test]
+    fn one_layer_on_its_own() {
+        let text = "%TF.FileFunction,Copper,L1,Top*%\n%FSLAX46Y46*%\n%MOMM*%\n\
+                    %ADD10C,1*%\nD10*\nX0Y0D03*\nM02*\n";
+        let out = Gerber.read(text.as_bytes()).expect("reads");
+        assert_eq!(out.board.copper.len(), 1);
+        assert!(Gerber.read(b"{\"Header\":{}}").is_err());
+    }
+}

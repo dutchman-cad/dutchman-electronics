@@ -4,7 +4,7 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import altium_bodies as report
 
@@ -72,11 +72,37 @@ class ReportTests(unittest.TestCase):
         with patch.object(report, 'measure', side_effect=ImportError('missing OCP')), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(report.main(['module']), 2)
 
+    def test_square_pad_metadata_reaches_comparison_and_artifact(self):
+        import json
+        import types
+        import sys
+        fake_geometry = types.SimpleNamespace(compare_bodies=Mock(return_value=fake_result()))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            refs = root / 'altium-step'
+            refs.mkdir()
+            (root / 'tiny.PcbDoc').touch()
+            (refs / 'tiny.step').touch()
+            binary = root / 'module'
+            binary.write_bytes(b'module')
+            square = [[39.6, 4.9, .7, 0]]
+            replies = [types.SimpleNamespace(returncode=0, stdout='{}', stderr=''),
+                       types.SimpleNamespace(stdout='[[25, 15, 0.5]]'),
+                       types.SimpleNamespace(stdout=json.dumps(square))]
+            with patch.dict(sys.modules, geometry=fake_geometry), patch.object(
+                    report.subprocess, 'run', side_effect=replies) as runner:
+                report.measure(binary, root / 'out', root, via_metadata=binary)
+            self.assertEqual(runner.call_args.args[0][-1], '--square-pads')
+            self.assertEqual(fake_geometry.compare_bodies.call_args.args[-2:],
+                             ([[25, 15, .5]], square))
+            self.assertEqual(json.loads((root / 'out/tiny-square-pad-drills.json').read_text()), square)
+            self.assertEqual(len(fake_geometry.compare_bodies.call_args_list[0].args), 3)
+
     def test_only_matching_boards_run_and_both_coordinate_reports_are_saved(self):
         import json
         import types
         calls = []
-        def compare(board, package, reference, normalized=False, vias=()):
+        def compare(board, package, reference, normalized=False, vias=(), squares=()):
             calls.append((Path(board).stem, normalized))
             return dict(fake_result(), board=Path(board).stem)
         fake_geometry = types.SimpleNamespace(compare_bodies=compare)

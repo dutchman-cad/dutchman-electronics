@@ -1,0 +1,530 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Dutchman placed-parts package, version 1",
+  "description": "Successful package manifests. Lengths are millimeters. Optional loader capabilities do not make misspelled fields valid. Ring winding, arc indices and model references require semantic checks beyond this schema.",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "dutchman.parts/1"
+    },
+    "ok": {
+      "const": true
+    },
+    "name": {
+      "type": "string"
+    },
+    "units": {
+      "const": "mm"
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string"
+        },
+        "format_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "format",
+        "format_name"
+      ],
+      "additionalProperties": false
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/model"
+      }
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/part"
+      }
+    },
+    "overlays": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/overlay"
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/note"
+      }
+    },
+    "variants": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "variant": {
+      "type": "string"
+    },
+    "model_sources": {
+      "type": "object",
+      "properties": {
+        "embedded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "file": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "project": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kicad": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "user": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "standard": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "board": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missing": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "embedded",
+        "file",
+        "project",
+        "kicad",
+        "user",
+        "standard",
+        "board",
+        "missing"
+      ],
+      "additionalProperties": false
+    },
+    "missing_models": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/missing_model"
+      },
+      "maxItems": 1000
+    },
+    "kicad_install_found": {
+      "type": "boolean"
+    },
+    "kicad_version_used": {
+      "type": "string"
+    },
+    "source_inputs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/source_input"
+      },
+      "maxItems": 10000
+    },
+    "circuit_json_source": {
+      "$ref": "#/$defs/circuit_json_source"
+    }
+  },
+  "required": [
+    "schema",
+    "ok",
+    "name",
+    "units",
+    "source",
+    "models",
+    "parts",
+    "overlays",
+    "notes",
+    "variants",
+    "model_sources",
+    "missing_models"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "color": {
+      "type": "string",
+      "pattern": "^#[0-9a-f]{6}$"
+    },
+    "point": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "ring": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/point"
+      },
+      "minItems": 3
+    },
+    "transform": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 4,
+        "maxItems": 4
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "note": {
+      "type": "object",
+      "properties": {
+        "severity": {
+          "enum": [
+            "Info",
+            "Warning",
+            "Degraded",
+            "Dropped"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "severity",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "model": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "format": {
+          "enum": [
+            "sldprt",
+            "iges",
+            "parasolid_text"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "file"
+      ],
+      "additionalProperties": false
+    },
+    "arc": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "to": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "center": {
+          "$ref": "#/$defs/point"
+        },
+        "radius": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "ccw": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "center",
+        "radius",
+        "ccw"
+      ],
+      "additionalProperties": false
+    },
+    "area": {
+      "type": "object",
+      "properties": {
+        "outer": {
+          "$ref": "#/$defs/ring"
+        },
+        "holes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ring"
+          }
+        },
+        "outer_arcs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/arc"
+          }
+        },
+        "holes_arcs": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/arc"
+            }
+          }
+        }
+      },
+      "required": [
+        "outer",
+        "holes"
+      ],
+      "additionalProperties": false
+    },
+    "part": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "transform": {
+          "$ref": "#/$defs/transform"
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/note"
+          }
+        },
+        "color": {
+          "$ref": "#/$defs/color"
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "metallic": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "roughness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "group": {
+          "enum": [
+            "Components top",
+            "Components bottom",
+            "Free bodies"
+          ]
+        },
+        "model_source": {
+          "enum": [
+            "embedded",
+            "file",
+            "project",
+            "kicad",
+            "user",
+            "standard",
+            "board"
+          ]
+        },
+        "comment": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "model",
+        "transform",
+        "notes"
+      ],
+      "additionalProperties": false
+    },
+    "overlay": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "part": {
+          "type": "string"
+        },
+        "group": {
+          "const": "Layers"
+        },
+        "kind": {
+          "enum": [
+            "laminate",
+            "copper",
+            "silkscreen",
+            "mask"
+          ]
+        },
+        "finish": {
+          "const": "bare"
+        },
+        "side": {
+          "enum": [
+            "top",
+            "bottom",
+            "inner"
+          ]
+        },
+        "z": {
+          "type": "number"
+        },
+        "thickness": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "color": {
+          "$ref": "#/$defs/color"
+        },
+        "metallic": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "roughness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "areas": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/area"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "part",
+        "group",
+        "kind",
+        "side",
+        "z",
+        "color",
+        "metallic",
+        "roughness",
+        "areas"
+      ],
+      "additionalProperties": false
+    },
+    "missing_model": {
+      "type": "object",
+      "properties": {
+        "designator": {
+          "type": "string"
+        },
+        "footprint": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string"
+        },
+        "fallback": {
+          "enum": [
+            "standard",
+            "board",
+            null
+          ]
+        },
+        "partial": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "designator",
+        "footprint",
+        "link",
+        "fallback"
+      ],
+      "additionalProperties": false
+    },
+    "source_input": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "role": {
+          "type": "string"
+        },
+        "outside_project": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "role"
+      ],
+      "additionalProperties": false
+    },
+    "circuit_json_source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "const": "build"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "enum": [
+                "follow-build",
+                "circuit-json"
+              ]
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode",
+            "path"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

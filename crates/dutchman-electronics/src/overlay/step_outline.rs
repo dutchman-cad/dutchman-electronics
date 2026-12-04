@@ -209,7 +209,18 @@ impl Ring<'_> {
             }
         }
         let middle = *points.get((points.len() - 1) / 2)?;
-        circle(p0, middle, *points.last()?)
+        let fitted = circle(p0, middle, *points.last()?)?;
+        // Our controlled circular wedges retain arcs only from ten degrees upward.
+        let sweep: f64 = points
+            .windows(2)
+            .filter_map(|pair| {
+                let [a, b] = pair else { return None };
+                let (ax, ay) = (a.x - fitted.x, a.y - fitted.y);
+                let (bx, by) = (b.x - fitted.x, b.y - fitted.y);
+                Some((ax * by - ay * bx).atan2(ax * bx + ay * by))
+            })
+            .sum();
+        (sweep.abs() >= 10.0_f64.to_radians()).then_some(fitted)
     }
 
     /// KiCad's written edges for the kept vertices, in order, closing the ring. A circle is
@@ -686,6 +697,45 @@ fn restarted(
             Some(from_seam(points))
         }
     }
+}
+
+/// Mask text is chorded as ink, then cut from the coat. The circle pass runs
+/// around the resulting hole, opposite to the original ink boundary.
+pub(super) fn mask_text_outline(
+    shape: &MultiPolygon,
+    knockout: bool,
+    geometry: &Geometry,
+) -> MultiPolygon {
+    let ring = |original: &LineString, hole: bool| {
+        chorded(original, hole, knockout)
+            .and_then(|mut r| {
+                if let Some(seam) = r.seam {
+                    r.points.rotate_left(seam);
+                }
+                r.points.get_mut(1..)?.reverse();
+                let r = from_seam(r.points);
+                circled(&r.points, r.seam, geometry, false)
+            })
+            .map(|mut points| {
+                if hole {
+                    points.reverse();
+                }
+                LineString::from(points)
+            })
+            .unwrap_or_else(|| original.clone())
+    };
+    MultiPolygon::new(
+        shape
+            .0
+            .iter()
+            .map(|p| {
+                Polygon::new(
+                    ring(p.exterior(), false),
+                    p.interiors().iter().map(|h| ring(h, true)).collect(),
+                )
+            })
+            .collect(),
+    )
 }
 
 fn overlaps(a: Rect, b: Rect) -> bool {
@@ -1568,6 +1618,36 @@ mod tests {
     }
 
     #[test]
+    fn measured_decimal_dot_rings_keep_the_step_circles() {
+        let samples: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/data/kicad-dot-outlines.json")).unwrap();
+        assert_eq!(samples.as_array().unwrap().len(), 6);
+        for sample in samples.as_array().unwrap() {
+            let raw: Vec<(f64, f64)> = serde_json::from_value(sample["raw"].clone()).unwrap();
+            let c = chorded(&ring(&raw), false, false).unwrap();
+            let mut points: Vec<(f64, f64)> = c.points.iter().map(|p| (p.x, p.y)).collect();
+            points.rotate_left(c.seam.unwrap());
+            let actual = circles_of(&points, None);
+            let expected: Vec<Ends> = sample["edges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e.get("radius").is_some())
+                .map(|e| {
+                    let a: (f64, f64) = serde_json::from_value(e["a"].clone()).unwrap();
+                    let b: (f64, f64) = serde_json::from_value(e["b"].clone()).unwrap();
+                    (a, b)
+                })
+                .collect();
+            assert!(
+                same_circles(&actual, &expected),
+                "at {}: {actual:?} != {expected:?}",
+                sample["at"]
+            );
+        }
+    }
+
+    #[test]
     fn truetype_circles_leave_a_line_before_the_first_arc_and_chord_seam() {
         // Kept counter vertices of the CC0 embedded-font-probe bold o at 1 mm.
         // KiCad's STEP has arcs 23 -> 2 and 8 -> 14. The inclusive stroke
@@ -1655,6 +1735,29 @@ mod tests {
             let shape = MultiPolygon::new(vec![Polygon::new(ring(&bad), vec![])]);
             let out = step_outline(&shape, false, &MultiPolygon::new(vec![]), &geometry());
             assert!(out.0.len() <= shape.0.len());
+        }
+    }
+}
+
+#[cfg(test)]
+mod minimum_sweep_tests {
+    use super::*;
+
+    #[test]
+    fn ten_degrees_separates_lines_from_a_circular_edge() {
+        // Six exact points on a 10 mm circle; only their swept angle changes.
+        for (sweep, expected) in [(9.999_f64, false), (10.001, true)] {
+            let points: Vec<_> = (0..6)
+                .map(|i| {
+                    let angle = (sweep * f64::from(i) / 5.0).to_radians();
+                    Coord {
+                        x: 10.0 * angle.cos(),
+                        y: 10.0 * angle.sin(),
+                    }
+                })
+                .collect();
+            let ring = Ring { points: &points };
+            assert_eq!(ring.arc(&(0..6).collect::<Vec<_>>()).is_some(), expected);
         }
     }
 }

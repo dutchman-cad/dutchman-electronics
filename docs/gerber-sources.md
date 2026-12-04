@@ -1,0 +1,97 @@
+# Gerber reader: the specifications it follows
+
+The `gerber` crate (issue #198) reads Gerber X2 layer files, XNC (Excellon) drill files and the
+Gerber job file. Everything it knows about these formats comes from the three public
+specifications below, published by Ucamco on ucamco.com, and from Gerber and drill files we
+exported ourselves from our own CC0 test boards (Altium Designer 26.12.2 and KiCad 10.0.8).
+No other reader's code was used.
+
+The PDFs are not in this repository: their terms forbid passing them on (see below). Download
+them from Ucamco's site; the SHA-256 lets you check you have the same file.
+
+| Specification | Revision | Pages | SHA-256 of the PDF |
+|---|---|---|---|
+| The Gerber Layer Format Specification | 2026.05 | 219 | `ac9e9899f573d69e472b2112f1ae879c70f6cd13e17db41a1c885caf69961662` |
+| The Gerber Job Format Specification | 2020.08 | 30 | `9e15ca9986c6de8e2a96a5236afc3aa0dfa092381f68652011738a5438c8aeaa` |
+| XNC, the PCB CAD to CAM Exchange NC format (a subset of IPC-NC-349, aka Excellon) | 2021.11 | 21 | `e583ad3bece77b8f5b00dca90027b2b13bd16991bbfd4e899ac4e8ba2a61e4be` |
+
+File names as downloaded: `gerber-layer-format-specification-revision-2026-05_en.pdf`,
+`gerber-job-format-specification-revision-2020-08_en.pdf`,
+`xnc-format-specification-revision-2021-11_en.pdf`.
+
+## What their terms say, in short
+
+Each document is © Ucamco NV, Gent, Belgium, with all rights reserved. In our own words:
+
+- **The documents themselves** may not be redistributed, reproduced, published or translated
+  without Ucamco's written permission (Layer Format section 1.4, Job Format section 5, XNC's
+  closing "Copyright" page). XNC adds one exception: the software organizations named on its
+  front page may publish it unchanged.
+- **No licence is granted** to the intellectual property in the Layer and Job Format
+  specifications by publishing them.
+- **Developers of software interfaces** that use the name Gerber Format or the specifications
+  agree, per the Layer and Job Format texts, to make a reasonable effort to follow the latest
+  revision (including the Layer Format's conformance section 2.12), and not to rename the
+  format, associate it with data that does not conform, make derivative versions or extensions
+  without Ucamco's approval, interpret the data differently, or suggest Ucamco does not own it.
+- **Gerber Format** is a registered trademark of Ucamco.
+- All three are provided as is, without warranty.
+
+## What we do because of that
+
+- We never commit the PDFs, and we do not copy their text into code, comments or docs. Code
+  names commands and attributes by their identifiers (`%FS`, `G36`, `.FileFunction`) and cites
+  the section, for example "Layer Format 4.10".
+- The reader follows the latest revision we have (table above). When Ucamco publishes a new
+  one, we update this table and the reader.
+- We read only what the specifications define. Anything else a file contains is a `Note`, and
+  we add no extensions of our own to the format.
+- We call the format by its own name and use "Gerber Format" only to say which files the reader
+  works with (see LEGAL.md, Trademarks).
+
+LEGAL.md names these three documents as allowed sources (section "Gerber and XNC"), as agreed
+on issue #198.
+
+## What we learned from our own exports
+
+The reader accepts these things the three documents do not define, because the writers
+put them into the exports of our own test boards (`crates/gerber/tests/boards/`, each folder's
+README.txt says how it was made). Each was checked against the board the file came from.
+
+| What | Where we saw it | What the reader takes it to mean |
+|---|---|---|
+| `SolderMask` and `SolderPaste` as `.FileFunction` values in the job file | KiCad 10.0.8, `kicad-all-features/*.gbrjob` | The same as the Layer Format's `Soldermask` and `Paste`. All role names are compared without regard to case. |
+| `;TYPE=PLATED` and `;TYPE=NON_PLATED` comments in a drill file's header | Altium 26.12.2, `altium-all-features/all-features-*-Plated.TXT` | Whether the file's holes are plated, for a file without a `TF.FileFunction` attribute. A note says which files' plating came from it. |
+| `;FILE_FORMAT=a:b` comment and `METRIC,LZ` | Altium 26.12.2, the same file | Coordinates without a decimal point have `a` integer and `b` decimal digits, leading zeros kept and trailing zeros left out (checked against the board's hole positions). |
+| `F` and `S` values in a tool declaration (`T01F00S00C0.3000`) | Altium 26.12.2, the same file | Ignored: they do not change the hole. |
+| `FMAT,2` and `G90` in a drill file | KiCad 10.0.8, every `.drl` | Ignored: absolute coordinates, as the XNC body is anyway. |
+| `X..Y..G85X..Y..` in a drill file | KiCad 10.0.8, `kicad-oval-drills/*.drl` | A slot of the tool's width from the first point to the second, the same slot as KiCad's routed export of the same board (`kicad-oval-drills/route/`). |
+| A drill hit giving only `X` or only `Y` (`X0022`, `Y0005`) | Altium 26.12.2, `altium-all-features/all-features-RoundHoles-Plated.TXT` | The coordinate left out keeps its last value, so the hit lies on the same row or column as the one before (checked against the board's hole positions). |
+| Round, slot and square holes in three files (`-RoundHoles-`, `-SlotHoles-`, `-SquareHoles-Plated.TXT`), the square hole as a round tool of its side | Altium 26.12.2, `altium-all-features/` | Every file is read alike. The square hole is square because the X2 drill file of the same plating (`all-features_PTH_Drill.gbr`, `Plated,1,4,PTH,Drill`) flashes `R,0.70000X0.70000` at its centre, the tool's diameter (agreed on issue 198); without that flash it would be a round hole of the tool's diameter. |
+
+## ZIP archives: PKWARE's APPNOTE.TXT
+
+A Gerber set can be passed as one ZIP of fab outputs (issue #309). The command reads the archive
+itself (`crates/dutchman-electronics/src/zip.rs`), from PKWARE's public ZIP specification,
+*APPNOTE.TXT - .ZIP File Format Specification* (version 6.3.10, revised 2022-11-01), published at
+`https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT`. Its section 1.4 permits using it to
+make programs that read and write ZIP files, and forbids passing the document on, so it is not in
+this repository; we copy none of its text and cite sections ("APPNOTE 4.3.12"). Deflate
+data is inflated with the `miniz_oxide` crate (MIT, Zlib or Apache-2.0). No other ZIP reader's
+code was used.
+
+What we took from it:
+
+| What | APPNOTE | How the reader uses it |
+|---|---|---|
+| End of central directory record, its comment | 4.3.16 | Found from the end of the file; one whose comment runs past the end is an error. Several disks are refused. |
+| Central directory file header | 4.3.12 | The list of entries, at most `gerber::MAX_SET_FILES` of them; a directory cut short is an error. |
+| Local file header | 4.3.7 | Must be where the directory says and agree with it (method, encryption, name, and the CRC-32 and sizes unless a data descriptor (4.3.9) follows); entries' data may not overlap or run into the directory. |
+| General purpose bit flags | 4.4.4 | Bit 0 and bit 6 (encryption) and bit 13 (masked headers) refuse an entry; bit 3 (data descriptor) takes the sizes from the directory; bit 11 says the name is UTF-8. |
+| Compression methods | 4.4.5 | Only 0 (stored) and 8 (deflate) are read; 99 is taken as encrypted; others are refused with a note. |
+| CRC-32 | 4.4.7 | The common CRC-32 (ISO 3309, reflected polynomial 0xEDB88320; APPNOTE gives its magic number 0xdebb20e3 and the all-ones conditioning). Checked for every file of the set read; a mismatch is an error (the archive is damaged). |
+| File names | 4.4.17 | Forward slashes only. A name with `..`, a leading `/`, a drive letter or colon, a backslash, or an empty part is refused with a note. |
+| ZIP64 extended information extra field | 4.5.3 | Read for an entry's sizes and offset; an entry beyond the limits is refused. A ZIP64 end record (4.3.14, 4.3.15) is not read: an archive that needs one is beyond the limits. |
+
+Sizes in the headers are never trusted for memory: every entry is inflated with a limit, and the
+set may inflate to at most the model's input limit in all, counted while inflating.

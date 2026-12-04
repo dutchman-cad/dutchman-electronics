@@ -56,34 +56,49 @@ fn a_stackup_that_disagrees_with_the_general_thickness_wins_with_a_warning() {
 }
 
 #[test]
-fn an_older_file_gets_a_note_and_no_board() {
-    let o =
-        read("(kicad_pcb (version 20240108) (generator \"pcbnew\") (layers (0 \"F.Cu\" signal)))")
-            .unwrap();
-    assert!(o.board.outline.outer.segments.is_empty());
-    assert!(o.board.layers.is_empty());
-    assert_eq!(o.notes.len(), 1);
-    assert_eq!(o.notes[0].severity, Severity::Dropped);
-    assert!(o.notes[0]
-        .message
-        .contains("KiCad 8 or older (file version 20240108)"));
-    let o = read("(kicad_pcb (generator \"pcbnew\"))").unwrap();
-    assert!(o.notes[0].message.contains("no version"));
+fn unsupported_versions_are_named_in_a_dropped_note() {
+    for version in [
+        "1",
+        "20171130",
+        "20211013",
+        "20260207",
+        "20261231",
+        "-1",
+        "20240108.5",
+        "nan",
+        "18446744073709551616",
+    ] {
+        // An out-of-range version reads as an empty board whose Dropped note says why.
+        let outcome = read(&format!("(kicad_pcb (version {version}))")).unwrap();
+        assert!(outcome.board.copper.is_empty() && outcome.board.graphics.is_empty());
+        assert!(
+            outcome.notes.iter().any(|n| n.severity == Severity::Dropped
+                && n.message.contains(version)
+                && n.message.contains("KiCad 6 to 10")),
+            "{:?}",
+            outcome.notes
+        );
+    }
+    assert!(read("(kicad_pcb)")
+        .unwrap_err()
+        .to_string()
+        .contains("no version"));
+    assert!(read("(kicad_pcb (version 20241229) (version 20240108))").is_err());
+    assert!(read("(kicad_pcb (version 20241229 extra))").is_err());
 }
 
 #[test]
-fn a_newer_version_is_read() {
-    let text = "(kicad_pcb (version 20261231) (generator \"pcbnew\") (generator_version \"10.0\")\n\
-      (layers (0 \"F.Cu\" signal) (25 \"Edge.Cuts\" user))\n\
-      (gr_rect (start 0 0) (end 10 5) (stroke (width 0.1) (type default)) (fill no) (layer \"Edge.Cuts\")))";
-    let o = read(text).unwrap();
-    assert_eq!(o.board.outline.outer.segments.len(), 4);
+fn the_file_header_decides_support_not_the_generator_label() {
+    for version in [20211014, 20221018, 20240108, 20241229, 20260206] {
+        let text = format!("(kicad_pcb (version {version}) (generator_version \"1.0\"))");
+        assert!(read(&text).is_ok());
+    }
 }
 
 #[test]
 fn what_is_not_read_is_named() {
     let text = format!(
-        "{HEAD}(dimension (type aligned))\n\
+        "{HEAD}(unknown_board_item (type aligned))\n\
          (gr_line (start 0 0) (end 1 1) (layer \"Dwgs.User\") (stroke (width 0.1) (type default)))\n\
          (zone (net 0) (net_name \"\") (layer \"F.Cu\") (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))\n\
          (zone (keepout (tracks not_allowed)) (layer \"F.Cu\"))\n)"
@@ -96,7 +111,7 @@ fn what_is_not_read_is_named() {
         .map(|n| n.message.as_str())
         .collect();
     let has = |w: &str| dropped.iter().any(|m| m.contains(w));
-    assert!(has("\"dimension\""), "{dropped:?}");
+    assert!(has("\"unknown_board_item\""), "{dropped:?}");
     assert!(has("layer Dwgs.User"), "{dropped:?}");
     assert!(has("no filled copper"), "{dropped:?}");
     assert!(has("keep-out"), "{dropped:?}");

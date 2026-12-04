@@ -1,0 +1,1179 @@
+//! A set of fab files (one board's Gerber layers, drill files and job file) made into one
+//! [`Board`].
+
+use std::collections::BTreeMap;
+
+use board_model::{
+    Appearance, Board, Color, Contour, CopperItem, Graphic, Hole, Layer, LayerKind, MaskOpening,
+    Note, Outline, Point, ReadError, ReadOutcome, Segment, Severity, Side, Stack, StackPosition,
+    SurfaceFinish,
+};
+
+use crate::drill::{self, DrillFile, PlatingSource};
+use crate::job::{self, Job};
+use crate::layer::{self, LayerFile, Object, Path, RectangleFlash};
+use crate::shape::{self, Area, Bounds};
+use crate::SetFile;
+
+/// The most dark-against-clear box comparisons one layer gets before all its objects go
+/// through the boolean operations together.
+const MAX_OVERLAP_CHECKS: usize = 50_000_000;
+/// Profile segment ends closer than this (mm) are joined.
+const JOIN: f64 = 1e-3;
+/// Copper thickness when the job file gives none, in mm.
+const DEFAULT_COPPER: f64 = 0.035;
+/// Board thickness when the job file gives none, in mm (as board-step assumes).
+const DEFAULT_THICKNESS: f64 = 1.6;
+/// The coordinate step taken for a file that states none (coordinates with a decimal point), in
+/// mm, when matching an X2 drill file's square flashes to the drill files' holes.
+const UNSTATED_STEP: f64 = 0.001;
+/// The most flash-against-hole comparisons a set gets when looking for square holes.
+const MAX_SQUARE_CHECKS: usize = 10_000_000;
+
+/// What a layer file is for, from its `.FileFunction`.
+#[derive(Clone, Debug, PartialEq)]
+enum Role {
+    Copper {
+        number: u32,
+        plane: bool,
+    },
+    Mask(Side),
+    Legend(Side),
+    Profile,
+    /// An X2 drill or rout file, `Plated` or `NonPlated`: read only for its square flashes, which
+    /// tell a square hole from the round tool the drill files give it.
+    Drill {
+        plated: bool,
+    },
+    /// A role this reader does not use (paste, drill maps, drawings...), by its name.
+    Unused(String),
+}
+
+impl Role {
+    fn key(&self) -> Option<String> {
+        match self {
+            Role::Copper { number, .. } => Some(format!("copper layer L{number}")),
+            Role::Mask(s) => Some(format!("{} solder mask", side_name(*s))),
+            Role::Legend(s) => Some(format!("{} legend", side_name(*s))),
+            Role::Profile => Some("profile".into()),
+            Role::Drill { .. } | Role::Unused(_) => None,
+        }
+    }
+}
+
+fn side_name(s: Side) -> &'static str {
+    match s {
+        Side::Top => "top",
+        Side::Bottom => "bottom",
+    }
+}
+
+fn side_of(field: Option<&String>) -> Option<Side> {
+    match field.map(|f| f.to_ascii_lowercase()).as_deref() {
+        Some("top") => Some(Side::Top),
+        Some("bot") => Some(Side::Bottom),
+        _ => None,
+    }
+}
+
+/// The role a `.FileFunction` gives. Names are compared without regard to case, and the job
+/// file's `SolderMask` and `SolderPaste` are read as `Soldermask` and `Paste`
+/// (docs/gerber-sources.md).
+fn role(function: &[String]) -> Option<Role> {
+    let first = function.first()?.to_ascii_lowercase();
+    Some(match first.as_str() {
+        "copper" => {
+            let number = function
+                .get(1)
+                .and_then(|l| l.strip_prefix(['L', 'l']))
+                .and_then(|n| n.parse().ok())
+                .filter(|n| *n >= 1)?;
+            let plane = function
+                .get(3)
+                .is_some_and(|t| t.eq_ignore_ascii_case("plane"));
+            Role::Copper { number, plane }
+        }
+        "soldermask" => Role::Mask(side_of(function.get(1))?),
+        "legend" => Role::Legend(side_of(function.get(1))?),
+        "profile" => Role::Profile,
+        "paste" | "solderpaste" => Role::Unused("paste".into()),
+        "plated" => Role::Drill { plated: true },
+        "nonplated" => Role::Drill { plated: false },
+        other => Role::Unused(other.into()),
+    })
+}
+
+enum Kind {
+    Job(Job),
+    Layer(Box<LayerFile>),
+    Drill(DrillFile),
+}
+
+struct Read {
+    name: String,
+    kind: Kind,
+}
+
+/// What a set file looks like from its first bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Looks {
+    Job,
+    Layer,
+    Drill,
+    Other,
+}
+
+pub(crate) fn looks(head: &[u8]) -> Looks {
+    if job::looks_like_job(head) {
+        return Looks::Job;
+    }
+    if drill::looks_like_drill(head) {
+        return Looks::Drill;
+    }
+    // A layer file is commands from its first byte: an extended command or a word command
+    // (a comment, most often). A text that only quotes some, such as a README, is not one.
+    let text = String::from_utf8_lossy(head);
+    let text = text.trim_start_matches('\u{feff}').trim_start();
+    let starts = text.starts_with('%') || text.starts_with("G04");
+    if starts
+        && ["%FS", "%MO", "%TF.", "%AD"]
+            .iter()
+            .any(|k| text.contains(k))
+    {
+        return Looks::Layer;
+    }
+    Looks::Other
+}
+
+/// The X2 file function a layer file states in its first bytes, if any.
+pub(crate) fn states_function(head: &[u8]) -> bool {
+    String::from_utf8_lossy(head).contains("%TF.FileFunction")
+}
+
+struct Notes(Vec<Note>);
+
+impl Notes {
+    fn add(&mut self, severity: Severity, message: String) {
+        if !self.0.iter().any(|n| n.message == message) {
+            self.0.push(Note { severity, message });
+        }
+    }
+}
+
+fn names(list: &[String]) -> String {
+    list.join(", ")
+}
+
+/// Reads one board's fab files. `entry` is the file the user gave (a job file or an X2
+/// Gerber), one of `files`.
+pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, ReadError> {
+    let mut notes = Notes(Vec::new());
+    let entry_file = files
+        .iter()
+        .find(|f| f.name == entry)
+        .ok_or_else(|| ReadError::Invalid(format!("{entry} is not among the files")))?;
+    let head = entry_file.bytes.get(..65536).unwrap_or(&entry_file.bytes);
+    let entry_looks = looks(head);
+    let entry_ok = match entry_looks {
+        Looks::Job => true,
+        Looks::Layer => states_function(&entry_file.bytes),
+        _ => false,
+    };
+    if !entry_ok {
+        return Err(ReadError::Invalid(format!(
+            "{entry} is neither a Gerber job file nor a Gerber layer file with a .FileFunction"
+        )));
+    }
+
+    // Read every file that identifies itself by content.
+    let mut read: Vec<Read> = Vec::new();
+    let mut unreadable: Vec<String> = Vec::new();
+    for f in files {
+        let head = f.bytes.get(..65536).unwrap_or(&f.bytes);
+        let kind = match looks(head) {
+            Looks::Job => job::read(&f.bytes).map(Kind::Job),
+            Looks::Layer => layer::read(&f.bytes).map(|l| Kind::Layer(Box::new(l))),
+            Looks::Drill => drill::read(&f.bytes).map(Kind::Drill),
+            Looks::Other => continue,
+        };
+        match kind {
+            Ok(kind) => read.push(Read {
+                name: f.name.clone(),
+                kind,
+            }),
+            Err(e) if f.name == entry => {
+                return Err(ReadError::Invalid(format!("{}: {e}", f.name)));
+            }
+            Err(e) => {
+                unreadable.push(f.name.clone());
+                notes.add(Severity::Warning, format!("{} was left out: {e}", f.name));
+            }
+        }
+    }
+    let _ = unreadable;
+
+    // The job file: the entry when it is one, else the only one in the folder.
+    let jobs: Vec<(&str, &Job)> = read
+        .iter()
+        .filter_map(|r| match &r.kind {
+            Kind::Job(j) => Some((r.name.as_str(), j)),
+            _ => None,
+        })
+        .collect();
+    let job: Option<(&str, &Job)> = match (entry_looks, jobs.as_slice()) {
+        (Looks::Job, _) => jobs.iter().find(|(n, _)| *n == entry).copied(),
+        (_, [one]) => Some(*one),
+        (_, []) => None,
+        (_, many) => {
+            let list: Vec<String> = many.iter().map(|(n, _)| n.to_string()).collect();
+            notes.add(
+                Severity::Warning,
+                format!(
+                    "the folder has {} job files ({}); none was used",
+                    many.len(),
+                    names(&list)
+                ),
+            );
+            None
+        }
+    };
+    let entry_project: Option<String> = match (entry_looks, job) {
+        (Looks::Job, Some((_, j))) => j.project.clone(),
+        _ => read
+            .iter()
+            .find(|r| r.name == entry)
+            .and_then(|r| match &r.kind {
+                Kind::Layer(l) => l.project.clone(),
+                _ => None,
+            }),
+    }
+    .or_else(|| job.and_then(|(_, j)| j.project.clone()));
+
+    // Roles of the layer files, keeping only this board's (by .ProjectId).
+    let job_function = |name: &str| -> Option<&job::JobFile> {
+        job.and_then(|(_, j)| j.files.iter().find(|f| f.path.eq_ignore_ascii_case(name)))
+    };
+    let mut other_boards: Vec<String> = Vec::new();
+    let mut no_role: Vec<String> = Vec::new();
+    let mut unused: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut by_role: BTreeMap<String, (Role, &str, &LayerFile)> = BTreeMap::new();
+    let mut drills: Vec<(&str, &DrillFile)> = Vec::new();
+    let mut x2_drills: Vec<(&str, bool, &LayerFile)> = Vec::new();
+    for r in &read {
+        match &r.kind {
+            Kind::Layer(l) => {
+                if let (Some(mine), Some(theirs)) = (&entry_project, &l.project) {
+                    if mine.trim() != theirs.trim() {
+                        other_boards.push(r.name.clone());
+                        continue;
+                    }
+                }
+                let function = l
+                    .function
+                    .clone()
+                    .or_else(|| job_function(&r.name).map(|f| f.function.clone()));
+                let Some(role) = function.as_deref().and_then(role) else {
+                    no_role.push(r.name.clone());
+                    continue;
+                };
+                if let Role::Drill { plated } = role {
+                    x2_drills.push((r.name.as_str(), plated, l.as_ref()));
+                    continue;
+                }
+                let Some(key) = role.key() else {
+                    if let Role::Unused(what) = &role {
+                        unused.entry(what.clone()).or_default().push(r.name.clone());
+                    }
+                    continue;
+                };
+                if let Some((_, other, _)) = by_role.get(&key) {
+                    return Err(ReadError::Invalid(format!(
+                        "{other} and {} are both the {key}: the folder holds more than one \
+                         board's files, and nothing in them tells the boards apart; put each \
+                         board's files in a folder of their own",
+                        r.name
+                    )));
+                }
+                by_role.insert(key, (role, r.name.as_str(), l.as_ref()));
+            }
+            Kind::Drill(d) => drills.push((r.name.as_str(), d)),
+            Kind::Job(_) => {}
+        }
+    }
+    if !other_boards.is_empty() {
+        notes.add(
+            Severity::Info,
+            format!(
+                "left out as files of another board (their .ProjectId differs): {}",
+                names(&other_boards)
+            ),
+        );
+    }
+    if !no_role.is_empty() {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "left out, because neither they nor the job file say what they are for: {}",
+                names(&no_role)
+            ),
+        );
+    }
+    if !x2_drills.is_empty() {
+        let list: Vec<String> = x2_drills.iter().map(|(n, _, _)| n.to_string()).collect();
+        notes.add(
+            Severity::Info,
+            format!(
+                "read only for their square holes (drill files in Gerber form): {}",
+                names(&list)
+            ),
+        );
+    }
+    for (what, list) in &unused {
+        notes.add(
+            Severity::Info,
+            format!(
+                "not read ({what}, not part of the board model): {}",
+                names(list)
+            ),
+        );
+    }
+
+    // The job file's list against the folder.
+    if let Some((_, j)) = job {
+        let present = |p: &str| {
+            read.iter().any(|r| r.name.eq_ignore_ascii_case(p))
+                || files.iter().any(|f| f.name.eq_ignore_ascii_case(p))
+        };
+        let missing: Vec<String> = j
+            .files
+            .iter()
+            .filter(|f| !present(&f.path))
+            .map(|f| f.path.clone())
+            .collect();
+        if !missing.is_empty() {
+            notes.add(
+                Severity::Warning,
+                format!(
+                    "the job file names files that are not in the folder: {}",
+                    names(&missing)
+                ),
+            );
+        }
+        let unnamed: Vec<String> = by_role
+            .values()
+            .map(|(_, name, _)| name.to_string())
+            .filter(|n| !j.files.iter().any(|f| f.path.eq_ignore_ascii_case(n)))
+            .collect();
+        if !unnamed.is_empty() {
+            notes.add(
+                Severity::Info,
+                format!(
+                    "read although the job file does not name them: {}",
+                    names(&unnamed)
+                ),
+            );
+        }
+    }
+
+    let mut board = Board {
+        name: job
+            .and_then(|(_, j)| j.name.clone())
+            .or_else(|| {
+                entry_project
+                    .as_deref()
+                    .and_then(|p| p.split(',').next())
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| stem(entry)),
+        ..Board::default()
+    };
+
+    // Copper layers in L order, then the drills' all-copper layer, legend, mask and profile.
+    let highest = by_role
+        .values()
+        .filter_map(|(r, _, _)| match r {
+            Role::Copper { number, .. } => Some(*number),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let count = job
+        .and_then(|(_, j)| j.layer_number)
+        .unwrap_or(0)
+        .max(highest);
+    if count > 1000 {
+        return Err(ReadError::Invalid(format!("{count} copper layers")));
+    }
+    let mut copper_index: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut missing_copper = Vec::new();
+    for n in 1..=count {
+        let found = by_role.get(&format!("copper layer L{n}"));
+        let plane = matches!(found, Some((Role::Copper { plane: true, .. }, _, _)));
+        if found.is_none() {
+            missing_copper.push(format!("L{n}"));
+        }
+        copper_index.insert(n, board.layers.len());
+        board.layers.push(Layer {
+            name: found.map_or_else(
+                || format!("L{n} (no file)"),
+                |(_, name, _)| name.to_string(),
+            ),
+            kind: if plane {
+                LayerKind::Plane
+            } else {
+                LayerKind::Copper
+            },
+            side: if n == 1 {
+                Some(Side::Top)
+            } else if n == count {
+                Some(Side::Bottom)
+            } else {
+                None
+            },
+            position: None,
+        });
+    }
+    if !missing_copper.is_empty() {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "no file for copper layer(s) {}; they are left empty",
+                missing_copper.join(", ")
+            ),
+        );
+    }
+    let drills_layer = board.layers.len();
+    board.layers.push(Layer {
+        name: "drills (all copper layers)".into(),
+        kind: LayerKind::Copper,
+        side: None,
+        position: None,
+    });
+    stack(&mut board, count, job.map(|(_, j)| j), &mut notes);
+    board.appearance = appearance(job.map(|(_, j)| j), &mut notes);
+
+    // The profile first: negative layers need it.
+    if let Some((_, name, file)) = by_role.get("profile") {
+        let outline = profile(file, name, &mut notes);
+        if let Some(o) = outline {
+            board.outline = o;
+        }
+        board.layers.push(Layer {
+            name: name.to_string(),
+            kind: LayerKind::Outline,
+            side: None,
+            position: None,
+        });
+    } else {
+        notes.add(
+            Severity::Warning,
+            "the set has no profile (.FileFunction Profile): the board has no outline".into(),
+        );
+    }
+    let board_area = (!board.outline.outer.segments.is_empty()).then(|| Area {
+        outer: board.outline.outer.clone(),
+        holes: board.outline.cutouts.clone(),
+    });
+
+    for (key, (role, name, file)) in &by_role {
+        let negative = file
+            .polarity
+            .clone()
+            .or_else(|| job_function(name).and_then(|f| f.polarity.clone()))
+            .is_some_and(|p| p.eq_ignore_ascii_case("negative"));
+        // What the layer has where the image is dark: copper, legend ink, or (for the mask)
+        // openings, which are where a negative mask image is dark.
+        let want_image = match role {
+            Role::Mask(_) => negative,
+            Role::Copper { .. } | Role::Legend(_) => !negative,
+            Role::Profile | Role::Drill { .. } | Role::Unused(_) => continue,
+        };
+        let areas = match areas_of(&file.objects, want_image, board_area.as_ref()) {
+            Ok(Some(a)) => a,
+            Ok(None) => {
+                notes.add(
+                    Severity::Dropped,
+                    format!("{name} ({key}) was left out: it is drawn as what is not there, and the set has no profile to take it from"),
+                );
+                continue;
+            }
+            Err(_) => {
+                notes.add(
+                    Severity::Dropped,
+                    format!("{name} ({key}) was left out: its dark and clear objects could not be combined"),
+                );
+                continue;
+            }
+        };
+        for w in &file.warnings {
+            notes.add(Severity::Warning, format!("{name}: {w}"));
+        }
+        match role {
+            Role::Copper { number, .. } => {
+                let Some(&layer) = copper_index.get(number) else {
+                    continue;
+                };
+                for a in areas {
+                    board.copper.push(CopperItem::Region {
+                        layer,
+                        contour: a.outer,
+                        holes: a.holes,
+                    });
+                }
+            }
+            Role::Legend(side) => {
+                let layer = board.layers.len();
+                board.layers.push(Layer {
+                    name: name.to_string(),
+                    kind: LayerKind::Silkscreen,
+                    side: Some(*side),
+                    position: None,
+                });
+                for a in areas {
+                    board.graphics.push(Graphic::Area {
+                        layer,
+                        contour: a.outer,
+                        holes: a.holes,
+                        owner: None,
+                    });
+                }
+            }
+            Role::Mask(side) => {
+                board.layers.push(Layer {
+                    name: name.to_string(),
+                    kind: LayerKind::SolderMask,
+                    side: Some(*side),
+                    position: None,
+                });
+                for a in areas {
+                    board.mask_openings.push(MaskOpening {
+                        side: *side,
+                        contour: a.outer,
+                        holes: a.holes,
+                    });
+                }
+            }
+            Role::Profile | Role::Drill { .. } | Role::Unused(_) => {}
+        }
+    }
+
+    holes(
+        &mut board,
+        &drills,
+        &x2_drills,
+        job.map(|(_, j)| j),
+        &copper_index,
+        count,
+        drills_layer,
+        &mut notes,
+    );
+
+    let read_names: Vec<String> = by_role
+        .values()
+        .map(|(_, n, _)| n.to_string())
+        .chain(drills.iter().map(|(n, _)| n.to_string()))
+        .collect();
+    notes.add(
+        Severity::Info,
+        format!("read the Gerber set: {}", names(&read_names)),
+    );
+    Ok(ReadOutcome {
+        board,
+        notes: notes.0,
+        models: Vec::new(),
+        fonts: Vec::new(),
+    })
+}
+
+fn stem(name: &str) -> String {
+    name.rsplit_once('.').map_or(name, |(s, _)| s).to_string()
+}
+
+/// The areas of a layer: its image (dark objects less the clear ones after them) when
+/// `want_image`, else the board's area less the image. `Ok(None)` when that needs the board's
+/// area and there is none.
+fn areas_of(
+    objects: &[Object],
+    want_image: bool,
+    board_area: Option<&Area>,
+) -> Result<Option<Vec<Area>>, shape::BooleanFailed> {
+    let image = image(objects)?;
+    if want_image {
+        return Ok(Some(image));
+    }
+    let Some(board_area) = board_area else {
+        return Ok(None);
+    };
+    let cuts: Vec<&Area> = image.iter().collect();
+    shape::subtract(std::slice::from_ref(board_area), &cuts).map(Some)
+}
+
+/// The image of a layer's objects. A dark object that no later clear object can touch is kept
+/// with its exact arcs; the others, and the clear ones, go through the boolean operations.
+fn image(objects: &[Object]) -> Result<Vec<Area>, shape::BooleanFailed> {
+    let bounds: Vec<Option<Bounds>> = objects
+        .iter()
+        .map(|o| o.areas.iter().filter_map(Area::bounds).reduce(Bounds::join))
+        .collect();
+    let clear: Vec<(usize, Bounds)> = objects
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| !o.dark)
+        .filter_map(|(i, _)| bounds.get(i).copied().flatten().map(|b| (i, b)))
+        .collect();
+    if clear.is_empty() {
+        return Ok(objects
+            .iter()
+            .flat_map(|o| o.areas.iter().cloned())
+            .collect());
+    }
+    let dark = objects.iter().filter(|o| o.dark).count();
+    let check_all = dark.saturating_mul(clear.len()) <= MAX_OVERLAP_CHECKS;
+    let mut exact: Vec<Area> = Vec::new();
+    let mut involved: Vec<(bool, &Area)> = Vec::new();
+    for (i, o) in objects.iter().enumerate() {
+        if !o.dark {
+            involved.extend(o.areas.iter().map(|a| (false, a)));
+            continue;
+        }
+        let Some(b) = bounds.get(i).copied().flatten() else {
+            continue;
+        };
+        let touched = !check_all || clear.iter().any(|(j, cb)| *j > i && cb.overlaps(&b));
+        if touched {
+            involved.extend(o.areas.iter().map(|a| (true, a)));
+        } else {
+            exact.extend(o.areas.iter().cloned());
+        }
+    }
+    exact.extend(shape::render(&involved)?);
+    Ok(exact)
+}
+
+/// The board outline from the profile: the closed paths its draws and regions trace, the
+/// largest the outer edge, those inside it cutouts.
+fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
+    let mut closed: Vec<Contour> = Vec::new();
+    let mut open: Vec<Segment> = Vec::new();
+    for o in &file.objects {
+        match &o.path {
+            Some(Path::Region(c)) => closed.push(c.clone()),
+            Some(Path::Stroke(s)) => {
+                let (a, b) = shape::ends(s);
+                if matches!(s, Segment::Arc { .. }) && shape::dist(a, b) <= shape::SAME {
+                    closed.push(Contour {
+                        segments: vec![s.clone()],
+                    });
+                } else {
+                    open.push(s.clone());
+                }
+            }
+            None => {}
+        }
+    }
+    let mut left_open = 0usize;
+    while let Some(first) = open.pop() {
+        let start = shape::ends(&first).0;
+        let mut chain = vec![first];
+        loop {
+            let end = chain.last().map(|s| shape::ends(s).1).unwrap_or(start);
+            if shape::dist(end, start) <= JOIN && chain.len() > 1 {
+                break;
+            }
+            let next = open.iter().position(|s| {
+                let (a, b) = shape::ends(s);
+                shape::dist(a, end) <= JOIN || shape::dist(b, end) <= JOIN
+            });
+            let Some(k) = next else { break };
+            let s = open.swap_remove(k);
+            let (a, _) = shape::ends(&s);
+            chain.push(if shape::dist(a, end) <= JOIN {
+                s
+            } else {
+                shape::reversed(&s)
+            });
+        }
+        let end = chain.last().map(|s| shape::ends(s).1).unwrap_or(start);
+        if shape::dist(end, start) <= JOIN {
+            closed.push(Contour { segments: chain });
+        } else {
+            left_open += 1;
+        }
+    }
+    if left_open > 0 {
+        notes.add(
+            Severity::Warning,
+            format!("{name}: {left_open} path(s) of the profile do not close; they were left out"),
+        );
+    }
+    // The same contour drawn twice (as a region and as draws) counts once.
+    let mut contours: Vec<(Contour, f64, Bounds)> = Vec::new();
+    for c in closed {
+        let area = shape::contour_area(&c).abs();
+        let Some(b) = shape::contour_bounds(&c) else {
+            continue;
+        };
+        let twin = contours.iter().any(|(_, a, ob)| {
+            (a - area).abs() <= 1e-3 * area.max(1e-9)
+                && shape::dist(ob.min, b.min) <= JOIN
+                && shape::dist(ob.max, b.max) <= JOIN
+        });
+        if area > 1e-12 && !twin {
+            contours.push((c, area, b));
+        }
+    }
+    let biggest = contours
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1 .1.total_cmp(&b.1 .1))
+        .map(|(i, _)| i)?;
+    let (outer, _, ob) = contours.swap_remove(biggest);
+    let mut cutouts = Vec::new();
+    let mut outside = 0usize;
+    for (c, _, b) in contours {
+        if ob.contains(&b, JOIN) {
+            cutouts.push(c);
+        } else {
+            outside += 1;
+        }
+    }
+    if outside > 0 {
+        notes.add(
+            Severity::Dropped,
+            format!("{name}: {outside} closed path(s) outside the board's edge were left out"),
+        );
+    }
+    Some(Outline { outer, cutouts })
+}
+
+/// Places the copper layers in the board's thickness: from the job file's material stack-up
+/// when it lists every copper layer with its thickness, else spread evenly.
+fn stack(board: &mut Board, count: u32, job: Option<&Job>, notes: &mut Notes) {
+    let stackup = job.map(|j| j.stackup.as_slice()).unwrap_or_default();
+    let coppers: Vec<f64> = stackup
+        .iter()
+        .filter(|m| m.kind.eq_ignore_ascii_case("copper"))
+        .filter_map(|m| m.thickness)
+        .collect();
+    let complete = count >= 1
+        && coppers.len() == count as usize
+        && stackup
+            .iter()
+            .filter(|m| m.kind.eq_ignore_ascii_case("dielectric"))
+            .all(|m| m.thickness.is_some());
+    let copper_layers: Vec<usize> = (0..board.layers.len())
+        .filter(|&i| {
+            board
+                .layers
+                .get(i)
+                .is_some_and(|l| matches!(l.kind, LayerKind::Copper | LayerKind::Plane))
+                && i < count as usize
+        })
+        .collect();
+    if complete {
+        // Built upward from the bottom copper's upper face, as the KiCad reader does.
+        let first_copper = stackup
+            .iter()
+            .position(|m| m.kind.eq_ignore_ascii_case("copper"))
+            .unwrap_or(0);
+        let last_copper = stackup
+            .iter()
+            .rposition(|m| m.kind.eq_ignore_ascii_case("copper"))
+            .unwrap_or(0);
+        let mut mask = [0.0; 2];
+        let mut total = 0.0;
+        let mut body = 0.0;
+        let mut seen_copper = count as usize;
+        let mut z_of: Vec<(f64, f64)> = vec![(0.0, 0.0); count as usize];
+        for (i, m) in stackup.iter().enumerate().rev() {
+            let t = m.thickness.unwrap_or(0.0);
+            total += t;
+            let kind = m.kind.to_ascii_lowercase();
+            if kind == "copper" {
+                seen_copper -= 1;
+                if let Some(slot) = z_of.get_mut(seen_copper) {
+                    *slot = (body, t);
+                }
+                if i != first_copper && i != last_copper {
+                    body += t;
+                }
+            } else if kind == "dielectric" {
+                body += t;
+            } else if kind == "soldermask" {
+                if i < first_copper {
+                    mask[0] = t;
+                } else if i > last_copper {
+                    mask[1] = t;
+                }
+            }
+        }
+        let top = coppers.first().copied().unwrap_or(0.0);
+        let bottom = coppers.last().copied().unwrap_or(0.0);
+        for (k, &index) in copper_layers.iter().enumerate() {
+            let (z, t) = if k == 0 {
+                (body, top)
+            } else if k + 1 == count as usize {
+                (-bottom, bottom)
+            } else {
+                z_of.get(k).copied().unwrap_or((0.0, 0.0))
+            };
+            if let Some(l) = board.layers.get_mut(index) {
+                l.position = Some(StackPosition {
+                    depth: body - z - t,
+                    thickness: t,
+                });
+            }
+        }
+        if let Some(given) = job.and_then(|j| j.thickness) {
+            if (given - total).abs() > 0.001 {
+                notes.add(
+                    Severity::Warning,
+                    format!("the job file's stack-up adds up to {total:.3} mm but its BoardThickness is {given:.3} mm; the stack-up was used"),
+                );
+            }
+        }
+        board.thickness = Some(total);
+        board.stack = Some(Stack {
+            body_top: body,
+            copper: [top, bottom],
+            mask,
+            part_plane: [body + top, -bottom],
+        });
+        return;
+    }
+    let thickness = job.and_then(|j| j.thickness);
+    board.thickness = thickness;
+    let t = thickness.unwrap_or(DEFAULT_THICKNESS);
+    let last = copper_layers.len().saturating_sub(1);
+    for (k, &index) in copper_layers.iter().enumerate() {
+        let depth = if last == 0 {
+            0.0
+        } else {
+            // `k` and `last` are small.
+            (t - DEFAULT_COPPER) * k as f64 / last as f64
+        };
+        if let Some(l) = board.layers.get_mut(index) {
+            l.position = Some(StackPosition {
+                depth,
+                thickness: DEFAULT_COPPER,
+            });
+        }
+    }
+    notes.add(
+        Severity::Info,
+        format!(
+            "{}; copper layers are placed evenly through the board, {DEFAULT_COPPER} mm thick",
+            match (job.is_some(), thickness) {
+                (_, Some(t)) =>
+                    format!("the board is {t} mm thick (job file), with no complete stack-up"),
+                (true, None) =>
+                    format!("the job file gives no thickness: {DEFAULT_THICKNESS} mm assumed"),
+                (false, None) =>
+                    format!("no job file: the board is taken as {DEFAULT_THICKNESS} mm thick"),
+            }
+        ),
+    );
+}
+
+fn appearance(job: Option<&Job>, notes: &mut Notes) -> Appearance {
+    let mut a = Appearance::default();
+    let Some(job) = job else {
+        return a;
+    };
+    let first_copper = job
+        .stackup
+        .iter()
+        .position(|m| m.kind.eq_ignore_ascii_case("copper"));
+    for (i, m) in job.stackup.iter().enumerate() {
+        let top = first_copper.is_none_or(|c| i < c);
+        let Some((r, g, b)) = m.color.as_deref().and_then(job::color) else {
+            if m.color.is_some() {
+                notes.add(
+                    Severity::Info,
+                    format!(
+                        "the job file's color {} is not one the Job Format names; left out",
+                        m.color.as_deref().unwrap_or("")
+                    ),
+                );
+            }
+            continue;
+        };
+        let c = Some(Color {
+            r,
+            g,
+            b,
+            opacity: None,
+        });
+        match (m.kind.to_ascii_lowercase().as_str(), top) {
+            ("soldermask", true) => a.top_solder_mask = c,
+            ("soldermask", false) => a.bottom_solder_mask = c,
+            ("legend", true) => a.top_silkscreen = c,
+            ("legend", false) => a.bottom_silkscreen = c,
+            _ => {}
+        }
+    }
+    if let Some(f) = &job.finish {
+        // The Job Format's own names; "None" is bare copper.
+        let process = match f.as_str() {
+            "None" => "Bare copper",
+            "HT_OSP" => "OSP",
+            other => other,
+        };
+        let finish = Some(SurfaceFinish {
+            process: process.into(),
+            material: f.clone(),
+            color: None,
+            thickness: None,
+        });
+        a.top_finish = finish.clone();
+        a.bottom_finish = finish;
+    }
+    a
+}
+
+#[allow(clippy::too_many_arguments)]
+fn holes(
+    board: &mut Board,
+    drills: &[(&str, &DrillFile)],
+    x2_drills: &[(&str, bool, &LayerFile)],
+    job: Option<&Job>,
+    copper_index: &BTreeMap<u32, usize>,
+    count: u32,
+    drills_layer: usize,
+    notes: &mut Notes,
+) {
+    let mut from_comment = Vec::new();
+    let mut squares = SquareFlashes::new(drills, x2_drills);
+    for (name, file) in drills {
+        for w in &file.warnings {
+            notes.add(Severity::Warning, format!("{name}: {w}"));
+        }
+        let job_function = job.and_then(|j| {
+            j.files
+                .iter()
+                .find(|f| f.path.eq_ignore_ascii_case(name))
+                .map(|f| f.function.clone())
+        });
+        let file_with_job;
+        let file = if file.function.is_none() && job_function.is_some() {
+            file_with_job = DrillFile {
+                function: job_function,
+                ..(*file).clone()
+            };
+            &file_with_job
+        } else {
+            *file
+        };
+        let Some((plated, source)) = file.plating() else {
+            notes.add(
+                Severity::Warning,
+                format!("{name} was left out: it does not say whether its holes are plated"),
+            );
+            continue;
+        };
+        if source == PlatingSource::TypeComment {
+            from_comment.push(name.to_string());
+        }
+        let span = file.span().and_then(|(a, b)| {
+            let (a, b) = (a.min(b), a.max(b));
+            if a == 1 && b == count {
+                return None;
+            }
+            match (copper_index.get(&a), copper_index.get(&b)) {
+                (Some(&x), Some(&y)) => Some((x, y)),
+                _ => {
+                    notes.add(
+                        Severity::Warning,
+                        format!("{name}: its layers L{a} to L{b} are not all in the set; its holes were read as through the board"),
+                    );
+                    None
+                }
+            }
+        });
+        for h in &file.holes {
+            let slot = h.to.filter(|to| shape::dist(h.at, *to) > shape::SAME);
+            let (at, hole) = match slot {
+                Some(to) => {
+                    let at = Point {
+                        x: (h.at.x + to.x) / 2.0,
+                        y: (h.at.y + to.y) / 2.0,
+                    };
+                    let length = shape::dist(h.at, to) + h.diameter;
+                    (
+                        at,
+                        Hole::slot(h.diameter, length, shape::angle_deg(h.at, to)).0,
+                    )
+                }
+                None => (
+                    h.at,
+                    squares.hole(h.at, h.diameter, plated, file.resolution),
+                ),
+            };
+            if plated && hole.is_round() {
+                // A drill is an open hole: its copper ring and any mask opening are drawn by the
+                // layer files, so the via adds no ring and opens the mask no wider than the drill.
+                board.copper.push(CopperItem::Via {
+                    at,
+                    diameter: h.diameter,
+                    drill: h.diameter,
+                    tented: [Some(false); 2],
+                    mask_expansion: [Some(0.0); 2],
+                    layers: span,
+                });
+            } else {
+                board.copper.push(CopperItem::PolygonPad {
+                    inner: Vec::new(),
+                    layer: drills_layer,
+                    at,
+                    shapes: Vec::new(),
+                    bottom: None,
+                    hole: Some(hole),
+                    plated,
+                    owner: None,
+                    tented: [Some(true); 2],
+                    mask_expansion: [None; 2],
+                });
+            }
+        }
+    }
+    if !from_comment.is_empty() {
+        notes.add(
+            Severity::Info,
+            format!(
+                "plating taken from the ;TYPE= comment Altium writes: {}",
+                names(&from_comment)
+            ),
+        );
+    }
+    squares.notes(!drills.is_empty() && x2_drills.is_empty(), notes);
+}
+
+/// The rectangle flashes of a set's X2 drill files, found by position. A drill file's round
+/// hole is square where an X2 drill file of the same plating flashes a square at its centre,
+/// as wide as the round tool, within the coarser of the two files' coordinate steps.
+struct SquareFlashes<'a> {
+    flashes: Vec<(&'a str, bool, RectangleFlash, f64)>,
+    matched: Vec<bool>,
+    /// Flash indices by grid cell of `cell` mm.
+    grid: BTreeMap<(i64, i64), Vec<usize>>,
+    cell: f64,
+    checks: usize,
+}
+
+impl<'a> SquareFlashes<'a> {
+    fn new(drills: &[(&str, &DrillFile)], x2_drills: &[(&'a str, bool, &'a LayerFile)]) -> Self {
+        let flashes: Vec<_> = x2_drills
+            .iter()
+            .flat_map(|(name, plated, file)| {
+                let step = file.resolution.unwrap_or(UNSTATED_STEP);
+                file.rectangles
+                    .iter()
+                    .map(move |f| (*name, *plated, *f, step))
+            })
+            .collect();
+        let cell = flashes
+            .iter()
+            .map(|f| f.3)
+            .chain(
+                drills
+                    .iter()
+                    .map(|(_, d)| d.resolution.unwrap_or(UNSTATED_STEP)),
+            )
+            .fold(UNSTATED_STEP, f64::max)
+            * 2.0;
+        let mut grid: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+        for (i, f) in flashes.iter().enumerate() {
+            grid.entry(Self::key(f.2.at, cell)).or_default().push(i);
+        }
+        SquareFlashes {
+            matched: vec![false; flashes.len()],
+            flashes,
+            grid,
+            cell,
+            checks: 0,
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn key(at: Point, cell: f64) -> (i64, i64) {
+        ((at.x / cell).floor() as i64, (at.y / cell).floor() as i64)
+    }
+
+    /// The hole a drill file's round hole is: square where a flash says so, else round.
+    fn hole(&mut self, at: Point, diameter: f64, plated: bool, step: Option<f64>) -> Hole {
+        let round = Hole::Round { diameter };
+        if self.flashes.is_empty() {
+            return round;
+        }
+        let step = step.unwrap_or(UNSTATED_STEP);
+        let (cx, cy) = Self::key(at, self.cell);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                let Some(list) = self.grid.get(&(cx + dx, cy + dy)) else {
+                    continue;
+                };
+                for &i in list {
+                    self.checks += 1;
+                    if self.checks > MAX_SQUARE_CHECKS {
+                        return round;
+                    }
+                    let Some(&(_, flash_plated, f, flash_step)) = self.flashes.get(i) else {
+                        continue;
+                    };
+                    let within = step.max(flash_step) + 1e-9;
+                    if flash_plated == plated
+                        && shape::dist(f.at, at) <= within
+                        && (f.x - diameter).abs() <= within
+                        && (f.y - diameter).abs() <= within
+                    {
+                        if let Some(m) = self.matched.get_mut(i) {
+                            *m = true;
+                        }
+                        return Hole::Square {
+                            side: diameter,
+                            rotation_deg: f.rotation_deg.rem_euclid(90.0),
+                        };
+                    }
+                }
+            }
+        }
+        round
+    }
+
+    /// Notes for the flashes that made no hole square, and for a set without X2 drill files.
+    fn notes(&self, no_x2_drill_file: bool, notes: &mut Notes) {
+        if no_x2_drill_file {
+            notes.add(
+                Severity::Info,
+                "the set has no drill file in Gerber form: the holes are as the drill files give \
+                 them, so a square hole is read as a round one"
+                    .into(),
+            );
+        }
+        if self.checks > MAX_SQUARE_CHECKS {
+            notes.add(
+                Severity::Warning,
+                format!(
+                    "more than {MAX_SQUARE_CHECKS} comparisons of square flashes with holes: \
+                     the remaining holes were read as round"
+                ),
+            );
+            return;
+        }
+        for ((name, plated, f, _), matched) in self.flashes.iter().zip(&self.matched) {
+            if *matched {
+                continue;
+            }
+            let kind = if *plated { "plated" } else { "non-plated" };
+            notes.add(
+                Severity::Info,
+                format!(
+                    "{name}: the {:.4} x {:.4} mm rectangle at ({:.4}, {:.4}) mm matches no {kind} \
+                     round hole of the drill files there of the same size; a hole there stays round",
+                    f.x, f.y, f.at.x, f.at.y
+                ),
+            );
+        }
+    }
+}

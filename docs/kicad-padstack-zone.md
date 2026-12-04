@@ -1,5 +1,14 @@
 # KiCad footprint zones and inner pad stacks
 
+The latest expanded comparison records **337 outline PASS / 11 FAIL over
+348 layer rows on 74 boards**. The earlier 342-row suite records **337 PASS /
+5 FAIL** after the embedded-font correction. These are different inventories;
+the expanded comparison includes six dimensions-and-tables failures. Projected
+copper rim counting passes **111 of 116** rows. See the
+[copper results](kicad-copper-rims.md#copper-comparison-results) and
+[remaining outline differences](kicad-layer-residuals.md). The measurements below
+record earlier stages and do not describe a new full comparison.
+
 We compare our original CC0 boards with KiCad 10.0.8 STEP exports. We use
 KiCad only as a tool. We use no web, KiCad source, restricted documentation,
 or customer boards. The acceptance limits remain 0.01 mm Hausdorff distance
@@ -80,7 +89,7 @@ radii. This does not fit new circles through arbitrary polygon vertices.
 
 ## Final comparison and validation
 
-We have 279 PASS and 63 FAIL across 342 layer rows on 73 boards. On the
+At the padstack/zone stage, we measured 279 PASS and 63 FAIL across 342 layer rows on 73 boards. On the
 original 71 boards, the counts are 274 PASS and 63 FAIL across 337 rows,
 versus 268 PASS and 71 FAIL before this change. Two extra copper rows
 correctly disappear. The two new ownership probes add five passing rows.
@@ -95,9 +104,6 @@ custom-pad rings remain 0.821214 versus 0.969662 mm3. These are the two
 remaining volume failures. All 25 part-board comparisons still pass, with
 no export errors. No threshold changed.
 
-We passed formatting, workspace Clippy with warnings denied, and tests for
-kicad-pcb, board-step, and dutchman-electronics. The electronics library has
-350 passing tests and one existing ignored test. The Altium fixture package
-byte-identity test passes. Remaining layer failures, including every silk
-row's distance and worst boundary points, are listed in
+The Altium fixture packages remained byte-identical. Later remaining layer
+failures, including distances and worst boundary points, are listed in
 [kicad-layer-residuals.md](kicad-layer-residuals.md).

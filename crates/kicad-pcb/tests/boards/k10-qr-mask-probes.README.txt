@@ -1,0 +1,66 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+We made this board with build_k10_qr_mask_probes.py in fixtures/kicad using
+KiCad 10.0.8. All accompanying probe scripts and measured data are also CC0.
+We used KiCad only as a program and did not inspect its source.
+
+Outline: (0,0)..(100,360) mm, thickness 1.6 mm. Coordinates are page X/Y,
+Y down. Twelve rows have center Y = 15 + 28*r mm, zero-based r=0..11.
+Every row has three barcodes, centers X=15,45,75 mm on F.Cu,F.Mask,B.Mask.
+Defaults: QR, CC0, correction L, size 8x8 mm, angle 0, caption hidden,
+knockout off. Controlled row changes:
+0 baseline; 1 text CC1; 2 text hello; 3 text Original CC0 QR mask probe 0123456789;
+4 size 4 mm; 5 size 16 mm; 6 angle 90; 7 angle 37; 8 knockout on;
+9 overlapping CC1 barcode on F.Cu at (45,267);
+10 overlapping CC1 barcode on F.SilkS at (45,295);
+11 identical baseline at Y=323 (repeat at another location).
+
+The builder saves probes.kicad_pcb; the committed copy is named
+k10-qr-mask-probes.kicad_pcb. The raw polygon script writes cell samples
+as JSON lines and saves two additional boards: margin (board mask expansion
+0.2 mm), minwidth (expansion 0, minimum mask web 0.3 mm). Baseline values
+are both 0. We export STEP with tracks, pads, zones, silk and mask enabled.
+The STEP measurement script takes the output directory and optional board
+stem, reads raw.jsonl and cases.json there, and samples module centers.
+It uses the repository's layer comparison geometry, not KiCad internals.
+
+k10-qr-mask-probes.matrices.json contains independently sampled raw polygon
+matrices for the four payloads, in local symbol coordinates. The first three
+are 21x21 (version 1), the long payload 29x29 (version 3); dark counts are
+224,230,228,438. All three raw layer matrices agree after bottom reflection.
+This remains true for size, rotation and knockout variants. For knockout,
+217 of 441 centers are material/opening (the complement of 224).
+The Rust regression compares every ordinary encoded cell against all four
+samples on both mask faces at sizes 4/8/16 and angles 0/37/90 degrees;
+coordinate mapping uses a 0.001 mm positional tolerance elsewhere in the
+original dimension/table regression. These tests change no existing expected cells.
+
+k10-qr-mask-probes.step-cells.json records every STEP cell-center difference
+from the corresponding raw polygon. Coordinates are zero-based (column,row),
+before bottom reflection and rotation. 'extra' means open in STEP but closed
+in the raw polygon; 'missing' means closed in STEP but open in the raw polygon.
+raw_count is the raw polygon count, including the knockout complement.
+The margin and minwidth boards give identical cell results to baseline for
+all twelve rows. These settings do not explain the discrepancies.
+
+For CC0 at angle 0, the same eight extra front-mask cells occur at 4,8,16 mm,
+with no overlapping copper/silk, with overlapping CC1 copper/silk, and at a
+second Y position. The back mask matches all 441 cells in these cases.
+The eight cells are three entire four-neighbor connected white islands:
+{(5,9),(6,9),(7,9),(5,10)}, {(6,11),(7,11)}, {(9,12),(9,13)}.
+Their area is 8*(size/21)^2; at 8 mm this is 1.160997732 mm2.
+
+Changing text, rotation or knockout changes which cells STEP loses. At 90
+degrees CC0 has 7 extra front and 2 extra back cells; at 37, 3 on each face.
+CC1 has 4 front and 3 back extras, hello has 1 front and 5 back extras.
+The long text has 22 extra/12 missing front cells and 16 extra back cells.
+Knockout has no front differences and 9 extra back cells. Raw polygons
+agree on all faces; this is not a different front QR pattern/version.
+We can reproduce the listed STEP results but have not established a general
+geometry rule predicting them. We preserve encoded geometry rather than
+hardcoding payload/angle-specific STEP defects or removing all small islands.
+
+The longer payload difference is resolved by the controlled encoder probes
+in k10-qr-encoder.README.txt: byte(27) + numeric(10), version 3, ECC L,
+mask 1. We compare its complete matrix too. The raw-to-STEP discrepancies
+above remain separate from encoding choices.

@@ -75,6 +75,8 @@ pub fn info() -> Value {
                 "values": crate::overlay::Mask::OPTIONS.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
                 "default": crate::overlay::Mask::default().name(),
             },
+            "layer": { "flag": "--layer", "repeatable": true, "syntax": "layer=role", "roles": ["silkscreen-top", "silkscreen-bottom", "copper-<n or name>", "mask-top", "mask-bottom", "paste-top", "paste-bottom", "mechanical", "none"] },
+            "layer_map": { "flag": "--layer-map", "format": "text", "syntax": "layer = role" },
             "accept_model": { "values": crate::package::AcceptModels::FORMATS },
             "accept_overlay": { "values": crate::package::Accept::KINDS },
             // Models a tscircuit board links by URL are downloaded unless this is given (or
@@ -131,6 +133,47 @@ pub fn detect(head: &[u8], extension: Option<&str>) -> Value {
     })
 }
 
+/// The `detect <file> --json` reply for a ZIP, read whole: `yes` and `gerber_x2` when it holds
+/// a Gerber set, else `no`. A `message` says what was found when it is not a Gerber set, or that
+/// `read` needs `--entry` when the ZIP holds more than one candidate.
+pub fn detect_zip(bytes: &[u8]) -> Value {
+    #[cfg(feature = "gerber")]
+    {
+        use crate::gerber_set::NoEntry;
+        let (yes, message) = match crate::gerber_set::zip_entry(bytes) {
+            Ok(_) => (true, None),
+            Err(NoEntry::Choose(m)) => (true, Some(m)),
+            Err(NoEntry::NotASet(m) | NoEntry::Broken(m)) => (false, Some(m)),
+        };
+        let mut reply = json!({
+            "schema": DETECT_SCHEMA,
+            "ok": true,
+            "detection": if yes { "yes" } else { "no" },
+            "format": if yes { Value::from(board_model::InputFormat::id(&gerber::Gerber)) } else { Value::Null },
+        });
+        if let (Some(message), Some(map)) = (message, reply.as_object_mut()) {
+            map.insert("message".into(), Value::from(message));
+        }
+        reply
+    }
+    #[cfg(not(feature = "gerber"))]
+    {
+        let _ = bytes;
+        detect_zip_error("this build reads no Gerber sets, so no ZIP")
+    }
+}
+
+/// The `detect` reply for a ZIP that is not looked into: `no`, with the reason as `message`.
+pub fn detect_zip_error(message: &str) -> Value {
+    json!({
+        "schema": DETECT_SCHEMA,
+        "ok": true,
+        "detection": "no",
+        "format": Value::Null,
+        "message": message,
+    })
+}
+
 /// A failure reply in the same shape, for when a command cannot run at all.
 pub fn error(schema: &str, message: &str) -> Value {
     json!({ "schema": schema, "ok": false, "error": message })
@@ -148,6 +191,8 @@ mod tests {
         assert_eq!(v["name"], "electronics");
         assert_eq!(v["display_name"], "Dutchman Electronics");
         assert_eq!(v["interface"], 1);
+        assert_eq!(v["read_options"]["layer"]["repeatable"], true);
+        assert_eq!(v["read_options"]["layer_map"]["flag"], "--layer-map");
         assert_eq!(
             v["read_options"]["accept_model"]["values"],
             json!(["sldprt", "iges", "parasolid_text"])
@@ -170,13 +215,26 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "altium", feature = "kicad", feature = "tscircuit"))]
+    #[cfg(all(
+        feature = "altium",
+        feature = "kicad",
+        feature = "tscircuit",
+        feature = "gerber"
+    ))]
     #[test]
     fn info_lists_altium_and_kicad() {
         let v = info();
         assert_eq!(
             v["extensions"],
-            json!(["circuit.json", "kicad_pcb", "pcbdoc", "prjpcb", "tsx"])
+            json!([
+                "circuit.json",
+                "gbr",
+                "gbrjob",
+                "kicad_pcb",
+                "pcbdoc",
+                "prjpcb",
+                "tsx"
+            ])
         );
         assert_eq!(v["formats"][1]["id"], "kicad_pcb");
         assert_eq!(v["formats"][1]["extension"], "kicad_pcb");
@@ -190,9 +248,39 @@ mod tests {
             v["formats"][2]["name"],
             "tscircuit Circuit JSON (.circuit.json)"
         );
-        assert_eq!(v["formats"][3]["id"], "altium_prjpcb");
-        assert_eq!(v["formats"][3]["extension"], "prjpcb");
-        assert_eq!(v["formats"][3]["name"], "Altium PCB project (.PrjPcb)");
+        assert_eq!(v["formats"][3]["id"], "gerber_x2");
+        assert_eq!(v["formats"][3]["extension"], "gbrjob");
+        assert_eq!(v["formats"][3]["extensions"], json!(["gbrjob", "gbr"]));
+        assert_eq!(
+            v["formats"][3]["name"],
+            "Gerber X2 fab outputs (.gbrjob, .gbr)"
+        );
+        assert_eq!(v["formats"][4]["id"], "altium_prjpcb");
+        assert_eq!(v["formats"][4]["extension"], "prjpcb");
+        assert_eq!(v["formats"][4]["name"], "Altium PCB project (.PrjPcb)");
+    }
+
+    #[cfg(feature = "gerber")]
+    #[test]
+    fn detect_gerber_by_contents_and_by_name() {
+        let job = detect(
+            b"{
+  \"Header\": {
+",
+            Some("gbrjob"),
+        );
+        assert_eq!(job["detection"], "yes");
+        assert_eq!(job["format"], "gerber_x2");
+        let layer = detect(
+            b"%TF.FileFunction,Copper,L1,Top*%
+%FSLAX46Y46*%",
+            Some("GTL"),
+        );
+        assert_eq!(layer["detection"], "yes");
+        assert_eq!(layer["format"], "gerber_x2");
+        let maybe = detect(b"text", Some("gbr"));
+        assert_eq!(maybe["detection"], "maybe_by_name");
+        assert_eq!(maybe["format"], "gerber_x2");
     }
 
     #[cfg(feature = "altium")]

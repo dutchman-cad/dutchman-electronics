@@ -497,6 +497,7 @@ fn read_board(
     path: &Path,
     bytes: &[u8],
     parameters: &[(String, String)],
+    entry: Option<&str>,
 ) -> Result<board_model::ReadOutcome, String> {
     #[cfg(feature = "kicad")]
     if format.id() == board_model::InputFormat::id(&kicad_pcb::KiCad) {
@@ -509,7 +510,12 @@ fn read_board(
         };
         return kicad_pcb::read_for_step(bytes, &variables).map_err(|e| e.to_string());
     }
-    let _ = (path, parameters);
+    // A Gerber set is the folder of the file given, or a ZIP: its other files are gathered here.
+    #[cfg(feature = "gerber")]
+    if format.id() == board_model::InputFormat::id(&gerber::Gerber) {
+        return crate::gerber_set::read(path, bytes, entry);
+    }
+    let _ = (path, parameters, entry);
     format.read(bytes).map_err(|e| e.to_string())
 }
 
@@ -739,6 +745,10 @@ pub struct Selection<'a> {
     pub accept: Accept,
     /// Additional model formats the loader converts.
     pub accept_models: AcceptModels,
+    /// Explicit board-layer roles; empty preserves the reader defaults.
+    pub layer_map: Option<&'a board_model::LayerMap>,
+    /// For a ZIP of Gerber fab outputs: the file inside it to enter the set by (`--entry`).
+    pub entry: Option<&'a str>,
     pub variant: Option<&'a str>,
     pub variants: &'a [board_model::Variant],
     /// Where the 3D models a tscircuit board links by URL come from. `None` downloads nothing
@@ -760,7 +770,38 @@ pub fn build_selected(
     let head = bytes.get(..bytes.len().min(4096)).unwrap_or_default();
     let format = crate::detect(head, extension.as_deref())
         .ok_or_else(|| "not a board file this module reads".to_string())?;
-    let mut outcome = read_board(format.as_ref(), path, bytes, parameters)?;
+    if let (Some(name), false) = (selection.entry, crate::is_zip(head)) {
+        return Err(format!(
+            "--entry {name} picks a file inside a ZIP, but {} is not a ZIP",
+            path.display()
+        ));
+    }
+    let mut outcome = if let Some(mapping) = selection.layer_map {
+        #[cfg(feature = "kicad")]
+        if format.id() == "kicad_pcb" {
+            let variables = kicad_pcb::Variables {
+                file_name: path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(str::to_string),
+                project: parameters.to_vec(),
+            };
+            kicad_pcb::read_for_step_mapped(bytes, &variables, mapping)
+                .map_err(|e| e.to_string())?
+        } else {
+            format
+                .read_mapped(bytes, mapping)
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(not(feature = "kicad"))]
+        {
+            format
+                .read_mapped(bytes, mapping)
+                .map_err(|e| e.to_string())?
+        }
+    } else {
+        read_board(format.as_ref(), path, bytes, parameters, selection.entry)?
+    };
     if !selection.variants.is_empty() {
         outcome.board.variants = selection.variants.to_vec();
     }
@@ -2325,8 +2366,18 @@ pub fn write(dir: &Path, package: &Package) -> Result<(), String> {
         put(name, contents)?;
     }
     // Last, so a folder that holds a manifest holds every file it names.
-    let manifest = serde_json::to_vec_pretty(&package.manifest).map_err(|e| e.to_string())?;
-    put(MANIFEST_FILE, &manifest)
+    // We stream the coordinate tree instead of holding another complete JSON byte buffer.
+    // Flush and close the partial file before publishing it, including on Windows.
+    use std::io::Write;
+    let target = dir.join(MANIFEST_FILE);
+    let partial = dir.join(format!(".{MANIFEST_FILE}.partial"));
+    let cannot = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", target.display());
+    let file = std::fs::File::create(&partial).map_err(|e| cannot(&e))?;
+    let mut writer = std::io::BufWriter::with_capacity(64 * 1024, file);
+    serde_json::to_writer_pretty(&mut writer, &package.manifest).map_err(|e| cannot(&e))?;
+    writer.flush().map_err(|e| cannot(&e))?;
+    drop(writer);
+    std::fs::rename(&partial, &target).map_err(|e| cannot(&e))
 }
 
 /// The failure reply.
@@ -4386,11 +4437,10 @@ mod tests {
             assert!(degraded, "{board}: {}", m["notes"]);
             overlay_bounds(&o)
         };
-        // The Default stroke font keeps Altium's character advance, so a text's width follows
-        // Altium's bounding rectangle (README.txt: one-text x 9.800 to 17.531, one-rotated-text
-        // y 14.800 to 20.532, one-bottom-text x 34.468 to 40.200). Altium's rectangle reaches a
-        // pen width beyond the strokes and its letters are narrower than Hershey's, so ours may
-        // differ by a few tenths of a millimeter; the old proportional spacing was 0.5 off.
+        // The Default stroke font keeps Altium's grid, so a text starts its ink at the position
+        // and its width follows Altium's bounding rectangle (README.txt: one-text x 9.800 to
+        // 17.531, one-rotated-text y 14.800 to 20.532, one-bottom-text x 34.468 to 40.200).
+        // Altium's rectangle reaches a pen width beyond the strokes, our overlay half a pen.
         let wide = |a: f64, b: f64| (a - b).abs() < 0.4;
         // "TEST" at (10, 10): runs right from x 10.
         let (x0, y0, x1, y1) = silk("one-text", "Silkscreen top");
@@ -4399,11 +4449,11 @@ mod tests {
         // "ROT" at (25, 15), turned 90 degrees: runs up from y 15, capitals left of x 25.
         let (x0, y0, x1, y1) = silk("one-rotated-text", "Silkscreen top");
         assert!(near(x0, 22.9) && near(x1, 25.1), "{x0} {x1}");
-        assert!(y0 > 15.0 && wide(y1, 20.532), "{y0} {y1}");
+        assert!(near(y0, 14.9) && wide(y1, 20.532), "{y0} {y1}");
         // "BOT" at (40, 10), mirrored on the bottom: runs left from x 40.
         let (x0, y0, x1, y1) = silk("one-bottom-text", "Silkscreen bottom");
         assert!(near(y0, 9.9) && near(y1, 12.1), "{y0} {y1}");
-        assert!(x1 < 40.0 && wide(x0, 34.468), "{x0} {x1}");
+        assert!(near(x1, 40.1) && wide(x0, 34.468), "{x0} {x1}");
     }
 
     #[cfg(feature = "altium")]
@@ -5453,7 +5503,7 @@ mod base_manifest_regression {
             .join("../altium-pcbdoc/tests/boards/one-resistor.PcbDoc");
         let bytes = std::fs::read(&path).unwrap();
         let format = altium_pcbdoc::Altium;
-        let mut outcome = read_board(&format, &path, &bytes, &[]).unwrap();
+        let mut outcome = read_board(&format, &path, &bytes, &[], None).unwrap();
         assert!(outcome.board.variants.is_empty());
         assert!(!outcome.board.components.is_empty());
         assert!(outcome.board.components.iter().all(|p| p.fitted));
@@ -6068,6 +6118,35 @@ mod tscircuit_look_tests {
         assert_eq!(asked.get(), 2);
         assert_eq!(none.manifest["model_sources"]["standard"], 3);
         let _ = std::fs::remove_dir_all(dir);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod streaming_tests {
+    use super::*;
+
+    #[test]
+    fn streamed_manifest_keeps_pretty_bytes_and_publishes_last(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("de-streaming-{}", std::process::id()));
+        let package = Package {
+            manifest: json!({"text": "line\n\"escaped\" μ", "coordinates": (0..8192).map(|i| [f64::from(i) / 3.0, -f64::from(i)]).collect::<Vec<_>>(), "empty": [], "optional": null}),
+            files: vec![("board.step".into(), b"test solid".to_vec())],
+        };
+        let expected = serde_json::to_vec_pretty(&package.manifest)?;
+        let result = write(&dir, &package).and_then(|()| {
+            let bytes = std::fs::read(dir.join(MANIFEST_FILE)).map_err(|e| e.to_string())?;
+            assert_eq!(bytes, expected);
+            assert_eq!(
+                std::fs::read(dir.join("board.step")).map_err(|e| e.to_string())?,
+                b"test solid"
+            );
+            assert!(!dir.join(".manifest.json.partial").exists());
+            Ok(())
+        });
+        std::fs::remove_dir_all(&dir)?;
+        result?;
         Ok(())
     }
 }

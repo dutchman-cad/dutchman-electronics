@@ -9,6 +9,10 @@ use board_model::{
 };
 use dutchman_electronics::{overlay, package};
 
+#[cfg(all(feature = "kicad", feature = "tscircuit"))]
+#[path = "stress/inputs.rs"]
+mod inputs;
+
 struct Synthetic;
 impl InputFormat for Synthetic {
     fn id(&self) -> &'static str {
@@ -138,7 +142,10 @@ fn board(vias: usize) -> Board {
                 width: 0.15,
                 font: StrokeFont::SansSerif,
             },
+            knockout_shape: None,
+            knockout_frame: None,
             knockout: false,
+            knockout_margin: None,
             component: None,
         });
     }
@@ -188,6 +195,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.first().is_some_and(|arg| arg == "--fixtures") {
         let output = args.get(1).ok_or("we need a fixture output directory")?;
         return fixtures(std::path::Path::new(output));
+    }
+    #[cfg(all(feature = "kicad", feature = "tscircuit"))]
+    if args.first().is_some_and(|arg| arg == "--generate") {
+        let root = PathBuf::from(args.get(1).ok_or("we need an input directory")?);
+        std::fs::create_dir_all(&root)?;
+        std::fs::write(root.join("large.kicad_pcb"), inputs::kicad()?)?;
+        std::fs::write(
+            root.join("large.circuit.json"),
+            serde_json::to_vec(&inputs::tscircuit())?,
+        )?;
+        std::fs::write(root.join("README.txt"), "Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/\nSee examples/stress/inputs.rs for every coordinate and docs/performance.md for counts.\n")?;
+        return Ok(());
+    }
+    if args.first().is_some_and(|arg| arg == "--profile") {
+        let path = PathBuf::from(args.get(1).ok_or("we need an input file")?);
+        let bytes = std::fs::read(&path)?;
+        let format = dutchman_electronics::detect(
+            &bytes,
+            dutchman_electronics::extension_of(&path).as_deref(),
+        )
+        .ok_or("unknown format")?;
+        let start = Instant::now();
+        let outcome = format.read(&bytes)?;
+        println!(
+            "read={:.6}s copper={} texts={}",
+            start.elapsed().as_secs_f64(),
+            outcome.board.copper.len(),
+            outcome.board.texts.len()
+        );
+        let start = Instant::now();
+        let step = board_step::write(&outcome.board, "profile")?;
+        println!(
+            "step={:.6}s bytes={}",
+            start.elapsed().as_secs_f64(),
+            step.text.len()
+        );
+        drop(step);
+        let start = Instant::now();
+        let draw = match format.id() {
+            "kicad_pcb" => overlay::kicad_overlays,
+            #[cfg(feature = "tscircuit")]
+            "tscircuit_circuit_json" => overlay::tscircuit_overlays,
+            _ => overlay::overlays_with_mask,
+        };
+        let (overlays, _) = draw(
+            &outcome.board,
+            &outcome.fonts,
+            outcome.board.thickness.unwrap_or(1.6),
+            "Board",
+            overlay::Copper::Outer,
+            overlay::Mask::Conformal,
+        );
+        println!(
+            "overlays={:.6}s count={}",
+            start.elapsed().as_secs_f64(),
+            overlays.len()
+        );
+        return Ok(());
     }
     let counts = match args.first() {
         Some(n) => vec![n.parse::<usize>()?],
