@@ -145,17 +145,34 @@ fn altium_frame_ink_matches_gerber() {
         );
         assert_eq!(mine.len(), if t.content == "SAMPLE TEXT" { 2 } else { 1 });
         assert_eq!(mine.len(), theirs.len());
-        for (a, b) in mine.iter().zip(&theirs) {
+        // `lines` sorts bottom up; every line here is one word.
+        let words: Vec<&str> = t.content.split_whitespace().rev().collect();
+        assert_eq!(words.len(), mine.len());
+        for ((a, b), word) in mine.iter().zip(&theirs).zip(&words) {
+            // The Hershey E is 0.047 mm narrower than Altium's, so a stroke line ending
+            // in E is that much short on the edge its justification leaves free: the
+            // right edge when left justified, the left edge when right justified.
+            // Centred, each edge is off by half of it and stays within 0.025 mm.
+            let free_edge = match t.anchor.horizontal {
+                board_model::HorizontalAnchor::Left => Some(2),
+                board_model::HorizontalAnchor::Right => Some(0),
+                board_model::HorizontalAnchor::Center => None,
+            };
             for i in 0..4 {
                 let difference = (a[i] - b[i]).abs();
                 worst = worst.max(difference);
                 let font = usize::from(matches!(t.font, TextFont::TrueType { .. }));
                 font_worst[font] = font_worst[font].max(difference);
-                // Hershey substitutes differ in shape: each letter's ink starts where
-                // Altium's does on its grid, but the Hershey E is 0.047 mm narrower than
-                // Altium's, which ends the SAMPLE line short. Embedded outlines retain a
-                // small residual from Altium's sampled Gerber boundaries.
-                let tolerance = if font == 0 { 0.05 } else { 0.002 };
+                // Hershey substitutes differ in shape, but each letter's ink starts where
+                // Altium's does on its grid. Embedded outlines retain a small residual
+                // from Altium's sampled Gerber boundaries.
+                let tolerance = if font == 1 {
+                    0.002
+                } else if word.ends_with('E') && free_edge == Some(i) {
+                    0.05
+                } else {
+                    0.025
+                };
                 assert!(
                     difference <= tolerance,
                     "edge {i}: {a:?} versus {b:?}: {difference}"
