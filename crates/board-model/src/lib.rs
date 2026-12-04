@@ -548,6 +548,10 @@ pub struct TextKnockout {
 pub struct Text {
     /// Draw the glyphs as openings in a filled text box (inverted silkscreen).
     pub knockout: bool,
+    /// How far a knockout text's box reaches past its letters' ink on each side, in mm, when
+    /// the file says (Altium's inverted text margin); `None` takes
+    /// `knockout_shape`'s margin, else KiCad's own.
+    pub knockout_margin: Option<f64>,
     /// Additional ink cut out with the glyphs, its minimum backing bounds, and
     /// the backing margin in millimeters. All contours use board coordinates.
     pub knockout_shape: Option<TextKnockout>,
