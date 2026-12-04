@@ -111,3 +111,5 @@ A listed mask layer in an otherwise incomplete stack remains present when we
 fall back to the default dielectric calculation.
 The same radius-10 board with only F.Mask added exports a 1.52 mm core, and
 with both mask layers 1.51 mm, so each mask side present takes 0.01 mm.
+Without a layer table at all it also exports 1.51 mm: KiCad then uses its
+default layers, which include both masks.

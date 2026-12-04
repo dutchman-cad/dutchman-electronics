@@ -2707,16 +2707,22 @@ fn read_stack(
         }
     } else {
         total = general.unwrap_or(1.6);
-        // Only enabled mask sheets contribute to the default total thickness.
-        // Our CC0 silk arc probes have neither mask side and export a 1.53 mm core.
-        let masks = ["F.Mask", "B.Mask"]
-            .iter()
-            .filter(|name| {
-                layers.iter().any(|l| l.name == **name)
-                    || listed
-                        .is_some_and(|s| s.children("layer").any(|l| l.str_at(0) == Some(**name)))
-            })
-            .count();
+        // Each mask layer present takes 0.01 mm from the default core (KiCad
+        // 10.0.8: 1.53 mm with none, 1.52 with F.Mask, 1.51 with both). A file
+        // without a layer table gets KiCad's default layers, both masks included.
+        let masks = if root.child("layers").is_none() {
+            2
+        } else {
+            ["F.Mask", "B.Mask"]
+                .iter()
+                .filter(|name| {
+                    layers.iter().any(|l| l.name == **name)
+                        || listed.is_some_and(|s| {
+                            s.children("layer").any(|l| l.str_at(0) == Some(**name))
+                        })
+                })
+                .count()
+        };
         body = total - 0.07 - masks as f64 * 0.01;
         tally.add(Severity::Info, "board(s) with no stack-up: the default stack-up was assumed; inner copper layers are placed evenly through the thickness");
         let names: Vec<_> = layers

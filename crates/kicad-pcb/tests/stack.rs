@@ -62,6 +62,11 @@ fn default_core_counts_only_the_mask_layers_present() {
             .unwrap();
         near(o.board.stack.as_ref().unwrap().body_top, d);
     }
+    // Without a layer table KiCad uses its default layers, both masks included.
+    let o = kicad_pcb::KiCad
+        .read(b"(kicad_pcb (version 20241229) (general (thickness 1.6)))")
+        .unwrap();
+    near(o.board.stack.as_ref().unwrap().body_top, 1.51);
 }
 #[test]
 fn every_default_thickness_row() {
