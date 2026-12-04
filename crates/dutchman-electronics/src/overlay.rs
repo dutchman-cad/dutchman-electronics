@@ -2594,10 +2594,14 @@ fn overlays_with_system_fonts_and_budget(
             let (silk, before) =
                 thin::thin_keeping(&united, if kicad { KICAD_THIN } else { thin::THIN }, &text);
             let silk = if kicad {
-                // KiCad clips ink at the board edge and cuts even tented drills.
-                let clipped = outline
-                    .as_ref()
-                    .map_or_else(|| silk.clone(), |outline| silk.intersection_fast(outline));
+                // KiCad clips ink at the board edge and cuts even tented drills. Ink
+                // wholly on the board skips the clip, so its coordinates stay as drawn.
+                let clipped = match outline.as_ref() {
+                    Some(outline) if silk.difference_fast(outline).unsigned_area() > 0.0 => {
+                        silk.intersection_fast(outline)
+                    }
+                    _ => silk.clone(),
+                };
                 clipped.difference_fast(&ink_drilled)
             } else if tscircuit {
                 // tscircuit's view prints silkscreen over pads too; only drills cut it.
