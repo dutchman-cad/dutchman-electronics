@@ -306,6 +306,8 @@ wires, reversed orientation, tiny geometry and STEP unit declarations.
 python3 tools/layer-compare/kicad_layers.py target/release/dutchman-electronics --output kicad-results
 ```
 
+To measure just the small QR fixture, append `--board k10-qr-small`.
+
 We discover `.kicad_pcb` files recursively in `crates/kicad-pcb/tests/boards`,
 not from a maintained board list. `kicad-exclusions.json` is the explicit
 exclusion list, keyed by relative fixture path with a nonempty explanation.
