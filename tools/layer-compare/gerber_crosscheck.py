@@ -22,11 +22,20 @@ DEFAULT_BOARDS = (
 )
 
 
+def gerber_layers(board):
+    """We name each inner copper layer the board declares; KiCad takes no wildcard."""
+    text = Path(board).read_text(encoding='utf-8')
+    inner = sorted(set(re.findall(r'\(\d+\s+"(In\d+\.Cu)"', text)),
+                   key=lambda name: int(name[2:-3]))
+    return ','.join(['F.Cu', *inner, 'B.Cu', 'F.Mask', 'B.Mask',
+                     'F.Silkscreen', 'B.Silkscreen', 'Edge.Cuts'])
+
+
 def export_commands(cli, board, work):
-    # We retain the board's absolute origin for both exports and both readers.
+    # X2 is KiCad's default Gerber dialect. We retain the board's absolute
+    # origin for both exports and both readers.
     return [
-        [cli, 'pcb', 'export', 'gerbers', '--use-x2', '--layers',
-         'F.Cu,In*.Cu,B.Cu,F.Mask,B.Mask,F.Silkscreen,B.Silkscreen,Edge.Cuts',
+        [cli, 'pcb', 'export', 'gerbers', '--layers', gerber_layers(board),
          '-o', str(work / 'gerbers') + os.sep, str(board)],
         [cli, 'pcb', 'export', 'drill', '--format', 'excellon',
          '-o', str(work / 'gerbers') + os.sep, str(board)],

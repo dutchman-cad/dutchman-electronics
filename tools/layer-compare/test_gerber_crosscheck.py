@@ -21,7 +21,10 @@ class CrosscheckTests(unittest.TestCase):
     def test_exports_preserve_origin_and_request_x2_and_drills(self):
         board = cross.kicad_fixtures.BOARDS / 'k10-four-layer.kicad_pcb'
         gerber, drill, step = cross.export_commands('cli', board, Path('/output'))
-        self.assertIn('--use-x2', gerber)
+        self.assertNotIn('--no-x2', gerber)
+        layers = gerber[gerber.index('--layers') + 1].split(',')
+        self.assertEqual(layers[:4], ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'])
+        self.assertNotIn('*', ','.join(layers))
         self.assertNotIn('--no-job-file', gerber)
         self.assertIn('excellon', drill)
         self.assertIn('--include-inner-copper', step)
