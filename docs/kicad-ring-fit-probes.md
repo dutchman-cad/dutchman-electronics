@@ -93,3 +93,53 @@ that the text circle agrees, but the pad ring retains a seam endpoint
 that the silkscreen chord pass removes. Every eligible circle after that
 pass stays near the original 1.35 mm radius. We have not established the
 complete alternative pad rule, so production geometry remains unchanged.
+
+## Thin-ring inner edges
+
+We can explain the small inner-edge increase directly from the retained
+10.0.8 copper-rule evidence, independently of the invalid outer fits. For a
+regular polygon tangent to a hole of radius `r`, with `n` sides, the corner
+radius is `r / cos(pi / n)`. The retained raw inner polygons have sides tangent
+to the intended hole within 0.000002 mm. Their corners and exported supporting
+circles agree with that formula within 0.000002 mm:
+
+| Primitive width mm | Intended inner radius mm | Raw inner sides | Predicted corner radius mm | Exported inner radius mm | Increase mm |
+|---|---:|---:|---:|---:|---:|
+| 0.2 | 1.100000 | 40 | 1.103401418 | 1.103401 | 0.003401 |
+| 0.3 | 1.050000 | 32 | 1.055080501 | 1.055080 | 0.005080 |
+| 0.4 | 1.000000 | 32 | 1.004838572 | 1.004839 | 0.004839 |
+
+We obtain identical exported radii with no drill and with a centered 0.3 mm
+drill. For width 0.2 the outer supporting circle remains at radius
+1.299997979 mm, centered only 0.000002507 mm away from the intended center;
+the seam still contains short straight edges. Thus the measurable circular
+radius difference is on the hole side: the reference removes more copper.
+It is neither a fixed 0.004 mm offset nor a thickness effect. The 0.004007 mm
+boundary distance also includes tessellated boundaries; we must not treat it
+as an exact supporting-circle radius difference.
+
+For the 0.2 mm ring, the predicted hole-area increase alone is
+`pi * ((1.1 / cos(pi / 40))^2 - 1.1^2)` = 0.023545263 mm².
+The reported comparison-area difference is 0.023989 mm²; the remaining
+0.000443737 mm² includes the outer seam and sampled-boundary differences.
+This calculation does not claim an exact area match. Both ring-fit-20 and
+its copper-rule controls specify the same ring radii. The previously measured
+passing bottom ring on pad-arcs also has an inflated inner circle, so this is
+not evidence for a rule that changes only failing thin rings.
+
+We retain the exact source rings. The polygon identity explains the measured
+inner circles **given** their measured side counts; we have not established
+an independent rule that selects those counts from arbitrary pad dimensions.
+It also does not explain the invalid outer fits on the wider controls.
+Choosing counts or a width cutoff from these three samples would change
+valid copper without a supported general rule. We keep comparison limits,
+reference validity checks, and production geometry unchanged.
+
+We added regression checks of all six retained width/drill controls, including
+inner chord tangency, corner radii, and drill independence. Selected comparison
+runs can now retain individual reference copper wires and package circular
+annotations, including holes and both faces, instead of relying on a single
+aggregate boundary distance. A fresh KiCad 10.0.8 export confirms the
+reference circles: inner 1.103401 mm and outer 1.299998 mm on
+copper-rule-ring-w0.2-d0, copper-rule-ring-w0.2-d0.3 and ring-fit-20, where
+the board and our package both have 1.1 and 1.3 mm.

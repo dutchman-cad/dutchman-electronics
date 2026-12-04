@@ -394,3 +394,21 @@ matching source polygons. These are prior measurements, not a new run of the
 face diagnostics. We retain the prior full comparison baseline of 730/760 PASS;
 a fresh complete FAIL split by reference validity remains unmeasured. We do not
 infer that other failing rows have valid references until we check their faces.
+
+### Thin copper rings
+
+For a selected ring comparison, we accept repeated `--board` fixture stems:
+
+```sh
+python3 tools/layer-compare/kicad_layers.py /path/to/dutchman-electronics --output /path/to/results --board ring-fit-20 --board ring-fit-30
+python3 tools/layer-compare/thin_rings.py /path/to/results
+```
+
+We retain exact reference copper wires and annotated package circles in
+`radii.json`, with centers, radii, and sheet positions. Reference wires keep
+straight seam edges too. We retain all copper sheet faces and plating wires;
+we identify each by its component, face, and coordinates rather than merging
+coincident circles across heights. Package entries retain the side, height,
+area index, and outer/hole role. These measurements do not repair invalid
+reference solids or change comparison verdicts. We explain the retained
+thin-ring measurements in [the ring probes](../../docs/kicad-ring-fit-probes.md#thin-ring-inner-edges).
