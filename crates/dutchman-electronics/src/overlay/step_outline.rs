@@ -915,7 +915,11 @@ fn prepare(
                 .map(|(h, original)| ring(h, original))
                 .collect(),
         );
+        #[cfg(test)]
+        super::trace_silk("chorded_before_cut", &MultiPolygon::new(vec![chorded_polygon.clone()]));
         let cut = MultiPolygon::new(vec![chorded_polygon]).difference(&MultiPolygon::new(near));
+        #[cfg(test)]
+        super::trace_silk("chorded_cut_before_circle_fit", &cut);
         for piece in cut.0 {
             let holes = piece
                 .interiors()
