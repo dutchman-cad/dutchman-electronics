@@ -342,6 +342,7 @@ mod tests {
             knockout_shape: None,
             knockout_frame: None,
             knockout: false,
+            knockout_margin: None,
             component: None,
         }
     }

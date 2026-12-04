@@ -283,6 +283,7 @@ mod drawing_tests {
             knockout_shape: None,
             knockout_frame: None,
             knockout: false,
+            knockout_margin: None,
             component: None,
         };
         let k = text::draw(&t).unwrap();
@@ -334,6 +335,7 @@ mod measured_tests {
             knockout_shape: None,
             knockout_frame: None,
             knockout: false,
+            knockout_margin: None,
             component: None,
         }
     }
@@ -641,6 +643,7 @@ mod nanometer_tests {
                 knockout_shape: None,
                 knockout_frame: None,
                 knockout: false,
+                knockout_margin: None,
                 component: None,
             };
             let d = text::draw(&t).unwrap();
