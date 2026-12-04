@@ -221,23 +221,27 @@ def reference_face_validity(faces):
 def ref_layers(step_path, stem):
     ref = c.Step(step_path)
     comps = defaultdict(list)
-    D = None
+    D, pcb = None, None
     for top in ref.free():
         for comp in ref.children(top):
             n = c.label_name(comp)
             if not n or n.startswith("=>"):
                 n = c.label_name(ref.referred(comp))
             if n == stem + "_PCB":
-                D = bbox(ref.shape(comp))[5]
+                pcb = ref.shape(comp)
+                D = bbox(pcb)[5]
             elif n.startswith(stem + "_"):
                 comps[n[len(stem) + 1:]].append(ref.shape(comp))
     if D is None:
         D = 1.51
-    groups = defaultdict(lambda: {"caps": [], "vol": 0.0, "n": 0, "zmin": 1e9, "zmax": -1e9, "solid": True, "pad_extra": False, "invalid_solids": []})
+    groups = defaultdict(lambda: {"caps": [], "slabs": [], "vol": 0.0, "n": 0, "zmin": 1e9, "zmax": -1e9, "solid": True, "pad_extra": False, "invalid_solids": []})
 
     def add(key, sh, solid, cap_faces, vol=0.0):
         g = groups[key]
         g["caps"] += cap_faces
+        if solid:
+            bounds = bbox(sh)
+            g["slabs"].extend((f, bounds[5] - bounds[2]) for f in cap_faces)
         g["vol"] += vol
         g["n"] += 1
         g["solid"] = solid
@@ -271,14 +275,20 @@ def ref_layers(step_path, stem):
     out = {}
     for key, g in groups.items():
         face_validity = reference_face_validity(g["caps"])
-        polys = [p for p in (face_poly(f) for f in g["caps"]) if p is not None and not p.is_empty]
+        slabs = [(face_poly(f), t) for f, t in g["slabs"]]
+        caps = [p for p, _ in slabs] if g["solid"] else map(face_poly, g["caps"])
+        polys = [p for p in caps if p is not None and not p.is_empty]
         u = unary_union(polys) if polys else None
         out[key] = {"geom": u, "area": u.area if u is not None else 0.0,
-                    "sumarea": sum(p.area for p in polys), "vol": g["vol"] if g["solid"] else None,
+                    "slabs": slabs, "sumarea": sum(p.area for p in polys), "vol": g["vol"] if g["solid"] else None,
                     "zmin": g["zmin"], "zmax": g["zmax"], "solid": g["solid"], "n": g["n"],
                     "invalid_solids": g["invalid_solids"],
                     **face_validity,
                     "circles": circle_count(g["caps"]), "kind": "solids" if g["solid"] else "flat faces"}
+    if pcb is not None:
+        outline = board_outline(pcb)
+        if outline is not None:
+            out[OUTLINE_KEY] = {"geom": outline}
     return out, D
 
 
@@ -302,6 +312,7 @@ def mod_layers(manifest, physical_copper_rims=False):
     out = {}
     for key, ovs in groups.items():
         polys, vol, zs, rings, circ, arcs = [], 0.0, [], 0, 0, 0
+        slabs = []
         for o in ovs:
             t = o.get("thickness") or 0.0
             ps = []
@@ -318,6 +329,7 @@ def mod_layers(manifest, physical_copper_rims=False):
             u = unary_union(ps) if ps else None
             if u is not None:
                 vol += u.area * t
+                slabs.append((u, t))
                 polys.append(u)
             z = o["z"]
             zs += [z, z + t] if o["side"] != "bottom" else [z - t, z]
@@ -326,7 +338,7 @@ def mod_layers(manifest, physical_copper_rims=False):
         if physical_copper_rims and key[0] == "copper" and key[1] in ("top", "bottom"):
             from rims import copper_rim_counts
             arcs, raw_arcs = copper_rim_counts(ovs)
-        out[key] = {"raw_arcs": raw_arcs, "geom": u, "area": u.area if u is not None else 0.0, "vol": vol, "zmin": min(zs), "zmax": max(zs),
+        out[key] = {"slabs": slabs, "raw_arcs": raw_arcs, "geom": u, "area": u.area if u is not None else 0.0, "vol": vol, "zmin": min(zs), "zmax": max(zs),
                     "arcs": arcs, "polyline_circles": circ, "thick": max((o.get("thickness") or 0.0) for o in ovs)}
     return out
 
@@ -357,6 +369,47 @@ def dump_tree(step_path):
     return "\n".join(lines)
 
 
+def clip_copper_layer(layer, domain):
+    """We intersect cap geometry and each thickness contribution independently.
+
+    A drilled substrate cap is unsuitable as a clipping domain: its drill
+    notches would remove the copper lining between the bore and drill radii.
+    """
+    clipped = dict(layer)
+    geom = layer["geom"]
+    clipped["geom"] = geom.intersection(domain) if geom is not None else None
+    clipped["area"] = clipped["geom"].area if clipped["geom"] is not None else 0.0
+    slabs = [(p.intersection(domain), t) for p, t in layer["slabs"] if p is not None]
+    clipped["vol"] = sum(p.area * t for p, t in slabs)
+    if "sumarea" in layer:
+        clipped["sumarea"] = sum(p.area for p, _ in slabs)
+    return clipped
+
+
+OUTLINE_KEY = ("board", "outline", 0)
+
+
+def board_outline(pcb):
+    """We take the board's outer outline from the reference board solid's top cap.
+
+    Only exterior rings count: drills and cutouts are holes in the cap, and
+    clipping copper to them would remove plated hole linings.
+    """
+    from shapely.geometry import Polygon
+    top = bbox(pcb)[5]
+    rings = []
+    for face in faces_of(pcb):
+        z = is_horizontal_plane(face)
+        if z is None or abs(z - top) > 1e-6:
+            continue
+        poly = face_poly(face)
+        if poly is None or poly.is_empty:
+            continue
+        for part in getattr(poly, "geoms", [poly]):
+            rings.append(Polygon(part.exterior))
+    return unary_union(rings) if rings else None
+
+
 def compare_layers(board, package, ref_path, classifier):
     from layers import band_layers
     with open(os.path.join(package, "manifest.json"), encoding="utf-8") as stream:
@@ -370,6 +423,7 @@ def compare_layers(board, package, ref_path, classifier):
         D = 0.0
     modl = mod_layers(manifest, physical_copper_rims=classifier == "kicad")
     res["ref_body_top"] = D
+    domain = refl.pop(OUTLINE_KEY, {}).get("geom") if classifier == "kicad" else None
 
     # module groups by label; inner layers ordered top to bottom
     def labelled(d, inner_key_pos):
@@ -413,6 +467,17 @@ def compare_layers(board, package, ref_path, classifier):
                        hausdorff_mm=None, edge_p99_mm=None, area_diff_pct=None)
             res["rows"].append(row)
             continue
+        normalization = ""
+        if domain is not None and key[0] == "copper":
+            ca, cb = clip_copper_layer(a, domain), clip_copper_layer(b, domain)
+            if abs(ca["area"] - a["area"]) > 1e-6 or abs(cb["area"] - b["area"]) > 1e-6:
+                row.update(raw_ref_area=a["area"], raw_mod_area=b["area"],
+                           raw_ref_vol=a["vol"], raw_mod_vol=b["vol"])
+                normalization = ("copper past the board edge: both sides clipped to the board outline "
+                                 "(reference %.6f -> %.6f mm2, ours %.6f -> %.6f mm2); rim counts are unclipped"
+                                 % (a["area"], ca["area"], b["area"], cb["area"]))
+                row["normalization_note"] = normalization
+            a, b = ca, cb
         ga, gb = a["geom"], b["geom"]
         sd = ga.symmetric_difference(gb).area if (ga is not None and gb is not None) else a["area"] + b["area"]
         sd_pct = 100 * sd / a["area"] if a["area"] else 0.0
@@ -431,6 +496,8 @@ def compare_layers(board, package, ref_path, classifier):
             vol_ok = abs(vol_diff) < TOL_VOL
         rim_ok = a["circles"] == b["arcs"]
         overlap = 100 * (a["sumarea"] / a["area"] - 1) if a["area"] else 0.0
+        if normalization:
+            causes.append(normalization)
         if not area_ok:
             causes.append("outline differs (area %.3f %%; Hausdorff %s mm)" % (area_diff_pct, haus))
         if not z_ok:

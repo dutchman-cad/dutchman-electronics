@@ -7,6 +7,81 @@ AVAILABLE = all(importlib.util.find_spec(name) for name in ('OCP', 'shapely', 'n
 
 @unittest.skipUnless(AVAILABLE, 'requires OCP, Shapely 2 and NumPy')
 class GeometryTests(unittest.TestCase):
+    def test_castellated_copper_clips_both_sides_and_retains_raw_metrics(self):
+        import geometry as g
+        import json
+        import math
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from shapely.geometry import Point, box
+        from shapely.ops import unary_union
+        board = 'k10-castellated.kicad_pcb'
+        # The reference board solid's outline, as board_outline returns it.
+        domain = box(100, -130, 150, -100)
+        # Independent values from the CC0 README: four pads on the top edge,
+        # outer radius .8, plated bore radius .475, two .035/.005 mm slabs.
+        full = unary_union([Point(x, -100).buffer(.8, quad_segs=256).difference(
+            Point(x, -100).buffer(.475, quad_segs=256)) for x in (110, 115, 120, 125)])
+        half = full.intersection(domain)
+        self.assertAlmostEqual(half.area, .82875 * math.pi, delta=.0001)
+        def layer(geom):
+            return dict(geom=geom, area=geom.area, vol=geom.area*.04,
+                        slabs=[(geom, .035), (geom, .005)],
+                        zmin=1.51, zmax=1.55, solid=True, n=4,
+                        sumarea=geom.area*2, circles=8, kind='solids',
+                        arcs=8, raw_arcs=16, polyline_circles=0, thick=.035)
+        reference, module = layer(full), layer(half)
+        def compare(package):
+            return g.compare_layers(str(board), package, 'unused.step', 'kicad')['rows'][0]
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'manifest.json').write_text(json.dumps({}))
+            outline = {g.OUTLINE_KEY: {'geom': domain}}
+            with patch.object(g, 'ref_layers', side_effect=lambda *_: ({('copper', 'top', 0): reference, **outline}, 1.51)), \
+                 patch.object(g, 'mod_layers', return_value={('copper', 'top', 0): module}):
+                outline.clear()
+                raw = compare(folder)
+                outline[g.OUTLINE_KEY] = {'geom': domain}
+                self.assertEqual(raw['result'], 'FAIL')
+                self.assertAlmostEqual(raw['area_diff_pct'], 50)
+                row = compare(folder)
+                self.assertEqual(row['result'], 'PASS')
+                self.assertTrue(row['vol_ok'])
+                self.assertAlmostEqual(row['raw_ref_area'], 2*row['ref_area'])
+                self.assertAlmostEqual(row['raw_ref_vol'], 2*row['ref_vol'])
+                self.assertIn('board outline', row['normalization_note'])
+                layers = [r['layer'] for r in g.compare_layers(str(board), folder, 'unused.step', 'kicad')['rows']]
+                self.assertEqual(layers, ['copper top'])
+                self.assertEqual(row['ref_circles'], 8)
+                self.assertEqual(row['mod_arcs'], 8)
+                # Missing inner copper remains a failure after normalization.
+                missing = half.difference(box(110, -101, 111, -100))
+                module.update(layer(missing))
+                self.assertEqual(compare(folder)['result'], 'FAIL')
+                # Copper outside the edge is clipped on the module side too.
+                module.update(layer(full))
+                self.assertEqual(compare(folder)['result'], 'PASS')
+                # Thickness contributions are clipped separately, not scaled
+                # by one union-area ratio, including disjoint cap geometries.
+                module.update(layer(half))
+                module['slabs'] = [(half, .035), (full.difference(domain), .005)]
+                clipped = g.clip_copper_layer(module, domain)
+                self.assertAlmostEqual(clipped['vol'], half.area*.035)
+
+    def test_board_outline_keeps_only_exterior_rings(self):
+        import geometry as g
+        from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+        from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+        plate = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 50, 30, 1.51).Shape()
+        drill = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(10, 0, -1), gp_Dir(0, 0, 1)), .5, 4).Shape()
+        hole = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(25, 15, -1), gp_Dir(0, 0, 1)), 2, 4).Shape()
+        board = BRepAlgoAPI_Cut(BRepAlgoAPI_Cut(plate, drill).Shape(), hole).Shape()
+        outline = g.board_outline(board)
+        # The drill on the edge notches the outline; the interior hole does not count.
+        self.assertAlmostEqual(outline.area, 50 * 30 - 3.14159 * .25 / 2, delta=.01)
+        self.assertEqual(len(outline.interiors), 0)
+
     def test_flat_reference_faces_are_checked_before_projection_repair(self):
         import math
         import geometry as g
