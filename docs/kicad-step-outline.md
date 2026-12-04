@@ -409,9 +409,133 @@ then reproduce their fitted outlines. Coordinate sets and cyclic vertex
 order must also be compared: a small raw boundary distance alone cannot
 establish that the nanometer crossings driving the broad circles survive.
 Our current capsule sampler emits 20 vertices per stroke at each of these
-three pen widths. These are sampler counts, not new measurements of the
-program's text union. We have no new program observations establishing a
-reconstruction rule, and retain the existing geometry and tolerances.
+three pen widths. The program measurements below confirm these capsule
+counts, but do not establish a rule for all united text rings. We retain
+the existing geometry and tolerances.
+
+### Vertex-level follow-up (KiCad 10.0.8)
+
+We now have fresh program observations for all six recorded dots and four
+isolated `.` controls at (100, 100) mm, sizes 1.0/1.5/2.0/2.5 mm and pens
+0.15/0.20/0.30/0.30 mm. The six live raw rings and stroke endpoints match
+the frozen fixture exactly. Recorded indices 0–5 follow the acceptance
+table above. All coordinates below use integer nanometers, **Y down**.
+
+[The compact probe data](kicad-dot-probe.json) preserves every ordered raw
+ring, all five ordered reconstructed capsules, and the ordered program
+batch union for each case, plus the four error-setting search summaries.
+These are observations from our CC0 `text-strings` board and original
+isolated controls operated in KiCad 10.0.8; we accessed no KiCad source,
+SDK, or third-party board. The controls contain only the stated text,
+anchor, size, layer F.SilkS, and pen. The JSON is measurement evidence,
+not replacement expectations or a new passing renderer regression.
+
+**Caps.** At 5000 nm polygon error all 50 capsules match our current
+canonical sampler vertex for vertex, including cyclic order (1,000/1,000
+vertices). Endpoint order is lexicographic X then Y in the file frame.
+The circle count is the next multiple of eight at or above
+`2*pi / (2*acos(1-error/radius))`: 16 for all three pens at this error.
+Each cap has eight half-step samples and two tangent vertices: 10
+vertices per cap, 20 per capsule. In canonical order the first cap runs
+from +78.75 to -78.75 degrees relative to the stroke heading in -22.5
+degree steps, followed by the -90 degree tangent and the other endpoint's
+tangent. The second cap runs from -101.25 to -258.75 degrees, followed
+by its +90 degree tangent and the other endpoint's tangent. Offsets are
+rounded before rotation, then rotated coordinates are rounded before
+translation. Maximum sampled-radius residuals at the original endpoints
+are 0.610076, 0.850761, and 0.998360 nm for pens 0.15, 0.20, and 0.30 mm.
+These measurements cover these strokes and widths only.
+
+At error settings 1000/2500/5000/10000 nm, the capsule vertex counts are
+28/20/20/12 for pens 0.15 and 0.20 mm, and 36/28/20/20 for pen 0.30 mm.
+Changing error therefore cannot explain the small-dot joins while
+retaining the measured cap vertices.
+
+**Joins and order.** We append the five matching capsules in measured
+stroke order 0,1,2,3,4 and call the program's polygon simplification once.
+This batch union exactly reproduces all four controls and both 2.5 mm
+dots. The four smaller recorded dots fail even when we try all 120
+stroke permutations, both batch and sequential simplification, at each
+of the four errors: 9,600 union trials across ten cases. This is a finite
+search, not proof that no other union construction exists. In particular,
+we have not measured every binary union tree or intermediate operation
+inside whole-layer conversion. The batch union here is KiCad's program
+union of our matching capsule inputs, **not a fresh run of our Rust
+polygon solver**; the earlier Rust-union measurements remain separate.
+
+| Case | Raw / batch vertices | Shared | Exact orders (batch + sequential) | Vertex-set distance mm | Vertex-to-edge distance nm |
+|---|---:|---:|---:|---:|---:|
+| control-1000000 | 33 / 33 | 33 | 134/240 | 0.000000000 | 0.000000 |
+| control-1500000 | 36 / 36 | 36 | 134/240 | 0.000000000 | 0.000000 |
+| control-2000000 | 33 / 33 | 33 | 60/240 | 0.000000000 | 0.000000 |
+| control-2500000 | 31 / 31 | 31 | 120/240 | 0.000000000 | 0.000000 |
+| recorded-0 | 33 / 33 | 28 | 0/240 | 0.013161952 | 0.453157 |
+| recorded-1 | 33 / 33 | 28 | 0/240 | 0.013161952 | 0.453157 |
+| recorded-2 | 36 / 36 | 33 | 0/240 | 0.016162266 | 0.843347 |
+| recorded-3 | 36 / 36 | 33 | 0/240 | 0.016162266 | 0.843347 |
+| recorded-4 | 31 / 31 | 31 | 120/240 | 0.000000000 | 0.000000 |
+| recorded-5 | 31 / 31 | 31 | 120/240 | 0.000000000 | 0.000000 |
+
+The exact-order column counts matching cyclic orders, allowing reversed
+winding, at 5000 nm error. The batch listed in the table is exact whenever
+any tested order is exact. Vertex-set distance is a symmetric nearest
+**vertex** distance; the last column is the symmetric maximum distance
+from vertices to opposite polygon **edges**, not a fitted STEP distance
+or a continuous Hausdorff bound. Sub-nanometer edge agreement does not
+validate the split vertices that select broad STEP arcs.
+
+Here are all missing and extra coordinates for the 5000 nm batch union.
+Each column is independently sorted; entries on a row are not necessarily
+corresponding joins. Ring order is retained in the linked JSON.
+
+| Case | Missing raw coordinate (nm) | Extra batch coordinate (nm) |
+|---|---|---|
+| recorded-0 | (110997870, 136421832) | (110997870, 136421831) |
+| recorded-0 | (111002907, 136433991) | (111005474, 136374211) |
+| recorded-0 | (111095677, 136289641) | (111093218, 136290659) |
+| recorded-0 | (111142419, 136289641) | (111144878, 136290659) |
+| recorded-0 | (111240180, 136392459) | (111232622, 136374211) |
+| recorded-1 | (132827757, 136421832) | (132827757, 136421831) |
+| recorded-1 | (132832794, 136433991) | (132835361, 136374211) |
+| recorded-1 | (132925564, 136289641) | (132923105, 136290659) |
+| recorded-1 | (132972306, 136289641) | (132974765, 136290659) |
+| recorded-1 | (133070067, 136392459) | (133062509, 136374211) |
+| recorded-2 | (110511347, 184637120) | (110517811, 184652726) |
+| recorded-2 | (110632016, 184770404) | (110637945, 184772859) |
+| recorded-2 | (110845796, 184637120) | (110839331, 184652726) |
+| recorded-3 | (131272626, 184637120) | (131279090, 184652726) |
+| recorded-3 | (131393295, 184770404) | (131399224, 184772859) |
+| recorded-3 | (131607075, 184637120) | (131600610, 184652726) |
+
+The size-1.0 raw rings retain 29 original capsule coordinates and introduce
+four split positions; the size-1.5 rings retain 25 and introduce eleven;
+the size-2.5 rings retain 26 and introduce five. Counts refer to unique
+positions on the final ring, allowing a coordinate shared by capsules.
+For the controls these counts are 29+4, 25+11, 27+6, and 26+5.
+
+For example, recorded-0 begins at (111142419,136289641), a split on
+capsule 3 edge 4 and capsule 0 edge 10 (edges follow the JSON capsule
+order), within 0.077195 nm of both. The batch instead splits nearby at
+(111144878,136290659). Its raw vertex 22 is
+(110997870,136421832), capsule 3 vertex 12; the batch retains
+(110997870,136421831), capsule 2 vertex 11. Those two input coordinates
+are distinct, not a changed radius. Recorded-2 raw vertex 10 is
+(110845796,184637120), within 0.212057 nm of capsule 0 edge 4 and
+capsule 1 edge 0. The batch instead retains (110839331,184652726).
+
+All ten raw rings retain a 1 nm adjacent pair. Recorded-2 also retains
+(110734128,184457523) followed by (110734133,184457528), 7.071068 nm
+apart, and raw vertices 16–17 differ by 1 nm. A delete-only cleanup
+cannot supply missing positions, and a merge threshold of at least 1 nm
+would erase observed vertices. We have not established a universal
+simplification threshold, split rounding, or intermediate-union rule.
+
+No tested construction passes the ordered-ring gate for all six dots and
+four controls. We therefore change no renderer code, dependency, fixture
+expectation, or tolerance. We claim no new STEP fit or board PASS result;
+the existing measured-ring fitting regression remains separate from
+capsule reconstruction. A full board comparison is required only after a
+candidate clears this gate; no candidate from this probe does.
 
 ## Filled artwork and the board edge
 
