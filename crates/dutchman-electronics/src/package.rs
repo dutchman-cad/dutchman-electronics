@@ -2297,6 +2297,36 @@ fn standard_parts(
     placed: &mut Placed,
     used: &mut std::collections::BTreeSet<String>,
 ) -> Result<(), String> {
+    // A part whose file gives its height (a Gerber set's `.CHgt`) gets a body that high.
+    let resized;
+    let (found, height_note) = match p.height {
+        None => (found, None),
+        Some(height) => match found.with_height(height) {
+            Ok(standard) => {
+                resized = standard;
+                let note = json!({
+                    "severity": "Info",
+                    "message": format!(
+                        "height {height:.3} mm, the part's height as the file gives it (.CHgt \
+                         in a Gerber set), in place of the standard {:.3} mm",
+                        found.height()
+                    ),
+                });
+                (&resized, Some(note))
+            }
+            Err(why) => {
+                let note = json!({
+                    "severity": "Degraded",
+                    "message": format!(
+                        "the part's height as the file gives it, {height:.3} mm, was not used \
+                         ({why}); the body keeps the standard {:.3} mm",
+                        found.height()
+                    ),
+                });
+                (found, Some(note))
+            }
+        },
+    };
     // Write both models before adding either, so a failure leaves nothing behind.
     let mut ids: Vec<String> = Vec::new();
     let mut fresh: Vec<(String, String, Vec<u8>)> = Vec::new();
@@ -2369,6 +2399,9 @@ fn standard_parts(
                 "severity": "Info",
                 "message": format!("{}: {extra}", found.package),
             }));
+        }
+        if let (Some(note), "body") = (&height_note, what) {
+            notes.push(note.clone());
         }
         placed.parts.push(json!({
             "name": part,
@@ -2627,6 +2660,7 @@ mod tests {
             }],
             comment: String::new(),
             fitted: true,
+            height: None,
         }
     }
 

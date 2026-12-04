@@ -21,9 +21,18 @@
 //! flash that matches no hole so is named in an Info note, and a set with no X2 drill file says
 //! that square holes read as round. Dark and clear polarity, negative layers, step-and-repeat and
 //! block apertures are resolved into plain areas. Paste and other roles are left out with a note.
+//!
+//! Gerber X3 component layers (`.FileFunction` `Component,L<p>,(Top|Bot)`, Layer Format 6.9) give
+//! the parts: one [`board_model::Placement`] per `ComponentMain` flash, from its object attributes
+//! (`.C`, `.CFtp`, `.CVal`, `.CRot`, `.CHgt`; see `component.rs`), with no 3D models. A part's SMD
+//! pads on the copper layer its component layer names, the flashes there with a `.P` attribute
+//! naming it, become pads it owns ([`board_model::CopperItem::PolygonPad`]) instead of plain
+//! copper, so the package can recognize its package; the copper drawn is the same. A set without
+//! component layers reads as before.
 
 mod aperture;
 mod assemble;
+mod component;
 mod drill;
 mod job;
 mod layer;

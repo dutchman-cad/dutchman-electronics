@@ -6,7 +6,7 @@ use std::path::Path;
 
 use std::collections::BTreeMap;
 
-use board_model::{CopperItem, Hole, LayerKind, Point, ReadOutcome, Severity};
+use board_model::{CopperItem, Hole, LayerKind, Point, ReadOutcome, Severity, Side};
 use gerber::{read_set, SetFile};
 
 fn folder(name: &str) -> Vec<SetFile> {
@@ -335,4 +335,304 @@ fn routed_slots_are_the_same_slots() {
     files.extend(folder("kicad-oval-drills/route"));
     let out = read_files("kicad-oval-drills", "k10-oval-drills-job.gbrjob", files);
     check_slots(&out);
+}
+
+/// The parts of a set: (designator, footprint, x, y, rotation, side, value).
+fn parts(out: &ReadOutcome) -> Vec<(String, String, f64, f64, f64, Side, String)> {
+    let mut found: Vec<_> = out
+        .board
+        .components
+        .iter()
+        .map(|p| {
+            assert!(p.fitted && p.models.is_empty() && !p.models_hidden, "{p:?}");
+            (
+                p.designator.clone(),
+                p.footprint.clone(),
+                p.at.x,
+                p.at.y,
+                p.rotation_deg,
+                p.side,
+                p.comment.clone(),
+            )
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+/// The pads a set gave its parts, by owner: (owner, copper layer index, centre).
+fn owned_pads(out: &ReadOutcome) -> Vec<(String, usize, Point)> {
+    out.board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::PolygonPad {
+                owner: Some(o),
+                layer,
+                at,
+                ..
+            } => Some((o.clone(), *layer, *at)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn same_parts(
+    found: &[(String, String, f64, f64, f64, Side, String)],
+    expected: &[(&str, &str, f64, f64, f64, Side, &str)],
+) {
+    assert_eq!(found.len(), expected.len(), "{found:#?}");
+    for (f, e) in found.iter().zip(expected) {
+        assert_eq!(
+            (f.0.as_str(), f.1.as_str(), f.5, f.6.as_str()),
+            (e.0, e.1, e.5, e.6)
+        );
+        assert!(
+            (f.2 - e.2).abs() < 1e-3 && (f.3 - e.3).abs() < 1e-3 && (f.4 - e.4).abs() < 1e-9,
+            "{f:?} is not {e:?}"
+        );
+    }
+}
+
+#[test]
+fn kicad_component_layers_place_every_part() {
+    // k10-all-features (its README.txt): R2 is on the bottom, turned 90; KiCad wrote its
+    // `.CRot` as -90 (zero flipped along X), which is 90 in the board model.
+    let out = read("kicad-all-features", "k10-all-features-job.gbrjob");
+    same_parts(
+        &parts(&out),
+        &[
+            ("J1", "Pin", 115.0, -128.0, 0.0, Side::Top, "PIN"),
+            ("R1", "R_0603", 115.0, -158.0, 0.0, Side::Top, "10k"),
+            ("R2", "R_0603", 135.0, -158.0, 90.0, Side::Bottom, "1k"),
+            // R3 is do-not-populate on the board; a component layer lists it as a part.
+            ("R3", "R_0603", 170.0, -164.0, 0.0, Side::Top, "4k7"),
+            ("U1", "Shapes", 130.0, -108.0, 0.0, Side::Top, "SHAPES"),
+            ("U3", "Zone", 180.0, -150.0, 0.0, Side::Top, "ZONE"),
+            ("U4", "Stack", 155.0, -164.0, 0.0, Side::Top, "STACK"),
+        ],
+    );
+    assert!(out.board.components.iter().all(|p| p.height.is_none()));
+    assert!(
+        !out.notes.iter().any(|n| n.severity != Severity::Info),
+        "{:#?}",
+        out.notes
+    );
+    assert!(has_note(&out, Severity::Info, "placed 7 part(s)"));
+    // KiCad's library name and mount type, one note each, counted.
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        ".CLbN on 7 part(s) was not read"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        ".CMnt on 7 part(s) was not read"
+    ));
+    // The SMD pads of the parts (`.P` on F.Cu and B.Cu) are theirs: U1's pads 1 to 8, R1's,
+    // R3's on L1 (index 0) and R2's on L4 (index 3). J1's through-hole pad stays plain copper.
+    let pads = owned_pads(&out);
+    let count = |who: &str, layer: usize| {
+        pads.iter()
+            .filter(|(o, l, _)| o == who && *l == layer)
+            .count()
+    };
+    assert_eq!(
+        (
+            count("U1", 0),
+            count("R1", 0),
+            count("R3", 0),
+            count("R2", 3)
+        ),
+        (8, 2, 2, 2)
+    );
+    assert_eq!(pads.len(), 14);
+    assert!(pads
+        .iter()
+        .any(|(o, _, at)| o == "R2" && (at.x - 135.0).abs() < 1e-9 && (at.y + 158.8).abs() < 1e-9));
+}
+
+#[test]
+fn kicad_bottom_rotation_is_turned_half_a_turn() {
+    // k10-oval-drills: U2 is on the bottom, turned 150; KiCad wrote `.CRot,-30`.
+    let out = read("kicad-oval-drills", "k10-oval-drills-job.gbrjob");
+    same_parts(
+        &parts(&out),
+        &[
+            ("U1", "Slots", 125.0, -110.0, 0.0, Side::Top, ""),
+            ("U2", "Slots", 125.0, -122.0, 150.0, Side::Bottom, ""),
+        ],
+    );
+}
+
+#[test]
+fn a_set_without_component_layers_places_nothing() {
+    let files: Vec<SetFile> = folder("kicad-all-features")
+        .into_iter()
+        .filter(|f| !f.name.ends_with("-pos.gbr"))
+        .collect();
+    let out = read_files("kicad-all-features", "k10-all-features-job.gbrjob", files);
+    assert!(out.board.components.is_empty());
+    assert!(owned_pads(&out).is_empty());
+    assert!(!out.notes.iter().any(|n| n.message.contains("component")
+        || n.message.contains("-pos.gbr")
+        || n.message.contains(".C")));
+    // The same copper drawn, with the parts' pads as plain copper again.
+    let with = read("kicad-all-features", "k10-all-features-job.gbrjob");
+    let regions = |o: &ReadOutcome| {
+        o.board
+            .copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::Region { .. }))
+            .count()
+    };
+    assert!(regions(&out) >= regions(&with));
+    assert_eq!(out.board.outline, with.board.outline);
+    assert_eq!(out.board.mask_openings, with.board.mask_openings);
+    assert_eq!(out.board.graphics, with.board.graphics);
+}
+
+/// The kicad-all-features set with its top component layer changed by `edit`.
+fn edited_top(edit: impl Fn(String) -> String) -> ReadOutcome {
+    let files: Vec<SetFile> = folder("kicad-all-features")
+        .into_iter()
+        .map(|mut f| {
+            if f.name == "k10-all-features-top-pos.gbr" {
+                f.bytes = edit(String::from_utf8(f.bytes).unwrap_or_default()).into_bytes();
+            }
+            f
+        })
+        .collect();
+    read_files("kicad-all-features", "k10-all-features-job.gbrjob", files)
+}
+
+#[test]
+fn heights_and_odd_attributes() {
+    let out = edited_top(|t| {
+        t.replace(
+            "%TO.CRot,0*%\r\nX115000000Y-158000000D03*",
+            "%TO.CHgt,0.8*%\r\n%TO.CRot,0*%\r\nX115000000Y-158000000D03*",
+        )
+        // U4: a value with an escaped comma, and a manufacturer.
+        .replace(
+            "%TO.CVal,STACK*%",
+            "%TO.CVal,1\\u002C5k*%\r\n%TO.CMfr,Acme*%",
+        )
+        // U3: no rotation and a height that is not one; J1: a rotation that is not one.
+        .replace(
+            "%TO.CRot,0*%\r\nX180000000Y-150000000D03*",
+            "%TO.CHgt,-1*%\r\nX180000000Y-150000000D03*",
+        )
+        .replace(
+            "%TO.CRot,0*%\r\nX115000000Y-128000000D03*",
+            "%TO.CRot,abc*%\r\nX115000000Y-128000000D03*",
+        )
+    });
+    let part = |d: &str| {
+        out.board
+            .components
+            .iter()
+            .find(|p| p.designator == d)
+            .unwrap_or_else(|| panic!("{d}"))
+    };
+    assert_eq!(part("R1").height, Some(0.8));
+    assert_eq!(part("U4").comment, "1,5k");
+    assert_eq!(part("U3").height, None);
+    assert_eq!(part("U3").rotation_deg, 0.0);
+    assert_eq!(part("J1").rotation_deg, 0.0);
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "1 part(s) have their height from .CHgt"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        ".CMfr on 1 part(s) was not read"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "without a .CRot, placed at 0 degrees: U3"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "is not a decimal, placed at 0 degrees: J1 (abc)"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "read without a height: U3 (-1)"
+    ));
+}
+
+#[test]
+fn a_part_without_a_designator_is_left_out_and_twins_are_named() {
+    let out = edited_top(|t| {
+        t.replace("%TO.C,J1*%\r\n", "")
+            .replace("%TO.C,U3*%", "%TO.C,R1*%")
+    });
+    let designators: Vec<&str> = out
+        .board
+        .components
+        .iter()
+        .map(|p| p.designator.as_str())
+        .collect();
+    assert_eq!(designators, ["R2", "U1", "U4", "R1", "R1", "R3"]);
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "1 ComponentMain flash(es) without a .C (reference designator) were left out: \
+         k10-all-features-top-pos.gbr at (115.0000, -128.0000)"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "more than one part, all placed"
+    ));
+    assert!(has_note(&out, Severity::Warning, "R1 (2 parts)"));
+}
+
+#[test]
+fn hostile_component_layers_are_not_a_panic() {
+    for edit in [
+        "%TO.C,\\u00*%",
+        "%TO.C,\\uD800*%",
+        "%TO.CRot,1e999*%",
+        "%TO.CHgt,99999*%",
+        "%TD.NoSuchAttribute*%",
+        "%TO*%",
+    ] {
+        let out = edited_top(|t| t.replace("%TO.CMnt,Other*%", edit));
+        assert_eq!(out.board.components.len(), 7, "{edit}");
+    }
+    // A ComponentMain flash in a step and repeat is not a part.
+    let out = edited_top(|t| {
+        t.replace(
+            "%TO.CRot,0*%\r\nX130000000Y-108000000D03*",
+            "%TO.CRot,0*%\r\n%SRX2Y1I1J1*%\r\nX130000000Y-108000000D03*\r\n%SR*%",
+        )
+    });
+    assert_eq!(out.board.components.len(), 6);
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "ComponentMain flash(es) were left out"
+    ));
+}
+
+#[test]
+fn an_embedded_component_layer_is_left_out() {
+    let out = edited_top(|t| t.replace("Component,L1,Top", "Component,L2,Top"));
+    // Only R2, from the bottom layer.
+    assert_eq!(out.board.components.len(), 1);
+    assert!(has_note(
+        &out,
+        Severity::Dropped,
+        "k10-all-features-top-pos.gbr: its parts sit on the top of copper layer L2, inside the \
+         board (embedded components)"
+    ));
+    assert_eq!(owned_pads(&out).len(), 2);
 }

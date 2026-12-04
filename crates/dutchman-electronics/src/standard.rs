@@ -87,6 +87,46 @@ pub struct Standard {
     pub notes: Vec<String>,
 }
 
+impl Standard {
+    /// How high the body stands: the top of its highest solid above the board face, in mm.
+    pub fn height(&self) -> f64 {
+        self.body
+            .iter()
+            .map(|s| s.from.max(s.to))
+            .fold(0.0, f64::max)
+    }
+
+    /// The same package with its body `height` mm high (a part's [`Placement::height`]): every
+    /// body solid that reaches the body's top ends at `height` instead, so the outline seen from
+    /// above, the underside and the leads stay as they are. An error says why it cannot be.
+    pub fn with_height(&self, height: f64) -> Result<Standard, String> {
+        if !height.is_finite() || height <= 0.0 {
+            return Err(format!("{height} mm is not a height"));
+        }
+        if self.body.is_empty() || self.body.iter().any(|s| s.axis != Axis::Z) {
+            return Err("the body is not drawn upward from the board".into());
+        }
+        let top = self.height();
+        let mut body = self.body.clone();
+        for s in &mut body {
+            let (low, high) = (s.from.min(s.to), s.from.max(s.to));
+            if (high - top).abs() > 1e-9 {
+                continue;
+            }
+            if height <= low + 1e-6 {
+                return Err(format!(
+                    "{height:.3} mm is not above the body's underside at {low:.3} mm"
+                ));
+            }
+            (s.from, s.to) = (low, height);
+        }
+        Ok(Standard {
+            body,
+            ..self.clone()
+        })
+    }
+}
+
 /// A pad in the part's own frame, as the recognizers see it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StdPad {
@@ -1676,6 +1716,29 @@ mod tests {
     }
 
     #[test]
+    fn a_parts_height_raises_or_lowers_the_body_only() {
+        let pads = [smd(-0.8, 0.0, 0.9, 1.0), smd(0.8, 0.0, 0.9, 1.0)];
+        let r = recognize("R1", "", &pads).unwrap();
+        let tall = r.with_height(1.25).unwrap();
+        let (lo, hi) = extent(&written(&tall.body));
+        let (r_lo, r_hi) = extent(&written(&r.body));
+        assert!((hi[2] - 1.25).abs() < 1e-9 && (tall.height() - 1.25).abs() < 1e-9);
+        // The outline seen from above, the underside and the leads stay.
+        assert_eq!((lo, [hi[0], hi[1]]), (r_lo, [r_hi[0], r_hi[1]]));
+        assert_eq!(tall.leads, r.leads);
+        assert!((r.with_height(0.2).unwrap().height() - 0.2).abs() < 1e-9);
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(r.with_height(bad).is_err(), "{bad}");
+        }
+        // Not above the underside of a body standing off the board.
+        let soic = Standard {
+            body: vec![centered(0.0, 0.0, 4.0, 5.0, (0.1, 1.5))],
+            ..r.clone()
+        };
+        assert!(soic.with_height(0.05).is_err());
+    }
+
+    #[test]
     fn the_footprint_name_picks_the_size_near_a_dividing_line_and_refuses_lookalikes() {
         // 1.86 mm apart is 0805 by the pads; the name says 0603, and the pads allow it.
         let pads = [smd(-0.93, 0.0, 0.9, 1.0), smd(0.93, 0.0, 0.9, 1.0)];
@@ -2058,6 +2121,7 @@ mod tests {
                 models: Vec::new(),
                 comment: String::new(),
                 fitted: true,
+                height: None,
             }],
             copper: (0..20_000)
                 .map(|i| CopperItem::Pad {
