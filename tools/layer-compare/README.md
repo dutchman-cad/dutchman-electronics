@@ -306,6 +306,8 @@ wires, reversed orientation, tiny geometry and STEP unit declarations.
 python3 tools/layer-compare/kicad_layers.py target/release/dutchman-electronics --output kicad-results
 ```
 
+To measure just the small QR fixture, append `--board k10-qr-small`.
+
 We discover `.kicad_pcb` files recursively in `crates/kicad-pcb/tests/boards`,
 not from a maintained board list. `kicad-exclusions.json` is the explicit
 exclusion list, keyed by relative fixture path with a nonempty explanation.
@@ -339,6 +341,19 @@ and the dielectric/inner-copper thickness described in
 [stack-up measurements](../../docs/kicad-stackup.md). Unknown names fail instead
 of silently assuming 50 x 30 mm. The coverage test requires exactly one size
 entry per discovered fixture, including fixtures excluded from layer comparison.
+
+### Copper within the board outline
+
+KiCad's STEP keeps a castellated pad whole past the board edge, while our copper
+stops at the edge as the real board does. For every KiCad board we take the
+exterior rings of the top cap of KiCad's own board solid as the board outline and
+clip both the reference and the package copper to it. A row whose copper area
+changes by more than 1e-6 mm² carries a note in JSON and the Markdown table, and
+keeps `raw_ref_area`, `raw_mod_area`, `raw_ref_vol` and `raw_mod_vol` in JSON.
+Volume is recomputed from each clipped cap and its own thickness, including
+separate raised pad caps. Circular rim counts remain diagnostics of the unclipped
+geometry. On `k10-castellated` the clipped copper keeps half of each annulus and
+its plated half-hole lining.
 
 The KiCad comparison also checks each copper sheet solid with OpenCascade's
 `BRepCheck_Analyzer` before measuring repaired planar projections. Each row's

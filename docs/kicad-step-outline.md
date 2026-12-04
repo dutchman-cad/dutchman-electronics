@@ -348,6 +348,46 @@ to approximately 0.09%. The worst remaining copper point is on its decimal
 dot, about 0.011344 mm from the reference, so that row still fails the
 unchanged 0.01 mm boundary limit.
 
+### Remaining text-offset baseline
+
+A fresh KiCad 10.0.8 comparison gives these rows. The boundary limit remains
+0.01 mm.
+
+| Board | Layer | Net area difference % | Worst boundary distance mm |
+|---|---|---:|---:|
+| k10-text-vars | copper top | 0.075 | 0.011344 |
+| k10-text-vars | silkscreen bottom | 0.011 | 0.011488 |
+| k10-text-vars | silkscreen top | 0.016 | 0.011580 |
+| text-strings | silkscreen top | 0.005 | 0.011344 |
+
+We distinguish the raw stroke union from the later fitted outline. Our
+recorded `text-strings` dots at text sizes 1, 1.5, and 2.5 mm have 33, 36,
+and 31 raw vertices respectively, for both center and right justification.
+Each of the six recorded STEP outlines has three circular edges. The
+size-1.5 dots have fitted radii 0.230883, 0.230886, and 0.224896 mm,
+although their pen radius is 0.1 mm. Their broad edges are therefore not
+explained by moving a 0.1 mm round stroke end.
+
+We already test the six measured raw rings against their measured STEP
+circles in `measured_decimal_dot_rings_keep_the_step_circles`. That test
+isolates outline fitting; it does not test reconstruction of the raw rings
+from stroke capsules. The separate exact-cap regression pins the measured
+capsule coordinates. Neither test establishes the missing union rule.
+
+The [exact-intersection and order measurements](kicad-union-nm.md#systematic-rounding-cleanup-and-order-search)
+found no exact ring match in their finite search. The best 36-vertex
+candidate shares only 31 of the 36 observed positions. Matching only the
+vertex count, translating text, or increasing a cap radius would not be a
+supported correction. We retain the renderer and comparison tolerances.
+
+The difference polygons of all four rows put the worst point on a decimal
+dot, and the largest difference pieces are dots too (about 0.001 mm² each).
+The worst reference point lies 0.1094 mm from the nearest stroke centerline,
+while the pen radius is 0.1 mm: KiCad's broad fitted arcs bulge about
+0.009 mm outside the round stroke ends, and our outline stays on them. The
+residual is therefore the fitted dot edge, not text placement, and it stays
+until the dot union itself can be reproduced.
+
 ## Filled artwork and the board edge
 
 We apply the same chord and circle passes to filled silkscreen artwork as to
