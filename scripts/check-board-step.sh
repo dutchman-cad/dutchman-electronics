@@ -24,7 +24,7 @@ failed=0
 cat > "$work/overlapping-holes.kicad_pcb" <<'KICAD'
 (kicad_pcb (version 20241229) (generator "pcbnew") (generator_version "9.0")
   (general (thickness 1.6))
-  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (3 "B.Mask" user) (25 "Edge.Cuts" user))
   (net 0 "")
   (footprint "test:Holes" (layer "F.Cu") (at 100 100)
     (pad "1" thru_hole circle (at 24.6 15) (size 1.8 1.8) (drill 1) (layers "*.Cu" "*.Mask"))
@@ -99,18 +99,18 @@ for board in "${boards[@]}"; do
   echo "== $name"
   # The outline's width and height, and the board body's thickness, in mm. A KiCad body is the core
   # KiCad itself exports (docs/kicad-stackup.md): the stack-up's dielectrics and inner copper, or the
-  # board thickness less 0.09 mm when there is no stack-up.
+  # board thickness less 0.07 mm and 0.01 mm per mask layer present when there is no stack-up.
   case "$name" in
     altium-four-layer|altium-four-layer-planes|altium-plane-polygon-connect|altium-all-features|altium-vias-blind-buried) width=50; height=30; thickness=1.8122 ;;
     kicad-four-layer|kicad-k10-four-layer) width=50; height=30; thickness=1.11 ;;
     kicad-text-justify) width=96; height=432; thickness=1.51 ;;
     kicad-text-strings) width=96; height=144; thickness=1.51 ;;
-    kicad-text-justify-probe) width=72; height=168; thickness=1.51 ;;
-    kicad-text-knockout) width=30; height=20; thickness=1.51 ;;
+    kicad-text-justify-probe) width=72; height=168; thickness=1.53 ;;
+    kicad-text-knockout) width=30; height=20; thickness=1.53 ;;
     kicad-k10-dims-tables) width=180; height=100; thickness=1.51 ;;
     kicad-k10-qr-mask-probes) width=100; height=360; thickness=1.51 ;;
-    kicad-k10-qr-small) width=36; height=30; thickness=1.51 ;;
-    kicad-k10-qr-encoder) width=156; height=180; thickness=1.51 ;;
+    kicad-k10-qr-small) width=36; height=30; thickness=1.52 ;;
+    kicad-k10-qr-encoder) width=156; height=180; thickness=1.52 ;;
     kicad-k10-text-vars) width=100; height=80; thickness=1.51 ;;
     kicad-k10-feature-sweep) width=60; height=40; thickness=1.51 ;;
     kicad-bezier-step) width=80; height=150; thickness=1.51 ;;
@@ -226,7 +226,8 @@ if name == "kicad-overlapping-holes plating":
     # 2*pi - 2*acos(d/(2*r)); its annular band is theta*t*(r-t/2).
     # The two inward bends each add phi*t*t/2, phi=2*atan(0.4/0.3).
     # Pair area = 2*theta*t*(r-t/2) + phi*t*t = 0.1229410818 mm2;
-    # The lining spans the KiCad core D = 1.6 - 0.09 = 1.51 mm (no stack-up; docs/kicad-stackup.md),
+    # The lining spans the KiCad core D = 1.6 - 0.07 - 2*0.01 = 1.51 mm (no stack-up, both mask
+    # layers; docs/kicad-stackup.md),
     # so volume = area*1.51 = 0.1856410335 mm3. Check the pair by its x range.
     import math
     theta = 2 * math.pi - 2 * math.acos(0.8)
