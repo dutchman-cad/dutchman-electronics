@@ -1659,6 +1659,26 @@ text-frames-2.PcbDoc  (from empty-outline)
     Altium embeds was kept (the exception at the top of this file); the board went through the
     same privacy steps as the others.
 
+text-frames-3.PcbDoc  (from text-frames-2)
+    For issue #242: does the stroke font's frame line pitch follow the pen width? On 2026-12-04
+    with Altium Designer 26.12.2, a file copy of text-frames-2.PcbDoc (before its privacy
+    steps). By my own script, the seven TrueType texts deleted and the seven stroke-font texts'
+    stroke width set from 0.15 to 0.25;
+    nothing else changed (frames, text sizes, justification and positions as in text-frames-2).
+    Read back afterwards (box = the frame as Altium reports it, its BoundingRectangle):
+        row / column            height  box from          to                justification
+        y 24, centre            1.0     (2.85, 23.85)     (9.01484, 28.35)  left
+                                        (12.85, 23.85)    (19.01484, 28.35) centre
+                                        (22.85, 23.85)    (29.01484, 28.35) right
+        y 18, top               1.0     (2.85, 17.85)     (9.01484, 22.35)  left
+                                        (12.85, 17.85)    (19.01484, 22.35) centre
+                                        (22.85, 17.85)    (29.01484, 22.35) right
+        x 33, bottom            1.5     (32.85, 18.85)    (41.85, 23.35)    left
+    The height-1 boxes now end 0.16484 past the 6mm frame on the right (the file still stores
+    6mm); the 9mm frame at height 1.5 does not. Altium's own Gerber X2 of Top Overlay is
+    tests/gerber/text-frames-3_Legend_Top.gbr. No TrueType text is left, so no font is embedded
+    and the whole board is CC0; it went through the same privacy steps as the others.
+
 pad-shapes-custom.PcbDoc  (from empty-outline)
     By my own script, three free SMD pads on Top Layer (no net, simple pad stack) and an
     L-shaped region; then by hand:
