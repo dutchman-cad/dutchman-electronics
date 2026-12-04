@@ -6,7 +6,10 @@ use kicad_pcb::KiCad;
 fn omitted_mask_clearance_preserves_measured_radius() -> Result<(), Box<dyn std::error::Error>> {
     let source = include_bytes!("boards/silk-clip-drill.kicad_pcb");
     let outcome = KiCad.read(source)?;
-    let expansion = outcome.board.solder_mask_expansion.ok_or("missing default")?;
+    let expansion = outcome
+        .board
+        .solder_mask_expansion
+        .ok_or("missing default")?;
     assert_eq!(expansion, 0.0);
     let pad = outcome
         .board
