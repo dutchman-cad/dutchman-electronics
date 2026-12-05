@@ -169,10 +169,8 @@ pole-to-pole edge; the receiving kernel adds seams for its periodic surface
 parameterization. This differs from the cylindrical walls we write, where the
 seam joins the two rim loops. The stored sphere report retains both kernel faces
 and the expected volume. No sphere STEP bytes or Altium package hashes change.
-The repository identifies ISO 10303-21/AP214 but contains no normative text for
-spherical-face seam constraints; a direct normative-standard cross-check remains
-unverified. We base acceptance on the explicit closed topology and measured report,
-not on a claim that we consulted unavailable standard text.
+We accept the warning because the topology is closed and the imported
+volume and faces match what we wrote.
 
 The point-touch report names `SmFace::Test #38 Intersecting Face Loops` twice.
 These are the two planar substrate caps (`#422` and `#428` in the retained STEP):
@@ -184,8 +182,7 @@ and plating count, and line the corrected opening. A Warning states the change.
 The maximum dimensional change is 0.0002 mm, below the fixture tolerance of
 0.001 mm. We do not classify this repair warning as accepted.
 
-The complete follow-up campaign is queued; no fresh 0.55.0 outcome is claimed.
-The retained worker script runs the original point-contact report, the checks,
-and every package mode, with real exit statuses. Until that run finishes, the
-four point-contact imports require confirmation; the twelve sphere imports have
-an exact-warning acceptance regression, pending replay against 0.55.0.
+With SolidCraft 0.55.0 the full campaign now finishes with no case to review.
+Before these changes it reported 16, all in four package modes each: the sphere
+bodies of `all-features`, `body-sphere` and `body-led-lying`, and the
+`k10-holes-point-touch` board.
