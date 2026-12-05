@@ -543,6 +543,42 @@ mm², with the same limits: 0.5% net area and 0.01 mm boundary distance.
 - Both `k10-dims-tables` rows fail on distance only (0.0187 mm), at the tops of
   text.
 
+#### Where the Gerber FAIL rows differ
+
+A fresh run with KiCad 10.0.8 gives the same verdicts as the table above:
+500 PASS / 27 FAIL on the STEP reference, and 5 of the 17 invalid-STEP rows
+pass against the Gerber. Each Gerber comparison now also writes its signed
+difference polygons and the worst-point pair (`worst.source`, `worst.target`,
+direction) to `gerber-differences/<kind>-<side>.geojson`, in millimeters, Y up,
+in the export origin.
+
+- **`copper-rule-custom-offset-drill` (0.033369 mm): a tangency in the board,
+  not a copper error.** KiCad's drill sits at the pad position and the copper
+  is moved by the offset, so the 0.3 mm drill at the pad (109.85 to 110.15) cuts
+  the ring of centerline radius 1.2 mm around (111.2, 110). The drill's edge and
+  the ring's outer edge (radius 1.35 mm) touch at (109.85, 110.0): the copper
+  between them is a crescent whose width grows as y² × 2.96 from that point.
+  Our worst point is the touching point itself, (109.85, −110.0); the Gerber's
+  nearest copper is at (109.854162, −110.033109), where the crescent is 0.0033 mm
+  wide. A boundary moved by about 0.003 mm, as the Gerber's polygon arcs are,
+  moves the crescent's tip 0.033 mm along it. The area difference is the same
+  ring difference as the ring rows below.
+- **`k10-dims-tables` (0.018719 and 0.018660 mm): text in the table.** Both
+  worst points have the same x as their Gerber point and differ only in y:
+  copper (169.487491, −169.861100) against (169.487491, −169.879819), and mask
+  (229.487491, −169.861159) against (229.487491, −169.879819). They lie in the
+  table's second row of cells (x 165 to 175, y 168 to 173 on the board), away
+  from its lines, where the cell text is. Which edge of which letter it is, we
+  have not yet traced.
+- **The six thick-ring rows, `ring-fit-30` and `pad-arcs` (area only):** the
+  Gerber copper is about 0.039 mm² smaller per ring for both widths (2.418596
+  against 2.457170 mm² for `ring-fit-30`, 3.171844 against 3.210920 mm² for
+  `copper-rule-ring-w0.4-d0`), with boundaries within 0.0056 mm. That is the size
+  of loss we expect from polygon arcs with a 0.0056 mm sag: an inscribed outer
+  edge and a circumscribed inner edge each lose about 2/3 × perimeter × sag,
+  0.03 to 0.05 mm² per ring. We have not yet measured the macro's vertices, so
+  this explanation is still an estimate.
+
 #### A drill that pokes out of its pad's mask opening
 
 On `copper-rule-circle-offset-drill` the drill (0.3 mm, at the pad's anchor

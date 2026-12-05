@@ -656,3 +656,10 @@ recorded coordinates against the fixture's nominal 1.5 mm radius and reject a
 changed layout. These diagnostics do not alter the reference image, comparison
 limits, or PASS/FAIL results. The measured circumscribed polygon and the status
 of the package witness investigation are recorded in the comparison document.
+
+Gerber signed differences under each board's `gerber-differences/` directory
+include individual missing/extra polygons with areas and bounds, the certified
+Hausdorff witness (`worst.source`, `worst.target`, direction and distance),
+and P99. Coordinates use millimeters, Y up, at the shared export origin.
+Empty comparisons have no finite witness. These diagnostics do not change
+any verdict or reconstruct exact arcs from exported polygon macros.
