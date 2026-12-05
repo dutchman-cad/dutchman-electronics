@@ -105,6 +105,8 @@ by `TA.AperFunction,Plated,PTH,ComponentDrill`,
 `TA.AperFunction,NonPlated,NPTH,ComponentDrill`, or
 `TA.AperFunction,Plated,PTH,ViaDrill`. We retain plating per tool, including
 G85 slots; an unattributed tool in a mixed file leaves its holes out with a note.
+A round plated hole of a `ViaDrill` tool reads as a via, in mixed and separate
+drill files alike; every other through hole reads as a hole-only pad.
 We take mask openings from the mask images, without adding an opening merely
 because a plated drill reaches a face. This preserves tented blind vias.
 The regression snippets are original hand-written CC0 text.
