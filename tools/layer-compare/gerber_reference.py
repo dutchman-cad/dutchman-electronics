@@ -89,7 +89,7 @@ def without_dimensions(text):
 def add_reference(result, package, gerber_folder, control=False):
     import geometry as g
     import gerber_planar
-    from shapely.geometry import GeometryCollection, mapping
+    from shapely.geometry import GeometryCollection
     manifest, bodies = g.package_bodies(package)
     boards = [body for body in bodies if body['name'] == 'Board']
     if len(boards) != 1:
@@ -111,13 +111,18 @@ def add_reference(result, package, gerber_folder, control=False):
         b = mods.get(key, {}).get('geom')
         b = (b if b is not None else GeometryCollection()).intersection(domain)
         row['gerber_reference'] = planar_check(a, b, domain, g.edge_distances)
-        features = [dict(type='Feature', properties=dict(material=label, area_mm2=shape.area),
-                         geometry=mapping(shape)) for label, shape in
-                    [('missing', a.difference(b)), ('extra', b.difference(a))]]
-        (differences / f'{kind}-{side}.geojson').write_text(json.dumps(
-            dict(type='FeatureCollection', features=features), allow_nan=False) + '\n')
+        write_difference(differences / f'{kind}-{side}.geojson', a, b,
+                         g.edge_distances, result['board'], row['layer'])
     result['gerber_notes'] = ['Source dimension objects excluded before plotting; '
                               'ink clipped to the remaining mask coat; direct polygon reference.']
+
+
+def write_difference(path, reference, module, measure, board, layer):
+    """We retain signed polygons and the certified worst-point pair together."""
+    from difference_polygons import differences
+    diagnostic = differences(reference, module, measure)
+    diagnostic.update(board=board, layer=layer)
+    path.write_text(json.dumps(diagnostic, allow_nan=False) + '\n')
 
 
 def record_command(command, path, env):

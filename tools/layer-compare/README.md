@@ -649,3 +649,10 @@ STATED means those limits hold but the Gerber draws ink we leave out. Every FAIL
 gets signed difference polygons and its Hausdorff witness under `differences/`.
 Exit codes: 0 = no FAIL, 1 = some layer fails, 2 = a measurement error. Results
 are in [our measured comparison](../../docs/altium-gerber-layers.md).
+
+Gerber signed differences under each board's `gerber-differences/` directory
+include individual missing/extra polygons with areas and bounds, the certified
+Hausdorff witness (`worst.source`, `worst.target`, direction and distance),
+and P99. Coordinates use millimeters, Y up, at the shared export origin.
+Empty comparisons have no finite witness. These diagnostics do not change
+any verdict or reconstruct exact arcs from exported polygon macros.

@@ -205,3 +205,28 @@ class DirectPolygonTests(unittest.TestCase):
             self.assertAlmostEqual(result['silkscreen', 'top', 0].area, expected.area)
             self.assertTrue(result['silkscreen', 'top', 0].symmetric_difference(expected).area < 1e-9)
         self.assertNotIn(('mask', 'top', 0), without_mask)
+
+
+@unittest.skipUnless(importlib.util.find_spec('shapely'), 'requires Shapely')
+class GerberDifferenceTests(unittest.TestCase):
+    def test_export_retains_signed_pieces_and_witness_coordinates(self):
+        import json
+        import tempfile
+        from shapely.geometry import box
+        def measure(a, b):
+            measure.worst = dict(direction='module to reference', source=[2.03, 1.],
+                                 target=[2., 1.], distance_mm=.03)
+            return .03, .03
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'copper-top.geojson'
+            gr.write_difference(path, box(1, 1, 2, 2), box(1.03, 1, 2.03, 2),
+                                measure, 'offset-probe', 'copper top')
+            report = json.loads(path.read_text())
+        self.assertEqual(report['board'], 'offset-probe')
+        self.assertEqual(report['layer'], 'copper top')
+        self.assertEqual(report['worst']['source'], [2.03, 1.])
+        self.assertEqual(report['worst']['target'], [2., 1.])
+        self.assertEqual(report['hausdorff_mm'], .03)
+        self.assertEqual({f['properties']['direction'] for f in report['features']},
+                         {'missing', 'extra'})
+        self.assertTrue(all('bounds_mm' in f['properties'] for f in report['features']))
