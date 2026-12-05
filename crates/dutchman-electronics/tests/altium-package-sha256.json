@@ -1717,15 +1717,15 @@
   },
   "text-frames-3.PcbDoc/default": {
     "board.step": "f706fb1acda1ccee825e898cced00fceca1643ac704233f2b59451f76dda5a14",
-    "manifest.json": "aa7009348eca016c8a537d99a7d1079218c4dad836e9450a5840daed1ad159c9"
+    "manifest.json": "76d2843e7fbeed4ccf0ce1fc0984ea558db6d53934b9fea89eda6b3d2b4034b1"
   },
   "text-frames-3.PcbDoc/laminate-all-conformal": {
     "board.step": "f706fb1acda1ccee825e898cced00fceca1643ac704233f2b59451f76dda5a14",
-    "manifest.json": "cff81c34b053e2b43bfe250440258f173e46c59dffb752f548f449c0840c1079"
+    "manifest.json": "892074e2fea1d78360fc76e25b7b31ba1f302c0d4c075fda8658e276e1e15a1f"
   },
   "text-frames-3.PcbDoc/laminate-all-flat": {
     "board.step": "f706fb1acda1ccee825e898cced00fceca1643ac704233f2b59451f76dda5a14",
-    "manifest.json": "43b204f76a3d4b07eecf71f1af3956c2174b7e6449d05e4bf9e088344b0500f2"
+    "manifest.json": "413f05502c1ef94e4615c0d1bb72dc4a02d5d926acb6d45b69c3878e0fdadff0"
   },
   "text-frames.PcbDoc/default": {
     "board.step": "da20cd22e00bf04f4f13790beff046cd501886cfcbfbf5ef56c4324d424b9d28",
