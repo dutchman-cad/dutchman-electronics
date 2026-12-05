@@ -31,27 +31,27 @@ copper, solder mask and silkscreen overlay with the Gerber layer of the same X2
 ## Results
 
 We reran the comparison with a fresh output directory and release binary SHA-256
-`0c59144db7a8b1ae660b445c675b6dd0909aff5c5f9dbd65fe76893ae93720de`.
+`a1c0ca9aa2ac06a1fa3862727a248747143a35a974e9e645725e7b7b65ad8ca4`.
 
 18 rows: 7 PASS, 11 FAIL. Both board rows, outer copper, mask and the
 `plane-polygon-connect` plane pass. Every net area difference of copper and
-mask on the X2 set is under 0.17 %.
+mask on the X2 set is under 0.037 %.
 
 | board | reference | layer | Gerber mm² | package mm² | net area diff % | Hausdorff mm | result |
 |---|---|---|---:|---:|---:|---:|---|
 | all-features | X2 set | board top | 1455.946 | 1455.997 | 0.004 | 0.007732 | PASS |
 | all-features | X2 set | board bottom | 1455.946 | 1455.997 | 0.004 | 0.007732 | PASS |
 | all-features | X2 set | copper bottom | 1231.942 | 1231.610 | 0.027 | 0.005004 | PASS |
-| all-features | X2 set | copper inner 1 | 1278.473 | 1276.340 | 0.167 | 0.395404 | FAIL |
-| all-features | X2 set | copper inner 2 | 1270.637 | 1268.526 | 0.166 | 0.395404 | FAIL |
+| all-features | X2 set | copper inner 1 | 1278.473 | 1278.807 | 0.026 | 0.011922 | FAIL |
+| all-features | X2 set | copper inner 2 | 1270.637 | 1271.040 | 0.032 | 0.016054 | FAIL |
 | all-features | X2 set | copper top | 1098.060 | 1097.658 | 0.037 | 0.006813 | PASS |
 | all-features | X2 set | mask bottom | 1362.726 | 1363.070 | 0.025 | 0.004933 | PASS |
 | all-features | X2 set | mask top | 1270.323 | 1270.693 | 0.029 | 0.004933 | PASS |
 | all-features | X2 set | silkscreen bottom | 7.863 | 7.301 | 7.140 | 0.190474 | FAIL |
 | all-features | X2 set | silkscreen top | 43.984 | 42.890 | 2.487 | 0.319506 | FAIL |
-| all-features | all-features.GP1 | copper inner 1 | 1285.610 | 1276.349 | 0.720 | 0.903404 | FAIL |
+| all-features | all-features.GP1 | copper inner 1 | 1285.610 | 1278.815 | 0.529 | 0.718420 | FAIL |
 | all-features | all-features.GP1 | copper inner 1 outside later pads | 1254.409 | 1254.700 | 0.023 | 0.011906 | FAIL |
-| all-features | all-features.GP2 | copper inner 2 | 1278.237 | 1268.528 | 0.760 | 0.903404 | FAIL |
+| all-features | all-features.GP2 | copper inner 2 | 1278.237 | 1271.043 | 0.563 | 0.718420 | FAIL |
 | all-features | all-features.GP2 | copper inner 2 outside later pads | 1248.097 | 1248.445 | 0.028 | 0.011906 | FAIL |
 | plane-polygon-connect | plane-polygon-connect.GP1 | copper inner 1 | 1411.372 | 1411.024 | 0.025 | 0.004358 | PASS |
 | text-frames | text-frames_Legend_Top.gbr | silkscreen top | 25.826 | 25.720 | 0.410 | 0.266263 | FAIL |
@@ -65,14 +65,14 @@ The corrected rows below retain their original measurements for comparison.
 
 | cause | layers | Hausdorff mm | kind |
 |---|---|---:|---|
-| Plane clearance of a slot or square pad hole is drawn round (the slot's length or the square's diagonal). Altium grows the slot by the clearance, and draws a square of side hole + twice the clearance with sharp corners. Pads OCT, RND and SQH. | copper inner 1, 2 | 0.395404 | reader limitation, already named in a package note |
+| Plane clearance of a slot or square pad hole: Altium grows the slot by the clearance, and draws a square of side hole + twice the clearance with sharp corners (pads OCT, RND and SQH). We drew both round. We now clear each in its hole's shape and turn; the inner planes' maximum falls from 0.395404 to 0.011922 and 0.016054 mm, now set by the round cutout's pull-back. | copper inner 1, 2 | 0.016054 | fixed |
 | Rounded board corners: we retain the tangent points through rim annotation so straight edges stay on the board edge. Mask boundary maximum falls from 0.014446 to 0.004933 mm (now set by opening chords). | mask top, bottom | 0.004933 | fixed |
 | Large circles: we refine Altium chords from 0.02 to 0.004975 mm. The 5 mm pad sag was 0.012040 mm, the 5.2 mm mask opening 0.0125 mm and the plane clearance 0.0102 mm; the new drawing bound is 0.005 mm. Outer copper bottom maximum falls from 0.012040 to 0.005004 mm against the polygonized reference. | copper, mask | 0.005004 | fixed overlay chord tolerance |
 | Octagon pads' mask openings: we draw an octagon of the grown size, replacing an outline offset (0.0122 mm difference). Both mask rows now pass at 0.004933 mm overall. | mask top, bottom | 0.004933 | fixed |
 | Round board cutout in a plane: finer chords reduce the maximum outside later pads from 0.016961 to 0.011906 mm; Altium's polygonized pull-back remains different. | copper inner 1, 2 | 0.011906 | residual reference pull-back difference |
 | Altium's stroke fonts (Default, Sans Serif, Serif) are drawn with Hershey letter shapes. The embedded TrueType text agrees. | silkscreen | up to 0.43 | known substitution |
 | Split ink: we retain usable pieces under 0.001 mm². This restores the split pieces at stroke ends previously flattened by 0.010 to 0.015 mm, including (12.75, 17.95); the local difference falls from 0.015000 to 0.003230 mm. The regression checks that the round tip remains covered; stroke-font differences still set the layer maxima. | silkscreen top | 0.010 to 0.015 before | fixed sliver rule |
-| `all-features.GP1` and `.GP2` were exported before pads OCT, RND and SQH were added. With 2 mm windows round those pads removed, the remaining maximum is at the round-cutout pull-back. | GP1, GP2 | 0.903404 | stale reference |
+| `all-features.GP1` and `.GP2` were exported before pads OCT, RND and SQH were added. With 2 mm windows round those pads removed, the remaining maximum is at the round-cutout pull-back. | GP1, GP2 | 0.718420 | stale reference |
 
 One comparison bug was found and fixed: stroking a circle no wider than its pen
 left a pinhole in the reference, which no plot has.
@@ -103,10 +103,9 @@ budget; KiCad and tscircuit keep their existing geometry. Tangent points survive
 rim annotation, octagon openings use the grown dimensions, and usable split ink
 pieces stay even below 0.001 mm². The remaining work is:
 
-1. Clear slot holes in planes as grown slots and square holes as squares
-   (0.395404 mm remaining). Thermal reliefs of such pads on their own net still
-   need a measured board.
-2. Altium stroke font letter shapes (up to 0.43 mm).
+1. Altium stroke font letter shapes (up to 0.43 mm).
+2. Thermal reliefs of slot and square pads on their own net: still round, and
+   no measured board has one.
 3. Measure Altium's polygonized round-cutout pull-back separately: finer chords
    reduce the plane difference from 0.016961 to 0.011906 mm outside later pads,
    but do not yet meet the 0.01 mm limit.

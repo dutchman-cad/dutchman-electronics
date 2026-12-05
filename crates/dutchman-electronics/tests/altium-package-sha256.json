@@ -1,7 +1,7 @@
 {
   "all-features.PcbDoc/default": {
     "board.step": "81f606a14e76a16c5d203a675165cd85a91e952fb9214bc6fcedd20005f1a0d7",
-    "manifest.json": "08f1eef34a59a31e819a2b7a74625354024b8bd6e7a14073562d00629d68ca1a",
+    "manifest.json": "4c1d41a5167967ec035e663a75069be60ab715dd4362e75902f808066d0e44bc",
     "model-1.step": "b0110b7bb9c09b959b6e614ce47f148536fa8f6d675d9beb1ce9723ea625e815",
     "model-10.step": "c7d8ad34db825bc037a385b079be1aa9693a7327b356ba4a49b5e9ac2682a1e5",
     "model-11.step": "62f457f3e96fb822192323405d228388ff20e31fc08de7665c26e6cc8aa868de",
@@ -40,7 +40,7 @@
   },
   "all-features.PcbDoc/laminate-all-conformal": {
     "board.step": "81f606a14e76a16c5d203a675165cd85a91e952fb9214bc6fcedd20005f1a0d7",
-    "manifest.json": "d1643e4d75917417c54ee17da3438dd7485ae58421f2df66df7fcbb626f19507",
+    "manifest.json": "451d95973ff5030d4836f81f7907e602f218ca508d865c053f8fa76409bdd3a0",
     "model-1.step": "b0110b7bb9c09b959b6e614ce47f148536fa8f6d675d9beb1ce9723ea625e815",
     "model-10.step": "c7d8ad34db825bc037a385b079be1aa9693a7327b356ba4a49b5e9ac2682a1e5",
     "model-11.step": "62f457f3e96fb822192323405d228388ff20e31fc08de7665c26e6cc8aa868de",
@@ -79,7 +79,7 @@
   },
   "all-features.PcbDoc/laminate-all-flat": {
     "board.step": "81f606a14e76a16c5d203a675165cd85a91e952fb9214bc6fcedd20005f1a0d7",
-    "manifest.json": "963f9e73d0bc98d53de57f77581fc6f46a53ed5b9de02ed49590841ecf112abd",
+    "manifest.json": "7551c266bd8a80415fbc46770a89f8efe16002c09dd40c4a3b1aaec4b0dfc50f",
     "model-1.step": "b0110b7bb9c09b959b6e614ce47f148536fa8f6d675d9beb1ce9723ea625e815",
     "model-10.step": "c7d8ad34db825bc037a385b079be1aa9693a7327b356ba4a49b5e9ac2682a1e5",
     "model-11.step": "62f457f3e96fb822192323405d228388ff20e31fc08de7665c26e6cc8aa868de",
