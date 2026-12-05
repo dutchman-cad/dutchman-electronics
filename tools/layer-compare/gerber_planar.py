@@ -100,15 +100,15 @@ def read_layer(text):
                 polygon = Polygon(contour)
                 if not polygon.is_valid:
                     # Exporters join a fill's holes to its outline with zero-width
-                    # cut-in lines, so a contour may touch itself; we keep the
-                    # filled polygons and drop the zero-area cut lines.
-                    from shapely.validation import make_valid
-                    fixed = make_valid(polygon)
-                    parts = [g for g in getattr(fixed, 'geoms', [fixed])
-                             if g.geom_type in ('Polygon', 'MultiPolygon')]
-                    if not parts:
+                    # cut-in lines, and QR fills run one contour through shared
+                    # module corners, so a contour may touch itself. A zero-distance
+                    # buffer keeps the enclosed area; on the QR boards it matches
+                    # our package to 0.0002 mm2, where an even/odd linework repair
+                    # loses 5.95 mm2 of modules.
+                    repaired = polygon.buffer(0)
+                    if repaired.is_empty or not repaired.is_valid:
                         raise ValueError('invalid region contour')
-                    polygon = unary_union(parts)
+                    polygon = repaired
                 shape = shape.symmetric_difference(polygon)
             emit(shape)
             region = None
@@ -151,7 +151,7 @@ def read_layer(text):
 
 
 def reference_layers(folder, caps):
-    """We clip copper/mask to the board and ink to the remaining mask coat."""
+    """We clip copper, mask and ink to the drilled board cap."""
     result = {}
     for path in sorted(folder.iterdir()):
         if path.suffix == '.gbrjob':
@@ -171,12 +171,7 @@ def reference_layers(folder, caps):
         raw = read_layer(text)
         domain = caps[side]
         result[key] = domain.difference(raw) if kind == 'mask' else raw.intersection(domain)
-    # An omitted mask export has no openings, just like an empty mask file.
-    # Keep the full drilled cap so ink on that side remains visible.
-    for side, domain in caps.items():
-        result.setdefault(('mask', side, 0), domain)
-    for key in list(result):
-        if key[0] == 'silkscreen':
-            mask = result[('mask', key[1], 0)]
-            result[key] = result[key].intersection(mask)
+    # KiCad's STEP clips ink at the board edge and cuts it at every drill, even
+    # under tented mask, but mask openings leave it whole; the drilled cap above
+    # applies exactly those cuts.
     return result

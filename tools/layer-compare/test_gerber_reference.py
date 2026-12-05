@@ -174,35 +174,24 @@ class DirectPolygonTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unsupported Gerber command'):
             self.read('G02*')
 
-    def test_silk_clipped_to_mask_not_copper(self):
+    def test_ink_cut_by_drills_and_edge_not_mask_openings(self):
         import tempfile
         import gerber_planar
-        from shapely.geometry import box
+        from shapely.geometry import Point, box
+        cap = box(-5, -5, 5, 5).difference(Point(0, 0).buffer(.5, 256))
+        ink = self.read('%ADD10C,4*%D10*X0Y0D03*X5000000Y0D03*')
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             for name, role, drawing in [
                 ('mask', 'Soldermask', '%ADD10C,2*%D10*X0Y0D03*'),
-                ('ink', 'Legend', '%ADD10C,4*%D10*X0Y0D03*')]:
+                ('ink', 'Legend', '%ADD10C,4*%D10*X0Y0D03*X5000000Y0D03*')]:
                 (folder / name).write_text(self.HEADER + '%TF.FileFunction,' + role +
                                           ',Top*%' + drawing + 'M02*')
-            result = gerber_planar.reference_layers(folder, {'top': box(-5, -5, 5, 5)})
-            self.assertEqual(len(result['silkscreen', 'top', 0].interiors), 1)
-            self.assertAlmostEqual(result['silkscreen', 'top', 0].area,
-                                   self.read('%ADD10C,4*%D10*X0Y0D03*').area -
-                                   self.read('%ADD10C,2*%D10*X0Y0D03*').area)
-
-    def test_missing_and_empty_masks_keep_ink(self):
-        import tempfile
-        import gerber_planar
-        from shapely.geometry import box
-        with tempfile.TemporaryDirectory() as folder:
-            folder = Path(folder)
-            ink = self.HEADER + '%TF.FileFunction,Legend,Top*%' + '%ADD10C,2*%D10*X0Y0D03*M02*'
-            (folder / 'ink').write_text(ink)
-            caps = {'top': box(-5, -5, 5, 5), 'bottom': box(-5, -5, 5, 5)}
-            missing = gerber_planar.reference_layers(folder, caps)
-            (folder / 'mask').write_text(self.HEADER + '%TF.FileFunction,Soldermask,Top*%M02*')
-            empty = gerber_planar.reference_layers(folder, caps)
-            for result in (missing, empty):
-                self.assertTrue(result['mask', 'top', 0].equals(caps['top']))
-                self.assertTrue(result['silkscreen', 'top', 0].equals(self.read('%ADD10C,2*%D10*X0Y0D03*')))
+            with_mask = gerber_planar.reference_layers(folder, {'top': cap})
+            (folder / 'mask').unlink()
+            without_mask = gerber_planar.reference_layers(folder, {'top': cap})
+        expected = ink.intersection(cap)
+        for result in (with_mask, without_mask):
+            self.assertAlmostEqual(result['silkscreen', 'top', 0].area, expected.area)
+            self.assertTrue(result['silkscreen', 'top', 0].symmetric_difference(expected).area < 1e-9)
+        self.assertNotIn(('mask', 'top', 0), without_mask)
