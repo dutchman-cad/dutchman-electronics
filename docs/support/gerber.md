@@ -1,0 +1,25 @@
+# Gerber support
+
+We read a board's fab outputs, from one folder or from a ZIP of them, as listed in
+[our format table](../../README.md#formats): Gerber X2 layer files, the Gerber job file when
+there is one, Excellon (XNC) drill files, and Gerber X3 component layers. See the
+[label definitions](README.md). Everything the reader knows comes from Ucamco's published
+specifications and from our own exports; the [sources page][sources] says which section gave
+what. We compare against the boards those exports were made from (KiCad 10.0.8 and Altium
+Designer 26.12.2). That comparison is not a guarantee for an untested set.
+
+| Feature | Status | What we read, and how close it is |
+|---|---|---|
+| Copper, solder mask and silkscreen | Approximated | We draw each layer's image (dark and clear objects, negative layers, blocks and step and repeat). The [cross-check][cross] compares every face with the board's own reader: a test tolerance of 0.02 mm mean outline distance (0.04 mm for Altium's silkscreen). |
+| Outline, holes and slots | Read exactly | The profile gives the outline and cutouts; the drill files give round holes and slots, plated or not, with their layer spans. A square hole needs an X2 drill file's square flash. See the [set tests][sets]. |
+| Stack-up, thickness, finish and colors | Approximated | From the job file. Without a complete stack-up, copper layers are spread evenly through the board, and a note says so. |
+| Parts from X3 component layers | Read exactly | Designator, footprint, value, side, place and rotation of each `ComponentMain` flash. The [placement tests][placements] check them against the KiCad board within 0.001 mm, bottom-side rotations included. There are no 3D models: a part whose SMD pads make a known package gets a [standard body](../../README.md#standard-bodies), sized by its `.CHgt` height when the file gives one. A part with a through-hole pad, or a pad drawn other than as a plain SMD flash, keeps all its pads as plain copper and gets no standard body; a note names it. |
+| Other component attributes (`.CMfr`, `.CMPN`, `.CMnt`, `.CLbN`, supplier, package, ...) | Noted and left out | One note per attribute name counts the parts carrying it (the first 64 names; one more note counts the rest). |
+| Component outlines, pins and embedded-component layers | Noted and left out | They are not placements; a note says so. |
+| Plain pick-and-place files (`.pos`, `.csv`) | Not read | They have no published specification. |
+| Paste, drill maps and drawings | Noted and left out | Not part of the board model. |
+
+[sources]: ../gerber-sources.md
+[cross]: ../../crates/dutchman-electronics/tests/gerber_cross_check.rs
+[sets]: ../../crates/gerber/tests/sets.rs
+[placements]: ../../crates/dutchman-electronics/tests/gerber_cross_check.rs

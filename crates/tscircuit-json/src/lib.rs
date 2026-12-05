@@ -674,6 +674,7 @@ impl Reader {
                                 .unwrap_or_default()
                                 .to_string(),
                             fitted: true,
+                            height: None,
                             comment: String::new(),
                         }),
                         None => self.bad(kind),

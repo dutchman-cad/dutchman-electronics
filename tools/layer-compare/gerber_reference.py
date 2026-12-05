@@ -26,6 +26,18 @@ def export_command(cli, board, output):
             '-o', str(output.resolve()) + os.sep, str(board.resolve())]
 
 
+def prepare_export(cli, board, work):
+    """We copy the board without dimensions and return its export command and folder.
+
+    A fresh folder prevents stale layers from entering the Gerber set.
+    """
+    fab = work / 'gerbers'
+    fab.mkdir(exist_ok=False)
+    plot_board = work / board.name
+    plot_board.write_text(without_dimensions(board.read_text()))
+    return export_command(cli, plot_board, fab), fab
+
+
 def selected_rows(result, control=False):
     return [row for row in result['rows'] if control or
             row.get('ref_invalid_solids') or row.get('ref_invalid_faces', 0)]
@@ -88,9 +100,11 @@ def add_reference(result, package, gerber_folder, control=False):
     differences = package.parent / 'gerber-differences'
     differences.mkdir(exist_ok=True)
     for row in selected_rows(result, control):
-        kind, side = row['layer'].split()
+        kind, side = row['layer'].split()[:2]
         if side not in ('top', 'bottom'):
-            raise ValueError(f'unsupported Gerber comparison layer: {row["layer"]}')
+            row['gerber_reference'] = dict(
+                result='ERROR', error=f'unsupported Gerber comparison layer: {row["layer"]}')
+            continue
         key = (kind, side, 0)
         domain = top if side == 'top' else bottom
         a = refs.get(key, GeometryCollection())
@@ -132,18 +146,14 @@ def run(module, output, cli='kicad-cli'):
         work = output / board.stem
         work.mkdir(parents=True, exist_ok=True)
         package, reference = work / 'package', work / 'reference.step'
-        fab = work / 'gerbers'
-        plot_board = work / board.name
-        # A fresh folder prevents stale layers from entering the Gerber set.
         result = dict(board=board.stem, rows=[])
         try:
-            fab.mkdir(exist_ok=False)
-            plot_board.write_text(without_dimensions(board.read_text()))
+            gerber_command, fab = prepare_export(cli, board, work)
             commands = [
                 [str(module.resolve()), 'read', str(board), '--out', str(package),
                  '--json', '--copper', 'all', '--accept-overlay', 'laminate'],
                 kicad_fixtures.export_command(cli, board, reference),
-                export_command(cli, plot_board, fab),
+                gerber_command,
             ]
             for index, command in enumerate(commands):
                 record_command(command, work / f'command-{index}.json', env)

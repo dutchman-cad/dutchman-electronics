@@ -1,7 +1,7 @@
 //! A set of fab files (one board's Gerber layers, drill files and job file) made into one
 //! [`Board`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use board_model::{
     Appearance, Board, Color, Contour, CopperItem, Graphic, Hole, Layer, LayerKind, MaskOpening,
@@ -9,6 +9,7 @@ use board_model::{
     SurfaceFinish,
 };
 
+use crate::component;
 use crate::drill::{self, DrillFile, PlatingSource};
 use crate::job::{self, Job};
 use crate::layer::{self, LayerFile, Object, Path, RectangleFlash};
@@ -40,6 +41,12 @@ enum Role {
     Mask(Side),
     Legend(Side),
     Profile,
+    /// A Gerber X3 component layer (`Component,L<p>,(Top|Bot)`, Layer Format 5.6.3): the parts on
+    /// the given side of copper layer `layer`.
+    Component {
+        layer: u32,
+        side: Side,
+    },
     /// An X2 drill or rout file, `Plated` or `NonPlated`: read only for its square flashes, which
     /// tell a square hole from the round tool the drill files give it.
     Drill {
@@ -56,6 +63,9 @@ impl Role {
             Role::Mask(s) => Some(format!("{} solder mask", side_name(*s))),
             Role::Legend(s) => Some(format!("{} legend", side_name(*s))),
             Role::Profile => Some("profile".into()),
+            Role::Component { layer, side } => {
+                Some(format!("{} component layer L{layer}", side_name(*side)))
+            }
             Role::Drill { .. } | Role::Unused(_) => None,
         }
     }
@@ -96,6 +106,14 @@ fn role(function: &[String]) -> Option<Role> {
         "soldermask" => Role::Mask(side_of(function.get(1))?),
         "legend" => Role::Legend(side_of(function.get(1))?),
         "profile" => Role::Profile,
+        "component" => Role::Component {
+            layer: function
+                .get(1)
+                .and_then(|l| l.strip_prefix(['L', 'l']))
+                .and_then(|n| n.parse().ok())
+                .filter(|n| *n >= 1)?,
+            side: side_of(function.get(2))?,
+        },
         "paste" | "solderpaste" => Role::Unused("paste".into()),
         "plated" => Role::Drill { plated: true },
         "nonplated" => Role::Drill { plated: false },
@@ -150,10 +168,17 @@ pub(crate) fn states_function(head: &[u8]) -> bool {
     String::from_utf8_lossy(head).contains("%TF.FileFunction")
 }
 
-struct Notes(Vec<Note>);
+#[derive(Default)]
+pub(crate) struct Notes(Vec<Note>);
 
 impl Notes {
-    fn add(&mut self, severity: Severity, message: String) {
+    /// The notes so far, for tests.
+    #[cfg(test)]
+    pub(crate) fn list(&self) -> &[Note] {
+        &self.0
+    }
+
+    pub(crate) fn add(&mut self, severity: Severity, message: String) {
         if !self.0.iter().any(|n| n.message == message) {
             self.0.push(Note { severity, message });
         }
@@ -398,10 +423,21 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         })
         .max()
         .unwrap_or(0);
-    let count = job
-        .and_then(|(_, j)| j.layer_number)
-        .unwrap_or(0)
-        .max(highest);
+    // Without the job file's layer count, the component layers also say how many copper layers
+    // there are at least: the bottom one's parts sit on the bottom copper layer, whose file may
+    // be missing.
+    let highest_component = by_role
+        .values()
+        .filter_map(|(r, _, _)| match r {
+            Role::Component { layer, .. } => Some(*layer),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let count = match job.and_then(|(_, j)| j.layer_number) {
+        Some(n) => n.max(highest),
+        None => highest.max(highest_component),
+    };
     if count > 1000 {
         return Err(ReadError::Invalid(format!("{count} copper layers")));
     }
@@ -480,6 +516,42 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         holes: board.outline.cutouts.clone(),
     });
 
+    // The parts of the component layers, before the copper: their pads are taken from it.
+    let mut tally = component::Tally::default();
+    let mut owners: BTreeMap<u32, BTreeSet<String>> = BTreeMap::new();
+    for (role, name, file) in by_role.values() {
+        let Role::Component { layer, side } = role else {
+            continue;
+        };
+        for w in &file.warnings {
+            notes.add(Severity::Warning, format!("{name}: {w}"));
+        }
+        let outer = match side {
+            Side::Top => *layer == 1,
+            Side::Bottom => *layer == count,
+        };
+        if !outer {
+            notes.add(
+                Severity::Dropped,
+                format!(
+                    "{name}: its parts sit on the {} of copper layer L{layer}, inside the board \
+                     (embedded components), which the board model cannot place; left out",
+                    side_name(*side)
+                ),
+            );
+            continue;
+        }
+        let parts = component::read(name, *side, file, &mut tally);
+        owners
+            .entry(*layer)
+            .or_default()
+            .extend(parts.iter().map(|p| p.designator.clone()));
+        board.components.extend(parts);
+    }
+    component::notes(&tally, &board.components, &mut notes);
+    let mut refused_pads: Vec<String> = Vec::new();
+    let mut pad_checks_over: Vec<String> = Vec::new();
+
     for (key, (role, name, file)) in &by_role {
         let negative = file
             .polarity
@@ -491,9 +563,41 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         let want_image = match role {
             Role::Mask(_) => negative,
             Role::Copper { .. } | Role::Legend(_) => !negative,
-            Role::Profile | Role::Drill { .. } | Role::Unused(_) => continue,
+            Role::Profile | Role::Component { .. } | Role::Drill { .. } | Role::Unused(_) => {
+                continue
+            }
         };
-        let areas = match areas_of(&file.objects, want_image, board_area.as_ref()) {
+        // A copper layer's pads of the component layers' parts become pads of their own.
+        let pads = match (role, want_image) {
+            (Role::Copper { number, .. }, true) => {
+                match (owners.get(number), copper_index.get(number)) {
+                    (Some(owners), Some(&layer)) => {
+                        let taken = component::pads(file, layer, owners);
+                        refused_pads.extend(taken.refused);
+                        if taken.over_limit {
+                            pad_checks_over.push(name.to_string());
+                        }
+                        taken.pads
+                    }
+                    _ => BTreeMap::new(),
+                }
+            }
+            _ => BTreeMap::new(),
+        };
+        let rest: Vec<Object>;
+        let objects = if pads.is_empty() {
+            file.objects.as_slice()
+        } else {
+            rest = file
+                .objects
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !pads.contains_key(i))
+                .map(|(_, o)| o.clone())
+                .collect();
+            rest.as_slice()
+        };
+        let areas = match areas_of(objects, want_image, board_area.as_ref()) {
             Ok(Some(a)) => a,
             Ok(None) => {
                 notes.add(
@@ -525,6 +629,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                         holes: a.holes,
                     });
                 }
+                board.copper.extend(pads.into_values());
             }
             Role::Legend(side) => {
                 let layer = board.layers.len();
@@ -558,9 +663,11 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                     });
                 }
             }
-            Role::Profile | Role::Drill { .. } | Role::Unused(_) => {}
+            Role::Profile | Role::Component { .. } | Role::Drill { .. } | Role::Unused(_) => {}
         }
     }
+
+    component::pad_notes(&refused_pads, &pad_checks_over, &mut notes);
 
     holes(
         &mut board,
@@ -1054,9 +1161,10 @@ fn holes(
                     squares.hole(h.at, h.diameter, plated, file.resolution),
                 ),
             };
-            // Through drills use hole-only pads so every face is cut independently
-            // of via tenting. Only a partial-depth drill needs the via span.
-            if plated && hole.is_round() && span.is_some() {
+            // A round plated drill is a via when its tool says so, or when it stops short of
+            // a face (it needs the via's span); every other drill is a hole-only pad. The
+            // two have different plated bores, as in a KiCad board's vias and pads.
+            if plated && hole.is_round() && (h.via || span.is_some()) {
                 // A drill is an open hole: its copper ring and any mask opening are drawn by the
                 // layer files. Keep automatic openings off: a tented blind via must not
                 // acquire an opening that the mask image never drew.

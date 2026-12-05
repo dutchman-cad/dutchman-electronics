@@ -1839,6 +1839,7 @@ impl Reader {
             source_kind: String::new(),
             comment,
             fitted,
+            height: None,
         });
     }
 
