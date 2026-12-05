@@ -10,7 +10,14 @@ def outlines(text):
     """Return (macro name, closed point list) for literal outline primitives."""
     result = []
     for name, body in re.findall(r'%AM([^*]+)\*(.*?)%', text, re.S):
-        for primitive in body.split('*'):
+        # KiCad passes the rotation as $1; one value used by every aperture of
+        # the macro is substituted, anything else is refused.
+        uses = set(re.findall(r'%ADD\d+' + re.escape(name) + r',([^*]*)\*%', text))
+        if '$1' in body:
+            if len(uses) != 1:
+                raise ValueError('macro parameter used with several values')
+            body = body.replace('$1', uses.pop())
+        for primitive in body.replace('\n', '').split('*'):
             fields = primitive.strip().split(',')
             if fields[0] != '4':
                 continue

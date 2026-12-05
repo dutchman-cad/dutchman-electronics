@@ -22,3 +22,11 @@ class MacroMeasurementTests(unittest.TestCase):
         outer = [(2,0),(0,2),(-2,0),(0,-2),(2,0)]
         inner = [(1,0),(0,-1),(-1,0),(0,1),(1,0)]
         self.assertEqual(signed_area(outer+inner+[outer[0]]), 6)
+
+    def test_rotation_parameter_of_its_aperture(self):
+        text = ('%AMpad*4,1,4,1,0,0,1,-1,0,0,-1,1,0,$1*%\n'
+                '%ADD10pad,0.000000*%\n')
+        name, points = outlines(text)[0]
+        self.assertEqual(signed_area(points), 2)
+        with self.assertRaises(ValueError):
+            outlines(text + '%ADD11pad,90.000000*%\n')
