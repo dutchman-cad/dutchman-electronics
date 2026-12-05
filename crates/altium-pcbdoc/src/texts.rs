@@ -289,6 +289,37 @@ fn stroke_font(byte: Option<u8>, unknown: &mut usize) -> StrokeFont {
     }
 }
 
+/// The layer byte of each text of `/Texts6/Data` that is shown (as [`read`] frames and filters
+/// them, without reading the text itself), for the `layers` listing. Stops at an unknown record
+/// type, as [`read`] does.
+pub(crate) fn shown_layers(data: &[u8], components: &Components) -> Result<Vec<u8>, String> {
+    let mut found = Vec::new();
+    let mut at = 0usize;
+    let mut count = 0usize;
+    while at < data.len() {
+        count += 1;
+        if count > MAX_RECORDS {
+            return Err(format!("/Texts6/Data has more than {MAX_RECORDS} records"));
+        }
+        if data.get(at).copied() != Some(TEXT_RECORD) {
+            break;
+        }
+        let len_at = at.checked_add(1).ok_or("/Texts6/Data: out of range")?;
+        let len = read_u32(data, len_at).ok_or("/Texts6/Data: length cut short")?;
+        let (start, end) = span(len_at, 4, len, data.len())
+            .ok_or("/Texts6/Data: record is longer than the stream")?;
+        let body = data.get(start..end).ok_or("/Texts6/Data: out of range")?;
+        let text_len = read_u32(data, end).ok_or("/Texts6/Data: text length cut short")?;
+        let (_, text_end) = span(end, 4, text_len, data.len())
+            .ok_or("/Texts6/Data: text is longer than the stream")?;
+        at = text_end;
+        if let (true, Some(&layer)) = (visible(body, components), body.first()) {
+            found.push(layer);
+        }
+    }
+    Ok(found)
+}
+
 /// False for a component's designator or comment text that its component hides.
 fn visible(body: &[u8], components: &Components) -> bool {
     let Some(index) = read_u16(body, COMPONENT_AT).filter(|&c| c != NO_COMPONENT) else {

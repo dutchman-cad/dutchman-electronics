@@ -17,6 +17,9 @@
 //! A Gerber set is read from its folder (give the job file or a layer file) or from a ZIP of fab
 //! outputs; `--entry NAME` picks the file inside the ZIP to enter the set by when the ZIP holds
 //! more than one candidate (several job files, or several boards' layer files).
+//! `layers <file> [--board NAME] [--json]` lists every layer an Altium or KiCad board defines:
+//! its name as `--layer` takes it, what `read` draws it as with no mapping, its side, kind and
+//! pair, and how many lines, arcs, areas, texts and pads lie on it.
 //! For people: `formats`, `streams <file>` and
 //! `privacy-check <file> [--watch WORD]... [--all-text]`.
 
@@ -45,6 +48,7 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
                                 [--bodies file|standard|none] [--mask conformal|flat] [--variant NAME]
                                 [--tscircuit-mode follow-build|build] [--no-downloads]
                                 [--accept-overlay laminate]... [--entry NAME]
+       dutchman-electronics layers <board.PcbDoc|board.kicad_pcb|project.PrjPcb> [--board NAME] [--json]
        dutchman-electronics --version
        dutchman-electronics formats
        dutchman-electronics streams <board.PcbDoc>
@@ -427,6 +431,123 @@ fn read(args: &ReadArgs) -> ExitCode {
     }
 }
 
+/// What `layers` was asked for: the file, `--board` and `--json`.
+#[derive(Debug, Default, PartialEq)]
+struct LayersArgs {
+    path: String,
+    board: Option<String>,
+    json: bool,
+}
+
+/// Parses the words after `layers`, or says what is wrong.
+fn layers_args(words: &[&str]) -> Result<LayersArgs, String> {
+    let mut args = LayersArgs::default();
+    let mut path = None;
+    let mut rest = words.iter();
+    while let Some(word) = rest.next() {
+        match *word {
+            "--json" => args.json = true,
+            "--board" => {
+                args.board = Some(rest.next().ok_or("--board needs a name")?.to_string());
+            }
+            flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
+            file if path.is_none() => path = Some(file.to_string()),
+            extra => return Err(format!("unexpected {extra}")),
+        }
+    }
+    args.path = path.ok_or("layers needs a file")?;
+    Ok(args)
+}
+
+/// The human form of a `layers` listing: a header, then one aligned line per layer.
+fn layers_table(listed: &[board_model::LayerListing]) -> Vec<String> {
+    let side = |s: Option<board_model::Side>| match s {
+        Some(board_model::Side::Top) => "top",
+        Some(board_model::Side::Bottom) => "bottom",
+        None => "-",
+    };
+    let rows: Vec<[String; 9]> = listed
+        .iter()
+        .map(|l| {
+            let mut about: Vec<String> = Vec::new();
+            if let Some(kind) = &l.kind {
+                about.push(kind.clone());
+            }
+            if let Some(pair) = &l.pair {
+                about.push(format!("pair {pair}"));
+            }
+            if let Some(user) = &l.user_name {
+                about.push(format!("\"{user}\""));
+            }
+            [
+                l.name.clone(),
+                l.drawn_as.name(),
+                side(l.side).to_string(),
+                l.counts.lines.to_string(),
+                l.counts.arcs.to_string(),
+                l.counts.areas.to_string(),
+                l.counts.texts.to_string(),
+                l.counts.pads.to_string(),
+                about.join(", "),
+            ]
+        })
+        .collect();
+    let header = [
+        "LAYER", "DRAWN AS", "SIDE", "LINES", "ARCS", "AREAS", "TEXTS", "PADS", "KIND",
+    ]
+    .map(str::to_string);
+    let mut widths = [0usize; 9];
+    for row in std::iter::once(&header).chain(&rows) {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    std::iter::once(&header)
+        .chain(&rows)
+        .map(|row| {
+            let mut line = String::new();
+            for (i, (cell, width)) in row.iter().zip(widths).enumerate() {
+                let pad = width.saturating_sub(cell.chars().count());
+                // Names and words to the left, counts to the right.
+                if (3..8).contains(&i) {
+                    line.push_str(&" ".repeat(pad));
+                    line.push_str(cell);
+                } else {
+                    line.push_str(cell);
+                    line.push_str(&" ".repeat(pad));
+                }
+                line.push_str("  ");
+            }
+            line.trim_end().to_string()
+        })
+        .collect()
+}
+
+/// Lists the layers of a board file, or of the board of an Altium project.
+fn layers(args: &LayersArgs) -> ExitCode {
+    let listed = dutchman_electronics::package::list_layers(
+        std::path::Path::new(&args.path),
+        args.board.as_deref(),
+    );
+    match (listed, args.json) {
+        (Ok((format, listed)), true) => print_json(&module::layers(format, &listed)),
+        (Ok((_, listed)), false) => {
+            for line in layers_table(&listed) {
+                println!("{line}");
+            }
+            ExitCode::SUCCESS
+        }
+        (Err(e), true) => {
+            let _ = print_json(&module::error(module::LAYERS_SCHEMA, &e));
+            ExitCode::FAILURE
+        }
+        (Err(e), false) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -441,6 +562,13 @@ fn main() -> ExitCode {
         ["detect", path, "--json"] | ["detect", "--json", path] => detect(path, true),
         ["read", rest @ ..] => match read_args(rest) {
             Ok(args) => read(&args),
+            Err(e) => {
+                eprintln!("{e}\n{USAGE}");
+                ExitCode::from(2)
+            }
+        },
+        ["layers", rest @ ..] => match layers_args(rest) {
+            Ok(args) => layers(&args),
             Err(e) => {
                 eprintln!("{e}\n{USAGE}");
                 ExitCode::from(2)
@@ -725,6 +853,69 @@ mod layer_file_tests {
         assert_eq!(
             args.layer_map.0[2],
             ("User.1".into(), "silkscreen-bottom".into())
+        );
+    }
+}
+
+#[cfg(test)]
+mod layers_command_tests {
+    use super::*;
+    use board_model::{DrawnAs, LayerCounts, LayerListing, Side};
+
+    #[test]
+    fn layers_takes_a_file_a_board_and_json_in_any_order() {
+        assert_eq!(
+            layers_args(&["--json", "p.PrjPcb", "--board", "b2"]),
+            Ok(LayersArgs {
+                path: "p.PrjPcb".into(),
+                board: Some("b2".into()),
+                json: true,
+            })
+        );
+        for words in [
+            &[][..],
+            &["a", "b"],
+            &["a", "--board"],
+            &["a", "--out", "d"],
+        ] {
+            assert!(layers_args(words).is_err(), "{words:?}");
+        }
+        assert!(USAGE.contains("layers <board.PcbDoc|board.kicad_pcb|project.PrjPcb>"));
+    }
+
+    #[test]
+    fn the_table_aligns_its_columns() {
+        let listed = [
+            LayerListing {
+                name: "Top Courtyard".into(),
+                drawn_as: DrawnAs::LeftOut,
+                side: Some(Side::Top),
+                kind: Some("courtyard".into()),
+                pair: Some("Bottom Courtyard".into()),
+                user_name: None,
+                counts: LayerCounts {
+                    lines: 12,
+                    ..LayerCounts::default()
+                },
+            },
+            LayerListing {
+                name: "F.SilkS".into(),
+                drawn_as: DrawnAs::Silkscreen(Some(Side::Top)),
+                side: Some(Side::Top),
+                kind: Some("user".into()),
+                pair: None,
+                user_name: Some("F.Silkscreen".into()),
+                counts: LayerCounts::default(),
+            },
+        ];
+        let lines = layers_table(&listed);
+        assert_eq!(
+            lines,
+            [
+                "LAYER          DRAWN AS        SIDE  LINES  ARCS  AREAS  TEXTS  PADS  KIND",
+                "Top Courtyard  left-out        top      12     0      0      0     0  courtyard, pair Bottom Courtyard",
+                "F.SilkS        silkscreen-top  top       0     0      0      0     0  user, \"F.Silkscreen\"",
+            ]
         );
     }
 }
