@@ -1054,9 +1054,10 @@ fn holes(
                     squares.hole(h.at, h.diameter, plated, file.resolution),
                 ),
             };
-            // Through drills use hole-only pads so every face is cut independently
-            // of via tenting. Only a partial-depth drill needs the via span.
-            if plated && hole.is_round() && span.is_some() {
+            // A round plated drill is a via when its tool says so, or when it stops short of
+            // a face (it needs the via's span); every other drill is a hole-only pad. The
+            // two have different plated bores, as in a KiCad board's vias and pads.
+            if plated && hole.is_round() && (h.via || span.is_some()) {
                 // A drill is an open hole: its copper ring and any mask opening are drawn by the
                 // layer files. Keep automatic openings off: a tented blind via must not
                 // acquire an opening that the mask image never drew.

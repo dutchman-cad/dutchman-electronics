@@ -357,6 +357,35 @@ fn routed_slots_are_the_same_slots() {
     check_slots(&out);
 }
 
+// Original hand-written CC0 Excellon snippet; the profile/layers are our CC0 fixture.
+#[test]
+fn a_through_via_drill_is_a_via_and_a_component_drill_a_pad() {
+    let mut files = folder("kicad-oval-drills");
+    files.retain(|f| !f.name.ends_with(".drl"));
+    files.push(SetFile { name: "mixed.drl".into(), bytes: b"M48\n; #@! TF.FileFunction,MixedPlating,1,2\nMETRIC\n; #@! TA.AperFunction,Plated,PTH,ViaDrill\nT1C0.4\n; #@! TA.AperFunction,Plated,PTH,ComponentDrill\nT2C0.8\n%\nT1\nX110.0Y-110.0\nT2\nX120.0Y-110.0\nM30\n".to_vec() });
+    let out = read_files("vias", "k10-oval-drills-job.gbrjob", files);
+    let drilled: Vec<(bool, f64)> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via {
+                drill,
+                layers: None,
+                tented: [Some(true), Some(true)],
+                ..
+            } => Some((true, *drill)),
+            CopperItem::PolygonPad {
+                hole: Some(Hole::Round { diameter }),
+                plated: true,
+                ..
+            } => Some((false, *diameter)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(drilled, vec![(true, 0.4), (false, 0.8)]);
+}
+
 // Original hand-written CC0 Excellon snippets; the profile/layers are our CC0 fixture.
 #[test]
 fn mixed_drill_tools_reach_the_board_and_unknown_tools_are_not_guessed() {
