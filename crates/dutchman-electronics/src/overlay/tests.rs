@@ -6352,46 +6352,129 @@ fn gerber_mask_circle_keeps_fabrication_precision() {
     assert!((area(named(&list, "Solder mask top")) - expected).abs() < 0.01);
 }
 
-#[test]
-fn gerber_drills_cut_copper_and_laminate_without_replotting_mask_or_ink() {
+/// Original hand-written CC0 geometry: a hole-only drill pad, as a Gerber set gives it.
+fn drill_pad(at: Point, hole: board_model::Hole, plated: bool) -> CopperItem {
+    CopperItem::PolygonPad {
+        layer: 2,
+        at,
+        shapes: vec![],
+        bottom: None,
+        inner: vec![],
+        hole: Some(hole),
+        plated,
+        owner: None,
+        tented: [Some(true); 2],
+        mask_expansion: [None; 2],
+    }
+}
+
+/// Copper and legend ink as plotted over 8..12 mm, drilled by `drills`, on a 20 x 20 board.
+fn gerber_drilled(drills: Vec<CopperItem>) -> Vec<Value> {
+    let mut copper = vec![CopperItem::Region {
+        layer: 0,
+        contour: square(8.0, 8.0, 12.0, 12.0),
+        holes: vec![],
+    }];
+    copper.extend(drills);
     let mut b = board(
-        vec![
-            CopperItem::PolygonPad {
-                layer: 2,
-                at: p(10.0, 10.0),
-                shapes: vec![],
-                bottom: None,
-                inner: vec![],
-                hole: Some(board_model::Hole::Round { diameter: 1.0 }),
-                plated: true,
-                owner: None,
-                tented: [Some(true); 2],
-                mask_expansion: [None; 2],
-            },
-            CopperItem::Region {
-                layer: 0,
-                contour: square(8.0, 8.0, 12.0, 12.0),
-                holes: vec![],
-            },
-        ],
+        copper,
         vec![Graphic::Area {
             layer: 3,
-            contour: square(9.8, 9.8, 10.2, 10.2),
+            contour: square(8.0, 8.0, 12.0, 12.0),
+            holes: vec![],
+            owner: None,
+        }],
+    );
+    b.outline.outer = square(0.0, 0.0, 20.0, 20.0);
+    gerber_overlays(&b, &[], 1.6, "Board", Copper::Outer, Mask::Flat).0
+}
+
+/// The areas of the top copper, silkscreen, laminate and mask, against what the drills take
+/// from the 16 mm2 of artwork, the 400 mm2 face and the closed mask.
+fn assert_gerber_drilled(list: &[Value], bore: f64, drill: f64) {
+    for (name, want) in [
+        ("Copper top", 16.0 - bore),
+        ("Silkscreen top", 16.0 - drill),
+        ("Laminate top", 400.0 - drill),
+        ("Solder mask top", 400.0),
+    ] {
+        let found = area(named(list, name));
+        assert!((found - want).abs() < 0.002, "{name}: {found}, want {want}");
+    }
+}
+
+fn disc(diameter: f64) -> f64 {
+    std::f64::consts::PI * diameter * diameter / 4.0
+}
+
+#[test]
+fn gerber_drills_cut_laminate_and_ink_at_the_drill_and_plated_copper_at_the_bore() {
+    let hole = board_model::Hole::Round { diameter: 0.8 };
+    let list = gerber_drilled(vec![drill_pad(p(10.0, 10.0), hole, true)]);
+    // 25 micrometers of lining on every side.
+    assert_gerber_drilled(&list, disc(0.75), disc(0.8));
+}
+
+#[test]
+fn gerber_unplated_drills_cut_copper_at_the_drill() {
+    let hole = board_model::Hole::Round { diameter: 1.0 };
+    let list = gerber_drilled(vec![drill_pad(p(10.0, 10.0), hole, false)]);
+    assert_gerber_drilled(&list, disc(1.0), disc(1.0));
+}
+
+#[test]
+fn gerber_plated_slots_keep_their_lining_and_lose_all_ink() {
+    let hole = board_model::Hole::Slot {
+        width: 0.8,
+        length: 1.84,
+        rotation_deg: 30.0,
+    };
+    let list = gerber_drilled(vec![drill_pad(p(10.0, 10.0), hole, true)]);
+    assert_gerber_drilled(&list, disc(0.75) + 0.75 * 1.04, disc(0.8) + 0.8 * 1.04);
+}
+
+#[test]
+fn gerber_tented_vias_have_the_via_bore_and_no_ink() {
+    let list = gerber_drilled(vec![CopperItem::Via {
+        at: p(10.0, 10.0),
+        diameter: 0.4,
+        drill: 0.4,
+        tented: [Some(true); 2],
+        mask_expansion: [Some(0.0); 2],
+        layers: None,
+    }]);
+    assert_gerber_drilled(&list, disc(0.374508), disc(0.4));
+}
+
+#[test]
+fn gerber_ink_left_beside_a_drill_stays_however_small() {
+    // 0.02 x 0.03 mm of this ink lies outside the 0.8 mm drill's top.
+    let hole = board_model::Hole::Round { diameter: 0.8 };
+    let mut b = board(
+        vec![drill_pad(p(10.0, 10.0), hole, false)],
+        vec![Graphic::Area {
+            layer: 3,
+            contour: square(9.99, 10.2, 10.01, 10.43),
             holes: vec![],
             owner: None,
         }],
     );
     b.outline.outer = square(0.0, 0.0, 20.0, 20.0);
     let (list, _) = gerber_overlays(&b, &[], 1.6, "Board", Copper::Outer, Mask::Flat);
-    assert!((area(named(&list, "Solder mask top")) - 400.0).abs() < 0.001);
-    assert!((area(named(&list, "Silkscreen top")) - 0.16).abs() < 0.001);
-    assert!(
-        (area(named(&list, "Copper top")) - (16.0 - std::f64::consts::PI / 4.0)).abs() < 0.002,
-        "copper={} laminate={}",
-        area(named(&list, "Copper top")),
-        area(named(&list, "Laminate top"))
-    );
-    assert!(
-        (area(named(&list, "Laminate top")) - (400.0 - std::f64::consts::PI / 4.0)).abs() < 0.002
-    );
+    let left = area(named(&list, "Silkscreen top"));
+    assert!((left - 0.0006).abs() < 0.00002, "{left}");
+}
+
+#[test]
+fn gerber_vias_add_no_copper_the_layer_files_do_not_draw() {
+    let list = gerber_drilled(vec![CopperItem::Via {
+        at: p(15.0, 15.0),
+        diameter: 0.4,
+        drill: 0.4,
+        tented: [Some(true); 2],
+        mask_expansion: [Some(0.0); 2],
+        layers: None,
+    }]);
+    assert!((area(named(&list, "Copper top")) - 16.0).abs() < 0.002);
+    assert!((area(named(&list, "Silkscreen top")) - 16.0).abs() < 0.002);
 }
