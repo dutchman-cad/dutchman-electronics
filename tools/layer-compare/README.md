@@ -450,10 +450,12 @@ rasterization or the module's display tessellation and drawing budget. This
 restricted measurement reader accepts the observed 4.6 mm absolute coordinates,
 circular strokes/flashes, rectangular/obround flashes, rotated dark outline
 macros, linear regions with even/odd contours, and ordered dark/clear polarity.
-Unsupported commands and invalid polygons produce ERROR; we never repair them.
+Unsupported commands produce ERROR. We repair self-touching region contours
+with polygon validation and retain polygon components, excluding zero-area cut lines.
 Circular apertures use 256 segments per circle. Macro polygons remain exactly
 as exported, including their coarse arc tessellation.
 
+An omitted or empty mask export means no mask openings on that side.
 Mask dark shapes describe openings. We subtract those from the original
 package Board's drilled cap to form the remaining coat. We intersect copper
 with that cap and silkscreen with that coat. This removes drills, slots, square
@@ -487,33 +489,18 @@ STEP failures remain visible and do not determine this command's exit status.
 
 <!-- gerber-results-start -->
 
-The table below retains the **previous module-import baseline**, measured with
-KiCad 10.0.8. It is not a result from the revised direct polygon reference.
-The revised 17-row/control run and geometry-enabled unit tests are queued;
-all available worker reports currently say down. We retain the exact rerun
-scripts in `.lane/gerbref-recheck.sh` and `.lane/gerbref-remeasure.py`, with
-fresh-export instructions in `.lane/gerbref-run.sh`. We claim no revised PASS
-until those measurements finish.
-
-On the 0.3 mm ring, the two exported macro polygon areas sum to 2.418595958 mm²,
-versus our package union 2.457170 mm² (deficit 0.038574 mm²). The small disk is
-0.191341470 mm² rather than the exact 0.196349541 mm²; the annular polygon's
-inner vertices lie at radius 1.055081 mm rather than the source 1.05 mm.
-For the 0.4 mm ring, macro areas sum to 3.171844068 mm² versus package
-3.210920 mm² (deficit 0.039076 mm²); the inner polygon radius is 1.004839 mm
-rather than 1.0 mm. The prior boundary residuals are 0.005577 and 0.005324 mm.
-These measured exported tessellations explain the large relative area errors
-on small layers. We keep both tolerances unchanged and retain the failures.
+We measured the following direct-reference results before the missing-mask fix.
+The follow-up unit tests and measurements are queued; this table does not
+validate that fix. Ring tolerances remain 0.5% and 0.01 mm.
 
 Invalid STEP rows: 17 (expected 17); control rows: 14.
 
 | board | layer | reference mm² | package mm² | area diff % | Hausdorff mm | result | Gerber reference | details |
 |---|---|---|---|---|---|---|---|---|
-| bezier-step | copper top | 30.910057 | 30.910205 | 0.000476 | 0.000480 | PASS | ERROR: Gerber import needs inspection: [{'message': '1475 drawn area(s) left out: the drawing budget of 200000 points is used up', 'severity': 'Dropped'}] |  |
-| bezier-step | mask bottom | 12000.000000 | 12000.000000 | 0.000000 | 0.000000 | PASS | ERROR: Gerber import needs inspection: [{'message': '1475 drawn area(s) left out: the drawing budget of 200000 points is used up', 'severity': 'Dropped'}] |  |
-| bezier-step | mask top | 12000.000000 | 12000.000000 | 0.000000 | 0.000000 | PASS | ERROR: Gerber import needs inspection: [{'message': '1475 drawn area(s) left out: the drawing budget of 200000 points is used up', 'severity': 'Dropped'}] |  |
-| bezier-step | silkscreen top | 30.910057 | 30.910205 | 0.000476 | 0.000480 | PASS | ERROR: Gerber import needs inspection: [{'message': '1475 drawn area(s) left out: the drawing budget of 200000 points is used up', 'severity': 'Dropped'}] |  |
-| bezier-step | - | - | - | - | - | ERROR | - | Gerber import needs inspection: [{'message': '1475 drawn area(s) left out: the drawing budget of 200000 points is used up', 'severity': 'Dropped'}] |
+| bezier-step | copper top | 30.910057 | 30.910205 | 0.000476 | 0.000480 | PASS | PASS (0.255401 %, 0.006940 mm) |  |
+| bezier-step | mask bottom | 12000.000000 | 12000.000000 | 0.000000 | 0.000000 | PASS | PASS (0.000000 %, 0.000000 mm) |  |
+| bezier-step | mask top | 12000.000000 | 12000.000000 | 0.000000 | 0.000000 | PASS | PASS (0.000000 %, 0.000000 mm) |  |
+| bezier-step | silkscreen top | 30.910057 | 30.910205 | 0.000476 | 0.000480 | PASS | PASS (0.255401 %, 0.006940 mm) |  |
 | copper-rule-custom-offset-drill | copper bottom | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | FAIL (1.635172 %, 0.033369 mm) | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.21 mm2; outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0347 vs module 0.0963 mm3) |
 | copper-rule-custom-offset-drill | copper top | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | FAIL (1.635172 %, 0.033369 mm) | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.21 mm2; outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0347 vs module 0.0963 mm3) |
 | copper-rule-custom-offset-drill | mask bottom | 397.576463 | 397.542830 | 0.008460 | 0.005579 | PASS | - |  |
@@ -533,25 +520,26 @@ Invalid STEP rows: 17 (expected 17); control rows: 14.
 | copper-rule-ring-w0.4-d0 | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS | - |  |
 | copper-rule-ring-w0.4-d0 | mask top | 396.819534 | 396.789080 | 0.007674 | 0.004838 | PASS | - |  |
 | k10-dims-tables | copper bottom | 62.420237 | 62.421208 | 0.001556 | 0.000481 | PASS | - |  |
-| k10-dims-tables | copper top | 62.420259 | 62.421207 | 0.001519 | 0.000481 | FAIL | FAIL (44.188669 %, 68.527877 mm) | reference contains 1 invalid solids; repaired planar areas are diagnostic only |
+| k10-dims-tables | copper top | 62.420259 | 62.421207 | 0.001519 | 0.000481 | FAIL | FAIL (0.303738 %, 0.018719 mm) | reference contains 1 invalid solids; repaired planar areas are diagnostic only |
 | k10-dims-tables | mask bottom | 17937.582558 | 17937.416116 | 0.000928 | 0.001921 | PASS | - |  |
-| k10-dims-tables | mask top | 17936.421422 | 17937.416130 | 0.005546 | 0.761905 | FAIL | FAIL (0.306595 %, 28.540179 mm) | KiCad reference has 1 invalid face(s) covering 17717.56 mm2; outline differs (area 0.006 %; Hausdorff 0.7619050000000129 mm) |
+| k10-dims-tables | mask top | 17936.421422 | 17937.416130 | 0.005546 | 0.761905 | FAIL | FAIL (0.000153 %, 0.018660 mm) | KiCad reference has 1 invalid face(s) covering 17717.56 mm2; outline differs (area 0.006 %; Hausdorff 0.7619050000000129 mm) |
 | k10-dims-tables | silkscreen bottom | 62.420237 | 62.421208 | 0.001555 | 0.000481 | PASS | - |  |
 | k10-dims-tables | silkscreen top | 62.420259 | 62.421207 | 0.001520 | 0.000481 | PASS | - |  |
-| k10-holes-overlap | copper bottom | 5.581657 | 5.581655 | 0.000020 | 0.000001 | PASS | PASS (0.338778 %, 0.004807 mm) | volume: KiCad solids overlap (not fused), double count 42.4 % |
-| k10-holes-overlap | copper top | 5.581657 | 5.581655 | 0.000020 | 0.000001 | PASS | PASS (0.338778 %, 0.004807 mm) | volume: KiCad solids overlap (not fused), double count 42.4 % |
-| k10-holes-overlap | mask bottom | 1490.860473 | 1490.860474 | 0.000000 | 0.000001 | PASS | PASS (0.001213 %, 0.004807 mm) |  |
-| k10-holes-overlap | mask top | 1490.860473 | 1490.860474 | 0.000000 | 0.000001 | PASS | PASS (0.001213 %, 0.004807 mm) |  |
-| k10-holes-overlap | silkscreen top | 0.680828 | 0.680865 | 0.005538 | 0.003239 | PASS | FAIL (- %, - mm) |  |
-| k10-qr-mask-probes | copper top | 522.804756 | 526.035993 | 0.618058 | 0.827587 | FAIL | PASS (0.000010 %, 0.000001 mm) | reference contains 9 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 2 invalid face(s) covering 70.71 mm2; outline differs (area 0.618 %; Hausdorff 0.8275870000000013 mm); thickness/volume differs (ref 18.2982 vs module 18.4113 mm3) |
-| k10-qr-mask-probes | mask bottom | 35502.932405 | 35507.342698 | 0.012422 | 0.809524 | FAIL | PASS (0.000000 %, 0.000001 mm) | KiCad reference has 2 invalid face(s) covering 35372.78 mm2; outline differs (area 0.012 %; Hausdorff 0.8095236366958716 mm) |
-| k10-qr-mask-probes | mask top | 35495.013086 | 35507.342698 | 0.034736 | 1.523810 | FAIL | PASS (0.000000 %, 0.000001 mm) | KiCad reference has 2 invalid face(s) covering 35354.40 mm2; outline differs (area 0.035 %; Hausdorff 1.5238099999999972 mm) |
+| k10-holes-overlap | copper bottom | 5.581657 | 5.581655 | 0.000020 | 0.000001 | PASS | PASS (0.032686 %, 0.000493 mm) | volume: KiCad solids overlap (not fused), double count 42.4 % |
+| k10-holes-overlap | copper top | 5.581657 | 5.581655 | 0.000020 | 0.000001 | PASS | PASS (0.032686 %, 0.000493 mm) | volume: KiCad solids overlap (not fused), double count 42.4 % |
+| k10-holes-overlap | mask bottom | 1490.860473 | 1490.860474 | 0.000000 | 0.000001 | PASS | PASS (0.000117 %, 0.000493 mm) |  |
+| k10-holes-overlap | mask top | 1490.860473 | 1490.860474 | 0.000000 | 0.000001 | PASS | PASS (0.000117 %, 0.000493 mm) |  |
+| k10-holes-overlap | silkscreen top | 0.680828 | 0.680865 | 0.005538 | 0.003239 | PASS | FAIL: empty reference (reference 0.000000 mm², package 0.680865 mm²) |  |
+| k10-qr-mask-probes | copper top | 522.804756 | 526.035993 | 0.618058 | 0.827587 | FAIL | FAIL (0.750487 %, 0.761905 mm) | reference contains 9 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 2 invalid face(s) covering 70.71 mm2; outline differs (area 0.618 %; Hausdorff 0.8275870000000013 mm); thickness/volume differs (ref 18.2982 vs module 18.4113 mm3) |
+| k10-qr-mask-probes | mask bottom | 35502.932405 | 35507.342698 | 0.012422 | 0.809524 | FAIL | FAIL (0.008582 %, 0.761904 mm) | KiCad reference has 2 invalid face(s) covering 35372.78 mm2; outline differs (area 0.012 %; Hausdorff 0.8095236366958716 mm) |
+| k10-qr-mask-probes | mask top | 35495.013086 | 35507.342698 | 0.034736 | 1.523810 | FAIL | FAIL (0.011034 %, 0.761905 mm) | KiCad reference has 2 invalid face(s) covering 35354.40 mm2; outline differs (area 0.035 %; Hausdorff 1.5238099999999972 mm) |
 | k10-qr-mask-probes | silkscreen top | 33.378686 | 33.378686 | 0.000000 | 0.000000 | PASS | - |  |
-| k10-qr-small | mask top | 1061.632656 | 1061.714289 | 0.007689 | 0.357143 | FAIL | PASS (0.000000 %, 0.000000 mm) | KiCad reference has 1 invalid face(s) covering 1057.47 mm2; outline differs (area 0.008 %; Hausdorff 0.3571428269739908 mm) |
+| k10-qr-small | mask top | 1061.632656 | 1061.714289 | 0.007689 | 0.357143 | FAIL | ERROR: silkscreen needs a mask layer for clipping | KiCad reference has 1 invalid face(s) covering 1057.47 mm2; outline differs (area 0.008 %; Hausdorff 0.3571428269739908 mm) |
 | k10-qr-small | silkscreen bottom | 18.181817 | 18.181817 | 0.000000 | 0.000000 | PASS | - |  |
-| k10-qr-small | silkscreen top | 51.796056 | 52.408594 | 1.182596 | 0.344827 | FAIL | PASS (0.000000 %, 0.000000 mm) | KiCad reference has 1 invalid face(s) covering 29.71 mm2; outline differs (area 1.183 %; Hausdorff 0.344827473834993 mm) |
+| k10-qr-small | silkscreen top | 51.796056 | 52.408594 | 1.182596 | 0.344827 | FAIL | ERROR: silkscreen needs a mask layer for clipping | KiCad reference has 1 invalid face(s) covering 29.71 mm2; outline differs (area 1.183 %; Hausdorff 0.344827473834993 mm) |
+| k10-qr-small | - | - | - | - | - | ERROR | - | silkscreen needs a mask layer for clipping |
 | pad-arcs | copper bottom | 15.333051 | 15.408063 | 0.489214 | 0.005578 | PASS | - | copper past the board edge: both sides clipped to the board outline (reference 15.724920 -> 15.333051 mm2, ours 15.800256 -> 15.408063 mm2); rim counts are unclipped |
-| pad-arcs | copper top | 21.230676 | 24.241554 | 14.181734 | 1.100482 | FAIL | FAIL (0.751730 %, 0.005577 mm) | reference contains 2 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 2 invalid face(s) covering 0.84 mm2; outline differs (area 14.182 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.8492 vs module 0.9697 mm3) |
+| pad-arcs | copper top | 21.230676 | 24.241554 | 14.181734 | 1.100482 | FAIL | FAIL (0.694275 %, 0.005577 mm) | reference contains 2 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 2 invalid face(s) covering 0.84 mm2; outline differs (area 14.182 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.8492 vs module 0.9697 mm3) |
 | pad-arcs | mask bottom | 1484.666368 | 1484.588392 | 0.005252 | 0.005579 | PASS | - |  |
 | pad-arcs | mask top | 1475.866942 | 1475.754913 | 0.007591 | 0.005579 | PASS | - |  |
 | pad-arcs | silkscreen bottom | 1.813883 | 1.814078 | 0.010721 | 0.000481 | PASS | - |  |
@@ -559,10 +547,10 @@ Invalid STEP rows: 17 (expected 17); control rows: 14.
 | ring-fit-30 | copper top | 0.915768 | 2.457170 | 168.317907 | 1.100482 | FAIL | FAIL (1.594904 %, 0.005577 mm) | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.26 mm2; outline differs (area 168.318 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0366 vs module 0.0983 mm3) |
 | ring-fit-30 | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS | - |  |
 | ring-fit-30 | mask top | 1497.576463 | 1497.542829 | 0.002246 | 0.005579 | PASS | - |  |
-| zone-thermal | copper bottom | 1.959995 | 1.960001 | 0.000264 | 0.000373 | PASS | FAIL (0.728076 %, 0.003852 mm) |  |
-| zone-thermal | copper top | 795.056708 | 795.082100 | 0.003194 | 0.005007 | PASS | PASS (0.001149 %, 0.003840 mm) |  |
-| zone-thermal | mask bottom | 1497.991055 | 1497.991050 | 0.000000 | 0.000001 | PASS | PASS (0.000749 %, 0.003852 mm) |  |
-| zone-thermal | mask top | 1497.991055 | 1497.991050 | 0.000000 | 0.000001 | PASS | PASS (0.000749 %, 0.003852 mm) |  |
-| zone-thermal | silkscreen top | 0.604411 | 0.604482 | 0.011815 | 0.000478 | PASS | FAIL (344.330335 %, 0.574910 mm) |  |
+| zone-thermal | copper bottom | 1.959995 | 1.960001 | 0.000264 | 0.000373 | PASS | PASS (0.119320 %, 0.000498 mm) |  |
+| zone-thermal | copper top | 795.056708 | 795.082100 | 0.003194 | 0.005007 | PASS | PASS (0.000176 %, 0.000498 mm) |  |
+| zone-thermal | mask bottom | 1497.991055 | 1497.991050 | 0.000000 | 0.000001 | PASS | PASS (0.000098 %, 0.000498 mm) |  |
+| zone-thermal | mask top | 1497.991055 | 1497.991050 | 0.000000 | 0.000001 | PASS | PASS (0.000098 %, 0.000498 mm) |  |
+| zone-thermal | silkscreen top | 0.604411 | 0.604482 | 0.011815 | 0.000478 | PASS | FAIL (339.824794 %, 0.577370 mm) |  |
 
 <!-- gerber-results-end -->

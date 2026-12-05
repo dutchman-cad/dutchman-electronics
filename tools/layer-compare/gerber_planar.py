@@ -171,10 +171,12 @@ def reference_layers(folder, caps):
         raw = read_layer(text)
         domain = caps[side]
         result[key] = domain.difference(raw) if kind == 'mask' else raw.intersection(domain)
+    # An omitted mask export has no openings, just like an empty mask file.
+    # Keep the full drilled cap so ink on that side remains visible.
+    for side, domain in caps.items():
+        result.setdefault(('mask', side, 0), domain)
     for key in list(result):
         if key[0] == 'silkscreen':
-            mask = result.get(('mask', key[1], 0))
-            if mask is None:
-                raise ValueError('silkscreen needs a mask layer for clipping')
+            mask = result[('mask', key[1], 0)]
             result[key] = result[key].intersection(mask)
     return result

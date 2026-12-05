@@ -190,3 +190,19 @@ class DirectPolygonTests(unittest.TestCase):
             self.assertAlmostEqual(result['silkscreen', 'top', 0].area,
                                    self.read('%ADD10C,4*%D10*X0Y0D03*').area -
                                    self.read('%ADD10C,2*%D10*X0Y0D03*').area)
+
+    def test_missing_and_empty_masks_keep_ink(self):
+        import tempfile
+        import gerber_planar
+        from shapely.geometry import box
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            ink = self.HEADER + '%TF.FileFunction,Legend,Top*%' + '%ADD10C,2*%D10*X0Y0D03*M02*'
+            (folder / 'ink').write_text(ink)
+            caps = {'top': box(-5, -5, 5, 5), 'bottom': box(-5, -5, 5, 5)}
+            missing = gerber_planar.reference_layers(folder, caps)
+            (folder / 'mask').write_text(self.HEADER + '%TF.FileFunction,Soldermask,Top*%M02*')
+            empty = gerber_planar.reference_layers(folder, caps)
+            for result in (missing, empty):
+                self.assertTrue(result['mask', 'top', 0].equals(caps['top']))
+                self.assertTrue(result['silkscreen', 'top', 0].equals(self.read('%ADD10C,2*%D10*X0Y0D03*')))
