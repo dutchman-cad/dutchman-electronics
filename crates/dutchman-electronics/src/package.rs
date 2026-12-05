@@ -3234,7 +3234,8 @@ mod tests {
 
     /// all-features after thinning (#126): every overlay is still a valid multipolygon (rings that
     /// do not cross, holes inside, areas that do not touch), and the silkscreen, which had 15116
-    /// points before thinning, keeps fewer than 8000.
+    /// points before thinning, keeps fewer than 8500 after we refine Altium circles and
+    /// keep small pieces of ink at the copper split.
     #[cfg(feature = "altium")]
     #[test]
     fn thinned_overlays_stay_valid_and_the_silkscreen_loses_most_points() {
@@ -3280,7 +3281,7 @@ mod tests {
                     .sum::<usize>();
             }
         }
-        assert!(silk_points > 0 && silk_points < 8000, "{silk_points}");
+        assert!(silk_points > 0 && silk_points < 8500, "{silk_points}");
     }
 
     #[cfg(feature = "altium")]
