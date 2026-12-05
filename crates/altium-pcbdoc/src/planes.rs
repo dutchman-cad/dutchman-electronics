@@ -26,6 +26,15 @@
 //!   `RELIEFCONDUCTORWIDTH` (0.254) wide at 45, 135, 225 and 315 degrees. Only the hole is
 //!   inside the ring; the copper between it and the ring is the plane's.
 //!
+//! A pad with a slot or square hole (`all-features` step 15: OCT and RND, slots 0.6 x 1.4 lying
+//! at 45 degrees, and SQH, a square of side 0.7, none on a plane's net) is cleared in the shape
+//! of its hole. In Altium's Gerber X2 of both planes (`gerber/tests/boards/altium-all-features`)
+//! the slots are flashed as an oval 2.416 x 1.616 at 45 degrees (a slot of width and length plus
+//! twice the 0.508 clearance, its turn kept) and SQH as a rectangle 1.716 x 1.716 with sharp
+//! corners (a square of side plus twice the clearance). SQH is not turned, so a turned square's
+//! clearance is taken to turn with it. No board shows the thermal relief of such a pad on its own
+//! net: it is drawn round, about the circle that holds the hole, and an Info note names the pad.
+//!
 //! Each region becomes a [`CopperItem::Region`] on its plane layer, its holes the clearances and
 //! the four pieces of air of each relief.
 //!
@@ -48,13 +57,13 @@
 //! designator). Any other scope, or a name scope on a component's pad, whose query name no test
 //! board shows yet, is not read, and a note names the rule.
 
-use board_model::{Contour, CopperItem, Note, Point, Segment, Severity};
+use board_model::{Contour, CopperItem, Hole, Note, Point, Segment, Severity};
 
 use crate::board::{vertex_contour, Properties};
 use crate::components::text_records;
 use crate::copper::{CopperLayers, Drill, DrillOf};
 
-/// The most slot or square holes named one by one in the note on those a plane clears as round.
+/// The most slot or square holes named one by one in the note on their round thermal reliefs.
 const MAX_NAMED_ROUNDED: usize = 20;
 /// The most rule records read before the file is treated as hostile.
 const MAX_RULES: usize = 100_000;
@@ -326,15 +335,18 @@ pub(crate) fn read(
     let mut default_pull_back = 0usize;
     let mut no_layer = 0usize;
     let mut unreadable = 0usize;
-    // The slot and square holes a plane keeps clear of as round holes, by name.
+    // The slot and square holes given a round thermal relief, by name.
     let mut rounded: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut name_rounded = |drill: &Drill| {
-        if let Some(shape) = drill.shape {
-            rounded.insert(format!(
-                "the {shape} at ({:.3}, {:.3})",
-                drill.at.x, drill.at.y
-            ));
-        }
+        let shape = match drill.hole {
+            Hole::Round { .. } => return,
+            Hole::Square { .. } => "square hole",
+            Hole::Slot { .. } => "slot",
+        };
+        rounded.insert(format!(
+            "the {shape} at ({:.3}, {:.3})",
+            drill.at.x, drill.at.y
+        ));
     };
     for record in text_records(data, "/Polygons6/Data")? {
         if record.get("POLYGONTYPE").map(str::trim) != Some("Split Plane") {
@@ -375,16 +387,14 @@ pub(crate) fn read(
                 width,
             } = connect
             {
-                let inner = drill.hole / 2.0 + expansion;
+                let inner = drill.hole.bounding_diameter() / 2.0 + expansion;
                 holes.extend(relief(drill.at, inner, inner + air_gap, width));
                 name_rounded(drill);
             } else if connect == Connect::Direct {
                 // Solid copper up to the hole, which every overlay has cut anyway.
-            } else {
-                let radius = drill.hole / 2.0 + rules.clearance;
-                if inside || distance(&edge, drill.at) < radius {
-                    holes.push(circle(drill.at, radius));
-                    name_rounded(drill);
+            } else if let Some((air, reach)) = anti_pad(drill.at, drill.hole, rules.clearance) {
+                if inside || distance(&edge, drill.at) < reach {
+                    holes.push(air);
                 }
             }
         }
@@ -427,9 +437,8 @@ pub(crate) fn read(
         notes.push(Note {
             severity: Severity::Info,
             message: format!(
-                "{} pad(s) with a slot or square hole are kept clear of a plane as a round hole \
-                 of the slot's length or the square's diagonal (its clearance or relief is round): \
-                 {named}",
+                "{} pad(s) with a slot or square hole join a plane of their own net by a round \
+                 thermal relief about the slot's length or the square's diagonal: {named}",
                 rounded.len()
             ),
         });
@@ -477,6 +486,20 @@ pub(crate) fn read(
         });
     }
     Ok(planes)
+}
+
+/// The clearance a plane keeps round a hole centered at `at` that it does not join: the hole's
+/// own shape grown by `by` on every side (a round hole a larger circle, a slot a slot wider and
+/// longer, a square a larger square with sharp corners, both at the hole's turn). Also how far
+/// the clearance reaches from `at`. `None` when a negative `by` leaves nothing.
+fn anti_pad(at: Point, hole: Hole, by: f64) -> Option<(Contour, f64)> {
+    let grown = hole.inset(-by)?;
+    let reach = grown.bounding_diameter() / 2.0;
+    let air = match grown {
+        Hole::Round { diameter } => circle(at, diameter / 2.0),
+        Hole::Square { .. } | Hole::Slot { .. } => grown.outline(at, 0.0),
+    };
+    Some((air, reach))
 }
 
 fn on_circle(center: Point, radius: f64, deg: f64) -> Point {
@@ -713,11 +736,9 @@ fn distance(points: &[Point], p: Point) -> f64 {
 mod tests {
     use super::*;
 
-    /// A plane Layer 1 of no net over (0, 0) to (50, 30), a 0.8 x 2.2 slot of a free pad at
-    /// (10, 15) and a round via at (20, 15) through it: both get a round clearance, and a note
-    /// names the slot, which is cleared as a round hole of its length.
-    #[test]
-    fn a_plane_names_the_slots_it_clears_as_round_holes() {
+    /// The holes cut in a plane Layer 1 over (0, 0) to (50, 30) of the net `net` (no net:
+    /// `None`) by `drills`, with Altium's default rules, and the notes on slot or square holes.
+    fn plane_with(net: Option<&str>, drills: &[Drill]) -> (Vec<Contour>, Vec<Note>) {
         let board = Properties::parse(
             b"|V9_STACK_LAYER0_NAME=Top Layer|V9_STACK_LAYER0_COPTHICK=1.4mil\
               |V9_STACK_LAYER1_NAME=Layer 1|V9_STACK_LAYER1_COPTHICK=1.4mil\
@@ -725,48 +746,151 @@ mod tests {
               |LAYER1NAME=Top Layer|LAYER39NAME=Layer 1|LAYER32NAME=Bottom Layer\
               |LAYER74NAME=Multi-Layer",
         );
-        let layers = CopperLayers::new(&board);
-        let text = "|POLYGONTYPE=Split Plane|LAYER=PLANE1\
+        let mut layers = CopperLayers::new(&board);
+        layers.nets = vec!["GND".into()];
+        let mut text = "|POLYGONTYPE=Split Plane|LAYER=PLANE1\
                     |KIND0=0|VX0=0mil|VY0=0mil|KIND1=0|VX1=1968.5mil|VY1=0mil\
                     |KIND2=0|VX2=1968.5mil|VY2=1181.1mil|KIND3=0|VX3=0mil|VY3=1181.1mil\
-                    |KIND4=0|VX4=0mil|VY4=0mil";
+                    |KIND4=0|VX4=0mil|VY4=0mil"
+            .to_string();
+        if net.is_some() {
+            text.push_str("|NET=0");
+        }
         let mut data = u32::try_from(text.len()).unwrap().to_le_bytes().to_vec();
         data.extend_from_slice(text.as_bytes());
-        let drill = |x: f64, hole: f64, shape: Option<&'static str>, of: DrillOf| Drill {
-            at: p(x, 15.0),
-            hole,
-            shape,
-            net: None,
-            of,
-        };
-        let drills = [
-            drill(10.0, 2.2, Some("slot"), DrillOf::Pad("Free-S".into())),
-            drill(20.0, 0.3, None, DrillOf::Via),
-        ];
         let mut notes = Vec::new();
         let rules = rules(None, &mut notes).unwrap();
-        let planes = read(&data, &layers, &drills, &[], &rules, &mut notes).unwrap();
+        let planes = read(&data, &layers, drills, &[], &rules, &mut notes).unwrap();
         let [CopperItem::Region { holes, .. }] = planes.copper.as_slice() else {
             panic!("{:?}", planes.copper);
         };
-        assert_eq!(holes.len(), 2, "{holes:?}");
-        let rounded: Vec<&str> = notes
+        notes.retain(|n| n.message.contains("slot or square"));
+        (holes.clone(), notes)
+    }
+
+    fn pad_drill(at: Point, hole: Hole, net: Option<&str>) -> Drill {
+        Drill {
+            at,
+            hole,
+            net: net.map(String::from),
+            of: DrillOf::Pad("Free-S".into()),
+        }
+    }
+
+    fn close(a: Point, b: Point) -> bool {
+        (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9
+    }
+
+    #[test]
+    fn a_round_hole_is_cleared_by_a_larger_circle() {
+        let drill = pad_drill(p(20.0, 15.0), Hole::Round { diameter: 0.9 }, None);
+        let (holes, notes) = plane_with(None, &[drill]);
+        assert_eq!(holes, [circle(p(20.0, 15.0), 0.45 + DEFAULT_CLEARANCE)]);
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    /// Altium's flash for a 0.6 x 1.4 slot at 45 degrees: an oval 2.416 x 1.616 at 45 degrees,
+    /// its round ends 1.616 across about points 0.28284 from the center in x and y.
+    #[test]
+    fn a_slot_is_cleared_by_a_grown_slot_at_its_turn() {
+        let slot = Hole::Slot {
+            width: 0.6,
+            length: 1.4,
+            rotation_deg: 45.0,
+        };
+        let (holes, notes) = plane_with(None, &[pad_drill(p(10.0, 15.0), slot, None)]);
+        assert!(notes.is_empty(), "{notes:?}");
+        let [hole] = holes.as_slice() else {
+            panic!("{holes:?}");
+        };
+        let arcs: Vec<(Point, f64)> = hole
+            .segments
             .iter()
-            .filter(|n| n.message.contains("slot or square"))
-            .map(|n| n.message.as_str())
+            .filter_map(|s| match *s {
+                Segment::Arc { center, radius, .. } => Some((center, radius)),
+                Segment::Line { .. } => None,
+            })
             .collect();
-        assert_eq!(
-            rounded,
-            [
-                "1 pad(s) with a slot or square hole are kept clear of a plane as a round hole of \
-              the slot's length or the square's diagonal (its clearance or relief is round): the \
-              slot at (10.000, 15.000)"
-            ]
-        );
-        assert!(notes
+        let d = 0.4 / 2f64.sqrt();
+        assert_eq!(hole.segments.len(), 4, "{hole:?}");
+        assert_eq!(arcs.len(), 2, "{hole:?}");
+        for ((center, radius), want) in arcs
             .iter()
-            .filter(|n| n.message.contains("slot or square"))
-            .all(|n| n.severity == Severity::Info));
+            .zip([p(10.0 + d, 15.0 + d), p(10.0 - d, 15.0 - d)])
+        {
+            assert!(close(*center, want), "{center:?}");
+            assert!((radius - 0.808).abs() < 1e-9, "{radius}");
+        }
+    }
+
+    /// Altium's flash for a square of side 0.7: a square 1.716 across with sharp corners. Turned
+    /// 45 degrees its corners lie on the axes.
+    #[test]
+    fn a_square_hole_is_cleared_by_a_larger_sharp_square_at_its_turn() {
+        for (turn, corner) in [
+            (0.0, p(-0.858, -0.858)),
+            (45.0, p(0.0, -0.858 * 2f64.sqrt())),
+        ] {
+            let square = Hole::Square {
+                side: 0.7,
+                rotation_deg: turn,
+            };
+            let (holes, notes) = plane_with(None, &[pad_drill(p(10.0, 15.0), square, None)]);
+            assert!(notes.is_empty(), "{notes:?}");
+            let [hole] = holes.as_slice() else {
+                panic!("{holes:?}");
+            };
+            assert_eq!(hole.segments.len(), 4, "{hole:?}");
+            let Some(&Segment::Line { from, to }) = hole.segments.first() else {
+                panic!("{hole:?}");
+            };
+            assert!(close(from, p(10.0 + corner.x, 15.0 + corner.y)), "{from:?}");
+            assert!(((to.x - from.x).hypot(to.y - from.y) - 1.716).abs() < 1e-9);
+            assert!(hole
+                .segments
+                .iter()
+                .all(|s| matches!(s, Segment::Line { .. })));
+        }
+    }
+
+    /// A hole outside the region is cut when its grown shape can reach it: a square's corner
+    /// reaches farther than its side.
+    #[test]
+    fn a_hole_beside_the_region_is_cleared_when_its_clearance_reaches_it() {
+        let square = Hole::Square {
+            side: 0.7,
+            rotation_deg: 45.0,
+        };
+        let near = pad_drill(p(-1.2, 15.0), square, None);
+        let far = pad_drill(p(-1.3, 15.0), square, None);
+        assert_eq!(plane_with(None, &[near]).0.len(), 1);
+        assert!(plane_with(None, &[far]).0.is_empty());
+    }
+
+    /// No board shows the relief of a slot on its own net's plane: it stays round, and an Info
+    /// note names the pad. A round via beside it is not named.
+    #[test]
+    fn a_plane_names_the_slots_it_gives_a_round_relief() {
+        let slot = Hole::Slot {
+            width: 0.8,
+            length: 2.2,
+            rotation_deg: 0.0,
+        };
+        let drills = [
+            pad_drill(p(10.0, 15.0), slot, Some("GND")),
+            pad_drill(p(20.0, 15.0), Hole::Round { diameter: 0.3 }, Some("GND")),
+        ];
+        let (holes, notes) = plane_with(Some("GND"), &drills);
+        assert_eq!(holes.len(), 8, "{holes:?}");
+        let [note] = notes.as_slice() else {
+            panic!("{notes:?}");
+        };
+        assert_eq!(note.severity, Severity::Info);
+        assert_eq!(
+            note.message,
+            "1 pad(s) with a slot or square hole join a plane of their own net by a round thermal \
+             relief about the slot's length or the square's diagonal: the slot at (10.000, 15.000)"
+        );
     }
 
     fn p(x: f64, y: f64) -> Point {
