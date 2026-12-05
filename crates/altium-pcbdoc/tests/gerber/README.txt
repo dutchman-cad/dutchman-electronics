@@ -62,3 +62,12 @@ text-frames-2_Legend_Top.gbr
     top justified frames and of a second text size. TF.SameCoordinates was zeroed and TF.MD5
     recomputed, as for text-frames_Legend_Top.gbr; a search for paths, user and computer names
     found nothing.
+
+text-frames-3_Legend_Top.gbr
+    Top Overlay of tests/boards/text-frames-3.PcbDoc (issue #242), exported on 2026-12-04 with
+    File > Fabrication Outputs > Gerber X2 Files and Altium's defaults (millimeters, 0.00001 mm,
+    %FSLAX45Y45*%); the other files were not kept. The stroke font's letters are 315 strokes of
+    D10, a round 0.250 aperture (text-frames-2's seven stroke texts with the wider pen), and
+    there are no regions, so the file shows how far apart Altium sets the lines with a 0.25 pen.
+    TF.SameCoordinates was zeroed and TF.MD5 recomputed, as for text-frames_Legend_Top.gbr; a
+    search for paths, user and computer names found nothing.

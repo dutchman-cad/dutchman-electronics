@@ -1715,6 +1715,18 @@
     "board.step": "a9e0a18c7414cb2e81db6373893e7713cb8aaa059586bb8e4097cc60a2b7a09b",
     "manifest.json": "d25f12cb8b3e1b6bd1d16a2f5fac2412b8181f7171c7ea0afb61f3ff588eeb5b"
   },
+  "text-frames-3.PcbDoc/default": {
+    "board.step": "f706fb1acda1ccee825e898cced00fceca1643ac704233f2b59451f76dda5a14",
+    "manifest.json": "aa7009348eca016c8a537d99a7d1079218c4dad836e9450a5840daed1ad159c9"
+  },
+  "text-frames-3.PcbDoc/laminate-all-conformal": {
+    "board.step": "f706fb1acda1ccee825e898cced00fceca1643ac704233f2b59451f76dda5a14",
+    "manifest.json": "cff81c34b053e2b43bfe250440258f173e46c59dffb752f548f449c0840c1079"
+  },
+  "text-frames-3.PcbDoc/laminate-all-flat": {
+    "board.step": "f706fb1acda1ccee825e898cced00fceca1643ac704233f2b59451f76dda5a14",
+    "manifest.json": "43b204f76a3d4b07eecf71f1af3956c2174b7e6449d05e4bf9e088344b0500f2"
+  },
   "text-frames.PcbDoc/default": {
     "board.step": "da20cd22e00bf04f4f13790beff046cd501886cfcbfbf5ef56c4324d424b9d28",
     "manifest.json": "9ca12d661487c506364dd50ce355a830a1091781a9fe744669492ebbe2f16fa9"
