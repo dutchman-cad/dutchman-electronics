@@ -745,7 +745,7 @@ const MIN_UNION_ARC: f64 = 0.1;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Relation {
     Clear,
-    /// Touching at a single point: we retain separate loops at the pinched boundary.
+    /// Touching at a single point: separate these loops before writing the substrate.
     Touching,
     Overlapping,
 }
@@ -1375,7 +1375,7 @@ fn profile_with_filter(
     let (mut at_edge, mut in_cutout, mut touching, mut mixed) = (0usize, 0usize, 0usize, 0usize);
     let mut crowded = 0usize;
     let mut edge_holes = Vec::new();
-    for hole in holes {
+    for mut hole in holes {
         let left = hole.at.x - hole.radius;
         let start = kept.partition_point(|k| k.at.x - k.radius < left - widest - TOLERANCE);
         let neighbors = kept.get(start..).unwrap_or_default();
@@ -1447,6 +1447,32 @@ fn profile_with_filter(
         let (meets_edge_on, meets_other_kind) = meets_kept(hole, neighbors);
         if meets_edge_on {
             touching = touching.saturating_add(1);
+            // Leave a finite web instead of a singular cap with intersecting inner loops.
+            // Shrink only the later drill, preserving its center and rotation. Bound the
+            // correction for very small holes, and retain the corrected dimensions for plating.
+            let width = hole.shape.map_or(2.0 * hole.radius, |h| h.width());
+            let inset = 0.0001_f64.min(width / 4.0);
+            hole.shape = hole.shape.map(|shape| match shape {
+                Hole::Square { side, rotation_deg } => Hole::Square {
+                    side: side - 2.0 * inset,
+                    rotation_deg,
+                },
+                Hole::Slot {
+                    width,
+                    length,
+                    rotation_deg,
+                } => Hole::Slot {
+                    width: width - 2.0 * inset,
+                    length: length - 2.0 * inset,
+                    rotation_deg,
+                },
+                Hole::Round { diameter } => Hole::Round {
+                    diameter: diameter - 2.0 * inset,
+                },
+            });
+            hole.radius = hole
+                .shape
+                .map_or(hole.radius - inset, |h| h.bounding_diameter() / 2.0);
         }
         if meets_other_kind {
             mixed = mixed.saturating_add(1);
@@ -1473,7 +1499,7 @@ fn profile_with_filter(
     if touching > 0 {
         notes.push(Note {
             severity: Severity::Warning,
-            message: format!("{touching} drilled hole(s) meet another at a point; we keep exact separate boundary loops at the pinched contact"),
+            message: format!("{touching} drilled hole(s) meet another at a point; we inset the later hole wall by up to 0.0001 mm to keep separate manifold boundaries"),
         });
     }
     let cuts = merge_overlapping(kept, notes);
@@ -2385,8 +2411,8 @@ pub const MAX_SPHERE_RADIUS: f64 = 1.0e6;
 /// Writes a ball as a STEP file: one `MANIFOLD_SOLID_BREP` centered on the origin, bounded by
 /// an exact `SPHERICAL_SURFACE` of the given `radius` (mm). It is a closed shell of two
 /// hemispherical faces (north and south, about the Z axis) that share the equator, which is
-/// two half circles, so no face wraps round the sphere and no seam or degenerate pole edge is
-/// needed: 2 vertices, 2 edges and 2 faces. `name` becomes the product name. An error when
+/// two half circles. A receiving kernel may add parameter-space seams to each hemisphere;
+/// the shared equator already closes the geometric shell: 2 vertices, 2 edges and 2 faces. `name` becomes the product name. An error when
 /// the radius is not a finite number above [`TOLERANCE`] and at most [`MAX_SPHERE_RADIUS`].
 pub fn sphere(radius: f64, name: &str) -> Result<BoardStep, StepError> {
     if !(radius.is_finite() && radius > TOLERANCE && radius <= MAX_SPHERE_RADIUS) {
