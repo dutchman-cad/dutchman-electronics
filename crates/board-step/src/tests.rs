@@ -1410,9 +1410,9 @@ fn a_hole_wholly_inside_another_is_redundant() {
 }
 
 #[test]
-fn holes_touching_at_a_point_keep_both_exact_loops() {
+fn holes_touching_at_a_point_keep_separated_loops() {
     // Radius 0.5 at 24.5 and 25.5: 1.0 apart, tangent at (25, 15). Two openings meeting at a
-    // point has a pinched boundary. We retain both exact loops and report the pinch.
+    // point has a pinched boundary. We separate the loops and report the adjustment.
     let b = board(
         rect(0.0, 0.0, 50.0, 30.0),
         vec![],
@@ -1426,7 +1426,7 @@ fn holes_touching_at_a_point_keep_both_exact_loops() {
     assert_eq!(out.notes[0].severity, Severity::Warning);
     assert_eq!(
         out.notes[0].message,
-        "1 drilled hole(s) meet another at a point; we keep exact separate boundary loops at the pinched contact"
+        "1 drilled hole(s) meet another at a point; we inset the later hole wall by up to 0.0001 mm to keep separate manifold boundaries"
     );
     check_topology(&out.text);
     // A hair apart (1.001 between centers) they are two clean openings.
@@ -2155,14 +2155,27 @@ fn shaped_point_contacts_preserve_every_drill() {
         assert_eq!(out.holes.len(), 2);
         assert_eq!(out.plated_holes_cut(), 2);
         assert!(out.notes.iter().all(|n| n.severity != Severity::Dropped));
-        // Interiors are disjoint: the removed area is exactly twice the single-hole area.
+        // The reported inset leaves a finite web, with less than 0.001 mm dimensional change.
         let mut notes = vec![];
         let p = profile(&board, 1.6, &mut notes).unwrap();
         let expected = match shape {
             Hole::Square { .. } => 8.0,
             _ => 4.0 + PI / 2.0,
         };
-        assert!((p.openings.iter().map(|e| -exact_area(e)).sum::<f64>() - expected).abs() < 1e-9);
+        let removed = p.openings.iter().map(|e| -exact_area(e)).sum::<f64>();
+        assert!(removed < expected);
+        assert!((removed - expected).abs() < 0.002);
+        let drills = &out.holes;
+        assert!(drills[1].radius < drills[0].radius);
+        let as_drill = |h: &CutHole| Drill {
+            at: h.at,
+            radius: h.radius,
+            shape: h.shape,
+            plated: h.plated,
+            span: h.span,
+            unplaced: false,
+        };
+        assert!(relation(as_drill(&drills[0]), as_drill(&drills[1])) == Relation::Clear);
         check_edges(&out.text);
     }
 }

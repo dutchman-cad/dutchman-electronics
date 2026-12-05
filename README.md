@@ -82,9 +82,10 @@ we line the union's outer wall and each material island's wall once.
 We move straight walls inward by 0.025 mm, keep convex straight corners mitered,
 reduce each circular wall's radius by 0.025 mm, and join concave corners with
 clockwise arcs of radius 0.025 mm. The tube runs over the opening's layer span.
-We report a lining that cannot fit as dropped. At a point-only contact we retain
-both exact boundary loops and line each opening separately; a Warning identifies
-the pinched contact. We do not widen either hole. When plated and unplated drills share an opening
+We report a lining that cannot fit as dropped. At a point-only contact we keep separate boundary loops and line each opening
+separately. We inset the later hole wall by 0.0001 mm (or one quarter of its width
+for a smaller hole) to leave a finite web of substrate, and report the adjustment
+as a Warning. This avoids intersecting loops on the substrate cap faces. When plated and unplated drills share an opening
 at the same depth, we line its entire boundary once and issue a Warning; counts
 still distinguish the original plated drills. Overlaps with different layer
 spans remain reported as dropped. This policy is shared by every reader.

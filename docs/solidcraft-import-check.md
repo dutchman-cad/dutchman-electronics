@@ -157,3 +157,32 @@ approximately 10558.334244 mm³. **This reduced candidate has not been replayed*
 `edge-gaps.json` is the full board's report, not a result for the reduction.
 A targeted replay must establish whether the reduced candidate preserves the
 warning before we call it a confirmed minimal kernel defect.
+
+## SolidCraft 0.55.0 follow-up
+
+We accept only the exact timeline warning `solid 'NAME': 2 seam edges added to
+faces that wind around their surface`. We retain it in the campaign diagnostics.
+The sphere writer uses two spherical hemispheres with opposite traversals of the
+same two equatorial edges: two vertices, two edges, two faces, one closed shell.
+Each edge belongs to both faces. The geometric boundary is closed without a
+pole-to-pole edge; the receiving kernel adds seams for its periodic surface
+parameterization. This differs from the cylindrical walls we write, where the
+seam joins the two rim loops. The stored sphere report retains both kernel faces
+and the expected volume. No sphere STEP bytes or Altium package hashes change.
+We accept the warning because the topology is closed and the imported
+volume and faces match what we wrote.
+
+The point-touch report names `SmFace::Test #38 Intersecting Face Loops` twice.
+These are the two planar substrate caps (`#422` and `#428` in the retained STEP):
+both contain the two tangent inner
+loops. The hole walls are separate, but their common vertical contact makes the
+solid singular. We now inset the later drill wall by 0.0001 mm, limited to one
+quarter of its width for tiny drills. We retain centers, rotation, hole count,
+and plating count, and line the corrected opening. A Warning states the change.
+The maximum dimensional change is 0.0002 mm, below the fixture tolerance of
+0.001 mm. We do not classify this repair warning as accepted.
+
+With SolidCraft 0.55.0 the full campaign now finishes with no case to review.
+Before these changes it reported 16, all in four package modes each: the sphere
+bodies of `all-features`, `body-sphere` and `body-led-lying`, and the
+`k10-holes-point-touch` board.
