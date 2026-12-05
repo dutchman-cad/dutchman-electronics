@@ -111,3 +111,43 @@ pieces stay even below 0.001 mm². The remaining work is:
    but do not yet meet the 0.01 mm limit.
 4. Export fresh single-layer planes of the current `all-features` board, or drop
    `.GP1`/`.GP2` from this comparison in favor of the X2 set.
+
+## Round-cutout measurement
+
+We measured the first region and the following edge strokes directly in both
+CC0 X2 plane files. Both contain the same geometry: a circumscribed regular
+32-sided polygon about (46.5, 5.5) mm, with two additional collinear points at
+the left and right quadrant centers (34 distinct recorded vertices). There are
+no circular interpolation commands in the region. Edge distances from the
+center range from 1.499992686 to 1.500002920 mm; the small variation follows the
+0.00001 mm coordinate grid. The ideal apothem is 1.5 mm and the ideal corner
+radius is `1.5 / cos(pi / 32)` = 1.507257859 mm. The largest recorded corner
+radius is 1.507263620 mm.
+
+The edge pen is circular, diameter 1.016 mm, so the pull-back is 0.508 mm.
+The polygon's straight sides move to an apothem of 2.008 mm; its corners become
+round joins reaching 2.015263620 mm. Thus the clearance is neither a larger
+regular polygon nor an exact circle. Its maximum radial excess over the exact
+radius `1.5 + 0.508 = 2.008` mm is 0.007263620 mm. For example the recorded
+corner (46.93753, 6.94235) mm has radius approximately 1.50726 mm; its stroked
+outer join extends radially another 0.508 mm. Equivalent corners repeat every
+11.25 degrees, with the corner angles offset by 5.625 degrees from the axes.
+
+Our reader's `grown` function retains the round cutout as an exact circle of
+radius 2.008 mm. This is the correct geometric offset of the nominal circle.
+The package approximates that circle with chords. The reference's outward
+excess and the package's inward chord sag can add in the boundary comparison.
+The reference cutout is identical on the two planes, so it alone cannot explain
+why the recorded full-layer maxima differ (0.011922 versus 0.016054 mm).
+We have not yet established the package witnesses or the contribution of each
+plane's final chord placement and subsequent geometry processing.
+
+The comparison report now includes these reference measurements under
+`cutout_pullback`, with a regression against both original exports. We retain
+the raw comparison and its 0.01 mm limit. We make no normalization adjustment
+until the package witnesses establish the remaining cause.
+
+The Results table and Causes table above remain from the previously recorded
+release run. A fresh release build was submitted but remained queued during
+this measurement; no new release results or package witnesses are claimed here.
+Reader and package geometry, and therefore package identity hashes, are unchanged.
