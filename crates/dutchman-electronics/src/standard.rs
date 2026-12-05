@@ -98,7 +98,10 @@ impl Standard {
 
     /// The same package with its body `height` mm high (a part's [`Placement::height`]): every
     /// body solid that reaches the body's top ends at `height` instead, so the outline seen from
-    /// above, the underside and the leads stay as they are. An error says why it cannot be.
+    /// above and the underside stay as they are. The leads stay too, except that an upright
+    /// lead (a chip's termination, a pin) taller than `height` is cut to it; a height below a
+    /// bent lead's top (a gull wing) is refused, as is one at or below the underside of a body
+    /// solid or an upright lead. An error says why it cannot be.
     pub fn with_height(&self, height: f64) -> Result<Standard, String> {
         if !height.is_finite() || height <= 0.0 {
             return Err(format!("{height} mm is not a height"));
@@ -120,11 +123,52 @@ impl Standard {
             }
             (s.from, s.to) = (low, height);
         }
+        let mut leads = self.leads.clone();
+        for s in &mut leads {
+            if s.axis == Axis::Z {
+                let (low, high) = (s.from.min(s.to), s.from.max(s.to));
+                if high <= height {
+                    continue;
+                }
+                if height <= low + 1e-6 {
+                    return Err(format!(
+                        "{height:.3} mm is not above a lead's underside at {low:.3} mm"
+                    ));
+                }
+                (s.from, s.to) = (low, height);
+            } else {
+                let top = sideways_top(s);
+                if top > height + 1e-6 {
+                    return Err(format!(
+                        "{height:.3} mm is below the top of the leads at {top:.3} mm"
+                    ));
+                }
+            }
+        }
         Ok(Standard {
             body,
+            leads,
             ..self.clone()
         })
     }
+}
+
+/// The top of a solid drawn along X or Y: its outline's highest z (the outline is sketched in
+/// (y, z) along X and in (z, x) along Y).
+fn sideways_top(s: &Solid) -> f64 {
+    let z = |p: &Point| match s.axis {
+        Axis::Y => p.x,
+        _ => p.y,
+    };
+    s.outline
+        .segments
+        .iter()
+        .map(|seg| match seg {
+            Segment::Line { from, to } => z(from).max(z(to)),
+            // An arc reaches at most its center's height plus its radius.
+            Segment::Arc { center, radius, .. } => z(center) + radius.abs(),
+        })
+        .fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// A pad in the part's own frame, as the recognizers see it.
@@ -1736,6 +1780,27 @@ mod tests {
             ..r.clone()
         };
         assert!(soic.with_height(0.05).is_err());
+    }
+
+    #[test]
+    fn a_height_below_the_leads_cuts_upright_leads_and_refuses_gull_wings() {
+        // A chip's terminations are as tall as its body: a lower part cuts them too.
+        let pads = [smd(-0.8, 0.0, 0.9, 1.0), smd(0.8, 0.0, 0.9, 1.0)];
+        let r = recognize("R1", "", &pads).unwrap();
+        let low = r.with_height(0.2).unwrap();
+        let top = |solids: &[Solid]| extent(&written(solids)).1[2];
+        assert!((top(&low.leads) - 0.2).abs() < 1e-9 && (top(&low.body) - 0.2).abs() < 1e-9);
+        // A taller part keeps the terminations as they are.
+        assert_eq!(r.with_height(1.25).unwrap().leads, r.leads);
+        // SOIC-8's gull wings rise to about half the body: a height below them is refused,
+        // one above them keeps them.
+        let s = recognize("U1", "", &dual_pads(8, 1.27, 5.3, 1.5, 0.6)).unwrap();
+        let lead_top = s.leads.iter().map(sideways_top).fold(0.0, f64::max);
+        assert!((lead_top - top(&s.leads)).abs() < 1e-9, "{lead_top}");
+        assert!(lead_top > 0.3 && lead_top < s.height(), "{lead_top}");
+        let why = s.with_height(lead_top - 0.05).unwrap_err();
+        assert!(why.contains("below the top of the leads"), "{why}");
+        assert_eq!(s.with_height(lead_top + 0.05).unwrap().leads, s.leads);
     }
 
     #[test]

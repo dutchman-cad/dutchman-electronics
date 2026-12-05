@@ -1848,10 +1848,12 @@ fn components_accepting(
                     .push(json!({"severity": "Degraded", "message": message}));
             }
             if let Some(found) = recognizer.recognize(p) {
+                // Sized once, so that the extra bodies below sit on the body as written.
+                let (found, height_note) = sized(p, found);
                 match standard_parts(
                     &name,
                     (p, thickness),
-                    (&found, extruded_body),
+                    (&found, extruded_body, height_note.as_ref()),
                     &mut standard_models,
                     &mut placed,
                     &mut used,
@@ -2290,46 +2292,49 @@ fn retained_body(
     kept
 }
 
+/// A recognized package sized to the part's height, when its file gives one (a Gerber set's
+/// `.CHgt`), with the note for the body saying so, or why the standard height stays.
+fn sized(p: &Placement, found: Standard) -> (Standard, Option<Value>) {
+    let Some(height) = p.height else {
+        return (found, None);
+    };
+    match found.with_height(height) {
+        Ok(resized) => {
+            let note = json!({
+                "severity": "Info",
+                "message": format!(
+                    "height {height:.3} mm, the part's height as the file gives it (.CHgt in a \
+                     Gerber set), in place of the standard {:.3} mm",
+                    found.height()
+                ),
+            });
+            (resized, Some(note))
+        }
+        Err(why) => {
+            let note = json!({
+                "severity": "Degraded",
+                "message": format!(
+                    "the part's height as the file gives it, {height:.3} mm, was not used \
+                     ({why}); the body keeps the standard {:.3} mm",
+                    found.height()
+                ),
+            });
+            (found, Some(note))
+        }
+    }
+}
+
 /// Adds the two models of a standard body (once for equal ones) and its two parts, the body
-/// named `name` and the leads "<name> leads" (made unique), in the component's group.
+/// named `name` and the leads "<name> leads" (made unique), in the component's group;
+/// `height_note` goes on the body.
 fn standard_parts(
     name: &str,
     (p, thickness): (&Placement, f64),
-    (found, replaces_extruded): (&Standard, bool),
+    (found, replaces_extruded, height_note): (&Standard, bool, Option<&Value>),
     models: &mut std::collections::BTreeMap<String, String>,
     placed: &mut Placed,
     used: &mut std::collections::BTreeSet<String>,
 ) -> Result<(), String> {
-    // A part whose file gives its height (a Gerber set's `.CHgt`) gets a body that high.
-    let resized;
-    let (found, height_note) = match p.height {
-        None => (found, None),
-        Some(height) => match found.with_height(height) {
-            Ok(standard) => {
-                resized = standard;
-                let note = json!({
-                    "severity": "Info",
-                    "message": format!(
-                        "height {height:.3} mm, the part's height as the file gives it (.CHgt \
-                         in a Gerber set), in place of the standard {:.3} mm",
-                        found.height()
-                    ),
-                });
-                (&resized, Some(note))
-            }
-            Err(why) => {
-                let note = json!({
-                    "severity": "Degraded",
-                    "message": format!(
-                        "the part's height as the file gives it, {height:.3} mm, was not used \
-                         ({why}); the body keeps the standard {:.3} mm",
-                        found.height()
-                    ),
-                });
-                (found, Some(note))
-            }
-        },
-    };
     // Write both models before adding either, so a failure leaves nothing behind.
     let mut ids: Vec<String> = Vec::new();
     let mut fresh: Vec<(String, String, Vec<u8>)> = Vec::new();
@@ -2403,7 +2408,7 @@ fn standard_parts(
                 "message": format!("{}: {extra}", found.package),
             }));
         }
-        if let (Some(note), "body") = (&height_note, what) {
+        if let (Some(note), "body") = (height_note, what) {
             notes.push(note.clone());
         }
         placed.parts.push(json!({
@@ -5079,6 +5084,82 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_extra_body_is_lifted_onto_the_top_of_a_part_of_the_files_height() {
+        // Original neutral-model fixture: the QFN-24 above (standard top 0.85 mm) with a height
+        // of 1.2 mm from its file: the dot on the old 0.6 mm top goes onto the 1.2 mm top.
+        let mut p = part("U1", 12.0, 9.0, 90.0, Side::Top);
+        p.footprint = "QFN-24".into();
+        p.height = Some(1.2);
+        p.models[0].source = ModelSource::Extruded {
+            outline: rect(-2.0, -2.0, 2.0, 2.0),
+            standoff: 0.1,
+            height: 0.5,
+        };
+        p.models[0].offset[2] = 0.1;
+        let mut dot = p.models[0].clone();
+        dot.source = ModelSource::Extruded {
+            outline: rect(-1.6, 1.2, -1.2, 1.6),
+            standoff: 0.0,
+            height: 0.05,
+        };
+        dot.offset = [0.0, 0.0, 0.6];
+        p.models.push(dot);
+        let frame = part_frame(&p, 1.6);
+        let mut copper = Vec::new();
+        for i in 0..6 {
+            let along = (f64::from(i) - 2.5) * 0.5;
+            for (x, y, w, h) in [
+                (-2.0, along, 0.6, 0.25),
+                (2.0, along, 0.6, 0.25),
+                (along, -2.0, 0.25, 0.6),
+                (along, 2.0, 0.25, 0.6),
+            ] {
+                let at = apply(&json!(frame), [x, y, 0.0]);
+                let mut pad = smd_pad("U1", at[0], at[1]);
+                if let CopperItem::Pad {
+                    size_x,
+                    size_y,
+                    rotation_deg,
+                    ..
+                } = &mut pad
+                {
+                    *size_x = w;
+                    *size_y = h;
+                    *rotation_deg = 90.0;
+                }
+                copper.push(pad);
+            }
+        }
+        let board = Board {
+            components: vec![p],
+            copper,
+            ..Board::default()
+        };
+        let recognizer = Recognizer::new(&board);
+        let placed = components_with(
+            &board.components,
+            &[],
+            1.6,
+            &[],
+            Some((&recognizer, Bodies::Standard)),
+        );
+        assert_eq!(names(&placed), ["U1", "U1 leads", "U1 body 2"]);
+        let extra = placed.parts.last().unwrap();
+        let spot = apply(&extra["transform"], [0.0, 0.0, 0.0]);
+        let want = apply(&json!(frame), [0.0, 0.0, 1.2]);
+        assert!(close(spot, want), "{spot:?} != {want:?}");
+        let body = placed.parts.iter().find(|q| q["name"] == "U1").unwrap();
+        assert!(body["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("height 1.200 mm")));
     }
 
     #[test]
