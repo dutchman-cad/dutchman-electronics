@@ -65,11 +65,11 @@ The corrected rows below retain their original measurements for comparison.
 
 | cause | layers | Hausdorff mm | kind |
 |---|---|---:|---|
-| Plane clearance of a slot or square pad hole: Altium grows the slot by the clearance, and draws a square of side hole + twice the clearance with sharp corners (pads OCT, RND and SQH). We drew both round. We now clear each in its hole's shape and turn; the inner planes' maximum falls from 0.395404 to 0.011922 and 0.016054 mm, now set by the round cutout's pull-back. | copper inner 1, 2 | 0.016054 | fixed |
+| Plane clearance of a slot or square pad hole: Altium grows the slot by the clearance, and draws a square of side hole + twice the clearance with sharp corners (pads OCT, RND and SQH). We drew both round. We now clear each in its hole's shape and turn; the inner planes' maximum falls from 0.395404 to 0.011922 and 0.016054 mm, now set by the round cutout's pull-back (inner 1) and a grown slot's arc end (inner 2), see [Round-cutout measurement](#round-cutout-measurement). | copper inner 1, 2 | 0.016054 | fixed |
 | Rounded board corners: we retain the tangent points through rim annotation so straight edges stay on the board edge. Mask boundary maximum falls from 0.014446 to 0.004933 mm (now set by opening chords). | mask top, bottom | 0.004933 | fixed |
 | Large circles: we refine Altium chords from 0.02 to 0.004975 mm. The 5 mm pad sag was 0.012040 mm, the 5.2 mm mask opening 0.0125 mm and the plane clearance 0.0102 mm; the new drawing bound is 0.005 mm. Outer copper bottom maximum falls from 0.012040 to 0.005004 mm against the polygonized reference. | copper, mask | 0.005004 | fixed overlay chord tolerance |
 | Octagon pads' mask openings: we draw an octagon of the grown size, replacing an outline offset (0.0122 mm difference). Both mask rows now pass at 0.004933 mm overall. | mask top, bottom | 0.004933 | fixed |
-| Round board cutout in a plane: finer chords reduce the maximum outside later pads from 0.016961 to 0.011906 mm; Altium's polygonized pull-back remains different. | copper inner 1, 2 | 0.011906 | residual reference pull-back difference |
+| Round board cutout in a plane: Altium draws the pull-back as a 32-sided polygon stroked with a 1.016 mm round pen, whose corners reach 0.0073 mm past the true circle; our chords sit up to 0.0047 mm inside it. | copper inner 1 | 0.011922 | reference polygon plus our chords |
 | Altium's stroke fonts (Default, Sans Serif, Serif) are drawn with Hershey letter shapes. The embedded TrueType text agrees. | silkscreen | up to 0.43 | known substitution |
 | Split ink: we retain usable pieces under 0.001 mm². This restores the split pieces at stroke ends previously flattened by 0.010 to 0.015 mm, including (12.75, 17.95); the local difference falls from 0.015000 to 0.003230 mm. The regression checks that the round tip remains covered; stroke-font differences still set the layer maxima. | silkscreen top | 0.010 to 0.015 before | fixed sliver rule |
 | `all-features.GP1` and `.GP2` were exported before pads OCT, RND and SQH were added. With 2 mm windows round those pads removed, the remaining maximum is at the round-cutout pull-back. | GP1, GP2 | 0.718420 | stale reference |
@@ -106,8 +106,58 @@ pieces stay even below 0.001 mm². The remaining work is:
 1. Altium stroke font letter shapes (up to 0.43 mm).
 2. Thermal reliefs of slot and square pads on their own net: still round, and
    no measured board has one.
-3. Measure Altium's polygonized round-cutout pull-back separately: finer chords
-   reduce the plane difference from 0.016961 to 0.011906 mm outside later pads,
-   but do not yet meet the 0.01 mm limit.
+3. Trace where the grown slot clearance's end arc at (34.1, 6.7) ends on
+   copper inner 2 (0.016054 mm). The round cutout's pull-back is measured
+   below and stays a reference difference.
 4. Export fresh single-layer planes of the current `all-features` board, or drop
    `.GP1`/`.GP2` from this comparison in favor of the X2 set.
+
+## Round-cutout measurement
+
+We measured the first region and the following edge strokes directly in both
+CC0 X2 plane files. Both contain the same geometry: a circumscribed regular
+32-sided polygon about (46.5, 5.5) mm, with two additional collinear points at
+the left and right quadrant centers (34 distinct recorded vertices). There are
+no circular interpolation commands in the region. Edge distances from the
+center range from 1.499992686 to 1.500002920 mm; the small variation follows the
+0.00001 mm coordinate grid. The ideal apothem is 1.5 mm and the ideal corner
+radius is `1.5 / cos(pi / 32)` = 1.507257859 mm. The largest recorded corner
+radius is 1.507263620 mm.
+
+The edge pen is circular, diameter 1.016 mm, so the pull-back is 0.508 mm.
+The polygon's straight sides move to an apothem of 2.008 mm; its corners become
+round joins reaching 2.015263620 mm. Thus the clearance is neither a larger
+regular polygon nor an exact circle. Its maximum radial excess over the exact
+radius `1.5 + 0.508 = 2.008` mm is 0.007263620 mm. For example the recorded
+corner (46.93753, 6.94235) mm has radius approximately 1.50726 mm; its stroked
+outer join extends radially another 0.508 mm. Equivalent corners repeat every
+11.25 degrees, with the corner angles offset by 5.625 degrees from the axes.
+
+Our reader's `grown` function retains the round cutout as an exact circle of
+radius 2.008 mm. This is the correct geometric offset of the nominal circle.
+The package approximates that circle with chords. The reference's outward
+excess and the package's inward chord sag can add in the boundary comparison.
+We reran the comparison from a release build into a fresh output folder: the
+verdicts and maxima match the Results table above. The worst points place the
+two planes' maxima at different features (Y up, board coordinates):
+
+- **Copper inner 1 (0.011922 mm): the cutout.** The reference point
+  (45.221540, 3.942179) is 2.0153 mm from the cutout's center, one of the
+  pull-back's round corners. Our nearest boundary point (45.229063, 3.951427) is
+  2.0033 mm from it, a chord of our 2.008 mm circle. The reference's corner
+  excess (0.0073 mm) and our chord sag (0.0047 mm) add up to the maximum. The
+  GP1/GP2 rows outside later pads (0.011906 mm) have the same cause at the
+  mirrored corner (45.221528, 7.057789).
+- **Copper inner 2 (0.016054 mm): not the cutout, but the slot pad at
+  (34.1, 6.7).** Our point (34.063882, 5.651708) and the reference point
+  (34.079873, 5.653126) both lie on the 0.808 mm end circle of the grown slot
+  clearance (the 0.6 × 1.4 mm hole grown by 0.508 mm, at 45°), 0.016 mm apart
+  along it, so the circle's size agrees and the two differ in where that arc
+  ends. We have not yet traced what it meets there. The cutout on inner 2 is
+  drawn the same as on inner 1.
+
+Our cutout is the exact offset of the nominal circle. Matching inner 1 would
+mean drawing Altium's polygon with round corners instead, which we don't do.
+We keep the raw comparison and its 0.01 mm limit.
+
+Reader and package geometry, and therefore package identity hashes, are unchanged.

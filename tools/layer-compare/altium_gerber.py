@@ -13,6 +13,7 @@ import re
 import subprocess
 
 import gerber_planar
+import cutout_pullback
 
 ROOT = Path(__file__).resolve().parents[2]
 BOARDS = ROOT / 'crates/altium-pcbdoc/tests/boards'
@@ -319,6 +320,8 @@ def run(module, output):
         raise ValueError('output folder is not empty; choose a fresh one')
     output.mkdir(parents=True, exist_ok=True)
     rows, notes, errors = [], [], []
+    measurements = {path.name: cutout_pullback.measure(path.read_text())
+                    for path in sorted(GERBER_SET.glob("*Copper_Plane*.gbr"))}
     for task in (lambda: measure_set(module, output, rows, notes),
                  lambda: measure_singles(module, output, rows)):
         try:
@@ -327,7 +330,7 @@ def run(module, output):
             errors.append(f'{type(error).__name__}: {error}')
             print('ERROR ' + errors[-1], flush=True)
     report = dict(module_sha256=hashlib.sha256(module.read_bytes()).hexdigest(),
-                  notes=notes, errors=errors, rows=rows)
+                  notes=notes, errors=errors, rows=rows, cutout_pullback=measurements)
     (output / 'results.json').write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
     text = ('# Altium Gerber X2 layer comparison\n\nPASS requires net area difference '
             '≤ 0.5% and boundary Hausdorff ≤ 0.01 mm. STATED: those limits hold, '
