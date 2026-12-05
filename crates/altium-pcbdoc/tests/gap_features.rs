@@ -823,3 +823,54 @@ fn text_frames_2_place_centre_and_top_justified_texts() -> Result<(), Box<dyn st
     assert!(out.notes.is_empty(), "{:?}", out.notes);
     Ok(())
 }
+
+/// text-frames-3 (#242): text-frames-2's seven stroke texts, the TrueType texts deleted and the
+/// stroke width set from 0.15 to 0.25; frames, sizes, justification and positions unchanged.
+/// The file still stores 6 wide frames, although Altium reports the height-1 boxes 0.16484
+/// wider (README.txt).
+#[test]
+fn text_frames_3_keep_their_frames_with_a_wider_pen() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::{HorizontalAnchor as H, TextAnchor, TextFont, VerticalAnchor as V};
+    let out = read("text-frames-3.PcbDoc")?;
+    let mut want = Vec::new();
+    // The frames' lower edges are at y 23.85 and 17.85; each text sits at its justification's
+    // point: the frame's middle (23.85 + 2.25) or its top (17.85 + 4.5).
+    for (vertical, y) in [(V::Center, 26.1), (V::Top, 22.35)] {
+        for (x, horizontal) in [(2.85, H::Left), (15.85, H::Center), (28.85, H::Right)] {
+            want.push((x, y, horizontal, vertical, 6.0, 1.0));
+        }
+    }
+    want.push((32.85, 18.85, H::Left, V::Bottom, 9.0, 1.5));
+    assert_eq!(out.board.texts.len(), want.len());
+    for (x, y, horizontal, vertical, width, height) in want {
+        let t = out
+            .board
+            .texts
+            .iter()
+            .find(|t| (t.at.x - x).abs() <= TOLERANCE && (t.at.y - y).abs() <= TOLERANCE)
+            .ok_or(format!("no text at ({x}, {y})"))?;
+        assert_eq!(t.content, "SAMPLE TEXT");
+        assert_eq!(
+            t.anchor,
+            TextAnchor {
+                horizontal,
+                vertical
+            },
+            "at ({x}, {y})"
+        );
+        let wrap = t.wrap_width.ok_or("missing frame width")?;
+        assert!((wrap - width).abs() <= TOLERANCE, "at ({x}, {y}): {wrap}");
+        assert!(
+            (t.height - height).abs() <= TOLERANCE,
+            "at ({x}, {y}): {}",
+            t.height
+        );
+        let TextFont::Stroke { width: pen, .. } = t.font else {
+            return Err(format!("at ({x}, {y}): {:?}", t.font).into());
+        };
+        assert!((pen - 0.25).abs() <= TOLERANCE, "at ({x}, {y}): {pen}");
+    }
+    assert!(out.fonts.is_empty(), "no embedded font");
+    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    Ok(())
+}
