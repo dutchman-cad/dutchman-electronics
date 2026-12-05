@@ -68,7 +68,7 @@ The files
     all-features-SquareHoles-Plated.TXT   Excellon, ;TYPE=PLATED, SQH's square hole
 Every Gerber file is mm, %FSLAX45Y45*%, Board_Origin=0|0, %TF.Part,Single*%, and carries
 %TF.GenerationSoftware,Altium Limited,Altium Designer,26.12.2 (9)*% and a %TF.MD5 checksum.
-Altium splits the plated holes into three Excellon files by hole shape, 63 holes in all:
+Altium splits the plated holes into three Excellon files by hole shape, 62 holes in all:
     RoundHoles   six round tools: 0.300 (45 holes), 0.600 (1), 0.700 (1), 0.800 (2),
                  1.000 (8) and 3.200 (2)
     SlotHoles    one tool, 0.600: OCT's and RND's slots, each a G85 from (28.0172, 8.4172) to

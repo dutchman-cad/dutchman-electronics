@@ -431,10 +431,14 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         }
         copper_index.insert(n, board.layers.len());
         board.layers.push(Layer {
-            name: found.map_or_else(
-                || format!("L{n} (no file)"),
-                |(_, name, _)| name.to_string(),
-            ),
+            name: if n > 1 && n < count {
+                format!("In{}.Cu", n - 1)
+            } else {
+                found.map_or_else(
+                    || format!("L{n} (no file)"),
+                    |(_, name, _)| name.to_string(),
+                )
+            },
             kind: if plane {
                 LayerKind::Plane
             } else {
@@ -699,6 +703,32 @@ fn image(objects: &[Object]) -> Result<Vec<Area>, shape::BooleanFailed> {
         .filter(|(_, o)| !o.dark)
         .filter_map(|(i, _)| bounds.get(i).copied().flatten().map(|b| (i, b)))
         .collect();
+    // Bound preprocessing separately from the writer's drawing budget. If union
+    // would require too much tessellation, retain exact areas for the writer to
+    // charge and report, rather than allocating an unbounded polygon union.
+    let union_points = if clear.is_empty() && objects.len() > 1000 {
+        objects
+            .iter()
+            .flat_map(|o| &o.areas)
+            .fold(0usize, |n, area| {
+                std::iter::once(&area.outer)
+                    .chain(&area.holes)
+                    .fold(n, |n, c| n.saturating_add(shape::flattened_points(c)))
+            })
+    } else {
+        usize::MAX
+    };
+    if clear.is_empty() && objects.len() > 1000 && union_points <= 2_000_000 {
+        // Dense plotted curves share round ends. Union before the writer charges its
+        // drawing budget, rather than charging every overlapping stadium separately.
+        // Parser object/segment limits still bound this operation.
+        let draws: Vec<_> = objects
+            .iter()
+            .filter(|o| o.dark)
+            .flat_map(|o| o.areas.iter().map(|a| (true, a)))
+            .collect();
+        return shape::render(&draws);
+    }
     if clear.is_empty() {
         return Ok(objects
             .iter()
@@ -1042,14 +1072,15 @@ fn holes(
         } else {
             *file
         };
-        let Some((plated, source)) = file.plating() else {
+        let plating = file.plating();
+        if plating.is_none() && !file.mixed() {
             notes.add(
                 Severity::Warning,
                 format!("{name} was left out: it does not say whether its holes are plated"),
             );
             continue;
         };
-        if source == PlatingSource::TypeComment {
+        if plating.is_some_and(|(_, source)| source == PlatingSource::TypeComment) {
             from_comment.push(name.to_string());
         }
         let span = file.span().and_then(|(a, b)| {
@@ -1069,6 +1100,19 @@ fn holes(
             }
         });
         for h in &file.holes {
+            let Some(plated) = (if file.mixed() {
+                h.plated
+            } else {
+                plating.map(|p| p.0)
+            }) else {
+                notes.add(
+                    Severity::Warning,
+                    format!(
+                        "{name}: a hole was left out: its tool does not say whether it is plated"
+                    ),
+                );
+                continue;
+            };
             let slot = h.to.filter(|to| shape::dist(h.at, *to) > shape::SAME);
             let (at, hole) = match slot {
                 Some(to) => {
@@ -1087,14 +1131,18 @@ fn holes(
                     squares.hole(h.at, h.diameter, plated, file.resolution),
                 ),
             };
-            if plated && hole.is_round() {
+            // A round plated drill is a via when its tool says so, or when it stops short of
+            // a face (it needs the via's span); every other drill is a hole-only pad. The
+            // two have different plated bores, as in a KiCad board's vias and pads.
+            if plated && hole.is_round() && (h.via || span.is_some()) {
                 // A drill is an open hole: its copper ring and any mask opening are drawn by the
-                // layer files, so the via adds no ring and opens the mask no wider than the drill.
+                // layer files. Keep automatic openings off: a tented blind via must not
+                // acquire an opening that the mask image never drew.
                 board.copper.push(CopperItem::Via {
                     at,
                     diameter: h.diameter,
                     drill: h.diameter,
-                    tented: [Some(false); 2],
+                    tented: [Some(true); 2],
                     mask_expansion: [Some(0.0); 2],
                     layers: span,
                 });
@@ -1252,5 +1300,57 @@ impl<'a> SquareFlashes<'a> {
                 ),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod crosscheck_tests {
+    use super::*;
+
+    #[test]
+    fn oversized_union_keeps_exact_areas_for_the_writer_budget() {
+        let objects = vec![
+            Object {
+                dark: true,
+                path: None,
+                areas: vec![Area::solid(shape::circle(Point::default(), 1_000_000.0))],
+            };
+            1001
+        ];
+        let kept = image(&objects).expect("exact fallback");
+        assert_eq!(kept.len(), objects.len());
+        assert_eq!(kept[0], objects[0].areas[0]);
+    }
+
+    #[test]
+    fn dense_overlapping_strokes_are_charged_after_union() {
+        // Original hand-written CC0 geometry: 1001 overlapping 0.1 mm-wide
+        // strokes along x=0..10.01, y=0. The union has only two round caps.
+        let objects: Vec<_> = (0..1001)
+            .map(|i| Object {
+                dark: true,
+                path: None,
+                areas: vec![Area::solid(shape::stadium(
+                    Point {
+                        x: f64::from(i) * 0.01,
+                        y: 0.0,
+                    },
+                    Point {
+                        x: f64::from(i + 1) * 0.01,
+                        y: 0.0,
+                    },
+                    0.05,
+                ))],
+            })
+            .collect();
+        let before: usize = objects
+            .iter()
+            .flat_map(|o| &o.areas)
+            .map(|a| shape::flatten(&a.outer).len())
+            .sum();
+        let united = image(&objects).expect("union");
+        let after: usize = united.iter().map(|a| shape::flatten(&a.outer).len()).sum();
+        assert_eq!(united.len(), 1);
+        assert!(after < before / 2, "{before} -> {after}");
     }
 }

@@ -7,11 +7,25 @@ import os
 from pathlib import Path
 import subprocess
 
+import gerber_reference as gr
 import kicad_fixtures
 import layers
 
 
-def run(module, output, cli='kicad-cli', selected=None):
+def add_gerber_verdicts(result, board, package, work, cli, env):
+    """We measure rows with an invalid STEP reference against Gerber X2 as well."""
+    if not gr.selected_rows(result):
+        return
+    try:
+        command, fab = gr.prepare_export(cli, board, work)
+        gr.record_command(command, work / 'command-2.json', env)
+        gr.add_reference(result, package, fab)
+    except Exception as error:
+        for row in gr.selected_rows(result):
+            row.setdefault('gerber_reference', dict(result='ERROR', error=str(error)))
+
+
+def run(module, output, cli='kicad-cli', selected=None, gerber=False):
     boards, excluded = kicad_fixtures.discover()
     if selected is not None:
         unknown = set(selected) - {p.stem for p in boards}
@@ -44,6 +58,8 @@ def run(module, output, cli='kicad-cli', selected=None):
                     'stdout': reply.stdout, 'stderr': reply.stderr}, indent=2) + '\n')
                 reply.check_returncode()
             result = geometry.compare_layers(str(board), str(package), str(reference), 'kicad')
+            if gerber:
+                add_gerber_verdicts(result, board, package, work, cli, env)
         except Exception as error:
             result = {'board': board.stem, 'rows': [], 'error': str(error)}
         results.append(result)
@@ -51,13 +67,22 @@ def run(module, output, cli='kicad-cli', selected=None):
     counts = collections.Counter(row['result'] for r in results for row in r.get('rows', []))
     report = {'kicad_version': version, 'excluded': excluded, 'counts': dict(counts),
               'results': results}
+    gerber_summary, gerber_error = '', False
+    if gerber:
+        rows = [row for r in results for row in r.get('rows', [])]
+        checked = [row for row in rows if 'gerber_reference' in row]
+        passing = sum(row['result'] == 'FAIL' and row['gerber_reference']['result'] == 'PASS'
+                      for row in checked)
+        gerber_error = any(row['gerber_reference']['result'] == 'ERROR' for row in checked)
+        report['fail_rows_passing_gerber'] = passing
+        gerber_summary = f'FAIL rows that pass against the Gerber: {passing}.\n\n'
     (output / 'results.json').write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
     summary = (f"Measured {len(boards)} boards; excluded {len(excluded)}. "
                f"Layer verdicts: {dict(counts)}. "
                f"Boards with errors: {sum(bool(r.get('error') or r.get('notes')) for r in results)}.\n\n")
-    (output / 'results.md').write_text(summary + layers.table(results))
+    (output / 'results.md').write_text(summary + gerber_summary + layers.table(results))
     # Differences are measurements, not tool failures. CI retains the complete table.
-    return 2 if any(r.get('error') or r.get('notes') for r in results) else 0
+    return 2 if gerber_error or any(r.get('error') or r.get('notes') for r in results) else 0
 
 
 def main():
@@ -67,8 +92,11 @@ def main():
     parser.add_argument('--kicad-cli', default='kicad-cli')
     parser.add_argument('--board', action='append', dest='selected',
                         help='fixture stem to measure (repeat for multiple boards)')
+    parser.add_argument('--gerber-reference', action='store_true',
+                        help='also measure rows with an invalid STEP reference against Gerber X2')
     args = parser.parse_args()
-    return run(args.module, args.output.resolve(), args.kicad_cli, selected=args.selected)
+    return run(args.module, args.output.resolve(), args.kicad_cli, selected=args.selected,
+               gerber=args.gerber_reference)
 
 
 if __name__ == '__main__':

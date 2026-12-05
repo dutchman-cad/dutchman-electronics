@@ -50,6 +50,7 @@ use crate::colors::{
     hex, pad_look, Finish, BOARD_FINISH, COPPER_COLOR, COPPER_FINISH, LAMINATE_COLOR, MASK_COLOR,
     MASK_FINISH, MASK_OPACITY, SILKSCREEN_COLOR, SILKSCREEN_FINISH, TSCIRCUIT_SUBSTRATE_COLOR,
 };
+use crate::package::PLATING_THICKNESS;
 
 /// Which copper layers get overlays.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -178,6 +179,10 @@ const MAX_ARC_POINTS: usize = 4096;
 const MAX_COORDINATE: f64 = 25_000.0;
 /// The most copper and silkscreen items drawn; the rest are a Dropped note.
 const MAX_ITEMS: usize = 200_000;
+/// How much smaller than its drill's radius a via's copper bore is, in mm: our KiCad 10.0.8
+/// STEP exports draw a 0.374508 mm bore for a 0.4 mm via drill. A plated pad's bore is its
+/// drill less [`PLATING_THICKNESS`] on every side.
+const VIA_BORE_INSET: f64 = 0.012746;
 /// The most holes cut from one copper region; the rest are a Dropped note. Each hole is a polygon
 /// that is united with the others before it is cut, so a hostile region of millions of holes
 /// must not get that far.
@@ -1167,6 +1172,34 @@ pub fn overlays_with_mask(
     )
 }
 
+/// Fabrication artwork keeps a 0.0005 mm chord tolerance through package drawing.
+/// Mask and legend images define their own openings. Drills cut laminate and legend ink at
+/// their nominal size, and copper at the plated bore (the nominal size when unplated).
+pub fn gerber_overlays(
+    board: &Board,
+    fonts: &[EmbeddedFont],
+    thickness: f64,
+    board_part: &str,
+    copper: Copper,
+    mask: Mask,
+) -> (Vec<Value>, Vec<Value>) {
+    overlays_with_system_fonts_and_budget(
+        board,
+        fonts,
+        thickness,
+        board_part,
+        copper,
+        mask,
+        MAX_TEXT_SEGMENTS,
+        MAX_HOLE_VERTICES,
+        MAX_SOLID_FACES,
+        false,
+        false,
+        true,
+        &SystemFonts::default(),
+    )
+}
+
 /// Circuit JSON's small exposed via annuli need pad-level circle resolution.
 #[cfg(feature = "tscircuit")]
 pub fn tscircuit_overlays(
@@ -1189,6 +1222,7 @@ pub fn tscircuit_overlays(
         MAX_SOLID_FACES,
         false,
         true,
+        false,
         &if cfg!(test) {
             SystemFonts::default()
         } else {
@@ -1220,6 +1254,7 @@ pub fn kicad_overlays(
         MAX_HOLE_VERTICES,
         MAX_SOLID_FACES,
         true,
+        false,
         false,
         &if cfg!(test) {
             SystemFonts::default()
@@ -1281,6 +1316,7 @@ fn overlays_within_mask(
         face_budget,
         false,
         false,
+        false,
         &if cfg!(test) {
             SystemFonts::default()
         } else {
@@ -1310,6 +1346,7 @@ pub fn overlays_with_system_fonts(
         MAX_SOLID_FACES,
         false,
         false,
+        false,
         system,
     )
 }
@@ -1327,9 +1364,10 @@ fn overlays_with_system_fonts_and_budget(
     face_budget: usize,
     kicad: bool,
     tscircuit: bool,
+    fabrication: bool,
     system: &SystemFonts,
 ) -> (Vec<Value>, Vec<Value>) {
-    let geometry = Geometry::for_format(kicad, tscircuit);
+    let geometry = Geometry::for_format(kicad || fabrication, tscircuit);
     let arc_scope = arcs::Scope::new();
     let mut local_fonts = Vec::new();
     let mut local_notes = Vec::new();
@@ -1473,7 +1511,7 @@ fn overlays_with_system_fonts_and_budget(
         .saturating_add(board.texts.len().saturating_sub(MAX_ITEMS))
         .saturating_add(board.mask_openings.len().saturating_sub(opening_budget));
     // Share the board outline between drilled-pad clipping and the solder mask.
-    let (outline, cutouts, bad_cutouts, over_cutouts) = mask_outline(board, kicad);
+    let (outline, cutouts, bad_cutouts, over_cutouts) = mask_outline(board, kicad || fabrication);
     let mapped_drills: std::collections::HashMap<_, _> = board
         .copper
         .iter()
@@ -1560,9 +1598,8 @@ fn overlays_with_system_fonts_and_budget(
                             if hole.is_none() {
                                 unusable = unusable.saturating_add(1);
                             }
-                            // Observed STEP bore: 0.374508 mm for a 0.4 mm via drill.
-                            let copper_hole = if kicad {
-                                geometry.circle(*at, (drill / 2.0 - 0.012746).max(0.0))
+                            let copper_hole = if kicad || fabrication {
+                                geometry.circle(*at, (drill / 2.0 - VIA_BORE_INSET).max(0.0))
                             } else {
                                 hole.clone()
                             };
@@ -1575,7 +1612,8 @@ fn overlays_with_system_fonts_and_budget(
                                 if !in_span(*span, layer) {
                                     continue;
                                 }
-                                if *takes {
+                                // A fabrication set's copper comes from its layer images only.
+                                if *takes && !fabrication {
                                     pile.polygons.push(ring.clone());
                                 }
                                 drills.polygons.extend(copper_hole.clone());
@@ -1602,7 +1640,9 @@ fn overlays_with_system_fonts_and_budget(
                                 {
                                     pile.polygons.extend(copper_hole.clone());
                                 }
-                                f.masked.polygons.push(ring.clone());
+                                if !fabrication {
+                                    f.masked.polygons.push(ring.clone());
+                                }
                                 f.via_drill.polygons.extend(hole.clone());
                                 match flag {
                                     Some(false) => {
@@ -1789,6 +1829,8 @@ fn overlays_with_system_fonts_and_budget(
                 holes.polygons.push(hole.clone());
                 if kicad {
                     ink_holes.polygons.push(hole.clone());
+                }
+                if kicad || fabrication {
                     let (at, shaped, plated) = match item {
                         CopperItem::PolygonPad {
                             at, hole, plated, ..
@@ -1798,7 +1840,7 @@ fn overlays_with_system_fonts_and_budget(
                     if plated {
                         copper_holes.polygons.extend(
                             shaped
-                                .and_then(|h| h.inset(0.025))
+                                .and_then(|h| h.inset(PLATING_THICKNESS))
                                 .and_then(|h| geometry.hole_polygon(at, 0.0, h)),
                         );
                     } else {
@@ -1952,7 +1994,7 @@ fn overlays_with_system_fonts_and_budget(
         }
         let bad_drill = drill.is_some_and(|hole| {
             let bad = hole.is_none();
-            if kicad {
+            if kicad || fabrication {
                 let plated = match item {
                     CopperItem::Pad { plated, .. } | CopperItem::PolygonPad { plated, .. } => {
                         *plated
@@ -1968,10 +2010,10 @@ fn overlays_with_system_fonts_and_budget(
                                 hole,
                                 ..
                             } => hole
-                                .and_then(|h| h.inset(0.025))
+                                .and_then(|h| h.inset(PLATING_THICKNESS))
                                 .and_then(|h| geometry.hole_polygon(*at, *rotation_deg, h)),
                             CopperItem::PolygonPad { at, hole, .. } => hole
-                                .and_then(|h| h.inset(0.025))
+                                .and_then(|h| h.inset(PLATING_THICKNESS))
                                 .and_then(|h| geometry.hole_polygon(*at, 0.0, h)),
                             _ => None,
                         };
@@ -2420,7 +2462,7 @@ fn overlays_with_system_fonts_and_budget(
     // A failure inside the polygon library must not take the whole package down with it.
     let built = catch_unwind(AssertUnwindSafe(|| {
         let all_drilled = holes.union();
-        let copper_drilled = if kicad {
+        let copper_drilled = if kicad || fabrication {
             copper_holes.union()
         } else {
             all_drilled.clone()
@@ -2534,7 +2576,10 @@ fn overlays_with_system_fonts_and_budget(
             } else {
                 MultiPolygon::new(Vec::new())
             };
-            let copper_cuts = if kicad {
+            // Every physical drill reaching this face, at its nominal size, tented or not.
+            let nominal_cuts =
+                fabrication.then(|| drilled.union_fast(via_drill.as_ref().unwrap_or(&open_drill)));
+            let copper_cuts = if kicad || fabrication {
                 copper_drilled.union_fast(
                     &copper_via_holes
                         .get(usize::from(sign < 0.0))
@@ -2591,14 +2636,27 @@ fn overlays_with_system_fonts_and_budget(
             } else {
                 f.silk.union()
             };
-            let thin_silk = if kicad {
+            // Fabrication ink keeps the small pieces a drill leaves of a stroke.
+            let thin_silk = if kicad || fabrication {
                 thin::thin_ink
             } else {
                 thin::thin_keeping
             };
-            let (silk, before) =
-                thin_silk(&united, if kicad { KICAD_THIN } else { thin::THIN }, &text);
-            let silk = if kicad {
+            let (silk, before) = thin_silk(
+                &united,
+                if kicad || fabrication {
+                    KICAD_THIN
+                } else {
+                    thin::THIN
+                },
+                &text,
+            );
+            let silk = if let Some(cuts) = &nominal_cuts {
+                // Fabrication ink is already plotted artwork: we keep what the legend
+                // file draws, across mask openings too. A fab drills after printing, so
+                // no ink stays over a drill or slot.
+                silk.difference_fast(cuts)
+            } else if kicad {
                 // KiCad clips ink at the board edge and cuts even tented drills. Ink
                 // wholly on the board skips the clip, so its coordinates stay as drawn.
                 let clipped = match outline.as_ref() {
@@ -2615,8 +2673,15 @@ fn overlays_with_system_fonts_and_budget(
             } else {
                 silk.difference_fast(&drilled).difference_fast(&opening_all)
             };
-            let (silk, after) =
-                thin_silk(&silk, if kicad { KICAD_THIN } else { thin::THIN }, &text);
+            let (silk, after) = thin_silk(
+                &silk,
+                if kicad || fabrication {
+                    KICAD_THIN
+                } else {
+                    thin::THIN
+                },
+                &text,
+            );
             let mut silk_slivers = before.saturating_add(after);
             // It lies on the mask coat, so over copper it sits higher than over bare laminate.
             // "Over copper" means over the copper and the skirt of coat round it.
@@ -2669,10 +2734,15 @@ fn overlays_with_system_fonts_and_budget(
                     layer.kind == LayerKind::SolderMask
                         && layer.side == Some(if sign > 0.0 { Side::Top } else { Side::Bottom })
                 });
-            let mask = face
-                .as_ref()
-                .filter(|_| mask_enabled)
-                .map(|face| face.difference_fast(&drilled.union_fast(&opening_all)));
+            let mask = face.as_ref().filter(|_| mask_enabled).map(|face| {
+                if fabrication {
+                    // Mask images, rather than drill or tenting guesses, say
+                    // which bores are open on this face.
+                    face.difference_fast(&opening_all)
+                } else {
+                    face.difference_fast(&drilled.union_fast(&opening_all))
+                }
+            });
             let mut mask_slivers = 0usize;
             let mut mask_piece = |shape| {
                 let (shape, n) = split_pieces(shape, &copper_all);
@@ -2714,7 +2784,7 @@ fn overlays_with_system_fonts_and_budget(
                     0.0,
                     FLAT_LAMINATE_LIFT,
                     LAMINATE_THICKNESS,
-                    face.difference_fast(&drilled),
+                    face.difference_fast(nominal_cuts.as_ref().unwrap_or(&drilled)),
                     // tscircuit's view shows its tan substrate in mask openings.
                     (
                         if tscircuit {
@@ -2933,7 +3003,7 @@ fn overlays_with_system_fonts_and_budget(
             }
             let (shape, n) = thin::thin_keeping(
                 &b.shape,
-                if kicad {
+                if kicad || fabrication {
                     KICAD_THIN
                 } else if tscircuit && matches!(b.kind, "copper" | "finish") {
                     thin::THIN / 10.0

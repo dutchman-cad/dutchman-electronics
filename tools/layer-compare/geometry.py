@@ -293,6 +293,16 @@ def ref_layers(step_path, stem):
 
 
 # ------------------------------------------------------------------ module
+def close_mask_partition_gaps(geometry):
+    """We close coating-partition seams below 0.0001 mm, retaining real openings.
+
+    Independently rounded complementary coats can leave nanometer-wide slits
+    whose boundaries produce centimeter Hausdorff errors. This radius is 100
+    times smaller than the comparison tolerance; we retain the raw filled area.
+    """
+    return geometry.buffer(.0001).buffer(-.0001)
+
+
 def mod_layers(manifest, physical_copper_rims=False):
     groups = defaultdict(list)
     for o in manifest.get("overlays", []):
@@ -334,11 +344,14 @@ def mod_layers(manifest, physical_copper_rims=False):
             z = o["z"]
             zs += [z, z + t] if o["side"] != "bottom" else [z - t, z]
         u = unary_union(polys) if polys else None
+        raw_area = u.area if u is not None else 0.0
+        if key[0] == "mask" and len(ovs) > 1 and u is not None:
+            u = close_mask_partition_gaps(u)
         raw_arcs = arcs
         if physical_copper_rims and key[0] == "copper" and key[1] in ("top", "bottom"):
             from rims import copper_rim_counts
             arcs, raw_arcs = copper_rim_counts(ovs)
-        out[key] = {"slabs": slabs, "raw_arcs": raw_arcs, "geom": u, "area": u.area if u is not None else 0.0, "vol": vol, "zmin": min(zs), "zmax": max(zs),
+        out[key] = {"mask_partition_normalized": key[0] == "mask" and len(ovs) > 1, "raw_partition_area": raw_area, "slabs": slabs, "raw_arcs": raw_arcs, "geom": u, "area": u.area if u is not None else 0.0, "vol": vol, "zmin": min(zs), "zmax": max(zs),
                     "arcs": arcs, "polyline_circles": circ, "thick": max((o.get("thickness") or 0.0) for o in ovs)}
     return out
 
@@ -468,6 +481,9 @@ def compare_layers(board, package, ref_path, classifier):
             res["rows"].append(row)
             continue
         normalization = ""
+        if key[0] == "mask" and b.get("mask_partition_normalized"):
+            row['raw_mod_area'] = b['raw_partition_area']
+            normalization = "mask coat partition seams closed within 0.0001 mm (raw area %.9f mm2)" % b['raw_partition_area']
         if domain is not None and key[0] == "copper":
             ca, cb = clip_copper_layer(a, domain), clip_copper_layer(b, domain)
             if abs(ca["area"] - a["area"]) > 1e-6 or abs(cb["area"] - b["area"]) > 1e-6:
@@ -598,7 +614,7 @@ def package_bodies(package):
     return manifest, result
 
 
-def reference_bodies(path):
+def reference_bodies(path, *, solids_only=False):
     """We retain names from designator assemblies and accumulate instance locations."""
     from OCP.TopLoc import TopLoc_Location
     from bodies import product_name
@@ -618,6 +634,8 @@ def reference_bodies(path):
             return
         shape = ref.shape(referred).Located(location)
         if not c.solids(shape):
+            if solids_only:
+                return
             raise ValueError('non-solid reference body: ' + c.label_name(label))
         counts[name] += 1
         if name and counts[name] > 1:
@@ -828,16 +846,26 @@ def compare_packages(board, package, reference):
     ref_manifest, ref_items = package_bodies(reference)
     result = compare_body_items(board, items, ref_items)
     ml, rl = mod_layers(manifest), mod_layers(ref_manifest)
+    substrate = next(item for item in ref_items if item["name"] == "Board")
+    domain = board_outline(substrate["shape"])
     for key in sorted(set(ml) | set(rl)):
         a, b = rl.get(key), ml.get(key)
         row = dict(layer=' '.join(str(k) for k in key), result='FAIL')
         if a is None or b is None:
             row['cause'] = 'missing package overlay' if b is None else 'extra package overlay'
         else:
+            if domain is not None and key[0] in ('copper', 'finish'):
+                row.update(raw_ref_area=a['area'], raw_mod_area=b['area'])
+                a, b = clip_copper_layer(a, domain), clip_copper_layer(b, domain)
+                row['normalization_note'] = 'both packages clipped to the board outline'
             haus, _ = edge_distances(a['geom'], b['geom'])
             pct = 100*abs(a['area']-b['area'])/a['area'] if a['area'] else (0 if not b['area'] else None)
             ok = haus is not None and haus <= .01 and pct is not None and pct <= .5
             row.update(ref_area=a['area'], mod_area=b['area'], hausdorff_mm=haus, area_diff_pct=pct,
                        result='PASS' if ok else 'FAIL', cause='' if ok else 'overlay boundary or net area differs')
+        if key[0] == 'mask' and a is not None and b is not None and (a.get('mask_partition_normalized') or b.get('mask_partition_normalized')):
+            row['raw_ref_area'] = a.get('raw_partition_area', a['area'])
+            row['raw_mod_area'] = b.get('raw_partition_area', b['area'])
+            row['cause'] += '; mask coat partition seams closed within 0.0001 mm'
         result['rows'].append(row)
     return result

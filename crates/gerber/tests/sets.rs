@@ -34,12 +34,21 @@ fn read_files(name: &str, entry: &str, files: Vec<SetFile>) -> ReadOutcome {
     read_set(entry, &files).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
-/// The vias of a set, counted by (drill, span).
+/// Round plated drills of a set, counted by (drill, span).
 fn vias(out: &ReadOutcome) -> BTreeMap<(String, Option<(usize, usize)>), usize> {
     let mut found = BTreeMap::new();
     for c in &out.board.copper {
-        if let CopperItem::Via { drill, layers, .. } = c {
-            *found.entry((format!("{drill:.3}"), *layers)).or_insert(0) += 1;
+        let value = match c {
+            CopperItem::Via { drill, layers, .. } => Some((*drill, *layers)),
+            CopperItem::PolygonPad {
+                hole: Some(Hole::Round { diameter }),
+                plated: true,
+                ..
+            } => Some((*diameter, None)),
+            _ => None,
+        };
+        if let Some((drill, layers)) = value {
+            *found.entry((format!("{drill:.3}"), layers)).or_insert(0) += 1;
         }
     }
     found
@@ -57,7 +66,7 @@ fn pads(out: &ReadOutcome) -> Vec<(Point, Hole, bool)> {
                 plated,
                 shapes,
                 ..
-            } if shapes.is_empty() => Some((*at, *hole, *plated)),
+            } if shapes.is_empty() && !(*plated && hole.is_round()) => Some((*at, *hole, *plated)),
             _ => None,
         })
         .collect()
@@ -96,7 +105,18 @@ fn kicad_all_features_reads_with_its_job_file() {
     );
     assert!(has_note(&out, Severity::Info, "not read (paste"));
     assert_eq!(copper_layers(&out), 4);
+    assert_eq!(out.board.layers[1].name, "In1.Cu");
+    assert_eq!(out.board.layers[2].name, "In2.Cu");
     assert!((out.board.thickness.unwrap_or_default() - 1.6).abs() < 1e-3);
+    assert!(out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via { tented, .. } => Some(tented),
+            _ => None,
+        })
+        .all(|tented| *tented == [Some(true); 2]));
     // The spans of the drill files: through, blind L1-L2 and buried L2-L3.
     assert_eq!(
         vias(&out),
@@ -635,4 +655,65 @@ fn an_embedded_component_layer_is_left_out() {
          board (embedded components)"
     ));
     assert_eq!(owned_pads(&out).len(), 2);
+}
+
+// Original hand-written CC0 Excellon snippet; the profile/layers are our CC0 fixture.
+#[test]
+fn a_through_via_drill_is_a_via_and_a_component_drill_a_pad() {
+    let mut files = folder("kicad-oval-drills");
+    files.retain(|f| !f.name.ends_with(".drl"));
+    files.push(SetFile { name: "mixed.drl".into(), bytes: b"M48\n; #@! TF.FileFunction,MixedPlating,1,2\nMETRIC\n; #@! TA.AperFunction,Plated,PTH,ViaDrill\nT1C0.4\n; #@! TA.AperFunction,Plated,PTH,ComponentDrill\nT2C0.8\n%\nT1\nX110.0Y-110.0\nT2\nX120.0Y-110.0\nM30\n".to_vec() });
+    let out = read_files("vias", "k10-oval-drills-job.gbrjob", files);
+    let drilled: Vec<(bool, f64)> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via {
+                drill,
+                layers: None,
+                tented: [Some(true), Some(true)],
+                ..
+            } => Some((true, *drill)),
+            CopperItem::PolygonPad {
+                hole: Some(Hole::Round { diameter }),
+                plated: true,
+                ..
+            } => Some((false, *diameter)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(drilled, vec![(true, 0.4), (false, 0.8)]);
+}
+
+// Original hand-written CC0 Excellon snippets; the profile/layers are our CC0 fixture.
+#[test]
+fn mixed_drill_tools_reach_the_board_and_unknown_tools_are_not_guessed() {
+    let mut files = folder("kicad-oval-drills");
+    files.retain(|f| !f.name.ends_with(".drl"));
+    files.push(SetFile { name: "mixed.drl".into(), bytes: b"M48\n; #@! TF.FileFunction,MixedPlating,1,2\nMETRIC\n; #@! TA.AperFunction,Plated,PTH,ComponentDrill\nT1C0.8\n; #@! TA.AperFunction,NonPlated,NPTH,ComponentDrill\nT2C0.8\n; #@! TD\nT3C0.8\n%\nT1\nX109.0Y-110.0G85X111.0Y-110.0\nT2\nX119.0Y-110.0G85X121.0Y-110.0\nT3\nX125.0Y-110.0\nM30\n".to_vec() });
+    let entry = files
+        .iter()
+        .find(|f| f.name.ends_with(".gbrjob"))
+        .expect("job")
+        .name
+        .clone();
+    let out = read_files("mixed", &entry, files);
+    let holes = pads(&out);
+    assert_eq!(holes.len(), 2);
+    for (at, hole, _) in &holes {
+        assert!((at.y + 110.0).abs() < 0.001);
+        assert!((at.x - 110.0).abs() < 0.001 || (at.x - 120.0).abs() < 0.001);
+        assert_eq!(
+            *hole,
+            Hole::Slot {
+                width: 0.8,
+                length: 2.8,
+                rotation_deg: 0.0
+            }
+        );
+    }
+    assert!(holes.iter().any(|(_, _, plated)| *plated));
+    assert!(holes.iter().any(|(_, _, plated)| !plated));
+    assert!(has_note(&out, Severity::Warning, "its tool does not say"));
 }

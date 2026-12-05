@@ -118,3 +118,18 @@ What we took from it:
 
 Sizes in the headers are never trusted for memory: every entry is inflated with a limit, and the
 set may inflate to at most the model's input limit in all, counted while inflating.
+
+### Mixed-plating drill exports
+
+We observed KiCad 10.0.8's default drill export of our original CC0
+`k10-oval-drills` and `k10-all-features` boards. A combined file declares
+`TF.FileFunction,MixedPlating,1,2` (or `1,4`). Each tool definition is preceded
+by `TA.AperFunction,Plated,PTH,ComponentDrill`,
+`TA.AperFunction,NonPlated,NPTH,ComponentDrill`, or
+`TA.AperFunction,Plated,PTH,ViaDrill`. We retain plating per tool, including
+G85 slots; an unattributed tool in a mixed file leaves its holes out with a note.
+A round plated hole of a `ViaDrill` tool reads as a via, in mixed and separate
+drill files alike; every other through hole reads as a hole-only pad.
+We take mask openings from the mask images, without adding an opening merely
+because a plated drill reaches a face. This preserves tented blind vias.
+The regression snippets are original hand-written CC0 text.
