@@ -543,6 +543,37 @@ mm², with the same limits: 0.5% net area and 0.01 mm boundary distance.
 - Both `k10-dims-tables` rows fail on distance only (0.0187 mm), at the tops of
   text.
 
+#### Follow-up evidence status
+
+The table above remains the previous measurement, not a fresh run. We have
+not yet established whether the custom offset-drill distance comes from our
+copper or the Gerber interpretation. Likewise, the text-top distance alone
+does not distinguish stroke outlines from arc approximation. We must not use
+these rows to justify a geometry change without locating their witnesses.
+
+We now export each Gerber comparison's signed difference polygons together
+with its certified Hausdorff witness (`worst.source`, `worst.target`, direction,
+and distance), P99, individual polygon areas and bounds. Coordinates are
+millimeters, Y up, in the shared export origin. These diagnostics live in each
+board's `gerber-differences/<kind>-<side>.geojson`. Previously these files held
+only two aggregate difference shapes and no worst-point coordinates.
+
+The thick-ring area attribution above remains provisional until we measure
+both macro boundaries. Inner-corner inflation alone is not the area loss of
+a polygon: outer chords also remove area, and the anchor, drill intersection,
+and ring seam can contribute. For a regular inscribed outer n-gon of radius R,
+the chord sag is `R * (1 - cos(pi/n))` and area is
+`n * R² * sin(2*pi/n) / 2`. A regular circumscribed inner n-gon tangent to
+radius r has area `n * r² * tan(pi/n)`. Exact isolated ring area is
+`pi * (R² - r²)`: 2.261946711 mm² for width 0.3 and 3.015928947 mm² for
+width 0.4 at centerline radius 1.2 mm. These are analytical ring areas,
+not measured whole-layer corrections; unions and clipping must be applied
+before reporting exact-arc layer areas.
+
+The follow-up run is blocked by worker availability. No new worst-point
+coordinates, measured macro sags, corrected layer areas, or fresh verdicts
+are claimed here. Package geometry and hashes are unchanged.
+
 #### A drill that pokes out of its pad's mask opening
 
 On `copper-rule-circle-offset-drill` the drill (0.3 mm, at the pad's anchor
