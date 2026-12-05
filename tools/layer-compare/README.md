@@ -649,3 +649,17 @@ STATED means those limits hold but the Gerber draws ink we leave out. Every FAIL
 gets signed difference polygons and its Hausdorff witness under `differences/`.
 Exit codes: 0 = no FAIL, 1 = some layer fails, 2 = a measurement error. Results
 are in [our measured comparison](../../docs/altium-gerber-layers.md).
+
+The JSON report also includes `cutout_pullback`: measurements of the round
+cutout region and its 1.016 mm edge pen in both original X2 planes. We check the
+recorded coordinates against the fixture's nominal 1.5 mm radius and reject a
+changed layout. These diagnostics do not alter the reference image, comparison
+limits, or PASS/FAIL results. The measured circumscribed polygon and the status
+of the package witness investigation are recorded in the comparison document.
+
+Gerber signed differences under each board's `gerber-differences/` directory
+include individual missing/extra polygons with areas and bounds, the certified
+Hausdorff witness (`worst.source`, `worst.target`, direction and distance),
+and P99. Coordinates use millimeters, Y up, at the shared export origin.
+Empty comparisons have no finite witness. These diagnostics do not change
+any verdict or reconstruct exact arcs from exported polygon macros.

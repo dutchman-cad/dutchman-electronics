@@ -269,7 +269,7 @@ fn cutouts_past_the_cap_are_counted_not_united() {
     let mut b = board(vec![], vec![]);
     b.outline.outer = square(0.0, 0.0, 10.0, 10.0);
     b.outline.cutouts = vec![square(1.0, 1.0, 2.0, 2.0); MAX_ITEMS + 3];
-    let (outline, cuts, bad, over) = mask_outline(&b, false);
+    let (outline, cuts, bad, over) = mask_outline(&b, false, &Geometry::for_format(false, false));
     assert!(outline.is_some());
     assert_eq!((cuts.polygons.len(), bad, over), (MAX_ITEMS, 0, 3));
 }
@@ -1860,7 +1860,7 @@ fn the_covering_outline_holds_every_point_of_the_true_corner_arcs() {
     // CHORD, so the covering polygon must go outside them, and by at most the bound derived at
     // `contour_covering`: CHORD / cos(5.625 degrees).
     for c in [rounded_rect(), reversed(&rounded_rect())] {
-        let covering = contour_covering(&c).unwrap();
+        let covering = contour_covering(&c, &Geometry::for_format(false, true)).unwrap();
         for pt in arc_samples(&c, 1e-9) {
             assert!(
                 covering.intersects(&pt),
@@ -1930,7 +1930,7 @@ fn the_covering_outline_leaves_a_notch_arc_to_its_chords() {
             },
         ],
     };
-    let covering = contour_covering(&c).unwrap();
+    let covering = contour_covering(&c, &Geometry::for_format(false, true)).unwrap();
     // The true region lies on the far side of the notch arc from its center.
     for pt in arc_samples(&c, -1e-9) {
         assert!(covering.intersects(&pt), "{pt:?} is outside");
@@ -1952,7 +1952,7 @@ fn a_covering_cutout_holds_its_whole_true_hole() {
             clockwise: false,
         }],
     };
-    let covering = contour_covering(&hole).unwrap();
+    let covering = contour_covering(&hole, &Geometry::for_format(false, true)).unwrap();
     for pt in arc_samples(&hole, 1e-9) {
         assert!(covering.intersects(&pt), "{pt:?} is outside the cut");
     }
@@ -3279,6 +3279,7 @@ fn split_filter_counts_degenerate_rings_and_keeps_small_copper_pieces() {
     let (out, n) = split_pieces(
         geo::MultiPolygon::new(vec![small.clone(), empty, zero, crossing, bad_hole]),
         &geo::MultiPolygon::new(vec![small.clone()]),
+        false,
     );
     assert_eq!(n, 4);
     assert_eq!(out.0.len(), 2);
@@ -3490,7 +3491,7 @@ fn repeated_rounded_mask_holes_keep_coordinates_and_report_invalid_rings() {
     ]));
     holes.push(rectangle(220.0, 2.0, 0.000_000_000_4));
     let shape = MultiPolygon::new(vec![Polygon::new(exterior.clone(), holes)]);
-    let (actual, dropped) = split_pieces(shape, &MultiPolygon::new(vec![]));
+    let (actual, dropped) = split_pieces(shape, &MultiPolygon::new(vec![]), false);
     assert_eq!(dropped, 2);
     assert_eq!(
         actual,
@@ -4633,7 +4634,7 @@ fn kicad_mask_outline_keeps_curved_edges_within_one_micron() {
             clockwise: false,
         }],
     };
-    let (outline, _, bad, _) = mask_outline(&board, true);
+    let (outline, _, bad, _) = mask_outline(&board, true, &Geometry::for_format(true, false));
     assert_eq!(bad, 0);
     let outline = outline.unwrap();
     for polygon in &outline.0 {
@@ -6477,4 +6478,201 @@ fn gerber_vias_add_no_copper_the_layer_files_do_not_draw() {
     }]);
     assert!((area(named(&list, "Copper top")) - 16.0).abs() < 0.002);
     assert!((area(named(&list, "Silkscreen top")) - 16.0).abs() < 0.002);
+}
+
+/// Every ring of an overlay, outer rings first within each area.
+fn all_rings(o: &Value) -> Vec<Vec<(f64, f64)>> {
+    let ring = |r: &Value| {
+        r.as_array()
+            .unwrap()
+            .iter()
+            .map(|q| (q[0].as_f64().unwrap(), q[1].as_f64().unwrap()))
+            .collect::<Vec<_>>()
+    };
+    o["areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|a| {
+            std::iter::once(ring(&a["outer"]))
+                .chain(a["holes"].as_array().unwrap().iter().map(ring))
+        })
+        .collect()
+}
+
+#[test]
+fn rounded_board_corners_keep_their_straight_edges_on_the_board_edge() {
+    // A 20 x 10 board with corners of radius 3: its straight edges are x = +-10 and y = +-5,
+    // running between the tangent points. Rim annotation once pulled them 0.0145 mm inward.
+    let mut b = board(vec![], vec![]);
+    b.outline.outer = rounded_rect();
+    let (list, _) = overlays(&b, 1.6, "Board");
+    for name in ["Solder mask top", "Solder mask bottom", "Laminate top"] {
+        let o = named(&list, name);
+        let outer = &all_rings(o)[0];
+        for t in [
+            (-7.0, -5.0),
+            (7.0, -5.0),
+            (10.0, -2.0),
+            (10.0, 2.0),
+            (7.0, 5.0),
+            (-7.0, 5.0),
+            (-10.0, 2.0),
+            (-10.0, -2.0),
+        ] {
+            assert!(
+                outer.iter().any(|q| (q.0 - t.0).hypot(q.1 - t.1) <= 2e-6),
+                "{name}: the tangent point {t:?} is missing from {outer:?}"
+            );
+        }
+        for x in [-6.9, -3.0, 0.0, 3.0, 6.9] {
+            assert!(covers(o, x, -4.9999) && covers(o, x, 4.9999), "{name} {x}");
+        }
+        for y in [-1.9, 0.0, 1.9] {
+            assert!(covers(o, -9.9999, y) && covers(o, 9.9999, y), "{name} {y}");
+        }
+    }
+}
+
+#[test]
+fn large_altium_circles_stay_within_five_microns_of_the_true_circle() {
+    // A 5 mm round pad (mask opening 5.2 mm) and a round cutout of radius 2.
+    let pad = CopperItem::Pad {
+        inner: Vec::new(),
+        bottom: None,
+        layer: 0,
+        at: p(10.0, 10.0),
+        shape: PadShape::Round,
+        size_x: 5.0,
+        size_y: 5.0,
+        rotation_deg: 0.0,
+        hole: None,
+        plated: false,
+        owner: None,
+        tented: [None, None],
+        mask_expansion: [None, None],
+    };
+    let mut b = board(vec![pad], vec![]);
+    b.outline.outer = square(0.0, 0.0, 30.0, 20.0);
+    b.outline.cutouts = vec![Contour {
+        segments: vec![Segment::Arc {
+            center: p(22.0, 10.0),
+            radius: 2.0,
+            start_deg: 0.0,
+            end_deg: 0.0,
+            clockwise: false,
+        }],
+    }];
+    let (list, _) = overlays(&b, 1.6, "Board");
+    // Largest distance of a ring's vertices and chord midpoints from the circle.
+    let stray = |o: &Value, c: (f64, f64), r: f64| {
+        let rings: Vec<_> = all_rings(o)
+            .into_iter()
+            .filter(|ring| {
+                ring.iter()
+                    .all(|q| ((q.0 - c.0).hypot(q.1 - c.1) - r).abs() < 0.05)
+            })
+            .collect();
+        assert!(!rings.is_empty(), "no ring of radius {r}");
+        rings
+            .iter()
+            .flat_map(|ring| {
+                ring.iter()
+                    .zip(ring.iter().cycle().skip(1))
+                    .flat_map(|(a, b)| [*a, ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)])
+            })
+            .map(|q| ((q.0 - c.0).hypot(q.1 - c.1) - r).abs())
+            .fold(0.0f64, f64::max)
+    };
+    let finish = stray(named(&list, "Finish top"), (10.0, 10.0), 2.5);
+    assert!(finish <= 0.005, "{finish}");
+    let mask = whole(&list, "Solder mask top");
+    let opening = stray(&mask, (10.0, 10.0), 2.6);
+    assert!(opening <= 0.005, "{opening}");
+    let cutout = stray(&mask, (22.0, 10.0), 2.0);
+    assert!(cutout <= 0.005 + 2e-6, "{cutout}");
+    // Other formats keep the tolerances measured against their own exports.
+    assert_eq!(Geometry::for_format(true, false).chord, KICAD_CHORD);
+    assert_eq!(Geometry::for_format(false, true).chord, CHORD);
+}
+
+/// An octagon as the Altium reader gives it: corners cut at 45 degrees by a quarter of the
+/// shorter side, turned by `deg`.
+fn octagon(at: Point, size_x: f64, size_y: f64, deg: f64) -> Contour {
+    let (a, b) = (size_x / 2.0, size_y / 2.0);
+    let c = size_x.min(size_y) / 4.0;
+    let corners = [
+        (a, -b + c),
+        (a, b - c),
+        (a - c, b),
+        (-a + c, b),
+        (-a, b - c),
+        (-a, -b + c),
+        (-a + c, -b),
+        (a - c, -b),
+    ]
+    .map(|(x, y)| turned(at, x, y, deg));
+    Contour {
+        segments: corners
+            .iter()
+            .zip(corners.iter().cycle().skip(1))
+            .map(|(&from, &to)| Segment::Line { from, to })
+            .collect(),
+    }
+}
+
+#[test]
+fn an_octagon_pad_opens_the_mask_as_an_octagon_of_the_grown_size() {
+    for deg in [0.0, 30.0, 90.0, 217.0] {
+        let pad = CopperItem::PolygonPad {
+            inner: Vec::new(),
+            layer: 0,
+            at: p(10.0, 5.0),
+            shapes: vec![octagon(p(10.0, 5.0), 2.0, 1.0, deg)],
+            bottom: None,
+            hole: None,
+            plated: false,
+            owner: None,
+            tented: [None, None],
+            mask_expansion: [None, None],
+        };
+        let mut b = board(vec![pad], vec![]);
+        b.outline.outer = square(0.0, 0.0, 20.0, 10.0);
+        let (list, _) = overlays(&b, 1.6, "Board");
+        // Grown by 0.1 on every side: 2.2 x 1.2 with corners cut by 0.3.
+        let want = 200.0 - (2.2 * 1.2 - 4.0 * 0.3 * 0.3 / 2.0);
+        let got = area(&whole(&list, "Solder mask top"));
+        assert!((got - want).abs() < 1e-4, "{deg}: {got} {want}");
+    }
+    // Anything else is still offset: a rectangle, or an eight-sided shape with other cuts.
+    assert!(grown_octagon(&square(0.0, 0.0, 1.0, 1.0), 0.1).is_none());
+    let mut other = octagon(p(0.0, 0.0), 2.0, 1.0, 0.0);
+    if let Some(Segment::Line { from, .. }) = other.segments.get_mut(0) {
+        from.y += 0.05;
+    }
+    assert!(grown_octagon(&other, 0.1).is_none());
+}
+
+#[test]
+fn a_small_piece_of_ink_split_off_at_the_coat_over_copper_is_kept() {
+    // Copper ends at x = 5 and its coat at 5.01. A 0.15 mm silk line ends so that its round
+    // end reaches 0.003 mm past the coat: well under 0.001 mm2 of ink over bare laminate.
+    let tip = 5.013;
+    let b = board(
+        vec![CopperItem::Region {
+            layer: 0,
+            contour: square(0.0, 3.0, 5.0, 7.0),
+            holes: vec![],
+        }],
+        vec![Graphic::Line {
+            layer: 3,
+            from: p(3.0, 5.0),
+            to: p(tip - 0.075, 5.0),
+            width: 0.15,
+            owner: None,
+        }],
+    );
+    let (list, _) = overlays(&b, 1.6, "Board");
+    let ink = whole(&list, "Silkscreen top");
+    assert!(covers(&ink, tip - 0.0005, 5.0), "{ink}");
 }

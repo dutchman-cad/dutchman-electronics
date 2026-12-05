@@ -30,26 +30,30 @@ copper, solder mask and silkscreen overlay with the Gerber layer of the same X2
 
 ## Results
 
-18 rows: 3 PASS, 15 FAIL. Both board rows and the `plane-polygon-connect` plane
-pass. Every net area difference of copper and mask on the X2 set is under 0.16 %.
+We reran the comparison with a fresh output directory and release binary SHA-256
+`a1c0ca9aa2ac06a1fa3862727a248747143a35a974e9e645725e7b7b65ad8ca4`.
+
+18 rows: 7 PASS, 11 FAIL. Both board rows, outer copper, mask and the
+`plane-polygon-connect` plane pass. Every net area difference of copper and
+mask on the X2 set is under 0.037 %.
 
 | board | reference | layer | Gerber mm² | package mm² | net area diff % | Hausdorff mm | result |
 |---|---|---|---:|---:|---:|---:|---|
 | all-features | X2 set | board top | 1455.946 | 1455.997 | 0.004 | 0.007732 | PASS |
 | all-features | X2 set | board bottom | 1455.946 | 1455.997 | 0.004 | 0.007732 | PASS |
-| all-features | X2 set | copper bottom | 1231.942 | 1231.462 | 0.039 | 0.012040 | FAIL |
-| all-features | X2 set | copper inner 1 | 1278.473 | 1276.498 | 0.154 | 0.400001 | FAIL |
-| all-features | X2 set | copper inner 2 | 1270.637 | 1268.670 | 0.155 | 0.400001 | FAIL |
-| all-features | X2 set | copper top | 1098.060 | 1097.508 | 0.050 | 0.012040 | FAIL |
-| all-features | X2 set | mask bottom | 1362.726 | 1362.312 | 0.030 | 0.014446 | FAIL |
-| all-features | X2 set | mask top | 1270.323 | 1269.935 | 0.031 | 0.014446 | FAIL |
-| all-features | X2 set | silkscreen bottom | 7.863 | 7.301 | 7.146 | 0.190474 | FAIL |
-| all-features | X2 set | silkscreen top | 43.984 | 42.884 | 2.501 | 0.319506 | FAIL |
-| all-features | all-features.GP1 | copper inner 1 | 1285.610 | 1276.506 | 0.708 | 0.906352 | FAIL |
-| all-features | all-features.GP1 | copper inner 1 outside later pads | 1254.409 | 1254.847 | 0.035 | 0.016961 | FAIL |
-| all-features | all-features.GP2 | copper inner 2 | 1278.237 | 1268.672 | 0.748 | 0.906352 | FAIL |
-| all-features | all-features.GP2 | copper inner 2 outside later pads | 1248.097 | 1248.579 | 0.039 | 0.016961 | FAIL |
-| plane-polygon-connect | plane-polygon-connect.GP1 | copper inner 1 | 1411.372 | 1411.035 | 0.024 | 0.005722 | PASS |
+| all-features | X2 set | copper bottom | 1231.942 | 1231.610 | 0.027 | 0.005004 | PASS |
+| all-features | X2 set | copper inner 1 | 1278.473 | 1278.807 | 0.026 | 0.011922 | FAIL |
+| all-features | X2 set | copper inner 2 | 1270.637 | 1271.040 | 0.032 | 0.016054 | FAIL |
+| all-features | X2 set | copper top | 1098.060 | 1097.658 | 0.037 | 0.006813 | PASS |
+| all-features | X2 set | mask bottom | 1362.726 | 1363.070 | 0.025 | 0.004933 | PASS |
+| all-features | X2 set | mask top | 1270.323 | 1270.693 | 0.029 | 0.004933 | PASS |
+| all-features | X2 set | silkscreen bottom | 7.863 | 7.301 | 7.140 | 0.190474 | FAIL |
+| all-features | X2 set | silkscreen top | 43.984 | 42.890 | 2.487 | 0.319506 | FAIL |
+| all-features | all-features.GP1 | copper inner 1 | 1285.610 | 1278.815 | 0.529 | 0.718420 | FAIL |
+| all-features | all-features.GP1 | copper inner 1 outside later pads | 1254.409 | 1254.700 | 0.023 | 0.011906 | FAIL |
+| all-features | all-features.GP2 | copper inner 2 | 1278.237 | 1271.043 | 0.563 | 0.718420 | FAIL |
+| all-features | all-features.GP2 | copper inner 2 outside later pads | 1248.097 | 1248.445 | 0.028 | 0.011906 | FAIL |
+| plane-polygon-connect | plane-polygon-connect.GP1 | copper inner 1 | 1411.372 | 1411.024 | 0.025 | 0.004358 | PASS |
 | text-frames | text-frames_Legend_Top.gbr | silkscreen top | 25.826 | 25.720 | 0.410 | 0.266263 | FAIL |
 | text-frames-2 | text-frames-2_Legend_Top.gbr | silkscreen top | 44.571 | 44.347 | 0.503 | 0.430225 | FAIL |
 | text-frames-3 | text-frames-3_Legend_Top.gbr | silkscreen top | 47.106 | 46.246 | 1.827 | 0.389944 | FAIL |
@@ -57,35 +61,103 @@ pass. Every net area difference of copper and mask on the X2 set is under 0.16 %
 ## Causes
 
 We traced the failing points with the difference polygons and witnesses.
+The corrected rows below retain their original measurements for comparison.
 
 | cause | layers | Hausdorff mm | kind |
 |---|---|---:|---|
-| Plane clearance of a slot or square pad hole is drawn round (the slot's length or the square's diagonal). Altium grows the slot by the clearance, and draws a square of side hole + twice the clearance with sharp corners. Pads OCT, RND and SQH. | copper inner 1, 2 | 0.400 | reader limitation, already named in a package note |
-| Rounded board corners: along the bottom and left edges the straight mask and laminate edges are 0.0145 mm inside the board. The tangent points are gone from the ring and the circumscribed corner points are moved radially onto the arc: 3 × (1 − cos 5.625°). Mask loses 0.644 mm² (bottom) and 0.355 mm² (left). | mask top, bottom | 0.0144 | overlay bug |
-| Circles drawn with 32 sides: the two 5.0 mm pads (r 2.5: sag 0.01204), their mask openings (r 2.6: 0.0125) and plane clearances (r 2.108: 0.0102). | copper, mask | 0.0125 | overlay chord tolerance (0.02 mm) is coarser than the limit |
-| Octagon pads' mask openings: we offset the pad outline by the expansion; Altium draws an octagon of the grown size. | mask top, bottom | 0.0122 | overlay or reader difference |
-| Round board cutout in a plane: our grown cutout is a 32-sided ring (radius 1.9983 to 2.0080); Altium's pull-back reaches 2.0080 to 2.0153. | copper inner 1, 2 | 0.0169 | our chords plus Altium's polygonized pull-back |
+| Plane clearance of a slot or square pad hole: Altium grows the slot by the clearance, and draws a square of side hole + twice the clearance with sharp corners (pads OCT, RND and SQH). We drew both round. We now clear each in its hole's shape and turn; the inner planes' maximum falls from 0.395404 to 0.011922 and 0.016054 mm, now set by the round cutout's pull-back (inner 1) and a grown slot's arc end (inner 2), see [Round-cutout measurement](#round-cutout-measurement). | copper inner 1, 2 | 0.016054 | fixed |
+| Rounded board corners: we retain the tangent points through rim annotation so straight edges stay on the board edge. Mask boundary maximum falls from 0.014446 to 0.004933 mm (now set by opening chords). | mask top, bottom | 0.004933 | fixed |
+| Large circles: we refine Altium chords from 0.02 to 0.004975 mm. The 5 mm pad sag was 0.012040 mm, the 5.2 mm mask opening 0.0125 mm and the plane clearance 0.0102 mm; the new drawing bound is 0.005 mm. Outer copper bottom maximum falls from 0.012040 to 0.005004 mm against the polygonized reference. | copper, mask | 0.005004 | fixed overlay chord tolerance |
+| Octagon pads' mask openings: we draw an octagon of the grown size, replacing an outline offset (0.0122 mm difference). Both mask rows now pass at 0.004933 mm overall. | mask top, bottom | 0.004933 | fixed |
+| Round board cutout in a plane: Altium draws the pull-back as a 32-sided polygon stroked with a 1.016 mm round pen, whose corners reach 0.0073 mm past the true circle; our chords sit up to 0.0047 mm inside it. | copper inner 1 | 0.011922 | reference polygon plus our chords |
 | Altium's stroke fonts (Default, Sans Serif, Serif) are drawn with Hershey letter shapes. The embedded TrueType text agrees. | silkscreen | up to 0.43 | known substitution |
-| Where ink is split at the edge of the coat over copper, a piece under 0.001 mm² is dropped; at (12.75, 17.95) this flattens a 0.15 mm round stroke end. The round ends at (40.2, 15.4) and (40.2, 21.5) show the same size, and J2's outline at y 11.2 is just over the limit. These do not set any row's maximum. | silkscreen top | 0.010 to 0.015 | overlay sliver rule |
-| `all-features.GP1` and `.GP2` were exported before pads OCT, RND and SQH were added. With 2 mm windows round those pads removed, only the cutout and 32-side causes remain. | GP1, GP2 | 0.906 | stale reference |
+| Split ink: we retain usable pieces under 0.001 mm². This restores the split pieces at stroke ends previously flattened by 0.010 to 0.015 mm, including (12.75, 17.95); the local difference falls from 0.015000 to 0.003230 mm. The regression checks that the round tip remains covered; stroke-font differences still set the layer maxima. | silkscreen top | 0.010 to 0.015 before | fixed sliver rule |
+| `all-features.GP1` and `.GP2` were exported before pads OCT, RND and SQH were added. With 2 mm windows round those pads removed, the remaining maximum is at the round-cutout pull-back. | GP1, GP2 | 0.718420 | stale reference |
 
 One comparison bug was found and fixed: stroking a circle no wider than its pen
 left a pinhole in the reference, which no plot has.
 
+## Before and after
+
+We also compare local windows of the same top-side Gerber and old/new package
+layers, using the comparison's 0.0001 mm partition-seam closing. Coordinates
+below are `(xmin, ymin, xmax, ymax)` in mm. Local windows isolate the corrections
+from the font differences elsewhere on the board.
+
+| correction | layer/window | before Hausdorff mm | after Hausdorff mm |
+|---|---|---:|---:|
+| Corner tangents | mask top, (10, 0, 20, 1) | 0.014446 | 0.000000 |
+| Large circles | copper bottom, full X2 row | 0.012040 | 0.005004 |
+| Grown octagon | mask top, (27, 7.4, 29.6, 10) | 0.012250 | 0.000044 |
+| Retained split ink | silk top, (12.6, 17.8, 12.9, 18.1) | 0.015000 | 0.003230 |
+
+The remaining stroke-tip difference is below the limit. Missing ink in that
+window falls from 0.001133 to 0.000590 mm². The circle drawing bound is 0.005 mm;
+the Gerber comparison also includes the reference's own polygonization.
+
 ## Follow-ups
 
-None of these is fixed here: each changes package geometry on many fixtures.
+We fixed follow-ups 1, 3, 4 and 6 in the overlays, with regression tests.
+Altium circles use a 0.004975 mm chord tolerance through the existing drawing
+budget; KiCad and tscircuit keep their existing geometry. Tangent points survive
+rim annotation, octagon openings use the grown dimensions, and usable split ink
+pieces stay even below 0.001 mm². The remaining work is:
 
-1. Keep the tangent points of circumscribed board corners through rim annotation
-   (0.0145 mm on mask and laminate edges).
-2. Clear slot holes in planes as grown slots and square holes as squares
-   (0.400 mm). Thermal reliefs of such pads on their own net still need a
-   measured board.
-3. Draw large circles of Altium overlays, including grown cutouts, finely enough
-   for 0.01 mm (0.0102 to 0.0125 mm; it also reduces the cutout's 0.0169 mm).
-4. Open octagon pads' mask as Altium does (0.0122 mm).
-5. Altium stroke font letter shapes (up to 0.43 mm).
-6. Keep silk slivers at the split over copper, or join them to the neighboring
-   piece (0.015 mm).
-7. Export fresh single-layer planes of the current `all-features` board, or drop
+1. Altium stroke font letter shapes (up to 0.43 mm).
+2. Thermal reliefs of slot and square pads on their own net: still round, and
+   no measured board has one.
+3. Trace where the grown slot clearance's end arc at (34.1, 6.7) ends on
+   copper inner 2 (0.016054 mm). The round cutout's pull-back is measured
+   below and stays a reference difference.
+4. Export fresh single-layer planes of the current `all-features` board, or drop
    `.GP1`/`.GP2` from this comparison in favor of the X2 set.
+
+## Round-cutout measurement
+
+We measured the first region and the following edge strokes directly in both
+CC0 X2 plane files. Both contain the same geometry: a circumscribed regular
+32-sided polygon about (46.5, 5.5) mm, with two additional collinear points at
+the left and right quadrant centers (34 distinct recorded vertices). There are
+no circular interpolation commands in the region. Edge distances from the
+center range from 1.499992686 to 1.500002920 mm; the small variation follows the
+0.00001 mm coordinate grid. The ideal apothem is 1.5 mm and the ideal corner
+radius is `1.5 / cos(pi / 32)` = 1.507257859 mm. The largest recorded corner
+radius is 1.507263620 mm.
+
+The edge pen is circular, diameter 1.016 mm, so the pull-back is 0.508 mm.
+The polygon's straight sides move to an apothem of 2.008 mm; its corners become
+round joins reaching 2.015263620 mm. Thus the clearance is neither a larger
+regular polygon nor an exact circle. Its maximum radial excess over the exact
+radius `1.5 + 0.508 = 2.008` mm is 0.007263620 mm. For example the recorded
+corner (46.93753, 6.94235) mm has radius approximately 1.50726 mm; its stroked
+outer join extends radially another 0.508 mm. Equivalent corners repeat every
+11.25 degrees, with the corner angles offset by 5.625 degrees from the axes.
+
+Our reader's `grown` function retains the round cutout as an exact circle of
+radius 2.008 mm. This is the correct geometric offset of the nominal circle.
+The package approximates that circle with chords. The reference's outward
+excess and the package's inward chord sag can add in the boundary comparison.
+We reran the comparison from a release build into a fresh output folder: the
+verdicts and maxima match the Results table above. The worst points place the
+two planes' maxima at different features (Y up, board coordinates):
+
+- **Copper inner 1 (0.011922 mm): the cutout.** The reference point
+  (45.221540, 3.942179) is 2.0153 mm from the cutout's center, one of the
+  pull-back's round corners. Our nearest boundary point (45.229063, 3.951427) is
+  2.0033 mm from it, a chord of our 2.008 mm circle. The reference's corner
+  excess (0.0073 mm) and our chord sag (0.0047 mm) add up to the maximum. The
+  GP1/GP2 rows outside later pads (0.011906 mm) have the same cause at the
+  mirrored corner (45.221528, 7.057789).
+- **Copper inner 2 (0.016054 mm): not the cutout, but the slot pad at
+  (34.1, 6.7).** Our point (34.063882, 5.651708) and the reference point
+  (34.079873, 5.653126) both lie on the 0.808 mm end circle of the grown slot
+  clearance (the 0.6 × 1.4 mm hole grown by 0.508 mm, at 45°), 0.016 mm apart
+  along it, so the circle's size agrees and the two differ in where that arc
+  ends. We have not yet traced what it meets there. The cutout on inner 2 is
+  drawn the same as on inner 1.
+
+Our cutout is the exact offset of the nominal circle. Matching inner 1 would
+mean drawing Altium's polygon with round corners instead, which we don't do.
+We keep the raw comparison and its 0.01 mm limit.
+
+Reader and package geometry, and therefore package identity hashes, are unchanged.

@@ -29,10 +29,12 @@ count yet. See [the residual report][residuals]. Older totals in the
 | Mesh-only model links and missing bodies | Approximated | We seek a same-name STEP file for WRL, WRZ, and STL links. Otherwise we use a recognized standard body or leave the part out with a report. No measured worst envelope difference is documented; see [model lookup][models] and [standard bodies](../../README.md#standard-bodies). |
 | Do-not-populate and variants | Read exactly | We read the DNP flag and the tested LITE variant, including fitted overrides and changed values. Other BOM/position exclusion flags do not imply DNP. See [variant tests][variants] and [package selection](../../README.md#module-interface). |
 | Layer mapping and stack | Approximated | We map named copper layers and saved stack dimensions. With no stack, we assume evenly spaced copper and report it. The [stack observations][stack] cover 15 boards; their older descriptions of module 0.1.3 are historical. Current mask behavior is in [layer measurements][layers]. No general worst difference is established for an assumed stack. |
+| Layer list (`layers`) | Read exactly | `dutchman-electronics layers` lists every layer of the board's layer table in stack order, with its name for `--layer`, its default drawing, its type and user name from the table, and its counts of lines, arcs, areas, texts and pads (a wildcard such as `*.Cu` counts on each layer it names; vias, dimensions, images, tables and barcodes are not counted). See the [layer list tests][layerlist]. |
 | Keepouts, fabrication/courtyard graphics, paste-only pads | Noted and left out | These do not become physical copper or bodies. Counted omission cases are in the [feature inventory][gaps]. |
 | Net-tie groups and lock metadata | Not read | Their physical shapes remain, but these metadata fields have no dedicated omission notes. We document this exception in the [feature inventory][gaps]. |
 
 [residuals]: ../kicad-layer-residuals.md
+[layerlist]: ../../crates/kicad-pcb/tests/layer_list.rs
 [layers]: ../kicad-layer-comparison.md
 [edges]: ../tscircuit.md#exact-edge-openings-and-the-multiport-area-discrepancy
 [drills]: ../../crates/kicad-pcb/tests/drills.rs

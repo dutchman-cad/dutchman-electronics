@@ -29,12 +29,14 @@ passing this comparison says nothing about those layers.
 | Standard replacement bodies | Approximated | By default we may replace a recognized extruded package with a nominal standard body. We do not have a measured worst difference from your actual part. Choose `--bodies file` for the board's usable bodies; see [standard bodies](../../README.md#standard-bodies). |
 | Assembly variants | Read exactly | We read not-fitted entries and changed comments in [variant tests][variants]. `--variant` selects one; unknown names are errors. See [selection behavior](../../README.md#module-interface). |
 | Layer mapping and stack | Read exactly | We retain the tested layer names, kinds, sides, and stack information in [outline tests][outline] and [plane tests][planes]. This is scoped to those fixtures, not every mechanical-layer purpose. |
+| Layer list (`layers`) | Read exactly | `dutchman-electronics layers` lists the stack layers, Multi-Layer, the mechanical layers that are switched on or typed, and any other layer something lies on, with each one's name for `--layer`, its default drawing, its mechanical kind and pair, and its counts of lines, arcs, areas, texts and pads (vias and 3D bodies are not counted). The [layer list tests][layerlist] check the counts and kinds against the fixtures' README numbers and that every listed name maps. |
 | Mechanical-layer drawing objects | Noted and left out | We count and name omitted objects on the tested mechanical layers. The [mechanical tests][mechanical] also document the paired component-outline cases we do retain. |
 | Keepout objects | Noted and left out | We report these as placement/routing rules, not copper. [Keepout tests][holes] verify both the Keep-Out layer and object flags. |
 | Dimensions | Noted and left out | We report a populated dimensions stream as unread. The [reader's unread-stream inventory][reader] records this limit; no dimensional annotation rendering is claimed. |
 
 [comparison]: ../altium-step-comparison.md
 [outline]: ../../crates/altium-pcbdoc/tests/outline_and_thickness.rs
+[layerlist]: ../../crates/altium-pcbdoc/tests/layer_list.rs
 [holes]: ../../crates/altium-pcbdoc/tests/gap_features.rs
 [copper]: ../../crates/altium-pcbdoc/tests/copper.rs
 [planes]: ../../crates/altium-pcbdoc/tests/planes.rs

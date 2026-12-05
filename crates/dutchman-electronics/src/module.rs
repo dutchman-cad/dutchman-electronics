@@ -1,5 +1,5 @@
-//! The module interface Dutchman talks to (dutchman-cad/dutchman#1005): `info --json` and
-//! `detect <file> --json`. Each reply is one JSON object with a `schema` string whose major
+//! The module interface Dutchman talks to (dutchman-cad/dutchman#1005): `info --json`,
+//! `detect <file> --json` and `layers <file> --json`. Each reply is one JSON object with a `schema` string whose major
 //! version is the interface version.
 
 use board_model::Detection;
@@ -15,6 +15,8 @@ pub const INTERFACE: u32 = 1;
 pub const INFO_SCHEMA: &str = "dutchman.module-info/1";
 /// Schema of the `detect <file> --json` reply.
 pub const DETECT_SCHEMA: &str = "dutchman.module-detect/1";
+/// Schema of the `layers <file> --json` reply.
+pub const LAYERS_SCHEMA: &str = "dutchman.module-layers/1";
 /// The Altium project, listed beside the board formats: `read` opens the board it holds and
 /// fills in the project's parameters. It is not an [`board_model::InputFormat`] of its own,
 /// since a project is read together with its board file.
@@ -62,6 +64,15 @@ pub fn info() -> Value {
         "interface": INTERFACE,
         "extensions": extensions,
         "formats": formats,
+        // Commands besides info, detect and read, so a host can tell whether this module has
+        // them: `layers` lists a board's layers for a `--layer` mapping.
+        "commands": {
+            "layers": {
+                "usage": "layers <file> [--board NAME] --json",
+                "schema": LAYERS_SCHEMA,
+                "formats": layer_formats(),
+            },
+        },
         "read_options": {
             "bodies": {
                 "values": crate::package::Bodies::OPTIONS.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
@@ -83,6 +94,58 @@ pub fn info() -> Value {
             // DUTCHMAN_NO_DOWNLOADS=1); the cache is read either way.
             "no_downloads": { "flag": "--no-downloads", "environment": "DUTCHMAN_NO_DOWNLOADS" },
         },
+    })
+}
+
+/// The ids of the formats `layers` lists, with the Altium project when Altium is one of them.
+fn layer_formats() -> Vec<&'static str> {
+    #[allow(unused_mut)]
+    let mut ids: Vec<&'static str> = crate::formats()
+        .iter()
+        .filter(|f| f.lists_layers())
+        .map(|f| f.id())
+        .collect();
+    #[cfg(feature = "altium")]
+    if ids.contains(&board_model::InputFormat::id(&altium_pcbdoc::Altium)) {
+        ids.push(PROJECT.0);
+    }
+    ids
+}
+
+/// The `layers <file> --json` reply: the format's id and one entry per layer, in the file's
+/// order (stack order where the file has one). `side` is `top`, `bottom` or `null`; `kind`,
+/// `pair` and `user_name` are `null` when the file gives none.
+pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
+    let side = |s: Option<board_model::Side>| match s {
+        Some(board_model::Side::Top) => Value::from("top"),
+        Some(board_model::Side::Bottom) => Value::from("bottom"),
+        None => Value::Null,
+    };
+    let layers: Vec<Value> = listed
+        .iter()
+        .map(|l| {
+            json!({
+                "name": l.name,
+                "drawn_as": l.drawn_as.name(),
+                "side": side(l.side),
+                "kind": l.kind,
+                "pair": l.pair,
+                "user_name": l.user_name,
+                "counts": {
+                    "lines": l.counts.lines,
+                    "arcs": l.counts.arcs,
+                    "areas": l.counts.areas,
+                    "texts": l.counts.texts,
+                    "pads": l.counts.pads,
+                },
+            })
+        })
+        .collect();
+    json!({
+        "schema": LAYERS_SCHEMA,
+        "ok": true,
+        "format": format,
+        "layers": layers,
     })
 }
 
@@ -210,7 +273,7 @@ mod tests {
 
     #[test]
     fn schema_major_equals_interface() {
-        for schema in [INFO_SCHEMA, DETECT_SCHEMA] {
+        for schema in [INFO_SCHEMA, DETECT_SCHEMA, LAYERS_SCHEMA] {
             let major = schema
                 .rsplit('/')
                 .next()
