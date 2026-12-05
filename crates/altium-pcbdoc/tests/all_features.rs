@@ -1023,9 +1023,17 @@ fn plane_holes(out: &ReadOutcome, plane: &str) -> Result<(Vec<(Point, f64)>, Rel
                     Segment::Arc { .. } => None,
                 })
                 .collect();
+            // A slot's or square's clearance (no arc, or arcs about two centers) is checked in
+            // step 15's own test.
             let Some(&(center, radius)) = arcs.first() else {
-                return Err(format!("{plane}: a hole with no arc: {hole:?}"));
+                continue;
             };
+            if arcs
+                .iter()
+                .any(|(c, _)| !(near(c.x, center.x) && near(c.y, center.y)))
+            {
+                continue;
+            }
             if ends.is_empty() {
                 round.push((center, 2.0 * radius));
                 continue;
@@ -1307,11 +1315,12 @@ fn turned_slots_turn_with_their_pad() -> Result<(), Box<dyn std::error::Error>> 
 }
 
 /// Step 15: SQH (39.6, 4.9), a plated rectangle pad 1.4 x 1.4 with a square hole of side 0.7,
-/// neither turned. Neither plane is its net, so each plane clears it round (as the Info note
-/// says), as it clears OCT's and RND's slots: the square's diagonal 0.990 or the slot's length 1.4,
-/// plus 2 x 0.508.
+/// neither turned. Neither plane is its net, so each plane clears it, and OCT's and RND's slots,
+/// in the shape of the hole grown by 0.508, as Altium's Gerber X2 of the two planes flashes them
+/// (crates/gerber/tests/boards/altium-all-features): a square 1.716 across with sharp corners,
+/// and a slot 1.616 wide and 2.416 long at 45 degrees.
 #[test]
-fn the_square_hole_pad_and_the_planes_round_step_15() -> Result<(), Box<dyn std::error::Error>> {
+fn the_square_hole_pad_and_the_planes_step_15() -> Result<(), Box<dyn std::error::Error>> {
     let out = read()?;
     let sqh = out
         .board
@@ -1344,21 +1353,53 @@ fn the_square_hole_pad_and_the_planes_round_step_15() -> Result<(), Box<dyn std:
                 if near(side, 0.7) && near(rotation_deg, 0.0)),
         "{sqh:?}"
     );
-    let diagonal = 0.7 * 2f64.sqrt();
     for plane in ["Layer 1", "Layer 2"] {
-        let (round, _) = plane_holes(&out, plane)?;
-        for ((x, y), d) in STEP_15.iter().zip([1.4, 1.4, diagonal]) {
-            assert!(
-                round
+        let i = layer_index(&out, plane)?;
+        let holes: Vec<&Contour> = out
+            .board
+            .copper
+            .iter()
+            .filter_map(|c| match c {
+                CopperItem::Region { layer, holes, .. } if *layer == i => Some(holes),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        for (x, y) in STEP_15.iter().take(2) {
+            // The slot's two round ends, 0.4 from the center along 45 degrees.
+            let d = 0.4 / 2f64.sqrt();
+            let found = holes.iter().any(|h| {
+                let ends: Vec<_> = h
+                    .segments
                     .iter()
-                    .any(|(c, e)| near(c.x, *x) && near(c.y, *y) && near(*e, d + 2.0 * 0.508)),
-                "{plane}: no clearance of {} at ({x}, {y})",
-                d + 2.0 * 0.508
-            );
+                    .filter_map(|s| match *s {
+                        Segment::Arc { center, radius, .. } => Some((center, radius)),
+                        Segment::Line { .. } => None,
+                    })
+                    .collect();
+                ends.len() == 2
+                    && [d, -d].iter().all(|d| {
+                        ends.iter()
+                            .any(|(c, r)| near(c.x, x + d) && near(c.y, y + d) && near(*r, 0.808))
+                    })
+            });
+            assert!(found, "{plane}: no grown slot at ({x}, {y})");
         }
+        let (x, y) = STEP_15[2];
+        let found = holes.iter().any(|h| {
+            h.segments.len() == 4
+                && h.segments.iter().all(|s| match *s {
+                    Segment::Line { from, .. } => {
+                        near((from.x - x).abs(), 0.858) && near((from.y - y).abs(), 0.858)
+                    }
+                    Segment::Arc { .. } => false,
+                })
+        });
+        assert!(found, "{plane}: no grown square at ({x}, {y})");
     }
-    assert!(out.notes.iter().any(|n| n.severity == Severity::Info
-        && n.message
-            .starts_with("3 pad(s) with a slot or square hole are kept clear")));
+    assert!(!out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("slot or square hole")));
     Ok(())
 }
