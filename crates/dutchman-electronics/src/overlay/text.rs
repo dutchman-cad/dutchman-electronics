@@ -354,7 +354,7 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     // [`DEFAULT_INK_STEPS`]. The others run on the glyphs' widths times a fitted factor per kind
     // of character ([`Tightness`]), each glyph starting at its own pen position.
     let grid = (which == StrokeFont::Default).then(|| DEFAULT_GRID * text.height / scale);
-    // Frame texts wrap in the stored frame width (#242).
+    // Altium frame layout (#242), independently of ordinary text box gaps.
     let frame = text.wrap_width.is_some() && !kicad;
     // (A TrueType text drawn in strokes keeps the glyphs' own widths: nothing was measured for it.)
     let tightness = match (&text.font, which) {
@@ -393,7 +393,30 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
             width * tightness.map_or(1.0, |t| t.of(c))
         }
     };
-    // Frame widths are the stored widths; do not subtract the ordinary text box gaps.
+    // Default's nominal ink reaches four grid steps, even where the substitute
+    // Hershey shape (notably E) is narrower. Our three CC0 frame boards measure
+    // this grid; no runtime widening rule is established for other fonts.
+    let mut frame_extension = 0.0_f64;
+    if frame && which == StrokeFont::Default {
+        if let (Some(stored), Some(grid)) = (text.wrap_width, grid) {
+            let input: String = text.content.chars().take(MAX_CHARS).collect();
+            for word in input.split_whitespace() {
+                let (mut advance, mut right) = (0.0_f64, 0.0_f64);
+                for c in word.chars() {
+                    let glyph = glyph_for(c).unwrap_or(question);
+                    let ink_steps = if default_narrow(c, glyph) {
+                        2.0
+                    } else {
+                        DEFAULT_INK_STEPS
+                    };
+                    right = advance + ink_steps * grid;
+                    advance += glyph_advance(c, glyph, glyph.right - glyph.left);
+                }
+                frame_extension = frame_extension.max(right * scale + 2.0 * pen - stored);
+            }
+        }
+    }
+    // Keep the stored left edge: only the right edge of the layout frame moves.
     let side_gap = if frame || kicad || text.anchor == board_model::TextAnchor::default() {
         0.0
     } else {
@@ -402,7 +425,7 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     let chars = wrapped_chars(
         text,
         text.wrap_width
-            .map(|w| (w - 2.0 * side_gap).max(f64::MIN_POSITIVE)),
+            .map(|w| (w + frame_extension - 2.0 * side_gap).max(f64::MIN_POSITIVE)),
         |c| {
             let glyph = glyph_for(c).unwrap_or(question);
             let width = (glyph.right - glyph.left)
@@ -446,7 +469,7 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     let line_units = if frame {
         // Measured at heights 1 and 1.5 with a 0.15 mm pen: 1.1996 mm per mm of
         // height plus 0.36 mm, written as 2.4 pens. How it varies with the pen is
-        // unmeasured; both CC0 frame boards use 0.15 mm.
+        // measured by the third CC0 frame board at 0.25 mm.
         (1.1996 * text.height + 2.4 * pen) / scale
     } else {
         text.line_pitch
@@ -539,7 +562,9 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
                 .filter(|(l, r)| l.is_finite() && r.is_finite())
             {
                 let share = horizontal_share(text.anchor.horizontal);
-                shift = left + share * (right - left) - (1.0 - 2.0 * share) * pen / scale;
+                shift = left + share * (right - left)
+                    - (1.0 - 2.0 * share) * pen / scale
+                    - share * frame_extension / scale;
             }
         }
         if kicad {
@@ -1521,7 +1546,24 @@ mod tests {
                         t.wrap_width = Some(1.0);
                         let actual = draw(&t).unwrap();
                         t.wrap_width = Some(100.0);
-                        assert_eq!(actual.strokes, draw(&t).unwrap().strokes);
+                        let expected = draw(&t).unwrap();
+                        let extension = if font == StrokeFont::Default {
+                            (34.0 * DEFAULT_GRID * t.height + 0.4 - 1.0)
+                                * horizontal_share(horizontal)
+                        } else {
+                            0.0
+                        };
+                        let (sin, cos) = rotation.to_radians().sin_cos();
+                        let dx = extension * if mirrored { -1.0 } else { 1.0 };
+                        for (a, b) in actual
+                            .strokes
+                            .iter()
+                            .flatten()
+                            .zip(expected.strokes.iter().flatten())
+                        {
+                            assert!((a.x - b.x - dx * cos).abs() < 1e-9);
+                            assert!((a.y - b.y - dx * sin).abs() < 1e-9);
+                        }
                     }
                 }
             }

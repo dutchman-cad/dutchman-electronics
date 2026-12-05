@@ -350,24 +350,15 @@ fn altium_frame_3_ink_matches_gerber() {
         let theirs = lines(selected);
         assert_eq!(mine.len(), 2, "{t:?}");
         assert_eq!(theirs.len(), 2, "{t:?}");
-        // Altium's frame box (README.txt) is 0.16484 mm wider than the stored 6 mm at
-        // height 1; the 9 mm frame at height 1.5 is not widened.
-        let widened = if (t.height - 1.).abs() < 1e-3 {
-            0.16484
-        } else {
-            0.
-        };
-        let shift = share * widened;
         let free_edge = match t.anchor.horizontal {
             HorizontalAnchor::Left => Some(2),
             HorizontalAnchor::Right => Some(0),
             HorizontalAnchor::Center => None,
         };
-        let (mut worst, mut shifted) = (0.0_f64, 0.0_f64);
+        let mut worst = 0.0_f64;
         for (row, (a, b)) in mine.iter().zip(&theirs).enumerate() {
             for edge in 0..4 {
                 worst = worst.max((a[edge] - b[edge]).abs());
-                let expected = if edge == 0 || edge == 2 { shift } else { 0. };
                 let tolerance = if edge == 1 || edge == 3 {
                     0.001
                 } else if row == 1 && free_edge == Some(edge) {
@@ -375,9 +366,8 @@ fn altium_frame_3_ink_matches_gerber() {
                 } else {
                     0.025 * t.height
                 };
-                shifted = shifted.max((a[edge] + expected - b[edge]).abs());
-                if (a[edge] + expected - b[edge]).abs() > tolerance {
-                    failures.push(format!("{:?} at {:?}, row {row} edge {edge}: {a:?} versus {b:?}, expected shift {expected}, tolerance {tolerance}", t.anchor, t.at));
+                if (a[edge] - b[edge]).abs() > tolerance {
+                    failures.push(format!("{:?} at {:?}, row {row} edge {edge}: {a:?} versus {b:?}, tolerance {tolerance}", t.anchor, t.at));
                 }
             }
         }
@@ -393,7 +383,7 @@ fn altium_frame_3_ink_matches_gerber() {
             "{t:?}: pitch {altium}"
         );
         println!(
-            "frame3 at ({:.3}, {:.3}) {:?} height {:.3}: pitch ours {ours:.6}, Gerber {altium:.6}; worst edge {worst:.6} mm, {shifted:.6} mm after the recorded shift; ours {mine:?}; Gerber {theirs:?}",
+            "frame3 at ({:.3}, {:.3}) {:?} height {:.3}: pitch ours {ours:.6}, Gerber {altium:.6}; worst edge {worst:.6} mm; ours {mine:?}; Gerber {theirs:?}",
             t.at.x, t.at.y, t.anchor, t.height
         );
     }
@@ -402,6 +392,6 @@ fn altium_frame_3_ink_matches_gerber() {
         reference.len(),
         "every Gerber primitive belongs to exactly one frame"
     );
-    println!("frame3 worst before the recorded shift: {raw_worst:.6} mm");
+    println!("frame3 raw worst edge: {raw_worst:.6} mm");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
