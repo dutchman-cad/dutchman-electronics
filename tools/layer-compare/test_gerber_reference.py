@@ -172,7 +172,7 @@ class DirectPolygonTests(unittest.TestCase):
                           '%ADD10FreePoly0,90*%D10*X10000000Y0D03*')
         self.assertEqual(shape.bounds, (9., 0., 10., 2.))
         with self.assertRaisesRegex(ValueError, 'unsupported Gerber command'):
-            self.read('G02*')
+            self.read('G74*')
 
     def test_ink_cut_by_drills_and_edge_not_mask_openings(self):
         import tempfile

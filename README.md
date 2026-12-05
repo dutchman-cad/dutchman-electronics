@@ -43,7 +43,9 @@ Open an Altium board in SolidCraft and see what SolidCraft already shows for a K
 | Components | Each one placed on the board with its 3D model (STEP, or a negotiated embedded format) |
 
 We record Altium STEP export observations and the comparison status in
-[the STEP body comparison](docs/altium-step-comparison.md).
+[the STEP body comparison](docs/altium-step-comparison.md). Altium's STEP has no
+board layers, so we compare those with its
+[Gerber X2 export](docs/altium-gerber-layers.md).
 
 It reads `.PcbDoc` files on Windows, macOS and Linux. Altium itself is only needed to make test boards. Pull requests are tested on Linux; every change on `main` is also tested on Windows and macOS.
 

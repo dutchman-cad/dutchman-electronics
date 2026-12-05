@@ -608,3 +608,33 @@ Invalid STEP rows: 17 (expected 17); control rows: 14.
 | zone-thermal | silkscreen top | 0.604411 | 0.604482 | 0.011815 | 0.000478 | PASS | FAIL (0.191758 %, 0.011732 mm) |  |
 
 <!-- gerber-results-end -->
+
+## Altium packages against Altium's Gerber X2
+
+Altium's STEP export carries no layers, so for Altium boards the layer reference
+is Altium's own Gerber X2. With a release module and a fresh output folder:
+
+```sh
+python3 tools/layer-compare/altium_gerber.py target/release/dutchman-electronics --output altium-gerber-results
+```
+
+We read `all-features` and the single-layer boards ourselves (`--copper all
+--accept-overlay laminate`) and compare every copper, solder mask and silkscreen
+overlay. Layers are classified by the X2 `FileFunction`; the two plain Gerber
+plane files carry none, so their layer is the one their README states. Paste is
+not compared: packages have no paste overlay.
+
+For the full export set the board cap comes from the Gerber files alone: the
+profile's outline less the non-plated drill image and the holes of the plated
+drill file. Both sides are clipped to it. As in our Altium overlays, pad holes cut
+every layer, a via hole cuts inner copper, and it cuts an outer face only where
+the Gerber mask opens over it. Ink is also cut at the mask openings; what the
+Gerber draws there is reported as a stated difference. The `board` rows compare
+that cap, with every hole, against our board solid. Single-layer references have
+no drill files, so both sides are clipped to our board solid's cap.
+
+PASS requires net area difference <= 0.5 % and boundary Hausdorff <= 0.01 mm.
+STATED means those limits hold but the Gerber draws ink we leave out. Every FAIL
+gets signed difference polygons and its Hausdorff witness under `differences/`.
+Exit codes: 0 = no FAIL, 1 = some layer fails, 2 = a measurement error. Results
+are in [our measured comparison](../../docs/altium-gerber-layers.md).

@@ -6,8 +6,92 @@ measurement reader, not a general Gerber importer. Unknown geometry is an error.
 import math
 import re
 
+# A full circle is drawn with this many segments, like the flashed circles.
+CIRCLE_SEGMENTS = 256
+# The most the two radii of an arc (to its start and to its end) may differ, in mm.
+ARC_RADIUS_TOLERANCE = 0.002
 
-def read_layer(text):
+
+def file_attributes(text):
+    """We read file attributes, written as X2 commands or as `G04 #@!` comments."""
+    return {name: value.strip() for name, value in
+            re.findall(r'(?:%|G04 #@! )TF\.(\w+),([^*]*)\*', text)}
+
+
+def arc_points(start, dest, offset, clockwise):
+    """We sample a multi-quadrant arc; equal end points mean a full circle."""
+    center = (start[0] + offset[0], start[1] + offset[1])
+    r0 = math.hypot(start[0] - center[0], start[1] - center[1])
+    r1 = math.hypot(dest[0] - center[0], dest[1] - center[1])
+    if r0 <= 0 or abs(r0 - r1) > ARC_RADIUS_TOLERANCE:
+        raise ValueError('inconsistent arc radius')
+    a0 = math.atan2(start[1] - center[1], start[0] - center[0])
+    a1 = math.atan2(dest[1] - center[1], dest[0] - center[0])
+    sweep = (a0 - a1 if clockwise else a1 - a0) % (2 * math.pi)
+    if start == dest:
+        sweep = 2 * math.pi
+    sweep = -sweep if clockwise else sweep
+    count = max(1, math.ceil(abs(sweep) / (2 * math.pi) * CIRCLE_SEGMENTS))
+    points = [start]
+    for i in range(1, count):
+        angle, radius = a0 + sweep * i / count, r0 + (r1 - r0) * i / count
+        points.append((center[0] + radius * math.cos(angle),
+                       center[1] + radius * math.sin(angle)))
+    points.append(dest)
+    return points
+
+
+def macro_shape(primitives, values):
+    """We draw the dark macro primitives the measured exports use."""
+    from shapely import affinity
+    from shapely.geometry import GeometryCollection, Point, Polygon, box
+    from shapely.ops import unary_union
+
+    def disk(x, y, r):
+        return Point(x, y).buffer(r, quad_segs=CIRCLE_SEGMENTS // 4)
+
+    parts = []
+    for primitive in primitives:
+        if values:
+            primitive = primitive.replace('$1', str(values[0]))
+        if primitive.startswith('0 '):
+            continue
+        if '$' in primitive:
+            raise ValueError('unsupported macro variable')
+        fields = [field.strip() for field in primitive.split(',')]
+        code, numbers = fields[0], [float(v) for v in fields[1:]]
+        rotation = 0.
+        if code in ('1', '4', '21') and (not numbers or numbers[0] != 1):
+            raise ValueError('only dark macro primitives are measured')
+        if code == '4':
+            count = int(numbers[1])
+            xy = numbers[2:-1]
+            if len(xy) != 2 * (count + 1):
+                raise ValueError('macro outline count mismatch')
+            shape, rotation = Polygon(list(zip(xy[::2], xy[1::2]))), numbers[-1]
+        elif code == '1' and len(numbers) in (4, 5):
+            _, diameter, x, y = numbers[:4]
+            shape, rotation = disk(x, y, diameter / 2), numbers[4] if len(numbers) == 5 else 0.
+        elif code == '21' and len(numbers) == 6:
+            _, w, h, x, y, rotation = numbers
+            shape = box(x - w / 2, y - h / 2, x + w / 2, y + h / 2)
+        elif code == '7' and len(numbers) == 6:
+            x, y, outer, inner, gap, rotation = numbers
+            cross = box(x - outer, y - gap / 2, x + outer, y + gap / 2).union(
+                box(x - gap / 2, y - outer, x + gap / 2, y + outer))
+            shape = disk(x, y, outer / 2).difference(disk(x, y, inner / 2)).difference(cross)
+        else:
+            raise ValueError(f'unsupported macro primitive: {primitive}')
+        parts.append(affinity.rotate(shape, rotation, origin=(0, 0)))
+    return unary_union(parts) if parts else GeometryCollection()
+
+
+def read_layer(text, record=None):
+    """We return the dark image. Polarity of the file is left to the caller.
+
+    ``record`` may be a dict; its ``flashes`` list receives (center, aperture
+    function, shape) and its ``paths`` list the point runs drawn outside regions.
+    """
     from shapely import affinity
     from shapely.geometry import GeometryCollection, Point, LineString, Polygon, box
     from shapely.ops import unary_union
@@ -15,6 +99,7 @@ def read_layer(text):
     apertures, macros = {}, {}
     selected, function, dark = None, '', True
     position, region, contours = (0., 0.), None, []
+    interpolation = 'G01'
     image, pending = empty, []
     # 256 segments per circle: maximum chord error 0.000076 mm at r=1 mm.
     def circle(x, y, r):
@@ -30,8 +115,10 @@ def read_layer(text):
             if not shape.is_valid:
                 raise ValueError('invalid Gerber polygon; no repair accepted')
             pending.append(shape)
-    if '%FSLAX46Y46*%' not in text or '%MOMM*%' not in text:
-        raise ValueError('measurement reader requires absolute 4.6 mm coordinates')
+    coordinates = re.search(r'%FSLAX4([456])Y4\1\*%', text)
+    if not coordinates or '%MOMM*%' not in text:
+        raise ValueError('measurement reader requires absolute 4.4 to 4.6 mm coordinates')
+    scale = 10 ** int(coordinates.group(1))
     tokens = list(re.finditer(r'%[^%]*%|[^%*]+\*', text))
     end = 0
     for match in tokens:
@@ -53,11 +140,11 @@ def read_layer(text):
         elif command in ('TD', 'TD.AperFunction'):
             function = ''
         elif command.startswith('ADD'):
-            match = re.fullmatch(r'ADD(\d+)([^,]+),(.+)', command)
+            match = re.fullmatch(r'ADD(\d+)([^,]+)(?:,(.+))?', command)
             if not match:
                 raise ValueError(f'unsupported aperture: {command}')
             code, kind, args = match.groups()
-            values = [float(v) for v in args.split('X')]
+            values = [float(v) for v in args.split('X')] if args else []
             if kind == 'C' and len(values) == 1:
                 shape = circle(0, 0, values[0]/2)
             elif kind == 'R' and len(values) == 2:
@@ -67,18 +154,8 @@ def read_layer(text):
                 w, h = values
                 a, b = ((-(w-h)/2, 0), ((w-h)/2, 0)) if w >= h else ((0, -(h-w)/2), (0, (h-w)/2))
                 shape = LineString([a, b]).buffer(min(w, h)/2, quad_segs=64)
-            elif kind in macros and len(values) == 1:
-                shape = empty
-                for primitive in macros[kind]:
-                    fields = primitive.replace('$1', str(values[0])).split(',')
-                    if fields[0:2] != ['4', '1']:
-                        raise ValueError('only dark outline macros are measured')
-                    count = int(fields[2])
-                    xy = list(map(float, fields[3:-1]))
-                    if len(xy) != 2 * (count+1):
-                        raise ValueError('macro outline count mismatch')
-                    polygon = Polygon(list(zip(xy[::2], xy[1::2])))
-                    shape = shape.union(affinity.rotate(polygon, float(fields[-1]), origin=(0, 0)))
+            elif kind in macros and len(values) <= 1:
+                shape = macro_shape(macros[kind], values)
             else:
                 raise ValueError(f'unsupported aperture: {command}')
             apertures[int(code)] = (shape, kind, values, function)
@@ -97,6 +174,9 @@ def read_layer(text):
             # Region contours use even/odd fill, not independent dark unions.
             shape = empty
             for contour in contours:
+                # A move before the region ends leaves a contour with no area.
+                if len(contour) < 3:
+                    continue
                 polygon = Polygon(contour)
                 if not polygon.is_valid:
                     # Exporters join a fill's holes to its outline with zero-width
@@ -112,35 +192,58 @@ def read_layer(text):
                 shape = shape.symmetric_difference(polygon)
             emit(shape)
             region = None
-        elif re.fullmatch(r'D\d+', command):
+        elif re.fullmatch(r'D[1-9]\d+', command):
             selected = int(command[1:])
             if selected not in apertures:
                 raise ValueError('unknown selected aperture')
-        elif re.fullmatch(r'(?:X-?\d+)?(?:Y-?\d+)?D0[123]', command):
-            match = re.fullmatch(r'(?:X(-?\d+))?(?:Y(-?\d+))?D0([123])', command)
-            x, y, operation = match.groups()
-            dest = (int(x)/1e6 if x is not None else position[0],
-                    int(y)/1e6 if y is not None else position[1])
+        elif re.fullmatch(r'(?:X-?\d+)?(?:Y-?\d+)?(?:I-?\d+)?(?:J-?\d+)?D0[123]', command):
+            match = re.fullmatch(
+                r'(?:X(-?\d+))?(?:Y(-?\d+))?(?:I(-?\d+))?(?:J(-?\d+))?D0([123])', command)
+            x, y, i, j, operation = match.groups()
+            dest = (int(x)/scale if x is not None else position[0],
+                    int(y)/scale if y is not None else position[1])
+            run = [position, dest]
+            if operation == '1' and interpolation != 'G01':
+                run = arc_points(position, dest, (int(i or 0)/scale, int(j or 0)/scale),
+                                 interpolation == 'G02')
+            elif i is not None or j is not None:
+                raise ValueError('arc offset without circular interpolation')
             if region is not None:
                 if operation == '2':
                     if region:
                         contours.append(region)
                     region = [dest]
                 elif operation == '1':
-                    region.append(dest)
+                    region.extend(run[1:])
                 else:
                     raise ValueError('flash inside region')
             elif operation != '2':
-                shape, kind, values, _ = apertures[selected]
+                shape, kind, values, aperture_function = apertures[selected]
                 if operation == '3':
-                    emit(affinity.translate(shape, *dest))
+                    flashed = affinity.translate(shape, *dest)
+                    emit(flashed)
+                    if record is not None:
+                        record.setdefault('flashes', []).append((dest, aperture_function, flashed))
                 elif kind == 'C':
-                    emit(LineString([position, dest]).buffer(values[0]/2, quad_segs=64))
+                    if (interpolation != 'G01' and position == dest
+                            and math.hypot(int(i or 0), int(j or 0)) / scale <= values[0]/2):
+                        # A pen at least as wide as the circle fills it. Stroking the
+                        # chords would leave a pinhole whose rim no real plot has.
+                        radius = math.hypot(int(i or 0), int(j or 0)) / scale
+                        center = (position[0] + int(i or 0)/scale,
+                                  position[1] + int(j or 0)/scale)
+                        emit(circle(*center, radius + values[0]/2))
+                    else:
+                        emit(LineString(run).buffer(values[0]/2, quad_segs=CIRCLE_SEGMENTS // 4))
+                    if record is not None:
+                        record.setdefault('paths', []).append(run)
                 else:
                     raise ValueError('noncircular drawing aperture')
             position = dest
+        elif command in ('G01', 'G02', 'G03'):
+            interpolation = command
         elif (command.startswith(('TF.', 'TO.', 'G04')) or
-              command in ('FSLAX46Y46', 'MOMM', 'G01', 'M02')):
+              command in ('FSLAX44Y44', 'FSLAX45Y45', 'FSLAX46Y46', 'MOMM', 'G71', 'G75', 'M02')):
             pass
         else:
             raise ValueError(f'unsupported Gerber command: {command}')
