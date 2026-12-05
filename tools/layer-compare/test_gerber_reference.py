@@ -167,6 +167,16 @@ class DirectPolygonTests(unittest.TestCase):
         self.assertAlmostEqual(shape.area, 12.)
         self.assertEqual(shape.bounds, (0., 0., 4., 4.))
 
+    def test_ring_macro_outline_keeps_its_hole(self):
+        # One outline: a 4 mm square, out along y = 2 to a 2 mm square hole,
+        # round the hole the other way, and back along the same cut, as ring pads are written.
+        pts = [0, 0, 4, 0, 4, 2, 3, 2, 3, 1, 1, 1, 1, 3, 3, 3, 3, 2, 4, 2, 4, 4, 0, 4, 0, 0]
+        count = len(pts) // 2 - 1
+        body = ','.join(str(v) for v in pts)
+        shape = self.read(f'%AMRing*4,1,{count},{body},0*%%ADD10Ring*%D10*X0Y0D03*')
+        self.assertTrue(shape.is_valid)
+        self.assertAlmostEqual(shape.area, 12.)
+
     def test_macro_rotation_and_unknown_command_rejected(self):
         shape = self.read('%AMFreePoly0*4,1,4,0,0,2,0,2,1,0,1,0,0,$1*%'
                           '%ADD10FreePoly0,90*%D10*X10000000Y0D03*')

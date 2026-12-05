@@ -69,6 +69,13 @@ def macro_shape(primitives, values):
             if len(xy) != 2 * (count + 1):
                 raise ValueError('macro outline count mismatch')
             shape, rotation = Polygon(list(zip(xy[::2], xy[1::2]))), numbers[-1]
+            if not shape.is_valid:
+                # Ring pads are one outline that runs round the outer circle and
+                # back round the inner one, so it touches itself along the cut.
+                # As for regions, a zero-distance buffer keeps the enclosed area.
+                shape = shape.buffer(0)
+                if shape.is_empty or not shape.is_valid:
+                    raise ValueError('invalid macro outline')
         elif code == '1' and len(numbers) in (4, 5):
             _, diameter, x, y = numbers[:4]
             shape, rotation = disk(x, y, diameter / 2), numbers[4] if len(numbers) == 5 else 0.
