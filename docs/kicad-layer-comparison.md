@@ -494,7 +494,8 @@ By cause:
 - **17 rows: KiCad's own reference is invalid.** KiCad's STEP has invalid solids
   or faces on these layers (custom offset drill, thick copper rings, `pad-arcs`,
   `ring-fit-30`, `k10-dims-tables`, `k10-qr-mask-probes`, `k10-qr-small`), so its
-  repaired areas are diagnostic only.
+  repaired areas are diagnostic only. Against KiCad's Gerber export, 5 of them
+  pass and 12 fail; see [Gerber verdicts](#gerber-verdicts-for-the-invalid-step-rows).
 - **4 rows: thin copper rings** (`copper-rule-ring-w0.2-*`, `ring-fit-20`). KiCad
   draws a 0.2 mm ring as polygons rather than circles; see
   [Thin copper rings](../tools/layer-compare/README.md#thin-copper-rings).
@@ -503,6 +504,44 @@ By cause:
   [Decimal-dot crossings](kicad-step-outline.md#decimal-dot-crossings).
 - **2 rows: a drill outside its pad's mask opening** (`copper-rule-circle-offset-drill`,
   mask top and bottom), described below.
+
+#### Gerber verdicts for the invalid-STEP rows
+
+We measured all 175 boards again with KiCad 10.0.8 and
+`kicad_layers.py --gerber-reference` (see
+[the instructions](../tools/layer-compare/README.md#additional-gerber-reference-for-invalid-step-layers)).
+The STEP rows match the table below: 500 PASS / 27 FAIL, no errors. Of the 27
+FAIL rows, 5 pass against the Gerber. The STEP verdicts stay FAIL. Areas are in
+mm², with the same limits: 0.5% net area and 0.01 mm boundary distance.
+
+| Board | Layer | Gerber mm² | Package mm² | Area diff % | Hausdorff mm | Gerber verdict |
+|---|---|---:|---:|---:|---:|---|
+| copper-rule-custom-offset-drill | copper bottom | 2.348375 | 2.386775 | 1.635172 | 0.033369 | FAIL |
+| copper-rule-custom-offset-drill | copper top | 2.348375 | 2.386775 | 1.635172 | 0.033369 | FAIL |
+| copper-rule-ring-w0.3-d0 | copper top | 2.418596 | 2.457170 | 1.594904 | 0.005577 | FAIL |
+| copper-rule-ring-w0.3-d0.3 | copper bottom | 2.348200 | 2.386775 | 1.642717 | 0.005577 | FAIL |
+| copper-rule-ring-w0.3-d0.3 | copper top | 2.348200 | 2.386775 | 1.642717 | 0.005577 | FAIL |
+| copper-rule-ring-w0.4-d0 | copper top | 3.171844 | 3.210920 | 1.231953 | 0.005324 | FAIL |
+| copper-rule-ring-w0.4-d0.3 | copper bottom | 3.101449 | 3.140524 | 1.259915 | 0.005324 | FAIL |
+| copper-rule-ring-w0.4-d0.3 | copper top | 3.101449 | 3.140524 | 1.259915 | 0.005324 | FAIL |
+| k10-dims-tables | copper top | 62.611381 | 62.421207 | 0.303738 | 0.018719 | FAIL |
+| k10-dims-tables | mask top | 17937.388619 | 17937.416130 | 0.000153 | 0.018660 | FAIL |
+| k10-qr-mask-probes | copper top | 526.035939 | 526.035993 | 0.000010 | 0.000001 | PASS |
+| k10-qr-mask-probes | mask bottom | 35507.342747 | 35507.342698 | 0.000000 | 0.000001 | PASS |
+| k10-qr-mask-probes | mask top | 35507.342747 | 35507.342698 | 0.000000 | 0.000001 | PASS |
+| k10-qr-small | mask top | 1061.714289 | 1061.714289 | 0.000000 | 0.000000 | PASS |
+| k10-qr-small | silkscreen top | 52.408594 | 52.408594 | 0.000000 | 0.000000 | PASS |
+| pad-arcs | copper top | 24.074411 | 24.241554 | 0.694275 | 0.005577 | FAIL |
+| ring-fit-30 | copper top | 2.418596 | 2.457170 | 1.594904 | 0.005577 | FAIL |
+
+- The five QR rows pass.
+- The six thick-ring rows, `ring-fit-30` and `pad-arcs` fail on area only: their
+  boundaries are within 0.0056 mm. KiCad's Gerber writes these pads as polygon
+  macros with coarse arcs, and the package area is larger.
+- Both `copper-rule-custom-offset-drill` rows fail on area and distance
+  (0.0334 mm).
+- Both `k10-dims-tables` rows fail on distance only (0.0187 mm), at the tops of
+  text.
 
 #### A drill that pokes out of its pad's mask opening
 
