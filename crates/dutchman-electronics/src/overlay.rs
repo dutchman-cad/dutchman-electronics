@@ -1167,6 +1167,33 @@ pub fn overlays_with_mask(
     )
 }
 
+/// Fabrication artwork keeps a 0.0005 mm chord tolerance through package drawing.
+/// Mask and legend images define their own openings; drills cut copper and laminate.
+pub fn gerber_overlays(
+    board: &Board,
+    fonts: &[EmbeddedFont],
+    thickness: f64,
+    board_part: &str,
+    copper: Copper,
+    mask: Mask,
+) -> (Vec<Value>, Vec<Value>) {
+    overlays_with_system_fonts_and_budget(
+        board,
+        fonts,
+        thickness,
+        board_part,
+        copper,
+        mask,
+        MAX_TEXT_SEGMENTS,
+        MAX_HOLE_VERTICES,
+        MAX_SOLID_FACES,
+        false,
+        false,
+        true,
+        &SystemFonts::default(),
+    )
+}
+
 /// Circuit JSON's small exposed via annuli need pad-level circle resolution.
 #[cfg(feature = "tscircuit")]
 pub fn tscircuit_overlays(
@@ -1189,6 +1216,7 @@ pub fn tscircuit_overlays(
         MAX_SOLID_FACES,
         false,
         true,
+        false,
         &if cfg!(test) {
             SystemFonts::default()
         } else {
@@ -1220,6 +1248,7 @@ pub fn kicad_overlays(
         MAX_HOLE_VERTICES,
         MAX_SOLID_FACES,
         true,
+        false,
         false,
         &if cfg!(test) {
             SystemFonts::default()
@@ -1281,6 +1310,7 @@ fn overlays_within_mask(
         face_budget,
         false,
         false,
+        false,
         &if cfg!(test) {
             SystemFonts::default()
         } else {
@@ -1310,6 +1340,7 @@ pub fn overlays_with_system_fonts(
         MAX_SOLID_FACES,
         false,
         false,
+        false,
         system,
     )
 }
@@ -1327,9 +1358,10 @@ fn overlays_with_system_fonts_and_budget(
     face_budget: usize,
     kicad: bool,
     tscircuit: bool,
+    fabrication: bool,
     system: &SystemFonts,
 ) -> (Vec<Value>, Vec<Value>) {
-    let geometry = Geometry::for_format(kicad, tscircuit);
+    let geometry = Geometry::for_format(kicad || fabrication, tscircuit);
     let arc_scope = arcs::Scope::new();
     let mut local_fonts = Vec::new();
     let mut local_notes = Vec::new();
@@ -1473,7 +1505,7 @@ fn overlays_with_system_fonts_and_budget(
         .saturating_add(board.texts.len().saturating_sub(MAX_ITEMS))
         .saturating_add(board.mask_openings.len().saturating_sub(opening_budget));
     // Share the board outline between drilled-pad clipping and the solder mask.
-    let (outline, cutouts, bad_cutouts, over_cutouts) = mask_outline(board, kicad);
+    let (outline, cutouts, bad_cutouts, over_cutouts) = mask_outline(board, kicad || fabrication);
     let mapped_drills: std::collections::HashMap<_, _> = board
         .copper
         .iter()
@@ -2534,7 +2566,9 @@ fn overlays_with_system_fonts_and_budget(
             } else {
                 MultiPolygon::new(Vec::new())
             };
-            let copper_cuts = if kicad {
+            let copper_cuts = if fabrication {
+                drilled.union_fast(via_drill.as_ref().unwrap_or(&open_drill))
+            } else if kicad {
                 copper_drilled.union_fast(
                     &copper_via_holes
                         .get(usize::from(sign < 0.0))
@@ -2596,9 +2630,20 @@ fn overlays_with_system_fonts_and_budget(
             } else {
                 thin::thin_keeping
             };
-            let (silk, before) =
-                thin_silk(&united, if kicad { KICAD_THIN } else { thin::THIN }, &text);
-            let silk = if kicad {
+            let (silk, before) = thin_silk(
+                &united,
+                if kicad || fabrication {
+                    KICAD_THIN
+                } else {
+                    thin::THIN
+                },
+                &text,
+            );
+            let silk = if fabrication {
+                // Fabrication ink is already plotted artwork. Preserve what the
+                // legend file draws, including ink across mask openings or drills.
+                silk
+            } else if kicad {
                 // KiCad clips ink at the board edge and cuts even tented drills. Ink
                 // wholly on the board skips the clip, so its coordinates stay as drawn.
                 let clipped = match outline.as_ref() {
@@ -2615,8 +2660,15 @@ fn overlays_with_system_fonts_and_budget(
             } else {
                 silk.difference_fast(&drilled).difference_fast(&opening_all)
             };
-            let (silk, after) =
-                thin_silk(&silk, if kicad { KICAD_THIN } else { thin::THIN }, &text);
+            let (silk, after) = thin_silk(
+                &silk,
+                if kicad || fabrication {
+                    KICAD_THIN
+                } else {
+                    thin::THIN
+                },
+                &text,
+            );
             let mut silk_slivers = before.saturating_add(after);
             // It lies on the mask coat, so over copper it sits higher than over bare laminate.
             // "Over copper" means over the copper and the skirt of coat round it.
@@ -2669,10 +2721,15 @@ fn overlays_with_system_fonts_and_budget(
                     layer.kind == LayerKind::SolderMask
                         && layer.side == Some(if sign > 0.0 { Side::Top } else { Side::Bottom })
                 });
-            let mask = face
-                .as_ref()
-                .filter(|_| mask_enabled)
-                .map(|face| face.difference_fast(&drilled.union_fast(&opening_all)));
+            let mask = face.as_ref().filter(|_| mask_enabled).map(|face| {
+                if fabrication {
+                    // Mask images, rather than drill or tenting guesses, say
+                    // which bores are open on this face.
+                    face.difference_fast(&opening_all)
+                } else {
+                    face.difference_fast(&drilled.union_fast(&opening_all))
+                }
+            });
             let mut mask_slivers = 0usize;
             let mut mask_piece = |shape| {
                 let (shape, n) = split_pieces(shape, &copper_all);
@@ -2714,7 +2771,7 @@ fn overlays_with_system_fonts_and_budget(
                     0.0,
                     FLAT_LAMINATE_LIFT,
                     LAMINATE_THICKNESS,
-                    face.difference_fast(&drilled),
+                    face.difference_fast(if fabrication { &copper_cuts } else { &drilled }),
                     // tscircuit's view shows its tan substrate in mask openings.
                     (
                         if tscircuit {
@@ -2933,7 +2990,7 @@ fn overlays_with_system_fonts_and_budget(
             }
             let (shape, n) = thin::thin_keeping(
                 &b.shape,
-                if kicad {
+                if kicad || fabrication {
                     KICAD_THIN
                 } else if tscircuit && matches!(b.kind, "copper" | "finish") {
                     thin::THIN / 10.0

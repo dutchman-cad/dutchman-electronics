@@ -970,6 +970,7 @@ fn build_outcome_selected(
     })?;
 
     let kicad_geometry = format.id() == "kicad_pcb";
+    let gerber_geometry = format.id() == "gerber_x2";
     #[cfg(feature = "tscircuit")]
     let tscircuit_geometry = format.id() == "tscircuit_circuit_json";
     let overlay_thickness = step.thickness;
@@ -984,6 +985,8 @@ fn build_outcome_selected(
                 }
                 if kicad_geometry {
                     crate::overlay::kicad_overlays(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
+                } else if gerber_geometry {
+                    crate::overlay::gerber_overlays(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
                 } else {
                     crate::overlay::overlays_with_mask(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
                 }

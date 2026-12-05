@@ -7,6 +7,35 @@ AVAILABLE = all(importlib.util.find_spec(name) for name in ('OCP', 'shapely', 'n
 
 @unittest.skipUnless(AVAILABLE, 'requires OCP, Shapely 2 and NumPy')
 class GeometryTests(unittest.TestCase):
+    def test_mask_partition_closing_keeps_real_openings(self):
+        import geometry as g
+        from shapely.geometry import box, Point
+        from shapely.ops import unary_union
+        hole = Point(2, 2).buffer(.2, quad_segs=128)
+        target = box(0, 0, 10, 10).difference(hole)
+        coats = unary_union([box(0, 0, 5, 10), box(5.00003, 0, 10, 10)]).difference(hole)
+        fixed = g.close_mask_partition_gaps(coats)
+        self.assertLess(abs(fixed.area - target.area), .00001)
+        self.assertFalse(fixed.covers(Point(2, 2)))
+        self.assertLess(g.edge_distances(target, fixed)[0], .001)
+
+    def test_package_castellations_use_the_same_outline_normalization(self):
+        import geometry as g
+        from unittest.mock import patch
+        from shapely.geometry import box
+        domain = box(0, 0, 10, 10)
+        def layer(poly):
+            return dict(geom=poly, area=poly.area, vol=poly.area, slabs=[], thick=.035)
+        a, b = layer(box(-1, 0, 2, 2)), layer(box(0, 0, 2, 2))
+        with patch.object(g, 'package_bodies', return_value=({}, [dict(name='Board', shape=None)])), \
+             patch.object(g, 'compare_body_items', return_value=dict(rows=[])), \
+             patch.object(g, 'mod_layers', side_effect=[{('copper', 'top'): a}, {('copper', 'top'): b}]), \
+             patch.object(g, 'board_outline', return_value=domain):
+            row = g.compare_packages('board', 'module', 'reference')['rows'][0]
+        self.assertEqual(row['result'], 'PASS')
+        self.assertEqual(row['raw_mod_area'], 6)
+        self.assertEqual(row['mod_area'], 4)
+
     def test_castellated_copper_clips_both_sides_and_retains_raw_metrics(self):
         import geometry as g
         import json
@@ -548,7 +577,7 @@ class GeometryTests(unittest.TestCase):
             self.assertEqual(raw[key]['vol'], projected[key]['vol'])
             self.assertTrue(raw[key]['geom'].equals_exact(projected[key]['geom'], 0))
 
-    def test_nested_instance_locations(self):
+    def test_nested_instance_locations_and_coating_filter(self):
         import geometry as g
         from OCP.TDocStd import TDocStd_Document
         from OCP.TCollection import TCollection_ExtendedString as String
@@ -586,6 +615,23 @@ class GeometryTests(unittest.TestCase):
             self.assertTrue(writer.Transfer(doc, STEPControl_AsIs))
             self.assertEqual(writer.Write(path), 1)
             items = g.reference_bodies(path)
+            # Original CC0 geometry: an independent planar coating must not
+            # prevent selecting the named solid substrate or component bodies.
+            from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+            from OCP.gp import gp_Pln, gp_Pnt, gp_Dir
+            sheet = tool.AddShape(BRepBuilderAPI_MakeFace(
+                gp_Pln(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 0, 1, 0, 1).Face(), False)
+            add(root, sheet, 0, 'Silkscreen')
+            tool.UpdateAssemblies()
+            writer = STEPCAFControl_Writer()
+            writer.SetNameMode(True)
+            self.assertTrue(writer.Transfer(doc, STEPControl_AsIs))
+            self.assertEqual(writer.Write(path), 1)
+            with self.assertRaisesRegex(ValueError, 'non-solid reference body'):
+                g.reference_bodies(path)
+            solids = g.reference_bodies(path, solids_only=True)
+            self.assertEqual(len(solids), 1)
+            self.assertEqual(solids[0]['name'], 'R1')
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]['name'], 'R1')
         self.assertAlmostEqual(items[0]['pose'][3], 12)

@@ -406,6 +406,16 @@ fn pieces(radius: f64, sweep_deg: f64) -> usize {
     n.max(if sweep >= PI { 4 } else { 1 })
 }
 
+/// Counts tessellation points without allocating them.
+pub(crate) fn flattened_points(c: &Contour) -> usize {
+    c.segments.iter().fold(0usize, |n, segment| {
+        n.saturating_add(match segment {
+            Segment::Line { .. } => 1,
+            Segment::Arc { radius, .. } => pieces(*radius, segment.sweep_deg().unwrap_or(360.0)),
+        })
+    })
+}
+
 /// The points of a contour within [`CHORD`], each segment's start point and the inner points of
 /// its arcs (the next segment's start closes it).
 pub(crate) fn flatten(c: &Contour) -> Vec<Point> {
