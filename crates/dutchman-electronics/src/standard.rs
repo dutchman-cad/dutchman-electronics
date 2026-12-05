@@ -87,6 +87,90 @@ pub struct Standard {
     pub notes: Vec<String>,
 }
 
+impl Standard {
+    /// How high the body stands: the top of its highest solid above the board face, in mm.
+    pub fn height(&self) -> f64 {
+        self.body
+            .iter()
+            .map(|s| s.from.max(s.to))
+            .fold(0.0, f64::max)
+    }
+
+    /// The same package with its body `height` mm high (a part's [`Placement::height`]): every
+    /// body solid that reaches the body's top ends at `height` instead, so the outline seen from
+    /// above and the underside stay as they are. The leads stay too, except that an upright
+    /// lead (a chip's termination, a pin) taller than `height` is cut to it; a height below a
+    /// bent lead's top (a gull wing) is refused, as is one at or below the underside of a body
+    /// solid or an upright lead. An error says why it cannot be.
+    pub fn with_height(&self, height: f64) -> Result<Standard, String> {
+        if !height.is_finite() || height <= 0.0 {
+            return Err(format!("{height} mm is not a height"));
+        }
+        if self.body.is_empty() || self.body.iter().any(|s| s.axis != Axis::Z) {
+            return Err("the body is not drawn upward from the board".into());
+        }
+        let top = self.height();
+        let mut body = self.body.clone();
+        for s in &mut body {
+            let (low, high) = (s.from.min(s.to), s.from.max(s.to));
+            if (high - top).abs() > 1e-9 {
+                continue;
+            }
+            if height <= low + 1e-6 {
+                return Err(format!(
+                    "{height:.3} mm is not above the body's underside at {low:.3} mm"
+                ));
+            }
+            (s.from, s.to) = (low, height);
+        }
+        let mut leads = self.leads.clone();
+        for s in &mut leads {
+            if s.axis == Axis::Z {
+                let (low, high) = (s.from.min(s.to), s.from.max(s.to));
+                if high <= height {
+                    continue;
+                }
+                if height <= low + 1e-6 {
+                    return Err(format!(
+                        "{height:.3} mm is not above a lead's underside at {low:.3} mm"
+                    ));
+                }
+                (s.from, s.to) = (low, height);
+            } else {
+                let top = sideways_top(s);
+                if top > height + 1e-6 {
+                    return Err(format!(
+                        "{height:.3} mm is below the top of the leads at {top:.3} mm"
+                    ));
+                }
+            }
+        }
+        Ok(Standard {
+            body,
+            leads,
+            ..self.clone()
+        })
+    }
+}
+
+/// The top of a solid drawn along X or Y: its outline's highest z (the outline is sketched in
+/// (y, z) along X and in (z, x) along Y).
+fn sideways_top(s: &Solid) -> f64 {
+    let z = |p: &Point| match s.axis {
+        Axis::Y => p.x,
+        _ => p.y,
+    };
+    s.outline
+        .segments
+        .iter()
+        .map(|seg| match seg {
+            Segment::Line { from, to } => z(from).max(z(to)),
+            // An arc reaches at most its center's height plus its radius.
+            Segment::Arc { center, radius, .. } => z(center) + radius.abs(),
+        })
+        .fold(f64::NEG_INFINITY, f64::max)
+}
+
 /// A pad in the part's own frame, as the recognizers see it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StdPad {
@@ -1676,6 +1760,50 @@ mod tests {
     }
 
     #[test]
+    fn a_parts_height_raises_or_lowers_the_body_only() {
+        let pads = [smd(-0.8, 0.0, 0.9, 1.0), smd(0.8, 0.0, 0.9, 1.0)];
+        let r = recognize("R1", "", &pads).unwrap();
+        let tall = r.with_height(1.25).unwrap();
+        let (lo, hi) = extent(&written(&tall.body));
+        let (r_lo, r_hi) = extent(&written(&r.body));
+        assert!((hi[2] - 1.25).abs() < 1e-9 && (tall.height() - 1.25).abs() < 1e-9);
+        // The outline seen from above, the underside and the leads stay.
+        assert_eq!((lo, [hi[0], hi[1]]), (r_lo, [r_hi[0], r_hi[1]]));
+        assert_eq!(tall.leads, r.leads);
+        assert!((r.with_height(0.2).unwrap().height() - 0.2).abs() < 1e-9);
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(r.with_height(bad).is_err(), "{bad}");
+        }
+        // Not above the underside of a body standing off the board.
+        let soic = Standard {
+            body: vec![centered(0.0, 0.0, 4.0, 5.0, (0.1, 1.5))],
+            ..r.clone()
+        };
+        assert!(soic.with_height(0.05).is_err());
+    }
+
+    #[test]
+    fn a_height_below_the_leads_cuts_upright_leads_and_refuses_gull_wings() {
+        // A chip's terminations are as tall as its body: a lower part cuts them too.
+        let pads = [smd(-0.8, 0.0, 0.9, 1.0), smd(0.8, 0.0, 0.9, 1.0)];
+        let r = recognize("R1", "", &pads).unwrap();
+        let low = r.with_height(0.2).unwrap();
+        let top = |solids: &[Solid]| extent(&written(solids)).1[2];
+        assert!((top(&low.leads) - 0.2).abs() < 1e-9 && (top(&low.body) - 0.2).abs() < 1e-9);
+        // A taller part keeps the terminations as they are.
+        assert_eq!(r.with_height(1.25).unwrap().leads, r.leads);
+        // SOIC-8's gull wings rise to about half the body: a height below them is refused,
+        // one above them keeps them.
+        let s = recognize("U1", "", &dual_pads(8, 1.27, 5.3, 1.5, 0.6)).unwrap();
+        let lead_top = s.leads.iter().map(sideways_top).fold(0.0, f64::max);
+        assert!((lead_top - top(&s.leads)).abs() < 1e-9, "{lead_top}");
+        assert!(lead_top > 0.3 && lead_top < s.height(), "{lead_top}");
+        let why = s.with_height(lead_top - 0.05).unwrap_err();
+        assert!(why.contains("below the top of the leads"), "{why}");
+        assert_eq!(s.with_height(lead_top + 0.05).unwrap().leads, s.leads);
+    }
+
+    #[test]
     fn the_footprint_name_picks_the_size_near_a_dividing_line_and_refuses_lookalikes() {
         // 1.86 mm apart is 0805 by the pads; the name says 0603, and the pads allow it.
         let pads = [smd(-0.93, 0.0, 0.9, 1.0), smd(0.93, 0.0, 0.9, 1.0)];
@@ -2058,6 +2186,7 @@ mod tests {
                 models: Vec::new(),
                 comment: String::new(),
                 fitted: true,
+                height: None,
             }],
             copper: (0..20_000)
                 .map(|i| CopperItem::Pad {

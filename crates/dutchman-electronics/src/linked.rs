@@ -2418,6 +2418,7 @@ mod tests {
             }],
             comment: String::new(),
             fitted: true,
+            height: None,
         }
     }
 

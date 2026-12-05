@@ -167,6 +167,7 @@ fn board_frame() -> Placement {
         models: Vec::new(),
         comment: String::new(),
         fitted: true,
+        height: None,
     }
 }
 
@@ -1052,6 +1053,7 @@ mod tests {
             }],
             comment: String::new(),
             fitted: true,
+            height: None,
         }
     }
 

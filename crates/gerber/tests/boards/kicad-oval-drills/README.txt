@@ -8,6 +8,11 @@ Exported with KiCad 10.0.8's kicad-cli on Windows, from a folder holding a copy 
     kicad-cli pcb export drill --output out/ --format excellon --drill-origin absolute --excellon-zeros-format decimal --excellon-oval-format alternate --excellon-units mm --excellon-separate-th k10-oval-drills.kicad_pcb
     kicad-cli pcb export drill --output route/ --format excellon --drill-origin absolute --excellon-zeros-format decimal --excellon-oval-format route --excellon-units mm --excellon-separate-th k10-oval-drills.kicad_pcb
 
+The Gerber X3 component layers were added later (issue 316), with the same KiCad 10.0.8 kicad-cli on Windows, from the same copy of the board (unchanged since commit 1fd8fed), into `out`:
+
+    kicad-cli pcb export pos --format gerber --side front --output out/k10-oval-drills-top-pos.gbr k10-oval-drills.kicad_pcb
+    kicad-cli pcb export pos --format gerber --side back --output out/k10-oval-drills-bottom-pos.gbr k10-oval-drills.kicad_pcb
+
 The gerbers command keeps KiCad's defaults otherwise (X2 and netlist attributes on, precision 6, mm, Protel extensions, absolute coordinates) and writes the job file by itself. The files of `out` are in this folder, those of `route` in route/.
 
 Coordinates are KiCad's page coordinates in mm with Y up: the board's corner (100, 100) on KiCad's page (Y down) is (100, -100) here, and the outline is the rectangle to (150, -130). Gerber coordinates have 6 decimals; the Excellon files give 3, so KiCad's slot ends are rounded to 0.001 mm (KiCad's (21.2359, 20.5196) is X121.236Y-120.52).
@@ -26,6 +31,8 @@ The files and their X2 file function (the job file's FilesAttributes give the sa
 | k10-oval-drills-B_Paste.gbp | B.Paste | Paste,Bot | Positive |
 | k10-oval-drills-Edge_Cuts.gm1 | Edge.Cuts | Profile,NP | (none) |
 | k10-oval-drills-job.gbrjob | (job file) | | |
+| k10-oval-drills-top-pos.gbr | top-side parts | Component,L1,Top | Positive |
+| k10-oval-drills-bottom-pos.gbr | bottom-side parts | Component,L2,Bot | Positive |
 | k10-oval-drills-PTH.drl | plated slots, G85 | Plated,1,2,PTH | |
 | k10-oval-drills-NPTH.drl | the non-plated slot, G85 | NonPlated,1,2,NPTH | |
 | route/k10-oval-drills-PTH.drl | plated slots, routed | Plated,1,2,PTH | |
@@ -51,3 +58,6 @@ What was changed after the export (with a script, nothing else touched):
 - The export time, in every TF.CreationDate (Gerber, Excellon, job file) and in the comment lines (`G04 Created by KiCad (PCBNEW 10.0.8) date ...`, `; DRILL file KiCad 10.0.8 date ...`): set to 2026-11-29 00:00:00, time zone +00:00.
 - The project GUID, in every TF.ProjectId and the job file's ProjectId: set to 00000000-0000-0000-0000-000000000000.
 - No paths or user names were in the files; TF.SameCoordinates is `Original` (no GUID). The generator (KiCad, Pcbnew, 10.0.8) was kept.
+- The component layers were changed the same way (CreationDate, the date comment and the ProjectId GUID), and nothing else.
+
+The component layers: one ComponentMain flash per part with .C, .CFtp, .CLbN, .CMnt and .CRot (no .CVal: the board's values are empty; no .CHgt). U1 Slots on the top at (125, -110), not turned, .CRot 0; U2 Slots on the bottom at (125, -122), turned 150 on the board, written .CRot -30: a bottom-side rotation other than 90 or -90, which tells the two readings of the bottom side's rotation zero apart (docs/gerber-sources.md). The job file does not name these files (KiCad's position export does not touch it).

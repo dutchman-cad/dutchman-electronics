@@ -50,6 +50,7 @@ use crate::colors::{
     hex, pad_look, Finish, BOARD_FINISH, COPPER_COLOR, COPPER_FINISH, LAMINATE_COLOR, MASK_COLOR,
     MASK_FINISH, MASK_OPACITY, SILKSCREEN_COLOR, SILKSCREEN_FINISH, TSCIRCUIT_SUBSTRATE_COLOR,
 };
+use crate::package::PLATING_THICKNESS;
 
 /// Which copper layers get overlays.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -119,6 +120,11 @@ impl Mask {
 
 /// The most an arc's polyline strays from the true arc, in mm.
 pub const CHORD: f64 = 0.02;
+/// The chord tolerance of Altium overlay arcs: every chord, and every corner of a polygon drawn
+/// round the outside of an arc (which strays `1 / cos(5.625 deg)` farther), stays within
+/// 0.005 mm of the true circle. Circles up to about 1 mm in radius keep the
+/// [`MIN_CIRCLE_SIDES`] they already had.
+const ALTIUM_CHORD: f64 = 0.004975;
 /// KiCad layer comparison needs sub-micron chords on small copper rings.
 const KICAD_CHORD: f64 = 0.0005;
 /// Keep narrow KiCad ink and copper boundaries below the comparison's area bound.
@@ -178,6 +184,10 @@ const MAX_ARC_POINTS: usize = 4096;
 const MAX_COORDINATE: f64 = 25_000.0;
 /// The most copper and silkscreen items drawn; the rest are a Dropped note.
 const MAX_ITEMS: usize = 200_000;
+/// How much smaller than its drill's radius a via's copper bore is, in mm: our KiCad 10.0.8
+/// STEP exports draw a 0.374508 mm bore for a 0.4 mm via drill. A plated pad's bore is its
+/// drill less [`PLATING_THICKNESS`] on every side.
+const VIA_BORE_INSET: f64 = 0.012746;
 /// The most holes cut from one copper region; the rest are a Dropped note. Each hole is a polygon
 /// that is united with the others before it is cut, so a hostile region of millions of holes
 /// must not get that far.
@@ -220,16 +230,6 @@ fn arc_steps(radius: f64, sweep_deg: f64) -> usize {
         pad_sides: MIN_CIRCLE_SIDES,
     }
     .arc_steps(radius, sweep_deg)
-}
-
-/// Points along a counter-clockwise (positive `sweep_deg`) or clockwise arc, both ends included.
-fn arc_points(center: Point, radius: f64, start_deg: f64, sweep_deg: f64, out: &mut Vec<Coord>) {
-    Geometry {
-        chord: CHORD,
-        min_sides: MIN_CIRCLE_SIDES,
-        pad_sides: MIN_CIRCLE_SIDES,
-    }
-    .arc_points(center, radius, start_deg, sweep_deg, out)
 }
 
 fn same(a: &Coord, b: &Coord) -> bool {
@@ -341,11 +341,8 @@ fn turned(center: Point, dx: f64, dy: f64, deg: f64) -> Point {
 }
 
 /// A contour grown outwards by `by`: the contour itself plus a round-ended stroke `2 * by` wide
-/// along every edge, whose union is the contour offset by `by` (to within [`CHORD`]).
-fn grown(c: &Contour, by: f64) -> Vec<Polygon> {
-    grown_with_geometry(c, by, &Geometry::for_format(false, false))
-}
-
+/// along every edge, whose union is the contour offset by `by` (to within the geometry's chord
+/// tolerance).
 fn grown_with_geometry(c: &Contour, by: f64, geometry: &Geometry) -> Vec<Polygon> {
     let mut out: Vec<Polygon> = geometry.contour(c).into_iter().collect();
     if !(by.is_finite() && by > 0.0) {
@@ -377,6 +374,80 @@ fn grown_with_geometry(c: &Contour, by: f64, geometry: &Geometry) -> Vec<Polygon
     out
 }
 
+/// The solder mask opening of an octagonal pad: Altium draws an octagon of the grown size, each
+/// corner cut off at 45 degrees by a quarter of the grown shorter side, not an offset of the
+/// pad's outline. `None` unless `c` is exactly such an octagon (see the reader's pad shapes) and
+/// it keeps a size above zero.
+fn grown_octagon(c: &Contour, by: f64) -> Option<Contour> {
+    const SAME: f64 = 1e-6;
+    if c.segments.len() != 8 || !by.is_finite() {
+        return None;
+    }
+    let mut points = [Point::default(); 8];
+    for (point, segment) in points.iter_mut().zip(&c.segments) {
+        let Segment::Line { from, .. } = *segment else {
+            return None;
+        };
+        *point = from;
+    }
+    let center = Point {
+        x: points.iter().map(|p| p.x).sum::<f64>() / 8.0,
+        y: points.iter().map(|p| p.y).sum::<f64>() / 8.0,
+    };
+    let corners = |a: f64, b: f64| {
+        let cut = a.min(b) / 2.0;
+        [
+            (a, -b + cut),
+            (a, b - cut),
+            (a - cut, b),
+            (-a + cut, b),
+            (-a, b - cut),
+            (-a, -b + cut),
+            (-a + cut, -b),
+            (a - cut, -b),
+        ]
+    };
+    // One of two neighboring edges is a side of the pad's box: it gives the pad's turn.
+    for pair in points.windows(2).take(2) {
+        let [from, to] = pair else {
+            continue;
+        };
+        let turn = (to.y - from.y).atan2(to.x - from.x).to_degrees() - 90.0;
+        let local = points.map(|p| {
+            let q = turned(Point::default(), p.x - center.x, p.y - center.y, -turn);
+            (q.x, q.y)
+        });
+        let a = local.iter().fold(0.0f64, |m, p| m.max(p.0.abs()));
+        let b = local.iter().fold(0.0f64, |m, p| m.max(p.1.abs()));
+        if !(a > SAME && b > SAME) {
+            continue;
+        }
+        let expected = corners(a, b);
+        let matches = (0..8).any(|start| {
+            local
+                .iter()
+                .zip(expected.iter().cycle().skip(start))
+                .all(|(p, q)| (p.0 - q.0).abs() <= SAME && (p.1 - q.1).abs() <= SAME)
+        });
+        if !matches {
+            continue;
+        }
+        let (a, b) = (a + by, b + by);
+        if !(a > 0.0 && b > 0.0) {
+            return None;
+        }
+        let grown = corners(a, b).map(|(x, y)| turned(center, x, y, turn));
+        return Some(Contour {
+            segments: grown
+                .iter()
+                .zip(grown.iter().cycle().skip(1))
+                .map(|(&from, &to)| Segment::Line { from, to })
+                .collect(),
+        });
+    }
+    None
+}
+
 /// Samples a closed contour for planar overlap checks and overlay drawing.
 pub(crate) fn contour(c: &Contour) -> Option<Polygon> {
     Geometry {
@@ -400,13 +471,13 @@ pub(crate) fn contour(c: &Contour) -> Option<Polygon> {
 /// arc at the chord points `k * d` (both ends included, so it joins its neighbors exactly) and
 /// has its corners where two neighboring tangents meet: at the middle angles `(k + 1/2) * d`, at
 /// radius `r / cos(d / 2)`. Each edge lies on a tangent of the circle, so the polygon holds the
-/// arc and strays at most `r * (1 / cos(d / 2) - 1)` from it. [`arc_points`] draws with
+/// arc and strays at most `r * (1 / cos(d / 2) - 1)` from it. [`Geometry::arc_points`] draws with
 /// `d <= 360 / MIN_CIRCLE_SIDES` = 11.25 degrees (and, once a chord sags less than [`CHORD`],
 /// `r * (1 - cos(d / 2)) <= CHORD`), so the stray is `<= CHORD / cos(5.625 deg)` < 1.005 * [`CHORD`]:
-/// 0.0201 mm.
-fn contour_covering(c: &Contour) -> Option<Polygon> {
+/// 0.0201 mm. With a finer chord (see [`ALTIUM_CHORD`]) the stray shrinks in proportion.
+fn contour_covering(c: &Contour, geometry: &Geometry) -> Option<Polygon> {
     // A contour with a bad radius is not drawn at all.
-    contour(c)?;
+    geometry.contour(c)?;
     // `contour` returns its ring counter-clockwise whatever the contour's own winding, so measure
     // the contour's own turn, on its chord points, to know which side of each arc the region is.
     let mut own = Vec::new();
@@ -418,7 +489,7 @@ fn contour_covering(c: &Contour) -> Option<Polygon> {
                 radius,
                 start_deg,
                 ..
-            } => arc_points(
+            } => geometry.arc_points(
                 center,
                 radius,
                 start_deg,
@@ -447,9 +518,9 @@ fn contour_covering(c: &Contour) -> Option<Polygon> {
                 // The center is on the left of travel for a counter-clockwise arc, which is the
                 // region's side when the contour winds counter-clockwise.
                 if (sweep_deg > 0.0) == own_ccw {
-                    arc_points_covering(center, radius, start_deg, sweep_deg, &mut ring);
+                    arc_points_covering(geometry, center, radius, start_deg, sweep_deg, &mut ring);
                 } else {
-                    arc_points(center, radius, start_deg, sweep_deg, &mut ring);
+                    geometry.arc_points(center, radius, start_deg, sweep_deg, &mut ring);
                 }
             }
         }
@@ -457,8 +528,9 @@ fn contour_covering(c: &Contour) -> Option<Polygon> {
     polygon(ring)
 }
 
-/// The circumscribed counterpart of [`arc_points`]: same number of steps, see [`contour_covering`].
+/// The circumscribed counterpart of [`Geometry::arc_points`]: same number of steps, see [`contour_covering`].
 fn arc_points_covering(
+    geometry: &Geometry,
     center: Point,
     radius: f64,
     start_deg: f64,
@@ -466,7 +538,7 @@ fn arc_points_covering(
     out: &mut Vec<Coord>,
 ) {
     let mut exact = Vec::new();
-    arc_points(center, radius, start_deg, sweep_deg, &mut exact);
+    geometry.arc_points(center, radius, start_deg, sweep_deg, &mut exact);
     let (Some(&first), Some(&last)) = (exact.first(), exact.last()) else {
         return;
     };
@@ -937,6 +1009,12 @@ fn areas_with_fill_arcs(
                 .map(|h| ring(h, WindingOrder::Clockwise))
                 .filter(|h| h.len() >= 3)
                 .collect();
+            if let Some(sources) = sources {
+                sources.restore_tangent_points(&mut outer);
+                holes
+                    .iter_mut()
+                    .for_each(|h| sources.restore_tangent_points(h));
+            }
             #[cfg(test)]
             let original = (outer.clone(), holes.clone());
             let outer_arcs = sources
@@ -1040,8 +1118,13 @@ fn mask_skirt_group(copper: &MultiPolygon, large: bool) -> MultiPolygon {
 }
 
 /// Remove unusable split pieces without simplifying their shared edges. Small usable pieces
-/// touching copper stay: removing them could uncover a track or a pad.
-fn split_pieces(shape: MultiPolygon, copper: &MultiPolygon) -> (MultiPolygon, usize) {
+/// touching copper stay: removing them could uncover a track or a pad. With `keep_small`, every
+/// usable piece stays: a small piece of split ink is part of a stroke, not a leftover.
+fn split_pieces(
+    shape: MultiPolygon,
+    copper: &MultiPolygon,
+    keep_small: bool,
+) -> (MultiPolygon, usize) {
     let mut validator = validity::Validity::default();
     let mut ring_ok = |r: &LineString| {
         if r.0.len() < 4 {
@@ -1075,7 +1158,9 @@ fn split_pieces(shape: MultiPolygon, copper: &MultiPolygon) -> (MultiPolygon, us
             .cloned()
             .collect();
         let p = Polygon::new(p.exterior().clone(), holes);
-        if ring_ok(p.exterior()) && (p.unsigned_area() >= thin::MIN_AREA || p.intersects(copper)) {
+        if ring_ok(p.exterior())
+            && (keep_small || p.unsigned_area() >= thin::MIN_AREA || p.intersects(copper))
+        {
             kept.push(p);
         } else {
             dropped = dropped.saturating_add(1);
@@ -1106,7 +1191,11 @@ struct Built {
 /// The board's outer contour as a polygon (`None` when it cannot be drawn), its drawable cutouts
 /// gathered (united when the mask is cut; at most [`MAX_ITEMS`]), how many cutouts could not be
 /// drawn, and how many were past the cap.
-fn mask_outline(board: &Board, kicad: bool) -> (Option<MultiPolygon>, Pile, usize, usize) {
+fn mask_outline(
+    board: &Board,
+    kicad: bool,
+    geometry: &Geometry,
+) -> (Option<MultiPolygon>, Pile, usize, usize) {
     // STEP sheets use the same fine chord budget as KiCad copper and ink.
     let draw = |c: &Contour| {
         if kicad {
@@ -1117,7 +1206,7 @@ fn mask_outline(board: &Board, kicad: bool) -> (Option<MultiPolygon>, Pile, usiz
             }
             .contour(c)
         } else {
-            contour_covering(c)
+            contour_covering(c, geometry)
         }
     };
     let outer = draw(&board.outline.outer);
@@ -1168,7 +1257,8 @@ pub fn overlays_with_mask(
 }
 
 /// Fabrication artwork keeps a 0.0005 mm chord tolerance through package drawing.
-/// Mask and legend images define their own openings; drills cut copper and laminate.
+/// Mask and legend images define their own openings. Drills cut laminate and legend ink at
+/// their nominal size, and copper at the plated bore (the nominal size when unplated).
 pub fn gerber_overlays(
     board: &Board,
     fonts: &[EmbeddedFont],
@@ -1362,6 +1452,8 @@ fn overlays_with_system_fonts_and_budget(
     system: &SystemFonts,
 ) -> (Vec<Value>, Vec<Value>) {
     let geometry = Geometry::for_format(kicad || fabrication, tscircuit);
+    // The rules measured against Altium's own artwork, for boards of no other format.
+    let altium = !(kicad || tscircuit || fabrication);
     let arc_scope = arcs::Scope::new();
     let mut local_fonts = Vec::new();
     let mut local_notes = Vec::new();
@@ -1505,7 +1597,8 @@ fn overlays_with_system_fonts_and_budget(
         .saturating_add(board.texts.len().saturating_sub(MAX_ITEMS))
         .saturating_add(board.mask_openings.len().saturating_sub(opening_budget));
     // Share the board outline between drilled-pad clipping and the solder mask.
-    let (outline, cutouts, bad_cutouts, over_cutouts) = mask_outline(board, kicad || fabrication);
+    let (outline, cutouts, bad_cutouts, over_cutouts) =
+        mask_outline(board, kicad || fabrication, &geometry);
     let mapped_drills: std::collections::HashMap<_, _> = board
         .copper
         .iter()
@@ -1592,9 +1685,8 @@ fn overlays_with_system_fonts_and_budget(
                             if hole.is_none() {
                                 unusable = unusable.saturating_add(1);
                             }
-                            // Observed STEP bore: 0.374508 mm for a 0.4 mm via drill.
-                            let copper_hole = if kicad {
-                                geometry.circle(*at, (drill / 2.0 - 0.012746).max(0.0))
+                            let copper_hole = if kicad || fabrication {
+                                geometry.circle(*at, (drill / 2.0 - VIA_BORE_INSET).max(0.0))
                             } else {
                                 hole.clone()
                             };
@@ -1607,7 +1699,8 @@ fn overlays_with_system_fonts_and_budget(
                                 if !in_span(*span, layer) {
                                     continue;
                                 }
-                                if *takes {
+                                // A fabrication set's copper comes from its layer images only.
+                                if *takes && !fabrication {
                                     pile.polygons.push(ring.clone());
                                 }
                                 drills.polygons.extend(copper_hole.clone());
@@ -1634,7 +1727,9 @@ fn overlays_with_system_fonts_and_budget(
                                 {
                                     pile.polygons.extend(copper_hole.clone());
                                 }
-                                f.masked.polygons.push(ring.clone());
+                                if !fabrication {
+                                    f.masked.polygons.push(ring.clone());
+                                }
                                 f.via_drill.polygons.extend(hole.clone());
                                 match flag {
                                     Some(false) => {
@@ -1685,6 +1780,11 @@ fn overlays_with_system_fonts_and_budget(
                                     // A polygon cannot be shrunk here: it is opened as itself.
                                     unshrunk = unshrunk.saturating_add(1);
                                 }
+                                let octagons: Option<Vec<Contour>> = (altium && by > 0.0)
+                                    .then(|| {
+                                        outlines.iter().map(|c| grown_octagon(c, by)).collect()
+                                    })
+                                    .flatten();
                                 let curved = outlines.iter().any(|c| {
                                     c.segments.len() == 2
                                         && c.segments
@@ -1696,18 +1796,36 @@ fn overlays_with_system_fonts_and_budget(
                                             })
                                         })
                                 });
-                                let shapes: Vec<_> = outlines
-                                    .iter()
-                                    .flat_map(|c| {
-                                        if kicad && curved && by == 0.0 {
-                                            step_outline::mask_contour(c).into_iter().collect()
-                                        } else if kicad {
-                                            grown_with_geometry(c, by, &geometry)
-                                        } else {
-                                            grown(c, by)
-                                        }
-                                    })
-                                    .collect();
+                                let shapes: Vec<_> = if let Some(octagons) = &octagons {
+                                    octagons
+                                        .iter()
+                                        .filter_map(|c| geometry.contour(c))
+                                        .collect()
+                                } else {
+                                    outlines
+                                        .iter()
+                                        .flat_map(|c| {
+                                            if kicad && curved && by == 0.0 {
+                                                step_outline::mask_contour(c).into_iter().collect()
+                                            } else {
+                                                // Fabrication and tscircuit pads keep the
+                                                // coarse chords of their own comparisons.
+                                                grown_with_geometry(
+                                                    c,
+                                                    by,
+                                                    &if kicad || altium {
+                                                        geometry
+                                                    } else {
+                                                        Geometry {
+                                                            chord: CHORD,
+                                                            ..geometry
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                        })
+                                        .collect()
+                                };
                                 Some(if kicad && curved && by == 0.0 {
                                     let mut opening = spatial::union(&MultiPolygon::new(shapes));
                                     if let Some(face) = geometry.contour(&board.outline.outer) {
@@ -1821,6 +1939,8 @@ fn overlays_with_system_fonts_and_budget(
                 holes.polygons.push(hole.clone());
                 if kicad {
                     ink_holes.polygons.push(hole.clone());
+                }
+                if kicad || fabrication {
                     let (at, shaped, plated) = match item {
                         CopperItem::PolygonPad {
                             at, hole, plated, ..
@@ -1830,7 +1950,7 @@ fn overlays_with_system_fonts_and_budget(
                     if plated {
                         copper_holes.polygons.extend(
                             shaped
-                                .and_then(|h| h.inset(0.025))
+                                .and_then(|h| h.inset(PLATING_THICKNESS))
                                 .and_then(|h| geometry.hole_polygon(at, 0.0, h)),
                         );
                     } else {
@@ -1984,7 +2104,7 @@ fn overlays_with_system_fonts_and_budget(
         }
         let bad_drill = drill.is_some_and(|hole| {
             let bad = hole.is_none();
-            if kicad {
+            if kicad || fabrication {
                 let plated = match item {
                     CopperItem::Pad { plated, .. } | CopperItem::PolygonPad { plated, .. } => {
                         *plated
@@ -2000,10 +2120,10 @@ fn overlays_with_system_fonts_and_budget(
                                 hole,
                                 ..
                             } => hole
-                                .and_then(|h| h.inset(0.025))
+                                .and_then(|h| h.inset(PLATING_THICKNESS))
                                 .and_then(|h| geometry.hole_polygon(*at, *rotation_deg, h)),
                             CopperItem::PolygonPad { at, hole, .. } => hole
-                                .and_then(|h| h.inset(0.025))
+                                .and_then(|h| h.inset(PLATING_THICKNESS))
                                 .and_then(|h| geometry.hole_polygon(*at, 0.0, h)),
                             _ => None,
                         };
@@ -2452,7 +2572,7 @@ fn overlays_with_system_fonts_and_budget(
     // A failure inside the polygon library must not take the whole package down with it.
     let built = catch_unwind(AssertUnwindSafe(|| {
         let all_drilled = holes.union();
-        let copper_drilled = if kicad {
+        let copper_drilled = if kicad || fabrication {
             copper_holes.union()
         } else {
             all_drilled.clone()
@@ -2566,9 +2686,10 @@ fn overlays_with_system_fonts_and_budget(
             } else {
                 MultiPolygon::new(Vec::new())
             };
-            let copper_cuts = if fabrication {
-                drilled.union_fast(via_drill.as_ref().unwrap_or(&open_drill))
-            } else if kicad {
+            // Every physical drill reaching this face, at its nominal size, tented or not.
+            let nominal_cuts =
+                fabrication.then(|| drilled.union_fast(via_drill.as_ref().unwrap_or(&open_drill)));
+            let copper_cuts = if kicad || fabrication {
                 copper_drilled.union_fast(
                     &copper_via_holes
                         .get(usize::from(sign < 0.0))
@@ -2625,7 +2746,8 @@ fn overlays_with_system_fonts_and_budget(
             } else {
                 f.silk.union()
             };
-            let thin_silk = if kicad {
+            // Fabrication ink keeps the small pieces a drill leaves of a stroke.
+            let thin_silk = if kicad || fabrication {
                 thin::thin_ink
             } else {
                 thin::thin_keeping
@@ -2639,10 +2761,11 @@ fn overlays_with_system_fonts_and_budget(
                 },
                 &text,
             );
-            let silk = if fabrication {
-                // Fabrication ink is already plotted artwork. Preserve what the
-                // legend file draws, including ink across mask openings or drills.
-                silk
+            let silk = if let Some(cuts) = &nominal_cuts {
+                // Fabrication ink is already plotted artwork: we keep what the legend
+                // file draws, across mask openings too. A fab drills after printing, so
+                // no ink stays over a drill or slot.
+                silk.difference_fast(cuts)
             } else if kicad {
                 // KiCad clips ink at the board edge and cuts even tented drills. Ink
                 // wholly on the board skips the clip, so its coordinates stay as drawn.
@@ -2677,10 +2800,10 @@ fn overlays_with_system_fonts_and_budget(
             let skirt = (!kicad && mask_mode == Mask::Conformal).then(|| mask_skirt(&copper_all));
             let (silk_over_laminate, silk_over_copper) = if let Some(skirt) = &skirt {
                 let (silk_over_copper, n) =
-                    split_pieces(silk.intersection_fast(skirt), &copper_all);
+                    split_pieces(silk.intersection_fast(skirt), &copper_all, altium);
                 silk_slivers = silk_slivers.saturating_add(n);
                 let (silk_over_laminate, n) =
-                    split_pieces(silk.difference_fast(skirt), &copper_all);
+                    split_pieces(silk.difference_fast(skirt), &copper_all, altium);
                 silk_slivers = silk_slivers.saturating_add(n);
                 (silk_over_laminate, Some(silk_over_copper))
             } else {
@@ -2732,7 +2855,7 @@ fn overlays_with_system_fonts_and_budget(
             });
             let mut mask_slivers = 0usize;
             let mut mask_piece = |shape| {
-                let (shape, n) = split_pieces(shape, &copper_all);
+                let (shape, n) = split_pieces(shape, &copper_all, false);
                 mask_slivers = mask_slivers.saturating_add(n);
                 shape
             };
@@ -2771,7 +2894,7 @@ fn overlays_with_system_fonts_and_budget(
                     0.0,
                     FLAT_LAMINATE_LIFT,
                     LAMINATE_THICKNESS,
-                    face.difference_fast(if fabrication { &copper_cuts } else { &drilled }),
+                    face.difference_fast(nominal_cuts.as_ref().unwrap_or(&drilled)),
                     // tscircuit's view shows its tan substrate in mask openings.
                     (
                         if tscircuit {
@@ -3007,6 +3130,9 @@ fn overlays_with_system_fonts_and_budget(
         (built, slivers)
     }));
     let (mut arc_sources, arc_limit) = arc_scope.finish();
+    if altium {
+        arc_sources.keep_tangent_points();
+    }
     if kicad {
         arc_sources.allow_fine_union_vertices();
     }
@@ -3299,7 +3425,13 @@ struct Geometry {
 impl Geometry {
     fn for_format(kicad: bool, tscircuit: bool) -> Self {
         Self {
-            chord: if kicad { KICAD_CHORD } else { CHORD },
+            chord: if kicad {
+                KICAD_CHORD
+            } else if tscircuit {
+                CHORD
+            } else {
+                ALTIUM_CHORD
+            },
             min_sides: MIN_CIRCLE_SIDES,
             pad_sides: if tscircuit {
                 PAD_CIRCLE_SIDES

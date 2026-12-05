@@ -17,6 +17,16 @@ pub(crate) struct DrillHole {
     pub diameter: f64,
     /// The other end of a slot (G85, or a straight rout).
     pub to: Option<Point>,
+    /// The tool's `TA.AperFunction` says it drills vias (`ViaDrill`).
+    pub via: bool,
+}
+
+/// One declared tool: its diameter in mm and what its `TA.AperFunction` says of it.
+#[derive(Clone, Copy)]
+struct Tool {
+    diameter: f64,
+    plated: Option<bool>,
+    via: bool,
 }
 
 /// Where the file says its plating comes from.
@@ -123,10 +133,10 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
     let mut unit: Option<f64> = None;
     let mut lz = false;
     let mut fixed: Option<FixedFormat> = None;
-    let mut tools: std::collections::HashMap<u32, (f64, Option<bool>)> =
-        std::collections::HashMap::new();
-    let mut tool: Option<(f64, Option<bool>)> = None;
+    let mut tools: std::collections::HashMap<u32, Tool> = std::collections::HashMap::new();
+    let mut tool: Option<Tool> = None;
     let mut aperture_plating = None;
+    let mut aperture_via = false;
     let mut point = Point::default();
     let mut header = false;
     let mut routing = false;
@@ -203,18 +213,19 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
 
     let finish_path = |path: &mut Vec<(Point, Point)>,
                        arcs: &mut usize,
-                       tool: Option<(f64, Option<bool>)>,
+                       tool: Option<Tool>,
                        holes: &mut Vec<DrillHole>,
                        counts: &mut Counts| {
         if path.is_empty() && *arcs == 0 {
             return;
         }
         match (path.as_slice(), *arcs, tool) {
-            ([(a, b)], 0, Some((d, plated))) => holes.push(DrillHole {
-                plated,
+            ([(a, b)], 0, Some(t)) => holes.push(DrillHole {
+                plated: t.plated,
                 at: *a,
-                diameter: d,
+                diameter: t.diameter,
                 to: Some(*b),
+                via: t.via,
             }),
             _ => counts.routs += 1,
         }
@@ -240,8 +251,10 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
                         "NonPlated" => Some(false),
                         _ => None,
                     });
+                    aperture_via = values.iter().any(|v| v == "ViaDrill");
                 } else if name == "TD" || name == "TD.AperFunction" {
                     aperture_plating = None;
+                    aperture_via = false;
                 }
             } else if let Some(t) = line.strip_prefix(";TYPE=") {
                 match t.trim() {
@@ -327,10 +340,11 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
                 }
                 tools.insert(
                     n,
-                    (
-                        d * unit.ok_or("a tool comes before the unit")?,
-                        aperture_plating,
-                    ),
+                    Tool {
+                        diameter: d * unit.ok_or("a tool comes before the unit")?,
+                        plated: aperture_plating,
+                        via: aperture_via,
+                    },
                 );
                 if !header {
                     tool = tools.get(&n).copied();
@@ -371,7 +385,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
             continue;
         }
         if line.starts_with('X') || line.starts_with('Y') {
-            let Some((d, plated)) = tool else {
+            let Some(t) = tool else {
                 counts.no_tool += 1;
                 continue;
             };
@@ -379,19 +393,21 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
                 let (start, _) = coords(a, point, unit, fixed, lz)?;
                 let (end, _) = coords(b, start, unit, fixed, lz)?;
                 out.holes.push(DrillHole {
-                    plated,
+                    plated: t.plated,
                     at: start,
-                    diameter: d,
+                    diameter: t.diameter,
                     to: Some(end),
+                    via: t.via,
                 });
                 point = end;
             } else {
                 let (at, _) = coords(line, point, unit, fixed, lz)?;
                 out.holes.push(DrillHole {
-                    plated,
+                    plated: t.plated,
                     at,
-                    diameter: d,
+                    diameter: t.diameter,
                     to: None,
+                    via: t.via,
                 });
                 point = at;
             }
@@ -482,6 +498,10 @@ mod tests {
         assert_eq!(
             f.holes.iter().map(|h| h.plated).collect::<Vec<_>>(),
             vec![Some(true), Some(false), Some(true), None]
+        );
+        assert_eq!(
+            f.holes.iter().map(|h| h.via).collect::<Vec<_>>(),
+            vec![false, false, true, false]
         );
         for h in &f.holes[..2] {
             assert_eq!(h.at, Point { x: 1.0, y: 2.0 });
