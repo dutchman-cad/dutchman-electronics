@@ -380,7 +380,7 @@ fn parts(out: &ReadOutcome) -> Vec<(String, String, f64, f64, f64, Side, String)
     found
 }
 
-/// The pads a set gave its parts, by owner: (owner, copper layer index, centre).
+/// The pads a set gave its parts, by owner: (owner, copper layer index, center).
 fn owned_pads(out: &ReadOutcome) -> Vec<(String, usize, Point)> {
     out.board
         .copper
@@ -450,8 +450,9 @@ fn kicad_component_layers_place_every_part() {
         Severity::Info,
         ".CMnt on 7 part(s) was not read"
     ));
-    // The SMD pads of the parts (`.P` on F.Cu and B.Cu) are theirs: U1's pads 1 to 8, R1's,
-    // R3's on L1 (index 0) and R2's on L4 (index 3). J1's through-hole pad stays plain copper.
+    // The SMD pads of the parts (`.P` on F.Cu and B.Cu) are theirs: R1's and R3's on L1
+    // (index 0) and R2's on L4 (index 3). U1 has 8 SMD pads and a through-hole pad 9, so all
+    // its pads stay plain copper, as do the through-hole pads of J1 and U4.
     let pads = owned_pads(&out);
     let count = |who: &str, layer: usize| {
         pads.iter()
@@ -465,9 +466,14 @@ fn kicad_component_layers_place_every_part() {
             count("R3", 0),
             count("R2", 3)
         ),
-        (8, 2, 2, 2)
+        (0, 2, 2, 2)
     );
-    assert_eq!(pads.len(), 14);
+    assert_eq!(pads.len(), 6);
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "all their pads stay plain copper, so they get no standard body: J1, U1, U4"
+    ));
     assert!(pads
         .iter()
         .any(|(o, _, at)| o == "R2" && (at.x - 135.0).abs() < 1e-9 && (at.y + 158.8).abs() < 1e-9));
@@ -513,18 +519,27 @@ fn a_set_without_component_layers_places_nothing() {
     assert_eq!(out.board.graphics, with.board.graphics);
 }
 
-/// The kicad-all-features set with its top component layer changed by `edit`.
-fn edited_top(edit: impl Fn(String) -> String) -> ReadOutcome {
+/// The kicad-all-features set with each file changed by `edit` (given its name).
+fn edited(edit: impl Fn(&str, String) -> String) -> ReadOutcome {
     let files: Vec<SetFile> = folder("kicad-all-features")
         .into_iter()
         .map(|mut f| {
-            if f.name == "k10-all-features-top-pos.gbr" {
-                f.bytes = edit(String::from_utf8(f.bytes).unwrap_or_default()).into_bytes();
-            }
+            f.bytes = edit(&f.name, String::from_utf8(f.bytes).unwrap_or_default()).into_bytes();
             f
         })
         .collect();
     read_files("kicad-all-features", "k10-all-features-job.gbrjob", files)
+}
+
+/// The kicad-all-features set with its top component layer changed by `edit`.
+fn edited_top(edit: impl Fn(String) -> String) -> ReadOutcome {
+    edited(|name, text| {
+        if name == "k10-all-features-top-pos.gbr" {
+            edit(text)
+        } else {
+            text
+        }
+    })
 }
 
 #[test]
@@ -655,6 +670,133 @@ fn an_embedded_component_layer_is_left_out() {
          board (embedded components)"
     ));
     assert_eq!(owned_pads(&out).len(), 2);
+}
+
+#[test]
+fn an_outer_and_an_embedded_component_layer_on_one_side() {
+    // The top component layer, and a copy of it for the top of copper layer L3 (inside the
+    // four-layer board): two layers on the top side, not two boards.
+    let mut files = folder("kicad-all-features");
+    let top = files
+        .iter()
+        .find(|f| f.name == "k10-all-features-top-pos.gbr")
+        .map(|f| String::from_utf8_lossy(&f.bytes).into_owned())
+        .unwrap_or_default();
+    files.push(SetFile {
+        name: "k10-all-features-in2-pos.gbr".into(),
+        bytes: top
+            .replace("Component,L1,Top", "Component,L3,Top")
+            .into_bytes(),
+    });
+    let out = read_files("kicad-all-features", "k10-all-features-job.gbrjob", files);
+    assert_eq!(out.board.components.len(), 7);
+    assert!(has_note(
+        &out,
+        Severity::Dropped,
+        "k10-all-features-in2-pos.gbr: its parts sit on the top of copper layer L3, inside the \
+         board (embedded components)"
+    ));
+    assert_eq!(owned_pads(&out).len(), 6);
+}
+
+#[test]
+fn a_clear_object_over_one_pad_leaves_the_part_without_pads() {
+    // A clear flash over R1's pad 1, after it (KiCad's 0.8 mm via pad aperture).
+    let out = edited(|name, text| {
+        if name == "k10-all-features-F_Cu.gtl" {
+            text.replace(
+                "M02*",
+                "%LPC*%\r\nD22*\r\nX114200000Y-158000000D03*\r\nM02*",
+            )
+        } else {
+            text
+        }
+    });
+    let pads = owned_pads(&out);
+    assert!(!pads.iter().any(|(o, _, _)| o == "R1"));
+    assert_eq!(pads.iter().filter(|(o, _, _)| o == "R3").count(), 2);
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "so they get no standard body: J1, R1, U1, U4"
+    ));
+}
+
+#[test]
+fn one_designator_on_the_top_and_the_bottom() {
+    // R2 on the bottom renamed R1, also on the bottom copper: both R1 are placed and each
+    // gets the pads of its own side.
+    let out = edited(|name, text| match name {
+        "k10-all-features-bottom-pos.gbr" | "k10-all-features-B_Cu.gbl" => {
+            text.replace(",R2", ",R1")
+        }
+        _ => text,
+    });
+    let sides: Vec<Side> = out
+        .board
+        .components
+        .iter()
+        .filter(|p| p.designator == "R1")
+        .map(|p| p.side)
+        .collect();
+    assert_eq!(sides, [Side::Bottom, Side::Top]);
+    let pads = owned_pads(&out);
+    let on = |layer: usize| {
+        pads.iter()
+            .filter(|(o, l, _)| o == "R1" && *l == layer)
+            .count()
+    };
+    assert_eq!((on(0), on(3)), (2, 2));
+    assert!(has_note(&out, Severity::Warning, "R1 (2 parts)"));
+}
+
+#[test]
+fn a_component_layer_without_a_job_file_or_its_copper_file() {
+    // No job file and no bottom copper (L4): the bottom component layer still says the board
+    // has four copper layers, so its part sits on the bottom, without pads of its own.
+    let files: Vec<SetFile> = folder("kicad-all-features")
+        .into_iter()
+        .filter(|f| !f.name.ends_with(".gbrjob") && f.name != "k10-all-features-B_Cu.gbl")
+        .collect();
+    let out = read_files("kicad-all-features", "k10-all-features-F_Cu.gtl", files);
+    assert_eq!(out.board.components.len(), 7);
+    let r2 = out.board.components.iter().find(|p| p.designator == "R2");
+    assert_eq!(r2.map(|p| p.side), Some(Side::Bottom));
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "no file for copper layer(s) L4; they are left empty"
+    ));
+    let pads = owned_pads(&out);
+    assert!(!pads.iter().any(|(o, _, _)| o == "R2"));
+    assert_eq!(pads.len(), 4);
+}
+
+#[test]
+fn many_unread_attribute_names_are_counted_in_one_note() {
+    // Each of the 7 parts with 20 attribute names of its own, in place of `.CMnt`.
+    let out = edited_top(|mut t| {
+        for part in 0..7 {
+            let names: String = (0..20)
+                .map(|i| format!("%TO.Z{part}x{i},1*%\r\n"))
+                .collect();
+            t = t.replacen("%TO.CMnt,Other*%\r\n", &names, 1);
+        }
+        t
+    });
+    assert_eq!(out.board.components.len(), 7);
+    let named = out
+        .notes
+        .iter()
+        .filter(|n| n.message.contains("part(s) was not read"))
+        .count();
+    // .CLbN, .CMnt (on R2) and 140 new names: the first 64 named, the rest counted.
+    assert_eq!(named, 64);
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "more attribute(s) on parts, with names past the first 64"
+    ));
 }
 
 // Original hand-written CC0 Excellon snippet; the profile/layers are our CC0 fixture.

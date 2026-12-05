@@ -27,8 +27,10 @@
 //! (`.C`, `.CFtp`, `.CVal`, `.CRot`, `.CHgt`; see `component.rs`), with no 3D models. A part's SMD
 //! pads on the copper layer its component layer names, the flashes there with a `.P` attribute
 //! naming it, become pads it owns ([`board_model::CopperItem::PolygonPad`]) instead of plain
-//! copper, so the package can recognize its package; the copper drawn is the same. A set without
-//! component layers reads as before.
+//! copper, so the package can recognize its package; the copper drawn is the same. A part gets
+//! all its pads on that layer or none: one through-hole pad, a pad drawn as a region, or a pad a
+//! clear object touches keeps all of them plain copper, with a note. A set without component
+//! layers reads as before.
 
 mod aperture;
 mod assemble;

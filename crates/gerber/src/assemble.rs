@@ -63,7 +63,9 @@ impl Role {
             Role::Mask(s) => Some(format!("{} solder mask", side_name(*s))),
             Role::Legend(s) => Some(format!("{} legend", side_name(*s))),
             Role::Profile => Some("profile".into()),
-            Role::Component { side, .. } => Some(format!("{} component layer", side_name(*side))),
+            Role::Component { layer, side } => {
+                Some(format!("{} component layer L{layer}", side_name(*side)))
+            }
             Role::Drill { .. } | Role::Unused(_) => None,
         }
     }
@@ -166,9 +168,16 @@ pub(crate) fn states_function(head: &[u8]) -> bool {
     String::from_utf8_lossy(head).contains("%TF.FileFunction")
 }
 
+#[derive(Default)]
 pub(crate) struct Notes(Vec<Note>);
 
 impl Notes {
+    /// The notes so far, for tests.
+    #[cfg(test)]
+    pub(crate) fn list(&self) -> &[Note] {
+        &self.0
+    }
+
     pub(crate) fn add(&mut self, severity: Severity, message: String) {
         if !self.0.iter().any(|n| n.message == message) {
             self.0.push(Note { severity, message });
@@ -414,10 +423,21 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         })
         .max()
         .unwrap_or(0);
-    let count = job
-        .and_then(|(_, j)| j.layer_number)
-        .unwrap_or(0)
-        .max(highest);
+    // Without the job file's layer count, the component layers also say how many copper layers
+    // there are at least: the bottom one's parts sit on the bottom copper layer, whose file may
+    // be missing.
+    let highest_component = by_role
+        .values()
+        .filter_map(|(r, _, _)| match r {
+            Role::Component { layer, .. } => Some(*layer),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let count = match job.and_then(|(_, j)| j.layer_number) {
+        Some(n) => n.max(highest),
+        None => highest.max(highest_component),
+    };
     if count > 1000 {
         return Err(ReadError::Invalid(format!("{count} copper layers")));
     }
@@ -506,11 +526,10 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         for w in &file.warnings {
             notes.add(Severity::Warning, format!("{name}: {w}"));
         }
-        let outer = count == 0
-            || match side {
-                Side::Top => *layer == 1,
-                Side::Bottom => *layer == count,
-            };
+        let outer = match side {
+            Side::Top => *layer == 1,
+            Side::Bottom => *layer == count,
+        };
         if !outer {
             notes.add(
                 Severity::Dropped,
@@ -530,6 +549,8 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         board.components.extend(parts);
     }
     component::notes(&tally, &board.components, &mut notes);
+    let mut refused_pads: Vec<String> = Vec::new();
+    let mut pad_checks_over: Vec<String> = Vec::new();
 
     for (key, (role, name, file)) in &by_role {
         let negative = file
@@ -550,7 +571,14 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         let pads = match (role, want_image) {
             (Role::Copper { number, .. }, true) => {
                 match (owners.get(number), copper_index.get(number)) {
-                    (Some(owners), Some(&layer)) => component::pads(file, layer, owners),
+                    (Some(owners), Some(&layer)) => {
+                        let taken = component::pads(file, layer, owners);
+                        refused_pads.extend(taken.refused);
+                        if taken.over_limit {
+                            pad_checks_over.push(name.to_string());
+                        }
+                        taken.pads
+                    }
                     _ => BTreeMap::new(),
                 }
             }
@@ -638,6 +666,8 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             Role::Profile | Role::Component { .. } | Role::Drill { .. } | Role::Unused(_) => {}
         }
     }
+
+    component::pad_notes(&refused_pads, &pad_checks_over, &mut notes);
 
     holes(
         &mut board,

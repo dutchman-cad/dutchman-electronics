@@ -29,6 +29,10 @@ const MAX_APERTURES: usize = 100_000;
 const MAX_ATTRIBUTES: usize = 64;
 /// The longest attribute name read, in bytes.
 const MAX_ATTRIBUTE_NAME: usize = 128;
+/// The longest value an attribute command (TA, TO) may give, its fields together, in bytes.
+pub(crate) const MAX_ATTRIBUTE_VALUE: usize = 1024;
+/// The most fields an attribute command's value may have.
+pub(crate) const MAX_ATTRIBUTE_FIELDS: usize = 64;
 /// The most `ComponentMain` flashes one file may give.
 pub(crate) const MAX_COMPONENTS: usize = 10_000;
 
@@ -90,9 +94,13 @@ pub(crate) struct LayerFile {
     /// The flashes of apertures whose `.AperFunction` is `ComponentMain` (5.6.10), outside
     /// blocks and step and repeat: one per part of a component layer (6.9).
     pub components: Vec<ComponentFlash>,
-    /// The flashes carrying a `.P` object attribute (5.6.14), outside blocks and step and repeat:
-    /// a component's pads on a copper layer.
+    /// The flashes carrying a `.P` object attribute (5.6.14), drawn dark outside blocks and step
+    /// and repeat: a component's pads on a copper layer.
     pub pads: Vec<PadFlash>,
+    /// The components a `.P` names on objects that are not a [`PadFlash`]: regions, draws,
+    /// flashes of block apertures, clear flashes and flashes inside a block or step and repeat.
+    /// A name is listed again only after another one.
+    pub other_pads: Vec<Arc<str>>,
     /// What was skipped or may be wrong, for the read report.
     pub warnings: Vec<String>,
 }
@@ -174,7 +182,7 @@ struct Counts {
     odd_draws: usize,
     open_contours: usize,
     unset_quadrant: bool,
-    /// Attribute commands past the dictionary's limits, or with a name too long.
+    /// Attribute commands past the dictionary's limits, or with a name or value too long.
     attributes_over: usize,
     /// Fields whose escapes (3.4.3) are not valid, read as written.
     bad_escapes: usize,
@@ -212,6 +220,9 @@ struct Reader {
     /// The `.AperFunction` each aperture got when it was made (5.3).
     functions: HashMap<u32, Fields>,
     attributes: Dictionary,
+    /// The `.P` value last read into a pad's component name, and that name, shared by every
+    /// object the same value marks.
+    pad_name: Option<(Fields, Arc<str>)>,
     blocks: Vec<Vec<Object>>,
     frames: Vec<Frame>,
     objects: Vec<Object>,
@@ -244,6 +255,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<LayerFile, String> {
         apertures: HashMap::new(),
         functions: HashMap::new(),
         attributes: Dictionary::default(),
+        pad_name: None,
         blocks: Vec::new(),
         frames: Vec::new(),
         objects: Vec::new(),
@@ -628,15 +640,29 @@ impl Reader {
     }
 
     /// TA or TO (5.3, 5.4): adds an attribute to the dictionary or changes its value.
+    /// A value too long or of too many fields is skipped, and the attribute is deleted, so that
+    /// no older value stays in force in its place.
     fn attribute(&mut self, aperture: bool, rest: &str) {
-        let mut fields = rest.split(',');
-        let name = fields.next().unwrap_or("").trim();
+        let (name, value) = match rest.split_once(',') {
+            Some((name, value)) => (name.trim(), Some(value)),
+            None => (rest.trim(), None),
+        };
         if name.is_empty() || name.len() > MAX_ATTRIBUTE_NAME {
             self.counts.attributes_over += 1;
             return;
         }
+        let fields = value.map_or(0, |v| v.split(',').take(MAX_ATTRIBUTE_FIELDS + 1).count());
+        if value.is_some_and(|v| v.len() > MAX_ATTRIBUTE_VALUE) || fields > MAX_ATTRIBUTE_FIELDS {
+            self.counts.attributes_over += 1;
+            if aperture {
+                self.attributes.aperture.remove(name);
+            } else {
+                self.attributes.object.remove(name);
+            }
+            return;
+        }
         let mut values = Vec::new();
-        for field in fields {
+        for field in value.into_iter().flat_map(|v| v.split(',')) {
             match unescape(field) {
                 Some(v) => values.push(v),
                 None => {
@@ -1046,6 +1072,9 @@ impl Reader {
                 return Ok(());
             }
         };
+        if let Some(owner) = self.pad_owner() {
+            self.other_pad(owner);
+        }
         self.push(Object {
             dark: self.dark,
             areas,
@@ -1078,25 +1107,30 @@ impl Reader {
                 self.counts.components_left_out += 1;
             }
         }
+        let owner = self.pad_owner();
         if let Aperture::Block(index) = ap {
+            if let Some(owner) = owner {
+                self.other_pad(owner);
+            }
             let block = self.blocks.get(index).cloned().unwrap_or_default();
             for o in &block {
                 self.push(o.transformed(&t, !self.dark))?;
             }
             return Ok(());
         }
-        let pad = self
-            .attributes
-            .object
-            .get(".P")
-            .and_then(|p| p.first())
-            .filter(|refdes| !refdes.is_empty() && self.dark && self.frames.is_empty())
-            .map(|refdes| PadFlash {
+        let pad = match owner {
+            Some(refdes) if self.dark && self.frames.is_empty() => Some(PadFlash {
                 object: self.objects.len(),
                 at,
-                refdes: Arc::from(refdes.as_str()),
+                refdes,
                 function,
-            });
+            }),
+            Some(other) => {
+                self.other_pad(other);
+                None
+            }
+            None => None,
+        };
         let areas = ap
             .areas()
             .unwrap_or_default()
@@ -1127,6 +1161,28 @@ impl Reader {
             }
         }
         Ok(())
+    }
+
+    /// The component the `.P` in force names (its first field), shared with the objects before
+    /// it that the same value marks; `None` without a `.P` or with an empty name.
+    fn pad_owner(&mut self) -> Option<Arc<str>> {
+        let fields = self.attributes.object.get(".P")?;
+        if let Some((last, name)) = &self.pad_name {
+            if Arc::ptr_eq(last, fields) {
+                return Some(name.clone());
+            }
+        }
+        let name: Arc<str> = Arc::from(fields.first().filter(|n| !n.is_empty())?.as_str());
+        self.pad_name = Some((fields.clone(), name.clone()));
+        Some(name)
+    }
+
+    /// Lists `owner` in [`LayerFile::other_pads`], unless it was the last one listed.
+    fn other_pad(&mut self, owner: Arc<str>) {
+        let pads = &mut self.out.other_pads;
+        if !pads.last().is_some_and(|last| Arc::ptr_eq(last, &owner)) {
+            pads.push(owner);
+        }
     }
 
     fn start_region(&mut self) -> Result<(), String> {
@@ -1174,6 +1230,9 @@ impl Reader {
                 areas: vec![Area::solid(c.clone())],
                 path: Some(Path::Region(c)),
             })?;
+            if let Some(owner) = self.pad_owner() {
+                self.other_pad(owner);
+            }
         }
         Ok(())
     }
@@ -1219,7 +1278,9 @@ impl Reader {
             let n = self.counts.attributes_over;
             self.note(format!(
                 "{n} attribute command(s) were skipped: a name empty or longer than \
-                 {MAX_ATTRIBUTE_NAME} bytes, or more than {MAX_ATTRIBUTES} attributes at once"
+                 {MAX_ATTRIBUTE_NAME} bytes, a value longer than {MAX_ATTRIBUTE_VALUE} bytes or \
+                 of more than {MAX_ATTRIBUTE_FIELDS} fields (the attribute no longer applies), \
+                 or more than {MAX_ATTRIBUTES} attributes at once"
             ));
         }
         if self.counts.bad_escapes > 0 {
@@ -1436,6 +1497,83 @@ mod tests {
             Some(["SMDPad".to_string(), "CuDef".to_string()].as_slice())
         );
         assert!(f.warnings.is_empty(), "{:?}", f.warnings);
+    }
+
+    // Hostile attribute values (review of #323): each is bounded where it is read.
+    #[test]
+    fn a_long_or_many_field_attribute_value_is_skipped_and_no_longer_applies() {
+        let long = "x".repeat(MAX_ATTRIBUTE_VALUE + 1);
+        let many = ",a".repeat(MAX_ATTRIBUTE_FIELDS + 1);
+        let f = read_text(&format!(
+            "%TF.FileFunction,Copper,L1,Top*%\n{HEAD}%ADD10C,1*%\nD10*\n\
+             %TO.P,R1,1*%\nX0Y0D03*\n%TO.P,{long}*%\nX1000000Y0D03*\n\
+             %TO.P,R1,2*%\nX2000000Y0D03*\n%TO.P{many}*%\nX3000000Y0D03*\nM02*\n"
+        ));
+        // Only the flashes under a short .P are pads; the skipped values left none in force.
+        let pads: Vec<(&str, usize)> = f.pads.iter().map(|p| (&*p.refdes, p.object)).collect();
+        assert_eq!(pads, [("R1", 0), ("R1", 2)]);
+        assert!(
+            f.warnings
+                .iter()
+                .any(|w| w.starts_with("2 attribute command(s) were skipped")),
+            "{:?}",
+            f.warnings
+        );
+        // Exactly at the limits is read.
+        let at = "y".repeat(MAX_ATTRIBUTE_VALUE);
+        let f = read_text(&format!(
+            "{HEAD}%ADD10C,1*%\nD10*\n%TO.P,{at}*%\nX0Y0D03*\nM02*\n"
+        ));
+        assert_eq!(f.pads.len(), 1);
+    }
+
+    #[test]
+    fn a_pad_name_is_shared_by_its_flashes() {
+        let name = "N".repeat(MAX_ATTRIBUTE_VALUE - 2);
+        let flashes = "X0Y0D03*\n".repeat(1000);
+        let f = read_text(&format!(
+            "{HEAD}%ADD10C,1*%\nD10*\n%TO.P,{name},1*%\n{flashes}%TO.P,{name},2*%\nX0Y0D03*\nM02*\n"
+        ));
+        assert_eq!(f.pads.len(), 1001);
+        let first = &f.pads[0].refdes;
+        assert!(f.pads[..1000]
+            .iter()
+            .all(|p| std::sync::Arc::ptr_eq(&p.refdes, first)));
+        // A new value is a new name, equal to the old one.
+        assert_eq!(f.pads[1000].refdes, *first);
+    }
+
+    #[test]
+    fn pads_that_are_not_flashes_are_listed_by_their_component() {
+        let f = read_text(&format!(
+            "{HEAD}%ADD10C,1*%\nD10*\n%TO.P,U1,1*%\nX0Y0D03*\n\
+             %TO.P,U1,2*%\nG36*\nX0Y0D02*\nX1000000Y0D01*\nX1000000Y1000000D01*\nX0Y0D01*\nG37*\n\
+             X0Y0D02*\nX2000000Y0D01*\n%TO.P,U2,1*%\n%LPC*%\nX5000000Y0D03*\n%LPD*%\n\
+             %SRX2Y1I1J1*%\n%TO.P,U3,1*%\nX0Y0D03*\n%SR*%\n%TD*%\nX9000000Y0D03*\nM02*\n"
+        ));
+        assert_eq!(f.pads.len(), 1);
+        let other: Vec<&str> = f.other_pads.iter().map(|n| &**n).collect();
+        // U1's region and draw once (the same name in a row), U2's clear flash, U3's in a
+        // step and repeat.
+        assert_eq!(other, ["U1", "U2", "U3"]);
+    }
+
+    #[test]
+    fn component_flashes_stop_at_the_limit() {
+        let flashes = "X0Y0D03*\n".repeat(MAX_COMPONENTS + 3);
+        let f = read_text(&format!(
+            "%TF.FileFunction,Component,L1,Top*%\n{HEAD}%TA.AperFunction,ComponentMain*%\n\
+             %ADD10C,0.3*%\n%TD*%\nD10*\n%TO.C,R1*%\n{flashes}M02*\n"
+        ));
+        assert_eq!(f.components.len(), MAX_COMPONENTS);
+        assert!(
+            f.warnings
+                .iter()
+                .any(|w| w.starts_with("3 ComponentMain flash(es) were left out")
+                    && w.contains(&format!("past the {MAX_COMPONENTS}"))),
+            "{:?}",
+            f.warnings
+        );
     }
 
     #[test]
