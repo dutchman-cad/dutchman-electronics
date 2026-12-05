@@ -477,6 +477,17 @@ Export/import errors produce ERROR, never an inferred PASS.
 python3 tools/layer-compare/gerber_reference.py target/release/dutchman-electronics --output gerber-results --kicad-cli kicad-cli
 ```
 
+The full fixture run can add the same verdict to every row whose STEP reference
+has invalid faces or solids:
+
+```sh
+python3 tools/layer-compare/kicad_layers.py target/release/dutchman-electronics --output kicad-results --gerber-reference
+```
+
+The STEP verdicts and PASS/FAIL counts stay unchanged. We add the Gerber column,
+count the FAIL rows that pass against the Gerber (`fail_rows_passing_gerber` in
+`results.json`), and exit 2 if a Gerber measurement ends in ERROR.
+
 We require KiCad 10.0.8. We export Gerber X2 with `pcb export gerbers --layers
 F.Cu,B.Cu,F.Mask,B.Mask,F.SilkS,B.SilkS,Edge.Cuts`, retaining attributes and the
 absolute origin. We read planar polygons directly in `gerber_planar.py`, without
