@@ -60,6 +60,8 @@ impl From<Vec<RimArc>> for RimArcs {
 const MAX_CIRCLES: usize = 2_000_000;
 const MAX_CANDIDATES: usize = 64;
 const MAX_SNAP_RING: usize = 4096;
+/// How closely, in mm, a ring point on the 1 um grid must lie on a circle or its tangent.
+const TANGENT_TOLERANCE: f64 = 2e-6;
 
 #[derive(Clone, Copy)]
 struct Circle {
@@ -102,7 +104,12 @@ impl Scope {
         let capture = CAPTURE.with(|slot| slot.take()).unwrap_or_default();
         let over = capture.over;
         (
-            Sources(RTree::bulk_load(capture.circles), capture.contours, 1e-6),
+            Sources(
+                RTree::bulk_load(capture.circles),
+                capture.contours,
+                1e-6,
+                false,
+            ),
             over,
         )
     }
@@ -532,7 +539,7 @@ fn capture_contour(points: &[geo::Coord], written: bool) {
         }
     });
 }
-pub(super) struct Sources(RTree<Circle>, HashMap<[i64; 4], Vec<Template>>, f64);
+pub(super) struct Sources(RTree<Circle>, HashMap<[i64; 4], Vec<Template>>, f64, bool);
 #[cfg(test)]
 thread_local! { static RECOGNIZED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
@@ -625,6 +632,79 @@ impl Sources {
     // coordinate rounding; fitted fill circles keep their stricter test.
     pub(super) fn allow_fine_union_vertices(&mut self) {
         self.2 = super::KICAD_CHORD + 1e-6;
+    }
+    /// Keeps the points where straight edges touch circumscribed arcs (see
+    /// [`Self::restore_tangent_points`]).
+    pub(super) fn keep_tangent_points(&mut self) {
+        self.3 = true;
+    }
+    /// A circumscribed arc starts and ends on the true circle, collinear with the straight edge
+    /// that continues it, so boolean cuts and thinning drop that point. Rim annotation would then
+    /// move the arc's first corner radially onto the circle, pulling the whole straight edge
+    /// inward. We put the tangent point back on any edge that leaves such a corner along the
+    /// circle's tangent, which does not change the polygon's shape.
+    pub(super) fn restore_tangent_points(&self, ring: &mut Vec<[f64; 2]>) {
+        if !self.3 || ring.len() < 3 {
+            return;
+        }
+        // The tangent point of the circle whose circumscribed corner is `corner`, on the edge
+        // from `corner` to `other`.
+        let tangent = |corner: [f64; 2], other: [f64; 2]| -> Option<[f64; 2]> {
+            let radial = |c: &Circle, p: [f64; 2]| (p[0] - c.center[0]).hypot(p[1] - c.center[1]);
+            self.0
+                .locate_in_envelope_intersecting(&AABB::from_point(corner))
+                .take(MAX_CANDIDATES)
+                .filter(|c| !c.fitted && c.reach > c.radius)
+                .find_map(|c| {
+                    if (radial(c, corner) - c.reach).abs() > TANGENT_TOLERANCE
+                        || (radial(c, other) - c.radius).abs() <= TANGENT_TOLERANCE
+                        || (radial(c, other) - c.reach).abs() <= TANGENT_TOLERANCE
+                    {
+                        return None;
+                    }
+                    let d = [other[0] - corner[0], other[1] - corner[1]];
+                    let length2 = d[0] * d[0] + d[1] * d[1];
+                    if length2.is_nan() || length2 <= 0.0 {
+                        return None;
+                    }
+                    let t = ((c.center[0] - corner[0]) * d[0] + (c.center[1] - corner[1]) * d[1])
+                        / length2;
+                    if !(t > 0.0 && t < 1.0) {
+                        return None;
+                    }
+                    let foot = [corner[0] + t * d[0], corner[1] + t * d[1]];
+                    if (radial(c, foot) - c.radius).abs() > TANGENT_TOLERANCE {
+                        return None;
+                    }
+                    // On the 1 um grid of the other ring points, within 1 nm of the circle's
+                    // own tangent point.
+                    let scale = c.radius / radial(c, foot);
+                    let on_grid =
+                        |center: f64, v: f64| ((center + (v - center) * scale) * 1e6).round() / 1e6;
+                    Some([on_grid(c.center[0], foot[0]), on_grid(c.center[1], foot[1])])
+                })
+        };
+        let mut out = Vec::new();
+        for (i, (&a, &b)) in ring.iter().zip(ring.iter().cycle().skip(1)).enumerate() {
+            let first = tangent(a, b);
+            let last = tangent(b, a);
+            if (first.is_some() || last.is_some()) && out.is_empty() {
+                out.reserve(ring.len().saturating_add(8));
+                out.extend_from_slice(ring.get(..i).unwrap_or_default());
+            }
+            if out.is_empty() && first.is_none() && last.is_none() {
+                continue;
+            }
+            out.push(a);
+            for p in [first, last].into_iter().flatten() {
+                if !close(p, a) && !close(p, b) && out.last().is_none_or(|&q| !close(p, q)) {
+                    out.push(p);
+                }
+            }
+        }
+        if !out.is_empty() {
+            *ring = out;
+        }
     }
     // The coat's exact offsets share a source circle. Expand them only when a
     // changed contour needs candidates, rather than tripling capture and index work.
@@ -1142,6 +1222,7 @@ pub(super) mod tests {
             }]),
             HashMap::new(),
             1e-6,
+            false,
         )
     }
     fn points(start: f64, sweep: f64, count: usize) -> Vec<[f64; 2]> {
@@ -1504,6 +1585,7 @@ pub(super) mod tests {
             ]),
             HashMap::new(),
             1e-6,
+            false,
         );
         let arcs = sources.ring(&mut ring);
         assert_eq!(arcs.len(), 2);
@@ -1561,6 +1643,7 @@ pub(super) mod tests {
             }]),
             HashMap::new(),
             1e-6,
+            false,
         );
         let arcs = sources.ring(&mut ring);
         assert_eq!(arcs.len(), 1);
@@ -1605,6 +1688,7 @@ pub(super) mod tests {
             }]),
             HashMap::new(),
             1e-6,
+            false,
         );
         let arcs = sources.ring(&mut ring);
         assert!(arcs.is_empty());
@@ -1635,7 +1719,13 @@ mod compatibility_tests {
         let data = include_bytes!("../../../kicad-pcb/tests/boards/via-tenting-spans.kicad_pcb");
         let board = kicad_pcb::KiCad.read(data).unwrap().board;
         let scope = Scope::new();
-        let shape = super::super::mask_outline(&board, false).0.unwrap();
+        let shape = super::super::mask_outline(
+            &board,
+            false,
+            &super::super::Geometry::for_format(false, false),
+        )
+        .0
+        .unwrap();
         let (sources, _) = scope.finish();
         let legacy = super::super::areas(&shape);
         let mut annotated = super::super::areas_with_arcs(&shape, Some(&sources));

@@ -12,6 +12,9 @@
 //! only manifest.json, in the "Silkscreen top" and "Silkscreen top over copper" overlays
 //! of text-frames, text-frames-2, text-kinds and all-features, in all three modes.
 //! The text-frames-3 board added its three entries; no existing hash changed.
+//! Altium overlay precision changes 46 manifests across 16 fixtures: finer circle chords,
+//! retained rim tangent points, grown octagon openings and retained split ink. Only overlay
+//! rings, arc annotations, area lists and obsolete sliver notes change; STEP files stay identical.
 //! We derive every intended frozen hash change field by field before updating the hashes.
 //! Save dumps from the old revision and the changed revision into separate, empty directories:
 //! ```sh
