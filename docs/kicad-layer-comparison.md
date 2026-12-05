@@ -579,6 +579,22 @@ in the export origin.
   0.03 to 0.05 mm² per ring. We have not yet measured the macro's vertices, so
   this explanation is still an estimate.
 
+#### Ring and table measurement status
+
+The macro vertex counts, radii, chord sag, and isolated polygon areas above
+remain unmeasured. The table witness belongs to the `R2C1` cell, whose board
+bounds are (165, 168)..(175, 173), with 1 mm text and a 0.15 mm pen.
+We have not identified the letter edge or established a stroke-end, size, or
+position difference. We retain the estimates above rather than treating them
+as measured explanations. No package geometry changes follow from this work.
+
+The follow-up export could not run because no eligible measurement worker
+could access the checkout. We must export both ring fixtures and the table
+with KiCad 10.0.8 before replacing those estimates. The literal-outline
+measurement helper in `tools/layer-compare/macro_measure.py` measures vertex
+radii and chord midpoint radii separately, so circumscribed inner vertices
+cannot be mistaken for an inscribed inner boundary.
+
 #### A drill that pokes out of its pad's mask opening
 
 On `copper-rule-circle-offset-drill` the drill (0.3 mm, at the pad's anchor
