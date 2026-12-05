@@ -780,6 +780,10 @@ pub struct Placement {
     /// be placed (KiCad's DNP flag). `true` when the file has no such flag (an Altium board file
     /// has none; its assembly variants are in [`Board::variants`]).
     pub fitted: bool,
+    /// How high the part stands above the board face it sits on, in mm, when the file says (a
+    /// Gerber X3 component layer's `.CHgt`); `None` when it does not. A standard body takes it
+    /// as its height.
+    pub height: Option<f64>,
 }
 
 /// An assembly variant of the board's project: which parts it leaves out, fits and changes the

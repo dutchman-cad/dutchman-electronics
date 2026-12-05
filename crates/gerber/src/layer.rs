@@ -5,7 +5,8 @@
 //! line or arc its aperture was dragged along, and a region its contours, so that the profile
 //! can be read as the outline it draws ([`Path`]).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use board_model::{Contour, Point, Segment};
 
@@ -24,6 +25,16 @@ const MAX_NESTING: usize = 16;
 const MAX_DIGITS: usize = 15;
 /// The most apertures one file may define.
 const MAX_APERTURES: usize = 100_000;
+/// The most aperture or object attributes the attribute dictionary (5.1) holds at once, each.
+const MAX_ATTRIBUTES: usize = 64;
+/// The longest attribute name read, in bytes.
+const MAX_ATTRIBUTE_NAME: usize = 128;
+/// The longest value an attribute command (TA, TO) may give, its fields together, in bytes.
+pub(crate) const MAX_ATTRIBUTE_VALUE: usize = 1024;
+/// The most fields an attribute command's value may have.
+pub(crate) const MAX_ATTRIBUTE_FIELDS: usize = 64;
+/// The most `ComponentMain` flashes one file may give.
+pub(crate) const MAX_COMPONENTS: usize = 10_000;
 
 /// What a draw or a region traced, kept for the profile.
 #[derive(Clone, Debug, PartialEq)]
@@ -80,8 +91,41 @@ pub(crate) struct LayerFile {
     pub rectangles: Vec<RectangleFlash>,
     /// The step between coordinates the file can give, in mm (from FS and MO).
     pub resolution: Option<f64>,
+    /// The flashes of apertures whose `.AperFunction` is `ComponentMain` (5.6.10), outside
+    /// blocks and step and repeat: one per part of a component layer (6.9).
+    pub components: Vec<ComponentFlash>,
+    /// The flashes carrying a `.P` object attribute (5.6.14), drawn dark outside blocks and step
+    /// and repeat: a component's pads on a copper layer.
+    pub pads: Vec<PadFlash>,
+    /// The components a `.P` names on objects that are not a [`PadFlash`]: regions, draws,
+    /// flashes of block apertures, clear flashes and flashes inside a block or step and repeat.
+    /// A name is listed again only after another one.
+    pub other_pads: Vec<Arc<str>>,
     /// What was skipped or may be wrong, for the read report.
     pub warnings: Vec<String>,
+}
+
+/// An attribute's value: its fields, unescaped (3.4.3, 3.4.4).
+pub(crate) type Fields = Arc<Vec<String>>;
+
+/// A `ComponentMain` flash: where it is (the part's reference point), the object attributes it
+/// carries (5.4) by name, and the file's unit (mm per unit, for `.CHgt`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ComponentFlash {
+    pub at: Point,
+    pub attributes: Vec<(Arc<str>, Fields)>,
+    pub unit: f64,
+}
+
+/// A flash with a `.P` object attribute: the object it made (an index into
+/// [`LayerFile::objects`]), the component it belongs to (`.P`'s first field) and its aperture's
+/// `.AperFunction`, when it has one.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PadFlash {
+    pub object: usize,
+    pub at: Point,
+    pub refdes: Arc<str>,
+    pub function: Option<Fields>,
 }
 
 /// A flash of a rectangle aperture: its centre, its sides along its own x and y (mm), and how
@@ -138,6 +182,19 @@ struct Counts {
     odd_draws: usize,
     open_contours: usize,
     unset_quadrant: bool,
+    /// Attribute commands past the dictionary's limits, or with a name or value too long.
+    attributes_over: usize,
+    /// Fields whose escapes (3.4.3) are not valid, read as written.
+    bad_escapes: usize,
+    /// `ComponentMain` flashes past [`MAX_COMPONENTS`], or inside a block or step and repeat.
+    components_left_out: usize,
+}
+
+/// The attribute dictionary (5.1): the aperture and the object attributes in force, by name.
+#[derive(Default)]
+struct Dictionary {
+    aperture: BTreeMap<Arc<str>, Fields>,
+    object: BTreeMap<Arc<str>, Fields>,
 }
 
 struct Reader {
@@ -160,6 +217,12 @@ struct Reader {
     contour_start: Point,
     macros: HashMap<String, Macro>,
     apertures: HashMap<u32, Aperture>,
+    /// The `.AperFunction` each aperture got when it was made (5.3).
+    functions: HashMap<u32, Fields>,
+    attributes: Dictionary,
+    /// The `.P` value last read into a pad's component name, and that name, shared by every
+    /// object the same value marks.
+    pad_name: Option<(Fields, Arc<str>)>,
     blocks: Vec<Vec<Object>>,
     frames: Vec<Frame>,
     objects: Vec<Object>,
@@ -190,6 +253,9 @@ pub(crate) fn read(bytes: &[u8]) -> Result<LayerFile, String> {
         contour_start: Point::default(),
         macros: HashMap::new(),
         apertures: HashMap::new(),
+        functions: HashMap::new(),
+        attributes: Dictionary::default(),
+        pad_name: None,
         blocks: Vec::new(),
         frames: Vec::new(),
         objects: Vec::new(),
@@ -273,6 +339,33 @@ fn parse_decimal(text: &str) -> Result<f64, String> {
         .ok()
         .filter(|v| ok && v.is_finite())
         .ok_or_else(|| format!("{text} is not a decimal"))
+}
+
+/// A string or field with its escapes (3.4.3) replaced: `\u` and 4 hex digits, `\U` and 8.
+/// `None` when an escape is not one of those, or names no character.
+fn unescape(text: &str) -> Option<String> {
+    if !text.contains('\\') {
+        return Some(text.to_string());
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let digits = match chars.next()? {
+            'u' => 4,
+            'U' => 8,
+            _ => return None,
+        };
+        let hex: String = chars.by_ref().take(digits).collect();
+        if hex.len() != digits || !hex.chars().all(|h| h.is_ascii_hexdigit()) {
+            return None;
+        }
+        out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+    }
+    Some(out)
 }
 
 /// The letter-number pairs of a word (`G01X100Y-20D01`).
@@ -396,7 +489,8 @@ impl Reader {
                 self.scale = s;
             }
             "TF" => self.tf(rest),
-            "TA" | "TO" | "TD" => {}
+            "TA" | "TO" => self.attribute(code == "TA", rest),
+            "TD" => self.delete_attribute(rest),
             // Deprecated commands (8.1): read when they leave the image as it is.
             "IP" => {
                 if rest != "POS" {
@@ -529,7 +623,76 @@ impl Reader {
             ));
         }
         self.apertures.insert(number, ap);
+        self.attach_function(number);
         Ok(())
+    }
+
+    /// Gives a new aperture the `.AperFunction` in the dictionary (5.3), or none.
+    fn attach_function(&mut self, number: u32) {
+        match self.attributes.aperture.get(".AperFunction") {
+            Some(f) => {
+                self.functions.insert(number, f.clone());
+            }
+            None => {
+                self.functions.remove(&number);
+            }
+        }
+    }
+
+    /// TA or TO (5.3, 5.4): adds an attribute to the dictionary or changes its value.
+    /// A value too long or of too many fields is skipped, and the attribute is deleted, so that
+    /// no older value stays in force in its place.
+    fn attribute(&mut self, aperture: bool, rest: &str) {
+        let (name, value) = match rest.split_once(',') {
+            Some((name, value)) => (name.trim(), Some(value)),
+            None => (rest.trim(), None),
+        };
+        if name.is_empty() || name.len() > MAX_ATTRIBUTE_NAME {
+            self.counts.attributes_over += 1;
+            return;
+        }
+        let fields = value.map_or(0, |v| v.split(',').take(MAX_ATTRIBUTE_FIELDS + 1).count());
+        if value.is_some_and(|v| v.len() > MAX_ATTRIBUTE_VALUE) || fields > MAX_ATTRIBUTE_FIELDS {
+            self.counts.attributes_over += 1;
+            if aperture {
+                self.attributes.aperture.remove(name);
+            } else {
+                self.attributes.object.remove(name);
+            }
+            return;
+        }
+        let mut values = Vec::new();
+        for field in value.into_iter().flat_map(|v| v.split(',')) {
+            match unescape(field) {
+                Some(v) => values.push(v),
+                None => {
+                    self.counts.bad_escapes += 1;
+                    values.push(field.to_string());
+                }
+            }
+        }
+        let dictionary = if aperture {
+            &mut self.attributes.aperture
+        } else {
+            &mut self.attributes.object
+        };
+        if !dictionary.contains_key(name) && dictionary.len() >= MAX_ATTRIBUTES {
+            self.counts.attributes_over += 1;
+            return;
+        }
+        dictionary.insert(Arc::from(name), Arc::new(values));
+    }
+
+    /// TD (5.5): deletes one aperture or object attribute from the dictionary, or all of them.
+    fn delete_attribute(&mut self, rest: &str) {
+        let name = rest.trim();
+        if name.is_empty() {
+            self.attributes.aperture.clear();
+            self.attributes.object.clear();
+        } else {
+            self.attributes.aperture.remove(name);
+            self.attributes.object.remove(name);
+        }
     }
 
     fn ab(&mut self, rest: &str) -> Result<(), String> {
@@ -552,6 +715,7 @@ impl Reader {
         if self.frames.len() >= MAX_NESTING {
             return Err(format!("blocks nest deeper than {MAX_NESTING}"));
         }
+        self.attach_function(number);
         self.frames.push(Frame::Block {
             number,
             objects: Vec::new(),
@@ -908,6 +1072,9 @@ impl Reader {
                 return Ok(());
             }
         };
+        if let Some(owner) = self.pad_owner() {
+            self.other_pad(owner);
+        }
         self.push(Object {
             dark: self.dark,
             areas,
@@ -918,13 +1085,52 @@ impl Reader {
     fn flash(&mut self, at: Point) -> Result<(), String> {
         let t = self.transform(at);
         let ap = self.current()?.clone();
+        let function = self.aperture.and_then(|n| self.functions.get(&n)).cloned();
+        let main = function
+            .as_ref()
+            .and_then(|f| f.first())
+            .is_some_and(|f| f == "ComponentMain");
+        if main {
+            if self.frames.is_empty() && self.out.components.len() < MAX_COMPONENTS {
+                let unit = self.unit()?;
+                self.out.components.push(ComponentFlash {
+                    at,
+                    attributes: self
+                        .attributes
+                        .object
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect(),
+                    unit,
+                });
+            } else {
+                self.counts.components_left_out += 1;
+            }
+        }
+        let owner = self.pad_owner();
         if let Aperture::Block(index) = ap {
+            if let Some(owner) = owner {
+                self.other_pad(owner);
+            }
             let block = self.blocks.get(index).cloned().unwrap_or_default();
             for o in &block {
                 self.push(o.transformed(&t, !self.dark))?;
             }
             return Ok(());
         }
+        let pad = match owner {
+            Some(refdes) if self.dark && self.frames.is_empty() => Some(PadFlash {
+                object: self.objects.len(),
+                at,
+                refdes,
+                function,
+            }),
+            Some(other) => {
+                self.other_pad(other);
+                None
+            }
+            None => None,
+        };
         let areas = ap
             .areas()
             .unwrap_or_default()
@@ -936,6 +1142,9 @@ impl Reader {
             areas,
             path: None,
         })?;
+        if let Some(pad) = pad {
+            self.out.pads.push(pad);
+        }
         if let Aperture::Rectangle { x, y, hole: None } = ap {
             if self.dark && self.frames.is_empty() {
                 let turn = if self.mirror_x == self.mirror_y {
@@ -952,6 +1161,28 @@ impl Reader {
             }
         }
         Ok(())
+    }
+
+    /// The component the `.P` in force names (its first field), shared with the objects before
+    /// it that the same value marks; `None` without a `.P` or with an empty name.
+    fn pad_owner(&mut self) -> Option<Arc<str>> {
+        let fields = self.attributes.object.get(".P")?;
+        if let Some((last, name)) = &self.pad_name {
+            if Arc::ptr_eq(last, fields) {
+                return Some(name.clone());
+            }
+        }
+        let name: Arc<str> = Arc::from(fields.first().filter(|n| !n.is_empty())?.as_str());
+        self.pad_name = Some((fields.clone(), name.clone()));
+        Some(name)
+    }
+
+    /// Lists `owner` in [`LayerFile::other_pads`], unless it was the last one listed.
+    fn other_pad(&mut self, owner: Arc<str>) {
+        let pads = &mut self.out.other_pads;
+        if !pads.last().is_some_and(|last| Arc::ptr_eq(last, &owner)) {
+            pads.push(owner);
+        }
     }
 
     fn start_region(&mut self) -> Result<(), String> {
@@ -999,6 +1230,9 @@ impl Reader {
                 areas: vec![Area::solid(c.clone())],
                 path: Some(Path::Region(c)),
             })?;
+            if let Some(owner) = self.pad_owner() {
+                self.other_pad(owner);
+            }
         }
         Ok(())
     }
@@ -1038,6 +1272,29 @@ impl Reader {
             let n = self.counts.open_contours;
             self.note(format!(
                 "{n} region contour(s) did not end where they started; they were closed with a straight line"
+            ));
+        }
+        if self.counts.attributes_over > 0 {
+            let n = self.counts.attributes_over;
+            self.note(format!(
+                "{n} attribute command(s) were skipped: a name empty or longer than \
+                 {MAX_ATTRIBUTE_NAME} bytes, a value longer than {MAX_ATTRIBUTE_VALUE} bytes or \
+                 of more than {MAX_ATTRIBUTE_FIELDS} fields (the attribute no longer applies), \
+                 or more than {MAX_ATTRIBUTES} attributes at once"
+            ));
+        }
+        if self.counts.bad_escapes > 0 {
+            let n = self.counts.bad_escapes;
+            self.note(format!(
+                "{n} attribute field(s) have an escape that is not \\u with 4 or \\U with 8 hex \
+                 digits of a character; they were read as written"
+            ));
+        }
+        if self.counts.components_left_out > 0 {
+            let n = self.counts.components_left_out;
+            self.note(format!(
+                "{n} ComponentMain flash(es) were left out: inside a block or step and repeat, \
+                 or past the {MAX_COMPONENTS} a file may give"
             ));
         }
         self.out.objects = self.objects;
@@ -1203,6 +1460,130 @@ mod tests {
         assert!(read(format!("%FSLAX46Y46*%%MOMM*%{deep}").as_bytes()).is_err());
         assert!(read(b"%IPNEG*%").is_err());
         assert!(read(b"%FSLAX46Y46*%%MOMM*%%ADD10C,1*%D10*X1Y1*").is_err());
+    }
+
+    #[test]
+    fn the_attribute_dictionary_follows_ta_to_and_td() {
+        let f = read_text(&format!(
+            "%TF.FileFunction,Component,L1,Top*%\n{HEAD}\
+             %TA.AperFunction,ComponentMain*%\n%ADD10C,0.3*%\n%TD*%\n\
+             %TA.AperFunction,SMDPad,CuDef*%\n%ADD11C,1*%\n%TD*%\n\
+             D10*\n%TO.C,R\\u00B5*%\n%TO.CRot,-90*%\nX1000000Y2000000D03*\n%TD.CRot*%\n\
+             %TO.C,R2*%\nX3000000Y0D03*\n%TD*%\n\
+             D11*\n%TO.P,R2,1*%\nX0Y0D03*\n%TD*%\nX5000000Y0D03*\nM02*\n"
+        ));
+        assert_eq!(f.components.len(), 2);
+        let names = |i: usize| -> Vec<(String, Vec<String>)> {
+            f.components[i]
+                .attributes
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_vec()))
+                .collect()
+        };
+        assert_eq!(
+            names(0),
+            [
+                (".C".to_string(), vec!["R\u{b5}".to_string()]),
+                (".CRot".into(), vec!["-90".into()])
+            ]
+        );
+        assert_eq!(names(1), [(".C".to_string(), vec!["R2".to_string()])]);
+        assert_eq!(f.components[0].at, pt(1.0, 2.0));
+        // Only the flash with a .P is a pad, with its aperture's function.
+        assert_eq!(f.pads.len(), 1);
+        assert_eq!((&*f.pads[0].refdes, f.pads[0].object), ("R2", 2));
+        assert_eq!(
+            f.pads[0].function.as_deref().map(Vec::as_slice),
+            Some(["SMDPad".to_string(), "CuDef".to_string()].as_slice())
+        );
+        assert!(f.warnings.is_empty(), "{:?}", f.warnings);
+    }
+
+    // Hostile attribute values (review of #323): each is bounded where it is read.
+    #[test]
+    fn a_long_or_many_field_attribute_value_is_skipped_and_no_longer_applies() {
+        let long = "x".repeat(MAX_ATTRIBUTE_VALUE + 1);
+        let many = ",a".repeat(MAX_ATTRIBUTE_FIELDS + 1);
+        let f = read_text(&format!(
+            "%TF.FileFunction,Copper,L1,Top*%\n{HEAD}%ADD10C,1*%\nD10*\n\
+             %TO.P,R1,1*%\nX0Y0D03*\n%TO.P,{long}*%\nX1000000Y0D03*\n\
+             %TO.P,R1,2*%\nX2000000Y0D03*\n%TO.P{many}*%\nX3000000Y0D03*\nM02*\n"
+        ));
+        // Only the flashes under a short .P are pads; the skipped values left none in force.
+        let pads: Vec<(&str, usize)> = f.pads.iter().map(|p| (&*p.refdes, p.object)).collect();
+        assert_eq!(pads, [("R1", 0), ("R1", 2)]);
+        assert!(
+            f.warnings
+                .iter()
+                .any(|w| w.starts_with("2 attribute command(s) were skipped")),
+            "{:?}",
+            f.warnings
+        );
+        // Exactly at the limits is read.
+        let at = "y".repeat(MAX_ATTRIBUTE_VALUE);
+        let f = read_text(&format!(
+            "{HEAD}%ADD10C,1*%\nD10*\n%TO.P,{at}*%\nX0Y0D03*\nM02*\n"
+        ));
+        assert_eq!(f.pads.len(), 1);
+    }
+
+    #[test]
+    fn a_pad_name_is_shared_by_its_flashes() {
+        let name = "N".repeat(MAX_ATTRIBUTE_VALUE - 2);
+        let flashes = "X0Y0D03*\n".repeat(1000);
+        let f = read_text(&format!(
+            "{HEAD}%ADD10C,1*%\nD10*\n%TO.P,{name},1*%\n{flashes}%TO.P,{name},2*%\nX0Y0D03*\nM02*\n"
+        ));
+        assert_eq!(f.pads.len(), 1001);
+        let first = &f.pads[0].refdes;
+        assert!(f.pads[..1000]
+            .iter()
+            .all(|p| std::sync::Arc::ptr_eq(&p.refdes, first)));
+        // A new value is a new name, equal to the old one.
+        assert_eq!(f.pads[1000].refdes, *first);
+    }
+
+    #[test]
+    fn pads_that_are_not_flashes_are_listed_by_their_component() {
+        let f = read_text(&format!(
+            "{HEAD}%ADD10C,1*%\nD10*\n%TO.P,U1,1*%\nX0Y0D03*\n\
+             %TO.P,U1,2*%\nG36*\nX0Y0D02*\nX1000000Y0D01*\nX1000000Y1000000D01*\nX0Y0D01*\nG37*\n\
+             X0Y0D02*\nX2000000Y0D01*\n%TO.P,U2,1*%\n%LPC*%\nX5000000Y0D03*\n%LPD*%\n\
+             %SRX2Y1I1J1*%\n%TO.P,U3,1*%\nX0Y0D03*\n%SR*%\n%TD*%\nX9000000Y0D03*\nM02*\n"
+        ));
+        assert_eq!(f.pads.len(), 1);
+        let other: Vec<&str> = f.other_pads.iter().map(|n| &**n).collect();
+        // U1's region and draw once (the same name in a row), U2's clear flash, U3's in a
+        // step and repeat.
+        assert_eq!(other, ["U1", "U2", "U3"]);
+    }
+
+    #[test]
+    fn component_flashes_stop_at_the_limit() {
+        let flashes = "X0Y0D03*\n".repeat(MAX_COMPONENTS + 3);
+        let f = read_text(&format!(
+            "%TF.FileFunction,Component,L1,Top*%\n{HEAD}%TA.AperFunction,ComponentMain*%\n\
+             %ADD10C,0.3*%\n%TD*%\nD10*\n%TO.C,R1*%\n{flashes}M02*\n"
+        ));
+        assert_eq!(f.components.len(), MAX_COMPONENTS);
+        assert!(
+            f.warnings
+                .iter()
+                .any(|w| w.starts_with("3 ComponentMain flash(es) were left out")
+                    && w.contains(&format!("past the {MAX_COMPONENTS}"))),
+            "{:?}",
+            f.warnings
+        );
+    }
+
+    #[test]
+    fn escapes() {
+        assert_eq!(unescape("a\\u002Cb").as_deref(), Some("a,b"));
+        assert_eq!(unescape("\\U0001F600").as_deref(), Some("\u{1F600}"));
+        assert_eq!(unescape("\\u12"), None);
+        assert_eq!(unescape("\\x0041"), None);
+        assert_eq!(unescape("\\uD800"), None);
+        assert_eq!(unescape("plain").as_deref(), Some("plain"));
     }
 
     #[test]
