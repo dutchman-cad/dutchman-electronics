@@ -65,11 +65,11 @@ The corrected rows below retain their original measurements for comparison.
 
 | cause | layers | Hausdorff mm | kind |
 |---|---|---:|---|
-| Plane clearance of a slot or square pad hole: Altium grows the slot by the clearance, and draws a square of side hole + twice the clearance with sharp corners (pads OCT, RND and SQH). We drew both round. We now clear each in its hole's shape and turn; the inner planes' maximum falls from 0.395404 to 0.011922 and 0.016054 mm, now set by the round cutout's pull-back. | copper inner 1, 2 | 0.016054 | fixed |
+| Plane clearance of a slot or square pad hole: Altium grows the slot by the clearance, and draws a square of side hole + twice the clearance with sharp corners (pads OCT, RND and SQH). We drew both round. We now clear each in its hole's shape and turn; the inner planes' maximum falls from 0.395404 to 0.011922 and 0.016054 mm, now set by the round cutout's pull-back (inner 1) and a grown slot's arc end (inner 2), see [Round-cutout measurement](#round-cutout-measurement). | copper inner 1, 2 | 0.016054 | fixed |
 | Rounded board corners: we retain the tangent points through rim annotation so straight edges stay on the board edge. Mask boundary maximum falls from 0.014446 to 0.004933 mm (now set by opening chords). | mask top, bottom | 0.004933 | fixed |
 | Large circles: we refine Altium chords from 0.02 to 0.004975 mm. The 5 mm pad sag was 0.012040 mm, the 5.2 mm mask opening 0.0125 mm and the plane clearance 0.0102 mm; the new drawing bound is 0.005 mm. Outer copper bottom maximum falls from 0.012040 to 0.005004 mm against the polygonized reference. | copper, mask | 0.005004 | fixed overlay chord tolerance |
 | Octagon pads' mask openings: we draw an octagon of the grown size, replacing an outline offset (0.0122 mm difference). Both mask rows now pass at 0.004933 mm overall. | mask top, bottom | 0.004933 | fixed |
-| Round board cutout in a plane: finer chords reduce the maximum outside later pads from 0.016961 to 0.011906 mm; Altium's polygonized pull-back remains different. | copper inner 1, 2 | 0.011906 | residual reference pull-back difference |
+| Round board cutout in a plane: Altium draws the pull-back as a 32-sided polygon stroked with a 1.016 mm round pen, whose corners reach 0.0073 mm past the true circle; our chords sit up to 0.0047 mm inside it. | copper inner 1 | 0.011922 | reference polygon plus our chords |
 | Altium's stroke fonts (Default, Sans Serif, Serif) are drawn with Hershey letter shapes. The embedded TrueType text agrees. | silkscreen | up to 0.43 | known substitution |
 | Split ink: we retain usable pieces under 0.001 mm². This restores the split pieces at stroke ends previously flattened by 0.010 to 0.015 mm, including (12.75, 17.95); the local difference falls from 0.015000 to 0.003230 mm. The regression checks that the round tip remains covered; stroke-font differences still set the layer maxima. | silkscreen top | 0.010 to 0.015 before | fixed sliver rule |
 | `all-features.GP1` and `.GP2` were exported before pads OCT, RND and SQH were added. With 2 mm windows round those pads removed, the remaining maximum is at the round-cutout pull-back. | GP1, GP2 | 0.718420 | stale reference |
@@ -106,9 +106,9 @@ pieces stay even below 0.001 mm². The remaining work is:
 1. Altium stroke font letter shapes (up to 0.43 mm).
 2. Thermal reliefs of slot and square pads on their own net: still round, and
    no measured board has one.
-3. Measure Altium's polygonized round-cutout pull-back separately: finer chords
-   reduce the plane difference from 0.016961 to 0.011906 mm outside later pads,
-   but do not yet meet the 0.01 mm limit.
+3. Trace where the grown slot clearance's end arc at (34.1, 6.7) ends on
+   copper inner 2 (0.016054 mm). The round cutout's pull-back is measured
+   below and stays a reference difference.
 4. Export fresh single-layer planes of the current `all-features` board, or drop
    `.GP1`/`.GP2` from this comparison in favor of the X2 set.
 
@@ -137,17 +137,27 @@ Our reader's `grown` function retains the round cutout as an exact circle of
 radius 2.008 mm. This is the correct geometric offset of the nominal circle.
 The package approximates that circle with chords. The reference's outward
 excess and the package's inward chord sag can add in the boundary comparison.
-The reference cutout is identical on the two planes, so it alone cannot explain
-why the recorded full-layer maxima differ (0.011922 versus 0.016054 mm).
-We have not yet established the package witnesses or the contribution of each
-plane's final chord placement and subsequent geometry processing.
+We reran the comparison from a release build into a fresh output folder: the
+verdicts and maxima match the Results table above. The worst points place the
+two planes' maxima at different features (Y up, board coordinates):
 
-The comparison report now includes these reference measurements under
-`cutout_pullback`, with a regression against both original exports. We retain
-the raw comparison and its 0.01 mm limit. We make no normalization adjustment
-until the package witnesses establish the remaining cause.
+- **Copper inner 1 (0.011922 mm): the cutout.** The reference point
+  (45.221540, 3.942179) is 2.0153 mm from the cutout's center, one of the
+  pull-back's round corners. Our nearest boundary point (45.229063, 3.951427) is
+  2.0033 mm from it, a chord of our 2.008 mm circle. The reference's corner
+  excess (0.0073 mm) and our chord sag (0.0047 mm) add up to the maximum. The
+  GP1/GP2 rows outside later pads (0.011906 mm) have the same cause at the
+  mirrored corner (45.221528, 7.057789).
+- **Copper inner 2 (0.016054 mm): not the cutout, but the slot pad at
+  (34.1, 6.7).** Our point (34.063882, 5.651708) and the reference point
+  (34.079873, 5.653126) both lie on the 0.808 mm end circle of the grown slot
+  clearance (the 0.6 × 1.4 mm hole grown by 0.508 mm, at 45°), 0.016 mm apart
+  along it, so the circle's size agrees and the two differ in where that arc
+  ends. We have not yet traced what it meets there. The cutout on inner 2 is
+  drawn the same as on inner 1.
 
-The Results table and Causes table above remain from the previously recorded
-release run. A fresh release build was submitted but remained queued during
-this measurement; no new release results or package witnesses are claimed here.
+Our cutout is the exact offset of the nominal circle. Matching inner 1 would
+mean drawing Altium's polygon with round corners instead, which we don't do.
+We keep the raw comparison and its 0.01 mm limit.
+
 Reader and package geometry, and therefore package identity hashes, are unchanged.
