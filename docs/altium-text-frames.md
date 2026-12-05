@@ -39,9 +39,8 @@ Default stroke pitch is **1.1996 × height + 2.4 × pen width**, in millimeters.
 At pen width 0.15 mm the measured pitches are 1.55961 mm at height 1 and
 2.15941 mm at height 1.5. Scaling the complete old pitch by 1.5 gave a
 0.180486 mm worst edge error on the larger text; the fixed 0.36 mm term
-accounts for that difference. Both boards use a 0.15 mm pen, so we cannot yet
-tell whether that term follows the pen width (as 2.4 pens) or stays constant;
-we write it as 2.4 pens until a board with another pen width settles it. Center justification centers the stroke ink vertically;
+accounts for that difference. Both boards use a 0.15 mm pen; the third board
+(below) uses 0.25 mm and shows that the term follows the pen width, as 2.4 pens. Center justification centers the stroke ink vertically;
 top justification puts the upper ink edge half a pen width below the frame top.
 Bottom justification retains its half-pen ink inset. Horizontal ink alignment
 retains the same half-pen side inset and per-line centering as the first board.
@@ -77,8 +76,56 @@ The worst per-text ink-edge differences across the second board are:
 These measurements cover Default stroke at heights 1 and 1.5, pen 0.15,
 and DejaVu Sans Mono at heights 1.4 and 2.1, with left, center, right,
 bottom, center, and top justification. The two stroke sizes determine the
-height term; other pen widths and fonts remain unmeasured. Ordinary
+height term; the third board below adds a 0.25 mm pen. Other fonts remain unmeasured. Ordinary
 text without a frame keeps its existing layout.
+
+## A wider pen
+
+Our CC0 `text-frames-3.PcbDoc` is the second board's seven stroke texts with
+a 0.25 mm pen instead of 0.15 mm (the TrueType texts deleted, nothing else
+changed). We compare it with `text-frames-3_Legend_Top.gbr` (315 line draws
+with a 0.25 mm round aperture, no regions) in the same way.
+
+The measured ink-bottom pitch is 1.79961 mm at height 1 and 2.39941 mm at
+height 1.5: 1.1996 × height + 0.6 mm, so the second term is 2.4 pen widths
+(0.6 mm at 0.25), not a fixed 0.36 mm (that would give 1.5596 and 2.1594 mm).
+Our pitch agrees within 0.00002 mm. Vertical edges agree within 0.0005 mm, the
+half-pen ink insets at the frame's left, bottom and top included.
+
+For Default stroke frames, we lay out and justify in the larger of the stored
+width and the widest unbreakable word's ink width plus one pen (two half-pen
+insets). The word's ink already includes one pen, so its centerline width plus
+two pens gives the required frame width. We measure nominal Default ink on its
+existing grid, independently of the narrower substitute Hershey E.
+
+At height 1, SAMPLE's exported ink is 5.91484 mm wide. With the two insets it
+needs 6.16484 mm, exceeding the stored 6 mm. Our grid gives 6.164797 mm.
+The frame extends only to the right: the stored left edge stays fixed for all
+three horizontal justifications. The second and third boards record identical
+left edges for left, center, and right text, while every height-1 right edge
+moves by 0.16484 mm. The stored anchor remains the stored frame's justification
+point; we add half the extension for centered lines and the full extension for
+right-justified lines. We use the expanded width for wrapping as well.
+The 9 mm frame at height 1.5 and the first two boards' ordinary frames fit.
+
+| Text (height 1 unless noted) | Measured before (mm) | Measured after (mm) |
+|---|---:|---:|
+| Left, vertically center or top | 0.047438 | 0.047438 |
+| Centered, vertically center or top | 0.106137 | 0.023738 |
+| Right, vertically center or top | 0.164836 | 0.047401 |
+| Left, bottom, height 1.5 | 0.071154 | 0.071154 |
+
+Both columns are raw Gerber comparisons. The overall worst edge falls from
+0.164836 to 0.071154 mm; among height-1 texts it falls to 0.047438 mm.
+The regression no longer subtracts an expected shift: every edge meets the
+second board's tolerances directly. The remaining 0.047 and 0.071 mm reflect
+the substitute Hershey E, as on the second board.
+
+We leave TrueType layout unchanged. In the first board, the overlong TrueType
+word already has its wider width stored (9.981 mm); the other TrueType words
+fit in their stored frames on both boards. These observations do not establish
+runtime widening for TrueType or an anchor-dependent extension. The third
+board has no TrueType text. Other stroke fonts remain unmeasured.
 
 ## Package identity re-derivation
 
@@ -113,3 +160,8 @@ mode the corresponding glyphs are in the combined top silkscreen overlay.
 For text-frames, the 3786 changed fields per mode include moved outline points
 and regenerated stroke arc annotations. The independent Gerber regression
 checks each resulting line's ink box rather than relying on its hash.
+
+For the frame-widening change, only `text-frames-3.PcbDoc` changes, in default,
+laminate-all-conformal, and laminate-all-flat modes. Only their manifest hashes
+change: centered and right-justified stroke ink moves right within the extended
+frame. The first two frame boards and all other fixture hashes remain identical.

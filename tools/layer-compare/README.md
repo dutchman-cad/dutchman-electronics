@@ -430,3 +430,222 @@ We map those coordinates to fixture items using their README measurements and
 independent program polygon probes. A nearby item alone does not establish a
 geometry rule. These exports describe tessellated boundaries with the same
 0.0005 mm curve chord error as the comparison.
+
+## Gerber crosscheck
+
+We export Gerber X2 with its job file, Excellon drills, and a layer-bearing STEP
+from the same CC0 fixture using KiCad 10.0.8. We compare the Gerber package
+against that STEP and against our KiCad-reader package:
+
+```sh
+python3 tools/layer-compare/gerber_crosscheck.py path/to/dutchman-electronics --output gerber-results
+```
+
+We select 20 varied fixtures by default, including `bezier-step`. Repeat
+`--board <stem>` to select other fixtures, and use `--kicad-cli <executable>`
+for an alternate executable or wrapper. We require exactly version 10.0.8.
+We keep the companion project file and the original XY origin. Both package
+reads request all copper and laminate, with system fonts, model downloads,
+and external KiCad lookup disabled.
+
+We write `results.json` and `results.md` after each board. Each board's folder
+retains export commands, exit statuses, reader replies, Gerber files, STEP,
+both packages, and signed difference polygons for failed outer layers.
+Substrate cap rows include the outline, cutouts, and drills. The JSON also
+retains the package comparison's thickness and opening checks and component
+losses; we expect component losses because fabrication outputs carry no 3D
+models. Reader notes and explicit Gerber draw/move/flash/region command counts
+are retained separately. Command counts are not tessellated point counts.
+
+Layer PASS uses the existing 0.5% net area and 0.01 mm boundary tolerances.
+Exit 0 means measurements completed, including measured differences; exit 2
+means at least one board could not be measured or had classification errors.
+A missing export is an ERROR, never a passing empty board. We preserve a
+successful package comparison even when the STEP comparison fails. We use a
+fresh output directory for each measurement to avoid mixing older exports.
+See [the crosscheck status](../../docs/gerber-crosscheck.md).
+
+## Additional Gerber reference for invalid STEP layers
+
+We retain the STEP result and add **Gerber reference: PASS/FAIL (area %, Hausdorff
+mm)** in a separate column and the `gerber_reference` JSON field. We use the
+same net union-area tolerance (0.5%) and two-sided boundary tolerance (0.01 mm).
+An invalid STEP reference remains FAIL even when the Gerber reference passes.
+Export/import errors produce ERROR, never an inferred PASS.
+
+```sh
+python3 tools/layer-compare/gerber_reference.py target/release/dutchman-electronics --output gerber-results --kicad-cli kicad-cli
+```
+
+The full fixture run can add the same verdict to every row whose STEP reference
+has invalid faces or solids:
+
+```sh
+python3 tools/layer-compare/kicad_layers.py target/release/dutchman-electronics --output kicad-results --gerber-reference
+```
+
+The STEP verdicts and PASS/FAIL counts stay unchanged. We add the Gerber column,
+count the FAIL rows that pass against the Gerber (`fail_rows_passing_gerber` in
+`results.json`), and exit 2 if a Gerber measurement ends in ERROR.
+
+We require KiCad 10.0.8. We export Gerber X2 with `pcb export gerbers --layers
+F.Cu,B.Cu,F.Mask,B.Mask,F.SilkS,B.SilkS,Edge.Cuts`, retaining attributes and the
+absolute origin. We read planar polygons directly in `gerber_planar.py`, without
+rasterization or the module's display tessellation and drawing budget. This
+restricted measurement reader accepts the observed 4.6 mm absolute coordinates,
+circular strokes/flashes, rectangular/obround flashes, rotated dark outline
+macros, linear regions with even/odd contours, and ordered dark/clear polarity.
+Unsupported commands produce ERROR. A region contour may touch itself: exports
+join a fill's holes to its outline with zero-width cut-in lines, and QR fills run
+one contour through shared module corners. We repair such a contour with a
+zero-distance buffer, which keeps the enclosed area; an even/odd linework repair
+loses 5.95 mm² of QR modules on `k10-qr-mask-probes`.
+Circular apertures use 256 segments per circle. Macro polygons remain exactly
+as exported, including their coarse arc tessellation.
+
+Mask dark shapes describe openings. We subtract those from the original
+package Board's drilled cap to form the coat, and intersect copper and
+silkscreen with that cap. Ink is clipped at the board edge and cut at every
+drill, even under tented mask, while mask openings leave it whole, as in KiCad's
+STEP export and our package. A side with no mask export has no mask row. The
+cap comes from our package, so this deliberately does not validate drill
+correctness.
+We retain missing/extra material polygons in `gerber-differences/*.geojson`.
+Empty/nonempty failures state which layer is empty and both areas.
+
+We plot a temporary copy with source objects typed `dimension` removed, preserving
+all other objects, including tables, grouped shapes, and barcode captions.
+This matches the STEP/package exclusion of dimensions. An X2-only dimension rule
+is unavailable in these exports: copper dimensions share `NonConductor` with
+retained graphics; mask dimensions carry no distinguishing aperture/object
+attribute. We therefore use the source object type instead of excluding all
+`NonConductor` material. The plotting copy is retained with the measurements.
+
+The previous module-based reference reached the unchanged 200000-point drawing
+budget on `bezier-step`, dropping 1475 areas. It also introduced coarse flash
+polygons and an extra silkscreen clipping path. The direct reference avoids
+that display path; no production reader or budget changes are part of this check.
+We do not fit or shift coordinates, and both tolerances stay unchanged.
+
+We select invalid faces/solids on the ten named problem boards, requiring exactly
+17 invalid STEP rows. We also measure all layers on `bezier-step`,
+`k10-holes-overlap`, and `zone-thermal`, requiring their original STEP verdicts
+to be valid PASS controls. A changed invalid-row count or failing STEP control
+is a coverage error. An output directory must be fresh to prevent stale files
+from becoming reference material. Exit 0 means every additional check passes,
+1 means a Gerber difference, and 2 means an export/import/coverage error. Original
+STEP failures remain visible and do not determine this command's exit status.
+
+### Measured results
+
+Of the 17 invalid STEP rows, the Gerber reference passes the five QR rows
+(`k10-qr-mask-probes` copper top and both masks, `k10-qr-small` mask top and
+silkscreen top) with differences of 0.000001 mm or less. The ring rows
+(`copper-rule-ring-*`, `copper-rule-custom-offset-drill`, `pad-arcs`,
+`ring-fit-30`) fail on area alone, 0.69-1.64% with boundaries within 0.0056 mm
+(0.0334 mm for the offset drill): KiCad's Gerber draws those rings as polygon
+macros with enlarged inner radii (0.038574 mm² short on the 0.3 mm ring,
+0.039076 mm² on the 0.4 mm ring), so the Gerber is no better a reference there.
+
+Of the 14 control rows, 12 pass. `bezier-step` passes on all four rows
+(0.2554%, 0.00694 mm), so the direct reader is not limited by the drawing budget.
+Two silkscreen controls fail on the boundary alone: `zone-thermal` top (0.19%,
+0.0117 mm) and `k10-holes-overlap` top (1.12%, 0.0154 mm). Their largest gaps
+sit on letter edges, where KiCad's STEP export simplifies text outlines
+and our package follows it, while the Gerber draws the exact strokes.
+`k10-dims-tables` copper top (0.30%, 0.0187 mm) and mask top (0.0002%,
+0.0187 mm) fail for the same reason: with dimensions left out, what remains is
+the table borders, 0.002 mm wider in the Gerber, and text tops up to 0.0187 mm apart.
+
+<!-- gerber-results-start -->
+
+Invalid STEP rows: 17 (expected 17); control rows: 14.
+
+| board | layer | reference mm² | package mm² | area diff % | Hausdorff mm | result | Gerber reference | details |
+|---|---|---|---|---|---|---|---|---|
+| bezier-step | copper top | 30.910057 | 30.910205 | 0.000476 | 0.000480 | PASS | PASS (0.255401 %, 0.006940 mm) |  |
+| bezier-step | mask bottom | 12000.000000 | 12000.000000 | 0.000000 | 0.000000 | PASS | PASS (0.000000 %, 0.000000 mm) |  |
+| bezier-step | mask top | 12000.000000 | 12000.000000 | 0.000000 | 0.000000 | PASS | PASS (0.000000 %, 0.000000 mm) |  |
+| bezier-step | silkscreen top | 30.910057 | 30.910205 | 0.000476 | 0.000480 | PASS | PASS (0.255401 %, 0.006940 mm) |  |
+| copper-rule-custom-offset-drill | copper bottom | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | FAIL (1.635172 %, 0.033369 mm) | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.21 mm2; outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0347 vs module 0.0963 mm3) |
+| copper-rule-custom-offset-drill | copper top | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | FAIL (1.635172 %, 0.033369 mm) | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.21 mm2; outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0347 vs module 0.0963 mm3) |
+| copper-rule-custom-offset-drill | mask bottom | 397.576463 | 397.542830 | 0.008460 | 0.005579 | PASS | - |  |
+| copper-rule-custom-offset-drill | mask top | 397.576463 | 397.542830 | 0.008460 | 0.005579 | PASS | - |  |
+| copper-rule-ring-w0.3-d0.3 | copper bottom | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | FAIL (1.642717 %, 0.005577 mm) | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.26 mm2; outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0347 vs module 0.0963 mm3) |
+| copper-rule-ring-w0.3-d0.3 | copper top | 0.866930 | 2.408332 | 177.800099 | 1.100482 | FAIL | FAIL (1.642717 %, 0.005577 mm) | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.26 mm2; outline differs (area 177.800 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0347 vs module 0.0963 mm3) |
+| copper-rule-ring-w0.3-d0.3 | mask bottom | 397.576463 | 397.542830 | 0.008460 | 0.005579 | PASS | - |  |
+| copper-rule-ring-w0.3-d0.3 | mask top | 397.576463 | 397.542830 | 0.008460 | 0.005579 | PASS | - |  |
+| copper-rule-ring-w0.3-d0 | copper top | 0.915768 | 2.457170 | 168.317907 | 1.100482 | FAIL | FAIL (1.594904 %, 0.005577 mm) | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.26 mm2; outline differs (area 168.318 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0366 vs module 0.0983 mm3) |
+| copper-rule-ring-w0.3-d0 | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS | - |  |
+| copper-rule-ring-w0.3-d0 | mask top | 397.576463 | 397.542830 | 0.008460 | 0.005579 | PASS | - |  |
+| copper-rule-ring-w0.4-d0.3 | copper bottom | 1.279656 | 3.162081 | 147.104030 | 1.150475 | FAIL | FAIL (1.259915 %, 0.005324 mm) | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.94 mm2; outline differs (area 147.104 %; Hausdorff 1.1504746774945942 mm); thickness/volume differs (ref 0.0512 vs module 0.1265 mm3) |
+| copper-rule-ring-w0.4-d0.3 | copper top | 1.279656 | 3.162081 | 147.104030 | 1.150475 | FAIL | FAIL (1.259915 %, 0.005324 mm) | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.94 mm2; outline differs (area 147.104 %; Hausdorff 1.1504746774945942 mm); thickness/volume differs (ref 0.0512 vs module 0.1265 mm3) |
+| copper-rule-ring-w0.4-d0.3 | mask bottom | 396.819534 | 396.789080 | 0.007674 | 0.004838 | PASS | - |  |
+| copper-rule-ring-w0.4-d0.3 | mask top | 396.819534 | 396.789080 | 0.007674 | 0.004838 | PASS | - |  |
+| copper-rule-ring-w0.4-d0 | copper top | 1.328494 | 3.210920 | 141.696149 | 1.150475 | FAIL | FAIL (1.231953 %, 0.005324 mm) | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.94 mm2; outline differs (area 141.696 %; Hausdorff 1.1504746774945942 mm); thickness/volume differs (ref 0.0531 vs module 0.1284 mm3) |
+| copper-rule-ring-w0.4-d0 | mask bottom | 400.000000 | 400.000000 | 0.000000 | 0.000000 | PASS | - |  |
+| copper-rule-ring-w0.4-d0 | mask top | 396.819534 | 396.789080 | 0.007674 | 0.004838 | PASS | - |  |
+| k10-dims-tables | copper bottom | 62.420237 | 62.421208 | 0.001556 | 0.000481 | PASS | - |  |
+| k10-dims-tables | copper top | 62.420259 | 62.421207 | 0.001519 | 0.000481 | FAIL | FAIL (0.303738 %, 0.018719 mm) | reference contains 1 invalid solids; repaired planar areas are diagnostic only |
+| k10-dims-tables | mask bottom | 17937.582558 | 17937.416116 | 0.000928 | 0.001921 | PASS | - |  |
+| k10-dims-tables | mask top | 17936.421422 | 17937.416130 | 0.005546 | 0.761905 | FAIL | FAIL (0.000153 %, 0.018660 mm) | KiCad reference has 1 invalid face(s) covering 17717.56 mm2; outline differs (area 0.006 %; Hausdorff 0.7619050000000129 mm) |
+| k10-dims-tables | silkscreen bottom | 62.420237 | 62.421208 | 0.001555 | 0.000481 | PASS | - |  |
+| k10-dims-tables | silkscreen top | 62.420259 | 62.421207 | 0.001520 | 0.000481 | PASS | - |  |
+| k10-holes-overlap | copper bottom | 5.581657 | 5.581655 | 0.000020 | 0.000001 | PASS | PASS (0.032686 %, 0.000493 mm) | volume: KiCad solids overlap (not fused), double count 42.4 % |
+| k10-holes-overlap | copper top | 5.581657 | 5.581655 | 0.000020 | 0.000001 | PASS | PASS (0.032686 %, 0.000493 mm) | volume: KiCad solids overlap (not fused), double count 42.4 % |
+| k10-holes-overlap | mask bottom | 1490.860473 | 1490.860474 | 0.000000 | 0.000001 | PASS | PASS (0.000117 %, 0.000493 mm) |  |
+| k10-holes-overlap | mask top | 1490.860473 | 1490.860474 | 0.000000 | 0.000001 | PASS | PASS (0.000117 %, 0.000493 mm) |  |
+| k10-holes-overlap | silkscreen top | 0.680828 | 0.680865 | 0.005538 | 0.003239 | PASS | FAIL (1.119829 %, 0.015405 mm) |  |
+| k10-qr-mask-probes | copper top | 522.804756 | 526.035993 | 0.618058 | 0.827587 | FAIL | PASS (0.000010 %, 0.000001 mm) | reference contains 9 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 2 invalid face(s) covering 70.71 mm2; outline differs (area 0.618 %; Hausdorff 0.8275870000000013 mm); thickness/volume differs (ref 18.2982 vs module 18.4113 mm3) |
+| k10-qr-mask-probes | mask bottom | 35502.932405 | 35507.342698 | 0.012422 | 0.809524 | FAIL | PASS (0.000000 %, 0.000001 mm) | KiCad reference has 2 invalid face(s) covering 35372.78 mm2; outline differs (area 0.012 %; Hausdorff 0.8095236366958716 mm) |
+| k10-qr-mask-probes | mask top | 35495.013086 | 35507.342698 | 0.034736 | 1.523810 | FAIL | PASS (0.000000 %, 0.000001 mm) | KiCad reference has 2 invalid face(s) covering 35354.40 mm2; outline differs (area 0.035 %; Hausdorff 1.5238099999999972 mm) |
+| k10-qr-mask-probes | silkscreen top | 33.378686 | 33.378686 | 0.000000 | 0.000000 | PASS | - |  |
+| k10-qr-small | mask top | 1061.632656 | 1061.714289 | 0.007689 | 0.357143 | FAIL | PASS (0.000000 %, 0.000000 mm) | KiCad reference has 1 invalid face(s) covering 1057.47 mm2; outline differs (area 0.008 %; Hausdorff 0.3571428269739908 mm) |
+| k10-qr-small | silkscreen bottom | 18.181817 | 18.181817 | 0.000000 | 0.000000 | PASS | - |  |
+| k10-qr-small | silkscreen top | 51.796056 | 52.408594 | 1.182596 | 0.344827 | FAIL | PASS (0.000000 %, 0.000000 mm) | KiCad reference has 1 invalid face(s) covering 29.71 mm2; outline differs (area 1.183 %; Hausdorff 0.344827473834993 mm) |
+| pad-arcs | copper bottom | 15.333051 | 15.408063 | 0.489214 | 0.005578 | PASS | - | copper past the board edge: both sides clipped to the board outline (reference 15.724920 -> 15.333051 mm2, ours 15.800256 -> 15.408063 mm2); rim counts are unclipped |
+| pad-arcs | copper top | 21.230676 | 24.241554 | 14.181734 | 1.100482 | FAIL | FAIL (0.694275 %, 0.005577 mm) | reference contains 2 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 2 invalid face(s) covering 0.84 mm2; outline differs (area 14.182 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.8492 vs module 0.9697 mm3) |
+| pad-arcs | mask bottom | 1484.666368 | 1484.588392 | 0.005252 | 0.005579 | PASS | - |  |
+| pad-arcs | mask top | 1475.866942 | 1475.754913 | 0.007591 | 0.005579 | PASS | - |  |
+| pad-arcs | silkscreen bottom | 1.813883 | 1.814078 | 0.010721 | 0.000481 | PASS | - |  |
+| pad-arcs | silkscreen top | 1.769780 | 1.769953 | 0.009805 | 0.000481 | PASS | - |  |
+| ring-fit-30 | copper top | 0.915768 | 2.457170 | 168.317907 | 1.100482 | FAIL | FAIL (1.594904 %, 0.005577 mm) | reference contains 1 invalid solids; repaired planar areas are diagnostic only; KiCad reference has 1 invalid face(s) covering 0.26 mm2; outline differs (area 168.318 %; Hausdorff 1.1004815197051738 mm); thickness/volume differs (ref 0.0366 vs module 0.0983 mm3) |
+| ring-fit-30 | mask bottom | 1500.000000 | 1500.000000 | 0.000000 | 0.000000 | PASS | - |  |
+| ring-fit-30 | mask top | 1497.576463 | 1497.542829 | 0.002246 | 0.005579 | PASS | - |  |
+| zone-thermal | copper bottom | 1.959995 | 1.960001 | 0.000264 | 0.000373 | PASS | PASS (0.119320 %, 0.000498 mm) |  |
+| zone-thermal | copper top | 795.056708 | 795.082100 | 0.003194 | 0.005007 | PASS | PASS (0.000176 %, 0.000498 mm) |  |
+| zone-thermal | mask bottom | 1497.991055 | 1497.991050 | 0.000000 | 0.000001 | PASS | PASS (0.000098 %, 0.000498 mm) |  |
+| zone-thermal | mask top | 1497.991055 | 1497.991050 | 0.000000 | 0.000001 | PASS | PASS (0.000098 %, 0.000498 mm) |  |
+| zone-thermal | silkscreen top | 0.604411 | 0.604482 | 0.011815 | 0.000478 | PASS | FAIL (0.191758 %, 0.011732 mm) |  |
+
+<!-- gerber-results-end -->
+
+## Altium packages against Altium's Gerber X2
+
+Altium's STEP export carries no layers, so for Altium boards the layer reference
+is Altium's own Gerber X2. With a release module and a fresh output folder:
+
+```sh
+python3 tools/layer-compare/altium_gerber.py target/release/dutchman-electronics --output altium-gerber-results
+```
+
+We read `all-features` and the single-layer boards ourselves (`--copper all
+--accept-overlay laminate`) and compare every copper, solder mask and silkscreen
+overlay. Layers are classified by the X2 `FileFunction`; the two plain Gerber
+plane files carry none, so their layer is the one their README states. Paste is
+not compared: packages have no paste overlay.
+
+For the full export set the board cap comes from the Gerber files alone: the
+profile's outline less the non-plated drill image and the holes of the plated
+drill file. Both sides are clipped to it. As in our Altium overlays, pad holes cut
+every layer, a via hole cuts inner copper, and it cuts an outer face only where
+the Gerber mask opens over it. Ink is also cut at the mask openings; what the
+Gerber draws there is reported as a stated difference. The `board` rows compare
+that cap, with every hole, against our board solid. Single-layer references have
+no drill files, so both sides are clipped to our board solid's cap.
+
+PASS requires net area difference <= 0.5 % and boundary Hausdorff <= 0.01 mm.
+STATED means those limits hold but the Gerber draws ink we leave out. Every FAIL
+gets signed difference polygons and its Hausdorff witness under `differences/`.
+Exit codes: 0 = no FAIL, 1 = some layer fails, 2 = a measurement error. Results
+are in [our measured comparison](../../docs/altium-gerber-layers.md).

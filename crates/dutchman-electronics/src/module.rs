@@ -197,6 +197,10 @@ mod tests {
             v["read_options"]["accept_model"]["values"],
             json!(["sldprt", "iges", "parasolid_text"])
         );
+        assert_eq!(
+            v["read_options"]["bodies"],
+            json!({"values": ["standard", "file", "none"], "default": "standard"})
+        );
         assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(
             v["repository"],

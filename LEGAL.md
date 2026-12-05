@@ -36,7 +36,7 @@ Their SHA-256 checksums and a summary of their terms are in [docs/gerber-sources
 
 Some writers put things in their files that these documents do not define. The reader accepts only the ones listed in docs/gerber-sources.md ("What we learned from our own exports"), each with the export we observed it in.
 
-The file roles the reader accepts, compared without regard to case: `Copper`, `Plated`, `NonPlated`, `Profile`, `Soldermask`, `Legend` and `Paste`, as the Layer Format Specification spells them; and `SolderMask` and `SolderPaste`, which KiCad 10.0.8 writes in its job files (our export `crates/gerber/tests/boards/kicad-all-features`).
+The file roles the reader accepts, compared without regard to case: `Copper`, `Plated`, `NonPlated`, `Profile`, `Soldermask`, `Legend`, `Paste` and `Component`, as the Layer Format Specification spells them; and `SolderMask` and `SolderPaste`, which KiCad 10.0.8 writes in its job files (our export `crates/gerber/tests/boards/kicad-all-features`).
 
 ### ZIP archives
 

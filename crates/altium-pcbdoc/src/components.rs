@@ -166,6 +166,7 @@ fn placement(record: &Properties, designator: String) -> Result<Placement, Strin
         models: Vec::new(),
         comment: String::new(),
         fitted: true,
+        height: None,
     })
 }
 

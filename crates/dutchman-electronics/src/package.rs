@@ -815,17 +815,23 @@ pub fn build_selected(
     #[cfg(not(feature = "altium"))]
     let _ = parameters;
 
+    // `--bodies none`: the parts lose their models before any is looked for, so nothing is
+    // downloaded and no folder or KiCad install is searched.
+    let looks_for_models = selection.bodies != Bodies::None;
+    if !looks_for_models {
+        without_bodies(&mut outcome);
+    }
     let saved = saved_version(head);
     let search = crate::linked::Search::new(
         path,
         model_folders,
         saved.as_deref(),
-        selection.system_paths,
+        selection.system_paths.filter(|_| looks_for_models),
     );
     let kicad = format.id() == "kicad_pcb";
     // The models a tscircuit board links by URL are downloaded (or read from the cache) first.
     #[cfg(feature = "tscircuit")]
-    if format.id() == "tscircuit_circuit_json" {
+    if looks_for_models && format.id() == "tscircuit_circuit_json" {
         let off;
         let downloader = match selection.downloads {
             Some(d) => d,
@@ -837,13 +843,15 @@ pub fn build_selected(
         let notes = crate::download::resolve(&mut outcome, downloader);
         outcome.notes.extend(notes);
     }
-    let linked_notes = crate::linked::resolve_with(
-        &mut outcome,
-        format.as_ref(),
-        &crate::linked::folders(path, model_folders),
-        (kicad || format.id() == "tscircuit_circuit_json").then_some(&search),
-    );
-    outcome.notes.extend(linked_notes);
+    if looks_for_models {
+        let linked_notes = crate::linked::resolve_with(
+            &mut outcome,
+            format.as_ref(),
+            &crate::linked::folders(path, model_folders),
+            (kicad || format.id() == "tscircuit_circuit_json").then_some(&search),
+        );
+        outcome.notes.extend(linked_notes);
+    }
     let name = if outcome.board.name.trim().is_empty() {
         {
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("board");
@@ -935,6 +943,9 @@ fn build_outcome_selected(
         mask,
         ..
     } = *selection;
+    if bodies == Bodies::None {
+        without_bodies(&mut outcome);
+    }
     crate::linked::embed_scales(&mut outcome);
     let board = outcome.board;
     // When there is no outline to make a board from, the reader's own words say why (an older
@@ -959,6 +970,7 @@ fn build_outcome_selected(
     })?;
 
     let kicad_geometry = format.id() == "kicad_pcb";
+    let gerber_geometry = format.id() == "gerber_x2";
     #[cfg(feature = "tscircuit")]
     let tscircuit_geometry = format.id() == "tscircuit_circuit_json";
     let overlay_thickness = step.thickness;
@@ -973,6 +985,8 @@ fn build_outcome_selected(
                 }
                 if kicad_geometry {
                     crate::overlay::kicad_overlays(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
+                } else if gerber_geometry {
+                    crate::overlay::gerber_overlays(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
                 } else {
                     crate::overlay::overlays_with_mask(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
                 }
@@ -1122,6 +1136,36 @@ fn build_outcome_selected(
         }
         Ok(Package { manifest, files })
     })
+}
+
+/// `--bodies none`: every part is treated as one whose models are all hidden (no models, and
+/// `models_hidden`), so [`components_accepting`] leaves it out of the parts with no body, no
+/// standard or generic body and no missing-model row or note. Free bodies and the board's
+/// embedded models go too. One Info note counts what had bodies; calling this again adds none.
+fn without_bodies(outcome: &mut board_model::ReadOutcome) {
+    let mut parts = 0usize;
+    for p in &mut outcome.board.components {
+        if !(p.models_hidden && p.models.is_empty()) {
+            parts = parts.saturating_add(1);
+        }
+        p.models.clear();
+        p.models_hidden = true;
+    }
+    let free = outcome.board.free_models.len();
+    outcome.board.free_models.clear();
+    outcome.models.clear();
+    if parts == 0 && free == 0 {
+        return;
+    }
+    let free = if free > 0 {
+        format!(" and {free} free 3D bod(ies)")
+    } else {
+        String::new()
+    };
+    outcome.notes.push(Note {
+        severity: Severity::Info,
+        message: format!("--bodies none: no 3D bodies for {parts} component(s){free}"),
+    });
 }
 
 /// Makes the overlays what a loader that knows only `copper`, `silkscreen` and `mask` can draw:
@@ -1804,10 +1848,12 @@ fn components_accepting(
                     .push(json!({"severity": "Degraded", "message": message}));
             }
             if let Some(found) = recognizer.recognize(p) {
+                // Sized once, so that the extra bodies below sit on the body as written.
+                let (found, height_note) = sized(p, found);
                 match standard_parts(
                     &name,
                     (p, thickness),
-                    (&found, extruded_body),
+                    (&found, extruded_body, height_note.as_ref()),
                     &mut standard_models,
                     &mut placed,
                     &mut used,
@@ -2246,12 +2292,45 @@ fn retained_body(
     kept
 }
 
+/// A recognized package sized to the part's height, when its file gives one (a Gerber set's
+/// `.CHgt`), with the note for the body saying so, or why the standard height stays.
+fn sized(p: &Placement, found: Standard) -> (Standard, Option<Value>) {
+    let Some(height) = p.height else {
+        return (found, None);
+    };
+    match found.with_height(height) {
+        Ok(resized) => {
+            let note = json!({
+                "severity": "Info",
+                "message": format!(
+                    "height {height:.3} mm, the part's height as the file gives it (.CHgt in a \
+                     Gerber set), in place of the standard {:.3} mm",
+                    found.height()
+                ),
+            });
+            (resized, Some(note))
+        }
+        Err(why) => {
+            let note = json!({
+                "severity": "Degraded",
+                "message": format!(
+                    "the part's height as the file gives it, {height:.3} mm, was not used \
+                     ({why}); the body keeps the standard {:.3} mm",
+                    found.height()
+                ),
+            });
+            (found, Some(note))
+        }
+    }
+}
+
 /// Adds the two models of a standard body (once for equal ones) and its two parts, the body
-/// named `name` and the leads "<name> leads" (made unique), in the component's group.
+/// named `name` and the leads "<name> leads" (made unique), in the component's group;
+/// `height_note` goes on the body.
 fn standard_parts(
     name: &str,
     (p, thickness): (&Placement, f64),
-    (found, replaces_extruded): (&Standard, bool),
+    (found, replaces_extruded, height_note): (&Standard, bool, Option<&Value>),
     models: &mut std::collections::BTreeMap<String, String>,
     placed: &mut Placed,
     used: &mut std::collections::BTreeSet<String>,
@@ -2328,6 +2407,9 @@ fn standard_parts(
                 "severity": "Info",
                 "message": format!("{}: {extra}", found.package),
             }));
+        }
+        if let (Some(note), "body") = (height_note, what) {
+            notes.push(note.clone());
         }
         placed.parts.push(json!({
             "name": part,
@@ -2586,6 +2668,7 @@ mod tests {
             }],
             comment: String::new(),
             fitted: true,
+            height: None,
         }
     }
 
@@ -5004,6 +5087,82 @@ mod tests {
     }
 
     #[test]
+    fn an_extra_body_is_lifted_onto_the_top_of_a_part_of_the_files_height() {
+        // Original neutral-model fixture: the QFN-24 above (standard top 0.85 mm) with a height
+        // of 1.2 mm from its file: the dot on the old 0.6 mm top goes onto the 1.2 mm top.
+        let mut p = part("U1", 12.0, 9.0, 90.0, Side::Top);
+        p.footprint = "QFN-24".into();
+        p.height = Some(1.2);
+        p.models[0].source = ModelSource::Extruded {
+            outline: rect(-2.0, -2.0, 2.0, 2.0),
+            standoff: 0.1,
+            height: 0.5,
+        };
+        p.models[0].offset[2] = 0.1;
+        let mut dot = p.models[0].clone();
+        dot.source = ModelSource::Extruded {
+            outline: rect(-1.6, 1.2, -1.2, 1.6),
+            standoff: 0.0,
+            height: 0.05,
+        };
+        dot.offset = [0.0, 0.0, 0.6];
+        p.models.push(dot);
+        let frame = part_frame(&p, 1.6);
+        let mut copper = Vec::new();
+        for i in 0..6 {
+            let along = (f64::from(i) - 2.5) * 0.5;
+            for (x, y, w, h) in [
+                (-2.0, along, 0.6, 0.25),
+                (2.0, along, 0.6, 0.25),
+                (along, -2.0, 0.25, 0.6),
+                (along, 2.0, 0.25, 0.6),
+            ] {
+                let at = apply(&json!(frame), [x, y, 0.0]);
+                let mut pad = smd_pad("U1", at[0], at[1]);
+                if let CopperItem::Pad {
+                    size_x,
+                    size_y,
+                    rotation_deg,
+                    ..
+                } = &mut pad
+                {
+                    *size_x = w;
+                    *size_y = h;
+                    *rotation_deg = 90.0;
+                }
+                copper.push(pad);
+            }
+        }
+        let board = Board {
+            components: vec![p],
+            copper,
+            ..Board::default()
+        };
+        let recognizer = Recognizer::new(&board);
+        let placed = components_with(
+            &board.components,
+            &[],
+            1.6,
+            &[],
+            Some((&recognizer, Bodies::Standard)),
+        );
+        assert_eq!(names(&placed), ["U1", "U1 leads", "U1 body 2"]);
+        let extra = placed.parts.last().unwrap();
+        let spot = apply(&extra["transform"], [0.0, 0.0, 0.0]);
+        let want = apply(&json!(frame), [0.0, 0.0, 1.2]);
+        assert!(close(spot, want), "{spot:?} != {want:?}");
+        let body = placed.parts.iter().find(|q| q["name"] == "U1").unwrap();
+        assert!(body["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("height 1.200 mm")));
+    }
+
+    #[test]
     fn a_dot_beside_the_old_body_is_not_treated_as_top_attached() {
         let mut p = part("R1", 0.0, 0.0, 0.0, Side::Top);
         let board = Board {
@@ -5541,6 +5700,107 @@ mod base_manifest_regression {
 #[cfg(all(test, feature = "altium", feature = "kicad"))]
 mod model_resolution_tests {
     use super::*;
+
+    /// `--bodies none` on boards with embedded STEP models and plain extruded bodies
+    /// (all-features), a linked model that is found (linked-model), a free body (arc-region),
+    /// and a missing linked model and parts with no model at all (k10-all-features): only the
+    /// board and its plating are parts, board.step is the default one, and no model was used,
+    /// missed or noted as missing.
+    #[test]
+    fn bodies_none_places_no_body_and_reports_no_missing_model(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        for board in [
+            "altium-pcbdoc/tests/boards/all-features.PcbDoc",
+            "altium-pcbdoc/tests/boards/linked-model/one-linked-step-resistor.PcbDoc",
+            "altium-pcbdoc/tests/boards/arc-region.PcbDoc",
+            "kicad-pcb/tests/boards/k10-all-features.kicad_pcb",
+        ] {
+            let path = fixtures.join(board);
+            let bytes = std::fs::read(&path)?;
+            let build = |bodies| {
+                build_selected(
+                    &path,
+                    &bytes,
+                    &[],
+                    &[],
+                    &Selection {
+                        bodies,
+                        ..Selection::default()
+                    },
+                )
+            };
+            let default = build(Bodies::default())?;
+            let none = build(Bodies::None)?;
+            let names = |p: &Package| -> Vec<String> {
+                p.manifest["parts"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|p| p["name"].as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let fixed = |name: &String| name == BOARD_PART || name == PLATING_PART;
+            // The default package has bodies; under `none` only the board and its plating stay.
+            assert!(names(&default).iter().any(|n| !fixed(n)), "{board}");
+            assert!(
+                names(&none).iter().all(fixed),
+                "{board}: {:?}",
+                names(&none)
+            );
+            assert!(names(&none).iter().any(|n| n == BOARD_PART));
+            let files =
+                |p: &Package| -> Vec<String> { p.files.iter().map(|(f, _)| f.clone()).collect() };
+            assert!(
+                files(&none)
+                    .iter()
+                    .all(|f| f == BOARD_FILE || f == PLATING_FILE),
+                "{board}: {:?}",
+                files(&none)
+            );
+            let step = |p: &Package| {
+                p.files
+                    .iter()
+                    .find(|(f, _)| f == BOARD_FILE)
+                    .map(|(_, b)| b.clone())
+            };
+            assert_eq!(
+                step(&none),
+                step(&default),
+                "{board}: board.step is the board only"
+            );
+            let m = &none.manifest;
+            let sources = m["model_sources"].as_object().ok_or("no model_sources")?;
+            assert!(sources.values().all(|n| n == 0), "{board}: {sources:?}");
+            assert_eq!(m["missing_models"], json!([]), "{board}");
+            let notes: Vec<&str> = m["notes"]
+                .as_array()
+                .ok_or("no notes")?
+                .iter()
+                .filter_map(|n| n["message"].as_str())
+                .collect();
+            for word in [
+                "not found",
+                "no usable 3D model",
+                "not in the package",
+                "standard",
+            ] {
+                assert!(
+                    !notes.iter().any(|n| n.contains(word)),
+                    "{board}: {word}: {notes:?}"
+                );
+            }
+            assert!(
+                notes
+                    .iter()
+                    .any(|n| n.starts_with("--bodies none: no 3D bodies for ")),
+                "{board}: {notes:?}"
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn windows_11_kicad_10_0_4_installer_resolves_jst_and_older_variable_names(
@@ -6118,6 +6378,49 @@ mod tscircuit_look_tests {
         assert_eq!(asked.get(), 2);
         assert_eq!(none.manifest["model_sources"]["standard"], 3);
         let _ = std::fs::remove_dir_all(dir);
+        Ok(())
+    }
+
+    /// `--bodies none` asks the downloader for nothing, even with the network on, and the
+    /// parts get neither a downloaded model nor tscircuit's generic body.
+    #[test]
+    fn bodies_none_downloads_nothing() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("de-tsc-dl-none-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let url = r#""model_step_url":"https://models.example.test/m/box.step","#;
+        let bytes = circuit(&[
+            component(1, "U1", "simple_chip", "soic8", url),
+            component(2, "U2", "simple_chip", "soic8", ""),
+        ]);
+        let asked = Rc::new(Cell::new(0));
+        let downloader = Downloader::new(
+            Box::new(Serves {
+                step: Vec::new(),
+                asked: Rc::clone(&asked),
+                fail: true,
+            }),
+            Some(dir.clone()),
+            true,
+            Limits::default(),
+        );
+        let path = on_disk("dl-none", &bytes)?;
+        let built = build_selected(
+            &path,
+            &bytes,
+            &[],
+            &[],
+            &Selection {
+                bodies: Bodies::None,
+                downloads: Some(&downloader),
+                ..Selection::default()
+            },
+        )?;
+        assert_eq!(asked.get(), 0);
+        let m = &built.manifest;
+        assert!(part(m, "U1").is_none() && part(m, "U2").is_none());
+        assert_eq!(m["missing_models"], json!([]));
+        assert!(!m["notes"].to_string().contains("models.example.test"));
+        assert!(!dir.exists());
         Ok(())
     }
 }

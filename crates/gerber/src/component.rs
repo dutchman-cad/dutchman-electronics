@@ -1,0 +1,537 @@
+//! Gerber X3 component layers (Layer Format 6.9): each `ComponentMain` flash (5.6.10) is one
+//! part, placed at the flash with the object attributes it carries: `.C` its designator (5.6.15),
+//! `.CRot`, `.CFtp`, `.CVal` and `.CHgt` (5.6.16). The layer's other objects (outlines, pins,
+//! fiducials) are not placements. A component layer's pads on its copper layer, the objects with
+//! a `.P` attribute (5.6.14), become the part's own pads, so the package can recognize its
+//! package: all of a part's pads on that layer, or none of them.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use board_model::{CopperItem, Placement, Point, Severity, Side};
+
+use crate::assemble::Notes;
+use crate::layer::{LayerFile, Object, PadFlash};
+use crate::shape::Bounds;
+
+/// The most names a note lists.
+const MAX_LISTED: usize = 20;
+/// The tallest part read from `.CHgt`, in mm; a taller one is taken as a mistake.
+const MAX_HEIGHT: f64 = 1000.0;
+/// The most pad-against-clear-object comparisons one copper layer gets when taking its pads.
+pub(crate) const MAX_PAD_CHECKS: usize = 10_000_000;
+/// The most distinct unread attribute names named in a note each; the rest are counted together.
+pub(crate) const MAX_UNREAD_NAMES: usize = 64;
+
+/// The object attributes read into a [`Placement`]. Every other one is named in a note.
+const READ: [&str; 5] = [".C", ".CRot", ".CFtp", ".CVal", ".CHgt"];
+
+/// What the component layers of a set said, gathered over all of them for the notes.
+#[derive(Default)]
+pub(crate) struct Tally {
+    files: Vec<String>,
+    without_designator: Vec<String>,
+    without_rotation: Vec<String>,
+    bad_rotation: Vec<String>,
+    bad_height: Vec<String>,
+    heights: usize,
+    unread: BTreeMap<String, usize>,
+    /// Unread attributes past [`MAX_UNREAD_NAMES`] names: how many times one was on a part.
+    unread_more: usize,
+}
+
+fn listed(list: &[String]) -> String {
+    let shown: Vec<&str> = list.iter().take(MAX_LISTED).map(String::as_str).collect();
+    let more = list.len().saturating_sub(MAX_LISTED);
+    if more > 0 {
+        format!("{} and {more} more", shown.join(", "))
+    } else {
+        shown.join(", ")
+    }
+}
+
+/// A decimal as the Layer Format writes one (3.4.1): an optional sign, digits and at most one
+/// decimal point.
+fn decimal(text: &str) -> Option<f64> {
+    let t = text.trim();
+    let digits = t.strip_prefix(['+', '-']).unwrap_or(t);
+    let ok = !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        && digits.bytes().filter(|b| *b == b'.').count() <= 1
+        && digits.bytes().any(|b| b.is_ascii_digit());
+    if !ok {
+        return None;
+    }
+    t.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// An angle in degrees in (-180, 180].
+fn normalized(deg: f64) -> f64 {
+    let r = deg.rem_euclid(360.0);
+    if r > 180.0 {
+        r - 360.0
+    } else {
+        r
+    }
+}
+
+/// Reads the parts of one component layer, `name`, whose parts sit on `side`.
+pub(crate) fn read(name: &str, side: Side, file: &LayerFile, tally: &mut Tally) -> Vec<Placement> {
+    tally.files.push(format!(
+        "{name} ({})",
+        match side {
+            Side::Top => "top",
+            Side::Bottom => "bottom",
+        }
+    ));
+    let mut parts = Vec::new();
+    for flash in &file.components {
+        let get = |key: &str| {
+            flash
+                .attributes
+                .iter()
+                .find(|(k, _)| &**k == key)
+                .map(|(_, v)| v.join(","))
+        };
+        for (key, _) in &flash.attributes {
+            if READ.contains(&&**key) {
+                continue;
+            }
+            if let Some(n) = tally.unread.get_mut(&**key) {
+                *n += 1;
+            } else if tally.unread.len() < MAX_UNREAD_NAMES {
+                tally.unread.insert(key.to_string(), 1);
+            } else {
+                tally.unread_more += 1;
+            }
+        }
+        let Some(designator) = get(".C").filter(|d| !d.is_empty()) else {
+            tally
+                .without_designator
+                .push(format!("{name} at ({:.4}, {:.4})", flash.at.x, flash.at.y));
+            continue;
+        };
+        let rotation = match get(".CRot") {
+            None => {
+                tally.without_rotation.push(designator.clone());
+                0.0
+            }
+            Some(text) => decimal(&text).unwrap_or_else(|| {
+                tally.bad_rotation.push(format!("{designator} ({text})"));
+                0.0
+            }),
+        };
+        // `.CRot` is counterclockwise seen from the top on both sides. Rotation zero of a
+        // bottom-side part is the top-side part's zero flipped along the X axis (5.6.16): its x
+        // negated, seen from the top. The board model's bottom-side part at rotation zero is
+        // flipped about its X axis instead (`Placement`: its y negated). The two flips differ by
+        // half a turn about Z, so the model's rotation is `.CRot` + 180. (KiCad 10.0.8 writes its
+        // bottom-side parts at 90 and 150 degrees as `.CRot` -90 and -30.)
+        let rotation_deg = match side {
+            Side::Top => rotation,
+            Side::Bottom => normalized(rotation + 180.0),
+        };
+        let height = get(".CHgt").and_then(|text| {
+            let h = decimal(&text).map(|v| v * flash.unit);
+            match h {
+                Some(h) if h > 0.0 && h <= MAX_HEIGHT => {
+                    tally.heights += 1;
+                    Some(h)
+                }
+                _ => {
+                    tally.bad_height.push(format!("{designator} ({text})"));
+                    None
+                }
+            }
+        });
+        parts.push(Placement {
+            designator,
+            footprint: get(".CFtp").unwrap_or_default(),
+            at: flash.at,
+            rotation_deg,
+            side,
+            models: Vec::new(),
+            models_hidden: false,
+            source_kind: String::new(),
+            comment: get(".CVal").unwrap_or_default(),
+            // A component layer lists the parts to place.
+            fitted: true,
+            height,
+        });
+    }
+    parts
+}
+
+/// The notes for everything the component layers gave, after all of them were read into `parts`.
+pub(crate) fn notes(tally: &Tally, parts: &[Placement], notes: &mut Notes) {
+    if tally.files.is_empty() {
+        return;
+    }
+    notes.add(
+        Severity::Info,
+        format!(
+            "placed {} part(s) from the component layers {}, with no 3D models (a part whose \
+             pads make a package the package writer knows gets its standard body); the layers' \
+             outlines, pins and other objects are not part of the board model and were not read",
+            parts.len(),
+            listed(&tally.files)
+        ),
+    );
+    if !tally.without_designator.is_empty() {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "{} ComponentMain flash(es) without a .C (reference designator) were left out: {}",
+                tally.without_designator.len(),
+                listed(&tally.without_designator)
+            ),
+        );
+    }
+    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+    for p in parts {
+        *seen.entry(p.designator.as_str()).or_default() += 1;
+    }
+    let twice: Vec<String> = seen
+        .iter()
+        .filter(|(_, n)| **n > 1)
+        .map(|(d, n)| format!("{d} ({n} parts)"))
+        .collect();
+    if !twice.is_empty() {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "designator(s) given to more than one part, all placed; their pads cannot be told \
+                 apart, so they get no standard body: {}",
+                listed(&twice)
+            ),
+        );
+    }
+    if !tally.without_rotation.is_empty() {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "part(s) without a .CRot, placed at 0 degrees: {}",
+                listed(&tally.without_rotation)
+            ),
+        );
+    }
+    if !tally.bad_rotation.is_empty() {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "part(s) whose .CRot is not a decimal, placed at 0 degrees: {}",
+                listed(&tally.bad_rotation)
+            ),
+        );
+    }
+    if !tally.bad_height.is_empty() {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "part(s) whose .CHgt is not a height above 0 and up to {MAX_HEIGHT} mm, read \
+                 without a height: {}",
+                listed(&tally.bad_height)
+            ),
+        );
+    }
+    if tally.heights > 0 {
+        notes.add(
+            Severity::Info,
+            format!(
+                "{} part(s) have their height from .CHgt, used as the height of a part's \
+                 standard body, when it gets one",
+                tally.heights
+            ),
+        );
+    }
+    for (name, count) in &tally.unread {
+        notes.add(
+            Severity::Info,
+            format!("{name} on {count} part(s) was not read: the board model has no place for it"),
+        );
+    }
+    if tally.unread_more > 0 {
+        notes.add(
+            Severity::Info,
+            format!(
+                "{} more attribute(s) on parts, with names past the first {MAX_UNREAD_NAMES} \
+                 named above, were not read: the board model has no place for them",
+                tally.unread_more
+            ),
+        );
+    }
+}
+
+/// The pads [`pads`] took from one copper layer, and the parts that keep theirs as copper.
+#[derive(Default)]
+pub(crate) struct Taken {
+    /// Each pad by the index of the object it replaces.
+    pub pads: BTreeMap<usize, CopperItem>,
+    /// The parts with a `.P` object on the layer that cannot all be taken: all their pads stay
+    /// plain copper.
+    pub refused: Vec<String>,
+    /// The layer has more than [`MAX_PAD_CHECKS`] pad-against-clear-object comparisons: no pad
+    /// was taken.
+    pub over_limit: bool,
+}
+
+/// The notes for the pads that stayed plain copper: `refused` names parts, `over_limit` copper
+/// files.
+pub(crate) fn pad_notes(refused: &[String], over_limit: &[String], notes: &mut Notes) {
+    if !refused.is_empty() {
+        notes.add(
+            Severity::Info,
+            format!(
+                "part(s) whose pads on their copper layer are not all flashed SMD or BGA pads \
+                 that can be taken whole (a through-hole pad, a pad drawn as a region or a draw, \
+                 a pad with a hole, a pad a later clear object touches): all their pads stay \
+                 plain copper, so they get no standard body: {}",
+                listed(refused)
+            ),
+        );
+    }
+    if !over_limit.is_empty() {
+        notes.add(
+            Severity::Warning,
+            format!(
+                "more than {MAX_PAD_CHECKS} pad-against-clear-object checks on copper layer \
+                 file(s) {}: none of their pads became a part's own pad, so their parts get no \
+                 standard body",
+                listed(over_limit)
+            ),
+        );
+    }
+}
+
+/// The objects of a copper layer that become pads of the parts in `owners`. A part's objects
+/// with a `.P` naming it become its pads only when every one of them can: a flash of an SMD or
+/// BGA pad aperture (5.6.10), drawn dark outside blocks and step and repeat, whose areas have no
+/// holes, and that no clear object after it can touch. Otherwise all of them stay in the layer's
+/// copper, so a part never gets some of its pads and then the body of another package: a
+/// through-hole pad (`ComponentPad`) has its hole in the drill files, and without it it would
+/// look like an SMD pad.
+pub(crate) fn pads(file: &LayerFile, layer: usize, owners: &BTreeSet<String>) -> Taken {
+    let mut taken = Taken::default();
+    let mut refused: BTreeSet<&str> = file
+        .other_pads
+        .iter()
+        .map(|n| &**n)
+        .filter(|n| owners.contains(*n))
+        .collect();
+    let mut by_part: BTreeMap<&str, Vec<&PadFlash>> = BTreeMap::new();
+    for p in &file.pads {
+        if owners.contains(&*p.refdes) && !refused.contains(&*p.refdes) {
+            by_part.entry(&p.refdes).or_default().push(p);
+        }
+    }
+    let wanted: usize = by_part.values().map(Vec::len).sum();
+    let clear: Vec<(usize, Bounds)> = if wanted == 0 {
+        Vec::new()
+    } else {
+        file.objects
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| !o.dark)
+            .filter_map(|(i, o)| bounds(o).map(|b| (i, b)))
+            .collect()
+    };
+    if wanted.saturating_mul(clear.len()) > MAX_PAD_CHECKS {
+        taken.over_limit = true;
+        return taken;
+    }
+    for (part, list) in by_part {
+        let items: Option<Vec<(usize, CopperItem)>> = list
+            .iter()
+            .map(|p| pad(file, p, layer, &clear).map(|item| (p.object, item)))
+            .collect();
+        match items {
+            Some(items) => taken.pads.extend(items),
+            None => {
+                refused.insert(part);
+            }
+        }
+    }
+    taken.refused = refused.into_iter().map(str::to_string).collect();
+    taken
+}
+
+/// One pad flash as a pad of its own, or `None` when it cannot be one (see [`pads`]).
+fn pad(
+    file: &LayerFile,
+    p: &PadFlash,
+    layer: usize,
+    clear: &[(usize, Bounds)],
+) -> Option<CopperItem> {
+    let smd = p
+        .function
+        .as_ref()
+        .and_then(|f| f.first())
+        .is_some_and(|f| f == "SMDPad" || f == "BGAPad");
+    let object = file.objects.get(p.object)?;
+    let b = bounds(object)?;
+    let touched = clear.iter().any(|(j, cb)| *j > p.object && cb.overlaps(&b));
+    if !smd || !object.dark || touched || object.areas.iter().any(|a| !a.holes.is_empty()) {
+        return None;
+    }
+    Some(CopperItem::PolygonPad {
+        inner: Vec::new(),
+        layer,
+        at: Point {
+            x: p.at.x,
+            y: p.at.y,
+        },
+        shapes: object.areas.iter().map(|a| a.outer.clone()).collect(),
+        bottom: None,
+        hole: None,
+        plated: false,
+        owner: Some(p.refdes.to_string()),
+        // The mask is the mask layer's: the pad opens none of its own.
+        tented: [Some(true); 2],
+        mask_expansion: [None; 2],
+    })
+}
+
+fn bounds(o: &Object) -> Option<Bounds> {
+    o.areas
+        .iter()
+        .filter_map(crate::shape::Area::bounds)
+        .reduce(Bounds::join)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn layer(text: &str) -> LayerFile {
+        match crate::layer::read(text.as_bytes()) {
+            Ok(f) => f,
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    const HEAD: &str =
+        "%FSLAX46Y46*%\n%MOMM*%\n%TA.AperFunction,SMDPad,CuDef*%\n%ADD10C,1*%\n%TD*%\n";
+
+    #[test]
+    fn the_pad_check_limit_takes_no_pad_and_says_so() {
+        // 3200 pads of U9 against 3200 clear objects: more than MAX_PAD_CHECKS comparisons.
+        let n = 3200;
+        assert!(n * n > MAX_PAD_CHECKS);
+        let flashes = "X0Y0D03*\n".repeat(n);
+        let clear = "X50000000Y0D03*\n".repeat(n);
+        let f = layer(&format!(
+            "{HEAD}D10*\n%TO.P,U9,1*%\n{flashes}%TD*%\n%LPC*%\n{clear}M02*\n"
+        ));
+        let owners: BTreeSet<String> = ["U9".to_string()].into();
+        let taken = pads(&f, 0, &owners);
+        assert!(taken.over_limit && taken.pads.is_empty() && taken.refused.is_empty());
+        let mut notes = Notes::default();
+        pad_notes(&[], &["F_Cu.gtl".to_string()], &mut notes);
+        assert!(notes.list().iter().any(|n| n.severity == Severity::Warning
+            && n.message
+                .starts_with(&format!("more than {MAX_PAD_CHECKS} pad-against"))
+            && n.message.contains("F_Cu.gtl")));
+        // One pad fewer on each side is under the limit, and all are taken.
+        let flashes = "X0Y0D03*\n".repeat(n - 100);
+        let f = layer(&format!(
+            "{HEAD}D10*\n%TO.P,U9,1*%\n{flashes}%TD*%\n%LPC*%\n{clear}M02*\n"
+        ));
+        let taken = pads(&f, 0, &owners);
+        assert!(!taken.over_limit);
+        assert_eq!(taken.pads.len(), n - 100);
+    }
+
+    #[test]
+    fn a_part_gets_all_its_pads_or_none() {
+        // R1: two SMD pads. R2: an SMD pad and a region. R3: an SMD pad and a through-hole pad.
+        // R4: two SMD pads, one touched by a later clear object. R5 is not an owner.
+        let f = layer(&format!(
+            "{HEAD}%TA.AperFunction,ComponentPad*%\n%ADD11C,1.5*%\n%TD*%\nD10*\n\
+             %TO.P,R1,1*%\nX0Y0D03*\n%TO.P,R1,2*%\nX2000000Y0D03*\n\
+             %TO.P,R2,1*%\nX0Y10000000D03*\n%TO.P,R2,2*%\nG36*\nX2000000Y10000000D02*\n\
+             X3000000Y10000000D01*\nX3000000Y11000000D01*\nX2000000Y10000000D01*\nG37*\n\
+             %TO.P,R3,1*%\nX0Y20000000D03*\nD11*\n%TO.P,R3,2*%\nX2000000Y20000000D03*\nD10*\n\
+             %TO.P,R4,1*%\nX0Y30000000D03*\n%TO.P,R4,2*%\nX2000000Y30000000D03*\n\
+             %TO.P,R5,1*%\nX0Y40000000D03*\n%TD*%\n%LPC*%\nX2000000Y30500000D03*\nM02*\n"
+        ));
+        let owners: BTreeSet<String> = ["R1", "R2", "R3", "R4"].map(String::from).into();
+        let taken = pads(&f, 0, &owners);
+        let owned: Vec<String> = taken
+            .pads
+            .values()
+            .filter_map(|p| match p {
+                CopperItem::PolygonPad { owner, .. } => owner.clone(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(owned, ["R1", "R1"]);
+        assert_eq!(taken.refused, ["R2", "R3", "R4"]);
+        assert!(!taken.over_limit);
+        let mut notes = Notes::default();
+        pad_notes(&taken.refused, &[], &mut notes);
+        assert!(notes.list().iter().any(|n| n.severity == Severity::Info
+            && n.message.contains("all their pads stay plain copper")
+            && n.message.ends_with(": R2, R3, R4")));
+    }
+
+    #[test]
+    fn unread_attribute_names_are_bounded() {
+        // 100 parts, each with an attribute name of its own.
+        let mut text = String::from(
+            "%TF.FileFunction,Component,L1,Top*%\n%FSLAX46Y46*%\n%MOMM*%\n\
+             %TA.AperFunction,ComponentMain*%\n%ADD10C,0.3*%\n%TD*%\nD10*\n",
+        );
+        for i in 0..100 {
+            text.push_str(&format!("%TO.C,R{i}*%\n%TO.X{i},1*%\nX0Y0D03*\n%TD*%\n"));
+        }
+        text.push_str("M02*\n");
+        let mut tally = Tally::default();
+        let parts = read("pos.gbr", Side::Top, &layer(&text), &mut tally);
+        assert_eq!(parts.len(), 100);
+        assert_eq!(
+            (tally.unread.len(), tally.unread_more),
+            (MAX_UNREAD_NAMES, 36)
+        );
+        let mut list = Notes::default();
+        notes(&tally, &parts, &mut list);
+        let unread = list
+            .list()
+            .iter()
+            .filter(|n| n.message.contains("was not read"))
+            .count();
+        assert_eq!(unread, MAX_UNREAD_NAMES);
+        assert!(list
+            .list()
+            .iter()
+            .any(|n| n.message.starts_with("36 more attribute(s) on parts")));
+    }
+
+    #[test]
+    fn a_height_in_an_inch_file_is_in_mm() {
+        let f = layer(
+            "%TF.FileFunction,Component,L1,Top*%\n%FSLAX24Y24*%\n%MOIN*%\n\
+             %TA.AperFunction,ComponentMain*%\n%ADD10C,0.01*%\n%TD*%\nD10*\n\
+             %TO.C,R1*%\n%TO.CRot,0*%\n%TO.CHgt,0.05*%\nX10000Y20000D03*\nM02*\n",
+        );
+        let mut tally = Tally::default();
+        let parts = read("pos.gbr", Side::Top, &f, &mut tally);
+        assert_eq!(parts.len(), 1);
+        let h = parts[0].height.unwrap_or_default();
+        assert!((h - 1.27).abs() < 1e-9, "{h}");
+        assert!((parts[0].at.x - 25.4).abs() < 1e-9 && (parts[0].at.y - 50.8).abs() < 1e-9);
+    }
+
+    #[test]
+    fn decimals_and_angles() {
+        assert_eq!(decimal("-90"), Some(-90.0));
+        assert_eq!(decimal("+1.5"), Some(1.5));
+        assert_eq!(decimal(".5"), Some(0.5));
+        assert_eq!(decimal("1e3"), None);
+        assert_eq!(decimal("NaN"), None);
+        assert_eq!(decimal("1.2.3"), None);
+        assert_eq!(decimal("-"), None);
+        assert_eq!(normalized(-90.0 + 180.0), 90.0);
+        assert_eq!(normalized(-30.0 + 180.0), 150.0);
+        assert_eq!(normalized(90.0 + 180.0), -90.0);
+        assert_eq!(normalized(180.0), 180.0);
+    }
+}

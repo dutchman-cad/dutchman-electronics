@@ -1,0 +1,49 @@
+%TF.GenerationSoftware,KiCad,Pcbnew,10.0.8*%
+%TF.CreationDate,2026-11-29T00:00:00+00:00*%
+%TF.ProjectId,k10-oval-drills,00000000-0000-0000-0000-000000000000,rev?*%
+%TF.SameCoordinates,Original*%
+%TF.FileFunction,Component,L2,Bot*%
+%TF.FilePolarity,Positive*%
+%FSLAX46Y46*%
+G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*
+G04 Created by KiCad (PCBNEW 10.0.8) date 2026-11-29 00:00:00*
+%MOMM*%
+%LPD*%
+G01*
+G04 APERTURE LIST*
+%TA.AperFunction,ComponentMain*%
+%ADD10C,0.300000*%
+%TD*%
+%TA.AperFunction,ComponentOutline,Footprint*%
+%ADD11C,0.100000*%
+%TD*%
+%TA.AperFunction,ComponentPin*%
+%ADD12P,0.360000X4X0.000000*%
+%TD*%
+%TA.AperFunction,ComponentPin*%
+%ADD13C,0.100000*%
+%TD*%
+G04 APERTURE END LIST*
+D10*
+%TO.C,U2*%
+%TO.CFtp,Slots*%
+%TO.CLbN,test*%
+%TO.CMnt,Other*%
+%TO.CRot,-30*%
+X125000000Y-122000000D03*
+D11*
+X130513140Y-123450962D02*
+X126763140Y-129946152D01*
+X117843078Y-124796152D01*
+X121593078Y-118300962D01*
+X130513140Y-123450962D01*
+D12*
+%TO.P,U2,1*%
+X128464102Y-124000000D03*
+D13*
+%TO.P,U2,2*%
+X121535898Y-120000000D03*
+%TO.P,U2,3*%
+X122500000Y-126330127D03*
+%TD*%
+M02*
