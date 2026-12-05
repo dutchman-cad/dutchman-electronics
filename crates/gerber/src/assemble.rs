@@ -472,6 +472,9 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 None
             },
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
     }
     if !missing_copper.is_empty() {
@@ -489,6 +492,9 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         kind: LayerKind::Copper,
         side: None,
         position: None,
+        purpose: None,
+        pair: None,
+        counts: None,
     });
     stack(&mut board, count, job.map(|(_, j)| j), &mut notes);
     board.appearance = appearance(job.map(|(_, j)| j), &mut notes);
@@ -504,6 +510,9 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             kind: LayerKind::Outline,
             side: None,
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
     } else {
         notes.add(
@@ -638,6 +647,9 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                     kind: LayerKind::Silkscreen,
                     side: Some(*side),
                     position: None,
+                    purpose: None,
+                    pair: None,
+                    counts: None,
                 });
                 for a in areas {
                     board.graphics.push(Graphic::Area {
@@ -654,6 +666,9 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                     kind: LayerKind::SolderMask,
                     side: Some(*side),
                     position: None,
+                    purpose: None,
+                    pair: None,
+                    counts: None,
                 });
                 for a in areas {
                     board.mask_openings.push(MaskOpening {

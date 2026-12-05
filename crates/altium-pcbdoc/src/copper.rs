@@ -262,6 +262,10 @@ pub(crate) struct CopperLayers {
     pull_backs: std::collections::BTreeMap<String, f64>,
     /// For each layer byte, its mechanical layer kind, when `/Board6/Data` gives one.
     mech: Vec<Option<MechLayer>>,
+    /// For each layer byte, the other layer of its mechanical pair (`MECHPAIRnL1`/`L2`), typed
+    /// or not. The `layers` listing shows the pairs of typed layers only, as [`MechLayer`] keeps
+    /// them; `Board::layers` gets them all.
+    mech_pairs: Vec<Option<u8>>,
 }
 
 /// What a typed mechanical layer is for (`LAYERnMECHKIND`), and its pair.
@@ -409,6 +413,9 @@ impl CopperLayers {
                     },
                     side: if multi { None } else { side_of(name) },
                     position,
+                    purpose: None,
+                    pair: None,
+                    counts: None,
                 });
             }
         }
@@ -424,6 +431,7 @@ impl CopperLayers {
             let k: u8 = value?.trim().strip_prefix("MECHANICAL")?.parse().ok()?;
             (1..=MAX_MECHANICAL).contains(&k).then(|| 56 + k)
         };
+        let mut mech_pairs = vec![None; usize::from(MAX_LAYER_NUMBER) + 1];
         for i in 0..=usize::from(MAX_MECHANICAL) {
             let (Some(a), Some(b)) = (
                 mechanical(board.get(&format!("MECHPAIR{i}L1"))),
@@ -435,9 +443,13 @@ impl CopperLayers {
                 if let Some(Some(m)) = mech.get_mut(usize::from(this)) {
                     m.pair = Some(other);
                 }
+                if let Some(slot) = mech_pairs.get_mut(usize::from(this)) {
+                    *slot = Some(other);
+                }
             }
         }
         Self {
+            mech_pairs,
             layers,
             by_number,
             names,
@@ -467,6 +479,9 @@ impl CopperLayers {
                     kind: LayerKind::Other,
                     side: None,
                     position: None,
+                    purpose: None,
+                    pair: None,
+                    counts: None,
                 });
             }
         }
@@ -571,6 +586,9 @@ impl CopperLayers {
             kind: LayerKind::Silkscreen,
             side,
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
         Some(self.layers.len() - 1)
     }

@@ -8,7 +8,9 @@
 
 use std::collections::HashMap;
 
-use board_model::{copper_number, DrawnAs, LayerCounts, LayerKind, LayerListing};
+use board_model::{
+    copper_number, DrawnAs, Layer, LayerCounts, LayerKind, LayerListing, LayerPurpose,
+};
 
 use super::{read_layers, read_stack, Tally};
 use crate::sexpr::Node;
@@ -71,6 +73,59 @@ pub(crate) fn list(root: &Node) -> Vec<LayerListing> {
         });
     }
     listed
+}
+
+/// What a layer of KiCad's standard layer set is meant for, by its canonical name (KiCad's
+/// published file-format documentation names them): the courtyards, the fabrication layers (an
+/// assembly drawing), the adhesive layers (glue points), and the user drawing, comment and ECO
+/// layers and the margin, which have no purpose of the list and are [`LayerPurpose::Other`].
+/// `Dwgs.User` is a free drawing layer, not one for dimensions only, so it is "drawings".
+/// Copper, silkscreen, mask, paste, the outline and the numbered `User.N` layers have none.
+pub(crate) fn purpose(name: &str) -> Option<LayerPurpose> {
+    Some(match name {
+        "F.CrtYd" | "B.CrtYd" => LayerPurpose::Courtyard,
+        "F.Fab" | "B.Fab" => LayerPurpose::Assembly,
+        "F.Adhes" | "B.Adhes" => LayerPurpose::GluePoints,
+        "Dwgs.User" => LayerPurpose::Other("drawings".into()),
+        "Cmts.User" => LayerPurpose::Other("comments".into()),
+        "Eco1.User" => LayerPurpose::Other("eco 1".into()),
+        "Eco2.User" => LayerPurpose::Other("eco 2".into()),
+        "Margin" => LayerPurpose::Other("margin".into()),
+        _ => return None,
+    })
+}
+
+/// Completes the board's layers once everything is read: each layer of the table gets its object
+/// counts (as [`list`] counts them) and its [`purpose`], and a front layer with a purpose is
+/// paired with its back layer (`F.CrtYd` with `B.CrtYd`), the layer a flipped footprint's
+/// objects move to. Copper, silkscreen, mask and paste layers are not paired: their kind and side
+/// already say which face they are. KiCad's table holds every layer, so none is added.
+pub(crate) fn complete(layers: &mut [Layer], root: &Node) {
+    let listed = list(root);
+    for layer in layers.iter_mut() {
+        if let Some(entry) = listed.iter().find(|l| l.name == layer.name) {
+            layer.counts = Some(entry.counts);
+            layer.purpose = purpose(&layer.name);
+        }
+    }
+    let other_side = |name: &str| {
+        if let Some(rest) = name.strip_prefix("F.") {
+            Some(format!("B.{rest}"))
+        } else {
+            name.strip_prefix("B.").map(|rest| format!("F.{rest}"))
+        }
+    };
+    let pairs: Vec<Option<usize>> = layers
+        .iter()
+        .map(|layer| {
+            layer.purpose.as_ref()?;
+            let other = other_side(&layer.name)?;
+            layers.iter().position(|l| l.name == other)
+        })
+        .collect();
+    for (layer, pair) in layers.iter_mut().zip(pairs) {
+        layer.pair = pair;
+    }
 }
 
 /// The table's layers a `layer` or `layers` entry names: itself, or every layer a wildcard

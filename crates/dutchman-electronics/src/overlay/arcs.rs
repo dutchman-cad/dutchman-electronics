@@ -1417,6 +1417,9 @@ pub(super) mod tests {
                     kind: LayerKind::Copper,
                     side: Some(side),
                     position: None,
+                    purpose: None,
+                    pair: None,
+                    counts: None,
                 })
                 .collect(),
             ..Board::default()
