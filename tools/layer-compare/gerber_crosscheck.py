@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 import subprocess
 
@@ -57,7 +58,7 @@ def body_layers(package, reference):
     import geometry as g
     _, items = g.package_bodies(str(package))
     board = next(item for item in items if item['name'] == 'Board')
-    ref, _ = g.select_board(g.reference_bodies(str(reference)), board)
+    ref, _ = g.select_board(g.reference_bodies(str(reference), solids_only=True), board)
     rows = []
     for side, a, b in zip(('bottom', 'top'), g.board_caps(ref), g.board_caps(board)):
         haus, _ = g.edge_distances(a, b)
@@ -105,6 +106,29 @@ def measure(board, work):
         except Exception as error:
             result[key] = dict(board=board.stem, rows=[], error=str(error))
     result['exports'] = export_statistics(work / 'gerbers')
+    try:
+        gm = json.loads((work / 'gerber-package/manifest.json').read_text())
+        km = json.loads((work / 'kicad-package/manifest.json').read_text())
+        gl, kl = g.mod_layers(gm), g.mod_layers(km)
+        from shapely.ops import unary_union
+        result['silk_diagnostics'] = []
+        for side in ('top', 'bottom'):
+            def combined(groups, kind):
+                return unary_union([v['geom'] for key, v in groups.items()
+                                    if key[0] == kind and key[1] == side])
+            ref = combined(kl, 'silkscreen')
+            mod = combined(gl, 'silkscreen')
+            missing = ref.difference(mod)
+            mask = combined(gl, 'mask')
+            result['silk_diagnostics'].append(dict(side=side,
+                reference_mm2=ref.area, gerber_mm2=mod.area,
+                missing_mm2=missing.area,
+                missing_outside_mask_mm2=missing.difference(mask).area))
+        result['package_points'] = {kind: sum(len(a['outer']) + sum(map(len, a.get('holes', [])))
+            for o in gm.get('overlays', []) if o['kind'] == kind for a in o.get('areas', []))
+            for kind in ('copper', 'silkscreen')}
+    except Exception as error:
+        result['diagnostic_error'] = str(error)
     result['reader_notes'] = {}
     for name in ('gerber', 'kicad'):
         manifest = json.loads((work / f'{name}-package/manifest.json').read_text())
@@ -136,6 +160,14 @@ def write_report(output, report):
         text += f'\n## {title}\n\nLayer verdicts: {dict(counts)}.\n\n' + layers.table(results)
         import bodies
         text += '\n' + bodies.table(results)
+    text += '\n## Silkscreen clipping diagnostics\n\n'
+    text += '| board | side | reference mm² | Gerber package mm² | missing mm² | missing outside mask coating mm² |\n'
+    text += '|---|---|---:|---:|---:|---:|\n'
+    for result in report['results']:
+        for row in result.get('silk_diagnostics', []):
+            text += ('| ' + result['step']['board'] + ' | ' + row['side'] + ' | '
+                     + ' | '.join(f'{row[key]:.6f}' for key in ('reference_mm2', 'gerber_mm2',
+                         'missing_mm2', 'missing_outside_mask_mm2')) + ' |\n')
     text += '\n## Reader notes\n\n'
     for result in report['results']:
         for reader, notes in result.get('reader_notes', {}).items():
@@ -145,7 +177,7 @@ def write_report(output, report):
     (output / 'results.md').write_text(text)
 
 
-def run(module, output, cli='kicad-cli', selected=None):
+def run(module, output, cli='kicad-cli', selected=None, reuse_exports=None):
     boards, excluded = kicad_fixtures.discover()
     selected = DEFAULT_BOARDS if selected is None else selected
     unknown = set(selected) - {p.stem for p in boards}
@@ -153,8 +185,9 @@ def run(module, output, cli='kicad-cli', selected=None):
         raise ValueError(f'unknown or excluded fixtures: {sorted(unknown)}')
     boards = [p for p in boards if p.stem in selected]
     output.mkdir(parents=True, exist_ok=True)
-    version = subprocess.run([cli, '--version'], capture_output=True, text=True,
-                             check=True, timeout=60).stdout.strip()
+    version = (json.loads((reuse_exports / 'results.json').read_text())['kicad_version']
+               if reuse_exports else subprocess.run([cli, '--version'], capture_output=True, text=True,
+                             check=True, timeout=60).stdout.strip())
     if version != '10.0.8':
         raise ValueError(f'expected KiCad 10.0.8, got {version!r}')
     report = dict(kicad_version=version, module_sha256=hashlib.sha256(module.read_bytes()).hexdigest(),
@@ -167,8 +200,18 @@ def run(module, output, cli='kicad-cli', selected=None):
         try:
             if (work / 'gerbers').exists():
                 raise ValueError('Gerber output already exists; choose a fresh output directory')
-            for i, command in enumerate(export_commands(cli, board, work)):
-                execute(command, work, f'export-{i}', env)
+            if reuse_exports:
+                saved = reuse_exports / board.stem
+                for i in range(3):
+                    log = saved / f'export-{i}.json'
+                    if json.loads(log.read_text())['exit'] != 0:
+                        raise ValueError(f'saved export failed: {log}')
+                    shutil.copy2(log, work / log.name)
+                shutil.copytree(saved / 'gerbers', work / 'gerbers')
+                shutil.copy2(saved / 'reference.step', work / 'reference.step')
+            else:
+                for i, command in enumerate(export_commands(cli, board, work)):
+                    execute(command, work, f'export-{i}', env)
             jobs = sorted((work / 'gerbers').glob('*.gbrjob'))
             if len(jobs) != 1:
                 raise ValueError(f'expected one Gerber job file, found {len(jobs)}')
@@ -193,8 +236,9 @@ def main():
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--kicad-cli', default='kicad-cli')
     parser.add_argument('--board', action='append', dest='selected')
+    parser.add_argument('--reuse-exports', type=Path, help='reuse a recorded successful export run; rebuild both packages')
     args = parser.parse_args()
-    return run(args.module.resolve(), args.output.resolve(), args.kicad_cli, args.selected)
+    return run(args.module.resolve(), args.output.resolve(), args.kicad_cli, args.selected, args.reuse_exports)
 
 
 if __name__ == '__main__':

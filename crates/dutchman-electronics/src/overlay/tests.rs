@@ -3804,6 +3804,7 @@ fn pad_area(
         MAX_SOLID_FACES,
         false,
         true,
+        false,
         &SystemFonts::default(),
     );
     area(named(&list, "Finish top"))
@@ -5941,6 +5942,7 @@ fn kicad_table_text_on_mask_cuts_an_opening() {
             MAX_SOLID_FACES,
             kicad,
             false,
+            false,
             &SystemFonts::default(),
         )
         .0
@@ -6317,4 +6319,79 @@ fn kicad_touching_slots_keep_the_two_notch_ink_pieces() {
             assert!((actual - expected).abs() <= 0.01, "{bounds:?}");
         }
     }
+}
+
+#[test]
+fn gerber_mask_circle_keeps_fabrication_precision() {
+    let mut b = board(vec![], vec![]);
+    b.outline.outer = square(0.0, 0.0, 20.0, 20.0);
+    b.mask_openings.push(board_model::MaskOpening {
+        side: Side::Top,
+        contour: Contour {
+            segments: vec![
+                Segment::Arc {
+                    center: p(10.0, 10.0),
+                    radius: 3.0,
+                    start_deg: 0.0,
+                    end_deg: 180.0,
+                    clockwise: false,
+                },
+                Segment::Arc {
+                    center: p(10.0, 10.0),
+                    radius: 3.0,
+                    start_deg: 180.0,
+                    end_deg: 0.0,
+                    clockwise: false,
+                },
+            ],
+        },
+        holes: vec![],
+    });
+    let (list, _) = gerber_overlays(&b, &[], 1.6, "Board", Copper::Outer, Mask::Flat);
+    let expected = 400.0 - 9.0 * std::f64::consts::PI;
+    assert!((area(named(&list, "Solder mask top")) - expected).abs() < 0.01);
+}
+
+#[test]
+fn gerber_drills_cut_copper_and_laminate_without_replotting_mask_or_ink() {
+    let mut b = board(
+        vec![
+            CopperItem::PolygonPad {
+                layer: 2,
+                at: p(10.0, 10.0),
+                shapes: vec![],
+                bottom: None,
+                inner: vec![],
+                hole: Some(board_model::Hole::Round { diameter: 1.0 }),
+                plated: true,
+                owner: None,
+                tented: [Some(true); 2],
+                mask_expansion: [None; 2],
+            },
+            CopperItem::Region {
+                layer: 0,
+                contour: square(8.0, 8.0, 12.0, 12.0),
+                holes: vec![],
+            },
+        ],
+        vec![Graphic::Area {
+            layer: 3,
+            contour: square(9.8, 9.8, 10.2, 10.2),
+            holes: vec![],
+            owner: None,
+        }],
+    );
+    b.outline.outer = square(0.0, 0.0, 20.0, 20.0);
+    let (list, _) = gerber_overlays(&b, &[], 1.6, "Board", Copper::Outer, Mask::Flat);
+    assert!((area(named(&list, "Solder mask top")) - 400.0).abs() < 0.001);
+    assert!((area(named(&list, "Silkscreen top")) - 0.16).abs() < 0.001);
+    assert!(
+        (area(named(&list, "Copper top")) - (16.0 - std::f64::consts::PI / 4.0)).abs() < 0.002,
+        "copper={} laminate={}",
+        area(named(&list, "Copper top")),
+        area(named(&list, "Laminate top"))
+    );
+    assert!(
+        (area(named(&list, "Laminate top")) - (400.0 - std::f64::consts::PI / 4.0)).abs() < 0.002
+    );
 }

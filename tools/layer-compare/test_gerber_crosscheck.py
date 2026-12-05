@@ -75,9 +75,12 @@ class CrosscheckTests(unittest.TestCase):
     def test_substrate_caps_use_shared_tolerances_and_keep_body_checks(self):
         board = dict(name='Board')
         poly = types.SimpleNamespace(area=100)
+        def solids(path, *, solids_only=False):
+            self.assertTrue(solids_only)
+            return [board]
         fake = types.SimpleNamespace(
             package_bodies=lambda *args: ({}, [board]),
-            reference_bodies=lambda *args: [board],
+            reference_bodies=solids,
             select_board=lambda *args: (board, []),
             board_caps=lambda *args: (poly, poly),
             edge_distances=lambda *args: (.01, 0),
@@ -115,6 +118,28 @@ class CrosscheckTests(unittest.TestCase):
             self.assertEqual(result['step']['error'], 'bad STEP')
             self.assertNotIn('error', result['package'])
             self.assertEqual(result['reader_notes']['gerber'], [note])
+
+    def test_saved_exports_rebuild_packages_without_calling_exporter(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            saved = root / 'saved'
+            old = saved / 'bezier-step'
+            (old / 'gerbers').mkdir(parents=True)
+            (saved / 'results.json').write_text(json.dumps(dict(kicad_version='10.0.8')))
+            (old / 'gerbers/board.gbrjob').write_text('{}')
+            (old / 'reference.step').write_text('recorded reference')
+            for i in range(3):
+                (old / f'export-{i}.json').write_text(json.dumps(dict(exit=0)))
+            module = root / 'module'
+            module.write_bytes(b'module')
+            measured = {key: dict(board='bezier-step', rows=[]) for key in ('step', 'package')}
+            with patch.object(cross, 'execute') as execute, \
+                 patch.object(cross, 'measure', return_value=measured), \
+                 patch.object(cross.subprocess, 'run') as external:
+                self.assertEqual(cross.run(module, root / 'out', selected=['bezier-step'], reuse_exports=saved), 0)
+                external.assert_not_called()
+                self.assertEqual(execute.call_count, 2)
+            self.assertEqual((root / 'out/bezier-step/reference.step').read_text(), 'recorded reference')
 
     def test_missing_job_file_is_explicit(self):
         with tempfile.TemporaryDirectory() as folder:
