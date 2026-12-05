@@ -1,0 +1,198 @@
+//! `layers <file> [--board NAME] [--json]` as people and Dutchman run it, on CC0 test boards.
+
+use std::process::{Command, Output};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn command(args: &[&str]) -> Result<Output> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+        .env("DUTCHMAN_ELECTRONICS_KICAD", "none")
+        .env("DUTCHMAN_NO_DOWNLOADS", "1")
+        .args(args)
+        .output()?)
+}
+
+fn json(args: &[&str]) -> Result<(bool, serde_json::Value)> {
+    let out = command(args)?;
+    Ok((out.status.success(), serde_json::from_slice(&out.stdout)?))
+}
+
+fn fixture(path: &str) -> String {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(path)
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[cfg(feature = "altium")]
+#[test]
+fn altium_layers_as_json() -> Result<()> {
+    let board = fixture("altium-pcbdoc/tests/boards/mechanical-layers.PcbDoc");
+    let (ok, v) = json(&["layers", &board, "--json"])?;
+    assert!(ok, "{v}");
+    assert_eq!(v["schema"], "dutchman.module-layers/1");
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["format"], "altium_pcbdoc");
+    let layers = v["layers"].as_array().ok_or("no layers")?;
+    let mech = layers
+        .iter()
+        .find(|l| l["name"] == "Mechanical 1")
+        .ok_or("no Mechanical 1")?;
+    assert_eq!(
+        *mech,
+        serde_json::json!({
+            "name": "Mechanical 1",
+            "drawn_as": "left-out",
+            "side": null,
+            "kind": null,
+            "pair": null,
+            "user_name": null,
+            "counts": {"lines": 1, "arcs": 2, "areas": 0, "texts": 0, "pads": 0},
+        })
+    );
+    let top = layers
+        .iter()
+        .find(|l| l["name"] == "Top Overlay")
+        .ok_or("no Top Overlay")?;
+    assert_eq!(top["drawn_as"], "silkscreen-top");
+    assert_eq!(top["side"], "top");
+    Ok(())
+}
+
+#[cfg(feature = "altium")]
+#[test]
+fn altium_layers_for_people_one_line_each() -> Result<()> {
+    let board = fixture("altium-pcbdoc/tests/boards/mech-layer-kinds.PcbDoc");
+    let out = command(&["layers", &board])?;
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout)?;
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(
+        lines.first().is_some_and(|l| l.starts_with("LAYER")),
+        "{text}"
+    );
+    let (ok, v) = json(&["layers", &board, "--json"])?;
+    assert!(ok);
+    let listed = v["layers"].as_array().ok_or("no layers")?.len();
+    assert_eq!(lines.len(), listed + 1, "{text}");
+    let courtyard = lines
+        .iter()
+        .find(|l| l.starts_with("Top Courtyard "))
+        .ok_or("no Top Courtyard line")?;
+    let words: Vec<&str> = courtyard.split_whitespace().collect();
+    assert_eq!(
+        words,
+        [
+            "Top",
+            "Courtyard",
+            "left-out",
+            "top",
+            "4",
+            "0",
+            "0",
+            "0",
+            "0",
+            "courtyard,",
+            "pair",
+            "Bottom",
+            "Courtyard"
+        ]
+    );
+    // The columns line up: every line has its side column at the same place.
+    let at = |line: &str| line.find("DRAWN AS").or_else(|| line.find("left-out"));
+    assert_eq!(at(lines[0]), at(courtyard));
+    Ok(())
+}
+
+#[cfg(feature = "altium")]
+#[test]
+fn a_project_lists_its_board() -> Result<()> {
+    let project = fixture("altium-pcbdoc/tests/boards/all-features.PrjPcb");
+    let (ok, v) = json(&["layers", &project, "--json"])?;
+    assert!(ok, "{v}");
+    assert_eq!(v["format"], "altium_pcbdoc");
+    let (ok, v) = json(&["layers", &project, "--board", "no-such-board", "--json"])?;
+    assert!(!ok);
+    assert_eq!(v["ok"], false);
+    Ok(())
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_layers_as_json() -> Result<()> {
+    let board = fixture("kicad-pcb/tests/boards/k10-one-resistor.kicad_pcb");
+    let (ok, v) = json(&["layers", &board, "--json"])?;
+    assert!(ok, "{v}");
+    assert_eq!(v["format"], "kicad_pcb");
+    let silk = v["layers"]
+        .as_array()
+        .ok_or("no layers")?
+        .iter()
+        .find(|l| l["name"] == "F.SilkS")
+        .ok_or("no F.SilkS")?;
+    assert_eq!(silk["user_name"], "F.Silkscreen");
+    assert_eq!(silk["kind"], "user");
+    assert_eq!(silk["drawn_as"], "silkscreen-top");
+    Ok(())
+}
+
+#[cfg(feature = "gerber")]
+#[test]
+fn gerber_sets_are_refused_by_name() -> Result<()> {
+    let job = fixture("gerber/tests/boards/kicad-all-features/k10-all-features-job.gbrjob");
+    let (ok, v) = json(&["layers", &job, "--json"])?;
+    assert!(!ok);
+    assert_eq!(v["schema"], "dutchman.module-layers/1");
+    assert_eq!(v["ok"], false);
+    let error = v["error"].as_str().ok_or("no error")?;
+    assert!(error.contains("Gerber X2"), "{error}");
+    Ok(())
+}
+
+#[cfg(feature = "tscircuit")]
+#[test]
+fn tscircuit_boards_are_refused_by_name_without_a_build() -> Result<()> {
+    let board = fixture("tscircuit-json/tests/boards/components.circuit.json");
+    // A .tsx is refused before anything would build it, even when it does not exist.
+    for file in [board.as_str(), "no-such-board.tsx"] {
+        let out = command(&["layers", file])?;
+        assert!(!out.status.success());
+        let error = String::from_utf8(out.stderr)?;
+        assert!(error.contains("tscircuit"), "{file}: {error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn layers_usage_mistakes_exit_with_2() -> Result<()> {
+    for args in [
+        &["layers"][..],
+        &["layers", "a.PcbDoc", "b.PcbDoc"],
+        &["layers", "a.PcbDoc", "--frob"],
+        &["layers", "a.PcbDoc", "--board"],
+    ] {
+        let out = command(args)?;
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+    let (ok, v) = json(&["layers", "/no/such/board.PcbDoc", "--json"])?;
+    assert!(!ok);
+    assert_eq!(v["ok"], false);
+    Ok(())
+}
+
+#[cfg(all(feature = "altium", feature = "kicad"))]
+#[test]
+fn info_advertises_the_layers_command() -> Result<()> {
+    let (ok, v) = json(&["info", "--json"])?;
+    assert!(ok);
+    assert_eq!(v["interface"], 1);
+    let layers = &v["commands"]["layers"];
+    assert_eq!(layers["schema"], "dutchman.module-layers/1");
+    assert_eq!(layers["usage"], "layers <file> [--board NAME] --json");
+    assert_eq!(
+        layers["formats"],
+        serde_json::json!(["altium_pcbdoc", "kicad_pcb", "altium_prjpcb"])
+    );
+    Ok(())
+}

@@ -139,6 +139,83 @@ impl InputFormat for Altium {
         self.read_mapped(bytes, &board_model::LayerMap::default())
     }
 
+    fn lists_layers(&self) -> bool {
+        true
+    }
+
+    fn layers(&self, bytes: &[u8]) -> Result<Vec<board_model::LayerListing>, ReadError> {
+        use copper::layer_list::Tally;
+        let invalid = ReadError::Invalid;
+        list_streams(bytes)?;
+        let (bytes, _) = container::normalized(bytes);
+        let mut container = cfb::CompoundFile::open(Cursor::new(bytes.as_ref()))
+            .map_err(|e| ReadError::Invalid(e.to_string()))?;
+        let board6 = read_stream(&mut container, "/Board6/Data")?
+            .ok_or_else(|| ReadError::Invalid("no /Board6/Data stream".into()))?;
+        let record = board::board_record(&board6).map_err(invalid)?;
+        let layers = copper::CopperLayers::new(&record);
+        // Notes of the record walks are not shown: `layers` lists, `read` reports.
+        let mut notes = Vec::new();
+        let mut tally = Tally::default();
+        for (stream, kind, what) in [
+            (
+                "/Tracks6/Data",
+                0x04,
+                (|c| &mut c.lines) as fn(&mut board_model::LayerCounts) -> &mut usize,
+            ),
+            ("/Arcs6/Data", 0x01, |c| &mut c.arcs),
+            ("/Fills6/Data", 0x06, |c| &mut c.areas),
+        ] {
+            if let Some(data) = read_stream(&mut container, stream)? {
+                for body in copper::records(&data, kind, stream, &mut notes).map_err(invalid)? {
+                    if let Some(&layer) = body.first() {
+                        tally.add(layer, what);
+                    }
+                }
+            }
+        }
+        if let Some(data) = read_stream(&mut container, "/Regions6/Data")? {
+            let found = board::regions(&data, &[], &mut notes).map_err(invalid)?;
+            // A region with a PADINDEX is a custom pad's copper, counted with its pad.
+            for region in found.others.iter().filter(|r| r.pad_index.is_none()) {
+                tally.add(region.layer, |c| &mut c.areas);
+            }
+        }
+        if let Some(data) = read_stream(&mut container, "/Polygons6/Data")? {
+            // A split plane's region (`planes.rs`): LAYER=PLANEn is layer byte 38 + n.
+            for record in components::text_records(&data, "/Polygons6/Data").map_err(invalid)? {
+                let split = record.get("POLYGONTYPE").map(str::trim) == Some("Split Plane");
+                let layer = record
+                    .get("LAYER")
+                    .and_then(|l| l.trim().strip_prefix("PLANE"))
+                    .and_then(|n| n.parse::<u8>().ok())
+                    .and_then(|n| n.checked_add(38));
+                if let (true, Some(layer)) = (split, layer) {
+                    tally.add(layer, |c| &mut c.areas);
+                }
+            }
+        }
+        if let Some(data) = read_stream(&mut container, "/Pads6/Data")? {
+            for layer in copper::layer_list::pad_layers(&data).map_err(invalid)? {
+                tally.add(layer, |c| &mut c.pads);
+            }
+        }
+        if let Some(texts6) = read_stream(&mut container, "/Texts6/Data")? {
+            let components = match read_stream(&mut container, "/Components6/Data")? {
+                Some(data) => {
+                    let wide = read_stream(&mut container, "/WideStrings6/Data")?;
+                    components::read(&data, Some(&texts6), wide.as_deref(), &mut notes)
+                        .map_err(invalid)?
+                }
+                None => components::Components::default(),
+            };
+            for layer in texts::shown_layers(&texts6, &components).map_err(invalid)? {
+                tally.add(layer, |c| &mut c.texts);
+            }
+        }
+        Ok(layers.listing(&record, &tally))
+    }
+
     fn read_mapped(
         &self,
         bytes: &[u8],

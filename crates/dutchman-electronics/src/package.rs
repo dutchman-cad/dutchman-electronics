@@ -239,6 +239,42 @@ pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
     Ok(input)
 }
 
+/// What `layers` lists for a board file, or the board of an Altium project (`board` chooses
+/// one as `read --board` does): the format's id and every layer the file defines. A format that
+/// takes no `--layer` is refused by name; a `.tsx` is refused before it would be built.
+pub fn list_layers(
+    path: &Path,
+    board: Option<&str>,
+) -> Result<(&'static str, Vec<board_model::LayerListing>), String> {
+    let format_of = |path: &Path, head: &[u8]| {
+        let extension =
+            crate::extension_of(path).map(|e| if e == "tsx" { "circuit.json".into() } else { e });
+        crate::detect(head, extension.as_deref())
+            .ok_or_else(|| "not a board file this module reads".to_string())
+    };
+    if crate::extension_of(path).as_deref() == Some("tsx") {
+        let format = format_of(path, &[])?;
+        return format
+            .layers(&[])
+            .map(|l| (format.id(), l))
+            .map_err(|e| e.to_string());
+    }
+    let input = open(
+        path,
+        &Open {
+            board,
+            ..Open::default()
+        },
+    )?;
+    let head = input
+        .bytes
+        .get(..input.bytes.len().min(4096))
+        .unwrap_or_default();
+    let format = format_of(&input.path, head)?;
+    let listed = format.layers(&input.bytes).map_err(|e| e.to_string())?;
+    Ok((format.id(), listed))
+}
+
 /// Project data passed to the package, without learning format details here.
 type ProjectDetails = (Vec<(String, String)>, Vec<board_model::Variant>, Vec<Value>);
 

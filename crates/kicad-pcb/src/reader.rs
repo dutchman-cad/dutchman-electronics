@@ -25,6 +25,8 @@ use crate::padshape;
 use crate::sexpr::Node;
 use crate::text_vars::{Fields, Resolver, Scope, Variables};
 
+pub(crate) mod layer_list;
+
 /// The name the model gives the one layer that through-hole pads sit on.
 const ALL_COPPER: &str = "*.Cu";
 

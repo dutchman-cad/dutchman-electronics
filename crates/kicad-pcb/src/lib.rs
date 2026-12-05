@@ -83,6 +83,17 @@ impl InputFormat for KiCad {
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         read_with(bytes, &Variables::default())
     }
+
+    fn lists_layers(&self) -> bool {
+        true
+    }
+
+    fn layers(&self, bytes: &[u8]) -> Result<Vec<board_model::LayerListing>, ReadError> {
+        match parse(bytes)? {
+            Parsed::Board(root) => Ok(reader::layer_list::list(&root)),
+            Parsed::Unsupported(message) => Err(ReadError::NotYet(message)),
+        }
+    }
 }
 
 /// Reads a board file like [`KiCad`]'s `read`, filling in its texts' text variables with what
@@ -112,6 +123,27 @@ fn read_for_display(
     step: bool,
     mapping: &board_model::LayerMap,
 ) -> Result<ReadOutcome, ReadError> {
+    match parse(bytes)? {
+        Parsed::Board(root) => reader::read(root, variables, step, mapping),
+        // The command line reports a Dropped note on an empty board as the reason.
+        Parsed::Unsupported(message) => Ok(ReadOutcome {
+            notes: vec![board_model::Note {
+                severity: board_model::Severity::Dropped,
+                message,
+            }],
+            ..ReadOutcome::default()
+        }),
+    }
+}
+
+/// A parsed board file, or why its version is not read.
+enum Parsed {
+    Board(sexpr::Node),
+    Unsupported(String),
+}
+
+/// Parses a board file and checks its version header.
+fn parse(bytes: &[u8]) -> Result<Parsed, ReadError> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(ReadError::TooLarge { bytes: bytes.len() });
     }
@@ -137,18 +169,11 @@ fn read_for_display(
         ));
     }
     if !supported {
-        // The command line reports a Dropped note on an empty board as the reason.
-        return Ok(ReadOutcome {
-            notes: vec![board_model::Note {
-                severity: board_model::Severity::Dropped,
-                message: format!(
-                    "This board's KiCad file version {version} is outside what we read (20211014 through 20260206, KiCad 6 to 10). Open it in KiCad 6 to 10, save it, and convert again."
-                ),
-            }],
-            ..ReadOutcome::default()
-        });
+        return Ok(Parsed::Unsupported(format!(
+            "This board's KiCad file version {version} is outside what we read (20211014 through 20260206, KiCad 6 to 10). Open it in KiCad 6 to 10, save it, and convert again."
+        )));
     }
-    reader::read(root, variables, step, mapping)
+    Ok(Parsed::Board(root))
 }
 
 #[cfg(test)]

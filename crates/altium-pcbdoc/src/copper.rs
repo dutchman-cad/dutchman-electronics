@@ -152,6 +152,8 @@ use board_model::{
     Side, StackPosition,
 };
 
+pub(crate) mod layer_list;
+
 use crate::board::{OtherRegion, Properties};
 use crate::components::Components;
 
@@ -1637,7 +1639,7 @@ fn angle(data: &[u8], at: usize) -> Result<Option<f64>, String> {
 }
 
 /// Splits a stream of `[type byte][u32 length][body]` records into bodies.
-fn records<'a>(
+pub(crate) fn records<'a>(
     data: &'a [u8],
     expected: u8,
     stream: &str,

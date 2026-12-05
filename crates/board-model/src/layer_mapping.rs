@@ -56,18 +56,7 @@ impl LayerMap {
                 .ok_or_else(|| ReadError::Invalid("missing mapped layer".into()))?;
             let mut target = original.clone();
             if let Some(copper) = role.strip_prefix("copper-") {
-                let mut candidates: Vec<_> = layers
-                    .iter()
-                    .filter(|l| {
-                        matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
-                            && l.position.is_some()
-                    })
-                    .collect();
-                candidates.sort_by(|a, b| {
-                    a.position
-                        .map_or(0.0, |p| p.depth)
-                        .total_cmp(&b.position.map_or(0.0, |p| p.depth))
-                });
+                let candidates = crate::layer_list::copper_stack(layers);
                 let found = match copper.parse::<usize>() {
                     Ok(n) => n.checked_sub(1).and_then(|i| candidates.get(i).copied()),
                     Err(_) => layers.iter().find(|l| {

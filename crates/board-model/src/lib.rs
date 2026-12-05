@@ -11,9 +11,11 @@
 //!
 //! All lengths are millimeters, all angles degrees, counter-clockwise, Y up.
 
+mod layer_list;
 mod layer_mapping;
 mod mask_opening;
 mod pad_mapping;
+pub use layer_list::{copper_number, copper_stack, DrawnAs, LayerCounts, LayerListing};
 pub use layer_mapping::LayerMap;
 pub use pad_mapping::map_pad_roles;
 
@@ -1014,6 +1016,18 @@ pub trait InputFormat {
             return Err(ReadError::NotYet("layer mapping for this format".into()));
         }
         self.read(bytes)
+    }
+    /// Whether [`Self::layers`] lists this format's layers.
+    fn lists_layers(&self) -> bool {
+        false
+    }
+    /// Lists every layer the file defines, with its name as [`LayerMap`] takes it, what
+    /// [`Self::read`] draws it as, and how many objects lie on it, without reading their geometry.
+    fn layers(&self, _bytes: &[u8]) -> Result<Vec<LayerListing>, ReadError> {
+        Err(ReadError::NotYet(format!(
+            "listing the layers of {}: read takes no --layer for this format",
+            self.name()
+        )))
     }
     /// This format's checksum of a model file, to compare with a linked model's
     /// [`ModelSource::External`] `checksum`. `None` for a format that keeps none.
