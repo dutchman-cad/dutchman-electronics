@@ -126,11 +126,14 @@ pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
     let layers: Vec<Value> = listed
         .iter()
         .map(|l| {
-            json!({
+            // A Gerber set's files have no layer type; the listing carries where each role
+            // came from (`attribute`, `job file` or `file name`) in `role_source` instead.
+            let gerber = format == "gerber_x2";
+            let mut row = json!({
                 "name": l.name,
                 "drawn_as": l.drawn_as.name(),
                 "side": side(l.side),
-                "kind": l.kind,
+                "kind": if gerber { None } else { l.kind.as_deref() },
                 "pair": l.pair,
                 "user_name": l.user_name,
                 "purpose": l.purpose.as_ref().and_then(board_model::LayerPurpose::key),
@@ -141,7 +144,13 @@ pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
                     "texts": l.counts.texts,
                     "pads": l.counts.pads,
                 },
-            })
+            });
+            if gerber {
+                if let Some(map) = row.as_object_mut() {
+                    map.insert("role_source".into(), json!(l.kind));
+                }
+            }
+            row
         })
         .collect();
     json!({

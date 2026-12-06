@@ -141,14 +141,34 @@ fn kicad_layers_as_json() -> Result<()> {
 
 #[cfg(feature = "gerber")]
 #[test]
-fn gerber_sets_are_refused_by_name() -> Result<()> {
+fn gerber_sets_list_each_file_and_where_its_role_came_from() -> Result<()> {
     let job = fixture("gerber/tests/boards/kicad-all-features/k10-all-features-job.gbrjob");
     let (ok, v) = json(&["layers", &job, "--json"])?;
-    assert!(!ok);
+    assert!(ok, "{v}");
     assert_eq!(v["schema"], "dutchman.module-layers/1");
-    assert_eq!(v["ok"], false);
-    let error = v["error"].as_str().ok_or("no error")?;
-    assert!(error.contains("Gerber X2"), "{error}");
+    assert_eq!(v["format"], "gerber_x2");
+    let layers = v["layers"].as_array().ok_or("no layers")?;
+    let top = layers
+        .iter()
+        .find(|l| l["name"] == "k10-all-features-F_Cu.gtl")
+        .ok_or("no F_Cu")?;
+    assert_eq!(top["drawn_as"], "copper-1");
+    assert_eq!(top["side"], "top");
+    assert_eq!(top["kind"], serde_json::Value::Null);
+    assert_eq!(top["role_source"], "attribute");
+    let plain = fixture("gerber/tests/boards/kicad-all-features-plain/k10-all-features-F_Cu.gtl");
+    let (ok, v) = json(&["layers", &plain, "--json"])?;
+    assert!(ok, "{v}");
+    let layers = v["layers"].as_array().ok_or("no layers")?;
+    let bottom = layers
+        .iter()
+        .find(|l| l["name"] == "k10-all-features-B_Cu.gbl")
+        .ok_or("no B_Cu")?;
+    assert_eq!(bottom["drawn_as"], "copper-4");
+    assert_eq!(bottom["role_source"], "file name");
+    assert!(layers
+        .iter()
+        .all(|l| !l["name"].as_str().is_some_and(|n| n.ends_with(".drl"))));
     Ok(())
 }
 

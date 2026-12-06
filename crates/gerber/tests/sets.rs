@@ -859,3 +859,64 @@ fn mixed_drill_tools_reach_the_board_and_unknown_tools_are_not_guessed() {
     assert!(holes.iter().any(|(_, _, plated)| !plated));
     assert!(has_note(&out, Severity::Warning, "its tool does not say"));
 }
+
+#[test]
+fn plain_names_and_attribute_precedence() {
+    let files = folder("kicad-all-features-plain");
+    let entry = "k10-all-features-F_Cu.gtl";
+    let plain = read_set(entry, &files).expect("plain set");
+    let mut x2_files = folder("kicad-all-features");
+    x2_files.retain(|f| !f.name.ends_with("-pos.gbr"));
+    let x2 = read_set(entry, &x2_files).expect("X2 set");
+    assert_eq!(plain.board.outline, x2.board.outline);
+    let regions = |out: &ReadOutcome| {
+        out.board
+            .copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::Region { .. }))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(regions(&plain), regions(&x2));
+    assert_eq!(plain.board.graphics, x2.board.graphics);
+    assert_eq!(plain.board.mask_openings, x2.board.mask_openings);
+    let listings = gerber::set_layers(&files).expect("list");
+    let note = plain
+        .notes
+        .iter()
+        .find(|n| n.message.contains("role from file name"))
+        .expect("note");
+    for l in &listings {
+        if l.kind.as_deref() == Some("file name") {
+            assert!(note.message.contains(&l.name));
+        }
+    }
+    let mut mixed = files.clone();
+    let top = mixed.iter_mut().find(|f| f.name == entry).expect("top");
+    top.bytes
+        .splice(0..0, b"%TF.FileFunction,Copper,L1,Top*%\n".iter().copied());
+    let listed = gerber::set_layers(&mixed).expect("mixed");
+    assert_eq!(
+        listed
+            .iter()
+            .find(|l| l.name == entry)
+            .expect("top")
+            .kind
+            .as_deref(),
+        Some("attribute")
+    );
+    let mut mapping = board_model::LayerMap::default();
+    mapping
+        .push("k10-all-features-F_Silkscreen.gto=none")
+        .expect("mapping");
+    let mapped = gerber::read_set_mapped(entry, &files, &mapping).expect("mapped");
+    assert!(mapped.board.graphics.len() < plain.board.graphics.len());
+    let mut unknown = files.clone();
+    unknown
+        .iter_mut()
+        .find(|f| f.name.ends_with("F_Silkscreen.gto"))
+        .expect("legend")
+        .name = "unknown.gbr".into();
+    let out = read_set(entry, &unknown).expect("unknown");
+    assert!(out.notes.iter().any(|n| n.message.contains("unknown.gbr")));
+}
