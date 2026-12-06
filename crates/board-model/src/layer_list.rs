@@ -1,8 +1,9 @@
 //! A board's own layers as the `layers` command lists them: each layer's name as a layer
 //! mapping takes it, what the reader draws it as without a mapping, and how many objects lie on
-//! it. Listing reads no geometry into the board model; [`crate::Board::layers`] is unchanged.
+//! it. Listing reads no geometry into the board model. `read` gives each of these layers the
+//! same [`LayerCounts`] in [`crate::Layer::counts`].
 
-use crate::{Layer, LayerKind, Side};
+use crate::{Layer, LayerKind, LayerPurpose, Side};
 
 /// What the reader draws a layer as when no layer mapping is given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +88,9 @@ pub struct LayerListing {
     pub pair: Option<String>,
     /// The name the user gave it, when the file keeps one apart from `name` (KiCad).
     pub user_name: Option<String>,
+    /// What the layer is meant for, as [`crate::Layer::purpose`] gives it in `read`; a
+    /// `purpose:` layer mapping names it with [`LayerPurpose::key`] and the side.
+    pub purpose: Option<LayerPurpose>,
     pub counts: LayerCounts,
 }
 
@@ -128,6 +132,9 @@ mod tests {
                 depth,
                 thickness: 0.035,
             }),
+            purpose: None,
+            pair: None,
+            counts: None,
         };
         let layers = [
             layer("Bottom", Some(1.5)),

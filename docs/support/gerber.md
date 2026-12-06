@@ -1,7 +1,7 @@
 # Gerber support
 
 We read a board's fab outputs, from one folder or from a ZIP of them, as listed in
-[our format table](../../README.md#formats): Gerber X2 layer files, the Gerber job file when
+[our format table](../../README.md#formats): plain RS-274X and Gerber X2 layer files, the Gerber job file when
 there is one, Excellon (XNC) drill files, and Gerber X3 component layers. See the
 [label definitions](README.md). Everything the reader knows comes from Ucamco's published
 specifications and from our own exports; the [sources page][sources] says which section gave
@@ -18,9 +18,11 @@ Designer 26.12.2). That comparison is not a guarantee for an untested set.
 | Component outlines, pins and embedded-component layers | Noted and left out | They are not placements; a note says so. |
 | Plain pick-and-place files (`.pos`, `.csv`) | Not read | They have no published specification. |
 | Paste, drill maps and drawings | Noted and left out | Not part of the board model. |
-| Layer list and layer mapping (`layers`, `--layer`) | Not read | A Gerber set takes no `--layer` mapping, so `layers` refuses it with an error naming the format. |
+| Layer list and layer mapping (`layers`, `--layer`) | Read exactly | We list file names, roles, sides and role sources; `--layer FILE=ROLE` overrides an artwork role. The board model's layers are the copper, silkscreen, mask and profile files the set draws; none has a purpose, a pair or counts (no file role the reader keeps is a courtyard, assembly or other mechanical purpose). |
 
 [sources]: ../gerber-sources.md
 [cross]: ../../crates/dutchman-electronics/tests/gerber_cross_check.rs
 [sets]: ../../crates/gerber/tests/sets.rs
 [placements]: ../../crates/dutchman-electronics/tests/gerber_cross_check.rs
+
+Without attributes or a job-file role, we recognize the KiCad names documented on the [sources page][sources]. One Degraded note names every fallback; unknown files are left out with a note. Without a stack we retain the even-spacing note. Altium `.GPn` files have no filename fallback and are left out with a note.

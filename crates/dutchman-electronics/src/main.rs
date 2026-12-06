@@ -479,6 +479,9 @@ fn layers_table(listed: &[board_model::LayerListing]) -> Vec<String> {
             if let Some(user) = &l.user_name {
                 about.push(format!("\"{user}\""));
             }
+            if let Some(source) = board_model::purpose_source_of(l.purpose.as_ref(), l.side) {
+                about.push(source);
+            }
             [
                 l.name.clone(),
                 l.drawn_as.name(),
@@ -860,7 +863,7 @@ mod layer_file_tests {
 #[cfg(test)]
 mod layers_command_tests {
     use super::*;
-    use board_model::{DrawnAs, LayerCounts, LayerListing, Side};
+    use board_model::{DrawnAs, LayerCounts, LayerListing, LayerPurpose, Side};
 
     #[test]
     fn layers_takes_a_file_a_board_and_json_in_any_order() {
@@ -893,6 +896,7 @@ mod layers_command_tests {
                 kind: Some("courtyard".into()),
                 pair: Some("Bottom Courtyard".into()),
                 user_name: None,
+                purpose: Some(LayerPurpose::Courtyard),
                 counts: LayerCounts {
                     lines: 12,
                     ..LayerCounts::default()
@@ -905,6 +909,7 @@ mod layers_command_tests {
                 kind: Some("user".into()),
                 pair: None,
                 user_name: Some("F.Silkscreen".into()),
+                purpose: None,
                 counts: LayerCounts::default(),
             },
         ];
@@ -913,7 +918,7 @@ mod layers_command_tests {
             lines,
             [
                 "LAYER          DRAWN AS        SIDE  LINES  ARCS  AREAS  TEXTS  PADS  KIND",
-                "Top Courtyard  left-out        top      12     0      0      0     0  courtyard, pair Bottom Courtyard",
+                "Top Courtyard  left-out        top      12     0      0      0     0  courtyard, pair Bottom Courtyard, purpose:CourtyardTop",
                 "F.SilkS        silkscreen-top  top       0     0      0      0     0  user, \"F.Silkscreen\"",
             ]
         );

@@ -33,8 +33,16 @@ class ClassifyTests(unittest.TestCase):
         keys = [('copper', 'inner', 3), ('copper', 'inner', 2)]
         self.assertEqual(ag.inner_index(keys), {keys[1]: 1, keys[0]: 2})
 
+    def test_single_references_use_current_boards(self):
+        self.assertEqual(ag.SINGLES, (
+            ('plane-polygon-connect', 'plane-polygon-connect.GP1', ('copper', 'inner', 1)),
+            ('text-frames', 'text-frames_Legend_Top.gbr', None),
+            ('text-frames-2', 'text-frames-2_Legend_Top.gbr', None),
+            ('text-frames-3', 'text-frames-3_Legend_Top.gbr', None),
+        ))
+
     def test_single_references_and_table(self):
-        for _, name, _, _ in ag.SINGLES:
+        for _, name, _ in ag.SINGLES:
             self.assertTrue((ag.SINGLE / name).is_file(), name)
         text = ag.table([dict(board='b', reference='r', layer='copper top', result='FAIL',
                               ref_area=1., mod_area=2., area_diff_pct=100., hausdorff_mm=None)])

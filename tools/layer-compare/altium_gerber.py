@@ -14,25 +14,20 @@ import subprocess
 
 import gerber_planar
 import cutout_pullback
+import slot_end
 
 ROOT = Path(__file__).resolve().parents[2]
 BOARDS = ROOT / 'crates/altium-pcbdoc/tests/boards'
 GERBER_SET = ROOT / 'crates/gerber/tests/boards/altium-all-features'
 SINGLE = ROOT / 'crates/altium-pcbdoc/tests/gerber'
-# Pads added to all-features after its .GP1/.GP2 planes were exported (step 15 in
-# the boards' README): OCT, RND and SQH. We also measure with these windows removed.
-LATER_PADS = ((28.3, 8.7), (34.1, 6.7), (39.6, 4.9))
-LATER_PAD_RADIUS = 2.0
-# Single-layer references: (board, file, layer for files without a FileFunction,
-# centers of pads added after the export). Plain Gerber files carry no X2 layer
-# attribute, so their layer is the one the folder's README states.
+# Single-layer references: (board, file, layer for files without a FileFunction).
+# Plain Gerber files carry no X2 layer attribute, so their layer is the one the
+# folder's README states.
 SINGLES = (
-    ('all-features', 'all-features.GP1', ('copper', 'inner', 1), LATER_PADS),
-    ('all-features', 'all-features.GP2', ('copper', 'inner', 2), LATER_PADS),
-    ('plane-polygon-connect', 'plane-polygon-connect.GP1', ('copper', 'inner', 1), ()),
-    ('text-frames', 'text-frames_Legend_Top.gbr', None, ()),
-    ('text-frames-2', 'text-frames-2_Legend_Top.gbr', None, ()),
-    ('text-frames-3', 'text-frames-3_Legend_Top.gbr', None, ()),
+    ('plane-polygon-connect', 'plane-polygon-connect.GP1', ('copper', 'inner', 1)),
+    ('text-frames', 'text-frames_Legend_Top.gbr', None),
+    ('text-frames-2', 'text-frames-2_Legend_Top.gbr', None),
+    ('text-frames-3', 'text-frames-3_Legend_Top.gbr', None),
 )
 # Ink area below this, in mm2, is numerical noise rather than ink left out.
 OMITTED_NOISE = 1e-6
@@ -273,9 +268,7 @@ def measure_set(module, output, rows, notes):
 def measure_singles(module, output, rows):
     """We compare the single-layer references, clipped to the package's drilled cap."""
     import geometry as g
-    from shapely.geometry import Point
-    from shapely.ops import unary_union
-    for board, name, declared, later in SINGLES:
+    for board, name, declared in SINGLES:
         text = (SINGLE / name).read_text(encoding='utf-8')
         attributes = gerber_planar.file_attributes(text)
         if 'FileFunction' in attributes:
@@ -292,12 +285,6 @@ def measure_singles(module, output, rows):
                          attributes.get('FilePolarity', 'Positive'), domain)
         row, a, b = compare(shape, package.get(key), domain, g.edge_distances)
         finish_row(rows, label(key), board, name, row, a, b, output, g.edge_distances)
-        if later:
-            windows = unary_union([Point(c).buffer(LATER_PAD_RADIUS) for c in later])
-            row, a, b = compare(shape, package.get(key), domain.difference(windows),
-                                g.edge_distances)
-            finish_row(rows, label(key) + ' outside later pads', board, name, row, a, b, output,
-                       g.edge_distances)
 
 
 def number(value, digits=6):
@@ -330,7 +317,9 @@ def run(module, output):
             errors.append(f'{type(error).__name__}: {error}')
             print('ERROR ' + errors[-1], flush=True)
     report = dict(module_sha256=hashlib.sha256(module.read_bytes()).hexdigest(),
-                  notes=notes, errors=errors, rows=rows, cutout_pullback=measurements)
+                  notes=notes, errors=errors, rows=rows, cutout_pullback=measurements,
+                  slot_end={path.name: slot_end.measure(path.read_text())
+                            for path in sorted(GERBER_SET.glob("*Copper_Plane*.gbr"))})
     (output / 'results.json').write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
     text = ('# Altium Gerber X2 layer comparison\n\nPASS requires net area difference '
             '≤ 0.5% and boundary Hausdorff ≤ 0.01 mm. STATED: those limits hold, '

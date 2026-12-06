@@ -397,6 +397,9 @@ impl Reader {
                 side,
                 // tscircuit gives no stack-up (copper thickness, layer depth) in Circuit JSON.
                 position: None,
+                purpose: None,
+                pair: None,
+                counts: None,
             });
         };
         add_layer("top".into(), LayerKind::Copper, Some(Side::Top));
@@ -412,6 +415,9 @@ impl Reader {
             kind: LayerKind::Silkscreen,
             side: Some(Side::Top),
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
         let silk_bottom = layers.len();
         layers.push(Layer {
@@ -419,6 +425,9 @@ impl Reader {
             kind: LayerKind::Silkscreen,
             side: Some(Side::Bottom),
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
         let multi = layers.len();
         layers.push(Layer {
@@ -426,6 +435,9 @@ impl Reader {
             kind: LayerKind::Copper,
             side: None,
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
         let copper_thickness = 0.035;
         if board.get("copper_weight").is_some() {

@@ -272,6 +272,9 @@ mod tests {
             kind: LayerKind::Copper,
             side,
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         };
         let original = vec![layer("top", Some(Side::Top)), layer("all", None)];
         let mut layers = original.clone();

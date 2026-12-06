@@ -283,6 +283,9 @@ mod tests {
             kind,
             side: Some(Side::Top),
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         };
         Board {
             layers: vec![
