@@ -218,7 +218,8 @@ pub fn set_layers(files: &[SetFile]) -> Result<Vec<board_model::LayerListing>, R
         .iter()
         .find(|f| assemble::looks(&f.bytes) == assemble::Looks::Job)
         .map(|f| job::read(&f.bytes))
-        .transpose()?;
+        .transpose()
+        .map_err(ReadError::Invalid)?;
     let bottom = files
         .iter()
         .filter_map(|f| assemble::filename_function(&f.name))
@@ -233,7 +234,8 @@ pub fn set_layers(files: &[SetFile]) -> Result<Vec<board_model::LayerListing>, R
     let mut result = Vec::new();
     for f in files {
         let (function, source) = if assemble::looks(&f.bytes) == assemble::Looks::Layer {
-            let l = layer::read(&f.bytes)?;
+            let l = layer::read(&f.bytes)
+                .map_err(|e| ReadError::Invalid(format!("{}: {e}", f.name)))?;
             if let Some(function) = l.function {
                 (Some(function), "attribute")
             } else if let Some(j) = job.as_ref().and_then(|j| {

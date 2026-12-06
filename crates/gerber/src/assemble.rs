@@ -349,7 +349,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
     }
     if !named.is_empty() {
         notes.add(
-            Severity::Degraded,
+            Severity::Warning,
             format!("role from file name, no X2 attribute: {}", names(&named)),
         );
     }
