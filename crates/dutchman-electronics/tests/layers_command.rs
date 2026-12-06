@@ -253,6 +253,7 @@ fn unknown_drills_are_listed_for_mapping() -> Result<()> {
     assert_eq!(drills.len(), 3);
     for drill in drills {
         assert_eq!(drill["drawn_as"], "left-out");
+        assert_eq!(drill["kind"], "drill");
         assert!(drill["role_source"].is_null());
     }
     std::fs::remove_dir_all(dir)?;

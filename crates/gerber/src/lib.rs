@@ -210,7 +210,7 @@ pub fn set_layers_mapped(
                     name: f.name.clone(),
                     drawn_as: DrawnAs::LeftOut,
                     side: None,
-                    kind: None,
+                    kind: Some("drill".into()),
                     pair: None,
                     user_name: None,
                     purpose: None,

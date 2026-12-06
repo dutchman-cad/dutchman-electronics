@@ -955,10 +955,13 @@ fn unknown_drills_can_be_mapped_and_roles_match_file_types() {
         listed.iter().filter(|l| l.name.ends_with(".drl")).count(),
         3
     );
-    assert!(listed
-        .iter()
-        .filter(|l| l.name.ends_with(".drl"))
-        .all(|l| l.drawn_as == board_model::DrawnAs::LeftOut && l.kind.is_none()));
+    assert!(
+        listed
+            .iter()
+            .filter(|l| l.name.ends_with(".drl"))
+            .all(|l| l.drawn_as == board_model::DrawnAs::LeftOut
+                && l.kind.as_deref() == Some("drill"))
+    );
     gerber::read_set_mapped(entry, &files, &map).unwrap();
     // Compare an all-plated file alone: stripping attributes also removes its span
     // and via classification, but preserves each hole's position, size and plating.
