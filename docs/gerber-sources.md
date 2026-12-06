@@ -154,5 +154,47 @@ export's X2 mask files state `.FilePolarity,Negative`, and with the attribute re
 image is unchanged, so the openings read the same as from the X2 set.
 
 Attributes take precedence, followed by job-file roles, then names. We do not infer
-Altium `.GP<n>` plane roles from names; these files remain left out with a note.
+Altium `.GP<n>` plane roles from names; the layer-comment fallback below can identify them.
 No existing fixture or package hash changes: this is a new fixture.
+
+## Altium copper layer comments
+
+We compared every layer file in our CC0 Altium 26.12.2
+`crates/gerber/tests/boards/altium-all-features/` export:
+
+| File | Layer_Physical_Order | FileFunction |
+|---|---|---|
+| all-features_Copper_Signal_Top.gbr | 1 | Copper,L1,Top,Signal |
+| all-features_Copper_Plane_1.gbr | 2 | Copper,L2,Inr,Plane |
+| all-features_Copper_Plane_2.gbr | 3 | Copper,L3,Inr,Plane |
+| all-features_Copper_Signal_Bot.gbr | 4 | Copper,L4,Bot,Signal |
+| all-features_Legend_Top.gbr | absent | Legend,Top |
+| all-features_Legend_Bot.gbr | absent | Legend,Bot |
+| all-features_Soldermask_Top.gbr | absent | Soldermask,Top |
+| all-features_Soldermask_Bot.gbr | absent | Soldermask,Bot |
+| all-features_Paste_Top.gbr | absent | Paste,Top |
+| all-features_Paste_Bot.gbr | absent | Paste,Bot |
+| all-features_Profile.gbr | absent | Profile,NP |
+| all-features_PTH_Drill.gbr | absent | Plated,1,4,PTH,Drill |
+| all-features_NPTH_Drill.gbr | absent | NonPlated,1,4,NPTH,Drill |
+
+Only copper files carry this comment: N is the copper position counted from the
+top, planes included. After attributes and job entries, and before known file
+names, a file whose GenerationSoftware is Altium can use this comment as its role (`layer comment` in
+the layer listing); a note names these files. The largest copper position is
+the bottom without a job stack.
+
+Our CC0 `crates/altium-pcbdoc/tests/gerber/plane-polygon-connect.GP1`
+and its README identify the first internal GND plane: physical order 2.
+It writes GenerationSoftware and FilePolarity as `G04 #@! TF...` comments.
+We read these two metadata comments as well as their attribute forms.
+Negative copper is the clearances subtracted from the solid board outline,
+using the same path as the X2 planes. A GP-number extension or negative copper
+polarity identifies a plane after its copper position is known.
+
+Removing all FileFunction lines and the job from the all-features set preserves
+all four copper images. Its mask, legend and profile names match none of our
+name rules, so these are left out with a note; without a profile the reader
+has no outline; negative planes need a supplied outline to be reconstructed.
+The copper comparison therefore gives the stripped profile the known name `outline.gm1`. Paste and X2 drill artwork also lose their
+roles; the separate drill files still supply holes.

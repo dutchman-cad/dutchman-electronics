@@ -225,7 +225,7 @@ pub fn set_layers_mapped(
         let (function, source) = if assemble::looks(&f.bytes) == assemble::Looks::Layer {
             let l = layer::read(&f.bytes)
                 .map_err(|e| ReadError::Invalid(format!("{}: {e}", f.name)))?;
-            if let Some(function) = l.function {
+            if let Some(function) = l.function.clone() {
                 (Some(function), "attribute")
             } else if let Some(j) = job.as_ref().and_then(|j| {
                 j.files
@@ -233,6 +233,10 @@ pub fn set_layers_mapped(
                     .find(|j| j.path.eq_ignore_ascii_case(&f.name))
             }) {
                 (Some(j.function.clone()), "job file")
+            } else if let Some(function) = assemble::comment_function(&l, &f.name) {
+                // Altium's own copper position beats a file-name guess: a `.G1` mid layer
+                // sits below any plane above it.
+                (Some(function), "layer comment")
             } else {
                 (assemble::filename_function(&f.name), "file name")
             }
@@ -273,6 +277,26 @@ pub fn set_layers_mapped(
             purpose: None,
             counts: Default::default(),
         });
+    }
+    let last = result
+        .iter()
+        .filter_map(|l| match l.drawn_as {
+            DrawnAs::Copper(Some(n)) => Some(n),
+            _ => None,
+        })
+        .max();
+    for l in &mut result {
+        if l.kind.as_deref() == Some("layer comment") {
+            if let DrawnAs::Copper(Some(n)) = l.drawn_as {
+                l.side = if n == 1 {
+                    Some(Side::Top)
+                } else if Some(n) == last {
+                    Some(Side::Bottom)
+                } else {
+                    None
+                };
+            }
+        }
     }
     Ok(result)
 }
