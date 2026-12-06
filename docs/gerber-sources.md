@@ -180,8 +180,7 @@ We compared every layer file in our CC0 Altium 26.12.2
 
 Only copper files carry this comment: N is the copper position counted from the
 top, planes included. After attributes and job entries, and before known file
-names, an Altium
-GenerationSoftware file can use this comment as its role (`layer comment` in
+names, a file whose GenerationSoftware is Altium can use this comment as its role (`layer comment` in
 the layer listing); a note names these files. The largest copper position is
 the bottom without a job stack.
 
