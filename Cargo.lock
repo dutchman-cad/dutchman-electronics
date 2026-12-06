@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "altium-pcbdoc"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "board-model",
  "cfb",
@@ -55,11 +55,11 @@ dependencies = [
 
 [[package]]
 name = "board-model"
-version = "0.1.5"
+version = "0.2.0"
 
 [[package]]
 name = "board-step"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "board-model",
 ]
@@ -180,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "dutchman-electronics"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "altium-pcbdoc",
  "board-model",
@@ -332,7 +332,7 @@ dependencies = [
 
 [[package]]
 name = "gerber"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "board-model",
  "geo",
@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "kicad-pcb"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "board-model",
  "qrcodegen",
@@ -970,7 +970,7 @@ dependencies = [
 
 [[package]]
 name = "tscircuit-json"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "board-model",
  "serde_json",
