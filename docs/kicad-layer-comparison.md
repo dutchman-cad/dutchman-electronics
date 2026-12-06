@@ -570,14 +570,28 @@ in the export origin.
   table's second row of cells (x 165 to 175, y 168 to 173 on the board), away
   from its lines, where the cell text is. Which edge of which letter it is, we
   have not yet traced.
-- **The six thick-ring rows, `ring-fit-30` and `pad-arcs` (area only):** the
-  Gerber copper is about 0.039 mm² smaller per ring for both widths (2.418596
-  against 2.457170 mm² for `ring-fit-30`, 3.171844 against 3.210920 mm² for
-  `copper-rule-ring-w0.4-d0`), with boundaries within 0.0056 mm. That is the size
-  of loss we expect from polygon arcs with a 0.0056 mm sag: an inscribed outer
-  edge and a circumscribed inner edge each lose about 2/3 × perimeter × sag,
-  0.03 to 0.05 mm² per ring. We have not yet measured the macro's vertices, so
-  this explanation is still an estimate.
+- **The six thick-ring rows, `ring-fit-30` and `pad-arcs` (area only): KiCad's
+  polygon arcs.** KiCad 10.0.8 writes each ring pad as two outline macros: the
+  0.5 mm anchor as a 16-sided polygon with its vertices on the circle, and the
+  ring as one outline whose outer edge is a 40-sided polygon with its vertices
+  on the circle (inside it) and whose inner edge is a 32-sided polygon with its
+  sides touching the circle (the hole larger). The vertices sit at 0.25, 1.35
+  and 1.0551 mm for `ring-fit-30` (ring 1.05 to 1.35 mm), and at 0.25, 1.4 and
+  1.0048 mm for `copper-rule-ring-w0.4-d0` (ring 1.0 to 1.4 mm). The two
+  macros' areas add up to the Gerber layer's area exactly (2.418596 and
+  3.171844 mm²). The exact ring plus anchor are 2.458297 and 3.212279 mm². Our
+  package is 0.0011 and 0.0014 mm² under that, from its own chords, and the
+  Gerber is 0.0397 and 0.0404 mm² under it. So the macros alone account for the
+  whole area difference, and our copper is the closer of the two.
+
+#### Table text measurement
+
+The `k10-dims-tables` worst points lie in the `R2C1` cell, whose board bounds
+are (165, 168) to (175, 173), with 1 mm text and a 0.15 mm pen. We have not yet
+traced which letter edge they are on.
+`tools/layer-compare/macro_measure.py` reads a Gerber's outline macros (and
+KiCad's rotation parameter) and measures their vertex radii, chord sag and area,
+as used for the ring pads above.
 
 #### A drill that pokes out of its pad's mask opening
 
