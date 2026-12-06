@@ -263,3 +263,68 @@ fn courtyard_fab_and_adhesive_layers_are_paired_front_to_back() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn a_purpose_mapping_draws_what_the_name_mapping_draws() -> Result<()> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/boards/k10-one-resistor.kicad_pcb");
+    let bytes = std::fs::read(path)?;
+    let listed = KiCad.layers(&bytes)?;
+    assert_eq!(
+        find(&listed, "F.Fab")?.purpose,
+        Some(LayerPurpose::Assembly)
+    );
+    assert_eq!(find(&listed, "F.Cu")?.purpose, None);
+    let read = |text: &str| -> Result<board_model::ReadOutcome> {
+        Ok(KiCad.read_mapped(&bytes, &LayerMap::parse(text)?)?)
+    };
+    let by_name = read("F.Fab=silkscreen-top")?;
+    let by_purpose = read("purpose:AssemblyTop=silkscreen-top")?;
+    let fab = by_purpose
+        .board
+        .layers
+        .iter()
+        .position(|l| l.name == "F.Fab")
+        .ok_or("no F.Fab")?;
+    assert_eq!(by_purpose.board.layers[fab].kind, LayerKind::Silkscreen);
+    assert_eq!(
+        by_purpose.board.layers[fab].purpose,
+        Some(LayerPurpose::Assembly)
+    );
+    let on_fab = by_purpose
+        .board
+        .graphics
+        .iter()
+        .filter(|g| match g {
+            Graphic::Path { layer, .. }
+            | Graphic::Area { layer, .. }
+            | Graphic::Line { layer, .. }
+            | Graphic::Arc { layer, .. } => *layer == fab,
+        })
+        .count()
+        + by_purpose
+            .board
+            .texts
+            .iter()
+            .filter(|t| t.layer == fab)
+            .count();
+    assert!(on_fab > 0, "nothing on F.Fab was drawn");
+    assert_eq!(by_purpose.board.graphics, by_name.board.graphics);
+    assert_eq!(by_purpose.board.texts, by_name.board.texts);
+    assert!(by_purpose
+        .notes
+        .iter()
+        .any(|n| n.message == "F.Fab drawn as top silkscreen (mapping, purpose:AssemblyTop)"));
+    // A name entry wins over a purpose entry that comes after it.
+    let both = read("F.Fab=none\npurpose:Assembly=silkscreen-top")?;
+    let kind = |name: &str| {
+        both.board
+            .layers
+            .iter()
+            .find(|l| l.name == name)
+            .map(|l| l.kind)
+    };
+    assert_eq!(kind("F.Fab"), Some(LayerKind::Other));
+    assert_eq!(kind("B.Fab"), Some(LayerKind::Silkscreen));
+    Ok(())
+}

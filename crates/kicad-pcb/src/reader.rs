@@ -2888,7 +2888,12 @@ pub fn read(
         }
     }
     let original_layers = layers.clone();
-    let resolved = canonical.resolve(&layers, &mut mapping_notes)?;
+    // `purpose:` entries match the purposes `layer_list::complete` gives the layers at the end.
+    let mut with_purposes = layers.clone();
+    for layer in &mut with_purposes {
+        layer.purpose = layer_list::purpose(&layer.name);
+    }
+    let resolved = canonical.resolve(&with_purposes, &mut mapping_notes)?;
     let mapped_layers = resolved.iter().map(|(index, _)| *index).collect();
     for (index, target) in resolved {
         if let Some(layer) = layers.get_mut(index) {

@@ -3,7 +3,7 @@
 //! it. Listing reads no geometry into the board model. `read` gives each of these layers the
 //! same [`LayerCounts`] in [`crate::Layer::counts`].
 
-use crate::{Layer, LayerKind, Side};
+use crate::{Layer, LayerKind, LayerPurpose, Side};
 
 /// What the reader draws a layer as when no layer mapping is given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +88,9 @@ pub struct LayerListing {
     pub pair: Option<String>,
     /// The name the user gave it, when the file keeps one apart from `name` (KiCad).
     pub user_name: Option<String>,
+    /// What the layer is meant for, as [`crate::Layer::purpose`] gives it in `read`; a
+    /// `purpose:` layer mapping names it with [`LayerPurpose::key`] and the side.
+    pub purpose: Option<LayerPurpose>,
     pub counts: LayerCounts,
 }
 

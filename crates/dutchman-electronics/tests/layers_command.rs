@@ -48,6 +48,7 @@ fn altium_layers_as_json() -> Result<()> {
             "kind": null,
             "pair": null,
             "user_name": null,
+            "purpose": null,
             "counts": {"lines": 1, "arcs": 2, "areas": 0, "texts": 0, "pads": 0},
         })
     );
@@ -96,7 +97,8 @@ fn altium_layers_for_people_one_line_each() -> Result<()> {
             "courtyard,",
             "pair",
             "Bottom",
-            "Courtyard"
+            "Courtyard,",
+            "purpose:CourtyardTop"
         ]
     );
     // The columns line up: every line has its side column at the same place.

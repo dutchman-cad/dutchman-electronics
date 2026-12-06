@@ -164,6 +164,7 @@ impl CopperLayers {
                         .or_else(|| plane.then(|| "plane".to_string())),
                     pair: mech.and_then(|m| m.pair).map(|p| self.name(p)),
                     user_name: None,
+                    purpose: mech.map(|m| LayerPurpose::from_words(&m.kind)),
                     counts: tally.get(number),
                 }
             })
