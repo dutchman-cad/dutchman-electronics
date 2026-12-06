@@ -587,8 +587,42 @@ in the export origin.
 #### Table text measurement
 
 The `k10-dims-tables` worst points lie in the `R2C1` cell, whose board bounds
-are (165, 168) to (175, 173), with 1 mm text and a 0.15 mm pen. We have not yet
-traced which letter edge they are on.
+are (165, 168) to (175, 173), with 1 mm text and a 0.15 mm pen.
+The saved cell text is literally `R2C1`, centered in both directions, with
+0.5 mm margins on all four sides. Its center is board (170, 170.5);
+the corresponding top-mask cell is translated by (+60, 0) mm.
+
+We map export coordinates to board coordinates as `(x, -y)`, without an
+outline-relative translation. The fixture README uses a separate frame:
+coordinates relative to board (100, 100), Y down. Thus the copper witness
+is board (169.487491, 169.861100), or fixture-relative
+(69.487491, 69.861100); its Gerber neighbor is board
+(169.487491, 169.879819). Relative to the cell center these are
+(-0.512509, -0.638900) and (-0.512509, -0.620181) mm.
+The mask witness is board (229.487491, 169.861159), with Gerber neighbor
+(229.487491, 169.879819): offsets from its center
+(-0.512509, -0.638841) and (-0.512509, -0.620181) mm.
+The vertical separations are 0.018719 and 0.018660 mm, respectively.
+These numbers are the previously recorded witnesses, not fresh exports.
+
+The fixture README's earlier STEP probes associate the adjacent curved
+feature with the rounded top of the `2` in `R2C1`; they also record an
+independent STEP witness at board (259.487490319881, 169.861100215888)
+on bottom mask. Translating that witness by -90 mm in X places it within
+0.000001 mm of the supplied copper witness. This supports investigating
+the `2`, but does not identify a particular Gerber centerline segment.
+We have not measured its D01/D02 endpoints, aperture, baseline or text-size
+agreement in a fresh Gerber/STEP export. The 0.15 mm saved pen implies a
+nominal radius of 0.075 mm; it is not a measurement of the exported aperture.
+Equal margins and the saved center alone cannot establish exported placement.
+
+**Measurement status:** the letter's exact stroke and the cause of the
+Gerber/STEP difference remain unverified. Neither export executable was
+available in this worktree, and the worker check queued without a result.
+We leave package geometry unchanged and make no ruling on which outline is
+right. The pending measurement must retain the raw Gerber aperture and
+endpoint records and compare the same local edge in the package and STEP,
+rather than infer a correction from the witness distance alone.
 `tools/layer-compare/macro_measure.py` reads a Gerber's outline macros (and
 KiCad's rotation parameter) and measures their vertex radii, chord sag and area,
 as used for the ring pads above.
