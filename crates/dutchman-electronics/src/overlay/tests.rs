@@ -6706,3 +6706,31 @@ fn a_small_piece_of_ink_split_off_at_the_coat_over_copper_is_kept() {
     let ink = whole(&list, "Silkscreen top");
     assert!(covers(&ink, tip - 0.0005, 5.0), "{ink}");
 }
+
+#[test]
+fn altium_plane_slot_via_intersection_keeps_the_copper_corner() {
+    // Our CC0 all-features board, README step 15. RND has no net; the
+    // GND via at (34, 5) gets a clearance on the +3V3 plane.
+    let geometry = Geometry::for_format(false, false).plane();
+    let slot = Hole::Slot {
+        width: 1.616,
+        length: 2.416,
+        rotation_deg: 45.0,
+    }
+    .outline(p(34.1, 6.7), 0.0);
+    let slot = geometry.contour(&slot).unwrap();
+    let via = geometry.circle(p(34.0, 5.0), 0.658).unwrap();
+    let overlap = slot.intersection(&via);
+    // Analytic intersection of r=.808 about (33.8171572875,6.4171572875)
+    // and r=.658 about (34,5); the former coarse chords missed by .016 mm.
+    let distance = overlap
+        .0
+        .iter()
+        .flat_map(|p| p.exterior().0.iter())
+        .map(|p| (p.x - 34.08003184445).hypot(p.y - 5.65311477083))
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        distance < 0.003,
+        "slot/via intersection moved {distance} mm"
+    );
+}
