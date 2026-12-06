@@ -127,13 +127,21 @@ pub(crate) fn comment_function(file: &LayerFile, name: &str) -> Option<Vec<Strin
         return None;
     }
     let n = file.physical_order?;
-    let plane = file.polarity.as_deref().is_some_and(|p| p.eq_ignore_ascii_case("negative"))
+    let plane = file
+        .polarity
+        .as_deref()
+        .is_some_and(|p| p.eq_ignore_ascii_case("negative"))
         || name.rsplit_once('.').is_some_and(|(_, ext)| {
-            ext.to_ascii_lowercase().strip_prefix("gp").is_some_and(|n|
-                !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            ext.to_ascii_lowercase()
+                .strip_prefix("gp")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         });
-    Some(vec!["Copper".into(), format!("L{n}"), "Inr".into(),
-        if plane { "Plane" } else { "Signal" }.into()])
+    Some(vec![
+        "Copper".into(),
+        format!("L{n}"),
+        "Inr".into(),
+        if plane { "Plane" } else { "Signal" }.into(),
+    ])
 }
 
 enum Kind {
@@ -369,8 +377,10 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         }
     }
     if !commented.is_empty() {
-        notes.add(Severity::Warning,
-            format!("role from layer comment: {}", names(&commented)));
+        notes.add(
+            Severity::Warning,
+            format!("role from layer comment: {}", names(&commented)),
+        );
     }
     if !named.is_empty() {
         notes.add(

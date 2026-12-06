@@ -930,13 +930,19 @@ fn altium_layer_comments_preserve_copper() {
     plain.retain(|f| !f.name.ends_with(".gbrjob"));
     for f in &mut plain {
         if f.name.ends_with(".gbr") {
-            f.bytes = String::from_utf8_lossy(&f.bytes).lines()
+            f.bytes = String::from_utf8_lossy(&f.bytes)
+                .lines()
                 .filter(|l| !l.contains("TF.FileFunction"))
-                .collect::<Vec<_>>().join("\n").into_bytes();
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into_bytes();
         }
     }
     let omitted = read_set(entry, &plain).expect("comments without profile");
-    assert!(omitted.notes.iter().any(|n| n.message.contains("all-features_Profile.gbr")));
+    assert!(omitted
+        .notes
+        .iter()
+        .any(|n| n.message.contains("all-features_Profile.gbr")));
     // A recognized outline name supplies the boundary needed to compare negative planes.
     for f in &mut plain {
         if f.name == "all-features_Profile.gbr" {
@@ -944,8 +950,14 @@ fn altium_layer_comments_preserve_copper() {
         }
     }
     let out = read_set(entry, &plain).expect("comments");
-    let regions = |o: &ReadOutcome| o.board.copper.iter()
-        .filter(|c| matches!(c, CopperItem::Region { .. })).cloned().collect::<Vec<_>>();
+    let regions = |o: &ReadOutcome| {
+        o.board
+            .copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::Region { .. }))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
     assert_eq!(regions(&out), regions(&x2));
     assert_eq!(copper_layers(&out), 4);
     assert!(out.board.mask_openings.is_empty());
@@ -964,11 +976,20 @@ fn altium_layer_comments_preserve_copper() {
             .side,
         Some(Side::Bottom)
     );
-    assert_eq!(list.iter().filter(|l| l.kind.as_deref() == Some("layer comment")).count(), 4);
+    assert_eq!(
+        list.iter()
+            .filter(|l| l.kind.as_deref() == Some("layer comment"))
+            .count(),
+        4
+    );
     for f in &mut plain {
-        f.bytes = String::from_utf8_lossy(&f.bytes).replace("Altium Limited", "Other").into_bytes();
+        f.bytes = String::from_utf8_lossy(&f.bytes)
+            .replace("Altium Limited", "Other")
+            .into_bytes();
     }
-    assert!(!gerber::set_layers(&plain).expect("non Altium").iter()
+    assert!(!gerber::set_layers(&plain)
+        .expect("non Altium")
+        .iter()
         .any(|l| l.kind.as_deref() == Some("layer comment")));
 }
 
@@ -977,18 +998,31 @@ fn altium_plain_plane_uses_negative_image() {
     let plane = include_bytes!("../../altium-pcbdoc/tests/gerber/plane-polygon-connect.GP1");
     let outline = b"%FSLAX46Y46*%%MOMM*%%TF.FileFunction,Profile,NP*%%ADD10C,0.01*%D10*X0Y0D02*X40000000Y0D01*X40000000Y40000000D01*X0Y40000000D01*X0Y0D01*M02*";
     let files = vec![
-        SetFile { name: "plane.GP1".into(), bytes: plane.to_vec() },
-        SetFile { name: "outline.gbr".into(), bytes: outline.to_vec() },
+        SetFile {
+            name: "plane.GP1".into(),
+            bytes: plane.to_vec(),
+        },
+        SetFile {
+            name: "outline.gbr".into(),
+            bytes: outline.to_vec(),
+        },
     ];
     let out = read_set("plane.GP1", &files).expect("plane");
-    assert_eq!(gerber::set_layers(&files).expect("list")[0].drawn_as,
-        board_model::DrawnAs::Copper(Some(2)));
+    assert_eq!(
+        gerber::set_layers(&files).expect("list")[0].drawn_as,
+        board_model::DrawnAs::Copper(Some(2))
+    );
     assert!(out.board.layers.iter().any(|l| l.kind == LayerKind::Plane));
     let mut explicit = files.clone();
-    explicit[0].bytes = format!("%TF.FileFunction,Copper,L2,Bot,Plane*%\n%TF.FilePolarity,Negative*%\n{}", String::from_utf8_lossy(plane)).into_bytes();
+    explicit[0].bytes = format!(
+        "%TF.FileFunction,Copper,L2,Bot,Plane*%\n%TF.FilePolarity,Negative*%\n{}",
+        String::from_utf8_lossy(plane)
+    )
+    .into_bytes();
     let x2 = read_set("plane.GP1", &explicit).expect("explicit plane");
     assert_eq!(out.board.copper, x2.board.copper);
     assert!(!out.board.copper.is_empty());
+}
 
 #[test]
 fn unknown_drills_can_be_mapped_and_roles_match_file_types() {
