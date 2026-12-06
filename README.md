@@ -245,9 +245,11 @@ a note, so one mapping file can serve boards whose layers differ. Each layer a
 purpose entry maps gets its own note, ending in `(mapping, purpose:AssemblyTop)`.
 
 We accept `silkscreen-top`, `silkscreen-bottom`, `mask-top`, `mask-bottom`,
-`paste-top`, `paste-bottom`, `mechanical` (left out), `none` (switched off), and
+`paste-top`, `paste-bottom`, `plated-holes`, `unplated-holes`, `mechanical` (left out), `none` (switched off), and
 `copper-N` or `copper-NAME`. Copper numbers start at 1 at the top of the stack;
 for example, `copper-1`, `copper-Top Layer`, or `copper-F.Cu`.
+For drill files, `--layer "FILE=plated-holes"` or `--layer "FILE=unplated-holes"` sets plating for every hole. Holes go through the board unless the file specifies a span.
+
 KiCad accepts canonical layer names and unique custom names from its layer table.
 Several sources can feed one role. Options apply in order, including entries in
 `--layer-map` files; the last entry for a source wins. Unknown sources or copper

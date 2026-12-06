@@ -920,3 +920,104 @@ fn plain_names_and_attribute_precedence() {
     let out = read_set(entry, &unknown).expect("unknown");
     assert!(out.notes.iter().any(|n| n.message.contains("unknown.gbr")));
 }
+
+#[test]
+fn unknown_drills_can_be_mapped_and_roles_match_file_types() {
+    let original = folder("kicad-all-features-plain");
+    let entry = "k10-all-features-F_Cu.gtl";
+    let mut files = original.clone();
+    let mut map = board_model::LayerMap::default();
+    for f in &mut files {
+        if f.name.ends_with(".drl") {
+            let text = String::from_utf8(f.bytes.clone()).unwrap();
+            let role = if text.contains("FileFunction,NonPlated") {
+                "unplated-holes"
+            } else {
+                "plated-holes"
+            };
+            map.push(&format!("{}={role}", f.name)).unwrap();
+            f.bytes = text
+                .lines()
+                .filter(|l| !l.contains("; #@!"))
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into_bytes();
+        }
+    }
+    let out = read_set(entry, &files).unwrap();
+    for (name, _) in &map.0 {
+        assert!(out.notes.iter().any(|n| n.message == format!(
+            "{name} was left out: it does not say whether its holes are plated; map it with --layer \"{name}=plated-holes\" or \"{name}=unplated-holes\""
+        )));
+    }
+    let listed = gerber::set_layers(&files).unwrap();
+    assert_eq!(
+        listed.iter().filter(|l| l.name.ends_with(".drl")).count(),
+        3
+    );
+    assert!(listed
+        .iter()
+        .filter(|l| l.name.ends_with(".drl"))
+        .all(|l| l.drawn_as == board_model::DrawnAs::LeftOut && l.kind.is_none()));
+    gerber::read_set_mapped(entry, &files, &map).unwrap();
+    // Compare an all-plated file alone: stripping attributes also removes its span
+    // and via classification, but preserves each hole's position, size and plating.
+    let name = "k10-all-features-front-in1.drl";
+    let only = |files: &[SetFile]| {
+        files
+            .iter()
+            .filter(|f| !f.name.ends_with(".drl") || f.name == name)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let mut single = board_model::LayerMap::default();
+    single.push(&format!("{name}=plated-holes")).unwrap();
+    let mapped = gerber::read_set_mapped(entry, &only(&files), &single).unwrap();
+    let baseline = read_set(entry, &only(&original)).unwrap();
+    let holes = |out: &ReadOutcome| {
+        let mut holes = Vec::new();
+        for c in &out.board.copper {
+            if let CopperItem::Via { at, drill, .. } = c {
+                holes.push((*at, Hole::Round { diameter: *drill }, true));
+            } else if let CopperItem::PolygonPad {
+                at,
+                hole: Some(hole),
+                plated,
+                shapes,
+                ..
+            } = c
+            {
+                if shapes.is_empty() {
+                    holes.push((*at, *hole, *plated));
+                }
+            }
+        }
+        holes.sort_by_key(|h| format!("{h:?}"));
+        holes
+    };
+    assert_eq!(holes(&mapped), holes(&baseline));
+    // Mapping a file that already declares its span preserves that span.
+    let mapped_span = gerber::read_set_mapped(entry, &only(&original), &single).unwrap();
+    assert_eq!(vias(&mapped_span), vias(&baseline));
+    let mut unplated = board_model::LayerMap::default();
+    unplated.push(&format!("{name}=unplated-holes")).unwrap();
+    let unplated = gerber::read_set_mapped(entry, &only(&files), &unplated).unwrap();
+    let expected = holes(&baseline)
+        .into_iter()
+        .map(|(at, hole, _)| (at, hole, false))
+        .collect::<Vec<_>>();
+    assert_eq!(holes(&unplated), expected);
+    let known = gerber::set_layers_mapped(&original, &map).unwrap();
+    assert_eq!(known.iter().filter(|l| l.name.ends_with(".drl")).count(), 3);
+    for (name, role, message) in [
+        (map.0[0].0.as_str(), "mask-top", "is a drill file"),
+        (entry, "plated-holes", "is not a drill file"),
+    ] {
+        let mut bad = board_model::LayerMap::default();
+        bad.push(&format!("{name}={role}")).unwrap();
+        assert!(gerber::read_set_mapped(entry, &files, &bad)
+            .unwrap_err()
+            .to_string()
+            .contains(message));
+    }
+}
