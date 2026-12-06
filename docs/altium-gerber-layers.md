@@ -30,12 +30,8 @@ copper, solder mask and silkscreen overlay with the Gerber layer of the same X2
 
 ## Results
 
-The table below predates the slot-end sampling correction. Its fresh release
-comparison and the corresponding package hash derivation are pending worker
-availability; it must not be read as validation of that correction.
-
 We reran the comparison with a fresh output directory and release binary SHA-256
-`a1c0ca9aa2ac06a1fa3862727a248747143a35a974e9e645725e7b7b65ad8ca4`.
+`33b3ae639b25199f266d194073c86a61496323648776fa4b69d26ebaa7c9ca04`.
 
 18 rows: 7 PASS, 11 FAIL. Both board rows, outer copper, mask and the
 `plane-polygon-connect` plane pass. Every net area difference of copper and
@@ -46,18 +42,18 @@ mask on the X2 set is under 0.037 %.
 | all-features | X2 set | board top | 1455.946 | 1455.997 | 0.004 | 0.007732 | PASS |
 | all-features | X2 set | board bottom | 1455.946 | 1455.997 | 0.004 | 0.007732 | PASS |
 | all-features | X2 set | copper bottom | 1231.942 | 1231.610 | 0.027 | 0.005004 | PASS |
-| all-features | X2 set | copper inner 1 | 1278.473 | 1278.807 | 0.026 | 0.011922 | FAIL |
-| all-features | X2 set | copper inner 2 | 1270.637 | 1271.040 | 0.032 | 0.016054 | FAIL |
+| all-features | X2 set | copper inner 1 | 1278.473 | 1278.736 | 0.021 | 0.011660 | FAIL |
+| all-features | X2 set | copper inner 2 | 1270.637 | 1270.982 | 0.027 | 0.011344 | FAIL |
 | all-features | X2 set | copper top | 1098.060 | 1097.658 | 0.037 | 0.006813 | PASS |
 | all-features | X2 set | mask bottom | 1362.726 | 1363.070 | 0.025 | 0.004933 | PASS |
 | all-features | X2 set | mask top | 1270.323 | 1270.693 | 0.029 | 0.004933 | PASS |
 | all-features | X2 set | silkscreen bottom | 7.863 | 7.301 | 7.140 | 0.190474 | FAIL |
 | all-features | X2 set | silkscreen top | 43.984 | 42.890 | 2.487 | 0.319506 | FAIL |
-| all-features | all-features.GP1 | copper inner 1 | 1285.610 | 1278.815 | 0.529 | 0.718420 | FAIL |
-| all-features | all-features.GP1 | copper inner 1 outside later pads | 1254.409 | 1254.700 | 0.023 | 0.011906 | FAIL |
-| all-features | all-features.GP2 | copper inner 2 | 1278.237 | 1271.043 | 0.563 | 0.718420 | FAIL |
-| all-features | all-features.GP2 | copper inner 2 outside later pads | 1248.097 | 1248.445 | 0.028 | 0.011906 | FAIL |
-| plane-polygon-connect | plane-polygon-connect.GP1 | copper inner 1 | 1411.372 | 1411.024 | 0.025 | 0.004358 | PASS |
+| all-features | all-features.GP1 | copper inner 1 | 1285.610 | 1278.744 | 0.534 | 0.718420 | FAIL |
+| all-features | all-features.GP1 | copper inner 1 outside later pads | 1254.409 | 1254.628 | 0.017 | 0.011668 | FAIL |
+| all-features | all-features.GP2 | copper inner 2 | 1278.237 | 1270.985 | 0.567 | 0.718420 | FAIL |
+| all-features | all-features.GP2 | copper inner 2 outside later pads | 1248.097 | 1248.386 | 0.023 | 0.011335 | FAIL |
+| plane-polygon-connect | plane-polygon-connect.GP1 | copper inner 1 | 1411.372 | 1411.026 | 0.025 | 0.004402 | PASS |
 | text-frames | text-frames_Legend_Top.gbr | silkscreen top | 25.826 | 25.720 | 0.410 | 0.266263 | FAIL |
 | text-frames-2 | text-frames-2_Legend_Top.gbr | silkscreen top | 44.571 | 44.347 | 0.503 | 0.430225 | FAIL |
 | text-frames-3 | text-frames-3_Legend_Top.gbr | silkscreen top | 47.106 | 46.246 | 1.827 | 0.389944 | FAIL |
@@ -69,7 +65,7 @@ The corrected rows below retain their original measurements for comparison.
 
 | cause | layers | Hausdorff mm | kind |
 |---|---|---:|---|
-| Plane clearance of a slot or square pad hole: Altium grows the slot by the clearance, and draws a square of side hole + twice the clearance with sharp corners (pads OCT, RND and SQH). We drew both round. We now clear each in its hole's shape and turn; the inner planes' maximum falls from 0.395404 to 0.011922 and 0.016054 mm, now set by the round cutout's pull-back (inner 1) and a grown slot's arc end (inner 2), see [Round-cutout measurement](#round-cutout-measurement). | copper inner 1, 2 | 0.016054 | fixed |
+| Plane clearance of a slot or square pad hole: Altium grows the slot by the clearance, and draws a square of side hole + twice the clearance with sharp corners (pads OCT, RND and SQH). We drew both round. We now clear each in its hole's shape and turn; the inner planes' maximum falls from 0.395404 to 0.011922 and 0.016054 mm, now set by the round cutout's pull-back on both planes, see [Round-cutout measurement](#round-cutout-measurement) and [Slot-end intersection](#slot-end-intersection). | copper inner 1, 2 | 0.011660 | fixed |
 | Rounded board corners: we retain the tangent points through rim annotation so straight edges stay on the board edge. Mask boundary maximum falls from 0.014446 to 0.004933 mm (now set by opening chords). | mask top, bottom | 0.004933 | fixed |
 | Large circles: we refine Altium chords from 0.02 to 0.004975 mm. The 5 mm pad sag was 0.012040 mm, the 5.2 mm mask opening 0.0125 mm and the plane clearance 0.0102 mm; the new drawing bound is 0.005 mm. Outer copper bottom maximum falls from 0.012040 to 0.005004 mm against the polygonized reference. | copper, mask | 0.005004 | fixed overlay chord tolerance |
 | Octagon pads' mask openings: we draw an octagon of the grown size, replacing an outline offset (0.0122 mm difference). Both mask rows now pass at 0.004933 mm overall. | mask top, bottom | 0.004933 | fixed |
@@ -204,3 +200,16 @@ that displacement. We now sample Altium plane regions at 0.0005 mm before
 Boolean subtraction. The regression checks this corner against the analytic
 intersection within 0.003 mm. Other overlay kinds retain their drawing budget.
 The comparison still uses its original 0.01 mm boundary limit.
+
+After this correction we reran the comparison from a release build into a
+fresh output folder (the Results table above): 7 PASS / 11 FAIL, as before.
+Copper inner 2 falls from 0.016054 to 0.011344 mm and copper inner 1 from
+0.011922 to 0.011660 mm. Both maxima are now at the round cutout, at
+(47.788002, 7.049782) and (47.449988, 3.722703), where the reference's stroked
+polygon corners reach 0.0073 mm past the true circle, as described in
+[Round-cutout measurement](#round-cutout-measurement).
+
+Only the inner-layer packages of the three plane boards change
+(`all-features`, `four-layer-planes`, `plane-polygon-connect`, both inner-layer
+modes): their plane rings and arcs. No STEP file changes, and the largest
+manifest grows by 0.8 %.

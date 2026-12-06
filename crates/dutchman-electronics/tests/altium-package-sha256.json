@@ -40,7 +40,7 @@
   },
   "all-features.PcbDoc/laminate-all-conformal": {
     "board.step": "81f606a14e76a16c5d203a675165cd85a91e952fb9214bc6fcedd20005f1a0d7",
-    "manifest.json": "451d95973ff5030d4836f81f7907e602f218ca508d865c053f8fa76409bdd3a0",
+    "manifest.json": "dc2b492c49700360d0995c76cc70261ac401cc378b0517218b5381625000d3c0",
     "model-1.step": "b0110b7bb9c09b959b6e614ce47f148536fa8f6d675d9beb1ce9723ea625e815",
     "model-10.step": "c7d8ad34db825bc037a385b079be1aa9693a7327b356ba4a49b5e9ac2682a1e5",
     "model-11.step": "62f457f3e96fb822192323405d228388ff20e31fc08de7665c26e6cc8aa868de",
@@ -79,7 +79,7 @@
   },
   "all-features.PcbDoc/laminate-all-flat": {
     "board.step": "81f606a14e76a16c5d203a675165cd85a91e952fb9214bc6fcedd20005f1a0d7",
-    "manifest.json": "7551c266bd8a80415fbc46770a89f8efe16002c09dd40c4a3b1aaec4b0dfc50f",
+    "manifest.json": "d0e6748254b09fef07da75395804ec586596fa8dacce6a870359b76e7f2b4615",
     "model-1.step": "b0110b7bb9c09b959b6e614ce47f148536fa8f6d675d9beb1ce9723ea625e815",
     "model-10.step": "c7d8ad34db825bc037a385b079be1aa9693a7327b356ba4a49b5e9ac2682a1e5",
     "model-11.step": "62f457f3e96fb822192323405d228388ff20e31fc08de7665c26e6cc8aa868de",
@@ -453,12 +453,12 @@
   },
   "four-layer-planes.PcbDoc/laminate-all-conformal": {
     "board.step": "8a4812e52f525a0e607f429add8fe90b567f74975cd38e38bf81f45e5eebeeab",
-    "manifest.json": "4cdd2769ef79e9a7beca0a0dfb25cb31e6b3189227208a06bb1716e669e44574",
+    "manifest.json": "fa3fe0faaa64afacf35bef83e635381b7d8d94004ec8b8f5738786653353ea0e",
     "plating.step": "5bb544bc4d8ebee1c0497d1efed1971e5621cff6540166da20d92a096d18013a"
   },
   "four-layer-planes.PcbDoc/laminate-all-flat": {
     "board.step": "8a4812e52f525a0e607f429add8fe90b567f74975cd38e38bf81f45e5eebeeab",
-    "manifest.json": "04b2e7cf2c1958914b4c156e1fef4d9ccfcdf9a55a1b617e6287ea87810b0478",
+    "manifest.json": "d1fabfafa1f2fb9864629ba127dc6b9847007f7da486fc6ed36b870a2da904a5",
     "plating.step": "5bb544bc4d8ebee1c0497d1efed1971e5621cff6540166da20d92a096d18013a"
   },
   "four-layer.PcbDoc/default": {
@@ -1560,12 +1560,12 @@
   },
   "plane-polygon-connect.PcbDoc/laminate-all-conformal": {
     "board.step": "2af7a3335c1f40fc9110a8d351d4095194df6548785ebcb0b4a5f2852a65296a",
-    "manifest.json": "9b06453a4331ecbaa36536661af31f7a0fc7fbd1373768d02f233a2c1b031120",
+    "manifest.json": "03415a421284eb180c8aa9e6daee7fd1bb05c9acc1cc5724cd5b8a908ffa1a08",
     "plating.step": "6b1a43b6c1dba3b6baebbe41959692c6c7a87a4c0678134572340e17b9ea96b2"
   },
   "plane-polygon-connect.PcbDoc/laminate-all-flat": {
     "board.step": "2af7a3335c1f40fc9110a8d351d4095194df6548785ebcb0b4a5f2852a65296a",
-    "manifest.json": "898bdc5a2f457cc23577e51fdd71b22a0fb560119bc51b11c84750a273917c4d",
+    "manifest.json": "90caa1616b8f71a2694785e1460e9357adf62a84741ca0e87545ab0bf9464138",
     "plating.step": "6b1a43b6c1dba3b6baebbe41959692c6c7a87a4c0678134572340e17b9ea96b2"
   },
   "pour-modes.PcbDoc/default": {
