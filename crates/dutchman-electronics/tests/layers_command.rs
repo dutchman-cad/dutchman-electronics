@@ -218,3 +218,44 @@ fn info_advertises_the_layers_command() -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(feature = "gerber")]
+#[test]
+fn unknown_drills_are_listed_for_mapping() -> Result<()> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = root.join(".lane/unknown-drills-command-test");
+    std::fs::create_dir_all(&dir)?;
+    let source = root.join("crates/gerber/tests/boards/kicad-all-features-plain");
+    for file in std::fs::read_dir(source)? {
+        let file = file?;
+        if file.path().is_file() {
+            let mut bytes = std::fs::read(file.path())?;
+            if file.path().extension().is_some_and(|e| e == "drl") {
+                bytes = String::from_utf8(bytes)?
+                    .lines()
+                    .filter(|l| !l.contains("; #@!"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .into_bytes();
+            }
+            std::fs::write(dir.join(file.file_name()), bytes)?;
+        }
+    }
+    let entry = dir.join("k10-all-features-F_Cu.gtl");
+    let (ok, v) = json(&["layers", entry.to_str().ok_or("path")?, "--json"])?;
+    assert!(ok, "{v}");
+    let drills: Vec<_> = v["layers"]
+        .as_array()
+        .ok_or("layers")?
+        .iter()
+        .filter(|l| l["name"].as_str().is_some_and(|n| n.ends_with(".drl")))
+        .collect();
+    assert_eq!(drills.len(), 3);
+    for drill in drills {
+        assert_eq!(drill["drawn_as"], "left-out");
+        assert_eq!(drill["kind"], "drill");
+        assert!(drill["role_source"].is_null());
+    }
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}

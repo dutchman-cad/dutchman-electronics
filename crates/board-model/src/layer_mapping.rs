@@ -62,7 +62,9 @@ impl LayerMap {
         if let Some(Err(e)) = purpose_source(name) {
             return Err(e);
         }
-        if role_kind(role).is_none() && !role.strip_prefix("copper-").is_some_and(|s| !s.is_empty())
+        if !matches!(role, "plated-holes" | "unplated-holes")
+            && role_kind(role).is_none()
+            && !role.strip_prefix("copper-").is_some_and(|s| !s.is_empty())
         {
             return Err(format!("unknown layer role {role}"));
         }

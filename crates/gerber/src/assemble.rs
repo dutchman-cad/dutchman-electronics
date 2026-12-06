@@ -1178,7 +1178,7 @@ fn holes(
         if plating.is_none() && !file.mixed() {
             notes.add(
                 Severity::Warning,
-                format!("{name} was left out: it does not say whether its holes are plated"),
+                format!("{name} was left out: it does not say whether its holes are plated; map it with --layer \"{name}=plated-holes\" or \"{name}=unplated-holes\""),
             );
             continue;
         };

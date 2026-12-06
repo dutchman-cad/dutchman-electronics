@@ -446,6 +446,18 @@
     "board.step": "3d9e3c2b7bc6326ee62e3962267d3381c5179dd2e75c136880d7d2fdc670c95a",
     "manifest.json": "14604e224ac7d1303ff788e98605750a5897fc36392845b782245d55f37bdb60"
   },
+  "flex.PcbDoc/default": {
+    "board.step": "ea5f69348078dd5260ec3e52e2014c88e921be3e3e5e0b9858f3fec85094666f",
+    "manifest.json": "b0b1d60e65217d06c015415c4b6d25ab47456104dee8852274f0e01549fbe189"
+  },
+  "flex.PcbDoc/laminate-all-conformal": {
+    "board.step": "ea5f69348078dd5260ec3e52e2014c88e921be3e3e5e0b9858f3fec85094666f",
+    "manifest.json": "8c9519913e9ce7414cd450df19075aa044fe31123e0569331430cd3f5d628f72"
+  },
+  "flex.PcbDoc/laminate-all-flat": {
+    "board.step": "ea5f69348078dd5260ec3e52e2014c88e921be3e3e5e0b9858f3fec85094666f",
+    "manifest.json": "173caf0aaa83dcd6090d630dd73433063da8cf3477c6b8eb90ad52e968823e35"
+  },
   "four-layer-planes.PcbDoc/default": {
     "board.step": "8a4812e52f525a0e607f429add8fe90b567f74975cd38e38bf81f45e5eebeeab",
     "manifest.json": "f1d576eb71f00acfa4c684b10764989e78ceb240bdd70d5e6b4e9cb28015c21b",
@@ -1609,6 +1621,18 @@
   "quoted-strings.PcbDoc/laminate-all-flat": {
     "board.step": "9489829485653a7c880f690364e43bdf66a4a5eae3f3998afce31a64eecf7ae2",
     "manifest.json": "31208334e91003e8ba1c4b778bc365be06efd6c24742d12558b413a39c2a3c52"
+  },
+  "rigid-flex.PcbDoc/default": {
+    "board.step": "9dbeeac5d5b7fea30cdfa348c7855c678730e8658453255b2ab39e8a395ee939",
+    "manifest.json": "34270fb99324fe19906d7e2dd6b65196d67aa97245f07542a6e9ec2866662963"
+  },
+  "rigid-flex.PcbDoc/laminate-all-conformal": {
+    "board.step": "9dbeeac5d5b7fea30cdfa348c7855c678730e8658453255b2ab39e8a395ee939",
+    "manifest.json": "7b2b475d7bd35b917399768916e3b6f753f1be02ffb81a06be63957d17bfdeec"
+  },
+  "rigid-flex.PcbDoc/laminate-all-flat": {
+    "board.step": "9dbeeac5d5b7fea30cdfa348c7855c678730e8658453255b2ab39e8a395ee939",
+    "manifest.json": "d95aa0c074e8803e1a39505f9d77a43ff0fcffbf5392486f514501a357d8cf2c"
   },
   "shared-step-model.PcbDoc/default": {
     "board.step": "9663131a2c7d03a6a46ef09f2a9a3a1795a3a0ad75ebdacd691ad845a62d98be",

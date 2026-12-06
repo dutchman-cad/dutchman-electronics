@@ -47,15 +47,15 @@ const MM_PER_UNIT: f64 = MM_PER_MIL / 10_000.0;
 /// The most vertices one outline or region may have before the file is treated as hostile.
 const MAX_VERTICES: usize = 100_000;
 /// The most stack layers read before the file is treated as hostile.
-const MAX_STACK_LAYERS: usize = 10_000;
+pub(crate) const MAX_STACK_LAYERS: usize = 10_000;
 /// The most region records read from one stream.
 const MAX_REGIONS: usize = 1_000_000;
 /// Lengths larger than this (in mm, about 25 m) are refused as not a real board.
 const MAX_LENGTH_MM: f64 = 25_000.0;
 /// The record type byte of a region, as seen in `/Regions6/Data`.
-const REGION_RECORD: u8 = 0x0b;
+pub(crate) const REGION_RECORD: u8 = 0x0b;
 /// Bytes between a region record's length and its text length.
-const REGION_SKIPPED: usize = 18;
+pub(crate) const REGION_SKIPPED: usize = 18;
 /// Where, among those bytes, a region record's `u32` hole count is.
 const REGION_HOLES_AT: usize = 14;
 
@@ -357,8 +357,13 @@ fn closed_polygon(points: &[Point]) -> Contour {
     Contour { segments }
 }
 
-/// The whole stack's thickness: every `DIELHEIGHT` and `COPTHICK` of the `V9_STACK_LAYERn` layers.
-pub(crate) fn thickness(board: &Properties, notes: &mut Vec<Note>) -> Result<Option<f64>, String> {
+/// The thickness of one stack: every `DIELHEIGHT` and `COPTHICK` of the `V9_STACK_LAYERn`
+/// layers, without the layers left out of sub-stack `stack` (see [`left_out`]); `None` for the
+/// whole stack. Also gives the number of stack layers.
+pub(crate) fn stack_thickness(
+    board: &Properties,
+    stack: Option<&str>,
+) -> Result<(usize, f64), String> {
     let mut total = 0.0;
     let mut layers = 0usize;
     for n in 0..=MAX_STACK_LAYERS {
@@ -371,26 +376,42 @@ pub(crate) fn thickness(board: &Properties, notes: &mut Vec<Note>) -> Result<Opt
             ));
         }
         layers += 1;
+        if stack.is_some_and(|id| left_out(board, n, id)) {
+            continue;
+        }
         for part in ["DIELHEIGHT", "COPTHICK"] {
             if let Some(mm) = board.length_mm(&format!("V9_STACK_LAYER{n}_{part}"))? {
                 total += mm;
             }
         }
     }
+    Ok((layers, total))
+}
+
+/// True when stack layer `n` is left out of the sub-stack with id `stack`: on `rigid-flex` the
+/// key `V9_STACK_LAYERn_{id}CONTEXT` is 1 exactly for the layers that sub-stack does not have
+/// (the Flex stack's overlays and Dielectric 1, the rigid stack's Dielectric 2), and 0 for the
+/// others.
+pub(crate) fn left_out(board: &Properties, n: usize, stack: &str) -> bool {
+    board
+        .get(&format!("V9_STACK_LAYER{n}_{stack}CONTEXT"))
+        .is_some_and(|v| v.trim() == "1")
+}
+
+/// The board's thickness: the stack's, without the layers left out of sub-stack `stack` (the one
+/// the board is read with, see `flex.rs`; `None` for every layer).
+pub(crate) fn thickness(
+    board: &Properties,
+    stack: Option<&str>,
+    notes: &mut Vec<Note>,
+) -> Result<Option<f64>, String> {
+    let (layers, total) = stack_thickness(board, stack)?;
     if layers == 0 {
         notes.push(Note {
             severity: Severity::Dropped,
             message: "no V9 layer stack in /Board6/Data; the board thickness is unknown".into(),
         });
         return Ok(None);
-    }
-    if board.get("V9_SUBSTACK1_ID").is_some() {
-        notes.push(Note {
-            severity: Severity::Warning,
-            message: "the board has more than one layer stack (rigid-flex?); the thickness is \
-                      the sum of all stack layers and may be wrong"
-                .into(),
-        });
     }
     Ok(Some(total))
 }
@@ -561,7 +582,7 @@ fn region_holes(body: &[u8], after: usize) -> Result<Vec<Contour>, String> {
 }
 
 /// The corners of a region: a `u32` count at `at`, then that many `f64` (x, y) pairs.
-fn region_points(body: &[u8], at: usize) -> Result<Vec<Point>, String> {
+pub(crate) fn region_points(body: &[u8], at: usize) -> Result<Vec<Point>, String> {
     let n = read_u32(body, at).ok_or("has its vertex count cut short")?;
     if n > MAX_VERTICES {
         return Err(format!("has {n} vertices, more than {MAX_VERTICES}"));
@@ -582,7 +603,7 @@ fn region_points(body: &[u8], at: usize) -> Result<Vec<Point>, String> {
     Ok(points)
 }
 
-fn read_u32(data: &[u8], at: usize) -> Option<usize> {
+pub(crate) fn read_u32(data: &[u8], at: usize) -> Option<usize> {
     let bytes: [u8; 4] = data.get(at..at.checked_add(4)?)?.try_into().ok()?;
     usize::try_from(u32::from_le_bytes(bytes)).ok()
 }
@@ -611,14 +632,16 @@ pub(crate) struct ShapeAndThickness {
 }
 
 /// Reads the board shape, cutouts and thickness from the `/Board6/Data` record and the regions.
+/// `stack` is the sub-stack the board is read with (see `flex.rs`).
 pub(crate) fn read(
     board: &Properties,
+    stack: Option<&str>,
     regions6: Option<&[u8]>,
     shaped: &[Option<Vec<Vertex>>],
     notes: &mut Vec<Note>,
 ) -> Result<ShapeAndThickness, String> {
     let outer = outline(board, notes)?;
-    let thickness = thickness(board, notes)?;
+    let thickness = thickness(board, stack, notes)?;
     let Regions { cutouts, others } = match regions6 {
         Some(data) => regions(data, shaped, notes)?,
         None => Regions::default(),
@@ -932,7 +955,12 @@ mod tests {
     #[test]
     fn a_missing_stack_is_a_note_not_an_error() {
         let mut notes = Vec::new();
-        let t = thickness(&board_record(&record("|KIND0=0")).unwrap(), &mut notes).unwrap();
+        let t = thickness(
+            &board_record(&record("|KIND0=0")).unwrap(),
+            None,
+            &mut notes,
+        )
+        .unwrap();
         assert_eq!(t, None);
         assert_eq!(notes.len(), 1);
     }

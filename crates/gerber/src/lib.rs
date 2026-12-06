@@ -161,6 +161,14 @@ impl InputFormat for Gerber {
 
 /// Lists the files and the source of their roles (in `kind`).
 pub fn set_layers(files: &[SetFile]) -> Result<Vec<board_model::LayerListing>, ReadError> {
+    set_layers_mapped(files, &board_model::LayerMap::default())
+}
+
+/// Lists artwork and drill files needing a role, including explicitly mapped drills.
+pub fn set_layers_mapped(
+    files: &[SetFile],
+    mapping: &board_model::LayerMap,
+) -> Result<Vec<board_model::LayerListing>, ReadError> {
     use board_model::{DrawnAs, LayerListing, Side};
     let job = files
         .iter()
@@ -180,12 +188,40 @@ pub fn set_layers(files: &[SetFile]) -> Result<Vec<board_model::LayerListing>, R
         .unwrap_or(1)
         .saturating_add(1);
     let mut result = Vec::new();
-    // Only artwork layer files are listed: they are what `--layer` maps. Drill files give the
-    // holes and the job file the stack; neither is drawn as a layer.
-    for f in files
-        .iter()
-        .filter(|f| assemble::looks(&f.bytes) == assemble::Looks::Layer)
-    {
+    for f in files {
+        let looks = assemble::looks(&f.bytes);
+        if looks == assemble::Looks::Drill {
+            let drill = drill::read(&f.bytes)
+                .map_err(|e| ReadError::Invalid(format!("{}: {e}", f.name)))?;
+            let known_job = job.as_ref().is_some_and(|j| {
+                j.files.iter().any(|v| {
+                    v.path.eq_ignore_ascii_case(&f.name)
+                        && v.function.first().is_some_and(|v| {
+                            ["Plated", "NonPlated", "MixedPlating"]
+                                .iter()
+                                .any(|p| v.eq_ignore_ascii_case(p))
+                        })
+                })
+            });
+            if mapping.names_by_name(&f.name)
+                || (drill.plating().is_none() && !drill.mixed() && !known_job)
+            {
+                result.push(LayerListing {
+                    name: f.name.clone(),
+                    drawn_as: DrawnAs::LeftOut,
+                    side: None,
+                    kind: Some("drill".into()),
+                    pair: None,
+                    user_name: None,
+                    purpose: None,
+                    counts: Default::default(),
+                });
+            }
+            continue;
+        }
+        if looks != assemble::Looks::Layer {
+            continue;
+        }
         let (function, source) = if assemble::looks(&f.bytes) == assemble::Looks::Layer {
             let l = layer::read(&f.bytes)
                 .map_err(|e| ReadError::Invalid(format!("{}: {e}", f.name)))?;
@@ -275,6 +311,43 @@ pub fn read_set_mapped(
             .iter_mut()
             .find(|f| f.name == *name)
             .ok_or_else(|| ReadError::Invalid(format!("unknown layer {name}")))?;
+        let looks = assemble::looks(&f.bytes);
+        let hole_role = matches!(role.as_str(), "plated-holes" | "unplated-holes");
+        if looks == assemble::Looks::Drill {
+            if !hole_role {
+                return Err(ReadError::Invalid(format!(
+                    "{name} is a drill file; use plated-holes or unplated-holes"
+                )));
+            }
+            let drill =
+                drill::read(&f.bytes).map_err(|e| ReadError::Invalid(format!("{name}: {e}")))?;
+            let plating = if role == "plated-holes" {
+                "Plated"
+            } else {
+                "NonPlated"
+            };
+            let span = drill
+                .span()
+                .map(|(a, b)| format!(",{a},{b}"))
+                .unwrap_or_default();
+            let text = String::from_utf8_lossy(&f.bytes);
+            let mut lines = text.lines();
+            let first = lines.next().unwrap_or_default();
+            f.bytes = format!(
+                "{first}\n; #@! TF.FileFunction,{plating}{span}\n{}\n",
+                lines
+                    .filter(|l| !l.contains("TF.FileFunction"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+            .into_bytes();
+            continue;
+        }
+        if hole_role {
+            return Err(ReadError::Invalid(format!(
+                "{name} is not a drill file; hole roles require a drill file"
+            )));
+        }
         if assemble::looks(&f.bytes) != assemble::Looks::Layer {
             return Err(ReadError::Invalid(format!(
                 "{name} is not an artwork layer"
