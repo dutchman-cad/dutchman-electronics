@@ -1661,7 +1661,22 @@ fn overlays_with_system_fonts_and_budget(
                     }
                     (
                         *layer,
-                        region(&geometry, c, cuts, &mut hole_budget, &mut hole_counts),
+                        region(
+                            &if altium
+                                && board
+                                    .layers
+                                    .get(*layer)
+                                    .is_some_and(|l| l.kind == LayerKind::Plane)
+                            {
+                                geometry.plane()
+                            } else {
+                                geometry
+                            },
+                            c,
+                            cuts,
+                            &mut hole_budget,
+                            &mut hole_counts,
+                        ),
                         false,
                         None,
                     )
@@ -3438,6 +3453,16 @@ impl Geometry {
             } else {
                 MIN_CIRCLE_SIDES
             },
+        }
+    }
+
+    // Overlapping plane clearances amplify chord sag at their intersection. The
+    // all-features slot and GND via meet at a shallow angle: 0.004 mm sag
+    // displaced the copper corner by 0.016 mm. Sample before the Boolean cut.
+    fn plane(self) -> Self {
+        Self {
+            chord: self.chord.min(0.0005),
+            ..self
         }
     }
 

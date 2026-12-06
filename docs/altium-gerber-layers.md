@@ -30,6 +30,10 @@ copper, solder mask and silkscreen overlay with the Gerber layer of the same X2
 
 ## Results
 
+The table below predates the slot-end sampling correction. Its fresh release
+comparison and the corresponding package hash derivation are pending worker
+availability; it must not be read as validation of that correction.
+
 We reran the comparison with a fresh output directory and release binary SHA-256
 `a1c0ca9aa2ac06a1fa3862727a248747143a35a974e9e645725e7b7b65ad8ca4`.
 
@@ -106,9 +110,8 @@ pieces stay even below 0.001 mm². The remaining work is:
 1. Altium stroke font letter shapes (up to 0.43 mm).
 2. Thermal reliefs of slot and square pads on their own net: still round, and
    no measured board has one.
-3. Trace where the grown slot clearance's end arc at (34.1, 6.7) ends on
-   copper inner 2 (0.016054 mm). The round cutout's pull-back is measured
-   below and stays a reference difference.
+3. Resolved: the grown slot end meets the GND via at (34, 5), with chord
+   error amplified at their shallow intersection; see the correction below.
 4. Export fresh single-layer planes of the current `all-features` board, or drop
    `.GP1`/`.GP2` from this comparison in favor of the X2 set.
 
@@ -148,16 +151,56 @@ two planes' maxima at different features (Y up, board coordinates):
   excess (0.0073 mm) and our chord sag (0.0047 mm) add up to the maximum. The
   GP1/GP2 rows outside later pads (0.011906 mm) have the same cause at the
   mirrored corner (45.221528, 7.057789).
-- **Copper inner 2 (0.016054 mm): not the cutout, but the slot pad at
-  (34.1, 6.7).** Our point (34.063882, 5.651708) and the reference point
-  (34.079873, 5.653126) both lie on the 0.808 mm end circle of the grown slot
-  clearance (the 0.6 × 1.4 mm hole grown by 0.508 mm, at 45°), 0.016 mm apart
-  along it, so the circle's size agrees and the two differ in where that arc
-  ends. We have not yet traced what it meets there. The cutout on inner 2 is
-  drawn the same as on inner 1.
+- **Copper inner 2 (0.016054 mm before refinement): the slot/via intersection.**
+  The package point is inside both clearance circles, not on the ideal slot
+  circle. See [Slot-end intersection](#slot-end-intersection) for the corrected
+  measurement, the neighboring via's connection, and the sampling fix.
 
 Our cutout is the exact offset of the nominal circle. Matching inner 1 would
 mean drawing Altium's polygon with round corners instead, which we don't do.
 We keep the raw comparison and its 0.01 mm limit.
 
-Reader and package geometry, and therefore package identity hashes, are unchanged.
+The slot-end correction below changes plane sampling and package identities.
+
+## Slot-end intersection
+
+We traced RND's lower end to the GND stitching via at (34, 5) mm. RND
+has no net. Its 0.6 × 1.4 mm hole is turned 45 degrees (pad turn 30 plus
+hole turn 15); both planes grow it by 0.508 mm. The lower end center is
+(33.817157288, 6.417157288), radius 0.808 mm. The opposite end center is
+(34.382842712, 6.982842712). The tangent points of the grown straight sides
+are (34.388499567, 5.845815008), (34.954184992, 6.411500433),
+(33.245815008, 6.988499567), and (33.811500433, 7.554184992).
+
+In both X2 files, D41 flashes `OVALD41` at (34.1, 6.7): a center rectangle
+0.8 × 1.616 mm turned 45 degrees, plus circles of diameter 1.616 mm at
+local offsets (−0.28284, −0.28284) and (0.28284, 0.28284). The rounded
+five-decimal offsets differ from the ideal offsets by 0.000003835 mm radially.
+The file polarity is Negative and the drawing polarity stays dark throughout:
+these flashes remove copper. There is no local region or polarity switch.
+The only Gerber region fills the distant round board cutout; D39 strokes its
+edge and the board perimeter with a 1.016 mm pen. Neither reaches RND.
+D41 also flashes OCT at (28.3, 8.7); D40 flashes SQH at (39.6, 4.9), a
+1.716 mm square. Those clearances do not meet RND.
+
+On inner 2 (+3V3), the GND via at (34, 5) is isolated: D47 is a 1.316 mm
+circle, radius 0.658 mm. Its intersection with the slot end is the corner in
+question. Ideal circles intersect at (33.756817762, 5.611413444) and
+(34.080031844, 5.653114771). The measured reference's right intersection is
+(34.079873, 5.653126), including its polygonization. On inner 1 (GND), the
+same via instead gets D48, `THD48`: thermal primitive 7, outer diameter
+1.824 mm, inner diameter 1.316 mm, gap/spoke width 0.254 mm, turn 45 degrees.
+Thus the neighboring clearance is four ring sectors, rather than a disk.
+This is a net/relief difference, not a split-plane edge or a special RND rule.
+Each package plane has one region, and its outer boundary is remote from this
+pad; the plane reader selects the same isolation for RND on both planes.
+
+The previous witness description was incorrect: our old corner
+(34.063882, 5.651708) is **inside** both ideal circles. Its distances are
+0.804229877 mm from the slot end and 0.654831449 mm from the via. Chord
+sags of 0.003770123 and 0.003168551 mm combine at a shallow intersection to
+move the corner by 0.016 mm. The reference effect alone does not explain
+that displacement. We now sample Altium plane regions at 0.0005 mm before
+Boolean subtraction. The regression checks this corner against the analytic
+intersection within 0.003 mm. Other overlay kinds retain their drawing budget.
+The comparison still uses its original 0.01 mm boundary limit.
