@@ -148,8 +148,8 @@
 //!   layer are not drawn. Bytes 39 to 54 are taken to be the 16 planes Altium offers.
 
 use board_model::{
-    Contour, CopperItem, Graphic, Hole, Layer, LayerKind, Note, PadShape, Point, Segment, Severity,
-    Side, StackPosition,
+    Contour, CopperItem, Graphic, Hole, Layer, LayerKind, LayerPurpose, Note, PadShape, Point,
+    Segment, Severity, Side, StackPosition,
 };
 
 pub(crate) mod layer_list;
@@ -262,6 +262,10 @@ pub(crate) struct CopperLayers {
     pull_backs: std::collections::BTreeMap<String, f64>,
     /// For each layer byte, its mechanical layer kind, when `/Board6/Data` gives one.
     mech: Vec<Option<MechLayer>>,
+    /// For each layer byte, the other layer of its mechanical pair (`MECHPAIRnL1`/`L2`), typed
+    /// or not. The `layers` listing shows the pairs of typed layers only, as [`MechLayer`] keeps
+    /// them; `Board::layers` gets them all.
+    mech_pairs: Vec<Option<u8>>,
 }
 
 /// What a typed mechanical layer is for (`LAYERnMECHKIND`), and its pair.
@@ -409,6 +413,9 @@ impl CopperLayers {
                     },
                     side: if multi { None } else { side_of(name) },
                     position,
+                    purpose: None,
+                    pair: None,
+                    counts: None,
                 });
             }
         }
@@ -424,6 +431,7 @@ impl CopperLayers {
             let k: u8 = value?.trim().strip_prefix("MECHANICAL")?.parse().ok()?;
             (1..=MAX_MECHANICAL).contains(&k).then(|| 56 + k)
         };
+        let mut mech_pairs = vec![None; usize::from(MAX_LAYER_NUMBER) + 1];
         for i in 0..=usize::from(MAX_MECHANICAL) {
             let (Some(a), Some(b)) = (
                 mechanical(board.get(&format!("MECHPAIR{i}L1"))),
@@ -435,9 +443,13 @@ impl CopperLayers {
                 if let Some(Some(m)) = mech.get_mut(usize::from(this)) {
                     m.pair = Some(other);
                 }
+                if let Some(slot) = mech_pairs.get_mut(usize::from(this)) {
+                    *slot = Some(other);
+                }
             }
         }
         Self {
+            mech_pairs,
             layers,
             by_number,
             names,
@@ -458,18 +470,37 @@ impl CopperLayers {
             return Ok(());
         }
         // Only add non-stack layers for an explicit request, preserving the default layer list.
-        for name in self.names.iter().flatten() {
-            if mapping.0.iter().any(|(n, _)| n == name)
-                && !self.layers.iter().any(|l| l.name == *name)
-            {
-                self.layers.push(Layer {
-                    name: name.clone(),
-                    kind: LayerKind::Other,
-                    side: None,
-                    position: None,
-                });
+        // A layer named by name joins as before; one a `purpose:` entry names joins with its
+        // purpose and side from its mechanical layer type, which that entry matches against.
+        let mut added: Vec<Layer> = Vec::new();
+        for (number, name) in self.names.iter().enumerate() {
+            let Some(name) = name else { continue };
+            if self.layers.iter().chain(&added).any(|l| l.name == *name) {
+                continue;
+            }
+            let mut layer = Layer {
+                name: name.clone(),
+                kind: LayerKind::Other,
+                side: None,
+                position: None,
+                purpose: None,
+                pair: None,
+                counts: None,
+            };
+            if mapping.names_by_name(name) {
+                added.push(layer);
+                continue;
+            }
+            let Some(mech) = u8::try_from(number).ok().and_then(|n| self.mech(n)) else {
+                continue;
+            };
+            layer.purpose = Some(LayerPurpose::from_words(&mech.kind));
+            layer.side = mech.side;
+            if mapping.names(&layer) {
+                added.push(layer);
             }
         }
+        self.layers.extend(added);
         self.original_layers = self.layers.clone();
         let resolved = mapping.resolve(&self.layers, notes)?;
         for (index, target) in resolved {
@@ -571,6 +602,9 @@ impl CopperLayers {
             kind: LayerKind::Silkscreen,
             side,
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
         Some(self.layers.len() - 1)
     }

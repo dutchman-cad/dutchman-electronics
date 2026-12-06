@@ -16,7 +16,7 @@ mod layer_mapping;
 mod mask_opening;
 mod pad_mapping;
 pub use layer_list::{copper_number, copper_stack, DrawnAs, LayerCounts, LayerListing};
-pub use layer_mapping::LayerMap;
+pub use layer_mapping::{purpose_source_of, LayerMap};
 pub use pad_mapping::map_pad_roles;
 
 /// Resource checks for untrusted serialized input.
@@ -58,7 +58,112 @@ pub enum LayerKind {
     Other,
 }
 
-/// One layer of the board stack, as the source file names it.
+/// What a layer that is not drawn is meant for, as the file says (an Altium mechanical layer's
+/// type) or as its name says (KiCad's `F.CrtYd`). It does not change what is drawn: that is
+/// [`LayerKind`]'s job, and a layer mapping's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LayerPurpose {
+    /// Outlines of the parts' 3D bodies.
+    Body3D,
+    Courtyard,
+    /// Assembly (fabrication) drawings: outlines and texts for the assembly house.
+    Assembly,
+    ComponentOutline,
+    Designator,
+    Value,
+    ComponentCenter,
+    Coating,
+    Dimensions,
+    GluePoints,
+    GoldPlating,
+    /// Any other purpose, in the file's words in small letters ("die", "wire bonding",
+    /// "comments").
+    Other(String),
+}
+
+impl LayerPurpose {
+    /// Every purpose but [`LayerPurpose::Other`].
+    const NAMED: [Self; 11] = [
+        Self::Body3D,
+        Self::Courtyard,
+        Self::Assembly,
+        Self::ComponentOutline,
+        Self::Designator,
+        Self::Value,
+        Self::ComponentCenter,
+        Self::Coating,
+        Self::Dimensions,
+        Self::GluePoints,
+        Self::GoldPlating,
+    ];
+
+    /// The purpose in words, in small letters but for "3D": "3D body", "courtyard",
+    /// "component outline", or a [`LayerPurpose::Other`]'s own words.
+    pub fn words(&self) -> &str {
+        match self {
+            Self::Body3D => "3D body",
+            Self::Courtyard => "courtyard",
+            Self::Assembly => "assembly",
+            Self::ComponentOutline => "component outline",
+            Self::Designator => "designator",
+            Self::Value => "value",
+            Self::ComponentCenter => "component center",
+            Self::Coating => "coating",
+            Self::Dimensions => "dimensions",
+            Self::GluePoints => "glue points",
+            Self::GoldPlating => "gold plating",
+            Self::Other(words) => words,
+        }
+    }
+
+    /// The purpose's name in a `purpose:` layer mapping and in the `layers` listing, as the
+    /// variant is spelled ("Body3D", "ComponentOutline"); `None` for [`LayerPurpose::Other`],
+    /// which a mapping cannot name.
+    pub fn key(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Body3D => "Body3D",
+            Self::Courtyard => "Courtyard",
+            Self::Assembly => "Assembly",
+            Self::ComponentOutline => "ComponentOutline",
+            Self::Designator => "Designator",
+            Self::Value => "Value",
+            Self::ComponentCenter => "ComponentCenter",
+            Self::Coating => "Coating",
+            Self::Dimensions => "Dimensions",
+            Self::GluePoints => "GluePoints",
+            Self::GoldPlating => "GoldPlating",
+            Self::Other(_) => return None,
+        })
+    }
+
+    /// The named purpose a [`Self::key`] spells, in any case.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::NAMED
+            .into_iter()
+            .find(|p| p.key().is_some_and(|k| k.eq_ignore_ascii_case(key)))
+    }
+
+    /// Every key a `purpose:` mapping accepts, in order, for error messages.
+    pub fn keys() -> impl Iterator<Item = &'static str> {
+        Self::NAMED.into_iter().filter_map(|p| p.key())
+    }
+
+    /// The purpose these words name ([`Self::words`] read back, in any case); any other words
+    /// are [`LayerPurpose::Other`].
+    pub fn from_words(words: &str) -> Self {
+        Self::NAMED
+            .into_iter()
+            .find(|p| p.words().eq_ignore_ascii_case(words))
+            .unwrap_or_else(|| Self::Other(words.to_string()))
+    }
+}
+
+/// One layer the source file defines, as the file names it: the copper stack and the drawn
+/// layers and, from readers that list every layer (Altium, KiCad), every other layer too, with
+/// [`LayerKind::Other`], its [`purpose`](Self::purpose) and its object [`counts`](Self::counts).
+/// What lies on a layer of kind `Other` is not in the board (a note says so) unless a layer
+/// mapping gives the layer a drawn kind. A reader adds such layers after all the others, so every
+/// index that board items use stays what it was when those layers were left out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
     /// The name the source file uses, e.g. "Top Layer" or "Top Overlay".
@@ -71,6 +176,18 @@ pub struct Layer {
     /// then says so). `None` for other layers, and for a layer that stands for all copper at once
     /// (Altium's Multi-Layer, KiCad's `*.Cu`).
     pub position: Option<StackPosition>,
+    /// What the layer is meant for, when the file says (Altium's mechanical layer types) or its
+    /// standard name does (KiCad's `F.CrtYd`); `None` for copper, silkscreen, mask, paste and
+    /// outline layers, and for layers of no stated purpose.
+    pub purpose: Option<LayerPurpose>,
+    /// The index in [`Board::layers`] of the other layer of its pair, whose objects a part
+    /// flipped to the other side moves to (Altium's mechanical layer pairs; KiCad's `F.` and
+    /// `B.` courtyard, fabrication and adhesive layers).
+    pub pair: Option<usize>,
+    /// How many objects lie on the layer in the file, counted as the `layers` command counts
+    /// them, whether or not they are in the board. `None` when the reader does not count (Gerber
+    /// sets, tscircuit) or the layer is not one the file defines (KiCad's `*.Cu`).
+    pub counts: Option<LayerCounts>,
 }
 
 /// Where a copper layer lies in the board's stack.
@@ -1039,6 +1156,21 @@ pub trait InputFormat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn purposes_read_back_from_their_words() {
+        for purpose in LayerPurpose::NAMED {
+            assert_eq!(LayerPurpose::from_words(purpose.words()), purpose);
+        }
+        assert_eq!(LayerPurpose::from_words("3D body"), LayerPurpose::Body3D);
+        assert_eq!(
+            LayerPurpose::from_words("Gold Plating"),
+            LayerPurpose::GoldPlating
+        );
+        let other = LayerPurpose::from_words("wire bonding");
+        assert_eq!(other, LayerPurpose::Other("wire bonding".into()));
+        assert_eq!(other.words(), "wire bonding");
+    }
 
     #[test]
     fn display_of_errors_is_plain_english() {
