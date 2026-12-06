@@ -1660,7 +1660,8 @@ fn info_advertises_supported_read_options() -> Result<(), Box<dyn std::error::Er
             "layer": {
                 "flag": "--layer", "repeatable": true, "syntax": "layer=role",
                 "roles": ["silkscreen-top", "silkscreen-bottom", "copper-<n or name>",
-                    "mask-top", "mask-bottom", "paste-top", "paste-bottom", "mechanical", "none"],
+                    "mask-top", "mask-bottom", "paste-top", "paste-bottom", "plated-holes",
+                    "unplated-holes", "mechanical", "none"],
             },
             "layer_map": {"flag": "--layer-map", "format": "text", "syntax": "layer = role"},
             "no_downloads": {"flag": "--no-downloads", "environment": "DUTCHMAN_NO_DOWNLOADS"},

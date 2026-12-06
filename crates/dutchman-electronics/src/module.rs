@@ -86,7 +86,7 @@ pub fn info() -> Value {
                 "values": crate::overlay::Mask::OPTIONS.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
                 "default": crate::overlay::Mask::default().name(),
             },
-            "layer": { "flag": "--layer", "repeatable": true, "syntax": "layer=role", "roles": ["silkscreen-top", "silkscreen-bottom", "copper-<n or name>", "mask-top", "mask-bottom", "paste-top", "paste-bottom", "mechanical", "none"] },
+            "layer": { "flag": "--layer", "repeatable": true, "syntax": "layer=role", "roles": ["silkscreen-top", "silkscreen-bottom", "copper-<n or name>", "mask-top", "mask-bottom", "paste-top", "paste-bottom", "plated-holes", "unplated-holes", "mechanical", "none"] },
             "layer_map": { "flag": "--layer-map", "format": "text", "syntax": "layer = role" },
             "accept_model": { "values": crate::package::AcceptModels::FORMATS },
             "accept_overlay": { "values": crate::package::Accept::KINDS },
@@ -116,7 +116,8 @@ fn layer_formats() -> Vec<&'static str> {
 /// order (stack order where the file has one). `side` is `top`, `bottom` or `null`; `kind`,
 /// `pair` and `user_name` are `null` when the file gives none. `purpose` is the key a `purpose:`
 /// layer mapping takes (`Courtyard`, `Body3D`; with the side it maps `purpose:CourtyardTop`),
-/// `null` for a layer with no purpose or one a mapping cannot name.
+/// `null` for a layer with no purpose or one a mapping cannot name. A Gerber set's drill files
+/// are of kind `drill` and take `plated-holes` or `unplated-holes`.
 pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
     let side = |s: Option<board_model::Side>| match s {
         Some(board_model::Side::Top) => Value::from("top"),
@@ -126,14 +127,16 @@ pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
     let layers: Vec<Value> = listed
         .iter()
         .map(|l| {
-            // A Gerber set's files have no layer type; the listing carries where each role
-            // came from (`attribute`, `job file` or `file name`) in `role_source` instead.
+            // A Gerber set's artwork files have no layer type; the listing carries where each
+            // role came from (`attribute`, `job file` or `file name`) in `role_source` instead.
+            // Its drill files are of kind `drill`, with no role source: they take a hole role.
             let gerber = format == "gerber_x2";
+            let drill = gerber && l.kind.as_deref() == Some("drill");
             let mut row = json!({
                 "name": l.name,
                 "drawn_as": l.drawn_as.name(),
                 "side": side(l.side),
-                "kind": if gerber { None } else { l.kind.as_deref() },
+                "kind": if gerber && !drill { None } else { l.kind.as_deref() },
                 "pair": l.pair,
                 "user_name": l.user_name,
                 "purpose": l.purpose.as_ref().and_then(board_model::LayerPurpose::key),
@@ -147,7 +150,8 @@ pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
             });
             if gerber {
                 if let Some(map) = row.as_object_mut() {
-                    map.insert("role_source".into(), json!(l.kind));
+                    let source = if drill { None } else { l.kind.as_deref() };
+                    map.insert("role_source".into(), json!(source));
                 }
             }
             row

@@ -184,7 +184,7 @@ it by purpose (`purpose:CourtyardTop`, see below). Altium boards list their stac
 the mechanical layers that are switched on or typed, and any other layer that
 holds something; KiCad boards list their whole layer table. A project
 (`.PrjPcb`) lists its board, chosen with `--board NAME` as for `read`. Gerber
-sets list each artwork file and its role source (`attribute`, `job file`, or `file name`); `--layer FILE=ROLE` overrides an artwork file. Tscircuit boards take no mapping.
+sets list each artwork file and its role source (`attribute`, `job file`, or `file name`), and each drill file that does not say whether its holes are plated, with kind `drill`; `--layer FILE=ROLE` overrides an artwork file, and `plated-holes` or `unplated-holes` maps a drill file. Tscircuit boards take no mapping.
 
 The board model holds the same layers. For Altium and KiCad, `read` puts every
 layer `layers` lists into `Board.layers`, each with its `kind` and `side` and also
@@ -245,9 +245,11 @@ a note, so one mapping file can serve boards whose layers differ. Each layer a
 purpose entry maps gets its own note, ending in `(mapping, purpose:AssemblyTop)`.
 
 We accept `silkscreen-top`, `silkscreen-bottom`, `mask-top`, `mask-bottom`,
-`paste-top`, `paste-bottom`, `mechanical` (left out), `none` (switched off), and
+`paste-top`, `paste-bottom`, `plated-holes`, `unplated-holes`, `mechanical` (left out), `none` (switched off), and
 `copper-N` or `copper-NAME`. Copper numbers start at 1 at the top of the stack;
 for example, `copper-1`, `copper-Top Layer`, or `copper-F.Cu`.
+For drill files, `--layer "FILE=plated-holes"` or `--layer "FILE=unplated-holes"` sets plating for every hole. Holes go through the board unless the file specifies a span.
+
 KiCad accepts canonical layer names and unique custom names from its layer table.
 Several sources can feed one role. Options apply in order, including entries in
 `--layer-map` files; the last entry for a source wins. Unknown sources or copper
