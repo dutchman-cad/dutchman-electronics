@@ -568,8 +568,10 @@ in the export origin.
   copper (169.487491, −169.861100) against (169.487491, −169.879819), and mask
   (229.487491, −169.861159) against (229.487491, −169.879819). They lie in the
   table's second row of cells (x 165 to 175, y 168 to 173 on the board), away
-  from its lines, where the cell text is. Which edge of which letter it is, we
-  have not yet traced.
+  from its lines, where the cell text is: the top of the `2` in `R2C1`. KiCad's
+  Gerber draws that top as two straight strokes with a flat middle; its own STEP
+  export, and our package, draw it as a curve 0.0187 mm higher. See
+  [Table text measurement](#table-text-measurement).
 - **The six thick-ring rows, `ring-fit-30` and `pad-arcs` (area only): KiCad's
   polygon arcs.** KiCad 10.0.8 writes each ring pad as two outline macros: the
   0.5 mm anchor as a 16-sided polygon with its vertices on the circle, and the
@@ -603,26 +605,30 @@ The mask witness is board (229.487491, 169.861159), with Gerber neighbor
 (229.487491, 169.879819): offsets from its center
 (-0.512509, -0.638841) and (-0.512509, -0.620181) mm.
 The vertical separations are 0.018719 and 0.018660 mm, respectively.
-These numbers are the previously recorded witnesses, not fresh exports.
+A fresh KiCad 10.0.8 export gives the same witnesses.
 
-The fixture README's earlier STEP probes associate the adjacent curved
-feature with the rounded top of the `2` in `R2C1`; they also record an
-independent STEP witness at board (259.487490319881, 169.861100215888)
-on bottom mask. Translating that witness by -90 mm in X places it within
-0.000001 mm of the supplied copper witness. This supports investigating
-the `2`, but does not identify a particular Gerber centerline segment.
-We have not measured its D01/D02 endpoints, aperture, baseline or text-size
-agreement in a fresh Gerber/STEP export. The 0.15 mm saved pen implies a
-nominal radius of 0.075 mm; it is not a measurement of the exported aperture.
-Equal margins and the saved center alone cannot establish exported placement.
+**The edge is the top of the `2`.** In the Gerber, the `2` is stroked with a
+0.15 mm round pen (`%ADD12C,0.150000*%` on copper, `D11` of the same size on
+mask). Its top is a polyline through (169.285714, −170.002438),
+(169.380952, −169.954819), (169.619047, −169.954819) and
+(169.714285, −170.002438): a flat 0.238 mm middle stroke at y −169.954819,
+whose pen edge is at −169.954819 + 0.075 = −169.879819, the Gerber witness
+exactly. The mask layer carries the same strokes moved by 60 mm.
 
-**Measurement status:** the letter's exact stroke and the cause of the
-Gerber/STEP difference remain unverified. Neither export executable was
-available in this worktree, and the worker check queued without a result.
-We leave package geometry unchanged and make no ruling on which outline is
-right. The pending measurement must retain the raw Gerber aperture and
-endpoint records and compare the same local edge in the package and STEP,
-rather than infer a correction from the witness distance alone.
+Our package and KiCad's STEP export both draw the same top as a curve. Near
+the witness, both outlines run through (169.4049, −169.8711),
+(169.4875, −169.8611) and (169.5705, −169.8665), and the two agree within
+0.00006 mm along that edge; the curve's highest point is 0.0187 mm above
+the Gerber's flat stroke.
+
+So the difference lies between KiCad's two exports of the same letter: its
+Gerber plots the glyph's straight strokes, its STEP a curve. We match the STEP
+export and leave package geometry unchanged. The comparison keeps its 0.01 mm
+limit, and these two rows stay FAIL as a known reference difference.
+
+We measured this from one fresh export, keeping the Gerber aperture
+definitions and D01/D02 records in the cell and the package, Gerber and STEP
+outlines clipped to a 1.6 × 1.1 mm window around each witness.
 `tools/layer-compare/macro_measure.py` reads a Gerber's outline macros (and
 KiCad's rotation parameter) and measures their vertex radii, chord sag and area,
 as used for the ring pads above.
