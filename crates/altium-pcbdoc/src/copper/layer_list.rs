@@ -9,7 +9,9 @@
 //! are left out unless something lies on them. Counting walks the same records the reader reads,
 //! by their layer byte, and reads no geometry but the regions' (whose framing needs it).
 
-use board_model::{copper_number, DrawnAs, LayerCounts, LayerListing, Side};
+use board_model::{
+    copper_number, DrawnAs, Layer, LayerCounts, LayerKind, LayerListing, LayerPurpose, Side,
+};
 
 use super::{
     is_overlay, read_u32, solder_mask_side, CopperLayers, INTERNAL_PLANES, KEEPOUT_LAYER,
@@ -67,7 +69,7 @@ impl Tally {
         }
     }
 
-    fn get(&self, layer: u8) -> LayerCounts {
+    pub(crate) fn get(&self, layer: u8) -> LayerCounts {
         self.0.get(usize::from(layer)).copied().unwrap_or_default()
     }
 }
@@ -166,5 +168,56 @@ impl CopperLayers {
                 }
             })
             .collect()
+    }
+
+    /// Completes `layers` once everything is read: every layer [`Self::listing`] lists that is
+    /// not there yet is added after the others, as [`LayerKind::Other`], so no index a board item
+    /// uses moves; then every layer the file names gets its object counts (`None` without a
+    /// tally), its purpose from its mechanical layer type and the index of the other layer of its
+    /// pair.
+    pub(crate) fn complete(&mut self, board: &Properties, tally: Option<&Tally>) {
+        let none = Tally::default();
+        for listed in self.listing(board, tally.unwrap_or(&none)) {
+            if !self.layers.iter().any(|l| l.name == listed.name) {
+                self.layers.push(Layer {
+                    name: listed.name,
+                    kind: LayerKind::Other,
+                    side: listed.side,
+                    position: None,
+                    purpose: None,
+                    pair: None,
+                    counts: None,
+                });
+            }
+        }
+        let number_of = |names: &[Option<String>], name: &str| {
+            names
+                .iter()
+                .position(|n| n.as_deref() == Some(name))
+                .and_then(|n| u8::try_from(n).ok())
+        };
+        let mut pairs = Vec::new();
+        for index in 0..self.layers.len() {
+            let Some(name) = self.layers.get(index).map(|l| l.name.clone()) else {
+                continue;
+            };
+            let Some(number) = number_of(&self.names, &name) else {
+                continue;
+            };
+            if let Some(other) = self.mech_pairs.get(usize::from(number)).copied().flatten() {
+                pairs.push((index, self.name(other)));
+            }
+            let purpose = self.mech(number).map(|m| LayerPurpose::from_words(&m.kind));
+            if let Some(layer) = self.layers.get_mut(index) {
+                layer.counts = tally.map(|t| t.get(number));
+                layer.purpose = purpose;
+            }
+        }
+        for (index, other) in pairs {
+            let pair = self.layers.iter().position(|l| l.name == other);
+            if let Some(layer) = self.layers.get_mut(index) {
+                layer.pair = pair;
+            }
+        }
     }
 }

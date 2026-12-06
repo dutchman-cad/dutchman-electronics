@@ -1,6 +1,7 @@
 //! A board's own layers as the `layers` command lists them: each layer's name as a layer
 //! mapping takes it, what the reader draws it as without a mapping, and how many objects lie on
-//! it. Listing reads no geometry into the board model; [`crate::Board::layers`] is unchanged.
+//! it. Listing reads no geometry into the board model. `read` gives each of these layers the
+//! same [`LayerCounts`] in [`crate::Layer::counts`].
 
 use crate::{Layer, LayerKind, Side};
 
@@ -128,6 +129,9 @@ mod tests {
                 depth,
                 thickness: 0.035,
             }),
+            purpose: None,
+            pair: None,
+            counts: None,
         };
         let layers = [
             layer("Bottom", Some(1.5)),

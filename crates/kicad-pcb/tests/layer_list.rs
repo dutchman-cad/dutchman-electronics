@@ -6,7 +6,10 @@
 //! Reference on F.SilkS, a hidden Value on F.Fab and one through-hole pad on `*.Cu` and `*.Mask`.
 //! Also the CC0 board `k10-one-resistor` (tests/boards).
 
-use board_model::{DrawnAs, InputFormat, LayerCounts, LayerListing, LayerMap, Side};
+use board_model::{
+    DrawnAs, Graphic, InputFormat, LayerCounts, LayerKind, LayerListing, LayerMap, LayerPurpose,
+    Side,
+};
 use kicad_pcb::KiCad;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -178,4 +181,85 @@ fn a_board_of_another_version_or_no_board_is_refused() {
     assert!(KiCad.layers(b"(kicad_pcb (version 20000101))").is_err());
     assert!(KiCad.layers(b"(kicad_sch)").is_err());
     assert!(KiCad.lists_layers());
+}
+
+/// The board's layers as `read` gives them (part 2 of #167): every layer `layers` lists is
+/// there, with the same counts.
+fn board_layers_match_the_listing(bytes: &[u8]) -> Result<Vec<board_model::Layer>> {
+    let listed = KiCad.layers(bytes)?;
+    let board = KiCad.read(bytes)?.board;
+    for entry in &listed {
+        let layer = board
+            .layers
+            .iter()
+            .find(|l| l.name == entry.name)
+            .ok_or_else(|| format!("{} is not in Board.layers", entry.name))?;
+        assert_eq!(layer.counts, Some(entry.counts), "{}", entry.name);
+    }
+    Ok(board.layers)
+}
+
+#[test]
+fn every_layer_has_its_counts_and_purpose_in_the_board() -> Result<()> {
+    let out = KiCad.read(BOARD)?;
+    let layers = board_layers_match_the_listing(BOARD)?;
+    let find = |name: &str| layers.iter().position(|l| l.name == name);
+    let fab = find("F.Fab").ok_or("no F.Fab")?;
+    assert_eq!(layers[fab].purpose, Some(LayerPurpose::Assembly));
+    // No B.Fab on this board, so nothing to pair with.
+    assert_eq!(layers[fab].pair, None);
+    for name in ["User.1", "F.SilkS", "F.Cu", "Edge.Cuts"] {
+        let layer = &layers[find(name).ok_or(name)?];
+        assert_eq!((&layer.purpose, layer.pair), (&None, None), "{name}");
+    }
+    // Not drawn without a mapping: nothing in the board lies on User.1 or F.Fab, though both
+    // are counted.
+    let user = find("User.1").ok_or("no User.1")?;
+    assert_eq!(layers[user].counts, Some(counts(1, 0, 1, 1, 0)));
+    assert_eq!(layers[user].kind, LayerKind::Other);
+    let on = |layer: usize| {
+        out.board.graphics.iter().any(|g| match g {
+            Graphic::Path { layer: l, .. }
+            | Graphic::Area { layer: l, .. }
+            | Graphic::Line { layer: l, .. }
+            | Graphic::Arc { layer: l, .. } => *l == layer,
+        }) || out.board.texts.iter().any(|t| t.layer == layer)
+    };
+    assert!(!on(user) && !on(fab));
+    Ok(())
+}
+
+#[test]
+fn courtyard_fab_and_adhesive_layers_are_paired_front_to_back() -> Result<()> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/boards/k10-one-resistor.kicad_pcb");
+    let layers = board_layers_match_the_listing(&std::fs::read(path)?)?;
+    let at = |name: &str| layers.iter().position(|l| l.name == name);
+    for (front, back, purpose) in [
+        ("F.CrtYd", "B.CrtYd", LayerPurpose::Courtyard),
+        ("F.Fab", "B.Fab", LayerPurpose::Assembly),
+        ("F.Adhes", "B.Adhes", LayerPurpose::GluePoints),
+    ] {
+        let (f, b) = (at(front).ok_or(front)?, at(back).ok_or(back)?);
+        assert_eq!(layers[f].purpose.as_ref(), Some(&purpose), "{front}");
+        assert_eq!(layers[b].purpose.as_ref(), Some(&purpose), "{back}");
+        assert_eq!(
+            (layers[f].pair, layers[b].pair),
+            (Some(b), Some(f)),
+            "{front}"
+        );
+        assert_eq!(layers[f].side, Some(Side::Top), "{front}");
+        assert_eq!(layers[b].side, Some(Side::Bottom), "{back}");
+    }
+    for (name, words) in [("Dwgs.User", "drawings"), ("Cmts.User", "comments")] {
+        let layer = &layers[at(name).ok_or(name)?];
+        assert_eq!(layer.purpose.as_ref().map(LayerPurpose::words), Some(words));
+        assert_eq!(layer.pair, None, "{name}");
+    }
+    // Copper, mask and silkscreen have no purpose and no pair: their kind and side say it all.
+    for name in ["F.Cu", "B.Cu", "F.Mask", "B.SilkS"] {
+        let layer = &layers[at(name).ok_or(name)?];
+        assert_eq!((&layer.purpose, layer.pair), (&None, None), "{name}");
+    }
+    Ok(())
 }

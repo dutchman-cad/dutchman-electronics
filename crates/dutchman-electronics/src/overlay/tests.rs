@@ -41,6 +41,9 @@ fn layers() -> Vec<Layer> {
         kind,
         side,
         position: None,
+        purpose: None,
+        pair: None,
+        counts: None,
     };
     vec![
         l("Top Layer", LayerKind::Copper, Some(Side::Top)),
@@ -894,6 +897,9 @@ fn the_bottom_side_is_expanded_and_clipped_the_same_way() {
         kind: LayerKind::Silkscreen,
         side: Some(Side::Bottom),
         position: None,
+        purpose: None,
+        pair: None,
+        counts: None,
     });
     b.outline.outer = square(0.0, -5.0, 20.0, 5.0);
     let (list, _) = overlays(&b, 1.6, "Board");
@@ -1261,6 +1267,9 @@ fn stacked_board(copper: usize, silk: usize) -> Board {
         kind: LayerKind::Silkscreen,
         side: Some(Side::Bottom),
         position: None,
+        purpose: None,
+        pair: None,
+        counts: None,
     });
     b.outline.outer = square(0.0, 0.0, 20.0, 10.0);
     b
@@ -1658,6 +1667,9 @@ fn a_mirrored_text_runs_left_and_a_turned_one_runs_up() {
         kind: LayerKind::Silkscreen,
         side: Some(Side::Bottom),
         position: None,
+        purpose: None,
+        pair: None,
+        counts: None,
     });
     b.texts[0].layer = b.layers.len() - 1;
     let (list, _) = super::overlays(&b, &fonts, 1.6, "Board", Copper::Outer);
@@ -2236,6 +2248,9 @@ fn inner_rings_are_only_on_the_layers_in_the_span() {
             depth,
             thickness: 0.035,
         }),
+        purpose: None,
+        pair: None,
+        counts: None,
     };
     let mut b = via_at([Some(true), Some(true)], None, Some((0, 1)));
     b.layers = vec![
@@ -2276,6 +2291,9 @@ fn a_blind_via_drill_cuts_only_the_faces_and_inner_layers_its_span_reaches() {
             depth,
             thickness: 0.035,
         }),
+        purpose: None,
+        pair: None,
+        counts: None,
     };
     let mut b = via_at([Some(true), Some(true)], None, Some((0, 1)));
     b.layers = vec![
@@ -2832,6 +2850,9 @@ fn bottom_filled_graphic_keeps_board_coordinates_and_extrudes_down() {
         kind: LayerKind::Silkscreen,
         side: Some(Side::Bottom),
         position: None,
+        purpose: None,
+        pair: None,
+        counts: None,
     });
     b.graphics.push(Graphic::Area {
         layer: 6,
@@ -4894,6 +4915,9 @@ fn silk_crosses_tented_vias_and_is_cut_only_on_open_sides() {
                     kind: LayerKind::Silkscreen,
                     side: Some(Side::Bottom),
                     position: None,
+                    purpose: None,
+                    pair: None,
+                    counts: None,
                 });
                 for layer in [3, 6] {
                     b.graphics.push(Graphic::Line {
@@ -4951,6 +4975,9 @@ fn altium_tenting_fixture_keeps_silk_over_covered_drills() {
             kind: LayerKind::Silkscreen,
             side: Some(side),
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
         b.graphics.push(Graphic::Area {
             layer,
@@ -5137,6 +5164,9 @@ fn stroke_and_fill_openings_cut_mask_and_ink_and_finish_copper() {
             kind: LayerKind::Silkscreen,
             side: Some(Side::Bottom),
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
         for layer in [3, 6] {
             b.graphics.push(Graphic::Area {

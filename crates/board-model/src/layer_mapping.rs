@@ -123,6 +123,9 @@ mod tests {
             kind: LayerKind::Other,
             side: None,
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         };
         let mut notes = Vec::new();
         let result = map.resolve(&[layer], &mut notes).unwrap();

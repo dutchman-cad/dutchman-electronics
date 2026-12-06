@@ -344,6 +344,9 @@ impl Reader {
             kind: LayerKind::Copper,
             side: None,
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
         let i = self.layers.len() - 1;
         self.by_name.insert(ALL_COPPER.into(), i);
@@ -2612,6 +2615,9 @@ fn read_layers(root: &Node) -> Vec<Layer> {
                     kind,
                     side,
                     position: None,
+                    purpose: None,
+                    pair: None,
+                    counts: None,
                 },
             ));
         }
@@ -3117,6 +3123,8 @@ pub fn read(
             &mut mapping_notes,
         )?;
     }
+    // Every layer of the table is already in `r.layers`; it gets its counts, purpose and pair.
+    layer_list::complete(&mut r.layers, root);
     let variants = board_variants(root, &r.variant_entries, &mut r.tally);
     let mut appearance_notes = Vec::new();
     let appearance = crate::appearance::read(root, &mut appearance_notes);

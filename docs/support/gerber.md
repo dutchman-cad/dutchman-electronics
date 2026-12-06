@@ -18,7 +18,7 @@ Designer 26.12.2). That comparison is not a guarantee for an untested set.
 | Component outlines, pins and embedded-component layers | Noted and left out | They are not placements; a note says so. |
 | Plain pick-and-place files (`.pos`, `.csv`) | Not read | They have no published specification. |
 | Paste, drill maps and drawings | Noted and left out | Not part of the board model. |
-| Layer list and layer mapping (`layers`, `--layer`) | Not read | A Gerber set takes no `--layer` mapping, so `layers` refuses it with an error naming the format. |
+| Layer list and layer mapping (`layers`, `--layer`) | Not read | A Gerber set takes no `--layer` mapping, so `layers` refuses it with an error naming the format. The board model's layers are the copper, silkscreen, mask and profile files the set draws; none has a purpose, a pair or counts (no file role the reader keeps is a courtyard, assembly or other mechanical purpose). |
 
 [sources]: ../gerber-sources.md
 [cross]: ../../crates/dutchman-electronics/tests/gerber_cross_check.rs

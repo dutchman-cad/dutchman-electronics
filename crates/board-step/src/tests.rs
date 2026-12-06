@@ -866,6 +866,9 @@ fn four_layer(copper: Vec<CopperItem>) -> Board {
             depth,
             thickness: 0.035,
         }),
+        purpose: None,
+        pair: None,
+        counts: None,
     };
     let mut b = board(rect(0.0, 0.0, 50.0, 30.0), vec![], copper);
     b.layers = vec![

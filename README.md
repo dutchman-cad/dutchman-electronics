@@ -185,6 +185,25 @@ holds something; KiCad boards list their whole layer table. A project
 (`.PrjPcb`) lists its board, chosen with `--board NAME` as for `read`. Gerber
 sets and tscircuit boards take no mapping, so `layers` refuses them by name.
 
+The board model holds the same layers. For Altium and KiCad, `read` puts every
+layer `layers` lists into `Board.layers`, each with its `kind` and `side` and also
+its `purpose`, its `pair` (the index of the other layer of its pair) and its
+`counts` (the same counts `layers` prints). The purpose comes from Altium's
+mechanical layer type (`Body3D`, `Courtyard`, `Assembly`, `ComponentOutline`,
+`Designator`, `Value`, `ComponentCenter`, `Coating`, `Dimensions`, `GluePoints`,
+`GoldPlating`, or `Other` with the type in words, such as `die`). For KiCad it
+comes from the layer's standard name: `F.CrtYd` and `B.CrtYd` courtyard, `F.Fab`
+and `B.Fab` assembly, `F.Adhes` and `B.Adhes` glue points, and `Dwgs.User`,
+`Cmts.User`, `Eco1.User`, `Eco2.User` and `Margin` as `Other` ("drawings",
+"comments", "eco 1", "eco 2", "margin"). Copper, silkscreen, mask, paste and
+outline layers and KiCad's `User.N` layers have no purpose. Pairs are Altium's
+mechanical layer pairs and KiCad's front and back courtyard, fabrication and
+adhesive layers. A layer that is not drawn has kind `Other` and comes after the
+drawn layers, so the layer index of every board item is the same as before. What
+lies on such a layer stays out of the board, with a Dropped note per layer and
+object type, until a mapping draws it. Gerber sets and tscircuit boards give their
+layers no purpose, no pair and no counts.
+
 To draw artwork stored on Altium mechanical layers or KiCad user layers as silkscreen:
 
 ```sh
