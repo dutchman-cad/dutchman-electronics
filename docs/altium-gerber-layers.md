@@ -33,7 +33,7 @@ copper, solder mask and silkscreen overlay with the Gerber layer of the same X2
 We reran the comparison with a fresh output directory and release binary SHA-256
 `33b3ae639b25199f266d194073c86a61496323648776fa4b69d26ebaa7c9ca04`.
 
-18 rows: 7 PASS, 11 FAIL. Both board rows, outer copper, mask and the
+14 rows: 7 PASS, 7 FAIL. Both board rows, outer copper, mask and the
 `plane-polygon-connect` plane pass. Every net area difference of copper and
 mask on the X2 set is under 0.037 %.
 
@@ -49,10 +49,6 @@ mask on the X2 set is under 0.037 %.
 | all-features | X2 set | mask top | 1270.323 | 1270.693 | 0.029 | 0.004933 | PASS |
 | all-features | X2 set | silkscreen bottom | 7.863 | 7.301 | 7.140 | 0.190474 | FAIL |
 | all-features | X2 set | silkscreen top | 43.984 | 42.890 | 2.487 | 0.319506 | FAIL |
-| all-features | all-features.GP1 | copper inner 1 | 1285.610 | 1278.744 | 0.534 | 0.718420 | FAIL |
-| all-features | all-features.GP1 | copper inner 1 outside later pads | 1254.409 | 1254.628 | 0.017 | 0.011668 | FAIL |
-| all-features | all-features.GP2 | copper inner 2 | 1278.237 | 1270.985 | 0.567 | 0.718420 | FAIL |
-| all-features | all-features.GP2 | copper inner 2 outside later pads | 1248.097 | 1248.386 | 0.023 | 0.011335 | FAIL |
 | plane-polygon-connect | plane-polygon-connect.GP1 | copper inner 1 | 1411.372 | 1411.026 | 0.025 | 0.004402 | PASS |
 | text-frames | text-frames_Legend_Top.gbr | silkscreen top | 25.826 | 25.720 | 0.410 | 0.266263 | FAIL |
 | text-frames-2 | text-frames-2_Legend_Top.gbr | silkscreen top | 44.571 | 44.347 | 0.503 | 0.430225 | FAIL |
@@ -72,7 +68,6 @@ The corrected rows below retain their original measurements for comparison.
 | Round board cutout in a plane: Altium draws the pull-back as a 32-sided polygon stroked with a 1.016 mm round pen, whose corners reach 0.0073 mm past the true circle; our chords sit up to 0.0047 mm inside it. | copper inner 1 | 0.011922 | reference polygon plus our chords |
 | Altium's stroke fonts (Default, Sans Serif, Serif) are drawn with Hershey letter shapes. The embedded TrueType text agrees. | silkscreen | up to 0.43 | known substitution |
 | Split ink: we retain usable pieces under 0.001 mm². This restores the split pieces at stroke ends previously flattened by 0.010 to 0.015 mm, including (12.75, 17.95); the local difference falls from 0.015000 to 0.003230 mm. The regression checks that the round tip remains covered; stroke-font differences still set the layer maxima. | silkscreen top | 0.010 to 0.015 before | fixed sliver rule |
-| `all-features.GP1` and `.GP2` were exported before pads OCT, RND and SQH were added. With 2 mm windows round those pads removed, the remaining maximum is at the round-cutout pull-back. | GP1, GP2 | 0.718420 | stale reference |
 
 One comparison bug was found and fixed: stroking a circle no wider than its pen
 left a pinhole in the reference, which no plot has.
@@ -108,8 +103,8 @@ pieces stay even below 0.001 mm². The remaining work is:
    no measured board has one.
 3. Resolved: the grown slot end meets the GND via at (34, 5), with chord
    error amplified at their shallow intersection; see the correction below.
-4. Export fresh single-layer planes of the current `all-features` board, or drop
-   `.GP1`/`.GP2` from this comparison in favor of the X2 set.
+4. Done: we dropped the stale single-layer plane rows; the X2 set compares the
+   same planes.
 
 ## Round-cutout measurement
 
@@ -144,9 +139,7 @@ two planes' maxima at different features (Y up, board coordinates):
   (45.221540, 3.942179) is 2.0153 mm from the cutout's center, one of the
   pull-back's round corners. Our nearest boundary point (45.229063, 3.951427) is
   2.0033 mm from it, a chord of our 2.008 mm circle. The reference's corner
-  excess (0.0073 mm) and our chord sag (0.0047 mm) add up to the maximum. The
-  GP1/GP2 rows outside later pads (0.011906 mm) have the same cause at the
-  mirrored corner (45.221528, 7.057789).
+  excess (0.0073 mm) and our chord sag (0.0047 mm) add up to the maximum.
 - **Copper inner 2 (0.016054 mm before refinement): the slot/via intersection.**
   The package point is inside both clearance circles, not on the ideal slot
   circle. See [Slot-end intersection](#slot-end-intersection) for the corrected
@@ -202,7 +195,8 @@ intersection within 0.003 mm. Other overlay kinds retain their drawing budget.
 The comparison still uses its original 0.01 mm boundary limit.
 
 After this correction we reran the comparison from a release build into a
-fresh output folder (the Results table above): 7 PASS / 11 FAIL, as before.
+fresh output folder (the Results table above): 7 PASS / 7 FAIL after dropping
+the stale single-layer plane rows.
 Copper inner 2 falls from 0.016054 to 0.011344 mm and copper inner 1 from
 0.011922 to 0.011660 mm. Both maxima are now at the round cutout, at
 (47.788002, 7.049782) and (47.449988, 3.722703), where the reference's stroked
