@@ -425,3 +425,67 @@ fn a_mapped_mechanical_layer_is_drawn_and_keeps_its_counts() -> Result<()> {
     assert_eq!(drawn, 3);
     Ok(())
 }
+
+/// How many board graphics lie on a layer.
+fn graphics_on(board: &Board, index: usize) -> usize {
+    board
+        .graphics
+        .iter()
+        .filter(|g| match g {
+            Graphic::Path { layer, .. }
+            | Graphic::Area { layer, .. }
+            | Graphic::Line { layer, .. }
+            | Graphic::Arc { layer, .. } => *layer == index,
+        })
+        .count()
+}
+
+#[test]
+fn a_purpose_mapping_draws_every_layer_of_that_purpose() -> Result<()> {
+    // mech-layer-kinds (README.txt): four courtyard lines on Top Courtyard (Mechanical 4), one on
+    // Bottom Courtyard (Mechanical 5).
+    let read = |text: &str| -> Result<board_model::ReadOutcome> {
+        Ok(Altium.read_mapped(&board("mech-layer-kinds.PcbDoc")?, &LayerMap::parse(text)?)?)
+    };
+    let outcome = read("purpose:CourtyardTop = silkscreen-top")?;
+    let board = &outcome.board;
+    let (top, top_layer) = layer(board, "Top Courtyard")?;
+    assert_eq!(top_layer.kind, LayerKind::Silkscreen);
+    assert_eq!(top_layer.side, Some(Side::Top));
+    assert_eq!(top_layer.purpose, Some(LayerPurpose::Courtyard));
+    assert_eq!(graphics_on(board, top), 4);
+    let (bottom, bottom_layer) = layer(board, "Bottom Courtyard")?;
+    assert_eq!(bottom_layer.kind, LayerKind::Other);
+    assert_eq!(graphics_on(board, bottom), 0);
+    assert!(outcome
+        .notes
+        .iter()
+        .any(|n| n.message
+            == "Top Courtyard drawn as top silkscreen (mapping, purpose:CourtyardTop)"));
+
+    // Without a side, both courtyards; a name entry before it still wins for its layer.
+    let outcome = read("Top Courtyard = none\npurpose:courtyard = silkscreen-bottom")?;
+    let board = &outcome.board;
+    let (top, top_layer) = layer(board, "Top Courtyard")?;
+    let (bottom, bottom_layer) = layer(board, "Bottom Courtyard")?;
+    assert_eq!(top_layer.kind, LayerKind::Other);
+    // Switched off as by the name entry alone (its objects come in on a layer that is not drawn).
+    let by_name = read("Top Courtyard = none")?;
+    assert_eq!(graphics_on(board, top), graphics_on(&by_name.board, top));
+    assert_eq!(bottom_layer.kind, LayerKind::Silkscreen);
+    assert_eq!(bottom_layer.side, Some(Side::Bottom));
+    assert_eq!(graphics_on(board, bottom), 1);
+    assert_eq!(
+        (top_layer.pair, bottom_layer.pair),
+        (Some(bottom), Some(top))
+    );
+
+    // A purpose the board lacks is a note; a misspelled one never gets this far.
+    let outcome = read("purpose:GoldPlating = silkscreen-top")?;
+    assert!(outcome
+        .notes
+        .iter()
+        .any(|n| n.message == "layer mapping: no layer on this board matches purpose:GoldPlating"));
+    assert!(LayerMap::parse("purpose:Courtyards = silkscreen-top").is_err());
+    Ok(())
+}

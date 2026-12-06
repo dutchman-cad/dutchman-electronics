@@ -16,7 +16,7 @@ mod layer_mapping;
 mod mask_opening;
 mod pad_mapping;
 pub use layer_list::{copper_number, copper_stack, DrawnAs, LayerCounts, LayerListing};
-pub use layer_mapping::LayerMap;
+pub use layer_mapping::{purpose_source_of, LayerMap};
 pub use pad_mapping::map_pad_roles;
 
 /// Resource checks for untrusted serialized input.
@@ -114,6 +114,38 @@ impl LayerPurpose {
             Self::GoldPlating => "gold plating",
             Self::Other(words) => words,
         }
+    }
+
+    /// The purpose's name in a `purpose:` layer mapping and in the `layers` listing, as the
+    /// variant is spelled ("Body3D", "ComponentOutline"); `None` for [`LayerPurpose::Other`],
+    /// which a mapping cannot name.
+    pub fn key(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Body3D => "Body3D",
+            Self::Courtyard => "Courtyard",
+            Self::Assembly => "Assembly",
+            Self::ComponentOutline => "ComponentOutline",
+            Self::Designator => "Designator",
+            Self::Value => "Value",
+            Self::ComponentCenter => "ComponentCenter",
+            Self::Coating => "Coating",
+            Self::Dimensions => "Dimensions",
+            Self::GluePoints => "GluePoints",
+            Self::GoldPlating => "GoldPlating",
+            Self::Other(_) => return None,
+        })
+    }
+
+    /// The named purpose a [`Self::key`] spells, in any case.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::NAMED
+            .into_iter()
+            .find(|p| p.key().is_some_and(|k| k.eq_ignore_ascii_case(key)))
+    }
+
+    /// Every key a `purpose:` mapping accepts, in order, for error messages.
+    pub fn keys() -> impl Iterator<Item = &'static str> {
+        Self::NAMED.into_iter().filter_map(|p| p.key())
     }
 
     /// The purpose these words name ([`Self::words`] read back, in any case); any other words

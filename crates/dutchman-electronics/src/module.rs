@@ -114,7 +114,9 @@ fn layer_formats() -> Vec<&'static str> {
 
 /// The `layers <file> --json` reply: the format's id and one entry per layer, in the file's
 /// order (stack order where the file has one). `side` is `top`, `bottom` or `null`; `kind`,
-/// `pair` and `user_name` are `null` when the file gives none.
+/// `pair` and `user_name` are `null` when the file gives none. `purpose` is the key a `purpose:`
+/// layer mapping takes (`Courtyard`, `Body3D`; with the side it maps `purpose:CourtyardTop`),
+/// `null` for a layer with no purpose or one a mapping cannot name.
 pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
     let side = |s: Option<board_model::Side>| match s {
         Some(board_model::Side::Top) => Value::from("top"),
@@ -131,6 +133,7 @@ pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
                 "kind": l.kind,
                 "pair": l.pair,
                 "user_name": l.user_name,
+                "purpose": l.purpose.as_ref().and_then(board_model::LayerPurpose::key),
                 "counts": {
                     "lines": l.counts.lines,
                     "arcs": l.counts.arcs,

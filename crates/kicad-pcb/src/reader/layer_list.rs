@@ -69,6 +69,7 @@ pub(crate) fn list(root: &Node) -> Vec<LayerListing> {
             kind: kind.map(str::to_string),
             pair: None,
             user_name: user_name.map(str::to_string),
+            purpose: purpose(&layer.name),
             counts: counts.get(&layer.name).copied().unwrap_or_default(),
         });
     }
