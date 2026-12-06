@@ -180,7 +180,12 @@ pub fn set_layers(files: &[SetFile]) -> Result<Vec<board_model::LayerListing>, R
         .unwrap_or(1)
         .saturating_add(1);
     let mut result = Vec::new();
-    for f in files {
+    // Only artwork layer files are listed: they are what `--layer` maps. Drill files give the
+    // holes and the job file the stack; neither is drawn as a layer.
+    for f in files
+        .iter()
+        .filter(|f| assemble::looks(&f.bytes) == assemble::Looks::Layer)
+    {
         let (function, source) = if assemble::looks(&f.bytes) == assemble::Looks::Layer {
             let l = layer::read(&f.bytes)
                 .map_err(|e| ReadError::Invalid(format!("{}: {e}", f.name)))?;
