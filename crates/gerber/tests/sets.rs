@@ -920,3 +920,73 @@ fn plain_names_and_attribute_precedence() {
     let out = read_set(entry, &unknown).expect("unknown");
     assert!(out.notes.iter().any(|n| n.message.contains("unknown.gbr")));
 }
+
+#[test]
+fn altium_layer_comments_preserve_copper() {
+    let original = folder("altium-all-features");
+    let entry = "all-features_Copper_Signal_Top.gbr";
+    let x2 = read_set(entry, &original).expect("X2");
+    let mut plain = original.clone();
+    plain.retain(|f| !f.name.ends_with(".gbrjob"));
+    for f in &mut plain {
+        if f.name.ends_with(".gbr") {
+            f.bytes = String::from_utf8_lossy(&f.bytes).lines()
+                .filter(|l| !l.contains("TF.FileFunction"))
+                .collect::<Vec<_>>().join("\n").into_bytes();
+        }
+    }
+    let omitted = read_set(entry, &plain).expect("comments without profile");
+    assert!(omitted.notes.iter().any(|n| n.message.contains("all-features_Profile.gbr")));
+    // A recognized outline name supplies the boundary needed to compare negative planes.
+    for f in &mut plain {
+        if f.name == "all-features_Profile.gbr" {
+            f.name = "outline.gm1".into();
+        }
+    }
+    let out = read_set(entry, &plain).expect("comments");
+    let regions = |o: &ReadOutcome| o.board.copper.iter()
+        .filter(|c| matches!(c, CopperItem::Region { .. })).cloned().collect::<Vec<_>>();
+    assert_eq!(regions(&out), regions(&x2));
+    assert_eq!(copper_layers(&out), 4);
+    assert!(out.board.mask_openings.is_empty());
+    assert!(out.board.graphics.is_empty());
+    assert!(has_note(&out, Severity::Warning, "role from layer comment"));
+
+    let list = gerber::set_layers(&plain).expect("list");
+    assert_eq!(
+        list.iter().find(|l| l.name == entry).expect("top").side,
+        Some(Side::Top)
+    );
+    assert_eq!(
+        list.iter()
+            .find(|l| l.name == "all-features_Copper_Signal_Bot.gbr")
+            .expect("bottom")
+            .side,
+        Some(Side::Bottom)
+    );
+    assert_eq!(list.iter().filter(|l| l.kind.as_deref() == Some("layer comment")).count(), 4);
+    for f in &mut plain {
+        f.bytes = String::from_utf8_lossy(&f.bytes).replace("Altium Limited", "Other").into_bytes();
+    }
+    assert!(!gerber::set_layers(&plain).expect("non Altium").iter()
+        .any(|l| l.kind.as_deref() == Some("layer comment")));
+}
+
+#[test]
+fn altium_plain_plane_uses_negative_image() {
+    let plane = include_bytes!("../../altium-pcbdoc/tests/gerber/plane-polygon-connect.GP1");
+    let outline = b"%FSLAX46Y46*%%MOMM*%%TF.FileFunction,Profile,NP*%%ADD10C,0.01*%D10*X0Y0D02*X40000000Y0D01*X40000000Y40000000D01*X0Y40000000D01*X0Y0D01*M02*";
+    let files = vec![
+        SetFile { name: "plane.GP1".into(), bytes: plane.to_vec() },
+        SetFile { name: "outline.gbr".into(), bytes: outline.to_vec() },
+    ];
+    let out = read_set("plane.GP1", &files).expect("plane");
+    assert_eq!(gerber::set_layers(&files).expect("list")[0].drawn_as,
+        board_model::DrawnAs::Copper(Some(2)));
+    assert!(out.board.layers.iter().any(|l| l.kind == LayerKind::Plane));
+    let mut explicit = files.clone();
+    explicit[0].bytes = format!("%TF.FileFunction,Copper,L2,Bot,Plane*%\n%TF.FilePolarity,Negative*%\n{}", String::from_utf8_lossy(plane)).into_bytes();
+    let x2 = read_set("plane.GP1", &explicit).expect("explicit plane");
+    assert_eq!(out.board.copper, x2.board.copper);
+    assert!(!out.board.copper.is_empty());
+}

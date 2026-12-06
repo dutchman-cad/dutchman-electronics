@@ -81,6 +81,8 @@ impl Object {
 pub(crate) struct LayerFile {
     /// The `.FileFunction` attribute's fields, when the file has one.
     pub function: Option<Vec<String>>,
+    pub altium: bool,
+    pub physical_order: Option<u32>,
     /// The `.FilePolarity` attribute's value.
     pub polarity: Option<String>,
     /// The `.ProjectId` attribute's value, whole.
@@ -803,6 +805,9 @@ impl Reader {
         let values: Vec<String> = fields.map(str::to_string).collect();
         match name {
             ".FileFunction" => self.out.function = Some(values),
+            ".GenerationSoftware" => {
+                self.out.altium = values.first().is_some_and(|v| v == "Altium Limited");
+            }
             ".FilePolarity" => self.out.polarity = values.first().cloned(),
             ".ProjectId" => self.out.project = Some(values.join(",")),
             _ => {}
@@ -814,6 +819,19 @@ impl Reader {
     // -----------------------------------------------------------------------------------------
 
     fn word(&mut self, word: &str) -> Result<(), String> {
+        if let Some(comment) = word.strip_prefix("G04 ") {
+            if let Some(n) = comment.strip_prefix("Layer_Physical_Order=") {
+                self.out.physical_order = n.parse::<u32>().ok().filter(|n| *n > 0);
+            }
+            if let Some(attribute) = comment.strip_prefix("#@! TF") {
+                // Only the metadata observed in our Altium plane export.
+                if attribute.starts_with(".GenerationSoftware,")
+                    || attribute.starts_with(".FilePolarity,")
+                {
+                    self.tf(attribute);
+                }
+            }
+        }
         if word.is_empty() || word.starts_with("G04") || word == "G4" || word.starts_with("G4 ") {
             return Ok(());
         }

@@ -121,6 +121,21 @@ pub(crate) fn role(function: &[String]) -> Option<Role> {
     })
 }
 
+/// Altium's copper position, observed alongside X2 roles in our own exports.
+pub(crate) fn comment_function(file: &LayerFile, name: &str) -> Option<Vec<String>> {
+    if !file.altium {
+        return None;
+    }
+    let n = file.physical_order?;
+    let plane = file.polarity.as_deref().is_some_and(|p| p.eq_ignore_ascii_case("negative"))
+        || name.rsplit_once('.').is_some_and(|(_, ext)| {
+            ext.to_ascii_lowercase().strip_prefix("gp").is_some_and(|n|
+                !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        });
+    Some(vec!["Copper".into(), format!("L{n}"), "Inr".into(),
+        if plane { "Plane" } else { "Signal" }.into()])
+}
+
 enum Kind {
     Job(Job),
     Layer(Box<LayerFile>),
@@ -277,6 +292,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
     let mut other_boards: Vec<String> = Vec::new();
     let mut no_role: Vec<String> = Vec::new();
     let mut named = Vec::new();
+    let mut commented = Vec::new();
     // Files whose role came from their name: they state no polarity either.
     let mut named_files: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let bottom = read
@@ -317,6 +333,11 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                         named.push(format!("{} as {}", r.name, f.join(" ")));
                         named_files.insert(r.name.clone());
                         Some(f)
+                    })
+                    .or_else(|| {
+                        let f = comment_function(l, &r.name)?;
+                        commented.push(r.name.clone());
+                        Some(f)
                     });
                 let Some(role) = function.as_deref().and_then(role) else {
                     no_role.push(r.name.clone());
@@ -345,6 +366,10 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             Kind::Drill(d) => drills.push((r.name.as_str(), d)),
             Kind::Job(_) => {}
         }
+    }
+    if !commented.is_empty() {
+        notes.add(Severity::Warning,
+            format!("role from layer comment: {}", names(&commented)));
     }
     if !named.is_empty() {
         notes.add(
