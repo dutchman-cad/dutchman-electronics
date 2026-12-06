@@ -33,7 +33,7 @@ const MAX_SQUARE_CHECKS: usize = 10_000_000;
 
 /// What a layer file is for, from its `.FileFunction`.
 #[derive(Clone, Debug, PartialEq)]
-enum Role {
+pub(crate) enum Role {
     Copper {
         number: u32,
         plane: bool,
@@ -89,7 +89,7 @@ fn side_of(field: Option<&String>) -> Option<Side> {
 /// The role a `.FileFunction` gives. Names are compared without regard to case, and the job
 /// file's `SolderMask` and `SolderPaste` are read as `Soldermask` and `Paste`
 /// (docs/gerber-sources.md).
-fn role(function: &[String]) -> Option<Role> {
+pub(crate) fn role(function: &[String]) -> Option<Role> {
     let first = function.first()?.to_ascii_lowercase();
     Some(match first.as_str() {
         "copper" => {
@@ -201,7 +201,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
     let entry_looks = looks(head);
     let entry_ok = match entry_looks {
         Looks::Job => true,
-        Looks::Layer => states_function(&entry_file.bytes),
+        Looks::Layer => true,
         _ => false,
     };
     if !entry_ok {
@@ -280,6 +280,18 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
     };
     let mut other_boards: Vec<String> = Vec::new();
     let mut no_role: Vec<String> = Vec::new();
+    let mut named = Vec::new();
+    let bottom = read
+        .iter()
+        .filter_map(|r| filename_function(&r.name))
+        .filter_map(|f| {
+            f.get(1)
+                .and_then(|n| n.strip_prefix('L'))
+                .and_then(|n| n.parse::<u32>().ok())
+        })
+        .max()
+        .unwrap_or(1)
+        .saturating_add(1);
     let mut unused: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut by_role: BTreeMap<String, (Role, &str, &LayerFile)> = BTreeMap::new();
     let mut drills: Vec<(&str, &DrillFile)> = Vec::new();
@@ -296,7 +308,17 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 let function = l
                     .function
                     .clone()
-                    .or_else(|| job_function(&r.name).map(|f| f.function.clone()));
+                    .or_else(|| job_function(&r.name).map(|f| f.function.clone()))
+                    .or_else(|| {
+                        let mut f = filename_function(&r.name)?;
+                        if f.get(1).is_some_and(|v| v == "Lbottom") {
+                            if let Some(n) = f.get_mut(1) {
+                                *n = format!("L{bottom}");
+                            }
+                        }
+                        named.push(format!("{} as {}", r.name, f.join(" ")));
+                        Some(f)
+                    });
                 let Some(role) = function.as_deref().and_then(role) else {
                     no_role.push(r.name.clone());
                     continue;
@@ -324,6 +346,12 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             Kind::Drill(d) => drills.push((r.name.as_str(), d)),
             Kind::Job(_) => {}
         }
+    }
+    if !named.is_empty() {
+        notes.add(
+            Severity::Degraded,
+            format!("role from file name, no X2 attribute: {}", names(&named)),
+        );
     }
     if !other_boards.is_empty() {
         notes.add(
@@ -1398,4 +1426,39 @@ mod crosscheck_tests {
         assert_eq!(united.len(), 1);
         assert!(after < before / 2, "{before} -> {after}");
     }
+}
+
+/// Filename conventions observed only in our CC0 KiCad 10.0.8 export.
+pub(crate) fn filename_function(name: &str) -> Option<Vec<String>> {
+    let lower = name.to_ascii_lowercase();
+    let (stem, ext) = lower.rsplit_once('.')?;
+    let fields = if stem.ends_with("-f_cu") || ext == "gtl" {
+        "Copper,L1,Top".into()
+    } else if stem.ends_with("-b_cu") || ext == "gbl" {
+        "Copper,Lbottom,Bot".into()
+    } else if let Some(n) = stem
+        .rsplit_once("-in")
+        .and_then(|(_, t)| t.strip_suffix("_cu"))
+        .or_else(|| ext.strip_prefix('g'))
+        .and_then(|n| n.parse::<u32>().ok())
+        .filter(|n| *n > 0 && *n < 64)
+    {
+        format!("Copper,L{},Inr", n.saturating_add(1))
+    } else {
+        let rules = [
+            ("-f_mask", "gts", "Soldermask,Top"),
+            ("-b_mask", "gbs", "Soldermask,Bot"),
+            ("-f_silkscreen", "gto", "Legend,Top"),
+            ("-b_silkscreen", "gbo", "Legend,Bot"),
+            ("-f_paste", "gtp", "Paste,Top"),
+            ("-b_paste", "gbp", "Paste,Bot"),
+            ("-edge_cuts", "gm1", "Profile"),
+        ];
+        rules
+            .iter()
+            .find(|(suffix, extension, _)| stem.ends_with(suffix) || ext == *extension)?
+            .2
+            .to_string()
+    };
+    Some(fields.split(',').map(str::to_string).collect())
 }

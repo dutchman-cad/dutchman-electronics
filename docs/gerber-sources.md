@@ -133,3 +133,22 @@ drill files alike; every other through hole reads as a hole-only pad.
 We take mask openings from the mask images, without adding an opening merely
 because a plated drill reaches a face. This preserves tented blind vias.
 The regression snippets are original hand-written CC0 text.
+
+## Plain sets: observed file names
+
+Our CC0 `kicad-all-features-plain` export (KiCad 10.0.8, made from
+`k10-all-features.kicad_pcb`, attributes removed and job omitted) supplies these rules:
+
+| Name suffix or extension | Role |
+|---|---|
+| `-F_Cu`, `.gtl` | Top copper |
+| `-B_Cu`, `.gbl` | Bottom copper, after the numbered inner layers |
+| `-In<n>_Cu`, `.g<n>` | Inner copper n, after top copper |
+| `-F_Mask` / `-B_Mask`, `.gts` / `.gbs` | Top / bottom mask |
+| `-F_Silkscreen` / `-B_Silkscreen`, `.gto` / `.gbo` | Top / bottom silkscreen |
+| `-F_Paste` / `-B_Paste`, `.gtp` / `.gbp` | Paste, left out with a note |
+| `-Edge_Cuts`, `.gm1` | Outline |
+
+Attributes take precedence, followed by job-file roles, then names. We do not infer
+Altium `.GP<n>` plane roles from names; these files remain left out with a note.
+No existing fixture or package hash changes: this is a new fixture.

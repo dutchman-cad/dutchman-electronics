@@ -131,6 +131,7 @@ pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
                 "drawn_as": l.drawn_as.name(),
                 "side": side(l.side),
                 "kind": l.kind,
+                "role_source": if format == "gerber_x2" { l.kind.as_deref() } else { None },
                 "pair": l.pair,
                 "user_name": l.user_name,
                 "purpose": l.purpose.as_ref().and_then(board_model::LayerPurpose::key),

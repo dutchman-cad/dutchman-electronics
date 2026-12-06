@@ -1,0 +1,15 @@
+M48
+; DRILL file KiCad 10.0.8 date 2026-12-06T15:47:20
+; FORMAT={-:-/ absolute / metric / decimal}
+FMAT,2
+METRIC
+T1C0.200
+T2C0.400
+%
+G90
+G05
+T1
+X130.0Y-150.0
+T2
+X120.0Y-150.0
+M30

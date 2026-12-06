@@ -34,13 +34,25 @@ const MAX_LISTED: usize = 20;
 
 /// Reads the set `entry` belongs to; `bytes` are the entry's own, already read. When the bytes
 /// are a ZIP, the set is read from it, and `zip_entry` may name its entry.
+type SetProcessor<'a> =
+    dyn Fn(&str, &[SetFile]) -> Result<ReadOutcome, board_model::ReadError> + 'a;
+
 pub(crate) fn read(
     entry: &Path,
     bytes: &[u8],
     zip_entry: Option<&str>,
 ) -> Result<ReadOutcome, String> {
+    read_with(entry, bytes, zip_entry, &gerber::read_set)
+}
+
+pub(crate) fn read_with(
+    entry: &Path,
+    bytes: &[u8],
+    zip_entry: Option<&str>,
+    process: &SetProcessor<'_>,
+) -> Result<ReadOutcome, String> {
     if zip::is_zip(bytes) {
-        return read_zip(&shown(entry), bytes, zip_entry, MAX_INPUT_BYTES);
+        return read_zip_with(&shown(entry), bytes, zip_entry, MAX_INPUT_BYTES, process);
     }
     if let Some(name) = zip_entry {
         return Err(format!(
@@ -48,7 +60,7 @@ pub(crate) fn read(
             entry.display()
         ));
     }
-    read_folder(entry, bytes)
+    read_folder(entry, bytes, process)
 }
 
 fn shown(path: &Path) -> String {
@@ -57,7 +69,11 @@ fn shown(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-fn read_folder(entry: &Path, bytes: &[u8]) -> Result<ReadOutcome, String> {
+fn read_folder(
+    entry: &Path,
+    bytes: &[u8],
+    process: &SetProcessor<'_>,
+) -> Result<ReadOutcome, String> {
     let name = entry
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -125,7 +141,7 @@ fn read_folder(entry: &Path, bytes: &[u8]) -> Result<ReadOutcome, String> {
             bytes: head,
         });
     }
-    let mut outcome = gerber::read_set(&name, &files).map_err(|e| e.to_string())?;
+    let mut outcome = process(&name, &files).map_err(|e| e.to_string())?;
     if !skipped.is_empty() {
         outcome.notes.push(Note {
             severity: Severity::Warning,
@@ -354,7 +370,7 @@ fn pick(shown: &str, survey: &Survey<'_>, wanted: Option<&str>) -> Result<usize,
         .filter(|i| {
             found
                 .get(*i)
-                .is_some_and(|f| f.kind == Some(SetFileKind::Layer { function: true }))
+                .is_some_and(|f| matches!(f.kind, Some(SetFileKind::Layer { .. })))
         })
         .collect();
     let mut boards: Vec<(String, Option<String>, Vec<usize>)> = Vec::new();
@@ -441,11 +457,21 @@ pub(crate) fn zip_entry(bytes: &[u8]) -> Result<String, NoEntry> {
 }
 
 /// Reads the set in a ZIP; `limit` is the most bytes inflated in all.
+#[cfg(test)]
 fn read_zip(
     shown: &str,
     bytes: &[u8],
     wanted: Option<&str>,
     limit: usize,
+) -> Result<ReadOutcome, String> {
+    read_zip_with(shown, bytes, wanted, limit, &gerber::read_set)
+}
+fn read_zip_with(
+    shown: &str,
+    bytes: &[u8],
+    wanted: Option<&str>,
+    limit: usize,
+    process: &SetProcessor<'_>,
 ) -> Result<ReadOutcome, String> {
     let survey = survey(shown, bytes, limit).map_err(NoEntry::message)?;
     let at = pick(shown, &survey, wanted).map_err(NoEntry::message)?;
@@ -491,7 +517,7 @@ fn read_zip(
             }
         }
     }
-    let mut outcome = gerber::read_set(entry.file(), &files).map_err(|e| e.to_string())?;
+    let mut outcome = process(entry.file(), &files).map_err(|e| e.to_string())?;
     let mut others: Vec<String> = found
         .iter()
         .filter(|f| f.kind.is_some() && f.folder() != folder)
@@ -810,5 +836,49 @@ mod tests {
         let bytes = zip(&entries("kicad-all-features", "", true));
         let format = crate::detect(&bytes[..4096], Some("zip")).unwrap();
         assert_eq!(format.id(), "gerber_x2");
+    }
+}
+
+pub(crate) fn layers(path: &Path, bytes: &[u8]) -> Result<Vec<board_model::LayerListing>, String> {
+    let listed = std::cell::RefCell::new(Vec::new());
+    read_with(path, bytes, None, &|entry, files| {
+        *listed.borrow_mut() = gerber::set_layers(files)?;
+        gerber::read_set(entry, files)
+    })?;
+    Ok(listed.into_inner())
+}
+
+#[cfg(test)]
+mod plain_tests {
+    use super::*;
+
+    #[test]
+    fn gerber_plain_zip_lists_and_maps_file_roles() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../gerber/tests/boards/kicad-all-features-plain");
+        let path = dir.join("k10-all-features-F_Cu.gtl");
+        let bytes = std::fs::read(&path).expect("fixture");
+        let listed = layers(&path, &bytes).expect("layers");
+        let top = listed
+            .iter()
+            .find(|l| l.name.ends_with("F_Cu.gtl"))
+            .expect("top");
+        assert_eq!(top.drawn_as.name(), "copper-1");
+        assert_eq!(top.kind.as_deref(), Some("file name"));
+        let json = crate::module::layers("gerber_x2", &listed);
+        assert!(json["layers"]
+            .as_array()
+            .expect("array")
+            .iter()
+            .any(|l| l["role_source"] == "file name"));
+        let mut map = board_model::LayerMap::default();
+        map.push("k10-all-features-F_Silkscreen.gto=none")
+            .expect("map");
+        let normal = read(&path, &bytes, None).expect("read");
+        let mapped = read_with(&path, &bytes, None, &|entry, files| {
+            gerber::read_set_mapped(entry, files, &map)
+        })
+        .expect("mapped");
+        assert!(mapped.board.graphics.len() < normal.board.graphics.len());
     }
 }

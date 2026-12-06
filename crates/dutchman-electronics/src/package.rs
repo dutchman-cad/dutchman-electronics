@@ -271,6 +271,10 @@ pub fn list_layers(
         .get(..input.bytes.len().min(4096))
         .unwrap_or_default();
     let format = format_of(&input.path, head)?;
+    #[cfg(feature = "gerber")]
+    if format.id() == "gerber_x2" {
+        return crate::gerber_set::layers(&input.path, &input.bytes).map(|l| (format.id(), l));
+    }
     let listed = format.layers(&input.bytes).map_err(|e| e.to_string())?;
     Ok((format.id(), listed))
 }
@@ -825,15 +829,11 @@ pub fn build_selected(
             kicad_pcb::read_for_step_mapped(bytes, &variables, mapping)
                 .map_err(|e| e.to_string())?
         } else {
-            format
-                .read_mapped(bytes, mapping)
-                .map_err(|e| e.to_string())?
+            read_mapped_board(format.as_ref(), path, bytes, selection.entry, mapping)?
         }
         #[cfg(not(feature = "kicad"))]
         {
-            format
-                .read_mapped(bytes, mapping)
-                .map_err(|e| e.to_string())?
+            read_mapped_board(format.as_ref(), path, bytes, selection.entry, mapping)?
         }
     } else {
         read_board(format.as_ref(), path, bytes, parameters, selection.entry)?
@@ -6489,4 +6489,23 @@ mod streaming_tests {
         result?;
         Ok(())
     }
+}
+
+fn read_mapped_board(
+    format: &dyn board_model::InputFormat,
+    path: &Path,
+    bytes: &[u8],
+    entry: Option<&str>,
+    mapping: &board_model::LayerMap,
+) -> Result<board_model::ReadOutcome, String> {
+    #[cfg(feature = "gerber")]
+    if format.id() == "gerber_x2" {
+        return crate::gerber_set::read_with(path, bytes, entry, &|entry, files| {
+            gerber::read_set_mapped(entry, files, mapping)
+        });
+    }
+    let _ = (path, entry);
+    format
+        .read_mapped(bytes, mapping)
+        .map_err(|e| e.to_string())
 }

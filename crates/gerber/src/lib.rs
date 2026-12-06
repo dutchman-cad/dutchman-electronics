@@ -7,9 +7,10 @@
 //! the exports taught us, LEGAL.md says why. Sections are cited as "Layer Format 4.10".
 //!
 //! A board is a folder of files: [`read_set`] takes them all, with the one the user named (the
-//! job file or any X2 layer file). Each file says what it is by its contents, never by its name:
+//! job file or any X2 layer file). Each file gives its role by content first:
 //! layer files by `.FileFunction` (or, failing that, the job file's `FilesAttributes`), drill files
-//! by `TF.FileFunction` or Altium's `;TYPE=` comment.
+//! by `TF.FileFunction` or Altium's `;TYPE=` comment. Plain artwork falls back to the
+//! observed file names documented in docs/gerber-sources.md, with a Degraded note.
 //!
 //! What is read: the outline from the profile; each copper layer as filled areas
 //! ([`board_model::CopperItem::Region`]), inner layers in `L` order; the legend as silkscreen
@@ -129,9 +130,7 @@ impl InputFormat for Gerber {
 
     fn detect(&self, head: &[u8], extension: Option<&str>) -> Detection {
         let looks = assemble::looks(head);
-        if looks == assemble::Looks::Job
-            || (looks == assemble::Looks::Layer && assemble::states_function(head))
-        {
+        if looks == assemble::Looks::Job || looks == assemble::Looks::Layer {
             return Detection::Yes;
         }
         match extension.map(str::to_ascii_lowercase).as_deref() {
@@ -210,4 +209,128 @@ mod tests {
         assert_eq!(out.board.copper.len(), 1);
         assert!(Gerber.read(b"{\"Header\":{}}").is_err());
     }
+}
+
+/// Lists the files and the source of their roles (in `kind`).
+pub fn set_layers(files: &[SetFile]) -> Result<Vec<board_model::LayerListing>, ReadError> {
+    use board_model::{DrawnAs, LayerListing, Side};
+    let job = files
+        .iter()
+        .find(|f| assemble::looks(&f.bytes) == assemble::Looks::Job)
+        .map(|f| job::read(&f.bytes))
+        .transpose()?;
+    let bottom = files
+        .iter()
+        .filter_map(|f| assemble::filename_function(&f.name))
+        .filter_map(|f| {
+            f.get(1)
+                .and_then(|n| n.strip_prefix('L'))
+                .and_then(|n| n.parse::<u32>().ok())
+        })
+        .max()
+        .unwrap_or(1)
+        .saturating_add(1);
+    let mut result = Vec::new();
+    for f in files {
+        let (function, source) = if assemble::looks(&f.bytes) == assemble::Looks::Layer {
+            let l = layer::read(&f.bytes)?;
+            if let Some(function) = l.function {
+                (Some(function), "attribute")
+            } else if let Some(j) = job.as_ref().and_then(|j| {
+                j.files
+                    .iter()
+                    .find(|j| j.path.eq_ignore_ascii_case(&f.name))
+            }) {
+                (Some(j.function.clone()), "job file")
+            } else {
+                (assemble::filename_function(&f.name), "file name")
+            }
+        } else {
+            (None, "")
+        };
+        let function = function.map(|mut f| {
+            if let Some(n) = f.get_mut(1) {
+                if n == "Lbottom" {
+                    *n = format!("L{bottom}");
+                }
+            }
+            f
+        });
+        let side = function.as_ref().and_then(|f| {
+            f.iter().find_map(|v| match v.as_str() {
+                "Top" => Some(Side::Top),
+                "Bot" => Some(Side::Bottom),
+                _ => None,
+            })
+        });
+        let drawn_as = match function.as_deref().and_then(assemble::role) {
+            Some(assemble::Role::Copper { number, .. }) => {
+                DrawnAs::Copper(usize::try_from(number).ok())
+            }
+            Some(assemble::Role::Mask(s)) => DrawnAs::Mask(s),
+            Some(assemble::Role::Legend(s)) => DrawnAs::Silkscreen(Some(s)),
+            Some(assemble::Role::Profile) => DrawnAs::Outline,
+            _ => DrawnAs::LeftOut,
+        };
+        result.push(LayerListing {
+            name: f.name.clone(),
+            drawn_as,
+            side,
+            kind: function.map(|_| source.to_string()),
+            pair: None,
+            user_name: None,
+            purpose: None,
+            counts: Default::default(),
+        });
+    }
+    Ok(result)
+}
+
+/// Reads with explicit file roles. Later entries win, as in other formats.
+pub fn read_set_mapped(
+    entry: &str,
+    files: &[SetFile],
+    mapping: &board_model::LayerMap,
+) -> Result<ReadOutcome, ReadError> {
+    let mut files = files.to_vec();
+    for (name, role) in &mapping.0 {
+        let f = files
+            .iter_mut()
+            .find(|f| f.name == *name)
+            .ok_or_else(|| ReadError::Invalid(format!("unknown layer {name}")))?;
+        if assemble::looks(&f.bytes) != assemble::Looks::Layer {
+            return Err(ReadError::Invalid(format!(
+                "{name} is not an artwork layer"
+            )));
+        }
+        let function = match role.as_str() {
+            "outline" => "Profile".to_string(),
+            "mask-top" => "Soldermask,Top".into(),
+            "mask-bottom" => "Soldermask,Bot".into(),
+            "silkscreen-top" => "Legend,Top".into(),
+            "silkscreen-bottom" => "Legend,Bot".into(),
+            "none" | "mechanical" => "Other".into(),
+            "paste-top" => "Paste,Top".into(),
+            "paste-bottom" => "Paste,Bot".into(),
+            _ => {
+                let n = role
+                    .strip_prefix("copper-")
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .filter(|n| *n > 0)
+                    .ok_or_else(|| ReadError::Invalid(format!("unsupported Gerber role {role}")))?;
+                format!("Copper,L{n},Inr")
+            }
+        };
+        // Place the explicit role last so it replaces an existing file attribute.
+        let text = String::from_utf8_lossy(&f.bytes).replace("M02*", "");
+        f.bytes = format!("{text}\n%TF.FileFunction,{function}*%\nM02*\n").into_bytes();
+    }
+    let mut outcome = read_set(entry, &files)?;
+    for (name, role) in &mapping.0 {
+        outcome.notes.push(board_model::Note {
+            severity: board_model::Severity::Info,
+            message: format!("{name} drawn as {role} (mapping)"),
+        });
+    }
+    Ok(outcome)
 }
