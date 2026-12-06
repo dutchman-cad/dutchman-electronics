@@ -171,11 +171,9 @@ mod tests {
             Detection::Yes
         );
         assert_eq!(g.detect(b"{\n \"Header\": {", Some("json")), Detection::Yes);
-        assert_eq!(g.detect(b"%FSLAX46Y46*%", Some("GTL")), Detection::No);
-        assert_eq!(
-            g.detect(b"%FSLAX46Y46*%", Some("GBR")),
-            Detection::MaybeByName
-        );
+        // A layer file without attributes is a plain set's file: its role comes from its name.
+        assert_eq!(g.detect(b"%FSLAX46Y46*%", Some("GTL")), Detection::Yes);
+        assert_eq!(g.detect(b"%FSLAX46Y46*%", Some("GBR")), Detection::Yes);
         assert_eq!(g.detect(b"M48\nMETRIC\n", Some("drl")), Detection::No);
         assert!(is_set_file(b"M48\n"));
         assert!(!is_set_file(b"(kicad_pcb"));

@@ -199,11 +199,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         .ok_or_else(|| ReadError::Invalid(format!("{entry} is not among the files")))?;
     let head = entry_file.bytes.get(..65536).unwrap_or(&entry_file.bytes);
     let entry_looks = looks(head);
-    let entry_ok = match entry_looks {
-        Looks::Job => true,
-        Looks::Layer => true,
-        _ => false,
-    };
+    let entry_ok = matches!(entry_looks, Looks::Job | Looks::Layer);
     if !entry_ok {
         return Err(ReadError::Invalid(format!(
             "{entry} is neither a Gerber job file nor a Gerber layer file with a .FileFunction"
