@@ -338,6 +338,13 @@ fn kind_words(name: &str) -> String {
 
 impl CopperLayers {
     pub(crate) fn new(board: &Properties) -> Self {
+        Self::in_stack(board, None)
+    }
+
+    /// The layers as [`new`](Self::new) gives them, with the copper positions in sub-stack
+    /// `stack` (see `flex.rs`): a stack layer left out of it adds no thickness, and copper left
+    /// out of it has no position.
+    pub(crate) fn in_stack(board: &Properties, stack: Option<&str>) -> Self {
         // Copper layer names in stack order, from the V9 stack (a layer with COPTHICK is copper),
         // with where each lies: the stack's thicknesses above it added up, and its own.
         let mut copper_names = Vec::new();
@@ -358,7 +365,13 @@ impl CopperLayers {
             if let Some(pull_back) = length("PULLBACKDISTANCE") {
                 pull_backs.insert(name.to_string(), pull_back);
             }
-            if board.get(&format!("V9_STACK_LAYER{n}_COPTHICK")).is_some() {
+            let missing = stack.is_some_and(|id| crate::board::left_out(board, n, id));
+            if missing {
+                if board.get(&format!("V9_STACK_LAYER{n}_COPTHICK")).is_some() {
+                    copper_names.push(name.to_string());
+                    positions.push(None);
+                }
+            } else if board.get(&format!("V9_STACK_LAYER{n}_COPTHICK")).is_some() {
                 let thickness = length("COPTHICK");
                 copper_names.push(name.to_string());
                 positions.push(

@@ -1812,6 +1812,80 @@ body-cylinder-tilt-45.PcbDoc
 
 Every board above went through the same privacy steps as the others (no font was embedded).
 
+Flex and rigid-flex boards
+--------------------------
+Made by hand on 2026-12-06 in Altium Designer 26.12.2, each from a file copy of
+empty-outline.PcbDoc (50 x 30, corners (0, 0) and (50, 30)). In the Layer Stack Manager the
+stack was switched to "Rigid/Flex" (the classic mode, not Advanced); Stack Symmetry is off. Board
+regions were made in Board Planning Mode (View > Board Planning Mode); both boards were saved in
+2D view.
+
+rigid-flex.PcbDoc
+    Tracks, width 0.300, no net:
+        Top Layer     (2, 18) to (48, 18)
+        Bottom Layer  (2, 12) to (48, 12)
+    Two sub-stacks:
+        "Board Layer Stack" (rigid, sub-stack 0): Top Overlay, Top Solder 0.010, Top Layer 0.035,
+            Dielectric 1 FR-4 1.510, Bottom Layer 0.035, Bottom Solder 0.010, Bottom Overlay:
+            1.600 (Altium shows 1.6).
+        "Flex" (sub-stack 1, Is Flex ticked): no overlays; Top Solder 0.010, Top Layer 0.035,
+            Dielectric 2 Core 0.100, Bottom Layer 0.035, Bottom Solder 0.010: 0.190.
+        Dielectric 1 is not in Flex, Dielectric 2 not in Board Layer Stack.
+    Split lines at x 15 and x 35 make three regions:
+        "Rigid A"      x 0 to 15,  Board Layer Stack, 3D Locked ticked
+        "Flex Region"  x 15 to 35, Flex
+        "Rigid B"      x 35 to 50, Board Layer Stack
+    One bending line across Flex Region at x 25, from y 0 to y 30. Altium gave it angle 90 and
+    radius 4 mm. In 3D, View > Fold/Unfold folds Rigid B up by 90 degrees about it, Rigid A
+    staying where it is.
+
+flex.PcbDoc
+    One track on Top Layer, width 0.300, no net, (2, 15) to (48, 15).
+    One stack, "Board Layer Stack", with Is Flex ticked: Top Overlay, Top Solder 0.010, Top Layer
+    0.035, Dielectric 1 FR-4 0.100, Bottom Layer 0.035, Bottom Solder 0.010, Bottom Overlay:
+    0.190.
+    One region, "Flex Region" (the whole board). One bending line drawn at x 25 from y 0 to y 30;
+    angle 90, radius left at Altium's default, 0.254 mm. Altium refuses to 3D-lock a flexible
+    region ("It is not allowed to 3D-lock a flexible region!"), and View > Fold/Unfold does
+    nothing on this board.
+
+Saving a board folded and again unfolded changes only the saved 3D view (its camera): whether a
+bend is folded is not stored in the file.
+
+What the files hold:
+- /Board6/Data names each sub-stack: V9_SUBSTACKn_ID ({GUID}), V9_SUBSTACKn_NAME and
+  V9_SUBSTACKn_ISFLEX (rigid-flex: 0 "Board Layer Stack" FALSE, 1 "Flex" TRUE; flex: 0 "Board
+  Layer Stack" TRUE). empty-outline has sub-stack 0 too, ISFLEX=FALSE, with the same id as both
+  boards' sub-stack 0. For each stack layer k and each sub-stack id there is a key
+  V9_STACK_LAYERk_{id}CONTEXT. On rigid-flex it is 1 for Board Layer Stack only on Dielectric 2,
+  and 1 for Flex only on Top Overlay, Dielectric 1 and Bottom Overlay: exactly the layers each
+  sub-stack does not have. Every other one is 0, and all are 0 on flex. Adding up the DIELHEIGHT
+  and COPTHICK of the layers with 0 gives 1.600 for Board Layer Stack and 0.190 for Flex
+  (Dielectric 2 is DIELHEIGHT=3.937mil, DIELMATERIAL=Core-009); all layers together give 1.700.
+- /BoardRegions/Data holds one record per region, framed like a /Regions6/Data record (type
+  byte 0x0b, length, 18 bytes, text, vertex count, f64 vertices in 1/10000 mil). The text holds
+  NAME, LAYERSTACKID={the sub-stack's id}, LOCKED3D (TRUE only on Rigid A), BENDINGLINECOUNT and
+  BENDINGLINEn. The records are in the order Flex Region, Rigid B, Rigid A on rigid-flex. Their
+  outlines are rectangles: Rigid A x -0.0000127 to 15.00001, Flex Region x 14.99999 to 35.00001,
+  Rigid B x 34.99999 to 50, all y -0.0000127 to 30.00001 (so the split lines are not quite at
+  15 and 35). empty-outline has one region, "Layer Stack Region 1", the whole board, with
+  BENDINGLINECOUNT=0.
+- A bending line is BENDINGLINEn=angle;radius;?;x1;y1;x2;y2, lengths in 1/10000 mil:
+      rigid-flex Flex Region  BENDINGLINE0=9E1;1574804;0;3937012;0;3937012;11811034
+                              90 degrees, radius 4.000, from (10, 0) to (10, 30)
+      flex Flex Region        BENDINGLINE0=9E1;100000;0;9842525;11811034;9842525;5
+                              90 degrees, radius 0.254, from (25, 30) to (25, 0)
+  The line drawn at x 25 is stored at x 10 on rigid-flex, whose Flex Region starts at x 15, and
+  at x 25 on flex, whose region starts at x 0: the points are measured from the region's
+  lower-left corner, not from the board origin. Taking that corner as the outline's smallest x
+  and y (-0.0000127 on both boards where the outline starts at 0) puts both lines at x 25.000 and
+  y 0 to 30 within 0.0001. Both regions are rectangles, so whether the corner is that of the
+  outline's bounding box or one of its vertices is not known. The third number is 0 on both
+  boards; what it means is not known. flex's line is stored from y 30 to y 0 although it was
+  drawn from y 0 to y 30.
+
+Both boards went through the same privacy steps as the others (no font was embedded).
+
 Paths inside the files
 ----------------------
 Altium writes a few paths from the PC that saved a board into the file. After the last save, I

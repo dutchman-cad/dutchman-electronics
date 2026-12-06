@@ -17,6 +17,7 @@ mod board;
 mod components;
 mod container;
 mod copper;
+mod flex;
 mod fonts;
 mod mask;
 mod models;
@@ -199,6 +200,7 @@ impl InputFormat for Altium {
         let bodies6 = read_stream(&mut container, "/ComponentBodies6/Data")?;
         let models6 = read_stream(&mut container, "/Models/Data")?;
         let linked6 = read_stream(&mut container, "/ModelsNoEmbed/Data")?;
+        let board_regions = read_stream(&mut container, "/BoardRegions/Data")?;
 
         let mut notes = Vec::new();
         if repaired > 0 {
@@ -243,8 +245,21 @@ impl InputFormat for Altium {
         }
         let record = board::board_record(&board6).map_err(ReadError::Invalid)?;
         let appearance = appearance::read(&record, &mut notes);
-        let shape = board::read(&record, regions6.as_deref(), &region_arcs, &mut notes)
-            .map_err(ReadError::Invalid)?;
+        let board_regions = board_regions
+            .map(|data| flex::read(&data, &mut notes))
+            .unwrap_or_default();
+        let stacks = flex::sub_stacks(&record);
+        let stack = flex::chosen(&stacks, &board_regions);
+        let stack_id = stack.map(|s| s.id.as_str());
+        let shape = board::read(
+            &record,
+            stack_id,
+            regions6.as_deref(),
+            &region_arcs,
+            &mut notes,
+        )
+        .map_err(ReadError::Invalid)?;
+        flex::note(&record, &stacks, &board_regions, stack, &mut notes);
         let mut components = match &components6 {
             Some(data) => components::read(
                 data,
@@ -274,7 +289,7 @@ impl InputFormat for Altium {
                 &mut notes,
             );
         }
-        let mut layers = copper::CopperLayers::new(&record);
+        let mut layers = copper::CopperLayers::in_stack(&record, stack_id);
         if let Some(data) = read_stream(&mut container, "/Nets6/Data")? {
             layers.nets = components::text_records(&data, "/Nets6/Data")
                 .map_err(ReadError::Invalid)?
