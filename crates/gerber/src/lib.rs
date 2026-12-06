@@ -233,10 +233,12 @@ pub fn set_layers_mapped(
                     .find(|j| j.path.eq_ignore_ascii_case(&f.name))
             }) {
                 (Some(j.function.clone()), "job file")
-            } else if let Some(function) = assemble::filename_function(&f.name) {
-                (Some(function), "file name")
+            } else if let Some(function) = assemble::comment_function(&l, &f.name) {
+                // Altium's own copper position beats a file-name guess: a `.G1` mid layer
+                // sits below any plane above it.
+                (Some(function), "layer comment")
             } else {
-                (assemble::comment_function(&l, &f.name), "layer comment")
+                (assemble::filename_function(&f.name), "file name")
             }
         } else {
             (None, "")

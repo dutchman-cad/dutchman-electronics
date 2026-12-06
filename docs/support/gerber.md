@@ -28,6 +28,7 @@ Designer 26.12.2). That comparison is not a guarantee for an untested set.
 Without attributes or a job-file role, we recognize the KiCad names documented on the [sources page][sources]. One Degraded note names every fallback; unknown files are left out with a note. Without a stack we retain the even-spacing note. Altium `.GPn` files have no filename fallback and are left out with a note.
 
 Altium copper without a FileFunction or job entry can use its physical-order
-comment after known file names. Layers list this as `layer comment`, and a note
+comment, before any file-name rule: Altium's own copper position is exact, while a
+name such as `.G1` cannot say whether a plane sits above it. Layers list this as `layer comment`, and a note
 names the files. Negative planes use the outline minus the clearance image.
 See the [sources page][sources] for the fixture comparison and limits.

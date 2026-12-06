@@ -323,6 +323,12 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                     .function
                     .clone()
                     .or_else(|| job_function(&r.name).map(|f| f.function.clone()))
+                    // Altium's own copper position beats a file-name guess.
+                    .or_else(|| {
+                        let f = comment_function(l, &r.name)?;
+                        commented.push(r.name.clone());
+                        Some(f)
+                    })
                     .or_else(|| {
                         let mut f = filename_function(&r.name)?;
                         if f.get(1).is_some_and(|v| v == "Lbottom") {
@@ -332,11 +338,6 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                         }
                         named.push(format!("{} as {}", r.name, f.join(" ")));
                         named_files.insert(r.name.clone());
-                        Some(f)
-                    })
-                    .or_else(|| {
-                        let f = comment_function(l, &r.name)?;
-                        commented.push(r.name.clone());
                         Some(f)
                     });
                 let Some(role) = function.as_deref().and_then(role) else {

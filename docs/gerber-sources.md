@@ -179,7 +179,8 @@ We compared every layer file in our CC0 Altium 26.12.2
 | all-features_NPTH_Drill.gbr | absent | NonPlated,1,4,NPTH,Drill |
 
 Only copper files carry this comment: N is the copper position counted from the
-top, planes included. After attributes, job entries and known names, an Altium
+top, planes included. After attributes and job entries, and before known file
+names, an Altium
 GenerationSoftware file can use this comment as its role (`layer comment` in
 the layer listing); a note names these files. The largest copper position is
 the bottom without a job stack.
