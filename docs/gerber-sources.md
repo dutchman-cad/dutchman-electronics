@@ -149,6 +149,10 @@ Our CC0 `kicad-all-features-plain` export (KiCad 10.0.8, made from
 | `-F_Paste` / `-B_Paste`, `.gtp` / `.gbp` | Paste, left out with a note |
 | `-Edge_Cuts`, `.gm1` | Outline |
 
+A mask file known only by its name is read as negative: its dark image is the openings. The same
+export's X2 mask files state `.FilePolarity,Negative`, and with the attribute removed the plain file's
+image is unchanged, so the openings read the same as from the X2 set.
+
 Attributes take precedence, followed by job-file roles, then names. We do not infer
 Altium `.GP<n>` plane roles from names; these files remain left out with a note.
 No existing fixture or package hash changes: this is a new fixture.

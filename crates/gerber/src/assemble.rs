@@ -277,6 +277,8 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
     let mut other_boards: Vec<String> = Vec::new();
     let mut no_role: Vec<String> = Vec::new();
     let mut named = Vec::new();
+    // Files whose role came from their name: they state no polarity either.
+    let mut named_files: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let bottom = read
         .iter()
         .filter_map(|r| filename_function(&r.name))
@@ -313,6 +315,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                             }
                         }
                         named.push(format!("{} as {}", r.name, f.join(" ")));
+                        named_files.insert(r.name.clone());
                         Some(f)
                     });
                 let Some(role) = function.as_deref().and_then(role) else {
@@ -590,7 +593,12 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             .polarity
             .clone()
             .or_else(|| job_function(name).and_then(|f| f.polarity.clone()))
-            .is_some_and(|p| p.eq_ignore_ascii_case("negative"));
+            .map_or(
+                // A solder mask file known only by its name draws the openings, as mask
+                // artwork does (docs/gerber-sources.md); other roles draw what is there.
+                matches!(role, Role::Mask(_)) && named_files.contains(*name),
+                |p| p.eq_ignore_ascii_case("negative"),
+            );
         // What the layer has where the image is dark: copper, legend ink, or (for the mask)
         // openings, which are where a negative mask image is dark.
         let want_image = match role {
@@ -1372,6 +1380,41 @@ impl<'a> SquareFlashes<'a> {
     }
 }
 
+/// Filename conventions observed only in our CC0 KiCad 10.0.8 export.
+pub(crate) fn filename_function(name: &str) -> Option<Vec<String>> {
+    let lower = name.to_ascii_lowercase();
+    let (stem, ext) = lower.rsplit_once('.')?;
+    let fields = if stem.ends_with("-f_cu") || ext == "gtl" {
+        "Copper,L1,Top".into()
+    } else if stem.ends_with("-b_cu") || ext == "gbl" {
+        "Copper,Lbottom,Bot".into()
+    } else if let Some(n) = stem
+        .rsplit_once("-in")
+        .and_then(|(_, t)| t.strip_suffix("_cu"))
+        .or_else(|| ext.strip_prefix('g'))
+        .and_then(|n| n.parse::<u32>().ok())
+        .filter(|n| *n > 0 && *n < 64)
+    {
+        format!("Copper,L{},Inr", n.saturating_add(1))
+    } else {
+        let rules = [
+            ("-f_mask", "gts", "Soldermask,Top"),
+            ("-b_mask", "gbs", "Soldermask,Bot"),
+            ("-f_silkscreen", "gto", "Legend,Top"),
+            ("-b_silkscreen", "gbo", "Legend,Bot"),
+            ("-f_paste", "gtp", "Paste,Top"),
+            ("-b_paste", "gbp", "Paste,Bot"),
+            ("-edge_cuts", "gm1", "Profile"),
+        ];
+        rules
+            .iter()
+            .find(|(suffix, extension, _)| stem.ends_with(suffix) || ext == *extension)?
+            .2
+            .to_string()
+    };
+    Some(fields.split(',').map(str::to_string).collect())
+}
+
 #[cfg(test)]
 mod crosscheck_tests {
     use super::*;
@@ -1422,39 +1465,4 @@ mod crosscheck_tests {
         assert_eq!(united.len(), 1);
         assert!(after < before / 2, "{before} -> {after}");
     }
-}
-
-/// Filename conventions observed only in our CC0 KiCad 10.0.8 export.
-pub(crate) fn filename_function(name: &str) -> Option<Vec<String>> {
-    let lower = name.to_ascii_lowercase();
-    let (stem, ext) = lower.rsplit_once('.')?;
-    let fields = if stem.ends_with("-f_cu") || ext == "gtl" {
-        "Copper,L1,Top".into()
-    } else if stem.ends_with("-b_cu") || ext == "gbl" {
-        "Copper,Lbottom,Bot".into()
-    } else if let Some(n) = stem
-        .rsplit_once("-in")
-        .and_then(|(_, t)| t.strip_suffix("_cu"))
-        .or_else(|| ext.strip_prefix('g'))
-        .and_then(|n| n.parse::<u32>().ok())
-        .filter(|n| *n > 0 && *n < 64)
-    {
-        format!("Copper,L{},Inr", n.saturating_add(1))
-    } else {
-        let rules = [
-            ("-f_mask", "gts", "Soldermask,Top"),
-            ("-b_mask", "gbs", "Soldermask,Bot"),
-            ("-f_silkscreen", "gto", "Legend,Top"),
-            ("-b_silkscreen", "gbo", "Legend,Bot"),
-            ("-f_paste", "gtp", "Paste,Top"),
-            ("-b_paste", "gbp", "Paste,Bot"),
-            ("-edge_cuts", "gm1", "Profile"),
-        ];
-        rules
-            .iter()
-            .find(|(suffix, extension, _)| stem.ends_with(suffix) || ext == *extension)?
-            .2
-            .to_string()
-    };
-    Some(fields.split(',').map(str::to_string).collect())
 }

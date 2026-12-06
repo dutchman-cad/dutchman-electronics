@@ -159,56 +159,6 @@ impl InputFormat for Gerber {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn detects_by_content_and_name() {
-        let g = Gerber;
-        assert_eq!(
-            g.detect(b"%TF.FileFunction,Copper,L1,Top*%\n%FSLAX46Y46*%", None),
-            Detection::Yes
-        );
-        assert_eq!(g.detect(b"{\n \"Header\": {", Some("json")), Detection::Yes);
-        // A layer file without attributes is a plain set's file: its role comes from its name.
-        assert_eq!(g.detect(b"%FSLAX46Y46*%", Some("GTL")), Detection::Yes);
-        assert_eq!(g.detect(b"%FSLAX46Y46*%", Some("GBR")), Detection::Yes);
-        assert_eq!(g.detect(b"M48\nMETRIC\n", Some("drl")), Detection::No);
-        assert!(is_set_file(b"M48\n"));
-        assert!(!is_set_file(b"(kicad_pcb"));
-    }
-
-    #[test]
-    fn kinds_and_projects_by_content() {
-        assert_eq!(set_file_kind(b"{\n \"Header\": {"), Some(SetFileKind::Job));
-        assert_eq!(
-            set_file_kind(b"%TF.FileFunction,Legend,Top*%\n%FSLAX46Y46*%"),
-            Some(SetFileKind::Layer { function: true })
-        );
-        assert_eq!(
-            set_file_kind(b"G04 x*\n%FSLAX46Y46*%"),
-            Some(SetFileKind::Layer { function: false })
-        );
-        assert_eq!(set_file_kind(b"M48\n"), Some(SetFileKind::Drill));
-        assert_eq!(set_file_kind(b"readme"), None);
-        assert_eq!(
-            layer_project(b"%TF.ProjectId,k10,0000,C1*%\n").as_deref(),
-            Some("k10,0000,C1")
-        );
-        assert_eq!(layer_project(b"%FSLAX46Y46*%"), None);
-    }
-
-    #[test]
-    fn one_layer_on_its_own() {
-        let text = "%TF.FileFunction,Copper,L1,Top*%\n%FSLAX46Y46*%\n%MOMM*%\n\
-                    %ADD10C,1*%\nD10*\nX0Y0D03*\nM02*\n";
-        let out = Gerber.read(text.as_bytes()).expect("reads");
-        assert_eq!(out.board.copper.len(), 1);
-        assert!(Gerber.read(b"{\"Header\":{}}").is_err());
-    }
-}
-
 /// Lists the files and the source of their roles (in `kind`).
 pub fn set_layers(files: &[SetFile]) -> Result<Vec<board_model::LayerListing>, ReadError> {
     use board_model::{DrawnAs, LayerListing, Side};
@@ -333,4 +283,54 @@ pub fn read_set_mapped(
         });
     }
     Ok(outcome)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_by_content_and_name() {
+        let g = Gerber;
+        assert_eq!(
+            g.detect(b"%TF.FileFunction,Copper,L1,Top*%\n%FSLAX46Y46*%", None),
+            Detection::Yes
+        );
+        assert_eq!(g.detect(b"{\n \"Header\": {", Some("json")), Detection::Yes);
+        // A layer file without attributes is a plain set's file: its role comes from its name.
+        assert_eq!(g.detect(b"%FSLAX46Y46*%", Some("GTL")), Detection::Yes);
+        assert_eq!(g.detect(b"%FSLAX46Y46*%", Some("GBR")), Detection::Yes);
+        assert_eq!(g.detect(b"M48\nMETRIC\n", Some("drl")), Detection::No);
+        assert!(is_set_file(b"M48\n"));
+        assert!(!is_set_file(b"(kicad_pcb"));
+    }
+
+    #[test]
+    fn kinds_and_projects_by_content() {
+        assert_eq!(set_file_kind(b"{\n \"Header\": {"), Some(SetFileKind::Job));
+        assert_eq!(
+            set_file_kind(b"%TF.FileFunction,Legend,Top*%\n%FSLAX46Y46*%"),
+            Some(SetFileKind::Layer { function: true })
+        );
+        assert_eq!(
+            set_file_kind(b"G04 x*\n%FSLAX46Y46*%"),
+            Some(SetFileKind::Layer { function: false })
+        );
+        assert_eq!(set_file_kind(b"M48\n"), Some(SetFileKind::Drill));
+        assert_eq!(set_file_kind(b"readme"), None);
+        assert_eq!(
+            layer_project(b"%TF.ProjectId,k10,0000,C1*%\n").as_deref(),
+            Some("k10,0000,C1")
+        );
+        assert_eq!(layer_project(b"%FSLAX46Y46*%"), None);
+    }
+
+    #[test]
+    fn one_layer_on_its_own() {
+        let text = "%TF.FileFunction,Copper,L1,Top*%\n%FSLAX46Y46*%\n%MOMM*%\n\
+                    %ADD10C,1*%\nD10*\nX0Y0D03*\nM02*\n";
+        let out = Gerber.read(text.as_bytes()).expect("reads");
+        assert_eq!(out.board.copper.len(), 1);
+        assert!(Gerber.read(b"{\"Header\":{}}").is_err());
+    }
 }
