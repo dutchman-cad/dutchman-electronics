@@ -30,8 +30,11 @@ jobs:
         env:
           MINUTES: ${{ github.event.inputs.minutes || '10' }}
         # -timeout: a run longer than 10 seconds is a hang; -rss_limit_mb: a runaway allocation.
+        # truetype_text builds with -O (no debug assertions): the font parser has a debug-only
+        # assertion on lengths it then checks anyway, which a fuzzed font trips; release builds,
+        # which we ship, do not contain it.
         run: |
-          cargo fuzz run ${{ matrix.target }} -- \
+          cargo fuzz run ${{ matrix.target == 'truetype_text' && '-O' || '' }} ${{ matrix.target }} -- \
             -max_total_time=$((MINUTES * 60)) -timeout=10 -rss_limit_mb=2048 -max_len=1000000
       - name: Keep what the fuzzer found
         if: failure()

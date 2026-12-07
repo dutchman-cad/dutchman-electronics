@@ -180,12 +180,20 @@ enum Frame {
     },
 }
 
+/// How far, in mm, an arc's end may lie off the circle through its start (both measured from
+/// the center) before the arc is treated as having no defined shape. Exporters write arcs whose
+/// two radii agree to their coordinate resolution, well inside this.
+const MAX_ARC_RADIUS_GAP: f64 = 0.01;
+
 #[derive(Default)]
 struct Counts {
     undefined: usize,
     odd_draws: usize,
     open_contours: usize,
     unset_quadrant: bool,
+    /// Arcs whose end lies off the circle through their start by more than
+    /// [`MAX_ARC_RADIUS_GAP`]; drawn as straight lines.
+    uneven_arcs: usize,
     /// Attribute commands past the dictionary's limits, or with a name or value too long.
     attributes_over: usize,
     /// Fields whose escapes (3.4.3) are not valid, read as written.
@@ -1020,7 +1028,14 @@ impl Reader {
                 pt(from.x + i, from.y + j)
             }
         };
-        let radius = (shape::dist(center, from) + shape::dist(center, to)) / 2.0;
+        let (start_radius, end_radius) = (shape::dist(center, from), shape::dist(center, to));
+        // Start and end must lie on one circle about the center. An arc that misses by more
+        // has no defined shape: it is drawn as a straight line and counted in a note.
+        if !same && (start_radius - end_radius).abs() > MAX_ARC_RADIUS_GAP {
+            self.counts.uneven_arcs = self.counts.uneven_arcs.saturating_add(1);
+            return Ok(Some(Segment::Line { from, to }));
+        }
+        let radius = (start_radius + end_radius) / 2.0;
         if radius <= shape::SAME {
             return Ok((!same).then_some(Segment::Line { from, to }));
         }
@@ -1297,6 +1312,13 @@ impl Reader {
                 "{n} draw(s) or arc(s) with an aperture that cannot draw them were left out"
             ));
         }
+        if self.counts.uneven_arcs > 0 {
+            let n = self.counts.uneven_arcs;
+            self.note(format!(
+                "{n} arc(s) end more than {MAX_ARC_RADIUS_GAP} mm off the circle through their \
+                 start, so they have no defined shape; they were drawn as straight lines"
+            ));
+        }
         if self.counts.open_contours > 0 {
             let n = self.counts.open_contours;
             self.note(format!(
@@ -1406,6 +1428,32 @@ mod tests {
     }
 
     const HEAD: &str = "%FSLAX46Y46*%\n%MOMM*%\n";
+
+    #[test]
+    fn an_arc_ending_off_its_circle_is_a_counted_straight_line() {
+        // I and J are zero, so the center is the start point and the end lies 1 mm off the
+        // (zero) circle through the start. A wide stroke made such arcs costly to draw.
+        let f = read_text(&format!(
+            "{HEAD}%ADD10C,1.0*%\nD10*\nG75*\nG02*\nX0Y0D02*\nX1000000Y0D01*\nX2000000Y0I0J0D01*\nM02*\n"
+        ));
+        assert_eq!(f.objects.len(), 2);
+        for o in &f.objects {
+            assert!(matches!(o.path, Some(Path::Stroke(Segment::Line { .. }))));
+        }
+        assert!(f
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("2 arc(s) end more than 0.01 mm off the circle")));
+        // A true half circle, center (1,0): still an arc, no note.
+        let f = read_text(&format!(
+            "{HEAD}%ADD10C,1.0*%\nD10*\nG75*\nG02*\nX0Y0D02*\nX2000000Y0I1000000J0D01*\nM02*\n"
+        ));
+        assert!(matches!(
+            f.objects[0].path,
+            Some(Path::Stroke(Segment::Arc { .. }))
+        ));
+        assert!(!f.warnings.iter().any(|w| w.contains("off the circle")));
+    }
 
     #[test]
     fn attributes_and_a_flash() {
