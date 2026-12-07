@@ -121,6 +121,21 @@ pub(crate) fn role(function: &[String]) -> Option<Role> {
     })
 }
 
+/// A drill file's plating from its name, when the file itself does not say: KiCad 10.0.8 writes
+/// `<board>-PTH.drl` and `<board>-NPTH.drl` when asked for separate plated and unplated files
+/// (`kicad-all-features-separate-drills`). Only those two endings, in any case.
+pub(crate) fn drill_name_plating(name: &str) -> Option<bool> {
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let stem = stem.to_ascii_lowercase();
+    if stem.ends_with("-npth") {
+        Some(false)
+    } else if stem.ends_with("-pth") {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 /// Altium's copper position, observed alongside X2 roles in our own exports.
 pub(crate) fn comment_function(file: &LayerFile, name: &str) -> Option<Vec<String>> {
     if !file.altium {
@@ -641,7 +656,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             Role::Mask(_) => negative,
             Role::Copper { .. } | Role::Legend(_) => !negative,
             Role::Profile | Role::Component { .. } | Role::Drill { .. } | Role::Unused(_) => {
-                continue
+                continue;
             }
         };
         // A copper layer's pads of the component layers' parts become pads of their own.
@@ -1185,13 +1200,26 @@ fn holes(
         } else {
             *file
         };
-        let plating = file.plating();
+        let from_name = (file.plating().is_none() && !file.mixed())
+            .then(|| drill_name_plating(name))
+            .flatten();
+        if let Some(plated) = from_name {
+            notes.add(
+                Severity::Warning,
+                format!(
+                    "{name}: the drill file does not say whether its holes are plated; its name says {}",
+                    if plated { "plated (-PTH)" } else { "unplated (-NPTH)" }
+                ),
+            );
+        }
+        let plating = file
+            .plating()
+            .or(from_name.map(|p| (p, PlatingSource::FileName)));
         if plating.is_none() && !file.mixed() {
             notes.add(
                 Severity::Warning,
-                format!("{name} was left out: it does not say whether its holes are plated; map it with --layer \"{name}=plated-holes\" or \"{name}=unplated-holes\""),
+                format!("{name}: the drill file does not say whether its holes are plated, so they are read as unplated; map with --layer \"{name}=plated-holes\" if they are plated"),
             );
-            continue;
         };
         if plating.is_some_and(|(_, source)| source == PlatingSource::TypeComment) {
             from_comment.push(name.to_string());
@@ -1216,7 +1244,7 @@ fn holes(
             let Some(plated) = (if file.mixed() {
                 h.plated
             } else {
-                plating.map(|p| p.0)
+                Some(plating.is_some_and(|p| p.0))
             }) else {
                 notes.add(
                     Severity::Warning,
@@ -1420,7 +1448,25 @@ impl<'a> SquareFlashes<'a> {
 pub(crate) fn filename_function(name: &str) -> Option<Vec<String>> {
     let lower = name.to_ascii_lowercase();
     let (stem, ext) = lower.rsplit_once('.')?;
-    let fields = if stem.ends_with("-f_cu") || ext == "gtl" {
+    // Observed X2 names in our CC0 Altium all-features export. A drill image's span is the
+    // board's, which a name cannot give; the reader takes only its plating.
+    let altium = [
+        ("_legend_top", "Legend,Top"),
+        ("_legend_bot", "Legend,Bot"),
+        ("_soldermask_top", "Soldermask,Top"),
+        ("_soldermask_bot", "Soldermask,Bot"),
+        ("_paste_top", "Paste,Top"),
+        ("_paste_bot", "Paste,Bot"),
+        ("_profile", "Profile,NP"),
+        ("_pth_drill", "Plated,PTH,Drill"),
+        ("_npth_drill", "NonPlated,NPTH,Drill"),
+    ];
+    let fields = if let Some((_, function)) = altium
+        .iter()
+        .find(|(suffix, _)| ext == "gbr" && stem.ends_with(suffix))
+    {
+        (*function).to_string()
+    } else if stem.ends_with("-f_cu") || ext == "gtl" {
         "Copper,L1,Top".into()
     } else if stem.ends_with("-b_cu") || ext == "gbl" {
         "Copper,Lbottom,Bot".into()

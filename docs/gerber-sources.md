@@ -149,6 +149,24 @@ Our CC0 `kicad-all-features-plain` export (KiCad 10.0.8, made from
 | `-F_Paste` / `-B_Paste`, `.gtp` / `.gbp` | Paste, left out with a note |
 | `-Edge_Cuts`, `.gm1` | Outline |
 
+Our CC0 Altium 26.12.2 export
+`crates/gerber/tests/boards/altium-all-features/` supplies these additional
+`.gbr` stem suffixes (compared without regard to case):
+
+| Suffix | Export's FileFunction |
+|---|---|
+| `_Legend_Top` / `_Legend_Bot` | Legend,Top / Legend,Bot |
+| `_Soldermask_Top` / `_Soldermask_Bot` | Soldermask,Top / Soldermask,Bot |
+| `_Paste_Top` / `_Paste_Bot` | Paste,Top / Paste,Bot |
+| `_Profile` | Profile,NP |
+| `_PTH_Drill` | Plated,1,4,PTH,Drill |
+| `_NPTH_Drill` | NonPlated,1,4,NPTH,Drill |
+
+Paste remains left out with a note. Gerber drill images supply only square-hole
+shapes matched to holes of the named plating from separate drill files, just as
+when their attributes are present; they do not independently supply holes.
+Copper names remain handled by their physical-order comments.
+
 A mask file known only by its name is read as negative: its dark image is the openings. The same
 export's X2 mask files state `.FilePolarity,Negative`, and with the attribute removed the plain file's
 image is unchanged, so the openings read the same as from the X2 set.
@@ -156,6 +174,31 @@ image is unchanged, so the openings read the same as from the X2 set.
 Attributes take precedence, followed by job-file roles, then names. We do not infer
 Altium `.GP<n>` plane roles from names; the layer-comment fallback below can identify them.
 No existing fixture or package hash changes: this is a new fixture.
+
+### Unknown drill plating
+
+We use the existing CC0 plain-set drill files with their attribute comments
+removed to test the unplated default and explicit plating overrides. This default
+is a reader policy, not a plating claim from the format.
+
+KiCad names its separate plated and unplated drill files. We exported our CC0
+`k10-all-features` board with KiCad 10.0.8
+(`kicad-cli pcb export drill --format excellon --excellon-separate-th`, kept in
+`crates/gerber/tests/boards/kicad-all-features-separate-drills/`):
+
+| File | Its own `TF.FileFunction` |
+|---|---|
+| `k10-all-features-PTH.drl` | `Plated,1,4,PTH` |
+| `k10-all-features-NPTH.drl` | `NonPlated,1,4,NPTH` |
+| `k10-all-features-front-in1.drl` | `Plated,1,2,Blind` |
+| `k10-all-features-in1-in2.drl` | `Plated,2,3,Buried` |
+
+So a drill file that does not say its plating, but whose name (before the
+extension, any case) ends in `-PTH` or `-NPTH`, is read as plated or unplated,
+with a note, and `layers` gives it `role_source: "file name"`. Other drill files
+of unknown plating are read as unplated with `role_source: "default"`. The blind
+and buried via files carry no such ending, so without their comments they fall
+to the default.
 
 ## Altium copper layer comments
 
@@ -193,8 +236,5 @@ using the same path as the X2 planes. A GP-number extension or negative copper
 polarity identifies a plane after its copper position is known.
 
 Removing all FileFunction lines and the job from the all-features set preserves
-all four copper images. Its mask, legend and profile names match none of our
-name rules, so these are left out with a note; without a profile the reader
-has no outline; negative planes need a supplied outline to be reconstructed.
-The copper comparison therefore gives the stripped profile the known name `outline.gm1`. Paste and X2 drill artwork also lose their
-roles; the separate drill files still supply holes.
+the four copper images, mask openings, silkscreen, outline and holes, including
+the square hole, using the observed names above and copper comments.

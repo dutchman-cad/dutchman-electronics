@@ -18,20 +18,25 @@ Designer 26.12.2). That comparison is not a guarantee for an untested set.
 | Component outlines, pins and embedded-component layers | Noted and left out | They are not placements; a note says so. |
 | Plain pick-and-place files (`.pos`, `.csv`) | Not read | They have no published specification. |
 | Paste, drill maps and drawings | Noted and left out | Not part of the board model. |
-| Layer list and layer mapping (`layers`, `--layer`) | Read exactly | We list file names, roles, sides and role sources; `--layer FILE=ROLE` overrides an artwork role. For drill files, `plated-holes` and `unplated-holes` set plating for every hole, through the board unless the file specifies a span. We list drills with unknown plating as left out so they can be mapped. The board model's layers are the copper, silkscreen, mask and profile files the set draws; none has a purpose or a pair (no file role the reader keeps is a courtyard, assembly or other mechanical purpose). |
+| Layer list and layer mapping (`layers`, `--layer`) | Read exactly | We list file names, roles, sides and role sources; `--layer FILE=ROLE` overrides an artwork role. For drill files, `plated-holes` and `unplated-holes` set plating for every hole, through the board unless the file specifies a span. A drill file with unknown plating whose name ends in KiCad's `-PTH` or `-NPTH` takes that plating (source `file name`, with a Warning); any other is read as unplated, with a Warning naming the file and the plated-holes mapping (source `default`). We list these as kind `drill`, drawn as `plated-holes` or `unplated-holes`. Explicit `unplated-holes` also overrides plating; `none` or `mechanical` leaves the file out. The board model's layers are the copper, silkscreen, mask and profile files the set draws; none has a purpose or a pair (no file role the reader keeps is a courtyard, assembly or other mechanical purpose). |
 
 [sources]: ../gerber-sources.md
 [cross]: ../../crates/dutchman-electronics/tests/gerber_cross_check.rs
 [sets]: ../../crates/gerber/tests/sets.rs
 [placements]: ../../crates/dutchman-electronics/tests/gerber_cross_check.rs
 
-Without attributes or a job-file role, we recognize the KiCad names documented on the [sources page][sources]. One Degraded note names every fallback; unknown files are left out with a note. Without a stack we retain the even-spacing note. Altium `.GPn` files have no filename fallback and are left out with a note.
+Without attributes or a job-file role, we recognize the KiCad and Altium X2 names documented on the [sources page][sources]. One Degraded note names every fallback; unknown files are left out with a note. Without a stack we retain the even-spacing note. Altium `.GPn` files have no filename fallback and are left out with a note.
 
 Altium copper without a FileFunction or job entry can use its physical-order
 comment, before any file-name rule: Altium's own copper position is exact, while a
 name such as `.G1` cannot say whether a plane sits above it. Layers list this as `layer comment`, and a note
 names the files. Negative planes use the outline minus the clearance image.
 See the [sources page][sources] for the fixture comparison and limits.
+
+Altium X2 mask, legend, paste, profile and drill names retain their roles without
+FileFunction attributes. Named masks default to negative unless polarity is
+explicit. Paste is noted and left out. Gerber drill images supply only square-hole
+shapes matched by plating to separate drill files; they do not supply holes alone.
 
 Layer listings count linear draws as lines, circular draws as arcs, regions as areas,
 and flashes as pads, whatever their polarity. Region edges belong to the area count,
