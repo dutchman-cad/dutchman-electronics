@@ -263,6 +263,11 @@ mod tests {
     #[test]
     fn info_names_the_module_and_its_interface() {
         let v = info();
+        #[cfg(feature = "tscircuit")]
+        assert!(v["commands"]["layers"]["formats"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("tscircuit_circuit_json")));
         assert_eq!(v["schema"], "dutchman.module-info/1");
         assert_eq!(v["ok"], true);
         assert_eq!(v["name"], "electronics");

@@ -962,3 +962,62 @@ mod json_writer_tests {
         }
     }
 }
+
+#[cfg(all(test, feature = "tscircuit"))]
+mod tscircuit_layer_tests {
+    use super::*;
+    use board_model::InputFormat;
+
+    #[test]
+    fn known_boards_have_text_and_json_layer_listings() {
+        for (bytes, lines, arcs, texts) in [
+            (
+                include_bytes!("../../tscircuit-json/tests/boards/outline-only.circuit.json")
+                    .as_slice(),
+                0,
+                0,
+                0,
+            ),
+            (
+                include_bytes!("../../tscircuit-json/tests/boards/silkscreen.circuit.json")
+                    .as_slice(),
+                5,
+                1,
+                1,
+            ),
+        ] {
+            let listed = tscircuit_json::CircuitJson.layers(bytes).unwrap();
+            let outline = listed.iter().find(|l| l.name == "outline").unwrap();
+            assert_eq!(outline.counts.lines, 4);
+            let silk = listed.iter().find(|l| l.name == "silkscreen-top");
+            if texts > 0 {
+                let silk = silk.unwrap();
+                assert_eq!(
+                    (silk.counts.lines, silk.counts.arcs, silk.counts.texts),
+                    (lines, arcs, texts)
+                );
+            } else {
+                assert!(silk.is_none());
+            }
+            let table = layers_table(&listed).join("\n");
+            assert!(table.contains("outline"));
+            let json = module::layers("tscircuit_circuit_json", &listed);
+            assert_eq!(json["ok"], true);
+            let rows = json["layers"].as_array().unwrap();
+            assert!(rows
+                .iter()
+                .any(|r| r["name"] == "outline" && r["counts"]["lines"] == 4));
+            assert!(listed
+                .iter()
+                .all(|l| l.kind.is_none() && l.counts.bodies == 0));
+        }
+        let mut mapping = board_model::LayerMap::default();
+        mapping.push("top=none").unwrap();
+        assert!(tscircuit_json::CircuitJson
+            .read_mapped(
+                include_bytes!("../../tscircuit-json/tests/boards/outline-only.circuit.json"),
+                &mapping
+            )
+            .is_err());
+    }
+}

@@ -252,13 +252,6 @@ pub fn list_layers(
         crate::detect(head, extension.as_deref())
             .ok_or_else(|| "not a board file this module reads".to_string())
     };
-    if crate::extension_of(path).as_deref() == Some("tsx") {
-        let format = format_of(path, &[])?;
-        return format
-            .layers(&[])
-            .map(|l| (format.id(), l))
-            .map_err(|e| e.to_string());
-    }
     let input = open(
         path,
         &Open {
