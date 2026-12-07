@@ -6,7 +6,7 @@ fn eagle_package() {
         eprintln!("Skipping Eagle CLI: DUTCHMAN_EAGLE_BOARDS unset");
         return;
     };
-    let input = std::path::Path::new(&dir).join("WS2812_Breakout.brd");
+    let input = std::path::Path::new(&dir).join("OpenLog.brd");
     if !input.is_file() {
         eprintln!("Skipping missing {}", input.display());
         return;
