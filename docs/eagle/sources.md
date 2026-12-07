@@ -7,47 +7,25 @@ Public availability alone does not establish permission to reuse a source.
 
 ## Verification status — December 7, 2026
 
-We checked by web search on December 7, 2026; we did not download any Autodesk
-file, DTD, parser or board.
-
 - Autodesk's [EAGLE announcement and FAQ](https://www.autodesk.com/eagleannouncement)
-  says EAGLE Free remained available until June 7, 2026 and that the free
-  electronics environment continues in Autodesk Fusion for personal use. The
-  last standalone release was 9.6.2 (May 2020). So the standalone Eagle route
-  for making fixtures is closed, and we make every fixture in Fusion.
-- `eagle.dtd` shipped in Eagle's `doc` folder with a CadSoft copyright header
-  (one copy reads "EAGLE version 6.0.0 DTD", "Copyright (c) 2011 CadSoft Computer
-  GmbH"). Search excerpts suggest the header permits using the file to write
-  programs that read or write EAGLE files, but we have not read the full header.
-  We will quote it verbatim from the copy in our own Fusion installation, if it
-  ships one, before deciding.
+  says EAGLE Free remained available until June 7, 2026, and that the free
+  electronics environment continues in Autodesk Fusion for personal use. The last
+  standalone release was 9.6.2 (May 2020).
+- We do not use the `eagle.dtd` that Eagle installations ship, and we open no file
+  from an Eagle or Fusion installation.
 
-The URLs below are starting points. Publication dates and exact license quotes
-remain required before a source can inform a reader. We do not substitute
-remembered layout details for evidence.
+## What the reader learns from
 
-| Candidate description | URL and publisher | Date / published license line | LEGAL.md decision |
-|---|---|---|---|
-| `eagle.dtd` shipped with Eagle, including historical CadSoft distributions | [Autodesk Eagle downloads](https://www.autodesk.com/products/eagle/free-download); Autodesk / CadSoft; record the exact installer and DTD path when acquired | Publication date unverified. License quote unavailable: we have not obtained the DTD or its accompanying terms. A copyright notice alone would not grant reuse. | **Not cleared.** Inspect the DTD's own header and distribution terms before using it. Accept only if the applicable terms permit this use under LEGAL.md; otherwise learn from our own exports. Do not commit the DTD by default. |
-| Published Eagle XML format documentation / manual | [Eagle documentation entry point](https://www.autodesk.com/products/eagle/overview), Autodesk / historical CadSoft documentation | Specific XML document, revision, date, and license quote not yet verified. | **Not cleared.** Locate an actual public format description and quote its terms; general product help is not evidence of XML semantics. Do not treat SDK or ULP documentation as a substitute. |
-| Fusion Electronics help, including layer and export descriptions | [Fusion help](https://help.autodesk.com/view/fusion360/ENU/), Autodesk | Rolling documentation; publication date and license quote unverified. | **Not cleared.** Public vendor prose is usable only after checking restrictions. This is a discovery URL, not a citation for layer IDs or exported units. |
+Eagle XML boards are self-describing: element and attribute names, units and
+layer numbers are in each file. We learn the format only from:
 
-For each cleared document we will record its direct URL, title, publisher,
-revision/publication date (or explicitly “not stated”), retrieval date, checksum,
-and the **verbatim license line as published**, including any linked conditions.
-We will distinguish permission to read for interoperability from permission to
-redistribute text. If no permissive terms can be established, we will keep it
-out of the reader's evidence and use controlled exports instead.
+- **Openly licensed published boards**, listed with their licenses in the
+  [test-board plan](fixtures.md): we compare boards and count their elements.
+  LEGAL.md allows files whose terms allow inspection and sharing what we learn.
+- **Public vendor documentation with no restriction on use**, if we cite one,
+  with its URL, date and the terms as published.
 
-## Program access and fixture permissions
-
-| Candidate | URL / publisher | Evidence still required |
-|---|---|---|
-| Fusion for personal use, electronics environment, on macOS | [EAGLE FAQ](https://www.autodesk.com/eagleannouncement), [Fusion](https://www.autodesk.com/products/fusion-360/overview), Autodesk | Exact installed build, the personal-use terms clause covering our own test boards, and whether Fusion saves or exports an XML `.brd`. |
-| Standalone Eagle 9.x free | Autodesk | **Closed:** EAGLE Free ended June 7, 2026. We use no unofficial installer mirrors and bypass no activation. |
-| Applicable Autodesk terms | [General terms](https://www.autodesk.com/company/terms-of-use/en/general-terms), Autodesk | Exact effective date and product-specific terms, with verbatim relevant clauses. |
-
-No route may export customer boards.
+Each claim the reader relies on names the board (or boards) it was observed on.
 
 ## Parser dependency and forbidden sources
 
