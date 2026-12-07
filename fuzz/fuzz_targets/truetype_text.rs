@@ -13,7 +13,9 @@ fn seed() -> &'static (Board, board_model::EmbeddedFont) {
     static SEED: OnceLock<(Board, board_model::EmbeddedFont)> = OnceLock::new();
     SEED.get_or_init(|| {
         let bytes = include_bytes!("../../crates/altium-pcbdoc/tests/boards/one-dejavu-text.PcbDoc");
-        let outcome = altium_pcbdoc::Altium.read(bytes).expect("seed board reads");
+        let outcome = altium_pcbdoc::Altium
+            .read(bytes)
+            .expect("seed board reads");
         let mut board = outcome.board;
         for text in &mut board.texts {
             text.content = "Hg8@\u{e9}\u{4e2d}fi\nWi,.".into();
