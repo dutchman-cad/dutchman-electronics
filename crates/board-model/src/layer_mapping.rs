@@ -228,7 +228,7 @@ fn role_kind(role: &str) -> Option<(LayerKind, Option<Side>)> {
         "mask-bottom" => (LayerKind::SolderMask, Some(Side::Bottom)),
         "paste-top" => (LayerKind::Paste, Some(Side::Top)),
         "paste-bottom" => (LayerKind::Paste, Some(Side::Bottom)),
-        "mechanical" | "none" => (LayerKind::Other, None),
+        "left-out" | "mechanical" | "none" => (LayerKind::Other, None),
         _ => return None,
     })
 }
@@ -396,4 +396,12 @@ mod tests {
         let map = LayerMap::parse("Mech 99=silkscreen-top").unwrap();
         assert!(map.resolve(&mechanical(), &mut Vec::new()).is_err());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn listing_role_names_are_accepted() {
+    assert!(LayerMap::parse("art=left-out").is_ok());
+    assert_eq!(role_kind("left-out"), Some((LayerKind::Other, None)));
+    assert!(LayerMap::parse("edge=outline").is_err());
 }
