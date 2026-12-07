@@ -7,13 +7,23 @@ Public availability alone does not establish permission to reuse a source.
 
 ## Verification status — December 7, 2026
 
-We could not reach Autodesk: an HTTPS request to the download page failed
-with DNS resolution failure. No external document, DTD, installer, parser code,
-or board was downloaded or read for this plan. Consequently we cannot quote
-unseen license lines, claim that current installers exist, or approve Autodesk
-material under LEGAL.md. The URLs below are research starting points, not
-verified citations for format facts. Publication dates and exact license quotes
-remain required before those sources can inform a reader. We do not substitute
+We checked by web search on December 7, 2026; we did not download any Autodesk
+file, DTD, parser or board.
+
+- Autodesk's [EAGLE announcement and FAQ](https://www.autodesk.com/eagleannouncement)
+  says EAGLE Free remained available until June 7, 2026 and that the free
+  electronics environment continues in Autodesk Fusion for personal use. The
+  last standalone release was 9.6.2 (May 2020). So the standalone Eagle route
+  for making fixtures is closed, and we make every fixture in Fusion.
+- `eagle.dtd` shipped in Eagle's `doc` folder with a CadSoft copyright header
+  (one copy reads "EAGLE version 6.0.0 DTD", "Copyright (c) 2011 CadSoft Computer
+  GmbH"). Search excerpts suggest the header permits using the file to write
+  programs that read or write EAGLE files, but we have not read the full header.
+  We will quote it verbatim from the copy in our own Fusion installation, if it
+  ships one, before deciding.
+
+The URLs below are starting points. Publication dates and exact license quotes
+remain required before a source can inform a reader. We do not substitute
 remembered layout details for evidence.
 
 | Candidate description | URL and publisher | Date / published license line | LEGAL.md decision |
@@ -33,15 +43,11 @@ out of the reader's evidence and use controlled exports instead.
 
 | Candidate | URL / publisher | Evidence still required |
 |---|---|---|
-| Eagle 9.x free for Linux | [Free download](https://www.autodesk.com/products/eagle/free-download), Autodesk | A currently published official Linux installer URL, version, checksum, supported platform, activation availability, and download date. Quote the exact free-license clause permitting our fixture-making purpose, and its size/layer/use restrictions. No installer availability or free-license permission is established here. |
-| Fusion Electronics on macOS | [Fusion](https://www.autodesk.com/products/fusion-360/overview), Autodesk | Exact installed build and account entitlement, terms permitting our own test exports, and ability to save/export XML `.brd`. An existing installation alone does not establish export capability or sharing rights. |
-| Applicable Autodesk terms | [General terms](https://www.autodesk.com/company/terms-of-use/en/general-terms), Autodesk | Exact effective date and product-specific terms, with verbatim relevant clauses. We have no verified quote. Marketing descriptions of “free” are insufficient. |
+| Fusion for personal use, electronics environment, on macOS | [EAGLE FAQ](https://www.autodesk.com/eagleannouncement), [Fusion](https://www.autodesk.com/products/fusion-360/overview), Autodesk | Exact installed build, the personal-use terms clause covering our own test boards, and whether Fusion saves or exports an XML `.brd`. |
+| Standalone Eagle 9.x free | Autodesk | **Closed:** EAGLE Free ended June 7, 2026. We use no unofficial installer mirrors and bypass no activation. |
+| Applicable Autodesk terms | [General terms](https://www.autodesk.com/company/terms-of-use/en/general-terms), Autodesk | Exact effective date and product-specific terms, with verbatim relevant clauses. |
 
-The Linux route is conditional, not a promise that a discontinued product can
-still be downloaded, activated, or used free for this purpose. We will not use
-unofficial installer mirrors or bypass activation. If free use excludes these
-fixtures or limits layers, we will use an entitled Fusion installation for the
-affected boards. Neither route may export customer boards.
+No route may export customer boards.
 
 ## Parser dependency and forbidden sources
 

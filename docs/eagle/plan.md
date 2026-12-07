@@ -7,9 +7,9 @@ Binary Eagle `.brd` files are outside the initial scope. A `.brd` suffix alone
 cannot identify XML Eagle: other board formats use it too.
 
 Read the [source register](sources.md) and [fixture plan](fixtures.md) before
-implementation. External verification is blocked: we have not obtained the
-Autodesk DTD or XML documentation, quoted their terms, checked current Linux
-installer availability, or established free-license permission for our fixtures.
+implementation. We have not yet read the
+DTD's full license header or quoted Fusion's personal-use terms for our
+fixtures; standalone Eagle is no longer available, so fixtures come from Fusion.
 No XML layout or layer-number meaning is established by this plan. We can
 resolve those gates from allowed documentation or our own entitled exports;
 we must not fill them from importer code or memory.
