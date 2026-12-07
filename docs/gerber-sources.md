@@ -175,6 +175,31 @@ Attributes take precedence, followed by job-file roles, then names. We do not in
 Altium `.GP<n>` plane roles from names; the layer-comment fallback below can identify them.
 No existing fixture or package hash changes: this is a new fixture.
 
+### Unknown drill plating
+
+We use the existing CC0 plain-set drill files with their attribute comments
+removed to test the unplated default and explicit plating overrides. This default
+is a reader policy, not a plating claim from the format.
+
+KiCad names its separate plated and unplated drill files. We exported our CC0
+`k10-all-features` board with KiCad 10.0.8
+(`kicad-cli pcb export drill --format excellon --excellon-separate-th`, kept in
+`crates/gerber/tests/boards/kicad-all-features-separate-drills/`):
+
+| File | Its own `TF.FileFunction` |
+|---|---|
+| `k10-all-features-PTH.drl` | `Plated,1,4,PTH` |
+| `k10-all-features-NPTH.drl` | `NonPlated,1,4,NPTH` |
+| `k10-all-features-front-in1.drl` | `Plated,1,2,Blind` |
+| `k10-all-features-in1-in2.drl` | `Plated,2,3,Buried` |
+
+So a drill file that does not say its plating, but whose name (before the
+extension, any case) ends in `-PTH` or `-NPTH`, is read as plated or unplated,
+with a note, and `layers` gives it `role_source: "file name"`. Other drill files
+of unknown plating are read as unplated with `role_source: "default"`. The blind
+and buried via files carry no such ending, so without their comments they fall
+to the default.
+
 ## Altium copper layer comments
 
 We compared every layer file in our CC0 Altium 26.12.2

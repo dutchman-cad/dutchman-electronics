@@ -19,6 +19,10 @@ pub enum DrawnAs {
     Mask(Side),
     /// The board outline.
     Outline,
+    /// Plated drill holes.
+    PlatedHoles,
+    /// Unplated drill holes.
+    UnplatedHoles,
     /// Not drawn: what lies on it is left out (with a note when `read` meets it).
     LeftOut,
 }
@@ -40,6 +44,8 @@ impl DrawnAs {
             Self::Silkscreen(None) => "silkscreen".into(),
             Self::Mask(s) => format!("mask-{}", side(s)),
             Self::Outline => "outline".into(),
+            Self::PlatedHoles => "plated-holes".into(),
+            Self::UnplatedHoles => "unplated-holes".into(),
             Self::LeftOut => "left-out".into(),
         }
     }
@@ -91,6 +97,11 @@ pub struct LayerListing {
     /// What the layer is meant for, as [`crate::Layer::purpose`] gives it in `read`; a
     /// `purpose:` layer mapping names it with [`LayerPurpose::key`] and the side.
     pub purpose: Option<LayerPurpose>,
+    /// Where its role came from, for a file that gives no layer type of its own: a Gerber set's
+    /// artwork file says `attribute`, `job file`, `layer comment` or `file name`; a drill file of
+    /// unknown plating says `file name` (KiCad's `-PTH` / `-NPTH`) or `default` (read as
+    /// unplated).
+    pub role_source: Option<String>,
     pub counts: LayerCounts,
 }
 
@@ -150,6 +161,8 @@ mod tests {
             DrawnAs::Silkscreen(Some(Side::Top)).name(),
             "silkscreen-top"
         );
+        assert_eq!(DrawnAs::PlatedHoles.name(), "plated-holes");
+        assert_eq!(DrawnAs::UnplatedHoles.name(), "unplated-holes");
         assert_eq!(DrawnAs::LeftOut.name(), "left-out");
         let counts = LayerCounts {
             lines: 1,

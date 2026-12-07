@@ -165,6 +165,7 @@ impl CopperLayers {
                     pair: mech.and_then(|m| m.pair).map(|p| self.name(p)),
                     user_name: None,
                     purpose: mech.map(|m| LayerPurpose::from_words(&m.kind)),
+                    role_source: None,
                     counts: tally.get(number),
                 }
             })

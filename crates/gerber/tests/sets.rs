@@ -887,7 +887,7 @@ fn plain_names_and_attribute_precedence() {
         .find(|n| n.message.contains("role from file name"))
         .expect("note");
     for l in &listings {
-        if l.kind.as_deref() == Some("file name") {
+        if l.role_source.as_deref() == Some("file name") {
             assert!(note.message.contains(&l.name));
         }
     }
@@ -901,7 +901,7 @@ fn plain_names_and_attribute_precedence() {
             .iter()
             .find(|l| l.name == entry)
             .expect("top")
-            .kind
+            .role_source
             .as_deref(),
         Some("attribute")
     );
@@ -986,7 +986,7 @@ fn altium_layer_comments_and_names_preserve_board() {
     );
     assert_eq!(
         list.iter()
-            .filter(|l| l.kind.as_deref() == Some("layer comment"))
+            .filter(|l| l.role_source.as_deref() == Some("layer comment"))
             .count(),
         4
     );
@@ -998,7 +998,7 @@ fn altium_layer_comments_and_names_preserve_board() {
     assert!(!gerber::set_layers(&plain)
         .expect("non Altium")
         .iter()
-        .any(|l| l.kind.as_deref() == Some("layer comment")));
+        .any(|l| l.role_source.as_deref() == Some("layer comment")));
 }
 
 #[test]
@@ -1058,7 +1058,7 @@ fn unknown_drills_can_be_mapped_and_roles_match_file_types() {
     let out = read_set(entry, &files).unwrap();
     for (name, _) in &map.0 {
         assert!(out.notes.iter().any(|n| n.message == format!(
-            "{name} was left out: it does not say whether its holes are plated; map it with --layer \"{name}=plated-holes\" or \"{name}=unplated-holes\""
+            "{name}: the drill file does not say whether its holes are plated, so they are read as unplated; map with --layer \"{name}=plated-holes\" if they are plated"
         )));
     }
     let listed = gerber::set_layers(&files).unwrap();
@@ -1066,13 +1066,11 @@ fn unknown_drills_can_be_mapped_and_roles_match_file_types() {
         listed.iter().filter(|l| l.name.ends_with(".drl")).count(),
         3
     );
-    assert!(
-        listed
-            .iter()
-            .filter(|l| l.name.ends_with(".drl"))
-            .all(|l| l.drawn_as == board_model::DrawnAs::LeftOut
-                && l.kind.as_deref() == Some("drill"))
-    );
+    assert!(listed
+        .iter()
+        .filter(|l| l.name.ends_with(".drl"))
+        .all(|l| l.drawn_as == board_model::DrawnAs::UnplatedHoles
+            && l.kind.as_deref() == Some("drill")));
     gerber::read_set_mapped(entry, &files, &map).unwrap();
     // Compare an all-plated file alone: stripping attributes also removes its span
     // and via classification, but preserves each hole's position, size and plating.
@@ -1121,6 +1119,22 @@ fn unknown_drills_can_be_mapped_and_roles_match_file_types() {
         .map(|(at, hole, _)| (at, hole, false))
         .collect::<Vec<_>>();
     assert_eq!(holes(&unplated), expected);
+    let default = read_set(entry, &only(&files)).unwrap();
+    assert_eq!(holes(&default), expected);
+    assert!(gerber::set_layers(&original)
+        .unwrap()
+        .iter()
+        .all(|l| !l.name.ends_with(".drl")));
+    for role in ["none", "mechanical"] {
+        let mut excluded = board_model::LayerMap::default();
+        excluded.push(&format!("{name}={role}")).unwrap();
+        let excluded = gerber::read_set_mapped(entry, &only(&files), &excluded).unwrap();
+        assert!(holes(&excluded).is_empty());
+        assert!(excluded
+            .notes
+            .iter()
+            .any(|n| n.message.contains(name) && n.message.contains("mapping")));
+    }
     let known = gerber::set_layers_mapped(&original, &map).unwrap();
     assert_eq!(known.iter().filter(|l| l.name.ends_with(".drl")).count(), 3);
     for (name, role, message) in [
@@ -1134,4 +1148,91 @@ fn unknown_drills_can_be_mapped_and_roles_match_file_types() {
             .to_string()
             .contains(message));
     }
+}
+
+/// KiCad's separate plated and unplated drill files (`kicad-all-features-separate-drills`,
+/// KiCad 10.0.8 `--excellon-separate-th`) are named `-PTH` and `-NPTH`. With their attribute
+/// comments removed, the names alone give the same holes and plating; the listing says so.
+#[test]
+fn drill_plating_from_kicad_pth_and_npth_names() {
+    let entry = "k10-all-features-F_Cu.gtl";
+    let separate: Vec<SetFile> = folder("kicad-all-features-separate-drills")
+        .into_iter()
+        .filter(|f| f.name.ends_with("-PTH.drl") || f.name.ends_with("-NPTH.drl"))
+        .collect();
+    assert_eq!(separate.len(), 2);
+    let artwork: Vec<SetFile> = folder("kicad-all-features-plain")
+        .into_iter()
+        .filter(|f| !f.name.ends_with(".drl"))
+        .collect();
+    let original: Vec<SetFile> = artwork.iter().chain(&separate).cloned().collect();
+    let stripped: Vec<SetFile> = artwork
+        .iter()
+        .cloned()
+        .chain(separate.iter().map(|f| {
+            SetFile {
+                name: f.name.clone(),
+                bytes: String::from_utf8_lossy(&f.bytes)
+                    .lines()
+                    .filter(|l| !l.contains("; #@!"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .into_bytes(),
+            }
+        }))
+        .collect();
+    let holes = |out: &ReadOutcome| {
+        let mut holes = Vec::new();
+        for c in &out.board.copper {
+            if let CopperItem::Via { at, drill, .. } = c {
+                holes.push((*at, Hole::Round { diameter: *drill }, true));
+            } else if let CopperItem::PolygonPad {
+                at,
+                hole: Some(hole),
+                plated,
+                shapes,
+                ..
+            } = c
+            {
+                if shapes.is_empty() {
+                    holes.push((*at, *hole, *plated));
+                }
+            }
+        }
+        holes.sort_by_key(|h| format!("{h:?}"));
+        holes
+    };
+    let baseline = read_set(entry, &original).unwrap();
+    let named = read_set(entry, &stripped).unwrap();
+    assert!(!holes(&baseline).is_empty());
+    assert!(holes(&baseline).iter().any(|h| h.2) && holes(&baseline).iter().any(|h| !h.2));
+    assert_eq!(holes(&named), holes(&baseline));
+    for (name, says) in [
+        ("k10-all-features-PTH.drl", "plated (-PTH)"),
+        ("k10-all-features-NPTH.drl", "unplated (-NPTH)"),
+    ] {
+        assert!(named.notes.iter().any(|n| n.message
+            == format!(
+                "{name}: the drill file does not say whether its holes are plated; its name says {says}"
+            )));
+    }
+    let listed = gerber::set_layers(&stripped).unwrap();
+    let row = |name: &str| listed.iter().find(|l| l.name == name).unwrap();
+    assert_eq!(
+        row("k10-all-features-PTH.drl").drawn_as,
+        board_model::DrawnAs::PlatedHoles
+    );
+    assert_eq!(
+        row("k10-all-features-NPTH.drl").drawn_as,
+        board_model::DrawnAs::UnplatedHoles
+    );
+    for name in ["k10-all-features-PTH.drl", "k10-all-features-NPTH.drl"] {
+        assert_eq!(row(name).role_source.as_deref(), Some("file name"));
+        assert_eq!(row(name).kind.as_deref(), Some("drill"));
+    }
+    // With their comments the files say their plating, so they are not listed.
+    assert!(gerber::set_layers(&original)
+        .unwrap()
+        .iter()
+        .all(|l| !l.name.ends_with(".drl")));
 }
