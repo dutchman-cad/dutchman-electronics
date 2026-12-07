@@ -105,6 +105,9 @@ fn layer_formats() -> Vec<&'static str> {
         .filter(|f| f.lists_layers())
         .map(|f| f.id())
         .collect();
+    // Gerber lists layers through the command's set path, rather than InputFormat::layers.
+    #[cfg(feature = "gerber")]
+    ids.push(board_model::InputFormat::id(&gerber::Gerber));
     #[cfg(feature = "altium")]
     if ids.contains(&board_model::InputFormat::id(&altium_pcbdoc::Altium)) {
         ids.push(PROJECT.0);
@@ -284,6 +287,21 @@ mod tests {
             v["repository"],
             "https://github.com/dutchman-cad/dutchman-electronics"
         );
+    }
+
+    #[test]
+    fn info_advertises_layer_formats() {
+        #[allow(unused_mut)]
+        let mut expected = Vec::<&str>::new();
+        #[cfg(feature = "altium")]
+        expected.push("altium_pcbdoc");
+        #[cfg(feature = "kicad")]
+        expected.push("kicad_pcb");
+        #[cfg(feature = "gerber")]
+        expected.push("gerber_x2");
+        #[cfg(feature = "altium")]
+        expected.push("altium_prjpcb");
+        assert_eq!(info()["commands"]["layers"]["formats"], json!(expected));
     }
 
     #[test]

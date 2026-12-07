@@ -224,10 +224,11 @@ fn info_advertises_the_layers_command() -> Result<()> {
     let layers = &v["commands"]["layers"];
     assert_eq!(layers["schema"], "dutchman.module-layers/1");
     assert_eq!(layers["usage"], "layers <file> [--board NAME] --json");
-    assert_eq!(
-        layers["formats"],
-        serde_json::json!(["altium_pcbdoc", "kicad_pcb", "altium_prjpcb"])
-    );
+    let mut expected = vec!["altium_pcbdoc", "kicad_pcb"];
+    #[cfg(feature = "gerber")]
+    expected.push("gerber_x2");
+    expected.push("altium_prjpcb");
+    assert_eq!(layers["formats"], serde_json::json!(expected));
     Ok(())
 }
 
