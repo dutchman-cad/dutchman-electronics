@@ -7,7 +7,7 @@
 //! layers") or typed (`LAYERnMECHKIND`), or when anything lies on it. The unused signal and plane
 //! layers Altium names on every board (`Mid-Layer 1` to `Mid-Layer 30`, `Internal Plane 3`, ...)
 //! are left out unless something lies on them. Counting walks the same records the reader reads,
-//! by their layer byte, and reads no geometry but the regions' (whose framing needs it).
+//! by their layer byte; vias reuse the reader's resolved spans and regions need geometry for framing.
 
 use board_model::{
     copper_number, DrawnAs, Layer, LayerCounts, LayerKind, LayerListing, LayerPurpose, Side,
@@ -61,6 +61,39 @@ impl Default for Tally {
 }
 
 impl Tally {
+    pub(crate) fn count_vias(&mut self, data: &[u8], layers: &CopperLayers) -> Result<(), String> {
+        let mut notes = Vec::new();
+        let vias = super::vias(data, layers, &mut Vec::new(), &mut notes)?;
+        for via in vias {
+            if let board_model::CopperItem::Via { layers: span, .. } = via {
+                for (number, name) in layers.names.iter().enumerate() {
+                    let Ok(number) = u8::try_from(number) else {
+                        continue;
+                    };
+                    let Some(index) = layers.by_number.get(usize::from(number)).copied().flatten()
+                    else {
+                        continue;
+                    };
+                    if name.as_deref() != Some("Multi-Layer")
+                        && layers
+                            .layers
+                            .get(index)
+                            .is_some_and(|l| l.position.is_some())
+                        && span.is_none_or(|(a, b)| (a..=b).contains(&index))
+                    {
+                        self.add(number, |c| &mut c.vias);
+                    }
+                }
+            }
+        }
+        for body in super::records(data, 0x03, "/Vias6/Data", &mut notes)? {
+            if body.first() == Some(&74) {
+                self.add(74, |c| &mut c.vias);
+            }
+        }
+        Ok(())
+    }
+
     /// Counts one object on layer byte `layer`.
     pub(crate) fn add(&mut self, layer: u8, what: fn(&mut LayerCounts) -> &mut usize) {
         if let Some(counts) = self.0.get_mut(usize::from(layer)) {

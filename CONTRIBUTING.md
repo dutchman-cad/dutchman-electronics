@@ -165,7 +165,7 @@ Rules for such a folder (the test `boards_are_ours.rs` enforces them):
 
 ## Fuzz the readers
 
-A bad file must never crash the program, so GitHub also feeds the readers random and mangled input ([cargo-fuzz](https://rust-fuzz.github.io/book/cargo-fuzz.html), in the `fuzz/` folder). The `Fuzz` workflow runs every night and on request (Actions, Fuzz, Run workflow); it keeps any crashing input as an artifact. To run one target yourself (needs a nightly Rust and `cargo install cargo-fuzz`):
+We check formatting and build and lint every fuzz target on stable Rust in pull requests, without running the fuzzer. A bad file must never crash the program, so we also feed the readers random and mangled input ([cargo-fuzz](https://rust-fuzz.github.io/book/cargo-fuzz.html), in the `fuzz/` folder). The `Fuzz` workflow runs every night and on request (Actions, Fuzz, Run workflow); it keeps any crashing input as an artifact. To run one target yourself (needs a nightly Rust and `cargo install cargo-fuzz`):
 
 ```sh
 fuzz/seed.sh                              # copies our test boards in as starting points

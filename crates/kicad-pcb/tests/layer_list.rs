@@ -49,6 +49,7 @@ fn counts(lines: usize, arcs: usize, areas: usize, texts: usize, pads: usize) ->
         texts,
         pads,
         bodies: 0,
+        vias: 0,
     }
 }
 
@@ -327,5 +328,29 @@ fn a_purpose_mapping_draws_what_the_name_mapping_draws() -> Result<()> {
     };
     assert_eq!(kind("F.Fab"), Some(LayerKind::Other));
     assert_eq!(kind("B.Fab"), Some(LayerKind::Silkscreen));
+    Ok(())
+}
+
+#[test]
+fn vias_count_on_every_layer_of_their_readme_spans() -> Result<()> {
+    let bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/boards/k10-via-tenting-spans.kicad_pcb"),
+    )?;
+    let listed = KiCad.layers(&bytes)?;
+    let read = KiCad.read(&bytes)?;
+    for (name, count) in [("F.Cu", 6), ("In1.Cu", 7), ("In2.Cu", 6), ("B.Cu", 5)] {
+        assert_eq!(find(&listed, name)?.counts.vias, count, "{name}");
+        assert_eq!(
+            read.board
+                .layers
+                .iter()
+                .find(|l| l.name == name)
+                .and_then(|l| l.counts)
+                .map(|c| c.vias),
+            Some(count),
+            "{name}"
+        );
+    }
     Ok(())
 }

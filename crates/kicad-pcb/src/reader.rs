@@ -1546,26 +1546,13 @@ impl Reader {
         };
         // A blind, buried or micro via joins only the layers it names; any other via runs
         // through the whole board whatever it lists.
-        let mut layers = None;
-        if n.has_flag("blind") || n.has_flag("micro") {
-            let ends = n.child("layers").map(Node::args).unwrap_or(&[]);
-            let found: Vec<usize> = ends
-                .iter()
-                .filter_map(|e| e.text().and_then(|name| self.layer_index(name)))
-                .filter(|&i| {
-                    self.layers
-                        .get(i)
-                        .is_some_and(|l| l.kind == LayerKind::Copper && l.name != ALL_COPPER)
-                })
-                .collect();
-            match (ends.len(), found.as_slice()) {
-                (2, [a, b]) if a != b => layers = Some(((*a).min(*b), (*a).max(*b))),
-                _ => self.tally.add(
-                    Severity::Warning,
-                    "blind or micro via(s) whose layers are not two different copper layers of \
-                     the board were read as through vias",
-                ),
-            }
+        let layers = layer_list::via_span(n, &self.layers);
+        if (n.has_flag("blind") || n.has_flag("micro")) && layers.is_none() {
+            self.tally.add(
+                Severity::Warning,
+                "blind or micro via(s) whose layers are not two different copper layers of \
+                 the board were read as through vias",
+            );
         }
         if n.child("tenting")
             .is_some_and(|flags| flags.child("front").is_none() && flags.child("back").is_none())
