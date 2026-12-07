@@ -386,6 +386,7 @@ fn read(args: &ReadArgs) -> ExitCode {
             &input.parameters,
             &args.models,
             &package::Selection {
+                board: args.board.as_deref(),
                 tscircuit_mode: args.tscircuit_mode,
                 mask: args.mask,
                 copper: args.copper,

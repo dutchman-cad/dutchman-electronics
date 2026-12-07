@@ -774,6 +774,8 @@ pub fn build_accepting(
 /// Package choices, including the project's variants when opening an Altium input.
 #[derive(Default)]
 pub struct Selection<'a> {
+    /// One-based tscircuit panel board index.
+    pub board: Option<&'a str>,
     /// None follows saved dist output when present, otherwise exports temporarily.
     pub tscircuit_mode: Option<TscircuitMode>,
     /// Host discovery is explicit so fixture builds remain reproducible.
@@ -816,7 +818,33 @@ pub fn build_selected(
             path.display()
         ));
     }
-    let mut outcome = if let Some(mapping) = selection.layer_map {
+    #[cfg(feature = "tscircuit")]
+    if format.id() == "tscircuit_circuit_json"
+        && selection.layer_map.is_some_and(|m| !m.0.is_empty())
+    {
+        return Err("layer mapping for this format is not supported yet".into());
+    }
+    let selected_tscircuit = {
+        #[cfg(feature = "tscircuit")]
+        {
+            if format.id() == "tscircuit_circuit_json" {
+                Some(
+                    tscircuit_json::CircuitJson
+                        .read_board(bytes, selection.board)
+                        .map_err(|e| e.to_string())?,
+                )
+            } else {
+                None
+            }
+        }
+        #[cfg(not(feature = "tscircuit"))]
+        {
+            None::<board_model::ReadOutcome>
+        }
+    };
+    let mut outcome = if let Some(outcome) = selected_tscircuit {
+        outcome
+    } else if let Some(mapping) = selection.layer_map {
         #[cfg(feature = "kicad")]
         if format.id() == "kicad_pcb" {
             let variables = kicad_pcb::Variables {
@@ -2506,6 +2534,26 @@ pub fn error(message: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "tscircuit")]
+    #[test]
+    fn panel_board_choice_reaches_reader() {
+        let bytes =
+            include_bytes!("../../tscircuit-json/tests/boards/feature-sweep/panel.circuit.json");
+        let error = build_selected(
+            Path::new("panel.circuit.json"),
+            bytes,
+            &[],
+            &[],
+            &Selection {
+                board: Some("missing"),
+                ..Selection::default()
+            },
+        )
+        .err()
+        .unwrap();
+        assert!(error.contains("choices: 1, 2"), "{error}");
+    }
 
     #[cfg(feature = "altium")]
     #[test]

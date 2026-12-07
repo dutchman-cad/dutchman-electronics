@@ -115,6 +115,13 @@ impl InputFormat for CircuitJson {
     }
 
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
+        self.read_board(bytes, None)
+    }
+}
+
+impl CircuitJson {
+    /// Reads one board, selected by its one-based index in file order.
+    pub fn read_board(&self, bytes: &[u8], board: Option<&str>) -> Result<ReadOutcome, ReadError> {
         if bytes.len() > MAX_INPUT_BYTES {
             return Err(ReadError::TooLarge { bytes: bytes.len() });
         }
@@ -129,8 +136,108 @@ impl InputFormat for CircuitJson {
                 "more than {MAX_ELEMENTS} elements"
             )));
         }
-        Reader::default().read(elements)
+        select_board(elements, board)
     }
+}
+
+// Membership comes from our CC0 panel export: board and hole subcircuit_id values match.
+// Nested subcircuits follow source_group.parent_subcircuit_id. Linked geometry may inherit
+// membership from its pcb_component_id.
+fn select_board(elements: &[Value], selection: Option<&str>) -> Result<ReadOutcome, ReadError> {
+    let boards: Vec<_> = elements
+        .iter()
+        .filter(|e| text(e, "type") == Some("pcb_board"))
+        .collect();
+    let choices = (1..=boards.len())
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let index = match selection {
+        None => 0,
+        Some(name) => name
+            .parse::<usize>()
+            .ok()
+            .and_then(|i| i.checked_sub(1))
+            .filter(|i| *i < boards.len())
+            .ok_or_else(|| {
+                ReadError::Invalid(format!(
+                    "unknown board {name}; choices: {choices} (one-based indices)"
+                ))
+            })?,
+    };
+    let chosen = boards
+        .get(index)
+        .ok_or_else(|| ReadError::Invalid("no pcb_board element".into()))?;
+    if boards.len() == 1 {
+        return Reader::default().read(elements);
+    }
+    let roots: BTreeMap<_, _> = boards
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| Some((text(e, "subcircuit_id")?, i)))
+        .collect();
+    let parents: BTreeMap<_, _> = elements
+        .iter()
+        .filter(|e| text(e, "type") == Some("source_group"))
+        .filter_map(|e| Some((text(e, "subcircuit_id")?, text(e, "parent_subcircuit_id")?)))
+        .collect();
+    let components: BTreeMap<_, _> = elements
+        .iter()
+        .filter(|e| text(e, "type") == Some("pcb_component"))
+        .filter_map(|e| Some((text(e, "pcb_component_id")?, text(e, "subcircuit_id")?)))
+        .collect();
+    let owner = |e: &Value| {
+        if let Some(id) = text(e, "pcb_board_id") {
+            return boards
+                .iter()
+                .position(|b| text(b, "pcb_board_id") == Some(id));
+        }
+        let mut sub = text(e, "subcircuit_id")
+            .or_else(|| text(e, "pcb_component_id").and_then(|id| components.get(id).copied()));
+        // Bound malformed cycles and hostile hierarchy depth.
+        for _ in 0..64 {
+            let id = sub?;
+            if let Some(i) = roots.get(id) {
+                return Some(*i);
+            }
+            sub = parents.get(id).copied();
+        }
+        None
+    };
+    let mut unowned = 0usize;
+    let mut excluded = 0usize;
+    let filtered: Vec<_> = elements
+        .iter()
+        .filter(|e| {
+            let kind = text(e, "type").unwrap_or("");
+            if kind == "pcb_board" {
+                return *e == *chosen;
+            }
+            if kind == "pcb_panel" {
+                return false;
+            }
+            match owner(e) {
+                Some(i) if i == index => true,
+                Some(_) => {
+                    excluded = excluded.saturating_add(1);
+                    false
+                }
+                None if kind.starts_with("pcb_") || kind.starts_with("cad_") => {
+                    unowned = unowned.saturating_add(1);
+                    false
+                }
+                None => true,
+            }
+        })
+        .cloned()
+        .collect();
+    let mut result = Reader::default().read(&filtered)?;
+    result.notes.push(Note { severity: Severity::Info, message: format!(
+        "Circuit JSON panel boards: {choices}; read board {} ({}); use --board INDEX to choose another. Coordinates retain their panel positions.",
+        index.saturating_add(1), text(chosen, "pcb_board_id").unwrap_or("no id")) });
+    result.notes.push(Note { severity: Severity::Dropped, message: format!(
+        "We omitted pcb_panel records (no panel substrate), {excluded} elements of other boards and {unowned} unassigned PCB/CAD elements; shared source metadata is retained.") });
+    Ok(result)
 }
 
 // ---------------------------------------------------------------------------------------------
