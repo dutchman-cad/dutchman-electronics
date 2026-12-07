@@ -1178,7 +1178,8 @@ fn layer_listing_counts_file_operations() {
                 arcs,
                 areas,
                 texts: 0,
-                pads
+                pads,
+                vias: 0,
             },
             "{name}"
         );

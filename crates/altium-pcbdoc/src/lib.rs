@@ -169,10 +169,12 @@ impl InputFormat for Altium {
                 fills: read_stream(&mut container, "/Fills6/Data")?.as_deref(),
                 regions: read_stream(&mut container, "/Regions6/Data")?.as_deref(),
                 polygons: read_stream(&mut container, "/Polygons6/Data")?.as_deref(),
+                vias: read_stream(&mut container, "/Vias6/Data")?.as_deref(),
                 pads: read_stream(&mut container, "/Pads6/Data")?.as_deref(),
                 texts: texts6.as_deref(),
             },
             &components,
+            &copper::CopperLayers::new(&record),
         )?;
         Ok(layers.listing(&record, &tally))
     }
@@ -445,10 +447,12 @@ impl InputFormat for Altium {
                 fills: fills6.as_deref(),
                 regions: regions6.as_deref(),
                 polygons: polygons6.as_deref(),
+                vias: vias6.as_deref(),
                 pads: pads6.as_deref(),
                 texts: texts6.as_deref(),
             },
             &components,
+            &copper::CopperLayers::new(&record),
         )
         .ok();
         layers.complete(&record, tally.as_ref());
@@ -490,15 +494,17 @@ struct Counted<'a> {
     fills: Option<&'a [u8]>,
     regions: Option<&'a [u8]>,
     polygons: Option<&'a [u8]>,
+    vias: Option<&'a [u8]>,
     pads: Option<&'a [u8]>,
     texts: Option<&'a [u8]>,
 }
 
-/// Counts the objects on each layer byte, reading no geometry but the regions' (whose framing
-/// needs it). Notes of these record walks are not kept: `read` reports what it reads itself.
+/// Counts objects by layer byte, reusing resolved via spans and region framing.
+/// Notes of these walks are not kept: `read` reports what it reads itself.
 fn count_objects(
     streams: &Counted<'_>,
     components: &components::Components,
+    layers: &copper::CopperLayers,
 ) -> Result<copper::layer_list::Tally, ReadError> {
     let invalid = ReadError::Invalid;
     let mut notes = Vec::new();
@@ -541,6 +547,9 @@ fn count_objects(
                 tally.add(layer, |c| &mut c.areas);
             }
         }
+    }
+    if let Some(data) = streams.vias {
+        tally.count_vias(data, layers).map_err(invalid)?;
     }
     if let Some(data) = streams.pads {
         for layer in copper::layer_list::pad_layers(data).map_err(invalid)? {

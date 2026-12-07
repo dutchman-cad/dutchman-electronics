@@ -64,6 +64,8 @@ pub struct LayerCounts {
     pub texts: usize,
     /// Pads (a pad on several layers counts on each).
     pub pads: usize,
+    /// Vias, counted on every copper layer of their span.
+    pub vias: usize,
 }
 
 impl LayerCounts {
@@ -74,6 +76,7 @@ impl LayerCounts {
             .saturating_add(self.areas)
             .saturating_add(self.texts)
             .saturating_add(self.pads)
+            .saturating_add(self.vias)
     }
 }
 
@@ -167,8 +170,9 @@ mod tests {
         let counts = LayerCounts {
             lines: 1,
             pads: 2,
+            vias: 4,
             ..LayerCounts::default()
         };
-        assert_eq!(counts.total(), 3);
+        assert_eq!(counts.total(), 7);
     }
 }

@@ -3,7 +3,7 @@
 //! `(36 "B.SilkS" user "B.Silkscreen")`, from KiCad's published file-format documentation), what
 //! the reader draws it as with no mapping, and how many objects lie on it. Counting walks the
 //! board's items and its footprints' items by their `layer` or `layers`, reading no geometry; a
-//! wildcard (`*.Cu`, `F&B.Cu`) counts on every layer of the table it names. Vias, dimensions,
+//! wildcard (`*.Cu`, `F&B.Cu`) counts on every layer of the table it names. Dimensions,
 //! images, tables and barcodes are not counted.
 
 use std::collections::HashMap;
@@ -42,6 +42,18 @@ pub(crate) fn list(root: &Node) -> Vec<LayerListing> {
                 }
             }
             _ => count(item, &names, &mut counts),
+        }
+    }
+    for item in root.args().iter().filter(|n| n.head() == Some("via")) {
+        let span = via_span(item, &layers);
+        for (index, layer) in layers.iter().enumerate() {
+            if layer.kind == LayerKind::Copper
+                && layer.name != super::ALL_COPPER
+                && span.is_none_or(|(a, b)| (a..=b).contains(&index))
+            {
+                let count = &mut counts.entry(layer.name.clone()).or_default().vias;
+                *count = count.saturating_add(1);
+            }
         }
     }
     let mut listed: Vec<LayerListing> = Vec::new();
@@ -191,6 +203,27 @@ fn count(item: &Node, names: &[&str], counts: &mut HashMap<String, LayerCounts>)
     for layer in on {
         let count = what(counts.entry(layer.to_string()).or_default());
         *count = count.saturating_add(1);
+    }
+}
+
+/// The resolved copper span, or the whole stack for through or invalid spans.
+pub(super) fn via_span(n: &Node, layers: &[Layer]) -> Option<(usize, usize)> {
+    if !(n.has_flag("blind") || n.has_flag("micro")) {
+        return None;
+    }
+    let ends = n.child("layers").map(Node::args).unwrap_or(&[]);
+    let found: Vec<usize> = ends
+        .iter()
+        .filter_map(|e| {
+            let name = e.text()?;
+            layers.iter().position(|l| {
+                l.name == name && l.kind == LayerKind::Copper && l.name != super::ALL_COPPER
+            })
+        })
+        .collect();
+    match (ends.len(), found.as_slice()) {
+        (2, [a, b]) if a != b => Some(((*a).min(*b), (*a).max(*b))),
+        _ => None,
     }
 }
 

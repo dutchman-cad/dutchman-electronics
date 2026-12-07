@@ -31,6 +31,7 @@ fn counts(lines: usize, arcs: usize, areas: usize, texts: usize, pads: usize) ->
         areas,
         texts,
         pads,
+        vias: 0,
     }
 }
 
@@ -487,5 +488,51 @@ fn a_purpose_mapping_draws_every_layer_of_that_purpose() -> Result<()> {
         .iter()
         .any(|n| n.message == "layer mapping: no layer on this board matches purpose:GoldPlating"));
     assert!(LayerMap::parse("purpose:Courtyards = silkscreen-top").is_err());
+    Ok(())
+}
+
+#[test]
+fn vias_count_on_every_layer_of_their_readme_spans() -> Result<()> {
+    let bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/boards/vias-blind-buried.PcbDoc"),
+    )?;
+    let listed = Altium.layers(&bytes)?;
+    let read = Altium.read(&bytes)?;
+    for (name, count) in [
+        ("Top Layer", 3),
+        ("Layer 1", 4),
+        ("Layer 2", 4),
+        ("Bottom Layer", 2),
+        ("Multi-Layer", 5),
+    ] {
+        assert_eq!(find(&listed, name)?.counts.vias, count, "{name}");
+        assert_eq!(
+            read.board
+                .layers
+                .iter()
+                .find(|l| l.name == name)
+                .and_then(|l| l.counts)
+                .map(|c| c.vias),
+            Some(count),
+            "{name}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn through_vias_count_on_internal_planes() -> Result<()> {
+    // README.txt: three Top Layer to Bottom Layer vias, including two inner planes.
+    let listed = Altium.layers(&board("four-layer-planes.PcbDoc")?)?;
+    for name in [
+        "Top Layer",
+        "Layer 1",
+        "Layer 2",
+        "Bottom Layer",
+        "Multi-Layer",
+    ] {
+        assert_eq!(find(&listed, name)?.counts.vias, 3, "{name}");
+    }
     Ok(())
 }
