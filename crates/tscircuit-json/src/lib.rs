@@ -22,6 +22,7 @@ use board_model::{
 use serde_json::Value;
 
 mod alphabet;
+mod layer_list;
 mod loss;
 
 /// The most elements one file may hold before it is refused as hostile.
@@ -112,6 +113,14 @@ impl InputFormat for CircuitJson {
             (false, true) => Detection::MaybeByName,
             (false, false) => Detection::No,
         }
+    }
+
+    fn lists_layers(&self) -> bool {
+        true
+    }
+
+    fn layers(&self, bytes: &[u8]) -> Result<Vec<board_model::LayerListing>, ReadError> {
+        layer_list::list(bytes)
     }
 
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
