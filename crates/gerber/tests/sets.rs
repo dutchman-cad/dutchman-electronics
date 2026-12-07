@@ -1127,3 +1127,38 @@ fn unknown_drills_can_be_mapped_and_roles_match_file_types() {
             .contains(message));
     }
 }
+
+#[test]
+fn layer_listing_counts_file_operations() {
+    use board_model::{LayerCounts, LayerMap};
+    let files = folder("kicad-all-features-plain");
+    let mut mapping = LayerMap::default();
+    mapping
+        .push("k10-all-features-front-in1.drl=plated-holes")
+        .unwrap();
+    let listed = gerber::set_layers_mapped(&files, &mapping).unwrap();
+    // Hand count from our exported operation lines:
+    // Edge_Cuts: eight G01 D01 lines (four outside edges + four rectangular
+    // cutout edges), six G02 D01 arcs (four corners + two circular cutout halves).
+    // F_Mask: one G36/G37 region containing four D01 edges, then 18 D03
+    // flashes: 13 single flashes through D20/D11, four D21, one D22.
+    // front-in1.drl: T1 X130/Y-150 and T2 X120/Y-150: two holes.
+    for (name, lines, arcs, areas, pads) in [
+        ("k10-all-features-Edge_Cuts.gm1", 8, 6, 0, 0),
+        ("k10-all-features-F_Mask.gts", 0, 0, 1, 18),
+        ("k10-all-features-front-in1.drl", 0, 0, 0, 2),
+    ] {
+        let row = listed.iter().find(|l| l.name == name).unwrap();
+        assert_eq!(
+            row.counts,
+            LayerCounts {
+                lines,
+                arcs,
+                areas,
+                texts: 0,
+                pads
+            },
+            "{name}"
+        );
+    }
+}

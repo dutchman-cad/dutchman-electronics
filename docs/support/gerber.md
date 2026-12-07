@@ -18,7 +18,7 @@ Designer 26.12.2). That comparison is not a guarantee for an untested set.
 | Component outlines, pins and embedded-component layers | Noted and left out | They are not placements; a note says so. |
 | Plain pick-and-place files (`.pos`, `.csv`) | Not read | They have no published specification. |
 | Paste, drill maps and drawings | Noted and left out | Not part of the board model. |
-| Layer list and layer mapping (`layers`, `--layer`) | Read exactly | We list file names, roles, sides and role sources; `--layer FILE=ROLE` overrides an artwork role. For drill files, `plated-holes` and `unplated-holes` set plating for every hole, through the board unless the file specifies a span. We list drills with unknown plating as left out so they can be mapped. The board model's layers are the copper, silkscreen, mask and profile files the set draws; none has a purpose, a pair or counts (no file role the reader keeps is a courtyard, assembly or other mechanical purpose). |
+| Layer list and layer mapping (`layers`, `--layer`) | Read exactly | We list file names, roles, sides and role sources; `--layer FILE=ROLE` overrides an artwork role. For drill files, `plated-holes` and `unplated-holes` set plating for every hole, through the board unless the file specifies a span. We list drills with unknown plating as left out so they can be mapped. The board model's layers are the copper, silkscreen, mask and profile files the set draws; none has a purpose or a pair (no file role the reader keeps is a courtyard, assembly or other mechanical purpose). |
 
 [sources]: ../gerber-sources.md
 [cross]: ../../crates/dutchman-electronics/tests/gerber_cross_check.rs
@@ -32,3 +32,9 @@ comment, before any file-name rule: Altium's own copper position is exact, while
 name such as `.G1` cannot say whether a plane sits above it. Layers list this as `layer comment`, and a note
 names the files. Negative planes use the outline minus the clearance image.
 See the [sources page][sources] for the fixture comparison and limits.
+
+Layer listings count linear draws as lines, circular draws as arcs, regions as areas,
+and flashes as pads, whatever their polarity. Region edges belong to the area count,
+not the line or arc counts. These are file operation counts, before block and
+step-and-repeat expansion. Texts are always zero: Gerber has no text objects.
+Drill rows count holes, including each slot as one hole, as pads; all other counts are zero.
