@@ -882,7 +882,10 @@ fn closed(points: &[Point]) -> Contour {
 }
 
 /// Splits `/ComponentBodies6/Data` into record bodies.
-fn records<'a>(data: &'a [u8], notes: &mut Vec<Note>) -> Result<Vec<&'a [u8]>, String> {
+/// Byte 0 is the stored layer: our CC0 one-resistor and body-two-extruded give 58
+/// (Mechanical 2); body-cylinder-bottom-tilt-turn gives 59 (Mechanical 3).
+/// one-step-resistor gives 57 (Mechanical 1), independent of the component side.
+pub(crate) fn records<'a>(data: &'a [u8], notes: &mut Vec<Note>) -> Result<Vec<&'a [u8]>, String> {
     let mut bodies = Vec::new();
     let mut at = 0usize;
     while at < data.len() {
