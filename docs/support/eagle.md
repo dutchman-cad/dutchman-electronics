@@ -2,17 +2,18 @@
 
 We read UTF-8 Eagle XML boards (versions 6–9), not binary pre-6 boards.
 We retain straight and circular Dimension wires as closed outlines, enclosed
-cutouts, active copper layer names and order, and design-rule stack thickness.
+cutouts, copper layer names and order from the layer setup, and design-rule stack thickness.
 Missing thickness uses 1.6 mm with an Info note.
 
 We read straight and curved signal tracks on stacked copper layers, placed
 SMD rectangles with rounded corners, and round, square and octagon through-pad
-copper on every stacked copper layer. We retain component names, packages,
+copper through all copper layers. We retain component names, packages,
 values, positions, rotations and mirrored side, with empty model lists.
 
 We approximate missing pad diameters as 1.5 times drill and report the count.
-Rounded corners, octagon dimensions and mirrored placement follow our saved-file
-interpretations; independent physical measurements remain pending. We omit
+Rounded corners and octagon dimensions follow our saved-file interpretations;
+independent physical measurements remain pending. Mirrored (bottom-side) parts
+are checked against the track ends their pads connect to. We omit
 signal polygons because the files save boundaries rather than computed pours.
 We count omitted pours by layer and wires or SMDs outside the active stack.
 Through-pad drills and plating, vias, holes, part bodies, text, mask, library

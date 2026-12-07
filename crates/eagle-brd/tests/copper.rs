@@ -35,8 +35,9 @@ fn placed_pads_and_missing_package() {
         r#"<libraries><library name="L"><packages><package name="P"><smd name="1" x="2" y="1" dx="2" dy="1" layer="1" roundness="30" rot="R90"/><pad name="2" x="0" y="0" drill="0.8" diameter="1.6"/><pad name="3" x="1" y="0" drill="0.8" diameter="1.6" shape="octagon"/></package></packages></library></libraries><elements><element name="U1" library="L" package="P" x="10" y="20" rot="R90"/><element name="U2" library="L" package="P" x="10" y="20" rot="MR90"/><element name="U3" library="L" package="missing" x="0" y="0"/></elements>"#,
     );
     let r = Eagle.read(s.as_bytes()).unwrap();
-    assert_eq!(r.board.copper.len(), 10);
-    for (i, x, y, layer) in [(0, 9.0, 22.0, 0), (5, 9.0, 18.0, 1)] {
+    assert_eq!(r.board.copper.len(), 6);
+    // U2 is MR90: (2,1) turned 90 degrees is (-1,2), mirrored (1,2), at (10,20) gives (11,22).
+    for (i, x, y, layer) in [(0, 9.0, 22.0, 0), (3, 11.0, 22.0, 1)] {
         match &r.board.copper[i] {
             CopperItem::Pad {
                 at,
@@ -51,7 +52,13 @@ fn placed_pads_and_missing_package() {
             _ => panic!("expected SMD"),
         }
     }
-    assert!(matches!(r.board.copper[3], CopperItem::PolygonPad { .. }));
+    assert!(matches!(r.board.copper[2], CopperItem::PolygonPad { .. }));
+    // Through pads are one pad each, on the layer that stands for all copper.
+    assert_eq!(r.board.layers.len(), 3);
+    assert!(matches!(
+        r.board.copper[1],
+        CopperItem::Pad { layer: 2, .. }
+    ));
     assert!(r
         .notes
         .iter()
@@ -111,7 +118,9 @@ fn public_copper() {
                             let a = a.unwrap();
                             (
                                 String::from_utf8(a.key.as_ref().to_vec()).unwrap(),
-                                a.unescape_value().unwrap().into_owned(),
+                                a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                                    .unwrap()
+                                    .into_owned(),
                             )
                         })
                         .collect();
@@ -161,12 +170,12 @@ fn public_copper() {
         );
         let expected: usize = placed
             .iter()
-            .map(|k| packages.get(k).map(|(s, p)| s + 2 * p).unwrap_or(0))
+            .map(|k| packages.get(k).map(|(s, p)| s + p).unwrap_or(0))
             .sum();
         assert_eq!(
             r.board.copper.len() - tracks,
             expected,
-            "{name}: through pads expand onto both copper layers"
+            "{name}: one item per placed pad"
         );
         for (owner, x, y) in checks {
             assert!(
@@ -183,4 +192,80 @@ fn public_copper() {
             );
         }
     }
+}
+
+/// Pads of mirrored (bottom-side) parts turned 90 or 270 degrees, each at the end of a track
+/// of its own signal: the expected positions are those track ends, read from the file.
+#[test]
+fn mirrored_pads_sit_on_their_track_ends() {
+    let Ok(dir) = std::env::var("DUTCHMAN_EAGLE_BOARDS") else {
+        eprintln!("Skipping mirrored pads: DUTCHMAN_EAGLE_BOARDS unset");
+        return;
+    };
+    for (board, owner, x, y, bottom) in [
+        // JP7 (MR90) pad 10 ends wire (1.27,24.13) on layer 16.
+        ("Pro_Micro", "JP7", 1.27, 24.13, false),
+        // JP7 (MR270) SMD 1 ends wire (3.81,44.196) on layer 16.
+        ("Qwiic_Joystick", "JP7", 3.81, 44.196, true),
+        // Q2 (MR90) SMD 3 ends wire (19.095,10.3358) on layer 16.
+        (
+            "MicroMod_Processor_Board-ESP32",
+            "Q2",
+            19.095,
+            10.3358,
+            true,
+        ),
+    ] {
+        let path = std::path::Path::new(&dir).join(format!("{board}.brd"));
+        let Ok(bytes) = std::fs::read(&path) else {
+            eprintln!("Skipping missing {}", path.display());
+            continue;
+        };
+        let r = Eagle.read(&bytes).unwrap();
+        let bottom_layer = r
+            .board
+            .layers
+            .iter()
+            .position(|l| l.side == Some(board_model::Side::Bottom))
+            .unwrap();
+        assert!(
+            r.board.copper.iter().any(|c| match c {
+                CopperItem::Pad {
+                    at,
+                    owner: Some(o),
+                    layer,
+                    ..
+                }
+                | CopperItem::PolygonPad {
+                    at,
+                    owner: Some(o),
+                    layer,
+                    ..
+                } =>
+                    o == owner
+                        && (at.x - x).abs() < 0.001
+                        && (at.y - y).abs() < 0.001
+                        && (!bottom || *layer == bottom_layer),
+                _ => false,
+            }),
+            "{board} {owner}"
+        );
+    }
+}
+
+#[test]
+fn a_zero_length_track_is_a_dot_and_a_zero_length_arc_is_noted() {
+    let s = xml(
+        r#"<signals><signal name="x"><wire x1="1" y1="1" x2="1" y2="1" width="0.3" layer="1"/><wire x1="2" y1="2" x2="2" y2="2" width="0.3" layer="1" curve="90"/></signal></signals>"#,
+    );
+    let r = Eagle.read(s.as_bytes()).unwrap();
+    assert_eq!(r.board.copper.len(), 1);
+    assert!(matches!(
+        r.board.copper[0],
+        CopperItem::Track { width: 0.3, .. }
+    ));
+    assert!(r
+        .notes
+        .iter()
+        .any(|n| n.message.contains("1 signal wires with no readable shape")));
 }

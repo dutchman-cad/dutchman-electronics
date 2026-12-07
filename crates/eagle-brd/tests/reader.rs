@@ -111,7 +111,13 @@ fn public_boards() {
         } else {
             2
         };
-        assert_eq!(r.board.layers.len(), expected, "{name}");
+        let stacked = r
+            .board
+            .layers
+            .iter()
+            .filter(|l| l.position.is_some())
+            .count();
+        assert_eq!(stacked, expected, "{name}");
         // Independent lexical pass: the endpoints of all Dimension wires bound the non-panel boards.
         if name != "Edge" {
             let text = std::str::from_utf8(&bytes).unwrap();

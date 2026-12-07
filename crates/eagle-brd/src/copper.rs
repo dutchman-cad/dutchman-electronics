@@ -47,12 +47,17 @@ fn point(a: &Attrs) -> Result<Point, ReadError> {
         y: n(a, "y")?,
     })
 }
+/// A package-local point on the board: turned by `angle`, then, for a mirrored (bottom-side)
+/// part, mirrored left to right, then moved to `origin`. The order is observed: with it, the
+/// pads of mirrored parts turned 90 or 270 degrees sit on their signals' track ends (Pro
+/// Micro JP7, Qwiic Joystick JP7, MicroMod ESP32 Q2; docs/eagle/format-notes.md).
 fn transform(p: Point, origin: Point, angle: f64, mirror: bool) -> Point {
     let (s, c) = angle.to_radians().sin_cos();
-    let x = if mirror { -p.x } else { p.x };
+    let x = c * p.x - s * p.y;
+    let y = s * p.x + c * p.y;
     Point {
-        x: origin.x + c * x - s * p.y,
-        y: origin.y + s * x + c * p.y,
+        x: origin.x + if mirror { -x } else { x },
+        y: origin.y + y,
     }
 }
 impl Saved {
@@ -118,6 +123,7 @@ impl Saved {
             note(&mut out.notes,Severity::Dropped,format!("{count} unresolved polygon pours on layer {layer}: saved boundaries are not computed fills"));
         }
         let mut omitted = BTreeMap::<String, usize>::new();
+        let mut unreadable = 0usize;
         for (net, a) in self.wires {
             let id = get(&a, "layer")?;
             let layer = ids.iter().position(|v| v.to_string() == id);
@@ -137,7 +143,18 @@ impl Saved {
                 curve: a.get("curve").map(|v| num(v)).transpose()?.unwrap_or(0.0),
             };
             let width = positive(&a, "width")?;
-            let item = match segment(&e)? {
+            // A straight wire of zero length is a dot of copper (Pro Micro saves one); a
+            // wire that makes no segment otherwise is counted and left out.
+            let shape = if near(e.a, e.b) && e.curve == 0.0 {
+                Ok(Segment::Line { from: e.a, to: e.b })
+            } else {
+                segment(&e)
+            };
+            let Ok(shape) = shape else {
+                unreadable += 1;
+                continue;
+            };
+            let item = match shape {
                 Segment::Line { from, to } => CopperItem::Track {
                     layer,
                     from,
@@ -170,6 +187,13 @@ impl Saved {
             };
             out.board.copper.push(item);
         }
+        if unreadable > 0 {
+            note(
+                &mut out.notes,
+                Severity::Dropped,
+                format!("{unreadable} signal wires with no readable shape (a zero-length arc or a full-turn sweep)"),
+            );
+        }
         for (id, count) in omitted {
             note(
                 &mut out.notes,
@@ -180,6 +204,8 @@ impl Saved {
         let mut expanded = 0usize;
         let mut drills = 0usize;
         let mut assumed = 0usize;
+        // Through-hole pads go on one layer that stands for all copper, as in the other readers.
+        let mut all_copper: Option<usize> = None;
         for el in self.elements {
             let owner = get(&el, "name")?.to_string();
             let origin = point(&el)?;
@@ -218,7 +244,8 @@ impl Saved {
                 if pm {
                     return Err(invalid("mirrored package-local pad rotation unsupported"));
                 }
-                let rotation = angle + if mirror { -pa } else { pa };
+                // Turned with the part, then mirrored: a mirror negates the turn.
+                let rotation = if mirror { -(angle + pa) } else { angle + pa };
                 let through = tag == "pad";
                 let (shape, sx, sy, oct) = if through {
                     drills += 1;
@@ -265,7 +292,18 @@ impl Saved {
                     )
                 };
                 let layers: Vec<usize> = if through {
-                    (0..ids.len()).collect()
+                    vec![*all_copper.get_or_insert_with(|| {
+                        out.board.layers.push(Layer {
+                            name: "all copper layers".into(),
+                            kind: LayerKind::Copper,
+                            side: None,
+                            position: None,
+                            purpose: None,
+                            pair: None,
+                            counts: None,
+                        });
+                        out.board.layers.len() - 1
+                    })]
                 } else {
                     let mut id: u8 = get(a, "layer")?.parse().map_err(invalid)?;
                     if mirror {
@@ -346,7 +384,11 @@ impl Saved {
             }
         }
         if drills > 0 {
-            note(&mut out.notes,Severity::Dropped,format!("{drills} through-pad drills and plating not cut yet; copper repeated on each stacked layer"));
+            note(
+                &mut out.notes,
+                Severity::Dropped,
+                format!("{drills} through-pad drills and plating not cut yet"),
+            );
         }
         if assumed > 0 {
             note(&mut out.notes,Severity::Info,format!("{assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated"));
