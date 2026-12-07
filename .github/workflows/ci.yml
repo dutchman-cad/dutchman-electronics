@@ -25,7 +25,10 @@ jobs:
       - run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
       - run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: fixtures/eagle/fetch.sh "$RUNNER_TEMP/eagle-boards"
       - run: cargo test --workspace
+        env:
+          DUTCHMAN_EAGLE_BOARDS: ${{ runner.temp }}/eagle-boards
 
   layer-compare:
     runs-on: ubuntu-latest

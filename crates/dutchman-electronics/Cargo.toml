@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+eagle-brd = { path = "../eagle-brd", optional = true }
 # Pure-Rust bounded PNG/JPEG decoding for face texture colors; MIT OR Apache-2.0.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # Spatial candidate filtering for geometry checks; MIT or Apache-2.0.
@@ -55,7 +56,8 @@ default-features = false
 features = ["std"]
 
 [features]
-default = ["altium", "kicad", "tscircuit", "gerber"]
+eagle = ["dep:eagle-brd"]
+default = ["eagle", "altium", "kicad", "tscircuit", "gerber"]
 # One feature per input format, so a build can leave a format out.
 altium = ["dep:altium-pcbdoc"]
 kicad = ["dep:kicad-pcb"]

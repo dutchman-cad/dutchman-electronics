@@ -30,3 +30,5 @@ bodies by default where applicable; `--bodies file` keeps the board's own usable
 bodies, and `--bodies none` places no bodies at all. The [standard-body description](../../README.md#standard-bodies)
 explains this choice. Check the notes and missing-model report before relying
 on a component envelope.
+
+- [Eagle / Fusion Electronics](eagle.md): XML outline and stack.

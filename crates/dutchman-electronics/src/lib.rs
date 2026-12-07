@@ -72,7 +72,7 @@ fn gerber_x2() -> Option<Box<dyn InputFormat>> {
 
 /// Every input format compiled into this build.
 pub fn formats() -> Vec<Box<dyn InputFormat>> {
-    [altium(), kicad(), tscircuit(), gerber_x2()]
+    [altium(), kicad(), tscircuit(), gerber_x2(), eagle()]
         .into_iter()
         .flatten()
         .collect()
@@ -148,7 +148,8 @@ mod tests {
         feature = "altium",
         feature = "kicad",
         feature = "tscircuit",
-        feature = "gerber"
+        feature = "gerber",
+        feature = "eagle"
     ))]
     #[test]
     fn both_formats_are_listed_and_picked_by_name() {
@@ -159,7 +160,8 @@ mod tests {
                 "altium_pcbdoc",
                 "kicad_pcb",
                 "tscircuit_circuit_json",
-                "gerber_x2"
+                "gerber_x2",
+                "eagle_brd"
             ]
         );
         let picked = detect(b"not ole", Some("PcbDoc")).map(|f| f.id());
@@ -193,3 +195,10 @@ mod texture;
 
 #[cfg(all(test, feature = "tscircuit"))]
 mod mutation_tests;
+
+fn eagle() -> Option<Box<dyn InputFormat>> {
+    #[cfg(feature = "eagle")]
+    return Some(Box::new(eagle_brd::Eagle));
+    #[cfg(not(feature = "eagle"))]
+    return None;
+}
