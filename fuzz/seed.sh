@@ -32,3 +32,30 @@ mkdir -p "$here/corpus/truetype_text"
 for f in "$root"/assets/social/fonts/*.ttf; do
     [ -f "$f" ] && cp "$f" "$here/corpus/truetype_text/"
 done
+
+# Gerber sets have a framing header; copying raw files would consume their first
+# bytes as names and lengths. Keep each fixture intact as the last (only) file.
+# Use a relative-path seed name so equal basenames in different sets do not collide.
+mkdir -p "$here/corpus/gerber_set"
+seed_gerber() {
+    [ -f "$1" ] || return 0
+    case "$1" in
+        *.txt|*.md) return 0 ;;
+    esac
+    size=$(wc -c < "$1")
+    [ "$size" -le "$max" ] || return 0
+    name=$(basename "$1")
+    [ "${#name}" -le 255 ] || return 0
+    key=$(printf '%s' "${1#"$root/crates/gerber/tests/boards/"}" | tr '/' '_')
+    {
+        printf '\000\011\000\000\000'
+        printf '%b' "\\$(printf '%03o' "${#name}")"
+        printf '%s' "$name"
+        cat "$1"
+    } > "$here/corpus/gerber_set/$key"
+}
+for f in "$root"/crates/gerber/tests/boards/* \
+         "$root"/crates/gerber/tests/boards/*/* \
+         "$root"/crates/gerber/tests/boards/*/*/*; do
+    seed_gerber "$f"
+done

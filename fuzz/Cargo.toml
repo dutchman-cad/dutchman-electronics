@@ -11,6 +11,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 board-model = { path = "../crates/board-model" }
 altium-pcbdoc = { path = "../crates/altium-pcbdoc" }
+gerber = { path = "../crates/gerber" }
 kicad-pcb = { path = "../crates/kicad-pcb" }
 dutchman-electronics = { path = "../crates/dutchman-electronics" }
 
@@ -51,6 +52,13 @@ bench = false
 [[bin]]
 name = "truetype_text"
 path = "fuzz_targets/truetype_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gerber_set"
+path = "fuzz_targets/gerber_set.rs"
 test = false
 doc = false
 bench = false
