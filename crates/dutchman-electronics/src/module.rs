@@ -324,7 +324,8 @@ mod tests {
         feature = "altium",
         feature = "kicad",
         feature = "tscircuit",
-        feature = "gerber"
+        feature = "gerber",
+        feature = "eagle"
     ))]
     #[test]
     fn info_lists_altium_and_kicad() {
@@ -332,6 +333,7 @@ mod tests {
         assert_eq!(
             v["extensions"],
             json!([
+                "brd",
                 "circuit.json",
                 "gbr",
                 "gbrjob",
@@ -360,9 +362,11 @@ mod tests {
             v["formats"][3]["name"],
             "Gerber X2 fab outputs (.gbrjob, .gbr)"
         );
-        assert_eq!(v["formats"][4]["id"], "altium_prjpcb");
-        assert_eq!(v["formats"][4]["extension"], "prjpcb");
-        assert_eq!(v["formats"][4]["name"], "Altium PCB project (.PrjPcb)");
+        assert_eq!(v["formats"][4]["id"], "eagle_brd");
+        assert_eq!(v["formats"][4]["extensions"], json!(["brd"]));
+        assert_eq!(v["formats"][5]["id"], "altium_prjpcb");
+        assert_eq!(v["formats"][5]["extension"], "prjpcb");
+        assert_eq!(v["formats"][5]["name"], "Altium PCB project (.PrjPcb)");
     }
 
     #[cfg(feature = "gerber")]

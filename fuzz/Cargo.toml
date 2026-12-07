@@ -13,6 +13,7 @@ board-model = { path = "../crates/board-model" }
 altium-pcbdoc = { path = "../crates/altium-pcbdoc" }
 gerber = { path = "../crates/gerber" }
 kicad-pcb = { path = "../crates/kicad-pcb" }
+eagle-brd = { path = "../crates/eagle-brd" }
 dutchman-electronics = { path = "../crates/dutchman-electronics" }
 
 # Not part of the main workspace: it needs a nightly toolchain and cargo-fuzz.
@@ -31,6 +32,13 @@ bench = false
 [[bin]]
 name = "altium_project"
 path = "fuzz_targets/altium_project.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "eagle_brd"
+path = "fuzz_targets/eagle_brd.rs"
 test = false
 doc = false
 bench = false

@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [altium_pcbdoc, altium_project, kicad_pcb, package_build, truetype_text, gerber_set]
+        target: [altium_pcbdoc, altium_project, kicad_pcb, package_build, truetype_text, gerber_set, eagle_brd]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
