@@ -145,6 +145,7 @@ pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
                     "texts": l.counts.texts,
                     "pads": l.counts.pads,
                     "bodies": l.counts.bodies,
+                    "vias": l.counts.vias,
                 },
             });
             if gerber {
