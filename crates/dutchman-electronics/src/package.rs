@@ -827,19 +827,19 @@ pub fn build_selected(
             path.display()
         ));
     }
-    #[cfg(feature = "tscircuit")]
-    if format.id() == "tscircuit_circuit_json"
-        && selection.layer_map.is_some_and(|m| !m.0.is_empty())
-    {
-        return Err("layer mapping for this format is not supported yet".into());
-    }
     let selected_tscircuit = {
         #[cfg(feature = "tscircuit")]
         {
             if format.id() == "tscircuit_circuit_json" {
                 Some(
                     tscircuit_json::CircuitJson
-                        .read_board(bytes, selection.board)
+                        .read_board_mapped(
+                            bytes,
+                            selection.board,
+                            selection
+                                .layer_map
+                                .unwrap_or(&board_model::LayerMap::default()),
+                        )
                         .map_err(|e| e.to_string())?,
                 )
             } else {

@@ -10,7 +10,9 @@
 //!
 //! What is read: the board outline (rectangle or polygon) and thickness, holes and cutouts,
 //! plated holes, vias, SMT pads, traces, copper pours, silkscreen text, and component
-//! placements. Everything else is counted in a [`Note`]; nothing is dropped silently.
+//! placements. We map the exact names returned by `layers`, after board selection, using
+//! the shared layer roles and validation. Empty mappings preserve the original output.
+//! Everything else is counted in a [`Note`]; nothing is dropped silently.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -25,6 +27,7 @@ use serde_json::Value;
 mod alphabet;
 mod layer_list;
 mod loss;
+mod mapping;
 
 /// The most elements one file may hold before it is refused as hostile.
 const MAX_ELEMENTS: usize = 2_000_000;
@@ -124,6 +127,14 @@ impl InputFormat for CircuitJson {
         layer_list::list(bytes, None)
     }
 
+    fn read_mapped(
+        &self,
+        bytes: &[u8],
+        mapping: &board_model::LayerMap,
+    ) -> Result<ReadOutcome, ReadError> {
+        self.read_board_mapped(bytes, None, mapping)
+    }
+
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         self.read_board(bytes, None)
     }
@@ -136,6 +147,21 @@ impl CircuitJson {
         let (chosen, notes) = board_elements(&elements, board)?;
         let mut result = Reader::default().read(&chosen)?;
         result.notes.extend(notes);
+        Ok(result)
+    }
+
+    /// Reads the selected board with explicit roles for the names returned by `layers`.
+    pub fn read_board_mapped(
+        &self,
+        bytes: &[u8],
+        board: Option<&str>,
+        mapping: &board_model::LayerMap,
+    ) -> Result<ReadOutcome, ReadError> {
+        let mut result = self.read_board(bytes, board)?;
+        if !mapping.0.is_empty() {
+            let listed = self.layers_of_board(bytes, board)?;
+            mapping::apply(&mut result, &listed, mapping)?;
+        }
         Ok(result)
     }
 
