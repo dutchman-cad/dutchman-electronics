@@ -173,7 +173,7 @@ cd fuzz
 cargo +nightly fuzz run kicad_pcb -- -max_total_time=600 -timeout=10
 ```
 
-The targets are `altium_pcbdoc`, `altium_project`, `kicad_pcb`, `package_build` (read, STEP and every overlay) and `truetype_text`. A crash lands in `fuzz/artifacts/<target>/`. Fix it, and add the (shrunk) input as a test fixture with a test that reads it: `cargo fuzz tmin <target> <file>` shrinks it.
+The targets are `altium_pcbdoc`, `altium_project`, `kicad_pcb`, `package_build` (read, STEP and every overlay), `truetype_text` and `gerber_set` (Gerber, drill and job file sets, including explicit roles). A crash lands in `fuzz/artifacts/<target>/`. Fix it, and add the (shrunk) input as a test fixture with a test that reads it: `cargo fuzz tmin <target> <file>` shrinks it.
 
 ## Make a change, step by step
 
