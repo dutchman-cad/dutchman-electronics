@@ -159,7 +159,7 @@ impl InputFormat for Gerber {
     }
 }
 
-/// Lists the files and the source of their roles (in `kind`).
+/// Lists the files and the source of their roles (in `role_source`).
 pub fn set_layers(files: &[SetFile]) -> Result<Vec<board_model::LayerListing>, ReadError> {
     set_layers_mapped(files, &board_model::LayerMap::default())
 }
@@ -203,14 +203,36 @@ pub fn set_layers_mapped(
                         })
                 })
             });
-            if mapping.names_by_name(&f.name)
-                || (drill.plating().is_none() && !drill.mixed() && !known_job)
-            {
+            let unknown = drill.plating().is_none() && !drill.mixed() && !known_job;
+            let by_name = unknown
+                .then(|| assemble::drill_name_plating(&f.name))
+                .flatten();
+            if mapping.names_by_name(&f.name) || unknown {
                 result.push(LayerListing {
                     name: f.name.clone(),
-                    drawn_as: DrawnAs::LeftOut,
+                    drawn_as: match mapping
+                        .0
+                        .iter()
+                        .rev()
+                        .find(|(n, _)| n == &f.name)
+                        .map(|(_, r)| r.as_str())
+                    {
+                        Some("plated-holes") => DrawnAs::PlatedHoles,
+                        Some("unplated-holes") => DrawnAs::UnplatedHoles,
+                        Some("none" | "mechanical") => DrawnAs::LeftOut,
+                        _ if by_name == Some(true) => DrawnAs::PlatedHoles,
+                        _ => DrawnAs::UnplatedHoles,
+                    },
                     side: None,
                     kind: Some("drill".into()),
+                    role_source: Some(
+                        if by_name.is_some() {
+                            "file name"
+                        } else {
+                            "default"
+                        }
+                        .into(),
+                    ),
                     pair: None,
                     user_name: None,
                     purpose: None,
@@ -271,7 +293,8 @@ pub fn set_layers_mapped(
             name: f.name.clone(),
             drawn_as,
             side,
-            kind: function.map(|_| source.to_string()),
+            kind: None,
+            role_source: function.map(|_| source.to_string()),
             pair: None,
             user_name: None,
             purpose: None,
@@ -286,7 +309,7 @@ pub fn set_layers_mapped(
         })
         .max();
     for l in &mut result {
-        if l.kind.as_deref() == Some("layer comment") {
+        if l.role_source.as_deref() == Some("layer comment") {
             if let DrawnAs::Copper(Some(n)) = l.drawn_as {
                 l.side = if n == 1 {
                     Some(Side::Top)
@@ -316,6 +339,11 @@ pub fn read_set_mapped(
         let looks = assemble::looks(&f.bytes);
         let hole_role = matches!(role.as_str(), "plated-holes" | "unplated-holes");
         if looks == assemble::Looks::Drill {
+            if matches!(role.as_str(), "none" | "mechanical") {
+                // Keep a recognizable empty drill, so the set remains detectable.
+                f.bytes = b"M48\n; #@! TF.FileFunction,NonPlated\nMETRIC,TZ\n%\nM30\n".to_vec();
+                continue;
+            }
             if !hole_role {
                 return Err(ReadError::Invalid(format!(
                     "{name} is a drill file; use plated-holes or unplated-holes"

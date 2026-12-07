@@ -864,7 +864,7 @@ mod plain_tests {
             .find(|l| l.name.ends_with("F_Cu.gtl"))
             .expect("top");
         assert_eq!(top.drawn_as.name(), "copper-1");
-        assert_eq!(top.kind.as_deref(), Some("file name"));
+        assert_eq!(top.role_source.as_deref(), Some("file name"));
         let json = crate::module::layers("gerber_x2", &listed);
         assert!(json["layers"]
             .as_array()
