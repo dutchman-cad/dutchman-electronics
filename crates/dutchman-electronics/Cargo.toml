@@ -56,11 +56,11 @@ default-features = false
 features = ["std"]
 
 [features]
-eagle = ["dep:eagle-brd"]
-default = ["eagle", "altium", "kicad", "tscircuit", "gerber"]
+default = ["altium", "kicad", "tscircuit", "gerber", "eagle"]
 # One feature per input format, so a build can leave a format out.
 altium = ["dep:altium-pcbdoc"]
 kicad = ["dep:kicad-pcb"]
+eagle = ["dep:eagle-brd"]
 tscircuit = ["dep:tscircuit-json", "dep:ureq"]
 gerber = ["dep:gerber", "dep:miniz_oxide"]
 

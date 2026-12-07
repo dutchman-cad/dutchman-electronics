@@ -1,4 +1,5 @@
 #![cfg(feature = "eagle")]
+//! The command reads a public Eagle board into a package (boards from fixtures/eagle/fetch.sh).
 #[test]
 fn eagle_package() {
     let Ok(dir) = std::env::var("DUTCHMAN_EAGLE_BOARDS") else {
@@ -10,8 +11,7 @@ fn eagle_package() {
         eprintln!("Skipping missing {}", input.display());
         return;
     }
-    let out =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.lane/eagle-cli-package");
+    let out = std::env::temp_dir().join(format!("eagle-cli-package-{}", std::process::id()));
     let result = std::process::Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
         .arg("read")
         .arg(input)
@@ -25,5 +25,6 @@ fn eagle_package() {
         "{}",
         String::from_utf8_lossy(&result.stdout)
     );
-    assert!(std::fs::read_dir(out).unwrap().next().is_some());
+    assert!(std::fs::read_dir(&out).unwrap().next().is_some());
+    std::fs::remove_dir_all(&out).unwrap();
 }

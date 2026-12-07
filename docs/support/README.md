@@ -6,6 +6,7 @@ We make a mechanical view of your board. Choose your file format:
 - [Altium](altium.md): `.PcbDoc` and `.PrjPcb`.
 - [tscircuit](tscircuit.md): `.circuit.json` and `.tsx`.
 - [Gerber](gerber.md): a folder or ZIP of Gerber X2 and X3 fab outputs (`.gbrjob`, `.gbr`) with Excellon drill files.
+- [Eagle / Fusion Electronics](eagle.md): Eagle 6–9 XML `.brd`, board outline and copper stack so far.
 
 These are the formats listed in [our main README](../../README.md#formats).
 We use four labels in the tables:
@@ -30,5 +31,3 @@ bodies by default where applicable; `--bodies file` keeps the board's own usable
 bodies, and `--bodies none` places no bodies at all. The [standard-body description](../../README.md#standard-bodies)
 explains this choice. Check the notes and missing-model report before relying
 on a component envelope.
-
-- [Eagle / Fusion Electronics](eagle.md): XML outline and stack.

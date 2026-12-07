@@ -210,3 +210,71 @@ fn attribute_and_encoding_limits() {
         assert!(Eagle.read(text.as_bytes()).is_err());
     }
 }
+
+#[test]
+fn layer_setup_sets_the_copper_stack() {
+    // Layer 2 is marked active but the stack is two layers; layer 16 is inactive but stacked.
+    let text = "<eagle version=\"9.6.2\"><drawing><layers>\
+        <layer number=\"1\" name=\"Top\" active=\"yes\"/>\
+        <layer number=\"2\" name=\"Route2\" active=\"yes\"/>\
+        <layer number=\"16\" name=\"Bottom\" active=\"no\"/></layers>\
+        <board><plain/><designrules name=\"x\">\
+        <param name=\"layerSetup\" value=\"(1*16)\"/>\
+        <param name=\"mtCopper\" value=\"0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm\"/>\
+        <param name=\"mtIsolate\" value=\"1.5mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm\"/>\
+        </designrules></board></drawing></eagle>";
+    let r = Eagle.read(text.as_bytes()).unwrap();
+    let names: Vec<&str> = r.board.layers.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["Top", "Bottom"]);
+    assert!((r.board.thickness.unwrap() - 1.57).abs() < 0.001);
+    assert!(r.notes.iter().any(|n| n.message.contains("layerSetup")));
+}
+
+#[test]
+fn cdata_is_read() {
+    let r = Eagle
+        .read(xml("<text layer=\"21\"><![CDATA[A & B]]></text>").as_bytes())
+        .unwrap();
+    assert!(r.notes.iter().any(|n| n.message.contains("text")));
+}
+
+/// SparkFun publishes the Pro Micro as 1.3 by 0.7 inches (33.02 by 17.78 mm):
+/// <https://learn.sparkfun.com/tutorials/qwiic-pro-micro-usb-c-atmega32u4-hookup-guide/hardware-overview>.
+#[test]
+fn pro_micro_matches_its_published_size() {
+    let Ok(dir) = std::env::var("DUTCHMAN_EAGLE_BOARDS") else {
+        eprintln!("Skipping Pro Micro: DUTCHMAN_EAGLE_BOARDS unset");
+        return;
+    };
+    let Ok(bytes) = std::fs::read(std::path::Path::new(&dir).join("Pro_Micro.brd")) else {
+        eprintln!("Skipping missing Pro_Micro.brd");
+        return;
+    };
+    let r = Eagle.read(&bytes).unwrap();
+    let (mut lo, mut hi) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+    for s in &r.board.outline.outer.segments {
+        for (x, y) in [endpoints(s).0, endpoints(s).1] {
+            lo = (lo.0.min(x), lo.1.min(y));
+            hi = (hi.0.max(x), hi.1.max(y));
+        }
+    }
+    assert!((hi.0 - lo.0 - 17.78).abs() < 0.001, "{lo:?} {hi:?}");
+    assert!((hi.1 - lo.1 - 33.02).abs() < 0.001, "{lo:?} {hi:?}");
+}
+
+#[test]
+fn a_repeated_wire_is_read_once() {
+    let mut wires = String::new();
+    for (x, y, u, v) in [
+        (0, 0, 10, 0),
+        (10, 0, 10, 10),
+        (10, 10, 0, 10),
+        (0, 10, 0, 0),
+    ] {
+        wires += &format!("<wire layer=\"20\" x1=\"{x}\" y1=\"{y}\" x2=\"{u}\" y2=\"{v}\"/>");
+    }
+    wires += "<wire layer=\"20\" x1=\"10\" y1=\"10\" x2=\"0\" y2=\"10\"/>";
+    let r = Eagle.read(xml(&wires).as_bytes()).unwrap();
+    assert_eq!(r.board.outline.outer.segments.len(), 4);
+    assert!(r.notes.iter().any(|n| n.message.contains("1 repeated")));
+}

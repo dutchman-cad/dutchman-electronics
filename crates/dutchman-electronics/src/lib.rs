@@ -70,6 +70,14 @@ fn gerber_x2() -> Option<Box<dyn InputFormat>> {
     return None;
 }
 
+/// The Eagle / Fusion Electronics XML board, when this build includes it.
+fn eagle() -> Option<Box<dyn InputFormat>> {
+    #[cfg(feature = "eagle")]
+    return Some(Box::new(eagle_brd::Eagle));
+    #[cfg(not(feature = "eagle"))]
+    return None;
+}
+
 /// Every input format compiled into this build.
 pub fn formats() -> Vec<Box<dyn InputFormat>> {
     [altium(), kicad(), tscircuit(), gerber_x2(), eagle()]
@@ -195,10 +203,3 @@ mod texture;
 
 #[cfg(all(test, feature = "tscircuit"))]
 mod mutation_tests;
-
-fn eagle() -> Option<Box<dyn InputFormat>> {
-    #[cfg(feature = "eagle")]
-    return Some(Box::new(eagle_brd::Eagle));
-    #[cfg(not(feature = "eagle"))]
-    return None;
-}

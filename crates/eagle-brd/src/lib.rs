@@ -1,7 +1,7 @@
 //! Eagle XML outline and stack reader. Evidence: docs/eagle/format-notes.md.
 use board_model::*;
 use quick_xml::{events::Event, Reader};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Default)]
 pub struct Eagle;
@@ -90,6 +90,11 @@ struct Edge {
 fn near(a: Point, b: Point) -> bool {
     (a.x - b.x).hypot(a.y - b.y) <= 0.001
 }
+/// The same wire drawn again, in either direction.
+fn same_wire(a: &Edge, b: &Edge) -> bool {
+    (near(a.a, b.a) && near(a.b, b.b) && (a.curve - b.curve).abs() < 1e-9)
+        || (near(a.a, b.b) && near(a.b, b.a) && (a.curve + b.curve).abs() < 1e-9)
+}
 fn segment(e: &Edge) -> Result<Segment, ReadError> {
     if near(e.a, e.b) {
         return Err(invalid("zero-length outline wire"));
@@ -172,6 +177,17 @@ fn inside(p: Point, edges: &[Edge]) -> bool {
     crossings % 2 == 1
 }
 
+/// The copper layers a `layerSetup` design rule stacks, top to bottom: every layer number
+/// from 1 to 16 it names. Observed values: `(1*16)`, `(1*2+15*16)`, `(1*2*15*16)`,
+/// `((1*2)+(15*16))` and `([15:(1*2)+15*16])` (docs/eagle/format-notes.md).
+fn setup_layers(setup: &str) -> BTreeSet<u8> {
+    setup
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|n| n.parse::<u8>().ok())
+        .filter(|n| (1..=16).contains(n))
+        .collect()
+}
+
 fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(ReadError::TooLarge { bytes: bytes.len() });
@@ -185,7 +201,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     {
         return Err(invalid("only XML (Eagle 6+) boards are read"));
     }
-    if text.contains("<!ENTITY") || text.contains("<![") {
+    if text.contains("<!ENTITY") {
         return Err(invalid("entity declarations and DTD subsets are forbidden"));
     }
     let mut r = Reader::from_reader(bytes);
@@ -195,6 +211,8 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     let mut root_seen = false;
     let mut edges = Vec::new();
     let mut layers = BTreeMap::new();
+    let mut active = BTreeSet::new();
+    let mut duplicates = 0usize;
     let mut rules = BTreeMap::new();
     let mut dropped: BTreeMap<String, usize> = BTreeMap::new();
     loop {
@@ -256,8 +274,11 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                 let mut used = false;
                 if name == "layer" && parent == Some("layers") {
                     let id: u8 = get("number")?.parse().map_err(invalid)?;
-                    if (1..=16).contains(&id) && a.get("active").is_some_and(|v| v == "yes") {
+                    if (1..=16).contains(&id) {
                         layers.insert(id, get("name")?.to_string());
+                        if a.get("active").is_some_and(|v| v == "yes") {
+                            active.insert(id);
+                        }
                     }
                     used = true;
                 }
@@ -286,7 +307,13 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                         },
                         curve: a.get("curve").map(|s| num(s)).transpose()?.unwrap_or(0.0),
                     };
-                    edges.push(edge);
+                    // Saved boards can repeat a wire exactly (observed in MicroMod ESP32);
+                    // a repeat would close a zero-area loop of its own.
+                    if edges.iter().any(|e: &Edge| same_wire(e, &edge)) {
+                        duplicates += 1;
+                    } else {
+                        edges.push(edge);
+                    }
                     used = true;
                 }
                 if !used && found {
@@ -333,6 +360,13 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
             "No readable Dimension outline wires",
         );
     }
+    if duplicates > 0 {
+        note(
+            &mut out.notes,
+            Severity::Info,
+            format!("{duplicates} repeated Dimension wires read once"),
+        );
+    }
     for (name, n) in dropped {
         note(&mut out.notes,Severity::Dropped,format!("{n} {name} elements not read (copper, holes, parts, text and other design data are outside outline/stack support)"));
     }
@@ -353,7 +387,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
             end = e.b;
             chain.push(e);
         }
-        if near(start, end) && chain.iter().all(|e| segment(e).is_ok()) {
+        if near(start, end) && chain.iter().all(|e| segment(e).is_ok()) && area(&chain) > 1e-6 {
             contours.push(chain);
         } else {
             note(
@@ -401,7 +435,25 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                 .collect::<Result<Vec<_>, _>>()
         })
         .transpose()?;
-    let ids: Vec<u8> = layers.keys().copied().collect();
+    let ids: Vec<u8> = match rules.get("layerSetup") {
+        Some(setup) => {
+            let ids = setup_layers(setup);
+            if ids.is_empty() {
+                return Err(invalid("layerSetup names no copper layer"));
+            }
+            if ids != active {
+                note(
+                    &mut out.notes,
+                    Severity::Info,
+                    format!(
+                        "Copper layers follow the layerSetup design rule {setup}, not the layers marked active"
+                    ),
+                );
+            }
+            ids.into_iter().collect()
+        }
+        None => active.into_iter().collect(),
+    };
     if let (Some(c), Some(d)) = (&copper, &isolate) {
         for (i, id) in ids.iter().enumerate() {
             thickness += c
