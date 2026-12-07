@@ -193,9 +193,9 @@ pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
             return Err("--project goes with a board file, not with a project".into());
         }
         project_board(path, &bytes, with.board)?
-    } else if let Some(name) = with.board {
+    } else if let Some(name) = with.board.filter(|_| !is_circuit_json(path, &bytes)) {
         return Err(format!(
-            "--board {name} chooses a board of a project, but {} is not a project",
+            "--board {name} chooses a board of a project or a tscircuit panel, but {} is neither",
             path.display()
         ));
     } else {
@@ -252,13 +252,6 @@ pub fn list_layers(
         crate::detect(head, extension.as_deref())
             .ok_or_else(|| "not a board file this module reads".to_string())
     };
-    if crate::extension_of(path).as_deref() == Some("tsx") {
-        let format = format_of(path, &[])?;
-        return format
-            .layers(&[])
-            .map(|l| (format.id(), l))
-            .map_err(|e| e.to_string());
-    }
     let input = open(
         path,
         &Open {
@@ -274,6 +267,13 @@ pub fn list_layers(
     #[cfg(feature = "gerber")]
     if format.id() == "gerber_x2" {
         return crate::gerber_set::layers(&input.path, &input.bytes).map(|l| (format.id(), l));
+    }
+    #[cfg(feature = "tscircuit")]
+    if format.id() == "tscircuit_circuit_json" {
+        return tscircuit_json::CircuitJson
+            .layers_of_board(&input.bytes, board)
+            .map(|l| (format.id(), l))
+            .map_err(|e| e.to_string());
     }
     let listed = format.layers(&input.bytes).map_err(|e| e.to_string())?;
     Ok((format.id(), listed))
@@ -560,6 +560,15 @@ fn read_board(
 }
 
 /// True for an Altium project file (`.PrjPcb`, in any case), when this build reads Altium.
+/// Whether `bytes` (or the `.tsx` source exported to them) are Circuit JSON, whose panel
+/// boards `--board` chooses by index.
+fn is_circuit_json(path: &Path, bytes: &[u8]) -> bool {
+    let extension =
+        crate::extension_of(path).map(|e| if e == "tsx" { "circuit.json".into() } else { e });
+    let head = bytes.get(..bytes.len().min(4096)).unwrap_or_default();
+    crate::detect(head, extension.as_deref()).is_some_and(|f| f.id() == "tscircuit_circuit_json")
+}
+
 fn is_project(path: &Path) -> bool {
     cfg!(feature = "altium")
         && path
@@ -774,6 +783,8 @@ pub fn build_accepting(
 /// Package choices, including the project's variants when opening an Altium input.
 #[derive(Default)]
 pub struct Selection<'a> {
+    /// One-based tscircuit panel board index.
+    pub board: Option<&'a str>,
     /// None follows saved dist output when present, otherwise exports temporarily.
     pub tscircuit_mode: Option<TscircuitMode>,
     /// Host discovery is explicit so fixture builds remain reproducible.
@@ -816,7 +827,33 @@ pub fn build_selected(
             path.display()
         ));
     }
-    let mut outcome = if let Some(mapping) = selection.layer_map {
+    #[cfg(feature = "tscircuit")]
+    if format.id() == "tscircuit_circuit_json"
+        && selection.layer_map.is_some_and(|m| !m.0.is_empty())
+    {
+        return Err("layer mapping for this format is not supported yet".into());
+    }
+    let selected_tscircuit = {
+        #[cfg(feature = "tscircuit")]
+        {
+            if format.id() == "tscircuit_circuit_json" {
+                Some(
+                    tscircuit_json::CircuitJson
+                        .read_board(bytes, selection.board)
+                        .map_err(|e| e.to_string())?,
+                )
+            } else {
+                None
+            }
+        }
+        #[cfg(not(feature = "tscircuit"))]
+        {
+            None::<board_model::ReadOutcome>
+        }
+    };
+    let mut outcome = if let Some(outcome) = selected_tscircuit {
+        outcome
+    } else if let Some(mapping) = selection.layer_map {
         #[cfg(feature = "kicad")]
         if format.id() == "kicad_pcb" {
             let variables = kicad_pcb::Variables {
@@ -2506,6 +2543,26 @@ pub fn error(message: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "tscircuit")]
+    #[test]
+    fn panel_board_choice_reaches_reader() {
+        let bytes =
+            include_bytes!("../../tscircuit-json/tests/boards/feature-sweep/panel.circuit.json");
+        let error = build_selected(
+            Path::new("panel.circuit.json"),
+            bytes,
+            &[],
+            &[],
+            &Selection {
+                board: Some("missing"),
+                ..Selection::default()
+            },
+        )
+        .err()
+        .unwrap();
+        assert!(error.contains("choices: 1, 2"), "{error}");
+    }
 
     #[cfg(feature = "altium")]
     #[test]

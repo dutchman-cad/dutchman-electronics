@@ -1295,10 +1295,61 @@ fn oval_approximation_is_visible_in_notes() {
 #[test]
 fn panel_probe_reports_the_extra_board_and_panel() {
     let o = board("feature-sweep/panel");
-    assert!(has_note(&o, "more board(s)"));
+    assert!(has_note(&o, "panel boards: 1, 2; read board 1"));
+    assert_eq!(o.board.outline.cutouts.len(), 1);
+    assert!(o.board.copper.is_empty());
+    assert_eq!(
+        o.board.outline.cutouts[0],
+        circle(Point { x: -15.0, y: 0.0 }, 1.0)
+    );
     assert!(has_note(&o, "pcb_panel"));
     assert_eq!(
         corners(&o.board.outline.outer),
         vec![(-25.0, -10.0), (-5.0, -10.0), (-5.0, 10.0), (-25.0, 10.0)]
     );
+}
+
+#[test]
+fn panel_selection_keeps_second_board_position_and_rejects_unknown() {
+    let bytes = include_bytes!("../tests/boards/feature-sweep/panel.circuit.json");
+    let o = CircuitJson.read_board(bytes, Some("2")).unwrap();
+    assert_eq!(
+        corners(&o.board.outline.outer),
+        vec![(5.0, -10.0), (25.0, -10.0), (25.0, 10.0), (5.0, 10.0)]
+    );
+    assert_eq!(
+        o.board.outline.cutouts,
+        vec![circle(Point { x: 15.0, y: 0.0 }, 1.5)]
+    );
+    // The probe has no pads or traces on either board.
+    assert!(o.board.copper.is_empty());
+    for name in ["0", "3", "missing"] {
+        let error = CircuitJson
+            .read_board(bytes, Some(name))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("choices: 1, 2"));
+    }
+}
+
+#[test]
+fn panel_unassigned_geometry_is_dropped_and_nested_geometry_is_selected() {
+    let mut elements: Vec<Value> = serde_json::from_slice(include_bytes!(
+        "../tests/boards/feature-sweep/panel.circuit.json"
+    ))
+    .unwrap();
+    elements.push(serde_json::json!({"type":"pcb_hole","x":0,"y":0,
+        "hole_shape":"circle","hole_diameter":4}));
+    elements.push(
+        serde_json::json!({"type":"source_group","subcircuit_id":"child",
+        "parent_subcircuit_id":"subcircuit_source_group_1"}),
+    );
+    elements.push(serde_json::json!({"type":"pcb_hole","x":16,"y":0,
+        "hole_shape":"circle","hole_diameter":1,"subcircuit_id":"child"}));
+    let bytes = serde_json::to_vec(&elements).unwrap();
+    let first = CircuitJson.read(&bytes).unwrap();
+    assert_eq!(first.board.outline.cutouts.len(), 1);
+    assert!(has_note(&first, "1 unassigned"));
+    let second = CircuitJson.read_board(&bytes, Some("2")).unwrap();
+    assert_eq!(second.board.outline.cutouts.len(), 2);
 }

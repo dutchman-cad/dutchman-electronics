@@ -386,6 +386,7 @@ fn read(args: &ReadArgs) -> ExitCode {
             &input.parameters,
             &args.models,
             &package::Selection {
+                board: args.board.as_deref(),
                 tscircuit_mode: args.tscircuit_mode,
                 mask: args.mask,
                 copper: args.copper,
@@ -962,5 +963,82 @@ mod json_writer_tests {
         for accept_write in [false, true] {
             assert!(write_json(&serde_json::Value::Null, Broken(accept_write)).is_err());
         }
+    }
+}
+
+#[cfg(all(test, feature = "tscircuit"))]
+mod tscircuit_layer_tests {
+    use super::*;
+    use board_model::InputFormat;
+
+    #[test]
+    fn known_boards_have_text_and_json_layer_listings() {
+        for (bytes, lines, arcs, texts) in [
+            (
+                include_bytes!("../../tscircuit-json/tests/boards/outline-only.circuit.json")
+                    .as_slice(),
+                0,
+                0,
+                0,
+            ),
+            (
+                include_bytes!("../../tscircuit-json/tests/boards/silkscreen.circuit.json")
+                    .as_slice(),
+                5,
+                1,
+                1,
+            ),
+        ] {
+            let listed = tscircuit_json::CircuitJson.layers(bytes).unwrap();
+            let outline = listed.iter().find(|l| l.name == "outline").unwrap();
+            assert_eq!(outline.counts.lines, 4);
+            let silk = listed.iter().find(|l| l.name == "silkscreen-top");
+            if texts > 0 {
+                let silk = silk.unwrap();
+                assert_eq!(
+                    (silk.counts.lines, silk.counts.arcs, silk.counts.texts),
+                    (lines, arcs, texts)
+                );
+            } else {
+                assert!(silk.is_none());
+            }
+            let table = layers_table(&listed).join("\n");
+            assert!(table.contains("outline"));
+            let json = module::layers("tscircuit_circuit_json", &listed);
+            assert_eq!(json["ok"], true);
+            let rows = json["layers"].as_array().unwrap();
+            assert!(rows
+                .iter()
+                .any(|r| r["name"] == "outline" && r["counts"]["lines"] == 4));
+            assert!(listed
+                .iter()
+                .all(|l| l.kind.is_none() && l.counts.bodies == 0));
+        }
+        // feature-sweep README.txt: four copper layers; six plated holes (five at y = 15 and the
+        // polygon pad), four SMT pads on top, and two vias, the routed one also being an
+        // explicit pcb_via at the same place, which counts once.
+        let listed = tscircuit_json::CircuitJson
+            .layers(include_bytes!(
+                "../../tscircuit-json/tests/boards/feature-sweep/feature-sweep.circuit.json"
+            ))
+            .unwrap();
+        let copper: Vec<_> = listed
+            .iter()
+            .filter(|l| matches!(l.drawn_as, board_model::DrawnAs::Copper(_)))
+            .collect();
+        assert_eq!(copper.len(), 4, "{listed:?}");
+        for (i, layer) in copper.iter().enumerate() {
+            assert_eq!(layer.counts.vias, 2, "{}", layer.name);
+            let smt = if i == 0 { 4 } else { 0 };
+            assert_eq!(layer.counts.pads, 6 + smt, "{}", layer.name);
+        }
+        let mut mapping = board_model::LayerMap::default();
+        mapping.push("top=none").unwrap();
+        assert!(tscircuit_json::CircuitJson
+            .read_mapped(
+                include_bytes!("../../tscircuit-json/tests/boards/outline-only.circuit.json"),
+                &mapping
+            )
+            .is_err());
     }
 }
