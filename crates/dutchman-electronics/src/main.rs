@@ -1013,6 +1013,24 @@ mod tscircuit_layer_tests {
                 .iter()
                 .all(|l| l.kind.is_none() && l.counts.bodies == 0));
         }
+        // feature-sweep README.txt: four copper layers; six plated holes (five at y = 15 and the
+        // polygon pad), four SMT pads on top, and two vias, the routed one also being an
+        // explicit pcb_via at the same place, which counts once.
+        let listed = tscircuit_json::CircuitJson
+            .layers(include_bytes!(
+                "../../tscircuit-json/tests/boards/feature-sweep/feature-sweep.circuit.json"
+            ))
+            .unwrap();
+        let copper: Vec<_> = listed
+            .iter()
+            .filter(|l| matches!(l.drawn_as, board_model::DrawnAs::Copper(_)))
+            .collect();
+        assert_eq!(copper.len(), 4, "{listed:?}");
+        for (i, layer) in copper.iter().enumerate() {
+            assert_eq!(layer.counts.vias, 2, "{}", layer.name);
+            let smt = if i == 0 { 4 } else { 0 };
+            assert_eq!(layer.counts.pads, 6 + smt, "{}", layer.name);
+        }
         let mut mapping = board_model::LayerMap::default();
         mapping.push("top=none").unwrap();
         assert!(tscircuit_json::CircuitJson

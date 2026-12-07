@@ -29,6 +29,8 @@ pub(super) fn list(bytes: &[u8]) -> Result<Vec<LayerListing>, ReadError> {
         row.counts.areas = row.counts.areas.saturating_add(counts.areas);
         row.counts.texts = row.counts.texts.saturating_add(counts.texts);
         row.counts.pads = row.counts.pads.saturating_add(counts.pads);
+        row.counts.bodies = row.counts.bodies.saturating_add(counts.bodies);
+        row.counts.vias = row.counts.vias.saturating_add(counts.vias);
     };
     let copper_role = |name: &str| {
         stack
@@ -143,6 +145,27 @@ pub(super) fn list(bytes: &[u8]) -> Result<Vec<LayerListing>, ReadError> {
                 }
             }
             _ => {}
+        }
+    }
+    // Vias come from the read board, where a route's via and an explicit `pcb_via` at the same
+    // place are already one via. Each counts on every copper layer of its span.
+    for item in &board.copper {
+        let CopperItem::Via { layers: span, .. } = item else {
+            continue;
+        };
+        for (i, l) in stack.iter().enumerate() {
+            let index = board.layers.iter().position(|b| b.name == l.name);
+            if span.is_none_or(|(a, b)| index.is_some_and(|x| (a..=b).contains(&x))) {
+                add(
+                    l.name.clone(),
+                    DrawnAs::Copper(Some(i.saturating_add(1))),
+                    l.side,
+                    LayerCounts {
+                        vias: 1,
+                        ..LayerCounts::default()
+                    },
+                );
+            }
         }
     }
     for opening in &board.mask_openings {

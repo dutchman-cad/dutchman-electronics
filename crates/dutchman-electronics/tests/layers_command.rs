@@ -215,7 +215,7 @@ fn layers_usage_mistakes_exit_with_2() -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(feature = "altium", feature = "kicad"))]
+#[cfg(all(feature = "altium", feature = "kicad", feature = "tscircuit"))]
 #[test]
 fn info_advertises_the_layers_command() -> Result<()> {
     let (ok, v) = json(&["info", "--json"])?;
@@ -226,7 +226,12 @@ fn info_advertises_the_layers_command() -> Result<()> {
     assert_eq!(layers["usage"], "layers <file> [--board NAME] --json");
     assert_eq!(
         layers["formats"],
-        serde_json::json!(["altium_pcbdoc", "kicad_pcb", "altium_prjpcb"])
+        serde_json::json!([
+            "altium_pcbdoc",
+            "kicad_pcb",
+            "tscircuit_circuit_json",
+            "altium_prjpcb"
+        ])
     );
     Ok(())
 }
