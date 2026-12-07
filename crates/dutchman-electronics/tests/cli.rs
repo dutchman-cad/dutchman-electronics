@@ -2569,3 +2569,21 @@ fn a_zip_of_fab_outputs_is_detected_and_read() -> Result<(), Box<dyn std::error:
     assert!(left_out, "{v}");
     Ok(())
 }
+
+#[cfg(feature = "tscircuit")]
+#[test]
+fn read_chooses_a_tscircuit_panel_board() -> Result<(), Box<dyn std::error::Error>> {
+    let panel = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tscircuit-json/tests/boards/feature-sweep/panel.circuit.json");
+    let panel = panel.to_str().ok_or("panel path")?;
+    let out = std::env::temp_dir().join(format!("de-panel-cli-{}", std::process::id()));
+    let out = out.to_str().ok_or("output path")?;
+    let (ok, manifest) = run(&["read", panel, "--board", "2", "--out", out, "--json"])?;
+    assert!(ok, "{manifest}");
+    assert!(manifest.to_string().contains("read board 2"), "{manifest}");
+    let (ok, error) = run(&["read", panel, "--board", "3", "--out", out, "--json"])?;
+    assert!(!ok);
+    assert!(error.to_string().contains("choices: 1, 2"), "{error}");
+    let _ = std::fs::remove_dir_all(out);
+    Ok(())
+}

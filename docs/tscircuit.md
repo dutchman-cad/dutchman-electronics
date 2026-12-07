@@ -677,3 +677,11 @@ We track unusual pads, holes, filled markings, panels and unsupported source
 options in [tscircuit feature gaps](tscircuit-feature-gaps.md). Its CC0 probes
 include generated Circuit JSON for offline reader tests and retain measured
 reference differences separately from measured corrected-package geometry.
+
+For tscircuit panels, we read the first board by default. Use
+`read panel.circuit.json --out out --board 2` to read the second board.
+Choices are one-based indices in file order because exported boards may have
+no unique names. We keep the chosen board's panel position and omit the
+panel substrate and unassigned PCB/CAD geometry with notes. Unknown indices
+return an error listing the choices. `layers panel.circuit.json --board 2`
+lists the layers of the same board.

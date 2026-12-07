@@ -2,14 +2,11 @@
 use super::*;
 use board_model::{DrawnAs, LayerCounts, LayerListing};
 
-pub(super) fn list(bytes: &[u8]) -> Result<Vec<LayerListing>, ReadError> {
-    // Reuse the reader's input limits and stack validation before examining records.
-    let board = CircuitJson.read(bytes)?.board;
-    let value: Value =
-        serde_json::from_slice(bytes).map_err(|e| ReadError::Invalid(format!("not JSON: {e}")))?;
-    let elements = value
-        .as_array()
-        .ok_or_else(|| ReadError::Invalid("Circuit JSON is a list of elements".into()))?;
+pub(super) fn list(bytes: &[u8], selection: Option<&str>) -> Result<Vec<LayerListing>, ReadError> {
+    // Reuse the reader's input limits, board choice and stack validation before examining records.
+    let all = parse(bytes)?;
+    let (elements, _) = board_elements(&all, selection)?;
+    let board = Reader::default().read(&elements)?.board;
     let stack = board_model::copper_stack(&board.layers);
     let mut rows: BTreeMap<String, LayerListing> = BTreeMap::new();
     let mut add = |name: String, drawn_as: DrawnAs, side: Option<Side>, counts: LayerCounts| {
@@ -38,7 +35,7 @@ pub(super) fn list(bytes: &[u8]) -> Result<Vec<LayerListing>, ReadError> {
             .position(|l| l.name == name)
             .map(|i| DrawnAs::Copper(Some(i.saturating_add(1))))
     };
-    for e in elements {
+    for e in elements.iter() {
         let kind = text(e, "type").unwrap_or("");
         let name = text(e, "layer").unwrap_or("top");
         let side = match name {

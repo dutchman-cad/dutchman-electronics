@@ -198,6 +198,33 @@ fn tscircuit_boards_list_used_layers() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "tscircuit")]
+#[test]
+fn tscircuit_panel_lists_the_chosen_board() -> Result<()> {
+    let panel = fixture("tscircuit-json/tests/boards/feature-sweep/panel.circuit.json");
+    for board in [None, Some("2")] {
+        let mut args = vec!["layers", panel.as_str(), "--json"];
+        args.extend(board.map(|b| ["--board", b]).into_iter().flatten());
+        let (ok, value) = json(&args)?;
+        assert!(ok, "{value}");
+        let outline = value["layers"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|l| l["name"] == "outline"))
+            .ok_or("no outline row")?;
+        // One 20 x 20 mm board's four edges, not both boards' eight.
+        assert_eq!(outline["counts"]["lines"], 4, "{value}");
+    }
+    let (ok, value) = json(&["layers", &panel, "--board", "3", "--json"])?;
+    assert!(!ok);
+    assert!(
+        value["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("choices: 1, 2")),
+        "{value}"
+    );
+    Ok(())
+}
+
 #[test]
 fn layers_usage_mistakes_exit_with_2() -> Result<()> {
     for args in [

@@ -52,7 +52,7 @@ reader regressions and the feature-probe package measurements below.
 | Medium: oval plated and nonplated holes | A 3 × 1 mm oval drill is an ellipse in GLB (sampled 2.329373 mm²), but a pill here (sampled 2.784402 mm²). The 4 × 2 mm nonplated oval is 6.211658 mm² in GLB versus 7.139526 mm² here. | Still approximated; now explicitly reported as Warning. Exact ellipse areas are 3π/4 and 2π mm². Pill areas are 2+π/4 and 4+π mm². The plated oval's outer copper is also approximated. |
 | Medium: inner copper stack | Four layers are preserved; the 19.6 × 9.6 mm inner1 pour is read. Layer depths are evenly spread through 2 mm rather than derived from a manufacturing stack. | Existing Info note identifies the assumption. Neither this Circuit JSON nor STEP provides a measured dielectric stack. |
 | Lower: route-only via diameter | Exported route fields are `outer_diameter=1.3` and `hole_diameter=0.7`. Our route reader defaulted the outer diameter to 0.6, a 0.7 mm diameter error. Normal exports also provide a separate explicit via, which already overrides this path. | Corrected field alias; regression isolates the route without the duplicate explicit via. Legacy `via_diameter` remains accepted. |
-| Lower: panels | The panel exports two 20 × 20 mm boards at x=-15 and +15, plus a 60 × 30 mm panel record. We retain only the first outline and currently process elements from both boards. | Unsupported and reported. Correct panel support needs board membership and separate substrate bodies; the first-outline result must not be treated as a complete panel. |
+| Lower: panels | Two 20 × 20 mm boards at x=-15 and +15, plus a 60 × 30 mm panel record. | We read one board and its elements: first by default, or a one-based index with --board. Separate panel substrate bodies remain unsupported and are reported. |
 | Fabrication-only: courtyards and fabrication notes | Probe emits two courtyards and three fabrication notes, all omitted from the neutral model with Dropped notes. | Deliberate current scope; no matching physical feature was established in the exported 3D board. |
 | Fabrication-only: paste | Ten generated paste records are omitted with a Dropped note. | Existing scope; paste is not a physical layer in this 3D comparison. |
 
@@ -124,3 +124,26 @@ We changed only the tscircuit reader; no shared geometry, package policy or
 Altium hashes changed. We have not rerun the full 11-board comparison against
 tscircuit's own exports with these corrections, so its earlier results stand as
 the baseline.
+
+## Panel membership observed in our generated probe
+
+We use the CC0 `feature-sweep/panel.circuit.json` as the source of these
+field relationships; no external implementation code was used.
+The unnamed boards `pcb_board_0` and `pcb_board_1` have
+`subcircuit_id` values `subcircuit_source_group_0` and
+`subcircuit_source_group_1`. Their `source_board_id` values are
+`source_board_0` and `source_board_1`; those source boards link to
+`source_group_0` and `source_group_1`. The corresponding source groups
+share parent `subcircuit_source_group_2` through `parent_subcircuit_id`.
+The holes `pcb_hole_0` and `pcb_hole_1` carry the respective board's
+`subcircuit_id`: diameter 2 at (-15,0), diameter 3 at (15,0).
+Each board therefore has one hole, zero pads and zero traces.
+The schematic names are both `unnamed_board1`, so they cannot select a board.
+
+We select by one-based file order, retain absolute exported coordinates,
+follow nested source-group parents, and let linked CAD/PCB elements inherit
+their PCB component's subcircuit. An explicit `pcb_board_id` takes precedence.
+We omit other boards' geometry and unassigned PCB/CAD elements, reporting
+counts. Shared source metadata remains available for component names.
+We omit `pcb_panel_0` itself with a note: this reads a board, not the complete
+panel substrate. An Info note lists the choices and the selected board.
