@@ -887,7 +887,7 @@ fn plain_names_and_attribute_precedence() {
         .find(|n| n.message.contains("role from file name"))
         .expect("note");
     for l in &listings {
-        if l.kind.as_deref() == Some("file name") {
+        if l.role_source.as_deref() == Some("file name") {
             assert!(note.message.contains(&l.name));
         }
     }
@@ -901,7 +901,7 @@ fn plain_names_and_attribute_precedence() {
             .iter()
             .find(|l| l.name == entry)
             .expect("top")
-            .kind
+            .role_source
             .as_deref(),
         Some("attribute")
     );
@@ -978,7 +978,7 @@ fn altium_layer_comments_preserve_copper() {
     );
     assert_eq!(
         list.iter()
-            .filter(|l| l.kind.as_deref() == Some("layer comment"))
+            .filter(|l| l.role_source.as_deref() == Some("layer comment"))
             .count(),
         4
     );
@@ -990,7 +990,7 @@ fn altium_layer_comments_preserve_copper() {
     assert!(!gerber::set_layers(&plain)
         .expect("non Altium")
         .iter()
-        .any(|l| l.kind.as_deref() == Some("layer comment")));
+        .any(|l| l.role_source.as_deref() == Some("layer comment")));
 }
 
 #[test]
@@ -1161,14 +1161,16 @@ fn drill_plating_from_kicad_pth_and_npth_names() {
     let stripped: Vec<SetFile> = artwork
         .iter()
         .cloned()
-        .chain(separate.iter().map(|f| SetFile {
-            name: f.name.clone(),
-            bytes: String::from_utf8_lossy(&f.bytes)
-                .lines()
-                .filter(|l| !l.contains("; #@!"))
-                .collect::<Vec<_>>()
-                .join("\n")
-                .into_bytes(),
+        .chain(separate.iter().map(|f| {
+            SetFile {
+                name: f.name.clone(),
+                bytes: String::from_utf8_lossy(&f.bytes)
+                    .lines()
+                    .filter(|l| !l.contains("; #@!"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .into_bytes(),
+            }
         }))
         .collect();
     let holes = |out: &ReadOutcome| {
@@ -1208,8 +1210,14 @@ fn drill_plating_from_kicad_pth_and_npth_names() {
     }
     let listed = gerber::set_layers(&stripped).unwrap();
     let row = |name: &str| listed.iter().find(|l| l.name == name).unwrap();
-    assert_eq!(row("k10-all-features-PTH.drl").drawn_as, board_model::DrawnAs::PlatedHoles);
-    assert_eq!(row("k10-all-features-NPTH.drl").drawn_as, board_model::DrawnAs::UnplatedHoles);
+    assert_eq!(
+        row("k10-all-features-PTH.drl").drawn_as,
+        board_model::DrawnAs::PlatedHoles
+    );
+    assert_eq!(
+        row("k10-all-features-NPTH.drl").drawn_as,
+        board_model::DrawnAs::UnplatedHoles
+    );
     for name in ["k10-all-features-PTH.drl", "k10-all-features-NPTH.drl"] {
         assert_eq!(row(name).role_source.as_deref(), Some("file name"));
         assert_eq!(row(name).kind.as_deref(), Some("drill"));

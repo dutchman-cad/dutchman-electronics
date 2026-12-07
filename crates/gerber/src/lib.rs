@@ -159,7 +159,7 @@ impl InputFormat for Gerber {
     }
 }
 
-/// Lists the files and the source of their roles (in `kind`).
+/// Lists the files and the source of their roles (in `role_source`).
 pub fn set_layers(files: &[SetFile]) -> Result<Vec<board_model::LayerListing>, ReadError> {
     set_layers_mapped(files, &board_model::LayerMap::default())
 }
@@ -226,7 +226,12 @@ pub fn set_layers_mapped(
                     side: None,
                     kind: Some("drill".into()),
                     role_source: Some(
-                        if by_name.is_some() { "file name" } else { "default" }.into(),
+                        if by_name.is_some() {
+                            "file name"
+                        } else {
+                            "default"
+                        }
+                        .into(),
                     ),
                     pair: None,
                     user_name: None,
@@ -304,7 +309,7 @@ pub fn set_layers_mapped(
         })
         .max();
     for l in &mut result {
-        if l.kind.as_deref() == Some("layer comment") {
+        if l.role_source.as_deref() == Some("layer comment") {
             if let DrawnAs::Copper(Some(n)) = l.drawn_as {
                 l.side = if n == 1 {
                     Some(Side::Top)
