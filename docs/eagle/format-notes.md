@@ -67,3 +67,44 @@ wire endpoints only.
 MicroMod ESP32 saves one Dimension arc twice: (16.75,22) to (13.25,22),
 curve -180. We read a wire that repeats another exactly, in either direction,
 once and add an Info note; a closed loop of zero area is never a contour.
+
+## Signal copper and placed pads
+
+We observed signal-local wires with width and layer in OpenLog, Qwiic Joystick
+and LiPo Fuel Gauge. We use the same signed curve construction as Dimension
+wires and map the saved layer number through the active stack. Track arcs in
+the neutral model run counter-clockwise, so negative sweeps exchange endpoints.
+
+These three boards save libraries/packages and elements referring to library
+and package names. Package pad coordinates are local to the element origin.
+OpenLog C4 at (14.0462,8.509), R270, has pad 1 at (-0.85,0): we place it at
+(14.0462,9.359). OpenLog U3 is MR0 and has CD2 at (6.22,0.4): we interpret
+M as reflecting local X before rotation and translation, putting CD2 at
+(8.512,3.829). This is a placement interpretation from the saved asymmetric
+package, without an independent assembled-board measurement. Qwiic Joystick
+also saves MR180 and MR270; LiPo Fuel Gauge saves MR270. We exchange layers
+1 and 16 for mirrored SMDs. We retain placements and values, with no models.
+
+OpenLog saves SMD roundness 30 and 100; Qwiic Joystick also saves 30, while
+LiPo Fuel Gauge saves 100. We interpret the percentage as corner diameter
+relative to the shorter rectangle side (100 gives semicircular ends). This
+interpretation is an approximation without an independently measured corner.
+Round through pads occur in these three boards; Tiny AVR Programmer also has
+square and octagon pads, and RedBot has octagons. We use a regular octagon
+with the saved diameter across flats. No long or offset pad occurs in the ten
+boards; we omit unobserved shapes with a note rather than invent dimensions.
+
+Tiny AVR Programmer, Qwiic Joystick and MicroMod ESP32 contain pads without
+diameter. The bytes leave an automatic annulus to design rules; they do not
+supply a resolved size. We approximate these as 1.5 times drill and count that
+assumption in an Info note. We repeat through-pad copper on each stacked
+layer, without a hole or plating, and count the omitted drills. This keeps
+step 4's holes out of the generated board.
+
+OpenLog, Qwiic Joystick and LiPo Fuel Gauge signal polygons contain only vertex
+children, with width/isolate settings, not clearance-resolved fill contours.
+We draw none of these boundaries as copper and count omitted pours per saved
+layer. We do not synthesize thermals or clearances. Package graphics, vias,
+holes, text, masks and unsupported data continue to receive counted notes.
+Copper input objects and expanded pad shapes are each limited to 200,000;
+the existing XML element and input limits also apply to saved libraries.

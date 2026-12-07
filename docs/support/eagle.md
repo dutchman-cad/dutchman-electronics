@@ -5,8 +5,18 @@ We retain straight and circular Dimension wires as closed outlines, enclosed
 cutouts, active copper layer names and order, and design-rule stack thickness.
 Missing thickness uses 1.6 mm with an Info note.
 
-We count copper geometry, holes, parts, text, libraries and other unimplemented
-content in Dropped notes. Open or degenerate outline chains are also noted.
+We read straight and curved signal tracks on stacked copper layers, placed
+SMD rectangles with rounded corners, and round, square and octagon through-pad
+copper on every stacked copper layer. We retain component names, packages,
+values, positions, rotations and mirrored side, with empty model lists.
+
+We approximate missing pad diameters as 1.5 times drill and report the count.
+Rounded corners, octagon dimensions and mirrored placement follow our saved-file
+interpretations; independent physical measurements remain pending. We omit
+signal polygons because the files save boundaries rather than computed pours.
+We count omitted pours by layer and wires or SMDs outside the active stack.
+Through-pad drills and plating, vias, holes, part bodies, text, mask, library
+graphics and other unsupported content receive Dropped notes. Open or degenerate outline chains are also noted.
 Separate panel contours are noted; we currently keep the largest contour.
 We have not established a single outer panel outline for Edge.
 

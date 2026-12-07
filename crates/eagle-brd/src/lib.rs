@@ -1,5 +1,6 @@
 //! Eagle XML outline and stack reader. Evidence: docs/eagle/format-notes.md.
 use board_model::*;
+mod copper;
 use quick_xml::{events::Event, Reader};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -215,6 +216,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     let mut duplicates = 0usize;
     let mut rules = BTreeMap::new();
     let mut dropped: BTreeMap<String, usize> = BTreeMap::new();
+    let mut saved_copper = copper::Saved::default();
     loop {
         match r.read_event().map_err(invalid)? {
             Event::Start(e) | Event::Empty(e) => {
@@ -316,6 +318,9 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                     }
                     used = true;
                 }
+                if saved_copper.capture(&path, &name, &a)? {
+                    used = true;
+                }
                 if !used && found {
                     *dropped.entry(name.clone()).or_default() += 1;
                 }
@@ -368,7 +373,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         );
     }
     for (name, n) in dropped {
-        note(&mut out.notes,Severity::Dropped,format!("{n} {name} elements not read (copper, holes, parts, text and other design data are outside outline/stack support)"));
+        note(&mut out.notes,Severity::Dropped,format!("{n} {name} elements not read (unsupported graphics, holes, text or other design data)"));
     }
     let mut contours: Vec<Vec<Edge>> = Vec::new();
     while let Some(first) = edges.pop() {
@@ -507,5 +512,6 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         };
     }
     out.board.thickness = Some(thickness);
+    saved_copper.draw(&ids, &mut out)?;
     Ok(out)
 }
