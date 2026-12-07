@@ -242,7 +242,12 @@ fn layers_usage_mistakes_exit_with_2() -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(feature = "altium", feature = "kicad", feature = "tscircuit"))]
+#[cfg(all(
+    feature = "altium",
+    feature = "kicad",
+    feature = "tscircuit",
+    feature = "gerber"
+))]
 #[test]
 fn info_advertises_the_layers_command() -> Result<()> {
     let (ok, v) = json(&["info", "--json"])?;
@@ -257,6 +262,7 @@ fn info_advertises_the_layers_command() -> Result<()> {
             "altium_pcbdoc",
             "kicad_pcb",
             "tscircuit_circuit_json",
+            "gerber_x2",
             "altium_prjpcb"
         ])
     );
