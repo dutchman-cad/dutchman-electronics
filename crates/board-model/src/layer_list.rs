@@ -64,6 +64,8 @@ pub struct LayerCounts {
     pub texts: usize,
     /// Pads (a pad on several layers counts on each).
     pub pads: usize,
+    /// 3D body records stored on this layer.
+    pub bodies: usize,
     /// Vias, counted on every copper layer of their span.
     pub vias: usize,
 }
@@ -76,6 +78,7 @@ impl LayerCounts {
             .saturating_add(self.areas)
             .saturating_add(self.texts)
             .saturating_add(self.pads)
+            .saturating_add(self.bodies),
             .saturating_add(self.vias)
     }
 }
@@ -170,6 +173,7 @@ mod tests {
         let counts = LayerCounts {
             lines: 1,
             pads: 2,
+            bodies: 4,
             vias: 4,
             ..LayerCounts::default()
         };

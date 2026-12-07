@@ -31,6 +31,7 @@ fn counts(lines: usize, arcs: usize, areas: usize, texts: usize, pads: usize) ->
         areas,
         texts,
         pads,
+        bodies: 0,
         vias: 0,
     }
 }
@@ -169,7 +170,10 @@ fn typed_mechanical_layers_keep_their_kind_and_pair() -> Result<()> {
             "3D body",
             Side::Top,
             "Bottom 3D Body",
-            LayerCounts::default(),
+            LayerCounts {
+                bodies: 1,
+                ..LayerCounts::default()
+            },
         ),
     ] {
         let layer = find(&listed, name)?;
@@ -316,7 +320,10 @@ fn typed_mechanical_layers_have_their_purpose_and_pair() -> Result<()> {
             "Top 3D Body",
             "Bottom 3D Body",
             LayerPurpose::Body3D,
-            LayerCounts::default(),
+            LayerCounts {
+                bodies: 1,
+                ..LayerCounts::default()
+            },
             LayerCounts::default(),
         ),
         (
@@ -488,6 +495,24 @@ fn a_purpose_mapping_draws_every_layer_of_that_purpose() -> Result<()> {
         .iter()
         .any(|n| n.message == "layer mapping: no layer on this board matches purpose:GoldPlating"));
     assert!(LayerMap::parse("purpose:Courtyards = silkscreen-top").is_err());
+    Ok(())
+}
+
+#[test]
+fn bodies_count_on_their_stored_layer() -> Result<()> {
+    // README.txt: one box, two boxes on Mechanical 2, and a tilted bottom body on Mechanical 3.
+    for (name, layer, expected) in [
+        ("one-resistor.PcbDoc", "Top 3D Body", 1),
+        ("mech-layer-kinds.PcbDoc", "Top 3D Body", 1),
+        ("body-two-extruded.PcbDoc", "Top 3D Body", 2),
+        ("body-cylinder-bottom-tilt-turn.PcbDoc", "Bottom 3D Body", 1),
+        ("one-step-resistor.PcbDoc", "Mechanical 1", 1),
+    ] {
+        let bytes = board(name)?;
+        let listed = Altium.layers(&bytes)?;
+        assert_eq!(find(&listed, layer)?.counts.bodies, expected, "{name}");
+        board_layers(name, &LayerMap::default())?;
+    }
     Ok(())
 }
 

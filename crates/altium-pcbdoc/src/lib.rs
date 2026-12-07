@@ -172,6 +172,7 @@ impl InputFormat for Altium {
                 vias: read_stream(&mut container, "/Vias6/Data")?.as_deref(),
                 pads: read_stream(&mut container, "/Pads6/Data")?.as_deref(),
                 texts: texts6.as_deref(),
+                bodies: read_stream(&mut container, "/ComponentBodies6/Data")?.as_deref(),
             },
             &components,
             &copper::CopperLayers::new(&record),
@@ -450,6 +451,7 @@ impl InputFormat for Altium {
                 vias: vias6.as_deref(),
                 pads: pads6.as_deref(),
                 texts: texts6.as_deref(),
+                bodies: bodies6.as_deref(),
             },
             &components,
             &copper::CopperLayers::new(&record),
@@ -497,6 +499,7 @@ struct Counted<'a> {
     vias: Option<&'a [u8]>,
     pads: Option<&'a [u8]>,
     texts: Option<&'a [u8]>,
+    bodies: Option<&'a [u8]>,
 }
 
 /// Counts objects by layer byte, reusing resolved via spans and region framing.
@@ -525,6 +528,14 @@ fn count_objects(
                     tally.add(layer, what);
                 }
             }
+        }
+    }
+    if let Some(data) = streams.bodies {
+        for body in models::records(data, &mut notes).map_err(invalid)? {
+            let layer = body.first().copied().ok_or_else(|| {
+                ReadError::Invalid("/ComponentBodies6/Data: empty body record".into())
+            })?;
+            tally.add(layer, |c| &mut c.bodies);
         }
     }
     if let Some(data) = streams.regions {

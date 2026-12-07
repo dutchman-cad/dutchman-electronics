@@ -144,6 +144,7 @@ pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
                     "areas": l.counts.areas,
                     "texts": l.counts.texts,
                     "pads": l.counts.pads,
+                    "bodies": l.counts.bodies,
                     "vias": l.counts.vias,
                 },
             });

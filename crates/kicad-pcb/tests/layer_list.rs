@@ -48,6 +48,7 @@ fn counts(lines: usize, arcs: usize, areas: usize, texts: usize, pads: usize) ->
         areas,
         texts,
         pads,
+        bodies: 0,
         vias: 0,
     }
 }
