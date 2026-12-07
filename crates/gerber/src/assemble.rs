@@ -1420,7 +1420,24 @@ impl<'a> SquareFlashes<'a> {
 pub(crate) fn filename_function(name: &str) -> Option<Vec<String>> {
     let lower = name.to_ascii_lowercase();
     let (stem, ext) = lower.rsplit_once('.')?;
-    let fields = if stem.ends_with("-f_cu") || ext == "gtl" {
+    // Observed X2 names in our CC0 Altium all-features export.
+    let altium = [
+        ("_legend_top", "Legend,Top"),
+        ("_legend_bot", "Legend,Bot"),
+        ("_soldermask_top", "Soldermask,Top"),
+        ("_soldermask_bot", "Soldermask,Bot"),
+        ("_paste_top", "Paste,Top"),
+        ("_paste_bot", "Paste,Bot"),
+        ("_profile", "Profile,NP"),
+        ("_pth_drill", "Plated,1,4,PTH,Drill"),
+        ("_npth_drill", "NonPlated,1,4,NPTH,Drill"),
+    ];
+    let fields = if let Some((_, function)) = altium
+        .iter()
+        .find(|(suffix, _)| ext == "gbr" && stem.ends_with(suffix))
+    {
+        (*function).to_string()
+    } else if stem.ends_with("-f_cu") || ext == "gtl" {
         "Copper,L1,Top".into()
     } else if stem.ends_with("-b_cu") || ext == "gbl" {
         "Copper,Lbottom,Bot".into()

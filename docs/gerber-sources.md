@@ -149,6 +149,24 @@ Our CC0 `kicad-all-features-plain` export (KiCad 10.0.8, made from
 | `-F_Paste` / `-B_Paste`, `.gtp` / `.gbp` | Paste, left out with a note |
 | `-Edge_Cuts`, `.gm1` | Outline |
 
+Our CC0 Altium 26.12.2 export
+`crates/gerber/tests/boards/altium-all-features/` supplies these additional
+`.gbr` stem suffixes (compared without regard to case):
+
+| Suffix | Export's FileFunction |
+|---|---|
+| `_Legend_Top` / `_Legend_Bot` | Legend,Top / Legend,Bot |
+| `_Soldermask_Top` / `_Soldermask_Bot` | Soldermask,Top / Soldermask,Bot |
+| `_Paste_Top` / `_Paste_Bot` | Paste,Top / Paste,Bot |
+| `_Profile` | Profile,NP |
+| `_PTH_Drill` | Plated,1,4,PTH,Drill |
+| `_NPTH_Drill` | NonPlated,1,4,NPTH,Drill |
+
+Paste remains left out with a note. Gerber drill images supply only square-hole
+shapes matched to holes of the named plating from separate drill files, just as
+when their attributes are present; they do not independently supply holes.
+Copper names remain handled by their physical-order comments.
+
 A mask file known only by its name is read as negative: its dark image is the openings. The same
 export's X2 mask files state `.FilePolarity,Negative`, and with the attribute removed the plain file's
 image is unchanged, so the openings read the same as from the X2 set.
@@ -193,8 +211,5 @@ using the same path as the X2 planes. A GP-number extension or negative copper
 polarity identifies a plane after its copper position is known.
 
 Removing all FileFunction lines and the job from the all-features set preserves
-all four copper images. Its mask, legend and profile names match none of our
-name rules, so these are left out with a note; without a profile the reader
-has no outline; negative planes need a supplied outline to be reconstructed.
-The copper comparison therefore gives the stripped profile the known name `outline.gm1`. Paste and X2 drill artwork also lose their
-roles; the separate drill files still supply holes.
+the four copper images, mask openings, silkscreen, outline and holes, including
+the square hole, using the observed names above and copper comments.
