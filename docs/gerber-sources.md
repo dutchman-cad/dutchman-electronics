@@ -156,3 +156,13 @@ image is unchanged, so the openings read the same as from the X2 set.
 Attributes take precedence, followed by job-file roles, then names. We do not infer
 Altium `.GP<n>` plane roles from names; these files remain left out with a note.
 No existing fixture or package hash changes: this is a new fixture.
+
+### Unknown drill plating
+
+We use the existing CC0 plain-set drill files with their attribute comments
+removed to test the unplated default and explicit plating overrides. This default
+is a reader policy, not a plating claim from the format.
+
+The separate-through-hole export remains unverified: the specified KiCad CLI
+was unavailable. We have not added drill filename rules without observing an
+export of our own board.

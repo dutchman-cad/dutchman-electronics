@@ -947,7 +947,7 @@ fn unknown_drills_can_be_mapped_and_roles_match_file_types() {
     let out = read_set(entry, &files).unwrap();
     for (name, _) in &map.0 {
         assert!(out.notes.iter().any(|n| n.message == format!(
-            "{name} was left out: it does not say whether its holes are plated; map it with --layer \"{name}=plated-holes\" or \"{name}=unplated-holes\""
+            "{name}: the drill file does not say whether its holes are plated, so they are read as unplated; map with --layer \"{name}=plated-holes\" if they are plated"
         )));
     }
     let listed = gerber::set_layers(&files).unwrap();
@@ -955,13 +955,11 @@ fn unknown_drills_can_be_mapped_and_roles_match_file_types() {
         listed.iter().filter(|l| l.name.ends_with(".drl")).count(),
         3
     );
-    assert!(
-        listed
-            .iter()
-            .filter(|l| l.name.ends_with(".drl"))
-            .all(|l| l.drawn_as == board_model::DrawnAs::LeftOut
-                && l.kind.as_deref() == Some("drill"))
-    );
+    assert!(listed
+        .iter()
+        .filter(|l| l.name.ends_with(".drl"))
+        .all(|l| l.drawn_as == board_model::DrawnAs::UnplatedHoles
+            && l.kind.as_deref() == Some("drill")));
     gerber::read_set_mapped(entry, &files, &map).unwrap();
     // Compare an all-plated file alone: stripping attributes also removes its span
     // and via classification, but preserves each hole's position, size and plating.
@@ -1010,6 +1008,22 @@ fn unknown_drills_can_be_mapped_and_roles_match_file_types() {
         .map(|(at, hole, _)| (at, hole, false))
         .collect::<Vec<_>>();
     assert_eq!(holes(&unplated), expected);
+    let default = read_set(entry, &only(&files)).unwrap();
+    assert_eq!(holes(&default), expected);
+    assert!(gerber::set_layers(&original)
+        .unwrap()
+        .iter()
+        .all(|l| !l.name.ends_with(".drl")));
+    for role in ["none", "mechanical"] {
+        let mut excluded = board_model::LayerMap::default();
+        excluded.push(&format!("{name}={role}")).unwrap();
+        let excluded = gerber::read_set_mapped(entry, &only(&files), &excluded).unwrap();
+        assert!(holes(&excluded).is_empty());
+        assert!(excluded
+            .notes
+            .iter()
+            .any(|n| n.message.contains(name) && n.message.contains("mapping")));
+    }
     let known = gerber::set_layers_mapped(&original, &map).unwrap();
     assert_eq!(known.iter().filter(|l| l.name.ends_with(".drl")).count(), 3);
     for (name, role, message) in [

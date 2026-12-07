@@ -208,7 +208,17 @@ pub fn set_layers_mapped(
             {
                 result.push(LayerListing {
                     name: f.name.clone(),
-                    drawn_as: DrawnAs::LeftOut,
+                    drawn_as: match mapping
+                        .0
+                        .iter()
+                        .rev()
+                        .find(|(n, _)| n == &f.name)
+                        .map(|(_, r)| r.as_str())
+                    {
+                        Some("plated-holes") => DrawnAs::PlatedHoles,
+                        Some("none" | "mechanical") => DrawnAs::LeftOut,
+                        _ => DrawnAs::UnplatedHoles,
+                    },
                     side: None,
                     kind: Some("drill".into()),
                     pair: None,
@@ -292,6 +302,11 @@ pub fn read_set_mapped(
         let looks = assemble::looks(&f.bytes);
         let hole_role = matches!(role.as_str(), "plated-holes" | "unplated-holes");
         if looks == assemble::Looks::Drill {
+            if matches!(role.as_str(), "none" | "mechanical") {
+                // Keep a recognizable empty drill, so the set remains detectable.
+                f.bytes = b"M48\n; #@! TF.FileFunction,NonPlated\nMETRIC,TZ\n%\nM30\n".to_vec();
+                continue;
+            }
             if !hole_role {
                 return Err(ReadError::Invalid(format!(
                     "{name} is a drill file; use plated-holes or unplated-holes"

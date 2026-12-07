@@ -605,7 +605,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             Role::Mask(_) => negative,
             Role::Copper { .. } | Role::Legend(_) => !negative,
             Role::Profile | Role::Component { .. } | Role::Drill { .. } | Role::Unused(_) => {
-                continue
+                continue;
             }
         };
         // A copper layer's pads of the component layers' parts become pads of their own.
@@ -1153,9 +1153,8 @@ fn holes(
         if plating.is_none() && !file.mixed() {
             notes.add(
                 Severity::Warning,
-                format!("{name} was left out: it does not say whether its holes are plated; map it with --layer \"{name}=plated-holes\" or \"{name}=unplated-holes\""),
+                format!("{name}: the drill file does not say whether its holes are plated, so they are read as unplated; map with --layer \"{name}=plated-holes\" if they are plated"),
             );
-            continue;
         };
         if plating.is_some_and(|(_, source)| source == PlatingSource::TypeComment) {
             from_comment.push(name.to_string());
@@ -1180,7 +1179,7 @@ fn holes(
             let Some(plated) = (if file.mixed() {
                 h.plated
             } else {
-                plating.map(|p| p.0)
+                Some(plating.is_some_and(|p| p.0))
             }) else {
                 notes.add(
                     Severity::Warning,

@@ -150,7 +150,11 @@ pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
             });
             if gerber {
                 if let Some(map) = row.as_object_mut() {
-                    let source = if drill { None } else { l.kind.as_deref() };
+                    let source = if drill {
+                        Some("default")
+                    } else {
+                        l.kind.as_deref()
+                    };
                     map.insert("role_source".into(), json!(source));
                 }
             }
