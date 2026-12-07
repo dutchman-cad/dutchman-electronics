@@ -36,6 +36,8 @@ pub(crate) enum PlatingSource {
     Attribute,
     /// Altium's `;TYPE=` header comment.
     TypeComment,
+    /// The file's name (KiCad's `-PTH` / `-NPTH`), when the file says nothing.
+    FileName,
 }
 
 /// A drill file, read.

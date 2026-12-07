@@ -97,6 +97,11 @@ pub struct LayerListing {
     /// What the layer is meant for, as [`crate::Layer::purpose`] gives it in `read`; a
     /// `purpose:` layer mapping names it with [`LayerPurpose::key`] and the side.
     pub purpose: Option<LayerPurpose>,
+    /// Where its role came from, for a file that gives no layer type of its own: a Gerber set's
+    /// artwork file says `attribute`, `job file`, `layer comment` or `file name`; a drill file of
+    /// unknown plating says `file name` (KiCad's `-PTH` / `-NPTH`) or `default` (read as
+    /// unplated).
+    pub role_source: Option<String>,
     pub counts: LayerCounts,
 }
 

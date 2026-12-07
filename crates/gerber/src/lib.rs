@@ -203,9 +203,11 @@ pub fn set_layers_mapped(
                         })
                 })
             });
-            if mapping.names_by_name(&f.name)
-                || (drill.plating().is_none() && !drill.mixed() && !known_job)
-            {
+            let unknown = drill.plating().is_none() && !drill.mixed() && !known_job;
+            let by_name = unknown
+                .then(|| assemble::drill_name_plating(&f.name))
+                .flatten();
+            if mapping.names_by_name(&f.name) || unknown {
                 result.push(LayerListing {
                     name: f.name.clone(),
                     drawn_as: match mapping
@@ -216,11 +218,16 @@ pub fn set_layers_mapped(
                         .map(|(_, r)| r.as_str())
                     {
                         Some("plated-holes") => DrawnAs::PlatedHoles,
+                        Some("unplated-holes") => DrawnAs::UnplatedHoles,
                         Some("none" | "mechanical") => DrawnAs::LeftOut,
+                        _ if by_name == Some(true) => DrawnAs::PlatedHoles,
                         _ => DrawnAs::UnplatedHoles,
                     },
                     side: None,
                     kind: Some("drill".into()),
+                    role_source: Some(
+                        if by_name.is_some() { "file name" } else { "default" }.into(),
+                    ),
                     pair: None,
                     user_name: None,
                     purpose: None,
@@ -281,7 +288,8 @@ pub fn set_layers_mapped(
             name: f.name.clone(),
             drawn_as,
             side,
-            kind: function.map(|_| source.to_string()),
+            kind: None,
+            role_source: function.map(|_| source.to_string()),
             pair: None,
             user_name: None,
             purpose: None,

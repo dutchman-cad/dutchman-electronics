@@ -121,6 +121,21 @@ pub(crate) fn role(function: &[String]) -> Option<Role> {
     })
 }
 
+/// A drill file's plating from its name, when the file itself does not say: KiCad 10.0.8 writes
+/// `<board>-PTH.drl` and `<board>-NPTH.drl` when asked for separate plated and unplated files
+/// (`kicad-all-features-separate-drills`). Only those two endings, in any case.
+pub(crate) fn drill_name_plating(name: &str) -> Option<bool> {
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let stem = stem.to_ascii_lowercase();
+    if stem.ends_with("-npth") {
+        Some(false)
+    } else if stem.ends_with("-pth") {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 /// Altium's copper position, observed alongside X2 roles in our own exports.
 pub(crate) fn comment_function(file: &LayerFile, name: &str) -> Option<Vec<String>> {
     if !file.altium {
@@ -1185,7 +1200,21 @@ fn holes(
         } else {
             *file
         };
-        let plating = file.plating();
+        let from_name = (file.plating().is_none() && !file.mixed())
+            .then(|| drill_name_plating(name))
+            .flatten();
+        if let Some(plated) = from_name {
+            notes.add(
+                Severity::Warning,
+                format!(
+                    "{name}: the drill file does not say whether its holes are plated; its name says {}",
+                    if plated { "plated (-PTH)" } else { "unplated (-NPTH)" }
+                ),
+            );
+        }
+        let plating = file
+            .plating()
+            .or(from_name.map(|p| (p, PlatingSource::FileName)));
         if plating.is_none() && !file.mixed() {
             notes.add(
                 Severity::Warning,

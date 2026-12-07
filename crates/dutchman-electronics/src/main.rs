@@ -897,6 +897,7 @@ mod layers_command_tests {
                 pair: Some("Bottom Courtyard".into()),
                 user_name: None,
                 purpose: Some(LayerPurpose::Courtyard),
+                role_source: None,
                 counts: LayerCounts {
                     lines: 12,
                     ..LayerCounts::default()
@@ -910,6 +911,7 @@ mod layers_command_tests {
                 pair: None,
                 user_name: Some("F.Silkscreen".into()),
                 purpose: None,
+                role_source: None,
                 counts: LayerCounts::default(),
             },
         ];

@@ -127,16 +127,14 @@ pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
     let layers: Vec<Value> = listed
         .iter()
         .map(|l| {
-            // A Gerber set's artwork files have no layer type; the listing carries where each
-            // role came from (`attribute`, `job file` or `file name`) in `role_source` instead.
-            // Its drill files are of kind `drill`, with no role source: they take a hole role.
+            // A Gerber set's files say where each role came from in `role_source`; its drill
+            // files of unknown plating are of kind `drill` and take a hole role.
             let gerber = format == "gerber_x2";
-            let drill = gerber && l.kind.as_deref() == Some("drill");
             let mut row = json!({
                 "name": l.name,
                 "drawn_as": l.drawn_as.name(),
                 "side": side(l.side),
-                "kind": if gerber && !drill { None } else { l.kind.as_deref() },
+                "kind": l.kind,
                 "pair": l.pair,
                 "user_name": l.user_name,
                 "purpose": l.purpose.as_ref().and_then(board_model::LayerPurpose::key),
@@ -150,12 +148,7 @@ pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
             });
             if gerber {
                 if let Some(map) = row.as_object_mut() {
-                    let source = if drill {
-                        Some("default")
-                    } else {
-                        l.kind.as_deref()
-                    };
-                    map.insert("role_source".into(), json!(source));
+                    map.insert("role_source".into(), json!(l.role_source));
                 }
             }
             row
