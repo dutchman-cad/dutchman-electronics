@@ -78,7 +78,7 @@ impl LayerCounts {
             .saturating_add(self.areas)
             .saturating_add(self.texts)
             .saturating_add(self.pads)
-            .saturating_add(self.bodies),
+            .saturating_add(self.bodies)
             .saturating_add(self.vias)
     }
 }
@@ -177,6 +177,6 @@ mod tests {
             vias: 4,
             ..LayerCounts::default()
         };
-        assert_eq!(counts.total(), 7);
+        assert_eq!(counts.total(), 11);
     }
 }
