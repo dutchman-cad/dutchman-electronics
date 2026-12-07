@@ -49,7 +49,7 @@ fn altium_layers_as_json() -> Result<()> {
             "pair": null,
             "user_name": null,
             "purpose": null,
-            "counts": {"lines": 1, "arcs": 2, "areas": 0, "texts": 0, "pads": 0},
+            "counts": {"lines": 1, "arcs": 2, "areas": 0, "texts": 0, "pads": 0, "bodies": 0},
         })
     );
     let top = layers
@@ -173,7 +173,7 @@ fn gerber_sets_list_each_file_and_where_its_role_came_from() -> Result<()> {
     assert_eq!(
         edge["counts"],
         serde_json::json!({
-            "lines": 8, "arcs": 6, "areas": 0, "texts": 0, "pads": 0
+            "lines": 8, "arcs": 6, "areas": 0, "texts": 0, "pads": 0, "bodies": 0
         })
     );
     assert!(layers
@@ -267,5 +267,20 @@ fn unknown_drills_are_listed_for_mapping() -> Result<()> {
         assert_eq!(drill["role_source"], "default");
     }
     std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[cfg(feature = "altium")]
+#[test]
+fn altium_body_layer_has_a_json_body_count() -> Result<()> {
+    let file = fixture("altium-pcbdoc/tests/boards/one-resistor.PcbDoc");
+    let (ok, v) = json(&["layers", &file, "--json"])?;
+    assert!(ok);
+    let rows = v["layers"].as_array().ok_or("no layers")?;
+    let row = rows
+        .iter()
+        .find(|l| l["name"] == "Top 3D Body")
+        .ok_or("no body layer")?;
+    assert_eq!(row["counts"]["bodies"], 1);
     Ok(())
 }

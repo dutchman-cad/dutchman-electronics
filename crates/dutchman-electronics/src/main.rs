@@ -466,7 +466,7 @@ fn layers_table(listed: &[board_model::LayerListing]) -> Vec<String> {
         Some(board_model::Side::Bottom) => "bottom",
         None => "-",
     };
-    let rows: Vec<[String; 9]> = listed
+    let rows: Vec<[String; 10]> = listed
         .iter()
         .map(|l| {
             let mut about: Vec<String> = Vec::new();
@@ -491,15 +491,16 @@ fn layers_table(listed: &[board_model::LayerListing]) -> Vec<String> {
                 l.counts.areas.to_string(),
                 l.counts.texts.to_string(),
                 l.counts.pads.to_string(),
+                l.counts.bodies.to_string(),
                 about.join(", "),
             ]
         })
         .collect();
     let header = [
-        "LAYER", "DRAWN AS", "SIDE", "LINES", "ARCS", "AREAS", "TEXTS", "PADS", "KIND",
+        "LAYER", "DRAWN AS", "SIDE", "LINES", "ARCS", "AREAS", "TEXTS", "PADS", "BODIES", "KIND",
     ]
     .map(str::to_string);
-    let mut widths = [0usize; 9];
+    let mut widths = [0usize; 10];
     for row in std::iter::once(&header).chain(&rows) {
         for (width, cell) in widths.iter_mut().zip(row) {
             *width = (*width).max(cell.chars().count());
@@ -900,6 +901,7 @@ mod layers_command_tests {
                 role_source: None,
                 counts: LayerCounts {
                     lines: 12,
+                    bodies: 1,
                     ..LayerCounts::default()
                 },
             },
@@ -919,9 +921,9 @@ mod layers_command_tests {
         assert_eq!(
             lines,
             [
-                "LAYER          DRAWN AS        SIDE  LINES  ARCS  AREAS  TEXTS  PADS  KIND",
-                "Top Courtyard  left-out        top      12     0      0      0     0  courtyard, pair Bottom Courtyard, purpose:CourtyardTop",
-                "F.SilkS        silkscreen-top  top       0     0      0      0     0  user, \"F.Silkscreen\"",
+                "LAYER          DRAWN AS        SIDE  LINES  ARCS  AREAS  TEXTS  PADS  BODIES  KIND",
+                "Top Courtyard  left-out        top      12     0      0      0     0       1  courtyard, pair Bottom Courtyard, purpose:CourtyardTop",
+                "F.SilkS        silkscreen-top  top       0     0      0      0     0       0  user, \"F.Silkscreen\"",
             ]
         );
     }
