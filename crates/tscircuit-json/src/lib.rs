@@ -12,6 +12,7 @@
 //! plated holes, vias, SMT pads, traces, copper pours, silkscreen text, and component
 //! placements. Everything else is counted in a [`Note`]; nothing is dropped silently.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use board_model::{
@@ -22,6 +23,7 @@ use board_model::{
 use serde_json::Value;
 
 mod alphabet;
+mod layer_list;
 mod loss;
 
 /// The most elements one file may hold before it is refused as hostile.
@@ -114,6 +116,14 @@ impl InputFormat for CircuitJson {
         }
     }
 
+    fn lists_layers(&self) -> bool {
+        true
+    }
+
+    fn layers(&self, bytes: &[u8]) -> Result<Vec<board_model::LayerListing>, ReadError> {
+        layer_list::list(bytes, None)
+    }
+
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         self.read_board(bytes, None)
     }
@@ -122,28 +132,51 @@ impl InputFormat for CircuitJson {
 impl CircuitJson {
     /// Reads one board, selected by its one-based index in file order.
     pub fn read_board(&self, bytes: &[u8], board: Option<&str>) -> Result<ReadOutcome, ReadError> {
-        if bytes.len() > MAX_INPUT_BYTES {
-            return Err(ReadError::TooLarge { bytes: bytes.len() });
-        }
-        board_model::input_limits::check_json(bytes)?;
-        let value: Value = serde_json::from_slice(bytes)
-            .map_err(|e| ReadError::Invalid(format!("not JSON: {e}")))?;
-        let elements = value
-            .as_array()
-            .ok_or_else(|| ReadError::Invalid("Circuit JSON is a list of elements".into()))?;
-        if elements.len() > MAX_ELEMENTS {
-            return Err(ReadError::Invalid(format!(
-                "more than {MAX_ELEMENTS} elements"
-            )));
-        }
-        select_board(elements, board)
+        let elements = parse(bytes)?;
+        let (chosen, notes) = board_elements(&elements, board)?;
+        let mut result = Reader::default().read(&chosen)?;
+        result.notes.extend(notes);
+        Ok(result)
     }
+
+    /// Lists the layers of one board, selected as [`Self::read_board`] selects it.
+    pub fn layers_of_board(
+        &self,
+        bytes: &[u8],
+        board: Option<&str>,
+    ) -> Result<Vec<board_model::LayerListing>, ReadError> {
+        layer_list::list(bytes, board)
+    }
+}
+
+/// The file's elements, within the input limits.
+fn parse(bytes: &[u8]) -> Result<Vec<Value>, ReadError> {
+    if bytes.len() > MAX_INPUT_BYTES {
+        return Err(ReadError::TooLarge { bytes: bytes.len() });
+    }
+    board_model::input_limits::check_json(bytes)?;
+    let value: Value =
+        serde_json::from_slice(bytes).map_err(|e| ReadError::Invalid(format!("not JSON: {e}")))?;
+    let Value::Array(elements) = value else {
+        return Err(ReadError::Invalid(
+            "Circuit JSON is a list of elements".into(),
+        ));
+    };
+    if elements.len() > MAX_ELEMENTS {
+        return Err(ReadError::Invalid(format!(
+            "more than {MAX_ELEMENTS} elements"
+        )));
+    }
+    Ok(elements)
 }
 
 // Membership comes from our CC0 panel export: board and hole subcircuit_id values match.
 // Nested subcircuits follow source_group.parent_subcircuit_id. Linked geometry may inherit
 // membership from its pcb_component_id.
-fn select_board(elements: &[Value], selection: Option<&str>) -> Result<ReadOutcome, ReadError> {
+fn board_elements<'a>(
+    elements: &'a [Value],
+    selection: Option<&str>,
+) -> Result<(Cow<'a, [Value]>, Vec<Note>), ReadError> {
     let boards: Vec<_> = elements
         .iter()
         .filter(|e| text(e, "type") == Some("pcb_board"))
@@ -169,7 +202,7 @@ fn select_board(elements: &[Value], selection: Option<&str>) -> Result<ReadOutco
         .get(index)
         .ok_or_else(|| ReadError::Invalid("no pcb_board element".into()))?;
     if boards.len() == 1 {
-        return Reader::default().read(elements);
+        return Ok((Cow::Borrowed(elements), Vec::new()));
     }
     let roots: BTreeMap<_, _> = boards
         .iter()
@@ -231,13 +264,23 @@ fn select_board(elements: &[Value], selection: Option<&str>) -> Result<ReadOutco
         })
         .cloned()
         .collect();
-    let mut result = Reader::default().read(&filtered)?;
-    result.notes.push(Note { severity: Severity::Info, message: format!(
-        "Circuit JSON panel boards: {choices}; read board {} ({}); use --board INDEX to choose another. Coordinates retain their panel positions.",
-        index.saturating_add(1), text(chosen, "pcb_board_id").unwrap_or("no id")) });
-    result.notes.push(Note { severity: Severity::Dropped, message: format!(
-        "We omitted pcb_panel records (no panel substrate), {excluded} elements of other boards and {unowned} unassigned PCB/CAD elements; shared source metadata is retained.") });
-    Ok(result)
+    let notes = vec![
+        Note {
+            severity: Severity::Info,
+            message: format!(
+                "Circuit JSON panel boards: {choices}; read board {} ({}); use --board INDEX to choose another. Coordinates retain their panel positions.",
+                index.saturating_add(1),
+                text(chosen, "pcb_board_id").unwrap_or("no id")
+            ),
+        },
+        Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "We omitted pcb_panel records (no panel substrate), {excluded} elements of other boards and {unowned} unassigned PCB/CAD elements; shared source metadata is retained."
+            ),
+        },
+    ];
+    Ok((Cow::Owned(filtered), notes))
 }
 
 // ---------------------------------------------------------------------------------------------

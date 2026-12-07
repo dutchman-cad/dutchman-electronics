@@ -467,7 +467,7 @@ fn layers_table(listed: &[board_model::LayerListing]) -> Vec<String> {
         Some(board_model::Side::Bottom) => "bottom",
         None => "-",
     };
-    let rows: Vec<[String; 10]> = listed
+    let rows: Vec<[String; 11]> = listed
         .iter()
         .map(|l| {
             let mut about: Vec<String> = Vec::new();
@@ -493,15 +493,17 @@ fn layers_table(listed: &[board_model::LayerListing]) -> Vec<String> {
                 l.counts.texts.to_string(),
                 l.counts.pads.to_string(),
                 l.counts.bodies.to_string(),
+                l.counts.vias.to_string(),
                 about.join(", "),
             ]
         })
         .collect();
     let header = [
-        "LAYER", "DRAWN AS", "SIDE", "LINES", "ARCS", "AREAS", "TEXTS", "PADS", "BODIES", "KIND",
+        "LAYER", "DRAWN AS", "SIDE", "LINES", "ARCS", "AREAS", "TEXTS", "PADS", "BODIES", "VIAS",
+        "KIND",
     ]
     .map(str::to_string);
-    let mut widths = [0usize; 10];
+    let mut widths = [0usize; 11];
     for row in std::iter::once(&header).chain(&rows) {
         for (width, cell) in widths.iter_mut().zip(row) {
             *width = (*width).max(cell.chars().count());
@@ -514,7 +516,7 @@ fn layers_table(listed: &[board_model::LayerListing]) -> Vec<String> {
             for (i, (cell, width)) in row.iter().zip(widths).enumerate() {
                 let pad = width.saturating_sub(cell.chars().count());
                 // Names and words to the left, counts to the right.
-                if (3..9).contains(&i) {
+                if (3..10).contains(&i) {
                     line.push_str(&" ".repeat(pad));
                     line.push_str(cell);
                 } else {
@@ -922,9 +924,9 @@ mod layers_command_tests {
         assert_eq!(
             lines,
             [
-                "LAYER          DRAWN AS        SIDE  LINES  ARCS  AREAS  TEXTS  PADS  BODIES  KIND",
-                "Top Courtyard  left-out        top      12     0      0      0     0       1  courtyard, pair Bottom Courtyard, purpose:CourtyardTop",
-                "F.SilkS        silkscreen-top  top       0     0      0      0     0       0  user, \"F.Silkscreen\"",
+                "LAYER          DRAWN AS        SIDE  LINES  ARCS  AREAS  TEXTS  PADS  BODIES  VIAS  KIND",
+                "Top Courtyard  left-out        top      12     0      0      0     0       1     0  courtyard, pair Bottom Courtyard, purpose:CourtyardTop",
+                "F.SilkS        silkscreen-top  top       0     0      0      0     0       0     0  user, \"F.Silkscreen\"",
             ]
         );
     }
@@ -961,5 +963,82 @@ mod json_writer_tests {
         for accept_write in [false, true] {
             assert!(write_json(&serde_json::Value::Null, Broken(accept_write)).is_err());
         }
+    }
+}
+
+#[cfg(all(test, feature = "tscircuit"))]
+mod tscircuit_layer_tests {
+    use super::*;
+    use board_model::InputFormat;
+
+    #[test]
+    fn known_boards_have_text_and_json_layer_listings() {
+        for (bytes, lines, arcs, texts) in [
+            (
+                include_bytes!("../../tscircuit-json/tests/boards/outline-only.circuit.json")
+                    .as_slice(),
+                0,
+                0,
+                0,
+            ),
+            (
+                include_bytes!("../../tscircuit-json/tests/boards/silkscreen.circuit.json")
+                    .as_slice(),
+                5,
+                1,
+                1,
+            ),
+        ] {
+            let listed = tscircuit_json::CircuitJson.layers(bytes).unwrap();
+            let outline = listed.iter().find(|l| l.name == "outline").unwrap();
+            assert_eq!(outline.counts.lines, 4);
+            let silk = listed.iter().find(|l| l.name == "silkscreen-top");
+            if texts > 0 {
+                let silk = silk.unwrap();
+                assert_eq!(
+                    (silk.counts.lines, silk.counts.arcs, silk.counts.texts),
+                    (lines, arcs, texts)
+                );
+            } else {
+                assert!(silk.is_none());
+            }
+            let table = layers_table(&listed).join("\n");
+            assert!(table.contains("outline"));
+            let json = module::layers("tscircuit_circuit_json", &listed);
+            assert_eq!(json["ok"], true);
+            let rows = json["layers"].as_array().unwrap();
+            assert!(rows
+                .iter()
+                .any(|r| r["name"] == "outline" && r["counts"]["lines"] == 4));
+            assert!(listed
+                .iter()
+                .all(|l| l.kind.is_none() && l.counts.bodies == 0));
+        }
+        // feature-sweep README.txt: four copper layers; six plated holes (five at y = 15 and the
+        // polygon pad), four SMT pads on top, and two vias, the routed one also being an
+        // explicit pcb_via at the same place, which counts once.
+        let listed = tscircuit_json::CircuitJson
+            .layers(include_bytes!(
+                "../../tscircuit-json/tests/boards/feature-sweep/feature-sweep.circuit.json"
+            ))
+            .unwrap();
+        let copper: Vec<_> = listed
+            .iter()
+            .filter(|l| matches!(l.drawn_as, board_model::DrawnAs::Copper(_)))
+            .collect();
+        assert_eq!(copper.len(), 4, "{listed:?}");
+        for (i, layer) in copper.iter().enumerate() {
+            assert_eq!(layer.counts.vias, 2, "{}", layer.name);
+            let smt = if i == 0 { 4 } else { 0 };
+            assert_eq!(layer.counts.pads, 6 + smt, "{}", layer.name);
+        }
+        let mut mapping = board_model::LayerMap::default();
+        mapping.push("top=none").unwrap();
+        assert!(tscircuit_json::CircuitJson
+            .read_mapped(
+                include_bytes!("../../tscircuit-json/tests/boards/outline-only.circuit.json"),
+                &mapping
+            )
+            .is_err());
     }
 }

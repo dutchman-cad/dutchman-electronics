@@ -49,7 +49,7 @@ fn altium_layers_as_json() -> Result<()> {
             "pair": null,
             "user_name": null,
             "purpose": null,
-            "counts": {"lines": 1, "arcs": 2, "areas": 0, "texts": 0, "pads": 0, "bodies": 0},
+            "counts": {"lines": 1, "arcs": 2, "areas": 0, "texts": 0, "pads": 0, "bodies": 0, "vias": 0},
         })
     );
     let top = layers
@@ -90,6 +90,7 @@ fn altium_layers_for_people_one_line_each() -> Result<()> {
             "left-out",
             "top",
             "4",
+            "0",
             "0",
             "0",
             "0",
@@ -174,7 +175,7 @@ fn gerber_sets_list_each_file_and_where_its_role_came_from() -> Result<()> {
     assert_eq!(
         edge["counts"],
         serde_json::json!({
-            "lines": 8, "arcs": 6, "areas": 0, "texts": 0, "pads": 0, "bodies": 0
+            "lines": 8, "arcs": 6, "areas": 0, "texts": 0, "pads": 0, "bodies": 0, "vias": 0
         })
     );
     assert!(layers
@@ -185,15 +186,42 @@ fn gerber_sets_list_each_file_and_where_its_role_came_from() -> Result<()> {
 
 #[cfg(feature = "tscircuit")]
 #[test]
-fn tscircuit_boards_are_refused_by_name_without_a_build() -> Result<()> {
+fn tscircuit_boards_list_used_layers() -> Result<()> {
     let board = fixture("tscircuit-json/tests/boards/components.circuit.json");
-    // A .tsx is refused before anything would build it, even when it does not exist.
-    for file in [board.as_str(), "no-such-board.tsx"] {
-        let out = command(&["layers", file])?;
-        assert!(!out.status.success());
-        let error = String::from_utf8(out.stderr)?;
-        assert!(error.contains("tscircuit"), "{file}: {error}");
+    let out = command(&["layers", &board, "--json"])?;
+    assert!(out.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(value["format"], "tscircuit_circuit_json");
+    assert!(value["layers"]
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|l| l["name"] == "top")));
+    Ok(())
+}
+
+#[cfg(feature = "tscircuit")]
+#[test]
+fn tscircuit_panel_lists_the_chosen_board() -> Result<()> {
+    let panel = fixture("tscircuit-json/tests/boards/feature-sweep/panel.circuit.json");
+    for board in [None, Some("2")] {
+        let mut args = vec!["layers", panel.as_str(), "--json"];
+        args.extend(board.map(|b| ["--board", b]).into_iter().flatten());
+        let (ok, value) = json(&args)?;
+        assert!(ok, "{value}");
+        let outline = value["layers"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|l| l["name"] == "outline"))
+            .ok_or("no outline row")?;
+        // One 20 x 20 mm board's four edges, not both boards' eight.
+        assert_eq!(outline["counts"]["lines"], 4, "{value}");
     }
+    let (ok, value) = json(&["layers", &panel, "--board", "3", "--json"])?;
+    assert!(!ok);
+    assert!(
+        value["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("choices: 1, 2")),
+        "{value}"
+    );
     Ok(())
 }
 
@@ -214,7 +242,7 @@ fn layers_usage_mistakes_exit_with_2() -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(feature = "altium", feature = "kicad"))]
+#[cfg(all(feature = "altium", feature = "kicad", feature = "tscircuit"))]
 #[test]
 fn info_advertises_the_layers_command() -> Result<()> {
     let (ok, v) = json(&["info", "--json"])?;
@@ -225,7 +253,12 @@ fn info_advertises_the_layers_command() -> Result<()> {
     assert_eq!(layers["usage"], "layers <file> [--board NAME] --json");
     assert_eq!(
         layers["formats"],
-        serde_json::json!(["altium_pcbdoc", "kicad_pcb", "altium_prjpcb"])
+        serde_json::json!([
+            "altium_pcbdoc",
+            "kicad_pcb",
+            "tscircuit_circuit_json",
+            "altium_prjpcb"
+        ])
     );
     Ok(())
 }

@@ -34,8 +34,9 @@ at (-30,-15), courtyard circle radius 3 at (-15,-15). Fabrication FAB at
 
 panel: 60 x 30 panel with two 20 x 20 boards centered (-15,0) and (15,0),
 thickness 1.6, centered drill diameters 2 and 3 respectively. The generated
-JSON has two pcb_board records and one pcb_panel. We read one board at a time (one-based --board index). Each board has one
-hole, zero pads and zero traces; the panel substrate is omitted with a note.
+JSON has two pcb_board records and one pcb_panel. We read one board at a
+time (one-based --board index). Each board has one hole, zero pads and zero
+traces; the panel substrate is omitted with a note.
 
 Exporter limitations observed: cutout cornerRadius is not emitted; silkscreen
 circle isFilled is not emitted. The source preserves the latter request to
