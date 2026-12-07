@@ -2587,3 +2587,78 @@ fn read_chooses_a_tscircuit_panel_board() -> Result<(), Box<dyn std::error::Erro
     let _ = std::fs::remove_dir_all(out);
     Ok(())
 }
+
+#[cfg(feature = "tscircuit")]
+#[test]
+fn tscircuit_layer_flags_and_panel_selection() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.lane/tsc-layer-cli");
+    std::fs::create_dir_all(&root)?;
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tscircuit-json/tests/boards/feature-sweep/feature-sweep.circuit.json");
+    let mapping = root.join("roles.txt");
+    std::fs::write(&mapping, "silkscreen-top=left-out\n")?;
+    for flag in ["--layer", "--layer-map"] {
+        let out = root.join(if flag == "--layer" { "inline" } else { "file" });
+        let value = if flag == "--layer" {
+            "silkscreen-top=left-out"
+        } else {
+            mapping.to_str().ok_or("map path")?
+        };
+        let (ok, manifest) = run(&[
+            "read",
+            fixture.to_str().ok_or("fixture path")?,
+            "--out",
+            out.to_str().ok_or("out path")?,
+            "--json",
+            flag,
+            value,
+        ])?;
+        assert!(ok, "{manifest}");
+        assert!(manifest.to_string().contains("switched off (mapping)"));
+    }
+    let panel = fixture.with_file_name("panel.circuit.json");
+    let out = root.join("panel");
+    let (ok, manifest) = run(&[
+        "read",
+        panel.to_str().ok_or("panel path")?,
+        "--board",
+        "2",
+        "--layer",
+        "outline=outline",
+        "--out",
+        out.to_str().ok_or("out path")?,
+        "--json",
+    ])?;
+    assert!(ok, "{manifest}");
+    assert!(manifest.to_string().contains("read board 2"));
+    assert!(manifest
+        .to_string()
+        .contains("outline drawn as outline (mapping)"));
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[cfg(feature = "tscircuit")]
+#[test]
+fn empty_tscircuit_mapping_preserves_package_bytes() {
+    use dutchman_electronics::package::{build_selected, Selection};
+    let bytes = include_bytes!(
+        "../../tscircuit-json/tests/boards/feature-sweep/feature-sweep.circuit.json"
+    );
+    let path = std::path::Path::new("feature-sweep.circuit.json");
+    let empty = board_model::LayerMap::default();
+    assert_eq!(
+        build_selected(path, bytes, &[], &[], &Selection::default()).unwrap(),
+        build_selected(
+            path,
+            bytes,
+            &[],
+            &[],
+            &Selection {
+                layer_map: Some(&empty),
+                ..Selection::default()
+            }
+        )
+        .unwrap()
+    );
+}

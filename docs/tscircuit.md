@@ -685,3 +685,10 @@ no unique names. We keep the chosen board's panel position and omit the
 panel substrate and unassigned PCB/CAD geometry with notes. Unknown indices
 return an error listing the choices. `layers panel.circuit.json --board 2`
 lists the layers of the same board.
+
+## Layer roles
+
+We accept `--layer NAME=ROLE` and `--layer-map FILE` for the exact names shown by
+`layers`: copper in stack order, silkscreen, mask openings, and outline. We apply
+mappings after `--board` selects a panel board. Unmapped layers keep their roles;
+an empty mapping preserves the original output. We report each override in notes.

@@ -18,7 +18,7 @@ pub(super) fn list(bytes: &[u8], selection: Option<&str>) -> Result<Vec<LayerLis
             pair: None,
             user_name: None,
             purpose: None,
-            role_source: None,
+            role_source: Some("element type".into()),
             counts: LayerCounts::default(),
         });
         row.counts.lines = row.counts.lines.saturating_add(counts.lines);
