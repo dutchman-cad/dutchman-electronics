@@ -922,7 +922,7 @@ fn plain_names_and_attribute_precedence() {
 }
 
 #[test]
-fn altium_layer_comments_preserve_copper() {
+fn altium_layer_comments_and_names_preserve_board() {
     let original = folder("altium-all-features");
     let entry = "all-features_Copper_Signal_Top.gbr";
     let x2 = read_set(entry, &original).expect("X2");
@@ -938,17 +938,6 @@ fn altium_layer_comments_preserve_copper() {
                 .into_bytes();
         }
     }
-    let omitted = read_set(entry, &plain).expect("comments without profile");
-    assert!(omitted
-        .notes
-        .iter()
-        .any(|n| n.message.contains("all-features_Profile.gbr")));
-    // A recognized outline name supplies the boundary needed to compare negative planes.
-    for f in &mut plain {
-        if f.name == "all-features_Profile.gbr" {
-            f.name = "outline.gm1".into();
-        }
-    }
     let out = read_set(entry, &plain).expect("comments");
     let regions = |o: &ReadOutcome| {
         o.board
@@ -960,8 +949,27 @@ fn altium_layer_comments_preserve_copper() {
     };
     assert_eq!(regions(&out), regions(&x2));
     assert_eq!(copper_layers(&out), 4);
-    assert!(out.board.mask_openings.is_empty());
-    assert!(out.board.graphics.is_empty());
+    assert_eq!(out.board.copper, x2.board.copper);
+    assert_eq!(out.board.mask_openings, x2.board.mask_openings);
+    assert!(!out.board.mask_openings.is_empty());
+    assert_eq!(out.board.graphics, x2.board.graphics);
+    assert!(!out.board.graphics.is_empty());
+    assert_eq!(out.board.outline, x2.board.outline);
+
+    // Removing polarity as well exercises the negative default for named masks.
+    let mut no_polarity = plain.clone();
+    for f in &mut no_polarity {
+        if f.name.contains("_Soldermask_") {
+            f.bytes = String::from_utf8_lossy(&f.bytes)
+                .lines()
+                .filter(|l| !l.contains("TF.FilePolarity"))
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into_bytes();
+        }
+    }
+    let default_mask = read_set(entry, &no_polarity).expect("named negative masks");
+    assert_eq!(default_mask.board.mask_openings, x2.board.mask_openings);
     assert!(has_note(&out, Severity::Warning, "role from layer comment"));
 
     let list = gerber::set_layers(&plain).expect("list");
