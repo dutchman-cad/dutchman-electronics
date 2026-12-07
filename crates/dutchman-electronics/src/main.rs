@@ -513,7 +513,7 @@ fn layers_table(listed: &[board_model::LayerListing]) -> Vec<String> {
             for (i, (cell, width)) in row.iter().zip(widths).enumerate() {
                 let pad = width.saturating_sub(cell.chars().count());
                 // Names and words to the left, counts to the right.
-                if (3..8).contains(&i) {
+                if (3..9).contains(&i) {
                     line.push_str(&" ".repeat(pad));
                     line.push_str(cell);
                 } else {

@@ -94,6 +94,7 @@ fn altium_layers_for_people_one_line_each() -> Result<()> {
             "0",
             "0",
             "0",
+            "0",
             "courtyard,",
             "pair",
             "Bottom",
