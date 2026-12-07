@@ -1356,7 +1356,11 @@ impl Reader {
     }
 }
 
-/// An arc stroked wider than its radius: the union of short straight strokes along it.
+/// The area a circle of radius `r` sweeps along an arc of `radius` about `center` when the
+/// stroke is at least as wide as the arc's radius (the arc reaches its own center). A point within
+/// the sweep's angles is within `r` of the arc when it lies within `radius + r` of the center, and
+/// any other point is nearest to one of the arc's ends: so the area is the sector of radius
+/// `radius + r` united with the two end circles. Exact, and three shapes however wide the stroke.
 fn wide_arc(
     center: Point,
     radius: f64,
@@ -1364,22 +1368,41 @@ fn wide_arc(
     sweep: f64,
     r: f64,
 ) -> Result<Vec<Area>, String> {
-    let n = 64usize;
-    let points: Vec<Point> = (0..=n)
-        .map(|k| {
-            // `k` and `n` are small.
-            let t = k as f64 / n as f64;
-            shape::on_circle(center, radius, start_deg + sweep * t)
-        })
+    let reach = radius + r;
+    if sweep.abs() >= 360.0 - 1e-9 {
+        return Ok(vec![Area::solid(shape::circle(center, reach))]);
+    }
+    // Run the sector counter-clockwise from `s` to `e`.
+    let (s, e) = if sweep >= 0.0 {
+        (start_deg, start_deg + sweep)
+    } else {
+        (start_deg + sweep, start_deg)
+    };
+    let (outer_s, outer_e) = (
+        shape::on_circle(center, reach, s),
+        shape::on_circle(center, reach, e),
+    );
+    let sector = Area::solid(Contour {
+        segments: vec![
+            Segment::Line {
+                from: center,
+                to: outer_s,
+            },
+            shape::arc(center, reach, s, e, false),
+            Segment::Line {
+                from: outer_e,
+                to: center,
+            },
+        ],
+    });
+    let ends = [
+        Area::solid(shape::circle(shape::on_circle(center, radius, s), r)),
+        Area::solid(shape::circle(shape::on_circle(center, radius, e), r)),
+    ];
+    let objects: Vec<(bool, &Area)> = std::iter::once(&sector)
+        .chain(ends.iter())
+        .map(|a| (true, a))
         .collect();
-    let strokes: Vec<Area> = points
-        .windows(2)
-        .filter_map(|w| match w {
-            [a, b] => Some(Area::solid(shape::stadium(*a, *b, r))),
-            _ => None,
-        })
-        .collect();
-    let objects: Vec<(bool, &Area)> = strokes.iter().map(|a| (true, a)).collect();
     shape::render(&objects).map_err(|_| "a wide arc could not be worked out".into())
 }
 
@@ -1453,6 +1476,54 @@ mod tests {
             Some(Path::Stroke(Segment::Arc { .. }))
         ));
         assert!(!f.warnings.iter().any(|w| w.contains("off the circle")));
+    }
+
+    #[test]
+    fn a_stroke_wider_than_its_arc_is_the_area_within_reach_of_the_arc() {
+        // Quarter and three-quarter arcs of radius 1 about (0,0), strokes of radius 1.5 and 4.
+        for (sweep, r) in [(90.0, 1.5), (-270.0, 1.5), (90.0, 4.0)] {
+            let areas = wide_arc(pt(0.0, 0.0), 1.0, 30.0, sweep, r).expect("wide arc");
+            let got: f64 = areas
+                .iter()
+                .map(|a| {
+                    shape::contour_area(&a.outer).abs()
+                        - a.holes
+                            .iter()
+                            .map(|h| shape::contour_area(h).abs())
+                            .sum::<f64>()
+                })
+                .sum();
+            // Count grid cells whose center is within `r` of the arc.
+            let (lo, hi, step) = (-(1.0 + r), 1.0 + r, 0.005);
+            let n = ((hi - lo) / step) as usize;
+            let (a0, a1) = if sweep >= 0.0 {
+                (30.0, 30.0 + sweep)
+            } else {
+                (30.0 + sweep, 30.0)
+            };
+            let mut inside = 0usize;
+            for ix in 0..n {
+                for iy in 0..n {
+                    let p = pt(lo + (ix as f64 + 0.5) * step, lo + (iy as f64 + 0.5) * step);
+                    let ang = shape::angle_deg(pt(0.0, 0.0), p);
+                    let within = (ang - a0).rem_euclid(360.0) <= (a1 - a0);
+                    let d = if within {
+                        (shape::dist(pt(0.0, 0.0), p) - 1.0).abs()
+                    } else {
+                        shape::dist(p, shape::on_circle(pt(0.0, 0.0), 1.0, a0))
+                            .min(shape::dist(p, shape::on_circle(pt(0.0, 0.0), 1.0, a1)))
+                    };
+                    if d <= r {
+                        inside += 1;
+                    }
+                }
+            }
+            let expected = inside as f64 * step * step;
+            assert!(
+                (got - expected).abs() < 0.01 * expected,
+                "sweep {sweep}, r {r}: {got} vs {expected}"
+            );
+        }
     }
 
     #[test]

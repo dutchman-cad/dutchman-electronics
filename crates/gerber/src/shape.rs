@@ -199,7 +199,13 @@ fn line(from: Point, to: Point) -> Segment {
     Segment::Line { from, to }
 }
 
-fn arc(center: Point, radius: f64, start_deg: f64, end_deg: f64, clockwise: bool) -> Segment {
+pub(crate) fn arc(
+    center: Point,
+    radius: f64,
+    start_deg: f64,
+    end_deg: f64,
+    clockwise: bool,
+) -> Segment {
     Segment::Arc {
         center,
         radius,
