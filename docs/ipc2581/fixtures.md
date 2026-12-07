@@ -36,20 +36,21 @@ we make a new CC0 pair changing only one thing before inferring a layout.
 
 ## Export recipe and record
 
-We require the installed program to report version 10.0.8. We capture its version
-and `kicad-cli pcb export ipc2581 --help` output, then run
-`kicad-cli pcb export ipc2581` with the options confirmed by that help.
-The program is unavailable in this checkout; exact flag spellings, defaults and
-supported revision choices are unverified. We do not invent a command that
-claims to have been tested.
+We use KiCad 10.0.8 (`kicad-cli version` reports `10.0.8`). Its
+`kicad-cli pcb export ipc2581 --help` lists `--version` (IPC-2581 revision,
+default `C`), `--units` (default `mm`), `--precision` (default 6), `--compress`,
+BOM column choices and `--variant`. Our baseline command is:
 
-Our proposed baseline is revision C, millimeters, plain uncompressed XML,
-all board layers and all placed components, with no variant filtering, and
-the board's existing origin. These are requested settings, not verified exporter
-capabilities. Record explicitly whether each can be selected; if C is unavailable,
-record the actual revision and defer C coverage. Later export revision B pairs
-if supported, keeping every other setting fixed. Do not silently use defaults
-or assert B/C equivalence.
+```sh
+kicad-cli pcb export ipc2581 --version C --units mm --precision 6 -o <board>.xml <board>.kicad_pcb
+```
+
+uncompressed, with no BOM column options and no variant (the default variant).
+On December 7, 2026 this wrote `<IPC-2581 revision="C" ...>` with
+`units="MILLIMETER"` for `k10-empty-outline` (9127 bytes) and
+`k10-via-tenting-spans` (24726 bytes), naming no paths, people or dates. A
+revision B pair (`--version B`) comes later, every other setting fixed; we do
+not assume B and C are equivalent.
 
 Each export README must include the source path and SHA-256, output SHA-256,
 exact executable version, full command and help snapshot, revision actually

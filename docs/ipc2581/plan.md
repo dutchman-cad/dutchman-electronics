@@ -5,12 +5,12 @@ starting with board shape and stack, then copper, drills and placed parts.
 This change adds no reader, dependencies or fixtures. The format stays Planned
 until measured exports support a runnable first step.
 
-The [sources ledger](sources.md) records the unavailable network and pending
-terms review. The [fixture plan](fixtures.md) identifies F1–F11 and their known
-numbers. We have not established any XML element names, reference rules or
-revision layouts. “To measure” below is a research task, not a format claim.
-The sibling `docs/eagle/` plan is absent from this checkout; we use the requested
-sources/fixtures/plan structure and state the XML policy here explicitly.
+The [sources ledger](sources.md) explains why the standard and its schema are
+not used: the standard is sold and copy-protected. The reader is derived from
+our own exports. The [fixture plan](fixtures.md) identifies F1–F11 and their
+known numbers. Element names, reference rules and revision layouts are taken
+only from those exports; "to measure" below is a research task, not a format
+claim. The XML policy matches the [Eagle plan](../eagle/plan.md).
 
 ## Boundary and hostile input
 

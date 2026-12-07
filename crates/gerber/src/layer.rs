@@ -180,12 +180,20 @@ enum Frame {
     },
 }
 
+/// How far, in mm, an arc's end may lie off the circle through its start (both measured from
+/// the center) before the arc is treated as having no defined shape. Exporters write arcs whose
+/// two radii agree to their coordinate resolution, well inside this.
+const MAX_ARC_RADIUS_GAP: f64 = 0.01;
+
 #[derive(Default)]
 struct Counts {
     undefined: usize,
     odd_draws: usize,
     open_contours: usize,
     unset_quadrant: bool,
+    /// Arcs whose end lies off the circle through their start by more than
+    /// [`MAX_ARC_RADIUS_GAP`]; drawn as straight lines.
+    uneven_arcs: usize,
     /// Attribute commands past the dictionary's limits, or with a name or value too long.
     attributes_over: usize,
     /// Fields whose escapes (3.4.3) are not valid, read as written.
@@ -1020,7 +1028,14 @@ impl Reader {
                 pt(from.x + i, from.y + j)
             }
         };
-        let radius = (shape::dist(center, from) + shape::dist(center, to)) / 2.0;
+        let (start_radius, end_radius) = (shape::dist(center, from), shape::dist(center, to));
+        // Start and end must lie on one circle about the center. An arc that misses by more
+        // has no defined shape: it is drawn as a straight line and counted in a note.
+        if !same && (start_radius - end_radius).abs() > MAX_ARC_RADIUS_GAP {
+            self.counts.uneven_arcs = self.counts.uneven_arcs.saturating_add(1);
+            return Ok(Some(Segment::Line { from, to }));
+        }
+        let radius = (start_radius + end_radius) / 2.0;
         if radius <= shape::SAME {
             return Ok((!same).then_some(Segment::Line { from, to }));
         }
@@ -1297,6 +1312,13 @@ impl Reader {
                 "{n} draw(s) or arc(s) with an aperture that cannot draw them were left out"
             ));
         }
+        if self.counts.uneven_arcs > 0 {
+            let n = self.counts.uneven_arcs;
+            self.note(format!(
+                "{n} arc(s) end more than {MAX_ARC_RADIUS_GAP} mm off the circle through their \
+                 start, so they have no defined shape; they were drawn as straight lines"
+            ));
+        }
         if self.counts.open_contours > 0 {
             let n = self.counts.open_contours;
             self.note(format!(
@@ -1334,7 +1356,11 @@ impl Reader {
     }
 }
 
-/// An arc stroked wider than its radius: the union of short straight strokes along it.
+/// The area a circle of radius `r` sweeps along an arc of `radius` about `center` when the
+/// stroke is at least as wide as the arc's radius (the arc reaches its own center). A point within
+/// the sweep's angles is within `r` of the arc when it lies within `radius + r` of the center, and
+/// any other point is nearest to one of the arc's ends: so the area is the sector of radius
+/// `radius + r` united with the two end circles. Exact, and three shapes however wide the stroke.
 fn wide_arc(
     center: Point,
     radius: f64,
@@ -1342,22 +1368,41 @@ fn wide_arc(
     sweep: f64,
     r: f64,
 ) -> Result<Vec<Area>, String> {
-    let n = 64usize;
-    let points: Vec<Point> = (0..=n)
-        .map(|k| {
-            // `k` and `n` are small.
-            let t = k as f64 / n as f64;
-            shape::on_circle(center, radius, start_deg + sweep * t)
-        })
+    let reach = radius + r;
+    if sweep.abs() >= 360.0 - 1e-9 {
+        return Ok(vec![Area::solid(shape::circle(center, reach))]);
+    }
+    // Run the sector counter-clockwise from `s` to `e`.
+    let (s, e) = if sweep >= 0.0 {
+        (start_deg, start_deg + sweep)
+    } else {
+        (start_deg + sweep, start_deg)
+    };
+    let (outer_s, outer_e) = (
+        shape::on_circle(center, reach, s),
+        shape::on_circle(center, reach, e),
+    );
+    let sector = Area::solid(Contour {
+        segments: vec![
+            Segment::Line {
+                from: center,
+                to: outer_s,
+            },
+            shape::arc(center, reach, s, e, false),
+            Segment::Line {
+                from: outer_e,
+                to: center,
+            },
+        ],
+    });
+    let ends = [
+        Area::solid(shape::circle(shape::on_circle(center, radius, s), r)),
+        Area::solid(shape::circle(shape::on_circle(center, radius, e), r)),
+    ];
+    let objects: Vec<(bool, &Area)> = std::iter::once(&sector)
+        .chain(ends.iter())
+        .map(|a| (true, a))
         .collect();
-    let strokes: Vec<Area> = points
-        .windows(2)
-        .filter_map(|w| match w {
-            [a, b] => Some(Area::solid(shape::stadium(*a, *b, r))),
-            _ => None,
-        })
-        .collect();
-    let objects: Vec<(bool, &Area)> = strokes.iter().map(|a| (true, a)).collect();
     shape::render(&objects).map_err(|_| "a wide arc could not be worked out".into())
 }
 
@@ -1406,6 +1451,80 @@ mod tests {
     }
 
     const HEAD: &str = "%FSLAX46Y46*%\n%MOMM*%\n";
+
+    #[test]
+    fn an_arc_ending_off_its_circle_is_a_counted_straight_line() {
+        // I and J are zero, so the center is the start point and the end lies 1 mm off the
+        // (zero) circle through the start. A wide stroke made such arcs costly to draw.
+        let f = read_text(&format!(
+            "{HEAD}%ADD10C,1.0*%\nD10*\nG75*\nG02*\nX0Y0D02*\nX1000000Y0D01*\nX2000000Y0I0J0D01*\nM02*\n"
+        ));
+        assert_eq!(f.objects.len(), 2);
+        for o in &f.objects {
+            assert!(matches!(o.path, Some(Path::Stroke(Segment::Line { .. }))));
+        }
+        assert!(f
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("2 arc(s) end more than 0.01 mm off the circle")));
+        // A true half circle, center (1,0): still an arc, no note.
+        let f = read_text(&format!(
+            "{HEAD}%ADD10C,1.0*%\nD10*\nG75*\nG02*\nX0Y0D02*\nX2000000Y0I1000000J0D01*\nM02*\n"
+        ));
+        assert!(matches!(
+            f.objects[0].path,
+            Some(Path::Stroke(Segment::Arc { .. }))
+        ));
+        assert!(!f.warnings.iter().any(|w| w.contains("off the circle")));
+    }
+
+    #[test]
+    fn a_stroke_wider_than_its_arc_is_the_area_within_reach_of_the_arc() {
+        // Quarter and three-quarter arcs of radius 1 about (0,0), strokes of radius 1.5 and 4.
+        for (sweep, r) in [(90.0, 1.5), (-270.0, 1.5), (90.0, 4.0)] {
+            let areas = wide_arc(pt(0.0, 0.0), 1.0, 30.0, sweep, r).expect("wide arc");
+            let got: f64 = areas
+                .iter()
+                .map(|a| {
+                    shape::contour_area(&a.outer).abs()
+                        - a.holes
+                            .iter()
+                            .map(|h| shape::contour_area(h).abs())
+                            .sum::<f64>()
+                })
+                .sum();
+            // Count grid cells whose center is within `r` of the arc.
+            let (lo, hi, step) = (-(1.0 + r), 1.0 + r, 0.005);
+            let n = ((hi - lo) / step) as usize;
+            let (a0, a1) = if sweep >= 0.0 {
+                (30.0, 30.0 + sweep)
+            } else {
+                (30.0 + sweep, 30.0)
+            };
+            let mut inside = 0usize;
+            for ix in 0..n {
+                for iy in 0..n {
+                    let p = pt(lo + (ix as f64 + 0.5) * step, lo + (iy as f64 + 0.5) * step);
+                    let ang = shape::angle_deg(pt(0.0, 0.0), p);
+                    let within = (ang - a0).rem_euclid(360.0) <= (a1 - a0);
+                    let d = if within {
+                        (shape::dist(pt(0.0, 0.0), p) - 1.0).abs()
+                    } else {
+                        shape::dist(p, shape::on_circle(pt(0.0, 0.0), 1.0, a0))
+                            .min(shape::dist(p, shape::on_circle(pt(0.0, 0.0), 1.0, a1)))
+                    };
+                    if d <= r {
+                        inside += 1;
+                    }
+                }
+            }
+            let expected = inside as f64 * step * step;
+            assert!(
+                (got - expected).abs() < 0.01 * expected,
+                "sweep {sweep}, r {r}: {got} vs {expected}"
+            );
+        }
+    }
 
     #[test]
     fn attributes_and_a_flash() {
