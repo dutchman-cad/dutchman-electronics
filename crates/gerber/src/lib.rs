@@ -236,7 +236,10 @@ pub fn set_layers_mapped(
                     pair: None,
                     user_name: None,
                     purpose: None,
-                    counts: Default::default(),
+                    counts: board_model::LayerCounts {
+                        pads: drill.holes.len(),
+                        ..Default::default()
+                    },
                 });
             }
             continue;
@@ -244,9 +247,9 @@ pub fn set_layers_mapped(
         if looks != assemble::Looks::Layer {
             continue;
         }
-        let (function, source) = if assemble::looks(&f.bytes) == assemble::Looks::Layer {
-            let l = layer::read(&f.bytes)
-                .map_err(|e| ReadError::Invalid(format!("{}: {e}", f.name)))?;
+        let l =
+            layer::read(&f.bytes).map_err(|e| ReadError::Invalid(format!("{}: {e}", f.name)))?;
+        let (function, source) = {
             if let Some(function) = l.function.clone() {
                 (Some(function), "attribute")
             } else if let Some(j) = job.as_ref().and_then(|j| {
@@ -262,8 +265,6 @@ pub fn set_layers_mapped(
             } else {
                 (assemble::filename_function(&f.name), "file name")
             }
-        } else {
-            (None, "")
         };
         let function = function.map(|mut f| {
             if let Some(n) = f.get_mut(1) {
@@ -298,7 +299,7 @@ pub fn set_layers_mapped(
             pair: None,
             user_name: None,
             purpose: None,
-            counts: Default::default(),
+            counts: l.drawing_counts,
         });
     }
     let last = result

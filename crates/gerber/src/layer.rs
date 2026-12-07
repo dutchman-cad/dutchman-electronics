@@ -88,6 +88,8 @@ pub(crate) struct LayerFile {
     /// The `.ProjectId` attribute's value, whole.
     pub project: Option<String>,
     pub objects: Vec<Object>,
+    /// Drawing operations in the file, regardless of polarity; region edges are not draws.
+    pub drawing_counts: board_model::LayerCounts,
     /// The flashes of rectangle apertures without a hole, outside blocks and step and repeat:
     /// how an X2 drill file draws a square hole.
     pub rectangles: Vec<RectangleFlash>,
@@ -938,6 +940,13 @@ impl Reader {
                         return Err("a region has too many segments".into());
                     }
                 } else {
+                    let count = match self.plot {
+                        Plot::Linear => &mut self.out.drawing_counts.lines,
+                        Plot::Clockwise | Plot::CounterClockwise => {
+                            &mut self.out.drawing_counts.arcs
+                        }
+                    };
+                    *count = count.saturating_add(1);
                     self.draw(from, to, segment)?;
                 }
             }
@@ -950,6 +959,7 @@ impl Reader {
                 if self.region.is_some() {
                     return Err("a flash (D03) inside a region".into());
                 }
+                self.out.drawing_counts.pads = self.out.drawing_counts.pads.saturating_add(1);
                 self.flash(to)?;
             }
         }
@@ -1238,6 +1248,7 @@ impl Reader {
         let Some(contours) = self.region.take() else {
             return Err("a region ends (G37) that did not start".into());
         };
+        self.out.drawing_counts.areas = self.out.drawing_counts.areas.saturating_add(1);
         for c in contours {
             // A contour without area (a line there and back, or a point) makes nothing.
             if shape::contour_area(&c).abs() <= 1e-12 {
@@ -1440,6 +1451,14 @@ mod tests {
         ));
         assert_eq!(f.objects.len(), 2);
         assert!(f.objects[0].dark && !f.objects[1].dark);
+        assert_eq!(
+            f.drawing_counts,
+            board_model::LayerCounts {
+                areas: 1,
+                pads: 1,
+                ..Default::default()
+            }
+        );
         let Some(Path::Region(c)) = &f.objects[0].path else {
             panic!("{:?}", f.objects[0].path);
         };

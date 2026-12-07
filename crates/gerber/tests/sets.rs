@@ -922,7 +922,7 @@ fn plain_names_and_attribute_precedence() {
 }
 
 #[test]
-fn altium_layer_comments_preserve_copper() {
+fn altium_layer_comments_and_names_preserve_board() {
     let original = folder("altium-all-features");
     let entry = "all-features_Copper_Signal_Top.gbr";
     let x2 = read_set(entry, &original).expect("X2");
@@ -938,17 +938,6 @@ fn altium_layer_comments_preserve_copper() {
                 .into_bytes();
         }
     }
-    let omitted = read_set(entry, &plain).expect("comments without profile");
-    assert!(omitted
-        .notes
-        .iter()
-        .any(|n| n.message.contains("all-features_Profile.gbr")));
-    // A recognized outline name supplies the boundary needed to compare negative planes.
-    for f in &mut plain {
-        if f.name == "all-features_Profile.gbr" {
-            f.name = "outline.gm1".into();
-        }
-    }
     let out = read_set(entry, &plain).expect("comments");
     let regions = |o: &ReadOutcome| {
         o.board
@@ -960,8 +949,27 @@ fn altium_layer_comments_preserve_copper() {
     };
     assert_eq!(regions(&out), regions(&x2));
     assert_eq!(copper_layers(&out), 4);
-    assert!(out.board.mask_openings.is_empty());
-    assert!(out.board.graphics.is_empty());
+    assert_eq!(out.board.copper, x2.board.copper);
+    assert_eq!(out.board.mask_openings, x2.board.mask_openings);
+    assert!(!out.board.mask_openings.is_empty());
+    assert_eq!(out.board.graphics, x2.board.graphics);
+    assert!(!out.board.graphics.is_empty());
+    assert_eq!(out.board.outline, x2.board.outline);
+
+    // Removing polarity as well exercises the negative default for named masks.
+    let mut no_polarity = plain.clone();
+    for f in &mut no_polarity {
+        if f.name.contains("_Soldermask_") {
+            f.bytes = String::from_utf8_lossy(&f.bytes)
+                .lines()
+                .filter(|l| !l.contains("TF.FilePolarity"))
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into_bytes();
+        }
+    }
+    let default_mask = read_set(entry, &no_polarity).expect("named negative masks");
+    assert_eq!(default_mask.board.mask_openings, x2.board.mask_openings);
     assert!(has_note(&out, Severity::Warning, "role from layer comment"));
 
     let list = gerber::set_layers(&plain).expect("list");
@@ -1139,6 +1147,41 @@ fn unknown_drills_can_be_mapped_and_roles_match_file_types() {
             .unwrap_err()
             .to_string()
             .contains(message));
+    }
+}
+
+#[test]
+fn layer_listing_counts_file_operations() {
+    use board_model::{LayerCounts, LayerMap};
+    let files = folder("kicad-all-features-plain");
+    let mut mapping = LayerMap::default();
+    mapping
+        .push("k10-all-features-front-in1.drl=plated-holes")
+        .unwrap();
+    let listed = gerber::set_layers_mapped(&files, &mapping).unwrap();
+    // Hand count from our exported operation lines:
+    // Edge_Cuts: eight G01 D01 lines (four outside edges + four rectangular
+    // cutout edges), six G02 D01 arcs (four corners + two circular cutout halves).
+    // F_Mask: one G36/G37 region containing four D01 edges, then 18 D03
+    // flashes: 13 single flashes through D20/D11, four D21, one D22.
+    // front-in1.drl: T1 X130/Y-150 and T2 X120/Y-150: two holes.
+    for (name, lines, arcs, areas, pads) in [
+        ("k10-all-features-Edge_Cuts.gm1", 8, 6, 0, 0),
+        ("k10-all-features-F_Mask.gts", 0, 0, 1, 18),
+        ("k10-all-features-front-in1.drl", 0, 0, 0, 2),
+    ] {
+        let row = listed.iter().find(|l| l.name == name).unwrap();
+        assert_eq!(
+            row.counts,
+            LayerCounts {
+                lines,
+                arcs,
+                areas,
+                texts: 0,
+                pads
+            },
+            "{name}"
+        );
     }
 }
 
