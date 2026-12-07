@@ -2591,7 +2591,7 @@ fn read_chooses_a_tscircuit_panel_board() -> Result<(), Box<dyn std::error::Erro
 #[cfg(feature = "tscircuit")]
 #[test]
 fn tscircuit_layer_flags_and_panel_selection() -> Result<(), Box<dyn std::error::Error>> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.lane/tsc-layer-cli");
+    let root = std::env::temp_dir().join(format!("de-tsc-layer-cli-{}", std::process::id()));
     std::fs::create_dir_all(&root)?;
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../tscircuit-json/tests/boards/feature-sweep/feature-sweep.circuit.json");
@@ -2615,25 +2615,37 @@ fn tscircuit_layer_flags_and_panel_selection() -> Result<(), Box<dyn std::error:
         ])?;
         assert!(ok, "{manifest}");
         assert!(manifest.to_string().contains("switched off (mapping)"));
+        // Top silkscreen graphics and texts both leave with the layer.
+        let top_silk = manifest["overlays"]
+            .as_array()
+            .ok_or("overlays")?
+            .iter()
+            .filter(|o| o["kind"] == "silkscreen" && o["side"] == "top")
+            .count();
+        assert_eq!(top_silk, 0, "{manifest}");
     }
+    // Mapping applies to the chosen panel board, whose only listed layer is its outline,
+    // and the outline keeps its role.
     let panel = fixture.with_file_name("panel.circuit.json");
     let out = root.join("panel");
-    let (ok, manifest) = run(&[
-        "read",
-        panel.to_str().ok_or("panel path")?,
-        "--board",
-        "2",
-        "--layer",
-        "outline=outline",
-        "--out",
-        out.to_str().ok_or("out path")?,
-        "--json",
-    ])?;
-    assert!(ok, "{manifest}");
-    assert!(manifest.to_string().contains("read board 2"));
-    assert!(manifest
-        .to_string()
-        .contains("outline drawn as outline (mapping)"));
+    for (layer, expected) in [
+        ("silkscreen-top=left-out", "available layers: outline"),
+        ("outline=left-out", "outline is the board edge"),
+    ] {
+        let (ok, error) = run(&[
+            "read",
+            panel.to_str().ok_or("panel path")?,
+            "--board",
+            "2",
+            "--layer",
+            layer,
+            "--out",
+            out.to_str().ok_or("out path")?,
+            "--json",
+        ])?;
+        assert!(!ok);
+        assert!(error.to_string().contains(expected), "{error}");
+    }
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
@@ -2645,7 +2657,9 @@ fn empty_tscircuit_mapping_preserves_package_bytes() {
     let bytes = include_bytes!(
         "../../tscircuit-json/tests/boards/feature-sweep/feature-sweep.circuit.json"
     );
-    let path = std::path::Path::new("feature-sweep.circuit.json");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tscircuit-json/tests/boards/feature-sweep/feature-sweep.circuit.json");
+    let path = path.as_path();
     let empty = board_model::LayerMap::default();
     assert_eq!(
         build_selected(path, bytes, &[], &[], &Selection::default()).unwrap(),

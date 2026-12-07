@@ -689,6 +689,7 @@ lists the layers of the same board.
 ## Layer roles
 
 We accept `--layer NAME=ROLE` and `--layer-map FILE` for the exact names shown by
-`layers`: copper in stack order, silkscreen, mask openings, and outline. We apply
+`layers`: copper in stack order, silkscreen and mask openings; the outline is the
+board edge and keeps its role. We apply
 mappings after `--board` selects a panel board. Unmapped layers keep their roles;
 an empty mapping preserves the original output. We report each override in notes.

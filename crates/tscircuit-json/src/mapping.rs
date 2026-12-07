@@ -33,6 +33,11 @@ pub(super) fn apply(
             });
         }
     }
+    if map.names_by_name("outline") {
+        return Err(ReadError::Invalid(
+            "layer mapping: outline is the board edge and keeps its role".into(),
+        ));
+    }
     let mut canonical = map.clone();
     for (name, role) in &mut canonical.0 {
         if !name.starts_with("purpose:") && !listed.iter().any(|r| r.name == *name) {
@@ -55,22 +60,6 @@ pub(super) fn apply(
     for (index, target) in resolved {
         if let Some(layer) = board.layers.get_mut(index) {
             *layer = target;
-        }
-    }
-    if map.names_by_name("outline") {
-        if let Some(layer) = sources.iter().position(|l| l.name == "outline") {
-            if board
-                .layers
-                .get(layer)
-                .is_some_and(|l| l.kind != LayerKind::Outline)
-            {
-                board.graphics.push(Graphic::Path {
-                    layer,
-                    contour: std::mem::take(&mut board.outline.outer),
-                    width: 0.1,
-                    owner: None,
-                });
-            }
         }
     }
     // Mask openings become ordinary filled artwork so that they can move to any role.

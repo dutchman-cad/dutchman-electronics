@@ -228,7 +228,6 @@ fn role_kind(role: &str) -> Option<(LayerKind, Option<Side>)> {
         "mask-bottom" => (LayerKind::SolderMask, Some(Side::Bottom)),
         "paste-top" => (LayerKind::Paste, Some(Side::Top)),
         "paste-bottom" => (LayerKind::Paste, Some(Side::Bottom)),
-        "outline" => (LayerKind::Outline, None),
         "left-out" | "mechanical" | "none" => (LayerKind::Other, None),
         _ => return None,
     })
@@ -402,7 +401,7 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn listing_role_names_are_accepted() {
-    assert!(LayerMap::parse("art=left-out\nedge=outline").is_ok());
+    assert!(LayerMap::parse("art=left-out").is_ok());
     assert_eq!(role_kind("left-out"), Some((LayerKind::Other, None)));
-    assert_eq!(role_kind("outline"), Some((LayerKind::Outline, None)));
+    assert!(LayerMap::parse("edge=outline").is_err());
 }
