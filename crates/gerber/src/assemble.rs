@@ -1448,7 +1448,8 @@ impl<'a> SquareFlashes<'a> {
 pub(crate) fn filename_function(name: &str) -> Option<Vec<String>> {
     let lower = name.to_ascii_lowercase();
     let (stem, ext) = lower.rsplit_once('.')?;
-    // Observed X2 names in our CC0 Altium all-features export.
+    // Observed X2 names in our CC0 Altium all-features export. A drill image's span is the
+    // board's, which a name cannot give; the reader takes only its plating.
     let altium = [
         ("_legend_top", "Legend,Top"),
         ("_legend_bot", "Legend,Bot"),
@@ -1457,8 +1458,8 @@ pub(crate) fn filename_function(name: &str) -> Option<Vec<String>> {
         ("_paste_top", "Paste,Top"),
         ("_paste_bot", "Paste,Bot"),
         ("_profile", "Profile,NP"),
-        ("_pth_drill", "Plated,1,4,PTH,Drill"),
-        ("_npth_drill", "NonPlated,1,4,NPTH,Drill"),
+        ("_pth_drill", "Plated,PTH,Drill"),
+        ("_npth_drill", "NonPlated,NPTH,Drill"),
     ];
     let fields = if let Some((_, function)) = altium
         .iter()
