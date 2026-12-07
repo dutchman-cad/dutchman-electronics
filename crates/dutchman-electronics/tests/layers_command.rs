@@ -166,6 +166,16 @@ fn gerber_sets_list_each_file_and_where_its_role_came_from() -> Result<()> {
         .ok_or("no B_Cu")?;
     assert_eq!(bottom["drawn_as"], "copper-4");
     assert_eq!(bottom["role_source"], "file name");
+    let edge = layers
+        .iter()
+        .find(|l| l["name"] == "k10-all-features-Edge_Cuts.gm1")
+        .ok_or("no Edge_Cuts")?;
+    assert_eq!(
+        edge["counts"],
+        serde_json::json!({
+            "lines": 8, "arcs": 6, "areas": 0, "texts": 0, "pads": 0
+        })
+    );
     assert!(layers
         .iter()
         .all(|l| !l["name"].as_str().is_some_and(|n| n.ends_with(".drl"))));

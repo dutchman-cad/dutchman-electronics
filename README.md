@@ -190,7 +190,7 @@ it by purpose (`purpose:CourtyardTop`, see below). Altium boards list their stac
 the mechanical layers that are switched on or typed, and any other layer that
 holds something; KiCad boards list their whole layer table. A project
 (`.PrjPcb`) lists its board, chosen with `--board NAME` as for `read`. Gerber
-sets list each artwork file and its role source (`attribute`, `job file`, or `file name`), and each drill file that does not say whether its holes are plated, with kind `drill` and where its plating came from (`file name` or `default`); `--layer FILE=ROLE` overrides an artwork file, and `plated-holes` or `unplated-holes` maps a drill file. Tscircuit boards take no mapping.
+sets list each artwork file with counts of linear draws, circular draws, regions and flashes (texts are zero), and its role source (`attribute`, `job file`, or `file name`), and each drill file that does not say whether its holes are plated, with kind `drill` and where its plating came from (`file name` or `default`); `--layer FILE=ROLE` overrides an artwork file, and `plated-holes` or `unplated-holes` maps a drill file. Tscircuit boards take no mapping.
 
 The board model holds the same layers. For Altium and KiCad, `read` puts every
 layer `layers` lists into `Board.layers`, each with its `kind` and `side` and also
