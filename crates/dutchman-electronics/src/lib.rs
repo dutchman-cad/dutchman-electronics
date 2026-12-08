@@ -22,6 +22,8 @@ pub mod package;
 mod source_inputs;
 pub mod standard;
 mod step_scale;
+#[cfg(feature = "gerber")]
+mod tar;
 #[cfg(feature = "tscircuit")]
 mod tsc_bodies;
 #[cfg(feature = "tscircuit")]
@@ -135,6 +137,17 @@ pub fn is_zip(head: &[u8]) -> bool {
     }
 }
 
+/// True for supported ZIP, gzip and ustar signatures, regardless of the file name.
+pub fn is_archive(head: &[u8]) -> bool {
+    #[cfg(feature = "gerber")]
+    return zip::is_zip(head) || tar::is_tar(head);
+    #[cfg(not(feature = "gerber"))]
+    {
+        let _ = head;
+        false
+    }
+}
+
 /// How many bytes from the start of a file [`detect`] is given. Eagle boards put `<board>`
 /// after their settings and layer tables, 9 to 16 KiB in on our public test boards, so 4 KiB
 /// was too few to recognize them by their contents.
@@ -144,7 +157,7 @@ pub const DETECT_HEAD_BYTES: usize = 64 * 1024;
 /// says [`Detection::MaybeByName`]. A ZIP goes to the Gerber reader, which says whether it holds
 /// a Gerber set.
 pub fn detect(head: &[u8], extension: Option<&str>) -> Option<Box<dyn InputFormat>> {
-    if is_zip(head) {
+    if is_archive(head) {
         return gerber_x2();
     }
     let mut by_name = None;

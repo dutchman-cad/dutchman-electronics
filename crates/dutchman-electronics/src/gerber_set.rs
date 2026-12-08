@@ -51,7 +51,7 @@ pub(crate) fn read_with(
     zip_entry: Option<&str>,
     process: &SetProcessor<'_>,
 ) -> Result<ReadOutcome, String> {
-    if zip::is_zip(bytes) {
+    if crate::is_archive(bytes) {
         return read_zip_with(&shown(entry), bytes, zip_entry, MAX_INPUT_BYTES, process);
     }
     if let Some(name) = zip_entry {
@@ -244,12 +244,23 @@ struct Survey<'a> {
 
 /// Opens a ZIP and looks at the first bytes of every entry it holds.
 fn survey<'a>(shown: &str, bytes: &'a [u8], limit: usize) -> Result<Survey<'a>, NoEntry> {
-    let archive = zip::open(
-        bytes,
-        gerber::MAX_SET_FILES,
-        u64::try_from(limit).unwrap_or(u64::MAX),
-    )
-    .map_err(|e| NoEntry::Broken(format!("{shown} is not a ZIP that can be read: {e}")))?;
+    let archive = if crate::tar::is_tar(bytes) {
+        crate::tar::open(bytes, gerber::MAX_SET_FILES, limit)
+    } else {
+        zip::open(
+            bytes,
+            gerber::MAX_SET_FILES,
+            u64::try_from(limit).unwrap_or(u64::MAX),
+        )
+    }
+    .map_err(|e| {
+        let kind = if crate::tar::is_tar(bytes) {
+            "tar/gzip archive"
+        } else {
+            "ZIP"
+        };
+        NoEntry::Broken(format!("{shown} is not a {kind} that can be read: {e}"))
+    })?;
     let mut found = Vec::new();
     let mut refused = Vec::new();
     let mut used = 0usize;
@@ -622,6 +633,28 @@ mod tests {
 
     fn file_name(path: &str) -> &str {
         path.rsplit('/').next().unwrap()
+    }
+
+    #[test]
+    fn tar_and_gzip_match_zip_and_folder() {
+        let files = files_of("altium-all-features");
+        let refs: Vec<_> = files
+            .iter()
+            .map(|(n, b)| (n.as_str(), b.as_slice(), b'0'))
+            .collect();
+        let tar = crate::tar::tests::tar(&refs);
+        let zip = zip(&entries("altium-all-features", "", true));
+        let expected = from_zip(&zip, None).unwrap();
+        let entry = zip_entry(&zip).unwrap();
+        assert_eq!(expected, from_folder("altium-all-features", &entry));
+        for bytes in [tar.clone(), crate::tar::tests::gzip(&tar)] {
+            assert!(crate::is_archive(&bytes));
+            assert_eq!(crate::module::detect_zip(&bytes)["detection"], "yes");
+            assert_eq!(
+                read(Path::new("misleading.bin"), &bytes, None).unwrap(),
+                expected
+            );
+        }
     }
 
     #[test]
