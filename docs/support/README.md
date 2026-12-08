@@ -2,6 +2,7 @@
 
 We make a mechanical view of your board. Choose your file format:
 
+- [IPC-2581](ipc2581.md): measured revision C outline, cutouts and stack, in progress.
 - [KiCad](kicad.md): `.kicad_pcb`, KiCad 9 and 10.
 - [Altium](altium.md): `.PcbDoc` and `.PrjPcb`.
 - [tscircuit](tscircuit.md): `.circuit.json` and `.tsx`.
@@ -31,3 +32,5 @@ bodies by default where applicable; `--bodies file` keeps the board's own usable
 bodies, and `--bodies none` places no bodies at all. The [standard-body description](../../README.md#standard-bodies)
 explains this choice. Check the notes and missing-model report before relying
 on a component envelope.
+
+IPC-2581: In progress. We read measured revision C millimeter exports: board profile, cutouts, and ordered physical layer thicknesses. Other elements receive counted loss notes.

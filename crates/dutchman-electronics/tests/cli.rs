@@ -2676,3 +2676,39 @@ fn empty_tscircuit_mapping_preserves_package_bytes() {
         .unwrap()
     );
 }
+
+#[cfg(feature = "ipc2581")]
+#[test]
+fn ipc2581_info_and_read() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::InputFormat;
+    let (ok, info) = run(&["info", "--json"])?;
+    assert!(ok);
+    assert!(info["formats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["id"] == "ipc2581"));
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let board = root.join("crates/ipc2581/tests/boards/k10-outline-shapes.xml");
+    let out = root
+        .join(".lane")
+        .join(format!("ipc2581-command-{}", std::process::id()));
+    let bytes = std::fs::read(&board)?;
+    assert_eq!(
+        ipc2581::Ipc2581.read(&bytes)?.board.outline.cutouts.len(),
+        3
+    );
+    let result = run(&[
+        "read",
+        &board.to_string_lossy(),
+        "--out",
+        &out.to_string_lossy(),
+        "--json",
+    ]);
+    let step = std::fs::read_to_string(out.join("board.step"));
+    let _ = std::fs::remove_dir_all(&out);
+    let (ok, reply) = result?;
+    assert!(ok, "{reply}");
+    assert!(!step?.is_empty());
+    Ok(())
+}
