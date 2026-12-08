@@ -825,7 +825,7 @@ pub fn build_selected(
         .unwrap_or_default();
     let format = crate::detect(head, extension.as_deref())
         .ok_or_else(|| "not a board file this module reads".to_string())?;
-    if let (Some(name), false) = (selection.entry, crate::is_zip(head)) {
+    if let (Some(name), false) = (selection.entry, crate::is_archive(head)) {
         return Err(format!(
             "--entry {name} picks a file inside a ZIP, but {} is not a ZIP",
             path.display()

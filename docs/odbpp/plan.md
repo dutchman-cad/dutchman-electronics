@@ -8,8 +8,8 @@ against the [fixtures](fixtures.md) within 0.001 mm.
 ## Input
 
 An ODB++ job is a folder tree, or the same tree in a `.zip` or `.tgz`. The command already
-reads ZIP archives; a `.tgz` needs a gzip and tar reader that meets LEGAL.md (a permissive
-crate, or a reader written from the public format descriptions). Hostile input: bound the
+reads ZIP, tar and gzip-compressed tar archives for Gerber sets; ODB++ still needs
+its own content detection and reader. Hostile input: bound the
 number of files, their sizes, line lengths and every count; refuse paths that leave the tree.
 
 ## Small runnable steps

@@ -225,7 +225,7 @@ fn detect(path: &str, json: bool) -> ExitCode {
     let extension = dutchman_electronics::extension_of(std::path::Path::new(path));
     // A ZIP keeps its list of files at its end: it is read whole to say whether it holds a
     // Gerber set.
-    let reply = if dutchman_electronics::is_zip(&head) {
+    let reply = if dutchman_electronics::is_archive(&head) {
         match dutchman_electronics::package::read_file(std::path::Path::new(path)) {
             Ok(bytes) => module::detect_zip(&bytes),
             Err(message) => module::detect_zip_error(&message),
