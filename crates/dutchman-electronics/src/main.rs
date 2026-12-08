@@ -137,7 +137,7 @@ fn privacy_check(path: &str, rest: &[&str]) -> ExitCode {
 }
 
 /// How many bytes `detect` reads from the start of a file.
-const DETECT_HEAD_BYTES: u64 = 4096;
+const DETECT_HEAD_BYTES: u64 = dutchman_electronics::DETECT_HEAD_BYTES as u64;
 
 /// Prints one JSON reply on stdout.
 fn write_json(value: &serde_json::Value, writer: impl std::io::Write) -> std::io::Result<()> {
@@ -163,6 +163,33 @@ fn text<'a>(reply: &'a serde_json::Value, name: &str, default: &'a str) -> &'a s
     reply.get(name).and_then(|v| v.as_str()).unwrap_or(default)
 }
 
+/// The id, extensions and name of every format `info` lists, the Altium project included, so
+/// `formats` and the text of `info` say what `info --json` says.
+fn listed_formats() -> Vec<(String, Vec<String>, String)> {
+    let reply = module::info();
+    reply
+        .get("formats")
+        .and_then(|f| f.as_array())
+        .into_iter()
+        .flatten()
+        .map(|f| {
+            let extensions = f
+                .get("extensions")
+                .and_then(|e| e.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.as_str())
+                .map(str::to_string)
+                .collect();
+            (
+                text(f, "id", "").to_string(),
+                extensions,
+                text(f, "name", "").to_string(),
+            )
+        })
+        .collect()
+}
+
 fn info(json: bool) -> ExitCode {
     let reply = module::info();
     if json {
@@ -174,8 +201,8 @@ fn info(json: bool) -> ExitCode {
             env!("CARGO_PKG_VERSION"),
             module::INTERFACE
         );
-        for f in dutchman_electronics::formats() {
-            println!("  {}  .{}", f.name(), f.extensions().join(", ."));
+        for (_, extensions, name) in listed_formats() {
+            println!("  {name}  .{}", extensions.join(", ."));
         }
     }
     ExitCode::SUCCESS
@@ -565,7 +592,7 @@ fn main() -> ExitCode {
         }
         ["info"] => info(false),
         ["info", "--json"] => info(true),
-        ["detect", path] => detect(path, false),
+        ["detect", path] if *path != "--json" => detect(path, false),
         ["detect", path, "--json"] | ["detect", "--json", path] => detect(path, true),
         ["read", rest @ ..] => match read_args(rest) {
             Ok(args) => read(&args),
@@ -582,8 +609,8 @@ fn main() -> ExitCode {
             }
         },
         ["formats"] => {
-            for f in dutchman_electronics::formats() {
-                println!("{}\t{}\t{}", f.id(), f.extensions().join(","), f.name());
+            for (id, extensions, name) in listed_formats() {
+                println!("{id}\t{}\t{name}", extensions.join(","));
             }
             ExitCode::SUCCESS
         }
