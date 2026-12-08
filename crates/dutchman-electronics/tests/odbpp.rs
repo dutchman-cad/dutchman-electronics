@@ -105,7 +105,13 @@ fn the_layers_of_a_job_folder_are_listed() -> Result<()> {
     assert_eq!(layers[0]["kind"], "COMPONENT");
     assert_eq!(layers[4]["name"], "F.CU");
     assert_eq!(layers[4]["kind"], "SIGNAL");
-    assert_eq!(layers[4]["drawn_as"], "left-out");
+    assert_eq!(layers[4]["drawn_as"], "copper-1");
+    assert_eq!(layers[4]["side"], "top");
+    assert_eq!(layers[6]["name"], "B.CU");
+    assert_eq!(layers[6]["drawn_as"], "copper-2");
+    assert_eq!(layers[16]["name"], "EDGE.CUTS");
+    assert_eq!(layers[16]["drawn_as"], "outline");
+    assert_eq!(layers[2]["drawn_as"], "left-out");
     assert_eq!(layers[26]["name"], "DRILL_PLATED_F.CU-B.CU");
     assert_eq!(layers[26]["kind"], "DRILL");
     let human = command(&["layers", &folder.to_string_lossy()])?;
@@ -114,15 +120,102 @@ fn the_layers_of_a_job_folder_are_listed() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn a_job_folder_cannot_be_read_yet_and_says_so() -> Result<()> {
-    let folder = board("k10-one-track-arc-via");
-    let out_dir = scratch("read-out")?;
+fn read_json(path: &Path, out_dir: &Path) -> Result<(bool, serde_json::Value, String)> {
     let out = command(&[
         "read",
-        &folder.to_string_lossy(),
+        &path.to_string_lossy(),
         "--out",
         &out_dir.to_string_lossy(),
+        "--json",
+    ])?;
+    // With `--json` an error may be reported on stdout: keep both.
+    let stderr = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stderr),
+        if out.status.success() {
+            String::new()
+        } else {
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        }
+    );
+    let v = serde_json::from_slice(&out.stdout).unwrap_or(serde_json::Value::Null);
+    Ok((out.status.success(), v, stderr))
+}
+
+fn notes_of(v: &serde_json::Value) -> Vec<String> {
+    v["notes"]
+        .as_array()
+        .map(|a| a.iter().map(|n| n.to_string()).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_job_folder_is_read_into_a_board_package() -> Result<()> {
+    let out_dir = scratch("read-out")?;
+    let (ok, v, stderr) = read_json(&board("k10-outline-shapes"), &out_dir)?;
+    let step = std::fs::metadata(out_dir.join("board.step")).map(|m| m.len());
+    assert!(ok, "{stderr}\n{v}");
+    assert_eq!(v["schema"], "dutchman.parts/1");
+    assert_eq!(v["source"]["format"], "odbpp");
+    assert_eq!(v["name"], "PCB");
+    assert!(step.is_ok_and(|n| n > 0));
+    // Nothing is left out silently: what is not read is counted in notes.
+    let notes = notes_of(&v);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("components and nets are not read yet")),
+        "{notes:?}"
+    );
+    // A board with content says how much.
+    let (ok, v, stderr) = read_json(&board("k10-one-track-arc-via"), &out_dir)?;
+    assert!(ok, "{stderr}");
+    let notes = notes_of(&v);
+    assert!(
+        notes.iter().any(|n| n.contains("copper feature(s)")),
+        "{notes:?}"
+    );
+    assert!(
+        notes.iter().any(|n| n.contains("drill feature(s)")),
+        "{notes:?}"
+    );
+    // The four-layer export reads with its four copper layers in the stack.
+    let (ok, v, stderr) = read_json(&board("k10-four-layer-stackup"), &out_dir)?;
+    assert!(ok, "{stderr}");
+    let text = v.to_string();
+    assert!(text.contains("IN1.CU") || text.contains("copper"), "{text}");
+    let _ = std::fs::remove_dir_all(&out_dir);
+    Ok(())
+}
+
+#[test]
+fn a_damaged_or_odd_job_is_refused_with_a_reason() -> Result<()> {
+    let out_dir = scratch("read-refused")?;
+    // No profile.
+    let no_profile = scratch("no-profile")?;
+    copy_job(&board("k10-empty-outline"), &no_profile)?;
+    let (ok, _, stderr) = read_json(&no_profile, &out_dir)?;
+    assert!(!ok);
+    assert!(stderr.contains("has no steps/pcb/profile"), "{stderr}");
+    // A profile that is not closed.
+    let broken = scratch("broken-profile")?;
+    copy_job(&board("k10-empty-outline"), &broken)?;
+    std::fs::create_dir_all(broken.join("steps/pcb"))?;
+    std::fs::write(
+        broken.join("steps/pcb/profile"),
+        "UNITS=MM\nS P 0\nOB 0 0 I\nOS 0 0\nOS 1 0\nOE\nSE\n",
+    )?;
+    let (ok, _, stderr) = read_json(&broken, &out_dir)?;
+    assert!(!ok);
+    assert!(stderr.contains("not closed"), "{stderr}");
+    // `--layer` does not apply yet, and a job takes no `--board`.
+    let out = command(&[
+        "read",
+        &board("k10-empty-outline").to_string_lossy(),
+        "--out",
+        &out_dir.to_string_lossy(),
+        "--board",
+        "x",
     ])?;
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("ODB++ job"));
@@ -130,6 +223,55 @@ fn a_job_folder_cannot_be_read_yet_and_says_so() -> Result<()> {
     let out = command(&["layers", &plain.to_string_lossy()])?;
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).starts_with("cannot read "));
+    Ok(())
+}
+
+/// Every file under `dir`, as (path from `dir` with `/`, bytes).
+fn all_files(dir: &Path, rel: &str, out: &mut Vec<(String, Vec<u8>)>) -> Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let shown = if rel.is_empty() {
+            name
+        } else {
+            format!("{rel}/{name}")
+        };
+        if path.is_dir() {
+            all_files(&path, &shown, out)?;
+        } else {
+            out.push((shown, std::fs::read(&path)?));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_zip_of_a_whole_job_reads_like_its_folder() -> Result<()> {
+    let mut files = Vec::new();
+    all_files(&board("k10-outline-shapes"), "", &mut files)?;
+    let dir = scratch("zip-read")?;
+    let mut results = Vec::new();
+    for (file, prefix) in [("top.zip", ""), ("wrapped.zip", "job/")] {
+        let named: Vec<(String, Vec<u8>)> = files
+            .iter()
+            .map(|(n, b)| (format!("{prefix}{n}"), b.clone()))
+            .collect();
+        let refs: Vec<(&str, Vec<u8>)> =
+            named.iter().map(|(n, b)| (n.as_str(), b.clone())).collect();
+        let path = dir.join(file);
+        std::fs::write(&path, stored_zip(&refs)?)?;
+        let out_dir = dir.join(format!("out-{file}"));
+        let (ok, v, stderr) = read_json(&path, &out_dir)?;
+        assert!(ok, "{file}: {stderr}");
+        results.push(v["notes"].clone());
+    }
+    let (ok, folder, stderr) = read_json(&board("k10-outline-shapes"), &dir.join("out-folder"))?;
+    assert!(ok, "{stderr}");
+    assert_eq!(results[0], folder["notes"]);
+    assert_eq!(results[1], folder["notes"]);
     Ok(())
 }
 

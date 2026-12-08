@@ -72,10 +72,104 @@ So the `BOARD` rows run top to bottom in physical order (component, silkscreen, 
 copper with dielectrics, mask, paste, silkscreen), and the `MISC` documentation layers follow.
 The matrix gives no side field: a layer's side is only in its name here, and we do not guess it.
 
-## What step 1 reads and leaves out
+## The frame
 
-We read the units and version, the program names, the step name, and every layer's row,
-context, type, name and polarity (with dielectric type and drill span). We list every matrix
-layer as left out (nothing is drawn yet) and say so in a note. Everything else in the tree
-(outline, copper, drills, parts) is not read; the unused keys and blocks of these two files
-are counted in a note. A matrix with a layer of non-positive polarity gets a warning.
+- Coordinates are in the exports' own frame, in mm. Measured against the source boards' README
+  numbers: the KiCad source point (X, Y) is written as (100 + X, -(100 + Y)). The rectangle
+  (0,0)-(50,30) of `k10-empty-outline` is (100,-100)-(150,-130) in `steps/pcb/profile` and in
+  `steps/pcb/layers/edge.cuts/features`; the corner arc about (46,4) of `k10-outline-shapes`
+  is about (146,-104) (`steps/pcb/layers/edge.cuts/features`, record `A`). `stephdr` gives
+  `X_ORIGIN=0`, `Y_ORIGIN=0` and every export has the same offset, so there is no origin to
+  subtract. Y is up (the flip against KiCad's Y-down is already in the numbers).
+- The neutral model takes the numbers as written, no shift: the IPC-2581 reader's tests use
+  the same corners (100,-100), (150,-100), (150,-130), (100,-130) for the same board, so both
+  readers give the same board.
+- Each `features` and `profile` file starts with `UNITS=MM`, then `#` comment lines. We read
+  only `MM` there too.
+
+## The outline (`steps/pcb/profile`, `steps/pcb/layers/edge.cuts/features`)
+
+- `profile` holds one surface: `S P 0`, then contours, then `SE`. A contour starts with
+  `OB <x> <y> I` (island: the board) or `OB <x> <y> H` (hole: a cutout), has one `OS <x> <y>` per
+  vertex, and ends with `OE`. The first vertex is written twice (after `OB`, and as the first
+  `OS`) and the last `OS` repeats it, so every contour is closed. `F 1` names one feature, the
+  surface. Our exports have exactly one `I` contour (`k10-outline-shapes/steps/pcb/profile`
+  has one `I` and three `H`, `k10-empty-outline/steps/pcb/profile` one `I`).
+- The profile has no arc record: the corner arc of `k10-outline-shapes` is 17 straight `OS`
+  segments from (146,-100) to (150,-104), and the circular cutout (radius 1.5) is a polygon of 38 vertices
+  whose vertices lie within 0.003 mm of radius 1.5 about (110,-115). So the profile alone is
+  not exact.
+- The exact outline is the layer named `EDGE.CUTS` (matrix context `MISC`, type `DOCUMENT`; row 17 in
+  `k10-outline-shapes/matrix/matrix`, row 21 in `k10-via-tenting-spans/matrix/matrix`), in `steps/pcb/layers/edge.cuts/features`. Its records:
+  - `L <x1> <y1> <x2> <y2> <sym> P 0`: a line. The symbol `$0 r100.0` is the line width.
+  - `A <xs> <ys> <xe> <ye> <xc> <yc> <sym> P 0 Y`: an arc from start to end about the center.
+    The distances from the center to start and end are equal (4.0 for
+    `A 146.0 -100.0 150.0 -104.0 146.0 -104.0 ... Y`). The last word is `Y` in all three arcs of
+    our exports, and in each of them the arc runs clockwise: from straight above the center
+    (90 degrees) to straight right of it (0 degrees) in this Y-up frame (the other two are in
+    `k10-one-track-arc-via/steps/pcb/layers/f.cu/features` and
+    `k10-silkscreen/steps/pcb/layers/f.silkscreen/features`). We read `Y` as clockwise. `N` is in none of our exports,
+    so an arc that ends in anything but `Y` is not read (counted, and the profile polygon stays).
+  - `P <x> <y> <sym> P 0 8 0.0`: a pad. In `edge.cuts` of `k10-outline-shapes` it is the circular
+    cutout, at (110,-115) with the symbol `$1 donut_r3100.0x2900.0`. A donut's two numbers are an
+    outer and an inner diameter in micrometers (3100 and 2900), so the circle is the middle
+    of the ring: radius (3100 + 2900) / 4 / 1000 = 1.5 mm, the source's 1.5 mm and the profile
+    polygon's radius. The micrometer unit is read from that agreement (and the line width
+    `r100.0` is 0.1 mm, KiCad's default edge width). The trailing `8 0.0` is not needed and not
+    read. Only a `donut_r<outer>x<inner>` pad is understood as a circle.
+  - Lines and arcs carry the line width, so they trace the edge's center line; the outline is
+    that center line.
+- The edges are in no useful order (`k10-outline-shapes/.../edge.cuts/features` lists the
+  triangle first, then the left edge, the circle, the rectangle). We chain lines and arcs end to
+  end (a record may have to be turned around: end-to-start) into closed loops, and match each
+  loop to the profile contour that has one of its vertices at the loop's start. A circle matches the
+  profile hole whose vertices all lie within 0.01 mm of its radius. A matched contour is
+  replaced by the exact one; an unmatched record is counted in a note and the profile polygon stays.
+  This keeps which contour is the board and which are cutouts from the profile (`I` and `H`),
+  and the exact arcs from `EDGE.CUTS`.
+- Measured outline numbers (neutral model, this frame): `k10-empty-outline` is the four
+  corners above, area 1500 mm2; `k10-outline-shapes` outer area 1496.566 mm2 (a 50 x 30
+  rectangle less the 4 mm corner: 1500 - 16 + 4 * pi), cutouts: circle radius 1.5 at (110,-115),
+  rectangle (120,-110)-(128,-114) of area 32, triangle (135,-120), (142,-120), (138.5,-126) of
+  area 21.
+
+## The stack (`matrix/matrix`, `steps/pcb/layers/<layer>/attrlist`)
+
+- The `BOARD`-context layers of types `SOLDER_MASK`, `SIGNAL` and `DIELECTRIC` are the stack,
+  top to bottom in row order: mask, copper, dielectric, copper, ..., copper, mask
+  (`k10-four-layer-stackup/matrix/matrix` rows 4 to 12).
+- Each of them has an `attrlist` of `.key=value` lines whose `.layer_dielectric` is the
+  thickness in mm, for copper and mask as well as for dielectrics (the name is KiCad's):
+  - `k10-four-layer-stackup/`: `F.MASK` 0.010, `F.CU` 0.0350, `DIELECTRIC_1` 0.20,
+    `IN1.CU` 0.01750, `DIELECTRIC_2` 1.0750, `IN2.CU` 0.01750, `DIELECTRIC_3` 0.20, `B.CU`
+    0.0350, `B.MASK` 0.010: the F10 numbers, adding to 1.6.
+  - the other nine two-layer exports: masks 0.010, coppers 0.0350, `DIELECTRIC_1` 1.510 (adds
+    to 1.6); `k10-via-tenting-spans/`: coppers 0.0350, three dielectrics of 0.480, masks 0.010
+    (adds to 1.6).
+- Other attributes: `.dielectric_constant`, `.loss_tangent` and `.material` on dielectrics and
+  mask, `.copper_weight` on copper (35.0 for 0.0350, 17.50 for 0.01750). Silkscreen layers
+  have `.material=not_specified` only; paste, component and outline layers have empty
+  attrlists. We do not use any of these and count them in a note.
+- Board thickness is the sum of the stack layers. There is no other thickness field in the
+  exports (`stephdr` has none).
+- The model's stack follows the IPC-2581 reader: the body is what lies between the two outer
+  coppers (dielectrics and inner coppers: 1.51 in F10 and in the two-layer boards), the outer
+  coppers and masks are the coats on its faces, and a copper layer's depth is the distance of its upper face
+  below the body's top (top copper -0.035, then 0.2 and 1.2925 for the inner two, bottom
+  1.51). The first signal layer is the top copper and the last the bottom; a mask before the
+  first or after the last copper is that side's mask.
+- A stack with fewer than two signal layers, a missing `attrlist` or `.layer_dielectric`, or a
+  thickness that is not a number from 0 to 100 gets the default stack-up (1.6 mm, copper 0.035,
+  mask 0.01, inner copper spread evenly) and a warning that says why, as in the IPC-2581 reader.
+
+## What steps 1 and 2 read and leave out
+
+We read the units and version, the program names, the step name, every layer's row, context,
+type, name and polarity (with dielectric type and drill span), the profile, the `EDGE.CUTS`
+layer, the thickness of each stack layer, and the first line of each layer's features file,
+`F <n>`, the number of records it declares. We list every matrix layer, with copper layers
+(numbered from the top, outer ones given their side) and `EDGE.CUTS` as drawn, and the rest as left
+out. Everything else is a counted note: the declared feature records per kind of layer (copper,
+solder mask, solder paste, silkscreen, component, drill, documentation), the `eda/data` and
+netlist files that exist, the unused stack attributes, and the unused keys and blocks of
+`misc/info` and `matrix/matrix`. A matrix with a layer of non-positive polarity gets a warning.
