@@ -18,6 +18,9 @@ use board_model::{Board, Contour, CopperItem, Hole, Note, Point, Segment, Severi
 pub const TOLERANCE: f64 = 1e-6;
 /// The thickness used when the board file does not say, in mm (a common FR-4 board).
 pub const DEFAULT_THICKNESS: f64 = 1.6;
+/// The largest coordinate, radius or height (mm) the writer accepts: beyond it, lengths overflow
+/// when squared and the file would hold numbers that are not finite.
+const MAX_COORDINATE: f64 = 1e12;
 /// The most segments one contour may have.
 const MAX_SEGMENTS: usize = 200_000;
 /// The most drilled holes a board may have.
@@ -176,7 +179,7 @@ enum Kind2 {
 }
 
 fn finite(p: Point) -> bool {
-    p.x.is_finite() && p.y.is_finite()
+    p.x.abs() <= MAX_COORDINATE && p.y.abs() <= MAX_COORDINATE
 }
 
 fn distance(a: Point, b: Point) -> f64 {
@@ -415,7 +418,7 @@ fn contour_edges(contour: &Contour) -> Result<Vec<Edge2>, String> {
                 end_deg,
                 clockwise,
             } => {
-                if !finite(center) || !radius.is_finite() || radius <= TOLERANCE {
+                if !finite(center) || !(radius > TOLERANCE && radius <= MAX_COORDINATE) {
                     return Err("an arc has an unusable center or radius".into());
                 }
                 if !start_deg.is_finite() || !end_deg.is_finite() {
@@ -2033,7 +2036,7 @@ fn solid(
 pub fn write(board: &Board, name: &str) -> Result<BoardStep, StepError> {
     let mut notes = Vec::new();
     let thickness = match board.stack.as_ref().map(|s| s.body_top).or(board.thickness) {
-        Some(t) if t.is_finite() && t > TOLERANCE => t,
+        Some(t) if t.is_finite() && t > TOLERANCE && t <= MAX_COORDINATE => t,
         Some(_) => {
             return Err(StepError::Outline(
                 "the board thickness is not usable".into(),
@@ -2105,7 +2108,7 @@ pub fn write(board: &Board, name: &str) -> Result<BoardStep, StepError> {
 /// extruded from `z0` up to `z1`. Used for components' extruded 3D bodies. `name` becomes the
 /// product name.
 pub fn prism(outline: &Contour, z0: f64, z1: f64, name: &str) -> Result<BoardStep, StepError> {
-    if !(z0.is_finite() && z1.is_finite() && z1 - z0 > TOLERANCE) {
+    if !(z0.abs() <= MAX_COORDINATE && z1.abs() <= MAX_COORDINATE && z1 - z0 > TOLERANCE) {
         return Err(StepError::Outline(format!(
             "a prism needs its top above its bottom (from {z0} to {z1})"
         )));
@@ -2245,7 +2248,7 @@ pub fn tubes_unions_and_edges(
     z1: f64,
     name: &str,
 ) -> Result<BoardStep, StepError> {
-    if !(z0.is_finite() && z1.is_finite() && z1 - z0 > TOLERANCE) {
+    if !(z0.abs() <= MAX_COORDINATE && z1.abs() <= MAX_COORDINATE && z1 - z0 > TOLERANCE) {
         return Err(StepError::Size(format!(
             "tubes need their top above their bottom (from {z0} to {z1})"
         )));
@@ -2292,7 +2295,7 @@ pub fn tubes_unions_and_edges(
             )));
         }
         if let Some((lo, hi)) = t.span {
-            if !(lo.is_finite() && hi.is_finite() && hi - lo > TOLERANCE) {
+            if !(lo.abs() <= MAX_COORDINATE && hi.abs() <= MAX_COORDINATE && hi - lo > TOLERANCE) {
                 return Err(StepError::Size(format!(
                     "a tube at ({}, {}) spans {lo} to {hi}; its top must be above its bottom",
                     t.at.x, t.at.y
@@ -2325,7 +2328,7 @@ pub fn tubes_unions_and_edges(
             return Err(StepError::Size("a merged tube has unusable numbers".into()));
         }
         if let Some((lo, hi)) = u.span {
-            if !(lo.is_finite() && hi.is_finite() && hi - lo > TOLERANCE) {
+            if !(lo.abs() <= MAX_COORDINATE && hi.abs() <= MAX_COORDINATE && hi - lo > TOLERANCE) {
                 return Err(StepError::Size(format!(
                     "a merged tube spans {lo} to {hi}; its top must be above its bottom"
                 )));
@@ -2548,7 +2551,10 @@ pub fn solids(list: &[Solid], name: &str, description: &str) -> Result<BoardStep
 
 /// Adds one extruded [`Solid`] to `w` and returns the id of its `MANIFOLD_SOLID_BREP`.
 fn extrusion(w: &mut Writer, s: &Solid, name: &str, stats: &mut Stats) -> Result<usize, StepError> {
-    if !(s.from.is_finite() && s.to.is_finite() && s.to - s.from > TOLERANCE) {
+    if !(s.from.abs() <= MAX_COORDINATE
+        && s.to.abs() <= MAX_COORDINATE
+        && s.to - s.from > TOLERANCE)
+    {
         return Err(StepError::Outline(format!(
             "a solid needs its end above its start (from {} to {})",
             s.from, s.to
