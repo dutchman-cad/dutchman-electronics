@@ -94,7 +94,7 @@ F8 (`k10-one-zone.xml`) has saved fill under Contour/Polygon. The via
 clearance is connected to the outer perimeter by a narrow slit in that saved
 polygon; it is not a separate Cutout. We preserve that polygon instead of
 substituting the rectangular zone boundary or inventing a circular cutout.
-We leave tenting unknown pending mask interpretation. Dictionary polygon pads retain the exported straight segments; no arc is fitted to tessellation.
+Dictionary polygon pads retain the exported straight segments; no arc is fitted to tessellation.
 
 ## Reference validation follow-up
 
@@ -153,3 +153,31 @@ All observed populate values are true; false is read as not fitted, which no
 export shows yet. BOM-only references never
 create components. Procurement and unrepresented package outlines remain losses.
 Copper Pad PinRef identifies componentRef and pin; ownership retains designator.
+
+## Steps 6–7: silk strokes and explicit mask pads
+
+F9's SILKSCREEN layer carries exact Line/Arc records and dictionary references.
+UPOLY_1 is a hollow triangle with width 0.15; UCIRCLE_2 is a hollow diameter-4
+circle with width 0.15. HELLO carries a TEXT attribute, but its rendering is
+Line/Polyline geometry using LINE_1 (0.2 mm). The exported stroke centerlines
+span x=126.892856–133.178572 and y=-122.683528–-121.183528: height 1.5 mm.
+We preserve strokes rather than invent font and anchor fields. The string is
+available as metadata, unlike the missing font semantics.
+
+F5 R1's label likewise uses TEXT-tagged strokes, LINE_2 width 0.15, in board
+coordinates already transformed through the placement. componentRef supplies
+ownership, not an instruction to apply the component transform a second time.
+Package Outline is a separate documentation feature and remains omitted.
+
+F4/F5/F7 mask LayerFeature pads use the same dictionary shapes and board-space
+locations as copper pads. We retain explicit contours; no expansion is guessed.
+Via tenting is determined by mask-pad presence at its exported center on each
+side. Paste and coating remain counted omissions. Documentation layers are not promoted to silk.
+
+F4 explicit mask openings are top (115,-115), (125,-115), bottom
+(115,-115), (120,-115). Thus its seven vias, ordered by increasing X,
+are tented on [both, both, neither, top, bottom, both, both]. F5 mask
+rectangles are top-only at (124.2,-115) and (125.8,-115). F7 has both-side
+openings at (120,-115), (125,-115), (130,-115), including the nonplated hole.
+
+F5 R1’s stroke begins at (124.788333, -115.579271), already in board coordinates. Its LINE_2 dictionary specifies 0.158750 mm, rather than the README’s nominal 0.15 mm; we retain the exported width. Mask pads are read directly as openings, independently of copper pad roles. A missing mask layer leaves that side’s via tenting unknown.

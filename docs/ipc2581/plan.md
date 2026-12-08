@@ -100,10 +100,10 @@ this planning change. `F1.xml` and the other names stand for the recorded export
    F5/F6/F11 pin side, origin, rotation and pad ownership. `read F11.xml --out
    output --json` places four parts; missing bodies get notes. Add the BOM and
    DNP pairs described above before claiming those semantics.
-6. **Silkscreen/text.** F9 checks line/arc geometry and HELLO as text or measured
+6. **Silkscreen/text — implemented for the measured exports.** F9 checks line/arc geometry and HELLO as text or measured
    exported outlines. `read F9.xml --out output --json` produces the silk and
    reports any unavailable font or text semantics.
-7. **Mask.** Measure explicit openings and tenting with F4/F5/F7 and controlled
+7. **Mask — implemented for explicit mask pads in the measured exports.** Measure explicit openings and tenting with F4/F5/F7 and controlled
    mask pairs. `read F4.xml --out output --json` preserves each measured side's
    opening behavior and notes exporter omissions.
 8. **Layers listing.** Implement `layers`, counts, roles and explicit mapping;
@@ -120,4 +120,4 @@ show what differs. Later Altium exports use our original boards and the same
 measurement and terms rules. A successful KiCad export is not proof of full
 IPC-2581 revision compliance.
 
-Final-pass coverage adds polygon dictionary geometry, detailed omission notes, F7/F8 assertions and command acceptance tests. Validation of these changes is pending the checks recorded in the pull request.
+Final-pass coverage adds polygon dictionary geometry, detailed omission notes, F7/F8 assertions and command acceptance tests.

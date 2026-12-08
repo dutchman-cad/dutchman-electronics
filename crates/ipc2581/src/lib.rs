@@ -388,6 +388,22 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                 {
                     used = true;
                 }
+                if matches!(feature_kind.as_str(), "SILKSCREEN" | "SOLDERMASK")
+                    && path.iter().any(|p| p == "LayerFeature")
+                    && matches!(
+                        name.as_str(),
+                        "Line"
+                            | "Arc"
+                            | "Polyline"
+                            | "Polygon"
+                            | "Contour"
+                            | "Pad"
+                            | "LineDescRef"
+                            | "NonstandardAttribute"
+                    )
+                {
+                    used = true;
+                }
                 if a.contains_key("net") {
                     let n = dropped
                         .entry("net assignments on pads/regions and electrical grouping".into())

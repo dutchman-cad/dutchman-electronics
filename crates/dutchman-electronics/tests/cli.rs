@@ -2775,3 +2775,22 @@ fn ipc2581_parts_command() -> Result<(), Box<dyn std::error::Error>> {
     let _ = std::fs::remove_dir_all(out);
     Ok(())
 }
+
+#[cfg(feature = "ipc2581")]
+#[test]
+fn ipc2581_silk_command() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let board = root.join("crates/ipc2581/tests/boards/k10-silkscreen.xml");
+    let out = std::env::temp_dir().join(format!("de-ipc-silk-{}", std::process::id()));
+    let (ok, reply) = run(&[
+        "read",
+        &board.to_string_lossy(),
+        "--out",
+        &out.to_string_lossy(),
+        "--json",
+    ])?;
+    assert!(ok, "{reply}");
+    assert!(reply.to_string().to_lowercase().contains("silk"), "{reply}");
+    let _ = std::fs::remove_dir_all(out);
+    Ok(())
+}
