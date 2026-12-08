@@ -3,6 +3,10 @@ use board_model::*;
 use quick_xml::{events::Event, Reader, XmlVersion};
 use std::collections::BTreeMap;
 
+/// Most exact outline edges (Edge.Cuts lines and arcs) we chain; chaining is quadratic.
+const MAX_EXACT_EDGES: usize = 20_000;
+/// Most contour-by-point tests when choosing the outer contour.
+const MAX_OUTLINE_WORK: usize = 50_000_000;
 #[derive(Debug, Default)]
 pub struct Ipc2581;
 fn bad(s: impl ToString) -> ReadError {
@@ -347,7 +351,9 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                                 clockwise: get(&a, "clockwise")? == "true",
                             }
                         };
-                        if edges.len() >= 400_000 {
+                        // Chaining exact edges compares each with the rest, so their count is
+                        // bounded more tightly than profile points.
+                        if edges.len() >= MAX_EXACT_EDGES {
                             return Err(bad("exact edge limit"));
                         }
                         edges.push((from, to, s));
@@ -457,6 +463,14 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         .collect::<Result<Vec<_>, _>>()?;
     if contours.is_empty() {
         return Err(bad("missing outer contour"));
+    }
+    // Finding the outer contour tests every contour against every other one.
+    let work = contours
+        .len()
+        .checked_mul(points)
+        .ok_or_else(|| bad("outline work limit"))?;
+    if work > MAX_OUTLINE_WORK {
+        return Err(bad("outline work limit"));
     }
     let outer = contours
         .iter()

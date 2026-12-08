@@ -277,3 +277,23 @@ fn exact_cutout_chains() {
     assert!(board.outline.cutouts.iter().any(|c| c.segments.len() == 3));
     assert!(board.outline.cutouts.iter().any(|c| c.segments.len() == 4));
 }
+
+#[test]
+fn too_many_exact_edges_are_refused_quickly() {
+    let base = String::from_utf8(include_bytes!("boards/k10-outline-shapes.xml").to_vec()).unwrap();
+    let lines: String = (0..20_001)
+        .map(|i| {
+            format!(
+                "<Line startX=\"{i}\" startY=\"0\" endX=\"{}\" endY=\"0\"/>",
+                i + 1
+            )
+        })
+        .collect();
+    // The first line of the Edge.Cuts outline, so the added lines are exact outline edges.
+    let anchor = "<Line startX=\"100.0\" startY=\"-100.0\" endX=\"146.0\" endY=\"-100.0\">";
+    let edited = base.replacen(anchor, &format!("{lines}{anchor}"), 1);
+    assert_ne!(edited, base);
+    let start = std::time::Instant::now();
+    assert!(Ipc2581.read(edited.as_bytes()).is_err());
+    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+}
