@@ -501,3 +501,24 @@ fn layers_with_content_are_counted_in_notes() {
     assert!(notes.iter().any(|n| n.contains("declare no feature count")));
     assert!(!notes.iter().any(|n| n.contains("solder mask feature")));
 }
+
+#[test]
+fn hostile_drill_features_are_refused() {
+    let matrix = format!("{STACK_MATRIX}LAYER {{\nROW=7\nCONTEXT=BOARD\nTYPE=DRILL\nNAME=DRILLS\nPOLARITY=POSITIVE\nSTART_NAME=F.CU\nEND_NAME=B.CU\n}}\n");
+    let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
+    t.0.insert(
+        "steps/pcb/layers/drills/tools".into(),
+        b"UNITS=MM\nTOOLS {\nTYPE=VIA\nFINISH_SIZE=0.4\nDRILL_SIZE=0.4\n}\n".to_vec(),
+    );
+    for text in [
+        "UNITS=INCH".to_string(),
+        "F 100001".to_string(),
+        "x".repeat(4097),
+        "$0 r400\nP NaN 0 0 P 0 8 0.0".to_string(),
+        "$0 r400\nP 0 inf 0 P 0 8 0.0".to_string(),
+        "$0 r400\n$0 r400".to_string(),
+    ] {
+        t.0.insert("steps/pcb/layers/drills/features".into(), text.into_bytes());
+        assert!(job.read(&t).is_err());
+    }
+}

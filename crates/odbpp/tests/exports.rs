@@ -366,3 +366,39 @@ fn every_export_reads_a_1_6_mm_board_and_says_what_is_left(
     }
     Ok(())
 }
+
+#[test]
+fn finished_drills_and_spans_match_f3_f4_f7() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::{CopperItem, Hole};
+    for (name, expected) in [
+        ("k10-one-track-arc-via", vec![(140., -120., (0, 1))]),
+        (
+            "k10-via-tenting-spans",
+            vec![
+                (105., -115., (0, 3)),
+                (110., -115., (0, 3)),
+                (115., -115., (0, 3)),
+                (120., -115., (0, 3)),
+                (125., -115., (0, 3)),
+                (130., -115., (0, 1)),
+                (135., -115., (1, 2)),
+            ],
+        ),
+    ] {
+        let out = read(name)?;
+        assert_eq!(out.board.copper.len(), expected.len());
+        for (x, y, span) in expected {
+            assert!(out.board.copper.iter().any(|v| matches!(v, CopperItem::Via { at, drill, layers, .. } if (at.x-x).abs()<0.001 && (at.y-y).abs()<0.001 && (*drill-0.4).abs()<0.001 && *layers==Some(span))));
+        }
+        assert!(!out
+            .notes
+            .iter()
+            .any(|n| n.message.contains("drill feature(s)")));
+    }
+    let out = read("k10-one-thru-hole-pads")?;
+    assert_eq!(out.board.copper.len(), 3);
+    for (x, d, p) in [(120., 1., true), (125., 0.8, true), (130., 2., false)] {
+        assert!(out.board.copper.iter().any(|v| matches!(v, CopperItem::Pad { at, hole: Some(Hole::Round { diameter }), plated, .. } if (at.x-x).abs()<0.001 && (at.y+115.).abs()<0.001 && (*diameter-d).abs()<0.001 && *plated==p)));
+    }
+    Ok(())
+}

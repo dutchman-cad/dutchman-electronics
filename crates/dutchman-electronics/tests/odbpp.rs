@@ -25,7 +25,9 @@ fn text(out: &Output) -> String {
 }
 
 fn scratch(name: &str) -> Result<PathBuf> {
-    let dir = std::env::temp_dir().join(format!("odbpp-cli-{}-{name}", std::process::id()));
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.lane")
+        .join(format!("odbpp-cli-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
@@ -176,7 +178,7 @@ fn a_job_folder_is_read_into_a_board_package() -> Result<()> {
         "{notes:?}"
     );
     assert!(
-        notes.iter().any(|n| n.contains("drill feature(s)")),
+        notes.iter().any(|n| n.contains("finished hole sizes")),
         "{notes:?}"
     );
     // The four-layer export reads with its four copper layers in the stack.
@@ -383,5 +385,19 @@ fn a_zip_of_a_job_is_detected_and_its_layers_listed() -> Result<()> {
     std::fs::write(&other, stored_zip(&[("notes.txt", b"hello".to_vec())])?)?;
     let out = command(&["detect", &other.to_string_lossy()])?;
     assert_eq!(text(&out).lines().next(), Some("no (none)"));
+    Ok(())
+}
+
+#[test]
+fn drill_holes_reach_the_step_and_manifest() -> Result<()> {
+    let out_dir = scratch("drills")?;
+    let (ok, v, stderr) = read_json(&board("k10-one-thru-hole-pads"), &out_dir)?;
+    assert!(ok, "{stderr}");
+    assert!(v.to_string().contains("plating"), "{v}");
+    assert!(std::fs::metadata(out_dir.join("plating.step"))?.len() > 0);
+    let step = std::fs::read_to_string(out_dir.join("board.step"))?;
+    // Round drill walls are cylinders; the rectangular outline has none.
+    assert!(step.matches("CYLINDRICAL_SURFACE").count() >= 3);
+    assert!(!notes_of(&v).iter().any(|n| n.contains("were not cut")));
     Ok(())
 }

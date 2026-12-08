@@ -173,3 +173,29 @@ out. Everything else is a counted note: the declared feature records per kind of
 solder mask, solder paste, silkscreen, component, drill, documentation), the `eda/data` and
 netlist files that exist, the unused stack attributes, and the unused keys and blocks of
 `misc/info` and `matrix/matrix`. A matrix with a layer of non-positive polarity gets a warning.
+
+## Drills (step 4)
+
+- Compared with `k10-empty-outline/matrix/matrix` (no drill row),
+  `k10-one-track-arc-via/matrix/matrix` adds a `TYPE=DRILL` row with
+  `START_NAME=F.CU`, `END_NAME=B.CU`. Its `steps/pcb/layers/drill_plated_f.cu-b.cu/features`
+  has `$0 r400.0` and a positive pad at (140,-120), matching the source's 0.4 mm drill.
+- That layer's `tools` has a `TOOLS` block with `NUM=1`, `TYPE=VIA`, `TYPE2=STANDARD`,
+  zero tolerances, empty BIT, and equal `FINISH_SIZE=0.40`, `DRILL_SIZE=0.40`.
+  We match round symbol diameter (in thousandths of mm) to a unique finished tool size;
+  we do not infer a symbol-to-tool index relationship. We use finished sizes, which equal
+  the hole diameters our IPC-2581 reader reads for these boards; unequal sizes are unmeasured and refused.
+- `k10-via-tenting-spans/matrix/matrix` and `steps/pcb/layers/drill_plated_*/features`
+  separate five through hits (x=105 through 125, y=-115), one F.CU–IN1.CU hit at x=130,
+  and one IN1.CU–IN2.CU hit at x=135. All three `tools` files use VIA and 0.40 mm.
+- `k10-one-thru-hole-pads/steps/pcb/layers/drill_plated_f.cu-b.cu/{features,tools}`
+  pairs round symbols 1000 and 800 with PLATED tools of 1.0 and 0.80 mm, at (120,-115)
+  and (125,-115). The neighboring `drill_non-plated_f.cu-b.cu/{features,tools}` uses
+  NON_PLATED, 2.0 mm, at (130,-115). Their matrix rows both span F.CU–B.CU.
+- In those features, `@0 .drill` and hit suffixes `;0=0`, `;0=1`, `;0=2` correlate with
+  plated, nonplated and via tools respectively. We use tool types for classification.
+  Via files also carry `.geometry` strings; we do not infer copper pad dimensions from them.
+  Drill layer `attrlist` files are empty. No slots were observed in these fixtures.
+- We preserve holes as round pads and vias in the neutral model. Copper pad diameters and
+  ownership await copper matching; placeholders equal the hole diameter and receive a note.
+  Tenting remains unknown. Unsupported drill feature records receive counted notes.

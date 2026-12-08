@@ -1,6 +1,6 @@
 # ODB++ reader plan
 
-Steps 1 and 2 are done; the later steps are not. We follow the shape of the IPC-2581 reader
+Steps 1, 2 and 4 are done; the other steps are not. We follow the shape of the IPC-2581 reader
 ([its plan](../ipc2581/plan.md)): a new crate `crates/odbpp` that depends only on
 `board-model`, learns only from our own exports ([sources](sources.md)), and is tested
 against the [fixtures](fixtures.md) within 0.001 mm.
@@ -22,7 +22,7 @@ number of files, their sizes, line lengths and every count; refuse paths that le
    folder or ZIP; copper, drills, parts, silkscreen and mask are counted notes.
 3. **Copper.** Lines, arcs, pads by symbol, surfaces (saved fill) per copper layer (F3, F5,
    F7, F8), with net names where the export gives them.
-4. **Drills and vias.** Drill layers and their tools, plating and spans (F3, F4, F7).
+4. **Drills and vias (done).** Drill layers and their tools, plating and spans (F3, F4, F7).
 5. **Parts.** Components at their placements with pad ownership and BOM values (F5, F6, F11).
 6. **Silkscreen and text.** (F9)
 7. **Mask and tenting.** (F4, F5, F7)
