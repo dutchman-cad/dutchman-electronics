@@ -416,18 +416,23 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         out.board.outline.outer = Contour {
             segments: outer.iter().map(segment).collect::<Result<_, _>>()?,
         };
+        let (mut panels, mut pieces) = (0usize, 0usize);
         for c in contours {
             if c.iter().all(|e| inside(e.a, &outer)) {
                 out.board.outline.cutouts.push(Contour {
                     segments: c.iter().map(segment).collect::<Result<_, _>>()?,
                 });
             } else {
-                note(
-                    &mut out.notes,
-                    Severity::Dropped,
-                    format!("{} pieces in a separate panel contour", c.len()),
-                );
+                panels += 1;
+                pieces = pieces.saturating_add(c.len());
             }
+        }
+        if panels > 0 {
+            note(
+                &mut out.notes,
+                Severity::Dropped,
+                format!("{panels} separate panel contours ({pieces} pieces) left out; we keep the largest contour"),
+            );
         }
     }
     let mut thickness = 0.0;
