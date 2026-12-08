@@ -94,7 +94,7 @@ F8 (`k10-one-zone.xml`) has saved fill under Contour/Polygon. The via
 clearance is connected to the outer perimeter by a narrow slit in that saved
 polygon; it is not a separate Cutout. We preserve that polygon instead of
 substituting the rectangular zone boundary or inventing a circular cutout.
-We leave tenting unknown pending mask interpretation. Dictionary polygon pads retain the exported straight segments; no arc is fitted to tessellation.
+Dictionary polygon pads retain the exported straight segments; no arc is fitted to tessellation.
 
 ## Reference validation follow-up
 
@@ -172,8 +172,7 @@ Package Outline is a separate documentation feature and remains omitted.
 F4/F5/F7 mask LayerFeature pads use the same dictionary shapes and board-space
 locations as copper pads. We retain explicit contours; no expansion is guessed.
 Via tenting is determined by mask-pad presence at its exported center on each
-side. Paste and coating remain counted omissions. Acceptance validation of this
-implementation remains pending; documentation layers are not promoted to silk.
+side. Paste and coating remain counted omissions. Documentation layers are not promoted to silk.
 
 F4 explicit mask openings are top (115,-115), (125,-115), bottom
 (115,-115), (120,-115). Thus its seven vias, ordered by increasing X,
