@@ -1,0 +1,6 @@
+H optimize n staggered n
+$1 SIG
+#
+#Netlist points
+#
+1 0.40 125.0 -115.0 B e c staggered 0 0 0 v
