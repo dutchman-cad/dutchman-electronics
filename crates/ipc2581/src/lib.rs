@@ -387,8 +387,19 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                     used = true;
                 }
                 if a.contains_key("net") {
-                    let n = dropped.entry("net assignments".into()).or_default();
+                    let n = dropped.entry("net assignments on pads/regions and electrical grouping".into()).or_default();
                     *n = n.checked_add(1).ok_or_else(|| bad("count overflow"))?;
+                }
+                if matches!(name.as_str(), "PadStackDef" | "PadstackHoleDef" | "PadstackPadDef" | "Hole" | "Span")
+                    || (path.iter().any(|p| p == "PadStackDef") && matches!(name.as_str(), "Location" | "StandardPrimitiveRef" | "UserPrimitiveRef"))
+                    || (name == "LayerFeature" && feature_kind == "CONDUCTOR")
+                {
+                    used = true;
+                }
+                for key in ["plusTol", "minusTol"] {
+                    if a.get(key).is_some_and(|v| v.parse::<f64>().is_ok_and(|n| n != 0.0)) {
+                        *dropped.entry(format!("hole tolerances ({key})")).or_default() += 1;
+                    }
                 }
                 // These bookkeeping records have been checked in our exports; see format-notes.
                 if matches!(
@@ -453,7 +464,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                     let n = if category.is_empty() {
                         unknown.entry(name.clone()).or_default()
                     } else {
-                        dropped.entry(category.into()).or_default()
+                        dropped.entry(if matches!(category, "copper features" | "pads and padstacks" | "drills and holes") { format!("{category} ({name})") } else { category.into() }).or_default()
                     };
                     *n = n.checked_add(1).ok_or_else(|| bad("count overflow"))?;
                 }

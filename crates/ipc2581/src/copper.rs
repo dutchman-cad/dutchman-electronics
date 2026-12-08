@@ -21,12 +21,16 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     let mut r = Reader::from_reader(bytes);
     let mut path = Vec::<String>::new();
     let mut shapes = BTreeMap::<String, (PadShape, f64, f64)>::new();
+    let mut polygons = BTreeMap::new();
+    let mut primitive_points = Vec::new();
+    let mut losses = BTreeMap::<String, usize>::new();
     let mut ids = std::collections::BTreeSet::new();
     let mut entry = String::new();
     let mut stacks = BTreeMap::<String, Option<(f64, String)>>::new();
     let mut stack = String::new();
     let mut layer = None;
     let mut layer_name = String::new();
+    let mut negative_layers = std::collections::BTreeSet::new();
     let mut declared_layer = String::new();
     let mut spans = BTreeMap::<String, (String, String)>::new();
     let mut net = None;
@@ -82,6 +86,10 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         };
                         shapes.insert(entry.clone(), (shape, x, y));
                     }
+                    "PolyBegin" | "PolyStepSegment" if path.iter().any(|p| p == "EntryUser" || p == "EntryStandard") => {
+                        if primitive_points.len() >= 400_000 { return Err(bad("primitive point limit")); }
+                        primitive_points.push(point(&a, "x", "y")?);
+                    }
                     "PadStackDef" => {
                         stack = get(&a, "name")?.into();
                         if stacks.len() >= 100_000 || stacks.insert(stack.clone(), None).is_some() {
@@ -97,7 +105,8 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     "Layer" => {
                         declared_layer = get(&a, "name")?.into();
                         if a.get("polarity").is_some_and(|p| p != "POSITIVE") {
-                            return Err(ReadError::NotYet("negative layer polarity".into()));
+                            *losses.entry("negative polarity (Layer)".into()).or_default() += 1;
+                            negative_layers.insert(declared_layer.clone());
                         }
                     }
                     "Span" => {
@@ -115,10 +124,12 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             .position(|l| l.name == layer_name && l.kind == LayerKind::Copper);
                     }
                     "Set" => {
+                        if negative_layers.contains(&layer_name) { layer = None; }
                         net = a.get("net").cloned();
                         geometry = a.get("geometry").cloned().unwrap_or_default();
                         if a.get("polarity").is_some_and(|p| p != "POSITIVE") {
-                            return Err(ReadError::NotYet("negative feature polarity".into()));
+                            *losses.entry("negative polarity (Set)".into()).or_default() += 1;
+                            layer = None;
                         }
                     }
                     "Pad" if layer.is_some() => {
@@ -149,7 +160,9 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         let (kind, b) = line.take().ok_or_else(|| bad("missing line"))?;
                         let width = size(&a, "lineWidth")?;
                         if a.get("lineEnd").is_some_and(|s| s != "ROUND") {
-                            return Err(ReadError::NotYet("non-round copper line ends".into()));
+                            *losses.entry(format!("line ends ({})", get(&a, "lineEnd")?)).or_default() += 1;
+                            if !empty { path.push(name); }
+                            continue;
                         }
                         let from = point(&b, "startX", "startY")?;
                         let to = point(&b, "endX", "endY")?;
@@ -224,6 +237,12 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             }
             Event::End(e) => {
                 match e.name().as_ref() {
+                    b"EntryUser" | b"EntryStandard" => {
+                        if !primitive_points.is_empty() {
+                            polygons.insert(entry.clone(), polygon(&primitive_points)?);
+                            primitive_points.clear();
+                        }
+                    }
                     b"Pad" => {
                         if let Some(p) = pad.take() {
                             if pads.len() >= 20_000 {
@@ -266,12 +285,22 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
         let stack = stacks
             .get(&p.stack)
             .ok_or_else(|| bad(format!("unresolved padstack {}", p.stack)))?;
-        let (shape, x, y) = shapes
-            .get(&p.shape)
-            .cloned()
-            .ok_or_else(|| bad(format!("unresolved pad shape {}", p.shape)))?;
         let key = (p.stack.clone(), p.at.x.to_bits(), p.at.y.to_bits());
         let hole = holes.get(&key);
+        if let Some(contour) = polygons.get(&p.shape) {
+            let turn = p.rotation.to_radians();
+            let transform = |q: Point| Point { x: p.at.x + q.x * turn.cos() - q.y * turn.sin(), y: p.at.y + q.x * turn.sin() + q.y * turn.cos() };
+            let mut contour = contour.clone();
+            for segment in &mut contour.segments {
+                if let Segment::Line { from, to } = segment { *from = transform(*from); *to = transform(*to); }
+            }
+            out.board.copper.push(CopperItem::PolygonPad { inner: Vec::new(), layer, at: p.at, shapes: vec![contour], bottom: None, hole: hole.map(|(d, _, _)| Hole::Round { diameter: *d }), plated: hole.is_some_and(|(_, s, _)| s == "PLATED"), owner: None, tented: [None; 2], mask_expansion: [None; 2] });
+            continue;
+        }
+        let Some((shape, x, y)) = shapes.get(&p.shape).cloned() else {
+            *losses.entry(format!("unsupported pad shape ({})", p.shape)).or_default() += 1;
+            continue;
+        };
         if stack.as_ref().is_some_and(|(_, s)| s == "VIA") {
             if !emitted.insert(key.clone()) {
                 continue;
@@ -301,6 +330,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             });
             vias += 1;
         } else {
+            emitted.insert(key);
             out.board.copper.push(CopperItem::Pad {
                 inner: Vec::new(),
                 layer,
@@ -318,8 +348,8 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             });
         }
     }
-    for ((_, x, y), (d, status, _)) in holes {
-        if status == "NONPLATED" {
+    for ((stack, x, y), (d, status, _)) in holes {
+        if status == "NONPLATED" && !emitted.contains(&(stack, x, y)) {
             let layer = out
                 .board
                 .layers
@@ -346,6 +376,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             });
         }
     }
+    for (kind, count) in losses { out.notes.push(Note { severity: Severity::Dropped, message: format!("{count} {kind} not read") }); }
     if vias > 0 {
         out.notes.push(Note {
             severity: Severity::Dropped,

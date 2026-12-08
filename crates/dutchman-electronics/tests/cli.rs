@@ -2712,3 +2712,23 @@ fn ipc2581_info_and_read() -> Result<(), Box<dyn std::error::Error>> {
     assert!(!step?.is_empty());
     Ok(())
 }
+
+#[cfg(feature = "ipc2581")]
+#[test]
+fn ipc2581_copper_commands() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (file, vias) in [("k10-one-track-arc-via.xml", 1), ("k10-via-tenting-spans.xml", 7)] {
+        let board = root.join("crates/ipc2581/tests/boards").join(file);
+        let out = root.join(".lane").join(format!("ipc-copper-{}-{vias}", std::process::id()));
+        let (ok, reply) = run(&["read", &board.to_string_lossy(), "--out", &out.to_string_lossy(), "--json"])?;
+        let _ = std::fs::remove_dir_all(&out);
+        assert!(ok, "{reply}");
+        let overlays = reply["overlays"].as_array().ok_or("no overlays")?;
+        assert!(overlays.iter().any(|o| o["name"] == "Copper top"));
+        assert!(reply.to_string().contains("Plating"), "{reply}");
+        // Each surface-reaching drill is retained as an opening in the copper.
+        let copper = overlays.iter().find(|o| o["name"] == "Copper top").ok_or("no copper")?;
+        assert!(!copper["areas"].as_array().ok_or("no copper areas")?.is_empty());
+    }
+    Ok(())
+}

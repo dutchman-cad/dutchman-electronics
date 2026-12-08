@@ -567,3 +567,86 @@ fn measured_smd_pads_and_placement_counts() {
         );
     }
 }
+
+#[test]
+fn through_pads_and_saved_fill() {
+    use board_model::{CopperItem, Hole, PadShape};
+    let b = Ipc2581.read(include_bytes!("boards/k10-one-thru-hole-pads.xml")).unwrap().board;
+    assert_eq!(b.copper.len(), 5);
+    for layer in b.layers.iter().enumerate().filter(|(_, l)| l.kind == LayerKind::Copper).map(|(i, _)| i) {
+        for (x, shape, sx, sy, drill) in [(120., PadShape::Round, 1.8, 1.8, 1.), (125., PadShape::Oval, 2., 1.4, 0.8)] {
+            let pads: Vec<_> = b.copper.iter().filter(|c| matches!(c, CopperItem::Pad {layer: l, at, ..} if *l == layer && (at.x-x).abs()<0.001)).collect();
+            assert_eq!(pads.len(), 1);
+            if let CopperItem::Pad { at, shape: s, size_x, size_y, hole: Some(Hole::Round {diameter}), plated, .. } = pads[0] {
+                close(at.y, -115.); assert_eq!(*s, shape); close(*size_x, sx); close(*size_y, sy); close(*diameter, drill); assert!(*plated);
+            } else { panic!("missing drilled pad"); }
+        }
+    }
+    assert_eq!(b.copper.iter().filter(|c| matches!(c, CopperItem::Pad {at, size_x, size_y, hole: Some(Hole::Round {diameter}), plated: false, ..} if (at.x-130.).abs()<0.001 && (at.y+115.).abs()<0.001 && (*size_x-2.).abs()<0.001 && (*size_y-2.).abs()<0.001 && (*diameter-2.).abs()<0.001)).count(), 1);
+    let b = Ipc2581.read(include_bytes!("boards/k10-one-zone.xml")).unwrap().board;
+    assert_eq!(b.copper.len(), 2);
+    let contour = b.copper.iter().find_map(|c| if let CopperItem::Region {layer, contour, ..} = c { assert_eq!(b.layers[*layer].name, "F.Cu"); Some(contour) } else {None}).unwrap();
+    let mut clearance = 0;
+    for s in &contour.segments {
+        if let Segment::Line {from, ..} = s {
+            assert!((105.0..=145.0).contains(&from.x)); assert!((-125.0..=-105.0).contains(&from.y));
+            let radius = (from.x-125.).hypot(from.y+115.);
+            if radius < 1. { assert!((radius-0.9).abs()<0.005); clearance += 1; }
+        }
+    }
+    assert!(clearance > 20);
+    assert!(b.copper.iter().any(|c| matches!(c, CopperItem::Via {at, diameter, drill, ..} if (at.x-125.).abs()<0.001 && (at.y+115.).abs()<0.001 && (*diameter-0.8).abs()<0.001 && (*drill-0.4).abs()<0.001)));
+}
+
+#[test]
+fn honest_copper_notes() {
+    for bytes in [include_bytes!("boards/k10-one-track-arc-via.xml").as_slice(), include_bytes!("boards/k10-via-tenting-spans.xml").as_slice(), include_bytes!("boards/k10-one-resistor.xml").as_slice(), include_bytes!("boards/k10-one-thru-hole-pads.xml").as_slice(), include_bytes!("boards/k10-one-zone.xml").as_slice()] {
+        let out = Ipc2581.read(bytes).unwrap();
+        for n in out.notes { assert!(!n.message.contains("copper features"), "{}", n.message); assert!(!n.message.contains("pads and padstacks"), "{}", n.message); assert!(!n.message.contains("drills and holes"), "{}", n.message); }
+    }
+}
+
+#[test]
+fn polygon_primitive_pad() {
+    use board_model::CopperItem;
+    let base = include_str!("boards/k10-one-resistor.xml");
+    let xml = base.replace("<RectCenter width=\"0.90\" height=\"0.950\"/>", "<Contour><Polygon><PolyBegin x='0' y='0'/><PolyStepSegment x='1' y='0'/><PolyStepSegment x='0' y='1'/><PolyStepSegment x='0' y='0'/></Polygon></Contour>");
+    assert_ne!(xml, base);
+    let b = Ipc2581.read(xml.as_bytes()).unwrap().board;
+    assert_eq!(b.copper.iter().filter(|c| matches!(c, CopperItem::PolygonPad {shapes, ..} if shapes[0].segments.len()==3)).count(), 2);
+}
+
+#[test]
+fn every_export_copper_counts_by_layer() {
+    use board_model::CopperItem;
+    for (file, expected) in [
+        ("k10-empty-outline.xml", vec![0,0]),
+        ("k10-four-layer-stackup.xml", vec![0,0,0,0]),
+        ("k10-model-placements.xml", vec![4,4]),
+        ("k10-one-bottom-resistor.xml", vec![0,2]),
+        ("k10-one-resistor.xml", vec![2,0]),
+        ("k10-one-thru-hole-pads.xml", vec![3,2]),
+        ("k10-one-track-arc-via.xml", vec![3,2]),
+        ("k10-one-zone.xml", vec![2,1]),
+        ("k10-outline-shapes.xml", vec![0,0]),
+        ("k10-silkscreen.xml", vec![0,0]),
+        ("k10-via-tenting-spans.xml", vec![6,7,6,5]),
+    ] {
+        let bytes = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boards").join(file)).unwrap();
+        let b = Ipc2581.read(&bytes).unwrap().board;
+        let counts: Vec<_> = b.layers.iter().enumerate().filter(|(_,l)| l.kind == LayerKind::Copper).map(|(i,_)| b.copper.iter().filter(|c| match c {
+            CopperItem::Track {layer,..} | CopperItem::TrackArc {layer,..} | CopperItem::Pad {layer,..} | CopperItem::PolygonPad {layer,..} | CopperItem::Region {layer,..} => *layer==i,
+            CopperItem::Via {layers: Some((a,z)),..} => (*a..=*z).contains(&i),
+            CopperItem::Via {layers: None,..} => true,
+        }).count()).collect();
+        assert_eq!(counts, expected, "{file}");
+    }
+}
+
+#[test]
+fn unsupported_shape_is_counted() {
+    let base = include_str!("boards/k10-one-resistor.xml");
+    let xml = base.replace("<RectCenter width=\"0.90\" height=\"0.950\"/>", "<UnmeasuredPad/>");
+    let out = Ipc2581.read(xml.as_bytes()).unwrap();
+    assert!(out.notes.iter().any(|n| n.message == "2 unsupported pad shape (RECT_1) not read"));
+}

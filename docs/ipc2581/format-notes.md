@@ -46,12 +46,10 @@ keeps its declared purpose in lowercase. Only copper has stack positions.
 Copper follows stack sequence rather than alphabetical layer names.
 
 Omitted elements are counted by design category, including descendants, not
-as an asserted number of physical objects: material properties (F1/F10),
-copper features (F3/F8), pads and padstacks (F4/F7), holes (F3/F4), parts and
-packages and BOM/sourcing references (F5/F6/F11), drawing and mask features
-(F9/F7), reusable graphic definitions (F1/F2), and design metadata (F1).
-Set net attributes in F3/F5/F7 are counted as omitted net assignments.
-Unknown elements produce one counted note containing all their names.
+as an asserted number of physical objects. Read copper and round drills do not
+produce blanket omissions. Parts/packages, BOM/sourcing, drawing/mask features,
+material properties and electrical grouping remain counted. Unknown elements
+produce a counted note containing their names.
 
 The following bookkeeping was inspected in F1 and compared with F2/F10:
 
@@ -96,8 +94,7 @@ F8 (`k10-one-zone.xml`) has saved fill under Contour/Polygon. The via
 clearance is connected to the outer perimeter by a narrow slit in that saved
 polygon; it is not a separate Cutout. We preserve that polygon instead of
 substituting the rectangular zone boundary or inventing a circular cutout.
-We leave tenting unknown pending mask interpretation. Unsupported dictionary
-reference graphs and polygon pads still need acceptance work.
+We leave tenting unknown pending mask interpretation. Dictionary polygon pads retain the exported straight segments; no arc is fitted to tessellation.
 
 ## Reference validation follow-up
 
@@ -114,3 +111,23 @@ rejects cycles without recursive calls. Cycle and forward-order tests are
 synthetic hostile-input variations of our CC0 exports, not evidence that an
 export uses nested primitive definitions. Via span order is checked against the
 physical copper order established by F4's stack.
+
+## Final copper acceptance observations
+
+All eleven dictionaries were inspected. F2 and F9 contain UPOLY_1, a
+UserSpecial/Contour/Polygon with PolyBegin and PolyStepSegment records. These
+are straight closed contours; none contains a polygon arc record. Pad uses of
+this representation become PolygonPad contours transformed by location and
+rotation. No unobserved polygon-arc syntax is inferred.
+
+F7 plated holes join to pads at (120,-115) and (125,-115), on both copper
+faces. The free nonplated 2 mm hole is at (130,-115). F8's SIG via is at
+(125,-115); saved fill remains inside (105,-125)–(145,-105). Its clearance
+vertices approximate radius 0.9 mm within 0.005 mm, the acceptance tolerance
+for this exported tessellation (not a general format precision).
+
+Read copper, padstack and round-hole records no longer generate blanket loss
+notes. Loss counts name unsupported elements or shapes; nonzero plus/minus
+tolerances are counted separately. Electrical grouping remains a loss even
+where track and arc net names are retained. Counts describe exported records,
+not necessarily distinct physical objects.
