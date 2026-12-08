@@ -365,23 +365,22 @@ pub(crate) mod tests {
             open(&long, 10, 4096).unwrap().entries[0].name,
             "folder/file"
         );
-        for kind in [b'x', b'g'] {
+        for kind in *b"xg" {
+            // A record's length counts the whole record: its own digits, the space, the
+            // keyword, the value and the newline. "path=folder/file" gives 20.
             let bytes = tar(&[
                 ("pax", b"20 path=folder/file\n", kind),
-                ("short", b"abc", b'0'),
-            ]);
-            // Record lengths count their own decimal prefix.
-            let mut bytes = bytes;
-            bytes[512..514].copy_from_slice(b"20");
-            assert!(open(&bytes, 10, 4096).is_err());
-            let bytes = tar(&[
-                ("pax", b"19 path=folder/file\n", kind),
                 ("short", b"abc", b'0'),
             ]);
             assert_eq!(
                 open(&bytes, 10, 4096).unwrap().entries[0].name,
                 "folder/file"
             );
+            let short = tar(&[
+                ("pax", b"19 path=folder/file\n", kind),
+                ("short", b"abc", b'0'),
+            ]);
+            assert!(open(&short, 10, 4096).is_err());
         }
     }
 }
