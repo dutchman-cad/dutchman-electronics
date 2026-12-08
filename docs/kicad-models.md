@@ -42,6 +42,12 @@ KiCad's model library. For example, a board in `boards/controller.kicad_pcb`
 can share `3dmodels/Connector.3dshapes/socket.step` beside
 `controller.kicad_pro` in the parent folder.
 
+A link that starts with `kicad-embed://` names a model the board holds. We look in
+the footprint's own `embedded_files` list first, then the board's, and use the
+unpacked file as the body (`model_source` `embedded`) with no search. A name that is in
+neither list stays an unresolved link with a warning; data that cannot be unpacked gets a
+warning and the link is searched like any other. All embedded files share a 256 MiB unpacking limit.
+
 A `.wrl`, `.wrz` or `.stl` link uses a same-name `.step` or `.stp` file; meshes are not
 imported. Each candidate must start with `ISO-10303-21` after an optional UTF-8
 BOM and whitespace; rejected files get an Info note and lookup continues.

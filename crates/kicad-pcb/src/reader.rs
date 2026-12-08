@@ -13,10 +13,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use board_model::{
-    Board, Contour, CopperItem, EmbeddedFont, Graphic, Hole, HorizontalAnchor, Layer, LayerKind,
-    MaskOpening, ModelRef, ModelSource, Note, PadShape, Placement, Point, ReadOutcome, Segment,
-    Severity, Side, StackPosition, Text, TextAnchor, TextFont, Variant, VariantValue,
-    VerticalAnchor, KICAD_LINE_PITCH,
+    Board, Contour, CopperItem, EmbeddedFont, EmbeddedModel, Graphic, Hole, HorizontalAnchor,
+    Layer, LayerKind, MaskOpening, ModelRef, ModelSource, Note, PadShape, Placement, Point,
+    ReadOutcome, Segment, Severity, Side, StackPosition, Text, TextAnchor, TextFont, Variant,
+    VariantValue, VerticalAnchor, KICAD_LINE_PITCH,
 };
 
 use crate::geom::{arc_through, circle_segment, place, pts_contour, split_fill, Frame};
@@ -244,6 +244,11 @@ struct Reader {
     embedded: Vec<crate::fonts::Embedded>,
     fonts_used: Vec<EmbeddedFont>,
     fonts_unused: Vec<bool>,
+    /// The 3D models the board's own `embedded_files` list holds, what is left of the unpacking
+    /// budget, and the models footprints linked to (each once, by id).
+    board_models: Vec<crate::embedded_models::File>,
+    model_budget: usize,
+    models_used: Vec<EmbeddedModel>,
     /// Each footprint's fields as stored, for the text variables.
     fields: Vec<Fields>,
     /// For each text in `texts`: its stored string, the footprint it belongs to (an index into
@@ -1791,18 +1796,27 @@ impl Reader {
             .next()
             .and_then(|first| first.args().first())
             .and_then(|a| a.text());
+        let mut local_notes = Vec::new();
+        let local_models =
+            crate::embedded_models::read(fp, &mut self.model_budget, &mut local_notes);
+        for n in local_notes {
+            self.tally.add(n.severity, n.message);
+        }
+        let footprint_index = self.components.len();
         let mut models = Vec::new();
         for m in fp.children("model") {
-            if let Some(file) = first_model_file {
+            if let Some(file) =
+                first_model_file.filter(|f| !f.starts_with(crate::embedded_models::PREFIX))
+            {
                 self.tally.add(
                     Severity::Info,
                     format!("3D model file(s) named by the board, not stored in it: first {file}"),
                 );
             }
             if hidden(m) {
-                let _ = self.model(m);
+                let _ = self.model(m, &local_models, footprint_index);
             } else if models.len() < 64 {
-                if let Some(model) = self.model(m) {
+                if let Some(model) = self.model(m, &local_models, footprint_index) {
                     models.push(model);
                 }
             } else {
@@ -1890,7 +1904,12 @@ impl Reader {
         }
     }
 
-    fn model(&mut self, m: &Node) -> Option<ModelRef> {
+    fn model(
+        &mut self,
+        m: &Node,
+        local: &[crate::embedded_models::File],
+        footprint_index: usize,
+    ) -> Option<ModelRef> {
         if m.has_flag("hide") || m.is_yes("hide") {
             self.tally.add(
                 Severity::Info,
@@ -1938,18 +1957,61 @@ impl Reader {
                 "non-uniform 3D model scale(s) were not applied (placements must stay rigid)",
             );
         }
+        let source = match file.strip_prefix(crate::embedded_models::PREFIX) {
+            Some(wanted) => {
+                let found = self.embedded_model(wanted, local, footprint_index);
+                if found.is_none() {
+                    self.tally.add(
+                        Severity::Warning,
+                        format!(
+                            "the embedded 3D model {wanted} is not in the board's embedded files"
+                        ),
+                    );
+                }
+                found
+            }
+            None => None,
+        }
+        .unwrap_or(ModelSource::External {
+            file,
+            checksum: None,
+        });
         Some(ModelRef {
             scale,
             opacity,
             name,
-            source: ModelSource::External {
-                file,
-                checksum: None,
-            },
+            source,
             offset,
             rotation_deg,
             color: None,
         })
+    }
+
+    /// The model a `kicad-embed://` link names, from the footprint's own list first and then the
+    /// board's. A footprint's model gets an id of its own, since two footprints may hold
+    /// different files under one name. `None` (with a note) when no list holds it.
+    fn embedded_model(
+        &mut self,
+        wanted: &str,
+        local: &[crate::embedded_models::File],
+        footprint_index: usize,
+    ) -> Option<ModelSource> {
+        let (id, file) = match local.iter().find(|f| f.name == wanted) {
+            Some(f) => (format!("fp{footprint_index}:{wanted}"), f),
+            None => (
+                format!("board:{wanted}"),
+                self.board_models.iter().find(|f| f.name == wanted)?,
+            ),
+        };
+        if !self.models_used.iter().any(|m| m.id == id) {
+            let step = file.data.clone();
+            self.models_used.push(EmbeddedModel {
+                id: id.clone(),
+                name: wanted.to_string(),
+                step,
+            });
+        }
+        Some(ModelSource::Embedded { id })
     }
 
     /// The contours of a custom pad, in the pad's frame: its anchor (a rectangle of the pad's
@@ -2924,6 +2986,9 @@ pub fn read(
             .and_then(|s| s.child("tenting"))
             .map(tenting_sides),
         fonts_unused: Vec::new(),
+        board_models: Vec::new(),
+        model_budget: crate::embedded_models::MAX_TOTAL,
+        models_used: Vec::new(),
         fonts_used: Vec::new(),
         embedded: Vec::new(),
         fields: Vec::new(),
@@ -2936,6 +3001,7 @@ pub fn read(
     let mut font_notes = Vec::new();
     r.embedded = crate::fonts::read(root, &mut font_notes);
     r.fonts_unused = vec![true; r.embedded.len()];
+    r.board_models = crate::embedded_models::read(root, &mut r.model_budget, &mut font_notes);
     for n in font_notes {
         r.tally.add(n.severity, n.message);
     }
@@ -3148,7 +3214,7 @@ pub fn read(
             solder_mask_expansion: mask_expansion,
         },
         notes,
-        models: Vec::new(),
+        models: r.models_used,
         fonts: r.fonts_used,
     })
 }

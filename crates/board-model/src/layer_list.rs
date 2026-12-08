@@ -6,6 +6,7 @@
 use crate::{Layer, LayerKind, LayerPurpose, Side};
 
 /// What the reader draws a layer as when no layer mapping is given.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DrawnAs {
     /// Copper (or an internal plane) of the stack, numbered from 1 at the top as `copper-N` in a
@@ -52,6 +53,7 @@ impl DrawnAs {
 }
 
 /// How many objects lie on a layer, counted without reading their geometry.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LayerCounts {
     /// Straight lines and tracks (and outlines drawn as lines).
@@ -84,6 +86,7 @@ impl LayerCounts {
 }
 
 /// One layer the file defines.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayerListing {
     /// The name exactly as `--layer NAME=ROLE` takes it.

@@ -86,3 +86,7 @@ dimensions or usable body. Standard replacement bodies remain available by
 recognized placed pads/package under the command's default `--bodies standard`.
 Cloud bodies, binary boards and Fusion-specific exports remain unsupported or
 untested; completing the plan does not establish their support.
+
+The [CAM cross-check status](../eagle/crosscheck.md) records the blocked reference
+inventory and incomplete comparison work. We have no new measured bounds from
+those references; the unmeasured qualifications above still apply.

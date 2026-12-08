@@ -19,3 +19,8 @@ serde_json = "1"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+# Hashes externally supplied pinned CAM files; already used by the command crate.
+# MIT or Apache-2.0. No production dependency or new package is introduced.
+sha2 = "0.10"
