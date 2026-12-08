@@ -409,7 +409,7 @@ file.kicad_pro`; `--param NAME=VALUE` wins over both (KiCad's names are case-sen
 are filled in up to 8 deep; a name nothing defines stays as typed, with a warning (the table in
 `crates/kicad-pcb/tests/boards/k10-text-vars.README.txt` shows each case).
 
-New here? Read [CONTRIBUTING.md](CONTRIBUTING.md). Using automated tooling? Point it at [AGENTS.md](AGENTS.md) first.
+New here? Read [CONTRIBUTING.md](CONTRIBUTING.md). Working with an AI? Point it at [AGENTS.md](AGENTS.md) first.
 
 ## License
 
