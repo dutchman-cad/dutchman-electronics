@@ -441,17 +441,18 @@ fn copper_is_in_the_manifest_overlays() -> Result<()> {
     let (areas, bounds) = overlay_box(&v, "Copper top")?;
     assert_eq!(areas, 2);
     assert_box(bounds, [123.75, -115.475, 126.25, -114.525]);
-    // The top track and arc: from x = 110 - 0.25 to the arc's end at 135 + 0.15.
+    // The top track and arc: from x = 110 - 0.25 to the via ring's edge at 140 + 0.4, which the
+    // via (diameter 0.8 at (140,-120)) now adds on both sides.
     let (ok, v, stderr) = read_json(&board("k10-one-track-arc-via"), &out_dir)?;
     assert!(ok, "{stderr}");
     let (_, top) = overlay_box(&v, "Copper top")?;
     assert!(
-        (top[0] - 109.75).abs() < 0.01 && (top[2] - 135.15).abs() < 0.01,
+        (top[0] - 109.75).abs() < 0.01 && (top[2] - 140.4).abs() < 0.01,
         "{top:?}"
     );
     let (_, bottom) = overlay_box(&v, "Copper bottom")?;
     assert!(
-        (bottom[0] - 109.8).abs() < 0.01 && (bottom[2] - 130.2).abs() < 0.01,
+        (bottom[0] - 109.8).abs() < 0.01 && (bottom[2] - 140.4).abs() < 0.01,
         "{bottom:?}"
     );
     // The saved pour of F8, 105 to 145 across, with the clearance cut around the via.
