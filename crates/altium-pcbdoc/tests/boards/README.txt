@@ -1602,7 +1602,7 @@ text-frames.PcbDoc  (from empty-outline)
     "SAMPLETEXTWORD" on Top Overlay, rotation 0, no component, stroke width 0.15, height 1.000:
     four in the stroke font (Default) at y 20 and four in TrueType DejaVu Sans Mono (not bold,
     not italic) at y 8, at x 3, 13, 23 and 33. Then by hand in the Properties panel: all eight
-    Frame, Width 6mm, Height 3mm; horizontal justification left (Altium's default), centre and
+    Frame, Width 6mm, Height 3mm; horizontal justification left (Altium's default), center and
     right for the three "SAMPLE TEXT" of each row, left for "SAMPLETEXTWORD"; vertical
     justification bottom (Altium's default) on all; Text Height 1.4mm on the four TrueType texts
     (at 1.000 "SAMPLE TEXT" fitted on one line). Altium sets every "SAMPLE TEXT" on two lines,
@@ -1610,11 +1610,11 @@ text-frames.PcbDoc  (from empty-outline)
     (location = the frame's lower-left corner, box = the frame):
         text                    font       location          box to
         SAMPLE TEXT (left)      stroke     (2.85, 19.85)     (8.85, 22.85)
-        SAMPLE TEXT (centre)    stroke     (12.85, 19.85)    (18.85, 22.85)
+        SAMPLE TEXT (center)    stroke     (12.85, 19.85)    (18.85, 22.85)
         SAMPLE TEXT (right)     stroke     (22.85, 19.85)    (28.85, 22.85)
         SAMPLETEXTWORD          stroke     (32.85, 19.85)    (46.812, 22.85)
         SAMPLE TEXT (left)      TrueType   (3, 7.988)        (9, 10.988)
-        SAMPLE TEXT (centre)    TrueType   (13, 7.988)       (19, 10.988)
+        SAMPLE TEXT (center)    TrueType   (13, 7.988)       (19, 10.988)
         SAMPLE TEXT (right)     TrueType   (23, 7.988)       (29, 10.988)
         SAMPLETEXTWORD          TrueType   (33, 7.988)       (42.981, 10.988)
     Making the stroke texts frames moved them 0.15 (the stroke width) down and left; the
@@ -1626,30 +1626,30 @@ text-frames.PcbDoc  (from empty-outline)
     as the others.
 
 text-frames-2.PcbDoc  (from empty-outline)
-    For issue #242, after text-frames: frames justified to the centre and the top, and a second
+    For issue #242, after text-frames: frames justified to the center and the top, and a second
     text size per font. By my own script on 2026-12-03, fourteen texts "SAMPLE TEXT" on Top
     Overlay, rotation 0, no component, stroke width 0.15, height 1.000: in the stroke font
     (Default) at x 3, 13, 23 on y 24 and y 18 and at (33, 19), and in TrueType DejaVu Sans Mono
     (not bold, not italic) at x 3, 13, 23 on y 12 and y 6 and at (33, 4). Then by hand in the
     Properties panel: all fourteen Frame, Width 6mm, Height 4.5mm; Text Height 1.4mm on the six
-    TrueType texts of the rows; vertical justification centre on the rows at y 24 and y 12, top
-    on the rows at y 18 and y 6; horizontal justification left (Altium's default), centre and
+    TrueType texts of the rows; vertical justification center on the rows at y 24 and y 12, top
+    on the rows at y 18 and y 6; horizontal justification left (Altium's default), center and
     right at x 3, 13 and 23 in every row; on the two texts at x 33 Width 9mm, Text Height 1.5mm
     (stroke) and 2.1mm (TrueType), justification left and bottom (Altium's defaults). Altium
     sets every text on two lines, "SAMPLE" over "TEXT". Read back after the hand edits (box =
     the frame; the location Altium shows is its justification point):
         row / column            font       height  box from          to
-        y 24, centre            stroke     1.0     (2.85, 23.85)     (8.85, 28.35)    left
-                                                   (12.85, 23.85)    (18.85, 28.35)   centre
+        y 24, center            stroke     1.0     (2.85, 23.85)     (8.85, 28.35)    left
+                                                   (12.85, 23.85)    (18.85, 28.35)   center
                                                    (22.85, 23.85)    (28.85, 28.35)   right
         y 18, top               stroke     1.0     (2.85, 17.85)     (8.85, 22.35)    left
-                                                   (12.85, 17.85)    (18.85, 22.35)   centre
+                                                   (12.85, 17.85)    (18.85, 22.35)   center
                                                    (22.85, 17.85)    (28.85, 22.35)   right
-        y 12, centre            TrueType   1.4     (3, 11.988)       (9, 16.488)      left
-                                                   (13, 11.988)      (19, 16.488)     centre
+        y 12, center            TrueType   1.4     (3, 11.988)       (9, 16.488)      left
+                                                   (13, 11.988)      (19, 16.488)     center
                                                    (23, 11.988)      (29, 16.488)     right
         y 6, top                TrueType   1.4     (3, 5.988)        (9, 10.488)      left
-                                                   (13, 5.988)       (19, 10.488)     centre
+                                                   (13, 5.988)       (19, 10.488)     center
                                                    (23, 5.988)       (29, 10.488)     right
         x 33, bottom            stroke     1.5     (32.85, 18.85)    (41.85, 23.35)   left
         x 33, bottom            TrueType   2.1     (33, 3.988)       (42, 8.488)      left
@@ -1667,11 +1667,11 @@ text-frames-3.PcbDoc  (from text-frames-2)
     nothing else changed (frames, text sizes, justification and positions as in text-frames-2).
     Read back afterwards (box = the frame as Altium reports it, its BoundingRectangle):
         row / column            height  box from          to                justification
-        y 24, centre            1.0     (2.85, 23.85)     (9.01484, 28.35)  left
-                                        (12.85, 23.85)    (19.01484, 28.35) centre
+        y 24, center            1.0     (2.85, 23.85)     (9.01484, 28.35)  left
+                                        (12.85, 23.85)    (19.01484, 28.35) center
                                         (22.85, 23.85)    (29.01484, 28.35) right
         y 18, top               1.0     (2.85, 17.85)     (9.01484, 22.35)  left
-                                        (12.85, 17.85)    (19.01484, 22.35) centre
+                                        (12.85, 17.85)    (19.01484, 22.35) center
                                         (22.85, 17.85)    (29.01484, 22.35) right
         x 33, bottom            1.5     (32.85, 18.85)    (41.85, 23.35)    left
     The height-1 boxes now end 0.16484 past the 6mm frame on the right (the file still stores
@@ -1712,7 +1712,7 @@ paste.PcbDoc  (from one-resistor)
     Properties panel (Pad Stack > Paste):
         A   nothing: paste by the rule (-0.05mm, Altium shows -14.5%)
         B   Manual Expansion, 0.1mm (Altium shows 32%)
-        C   Manual Expansion (-0.05mm kept), Enabled unticked: no paste. Altium greys out
+        C   Manual Expansion (-0.05mm kept), Enabled unticked: no paste. Altium grays out
             Enabled while the paste follows the rule.
     R1's two pads keep the rule (-0.05). What the file stores in each pad's geometry block
     (block 4): bytes 86..90 the paste expansion (-0.050 on A and R1's pads, 0.100 on B, and

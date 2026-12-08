@@ -695,7 +695,7 @@ fn the_gnd_plane_matches_altiums_gerber() -> Result<(), Box<dyn std::error::Erro
 }
 
 /// text-frames (#242): "SAMPLE TEXT" in 6 x 3 frames, once in the stroke font (height 1, stroke
-/// 0.15) and once in DejaVu Sans Mono (height 1.4), left, centre and right justified, and a word
+/// 0.15) and once in DejaVu Sans Mono (height 1.4), left, center and right justified, and a word
 /// too long for its frame. Each is placed at its justification's point of the frame, with the
 /// frame's width to wrap in. Altium moved the stroke frames 0.15 down and left (their lower-left
 /// corner is at x 2.85, 12.85, 22.85 and 32.85, y 19.85), and it stores each long word's frame
@@ -755,14 +755,14 @@ fn text_frames_keep_their_width_to_wrap_in() -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
-/// text-frames-2 (#242): "SAMPLE TEXT" in frames justified to the centre and the top of the
-/// frame, and at a second size. Rows of three 6 x 4.5 frames, left, centre and right justified:
-/// the stroke font (height 1, stroke 0.15) centred vertically at y 23.85 and at the top at
-/// y 17.85, DejaVu Sans Mono (height 1.4) centred at y 11.988 and at the top at y 5.988. Then
+/// text-frames-2 (#242): "SAMPLE TEXT" in frames justified to the center and the top of the
+/// frame, and at a second size. Rows of three 6 x 4.5 frames, left, center and right justified:
+/// the stroke font (height 1, stroke 0.15) centered vertically at y 23.85 and at the top at
+/// y 17.85, DejaVu Sans Mono (height 1.4) centered at y 11.988 and at the top at y 5.988. Then
 /// one 9 x 4.5 frame per font at the bottom left: the stroke font at height 1.5, DejaVu Sans
 /// Mono at 2.1. Each text is placed at its justification's point of the frame.
 #[test]
-fn text_frames_2_place_centre_and_top_justified_texts() -> Result<(), Box<dyn std::error::Error>> {
+fn text_frames_2_place_center_and_top_justified_texts() -> Result<(), Box<dyn std::error::Error>> {
     use board_model::{HorizontalAnchor as H, TextAnchor, TextFont, VerticalAnchor as V};
     let out = read("text-frames-2.PcbDoc")?;
     let mut want = Vec::new();

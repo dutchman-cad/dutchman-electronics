@@ -14,6 +14,7 @@ altium-pcbdoc = { path = "../crates/altium-pcbdoc" }
 gerber = { path = "../crates/gerber" }
 kicad-pcb = { path = "../crates/kicad-pcb" }
 eagle-brd = { path = "../crates/eagle-brd" }
+tscircuit-json = { path = "../crates/tscircuit-json" }
 dutchman-electronics = { path = "../crates/dutchman-electronics" }
 
 # Not part of the main workspace: it needs a nightly toolchain and cargo-fuzz.
@@ -67,6 +68,13 @@ bench = false
 [[bin]]
 name = "gerber_set"
 path = "fuzz_targets/gerber_set.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tscircuit_json"
+path = "fuzz_targets/tscircuit_json.rs"
 test = false
 doc = false
 bench = false

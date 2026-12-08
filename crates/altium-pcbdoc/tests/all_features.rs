@@ -316,7 +316,7 @@ fn the_parts_of_dense_board_are_all_there() -> Result<(), Box<dyn std::error::Er
 }
 
 /// J1 is the through-hole header of `one-step-header`: its body is the same embedded STEP model
-/// (housing and four pins reaching 3 mm below the top face), on J1's centre, not turned or raised.
+/// (housing and four pins reaching 3 mm below the top face), on J1's center, not turned or raised.
 #[test]
 fn j1_is_the_through_hole_header_step_model() -> Result<(), Box<dyn std::error::Error>> {
     let out = read()?;
@@ -1152,7 +1152,7 @@ fn the_planes_match_altiums_gerbers() -> Result<(), Box<dyn std::error::Error>> 
 /// Step 13: two TrueType texts in DejaVu Sans Mono on Top Overlay. "INV" (height 0.7 at
 /// (22.6, 28.45)) is inverted with a 0.15 margin: a knockout text whose box reaches 0.15 past its
 /// letters (Altium's box: x 22.450 to 23.760, y 28.300 to 29.038). "FRM" (height 0.5) is set in a frame 3 x 0.8 from (26.6, 28.3),
-/// justified centre and middle, so it is anchored by its center at the frame's center
+/// justified center and middle, so it is anchored by its center at the frame's center
 /// (28.1, 28.7), the point Altium's panel shows.
 #[test]
 fn inverted_and_framed_texts() -> Result<(), Box<dyn std::error::Error>> {
@@ -1191,12 +1191,12 @@ fn inverted_and_framed_texts() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Step 15: the centres of the three free pads OCT, RND and SQH.
+/// Step 15: the centers of the three free pads OCT, RND and SQH.
 const STEP_15: [(f64, f64); 3] = [(28.3, 8.7), (34.1, 6.7), (39.6, 4.9)];
 
 /// Step 15: OCT (28.3, 8.7), an octagon 1.8 turned 30 with a slot 0.6 x 1.4 turned 15, and RND
 /// (34.1, 6.7), a round pad 1.8 turned 30 with the same slot, both plated. Altium turns the
-/// slot with the pad, so on the board both slots lie at 45 degrees: from the centre each reaches
+/// slot with the pad, so on the board both slots lie at 45 degrees: from the center each reaches
 /// (1.4 - 0.6) / 2 x cos 45 + 0.3 = 0.583 in x and in y (at 15 it would be 0.686 and 0.404). The
 /// octagon is a polygon pad whose hole turn is on the board (45); the round pad keeps its 30 and
 /// the slot its own 15. OCT's corners are the octagon's (0.9, 0.45), (0.45, 0.9) and so on

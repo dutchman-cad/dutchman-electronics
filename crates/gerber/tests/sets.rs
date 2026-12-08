@@ -54,7 +54,7 @@ fn vias(out: &ReadOutcome) -> BTreeMap<(String, Option<(usize, usize)>), usize> 
     found
 }
 
-/// The holes of the set's drill pads: (centre, hole, plated).
+/// The holes of the set's drill pads: (center, hole, plated).
 fn pads(out: &ReadOutcome) -> Vec<(Point, Hole, bool)> {
     out.board
         .copper
@@ -167,7 +167,7 @@ fn altium_all_features_reads_without_a_job_file() {
         ])
     );
     // SQH's square hole is a round 0.7 tool in all-features-SquareHoles-Plated.TXT; the X2
-    // drill file all-features_PTH_Drill.gbr flashes R,0.70000X0.70000 at its centre.
+    // drill file all-features_PTH_Drill.gbr flashes R,0.70000X0.70000 at its center.
     let found = pads(&out);
     let square: Vec<_> = found
         .iter()

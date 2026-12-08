@@ -77,7 +77,7 @@ Altium splits the plated holes into three Excellon files by hole shape, 62 holes
                  square's side; the drill map (all-features_PTH_Drill.gbr) draws it as
                  R,0.70000X0.70000 with the attribute "Pad Free-SQH (39.6mm,4.9mm)". Our reader
                  takes holes from the Excellon files and makes SQH's hole square from that
-                 flash (same plating, same centre, side equal to the tool).
+                 flash (same plating, same center, side equal to the tool).
 The board has no non-plated hole, so Altium wrote no non-plated Excellon file;
 all-features_NPTH_Drill.gbr holds only the round board cutout (center 46.500, 5.500, radius
 1.500) as a region.
@@ -90,6 +90,6 @@ What was changed for privacy
   is over every byte before the %TF.MD5 line with CR and LF left out (checked against all 13
   files as Altium wrote them).
 Nothing else was changed. The files hold no TF.ProjectId, no TF.CreationDate, no path, no user
-or computer name and no licence ID; the Excellon file has no date or path in its header. A
+or computer name and no license ID; the Excellon file has no date or path in its header. A
 search of every file for the Windows user name, the e-mail domain, Users, E:\, C:\ and the
 Altium install ID found nothing, and our privacy scan found nothing in any file.

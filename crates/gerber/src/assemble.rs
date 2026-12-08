@@ -1316,7 +1316,7 @@ fn holes(
 }
 
 /// The rectangle flashes of a set's X2 drill files, found by position. A drill file's round
-/// hole is square where an X2 drill file of the same plating flashes a square at its centre,
+/// hole is square where an X2 drill file of the same plating flashes a square at its center,
 /// as wide as the round tool, within the coarser of the two files' coordinate steps.
 struct SquareFlashes<'a> {
     flashes: Vec<(&'a str, bool, RectangleFlash, f64)>,
