@@ -108,6 +108,9 @@ fn layer_formats() -> Vec<&'static str> {
     // Gerber lists layers through the command's set path, rather than InputFormat::layers.
     #[cfg(feature = "gerber")]
     ids.push(board_model::InputFormat::id(&gerber::Gerber));
+    // An ODB++ job lists its layers through the command's folder and ZIP path.
+    #[cfg(feature = "odbpp")]
+    ids.push(board_model::InputFormat::id(&odbpp::Odbpp));
     #[cfg(feature = "altium")]
     if ids.contains(&board_model::InputFormat::id(&altium_pcbdoc::Altium)) {
         ids.push(PROJECT.0);
@@ -218,6 +221,12 @@ pub fn detect(head: &[u8], extension: Option<&str>) -> Value {
 /// a Gerber set, else `no`. A `message` says what was found when it is not a Gerber set, or that
 /// `read` needs `--entry` when the ZIP holds more than one candidate.
 pub fn detect_zip(bytes: &[u8]) -> Value {
+    #[cfg(feature = "odbpp")]
+    match crate::odb_job::zip_holds_job(bytes) {
+        Ok(true) => return detected("odbpp"),
+        Err(message) => return detect_zip_error(&message),
+        Ok(false) => {}
+    }
     #[cfg(feature = "gerber")]
     {
         use crate::gerber_set::NoEntry;
@@ -241,6 +250,36 @@ pub fn detect_zip(bytes: &[u8]) -> Value {
     {
         let _ = bytes;
         detect_zip_error("this build reads no Gerber sets, so no ZIP")
+    }
+}
+
+/// A `yes` reply for a format found by its contents.
+#[cfg(feature = "odbpp")]
+fn detected(format: &str) -> Value {
+    json!({
+        "schema": DETECT_SCHEMA,
+        "ok": true,
+        "detection": "yes",
+        "format": format,
+    })
+}
+
+/// The `detect <folder> --json` reply for a folder that holds an ODB++ job (`matrix/matrix` and
+/// `misc/info`, in it or in its one subfolder): `yes` and `odbpp`, or `no` with the reason when
+/// it holds several. `None` for any other folder, which `detect` cannot read like any non-file.
+pub fn detect_dir(path: &std::path::Path) -> Option<Value> {
+    #[cfg(feature = "odbpp")]
+    {
+        match crate::odb_job::locate_dir(path) {
+            Ok(Some(_)) => Some(detected("odbpp")),
+            Ok(None) => None,
+            Err(message) => Some(detect_zip_error(&message)),
+        }
+    }
+    #[cfg(not(feature = "odbpp"))]
+    {
+        let _ = path;
+        None
     }
 }
 
@@ -303,6 +342,7 @@ mod tests {
             ("eagle_brd", cfg!(feature = "eagle")),
             ("ipc2581", cfg!(feature = "ipc2581")),
             ("gerber_x2", cfg!(feature = "gerber")),
+            ("odbpp", cfg!(feature = "odbpp")),
             ("altium_prjpcb", cfg!(feature = "altium")),
         ]
         .into_iter()
@@ -328,7 +368,8 @@ mod tests {
         feature = "tscircuit",
         feature = "gerber",
         feature = "eagle",
-        feature = "ipc2581"
+        feature = "ipc2581",
+        feature = "odbpp"
     ))]
     #[test]
     fn info_lists_altium_and_kicad() {
@@ -369,9 +410,11 @@ mod tests {
         assert_eq!(v["formats"][4]["id"], "eagle_brd");
         assert_eq!(v["formats"][4]["extensions"], json!(["brd"]));
         assert_eq!(v["formats"][5]["id"], "ipc2581");
-        assert_eq!(v["formats"][6]["id"], "altium_prjpcb");
-        assert_eq!(v["formats"][6]["extension"], "prjpcb");
-        assert_eq!(v["formats"][6]["name"], "Altium PCB project (.PrjPcb)");
+        assert_eq!(v["formats"][6]["id"], "odbpp");
+        assert_eq!(v["formats"][6]["extensions"], json!([]));
+        assert_eq!(v["formats"][7]["id"], "altium_prjpcb");
+        assert_eq!(v["formats"][7]["extension"], "prjpcb");
+        assert_eq!(v["formats"][7]["name"], "Altium PCB project (.PrjPcb)");
     }
 
     #[cfg(feature = "gerber")]

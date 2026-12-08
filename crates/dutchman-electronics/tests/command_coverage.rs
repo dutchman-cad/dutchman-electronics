@@ -126,6 +126,7 @@ fn built_ids() -> Vec<&'static str> {
         ("gerber_x2", cfg!(feature = "gerber")),
         ("eagle_brd", cfg!(feature = "eagle")),
         ("ipc2581", cfg!(feature = "ipc2581")),
+        ("odbpp", cfg!(feature = "odbpp")),
         ("altium_prjpcb", cfg!(feature = "altium")),
     ]
     .into_iter()
@@ -148,8 +149,14 @@ fn info_json_lists_every_format() -> Result<()> {
     assert_eq!(ids, built_ids());
     for format in v["formats"].as_array().ok_or("no formats")? {
         let extensions = format["extensions"].as_array().ok_or("no extensions")?;
-        assert!(!extensions.is_empty(), "{format}");
-        assert_eq!(format["extension"], extensions[0], "{format}");
+        // An ODB++ job is a folder or ZIP, so it names no file extension.
+        if format["id"] == "odbpp" {
+            assert!(extensions.is_empty(), "{format}");
+            assert_eq!(format["extension"], "", "{format}");
+        } else {
+            assert!(!extensions.is_empty(), "{format}");
+            assert_eq!(format["extension"], extensions[0], "{format}");
+        }
         assert!(format["name"].as_str().is_some_and(|n| !n.is_empty()));
         for extension in extensions {
             assert!(v["extensions"]
