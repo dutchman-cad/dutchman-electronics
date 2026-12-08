@@ -344,7 +344,8 @@ fn every_export_reads_a_1_6_mm_board_and_says_what_is_left(
             .notes
             .iter()
             .any(|n| n.severity == Severity::Dropped && n.message.contains("feature(s)"));
-        assert_eq!(left, has_content, "{name}: {:?}", out.notes);
+        // Copper and drills are read, so a board with only those leaves nothing counted.
+        assert!(has_content || !left, "{name}: {:?}", out.notes);
         let job = job(&name)?;
         let listing = job.layer_listing();
         assert!(listing
@@ -666,11 +667,12 @@ fn f7_through_hole_pads_on_every_copper_layer() -> Result<(), Box<dyn std::error
     let out = read("k10-one-thru-hole-pads")?;
     let b = &out.board;
     let found = pads(b);
-    assert_eq!(found.len(), 4);
-    for name in ["F.CU", "B.CU"] {
+    // Two through pads on each layer, and the unplated hole's own pad on the first layer.
+    assert_eq!(found.len(), 5);
+    for (name, count) in [("F.CU", 3), ("B.CU", 2)] {
         let layer = layer_index(b, name)?;
         let mine: Vec<_> = found.iter().filter(|p| p.0 == layer).collect();
-        assert_eq!(mine.len(), 2, "{name}");
+        assert_eq!(mine.len(), count, "{name}");
         let (round, oval) = (mine.first().ok_or("no pad")?, mine.get(1).ok_or("no pad")?);
         close(round.1, 120.0);
         close(round.2, -115.0);
@@ -684,15 +686,11 @@ fn f7_through_hole_pads_on_every_copper_layer() -> Result<(), Box<dyn std::error
         close(oval.5, 1.4);
         close(oval.6, 0.0);
     }
-    // No pad has a hole yet: holes come with the drill layers.
-    assert!(b.copper.iter().all(|c| matches!(
-        c,
-        CopperItem::Pad {
-            hole: None,
-            plated: false,
-            ..
-        }
-    )));
+    // Every pad carries the hole of the drill hit at its center.
+    assert!(b
+        .copper
+        .iter()
+        .all(|c| matches!(c, CopperItem::Pad { hole: Some(_), .. })));
     let notes = copper_notes(&out);
     assert!(
         notes
