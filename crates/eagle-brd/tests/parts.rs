@@ -176,6 +176,20 @@ fn public_parts_and_package_copper() {
                     .map_or(0, Vec::len)
             })
             .sum();
-        assert_eq!(r.board.graphics.len(), expected, "{name}");
+        // Package copper only: silkscreen graphics are checked in tests/silk.rs.
+        let copper = r
+            .board
+            .graphics
+            .iter()
+            .filter(|g| match g {
+                Graphic::Path { layer, .. }
+                | Graphic::Area { layer, .. }
+                | Graphic::Line { layer, .. }
+                | Graphic::Arc { layer, .. } => {
+                    r.board.layers[*layer].kind == board_model::LayerKind::Copper
+                }
+            })
+            .count();
+        assert_eq!(copper, expected, "{name}");
     }
 }

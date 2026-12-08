@@ -178,3 +178,34 @@ Noncopper package graphics remain counted omissions for step 6, one note per
 shape kind and layer.
 LiPo Fuel Gauge saves one element package3d_urn; it remains a counted omission
 for step 9. Element attributes and smashed flags remain counted for later work.
+
+## Silkscreen and text (step 6)
+
+We inspected only the ten registered SparkFun boards, without copying them.
+WS2812 and Pro Micro declare tPlace/bPlace on 21/22 and tNames/bNames,
+tValues/bValues on 25–28. We include the latter for a useful mechanical view;
+the saved board does not establish CAM printing choices.
+Package wires, rectangles, polygons and circles occur on 21; plain wires and
+circles occur on 21/22. A zero-width circle is treated as a disc, positive width
+as a stroked ring. This is an interpretation, without a measured rendering bound.
+Rotated rectangles exist on other layers, but none on silkscreen 21/22 in any
+of the ten boards; unsupported rectangle rotation remains counted.
+OpenLog has center text, Qwiic Joystick bottom-center/top-center, LiPo Fuel Gauge
+top-right, RedBot center-left/center-right, and MicroMod top-left. Along with
+bottom-left these cover all nine anchors. We map their names to model anchors;
+font-box metrics are approximate. Tiny AVR saves SR0, LiPo saves SMR0, and
+MicroMod saves SMR90: we retain the saved angle and mirror, ignoring automatic
+readability adjustment, without claiming spin fidelity.
+A text turns and then mirrors X, as parts do. Inside a part the two compose:
+turning past a mirror reverses the turn, so a mirrored text in a mirrored part
+reads unmirrored at its own angle minus the part's. The model mirrors a text
+before turning it, so a mirrored result reports the negative angle: board text
+MR90 is a mirrored text turned 270 degrees.
+All boards mix absent and explicit ratio; these bytes do not prove the absent
+default. We use 8 percent as an explicitly disclosed approximation, not a format
+fact. Explicit ratio is interpreted as percent of size. We use our existing
+Roman Simplex substitute, never Eagle font data. No glyph-width error bound is
+established. Plain copper text occurs on 16 in MicroMod. Element NAME/VALUE
+attributes use saved board positions; package >NAME/>VALUE use the part frame.
+Hidden display=off attributes are omitted. Unsupported layers and invalid legend
+items are counted by kind and layer, with a 200,000 expanded-work limit.
