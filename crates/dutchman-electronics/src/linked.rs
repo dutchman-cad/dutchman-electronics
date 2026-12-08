@@ -780,7 +780,7 @@ pub fn resolve_with(
     notes
 }
 
-/// Bake uniform scales into separate embedded files; never stretch a placement matrix.
+/// Bake model scales into separate embedded files; never stretch a placement matrix.
 /// Failed rewrites are cached too, and the original file remains untouched.
 pub(crate) fn embed_scales(outcome: &mut ReadOutcome) {
     let mut cache: BTreeMap<(String, String), Result<String, String>> = BTreeMap::new();
@@ -794,23 +794,26 @@ pub(crate) fn embed_scales(outcome: &mut ReadOutcome) {
         .chain(outcome.board.free_models.iter_mut())
     {
         let scale = model.scale;
-        if scale
-            .iter()
-            .any(|s| !s.is_finite() || (*s - scale[0]).abs() > 1e-9)
-            || (scale[0] - 1.0).abs() <= 1e-9
-        {
+        if scale.iter().all(|s| *s == 1.0) {
             continue;
         }
         let ModelSource::Embedded { id } = &model.source else {
             continue;
         };
-        let key = (id.clone(), scale[0].to_string());
+        let key = (
+            id.clone(),
+            if scale.iter().all(|s| *s == scale[0]) {
+                scale[0].to_string()
+            } else {
+                format!("{}x{}x{}", scale[0], scale[1], scale[2])
+            },
+        );
         let result = cache.entry(key.clone()).or_insert_with(|| {
             let original = models
                 .iter()
                 .find(|m| m.id == *id)
                 .ok_or("missing STEP model")?;
-            let step = crate::step_scale::rewrite(&original.step, scale[0])?;
+            let step = crate::step_scale::rewrite_axes(&original.step, scale)?;
             if step.len() > budget {
                 return Err("scaled STEP files exceed size limit".into());
             }
@@ -836,10 +839,26 @@ pub(crate) fn embed_scales(outcome: &mut ReadOutcome) {
             Err(why) => {
                 outcome.notes.push(Note {
                     severity: Severity::Warning,
-                    message: format!("{} kept unscaled: {why}", model.name),
+                    message: format!(
+                        "{} kept unscaled (non-uniform or unsupported scale): {why}",
+                        model.name
+                    ),
                 });
             }
         }
+    }
+    if outcome
+        .board
+        .components
+        .iter()
+        .flat_map(|p| &p.models)
+        .chain(outcome.board.free_models.iter())
+        .all(|m| m.scale == [1.0; 3])
+    {
+        outcome.notes.retain(|n| {
+            !n.message
+                .ends_with("non-uniform 3D model scale(s) require STEP geometry rewriting")
+        });
     }
 }
 

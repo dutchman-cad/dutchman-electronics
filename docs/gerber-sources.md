@@ -238,3 +238,11 @@ polarity identifies a plane after its copper position is known.
 Removing all FileFunction lines and the job from the all-features set preserves
 the four copper images, mask openings, silkscreen, outline and holes, including
 the square hole, using the observed names above and copper comments.
+
+## Tar and gzip archives
+
+We also accept `.tar`, `.tar.gz` and `.tgz` Gerber sets by content. See
+[Tar and gzip archives](../LEGAL.md#tar-and-gzip-archives) for the framing sources
+and sections. The same set selection and file-role rules apply as for ZIP.
+Inflated archive size, entry size, entry count and path length are bounded;
+concatenated gzip members are refused. Only regular files are read.
