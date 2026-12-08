@@ -236,18 +236,33 @@ impl Saved {
                     return Err(invalid("reversed extent"));
                 }
                 let drill = positive(&a, "drill")?;
-                let diameter = if a.contains_key("diameter") {
-                    positive(&a, "diameter")?
+                // A saved diameter is a lower bound: Edge saves 0.254 on 0.508 drills, smaller
+                // than the hole. The ring from the outer-annulus rules applies when larger.
+                let saved = if a.contains_key("diameter") {
+                    Some(positive(&a, "diameter")?)
                 } else {
-                    // An approximation from the saved outer-annulus rules, not a resolved ring.
+                    None
+                };
+                let ruled = (|| -> Result<f64, ReadError> {
                     let ratio = num(get(rules, "rvViaOuter")?)?;
                     let lo = rule_length(get(rules, "rlMinViaOuter")?)?;
                     let hi = rule_length(get(rules, "rlMaxViaOuter")?)?;
-                    if ratio < 0.0 || lo <= 0.0 || hi < lo {
+                    if !ratio.is_finite() || ratio < 0.0 || lo <= 0.0 || hi < lo {
                         return Err(invalid("invalid annulus rules"));
                     }
-                    automatic += 1;
-                    drill + 2.0 * (drill * ratio).clamp(lo, hi)
+                    Ok(drill + 2.0 * (drill * ratio).clamp(lo, hi))
+                })();
+                let diameter = match (saved, ruled) {
+                    (Some(d), Ok(r)) if r > d => {
+                        automatic += 1;
+                        r
+                    }
+                    (Some(d), _) => d,
+                    (None, Ok(r)) => {
+                        automatic += 1;
+                        r
+                    }
+                    (None, Err(e)) => return Err(e),
                 };
                 if diameter < drill || diameter > 100_000.0 {
                     return Err(invalid("invalid via diameter"));
@@ -275,23 +290,22 @@ impl Saved {
             }
         }
         for (count, severity, message) in [
-            (automatic, Severity::Info, "via diameters approximated from outer annulus rules; inner/microvia rules not evaluated"),
+            (automatic, Severity::Info, "via diameters taken from outer annulus rules (missing or smaller saved diameter); inner/microvia rules not evaluated"),
             (bad_vias, Severity::Dropped, "vias omitted: invalid dimensions, unavailable annulus rules, or reversed/out-of-stack extent"),
             (shapes, Severity::Warning, "nonround via shapes approximated as round"),
         ] { if count > 0 { note(&mut out.notes, severity, format!("{count} {message}")); } }
         let mut expanded = 0usize;
-
         let mut assumed = 0usize;
+        let mut bad_holes = 0usize;
+        let mut bad_package_holes = 0usize;
         // Through-hole pads go on one layer that stands for all copper, as in the other readers.
         let mut all_copper: Option<usize> = None;
         for a in self.holes {
-            match point(&a).and_then(|at| free_hole(&a, at, None, &mut all_copper, out)) {
-                Ok(()) => (),
-                Err(_) => note(
-                    &mut out.notes,
-                    Severity::Dropped,
-                    "1 invalid board hole omitted",
-                ),
+            if point(&a)
+                .and_then(|at| free_hole(&a, at, None, &mut all_copper, out))
+                .is_err()
+            {
+                bad_holes += 1;
             }
         }
         for el in self.elements {
@@ -342,11 +356,7 @@ impl Saved {
                         )
                     });
                     if result.is_err() {
-                        note(
-                            &mut out.notes,
-                            Severity::Dropped,
-                            "1 invalid package hole omitted",
-                        );
+                        bad_package_holes += 1;
                     }
                     continue;
                 }
@@ -505,6 +515,15 @@ impl Saved {
                 }
             }
         }
+        for (count, place) in [(bad_holes, "board"), (bad_package_holes, "package")] {
+            if count > 0 {
+                note(
+                    &mut out.notes,
+                    Severity::Dropped,
+                    format!("{count} invalid {place} holes omitted"),
+                );
+            }
+        }
         if assumed > 0 {
             note(&mut out.notes,Severity::Info,format!("{assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated"));
         }
@@ -545,8 +564,8 @@ fn free_hole(
         layer,
         at,
         shape: PadShape::Round,
-        size_x: 0.0,
-        size_y: 0.0,
+        size_x: diameter,
+        size_y: diameter,
         rotation_deg: 0.0,
         bottom: None,
         inner: Vec::new(),

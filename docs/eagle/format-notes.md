@@ -114,7 +114,6 @@ text, masks and unsupported data continue to receive counted notes.
 Copper input objects and expanded pad shapes are each limited to 200,000;
 the existing XML element and input limits also apply to saved libraries.
 
-
 ## Drills, vias and free holes
 
 All ten boards save signal-local vias with x/y, drill and extent. The aggregate
@@ -131,8 +130,11 @@ sizes on some vias. All ten save rvViaOuter=0.25 and rlMinViaOuter /
 rlMaxViaOuter with mil suffixes. We approximate missing diameter as drill plus
 twice clamp(drill * rvViaOuter, rlMinViaOuter, rlMaxViaOuter), converting mil
 by 0.0254 mm. For example WS2812 drill 0.508 and minimum 10mil give 1.016 mm;
-Artemis drill 0.15 and minimum 3mil give 0.3024 mm. This is a counted
-assumption, not a measured resolved annulus. Inner and microvia rules remain
+Artemis drill 0.15 and minimum 3mil give 0.3024 mm. A saved diameter is a
+lower bound: Edge saves diameter 0.254 on nine 0.508 mm drills, a ring
+smaller than its own hole, so we use the larger of the saved diameter and the
+rule ring (0.762 mm there). This is a counted assumption, not a measured
+resolved annulus. Inner and microvia rules remain
 unevaluated. Missing/invalid rules omit only affected vias. No via in the set
 has shape or alwaysstop attributes; tenting and expansion stay unspecified.
 Nonround shapes, if encountered, receive a counted approximation note.
@@ -141,7 +143,7 @@ Free hole definitions occur only inside packages: RedBot 9, Edge 3, Tiny AVR
 2, Pro Micro 2, WS2812 1, Qwiic Joystick 1; the other four have none.
 No board/plain hole is present in this set; inline XML covers that location.
 We use x/y/drill, transformed by the same rotation, mirror and translation as
-pads. An unplated zero-copper pad with a round Hole represents a free drill,
-as in our neutral model's other readers. Placed pad drills retain plating,
+pads. A free drill becomes an unplated round pad the size of its drill with a
+round hole, as in our neutral model's other readers, so no copper remains. Placed pad drills retain plating,
 including octagonal copper pads. XML objects and expanded package holes share
 the existing 200,000-object bounds. Invalid free holes are counted and omitted.

@@ -2,7 +2,7 @@ use board_model::{CopperItem, Hole, InputFormat};
 use eagle_brd::Eagle;
 #[test]
 fn drills_spans_and_bad_elements() {
-    let xml = r#"<eagle version="9"><drawing><layers/><board><designrules><param name="layerSetup" value="(1*2*15*16)"/><param name="rvViaOuter" value="0.25"/><param name="rlMinViaOuter" value="3mil"/><param name="rlMaxViaOuter" value="20mil"/></designrules><plain><hole x="3" y="4" drill="1"/><hole x="NaN"/></plain><libraries><library name="L"><packages><package name="P"><hole x="2" y="1" drill="0.8"/><pad name="1" x="0" y="0" drill="0.5" diameter="1"/></package></packages></library></libraries><elements><element name="U" library="L" package="P" x="10" y="20" rot="MR90"/></elements><signals><signal name="G"><via x="1" y="2" drill="0.2" diameter="0.6" extent="1-16"/><via x="2" y="2" drill="0.2" extent="1-2"/><via x="3" y="2" drill="0.2" diameter="0.6" extent="15-16"/><via extent="16-1"/><via extent="1-3"/></signal></signals></board></drawing></eagle>"#;
+    let xml = r#"<eagle version="9"><drawing><layers/><board><designrules><param name="layerSetup" value="(1*2*15*16)"/><param name="rvViaOuter" value="0.25"/><param name="rlMinViaOuter" value="3mil"/><param name="rlMaxViaOuter" value="20mil"/></designrules><plain><hole x="3" y="4" drill="1"/><hole x="NaN"/></plain><libraries><library name="L"><packages><package name="P"><hole x="2" y="1" drill="0.8"/><pad name="1" x="0" y="0" drill="0.5" diameter="1"/></package></packages></library></libraries><elements><element name="U" library="L" package="P" x="10" y="20" rot="MR90"/></elements><signals><signal name="G"><via x="1" y="2" drill="0.2" diameter="0.6" extent="1-16"/><via x="2" y="2" drill="0.2" extent="1-2"/><via x="3" y="2" drill="0.2" diameter="0.6" extent="15-16"/><via x="4" y="2" drill="0.508" diameter="0.254" extent="1-16"/><via extent="16-1"/><via extent="1-3"/></signal></signals></board></drawing></eagle>"#;
     let r = Eagle.read(xml.as_bytes()).unwrap();
     let vias: Vec<_> = r
         .board
@@ -21,13 +21,19 @@ fn drills_spans_and_bad_elements() {
         .collect();
     assert_eq!(
         vias,
-        vec![(None, 0.6), (Some((0, 1)), 0.3524), (Some((2, 3)), 0.6)]
+        vec![
+            (None, 0.6),
+            (Some((0, 1)), 0.3524),
+            (Some((2, 3)), 0.6),
+            // A saved diameter smaller than the rule ring is raised to it.
+            (None, 0.762),
+        ]
     );
     assert!(r.notes.iter().any(|n| n.message.contains("2 vias omitted")));
     assert!(r
         .notes
         .iter()
-        .any(|n| n.message.contains("1 invalid board hole")));
+        .any(|n| n.message.contains("1 invalid board holes omitted")));
     // MR90: (2,1) -> (-1,2) -> (1,2) + (10,20).
     for (x, y, d, plated) in [
         (3., 4., 1., false),

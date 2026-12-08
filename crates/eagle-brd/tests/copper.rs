@@ -176,10 +176,9 @@ fn public_copper() {
             r.board
                 .copper
                 .iter()
-                .filter(
-                    |c| matches!(c, CopperItem::Pad { size_x, .. } if *size_x > 0.0)
-                        || matches!(c, CopperItem::PolygonPad { .. })
-                )
+                .filter(|c| matches!(c, CopperItem::Pad { size_x, hole, plated, .. }
+                        if *size_x > 0.0 && (hole.is_none() || *plated))
+                    || matches!(c, CopperItem::PolygonPad { .. }))
                 .count(),
             expected,
             "{name}: one item per placed pad"
