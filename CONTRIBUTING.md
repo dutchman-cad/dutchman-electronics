@@ -4,6 +4,8 @@ You design boards. You do not have to be a programmer. This project is built to 
 
 ## The idea in one minute
 
+This page explains it with Altium, the first format we read. The other readers (KiCad, Gerber, tscircuit, Eagle XML) follow the same steps with their own test boards; see [Test boards for each reader](#test-boards-for-each-reader).
+
 An Altium `.PcbDoc` file is a box with labeled drawers inside (a "container"). Each drawer holds one kind of data: board settings, tracks, components, text. We:
 
 1. open the box and list the drawers (done),
@@ -17,7 +19,7 @@ You are the one who can make the test boards and say what they should look like.
 
 - Git and a GitHub account.
 - Rust: install from https://rustup.rs (it gives you `cargo`, the Rust build tool).
-- Altium Designer, to make your own test boards.
+- The design tool for the format you work on (for example Altium Designer, KiCad or tscircuit), to make your own test boards.
 - An AI assistant that can read and run commands in the project folder (for example Claude Code).
 
 ## Build and test
@@ -38,6 +40,8 @@ cargo run -- streams my-board.PcbDoc        # lists the drawers in a board file
 Run `cargo test` and `cargo clippy` before every pull request. The same checks run on GitHub when you open one.
 
 ## Make a test board (the most useful thing you can do)
+
+This section describes Altium boards. For the other readers see [Test boards for each reader](#test-boards-for-each-reader) below.
 
 The rule for original fixtures: **only boards you designed yourself, for testing. Never a customer's board, an employer's board, or anything under an NDA.**
 The separate [open-hardware policy](#open-hardware-boards-made-by-others-kicad)
@@ -117,6 +121,20 @@ counts and centers/sizes, and component placements, rotations and bounding boxes
 It does not validate layers or certify the original board reader. See
 [the comparison tool](tools/layer-compare/README.md) for package-to-package checks,
 limits, named STEP assemblies, and `--dump-tree` inspection.
+
+### Test boards for each reader
+
+Every reader keeps its test boards in its own crate. Each folder's README says how its boards were made and lists the numbers the tests check; follow it and do not invent another procedure.
+
+| Reader | Where its boards and notes are |
+|---|---|
+| Altium | `crates/altium-pcbdoc/tests/boards/` (this page) |
+| KiCad | `crates/kicad-pcb/tests/boards/`, [the KiCad section below](#kicad-test-boards), and [the reader's README](crates/kicad-pcb/README.md) |
+| Gerber | `crates/gerber/tests/boards/`, one folder per set with its own `README.txt` (the fab outputs of our KiCad and Altium boards) |
+| tscircuit | `crates/tscircuit-json/tests/boards/` and its [README.txt](crates/tscircuit-json/tests/boards/README.txt): our `.tsx` sources and the Circuit JSON compiled from them |
+| Eagle XML | no boards of our own: [docs/eagle/fixtures.md](docs/eagle/fixtures.md) and `fixtures/eagle/` (pinned downloads of openly licensed boards, attribution in `fixtures/eagle/ATTRIBUTION.md`) |
+
+Original boards of every format carry the same CC0 line at the top of their README.
 
 ### KiCad test boards
 
