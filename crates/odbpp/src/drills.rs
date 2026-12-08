@@ -1,0 +1,410 @@
+//! Drills and vias: the drill layers' tools and hits, joined to the copper read before them the
+//! way our IPC-2581 reader joins them: a hole at a through pad's center gives that pad (on each
+//! layer that has one) its hole and plating, a via hit takes its ring from the via pads at its
+//! center, and a plated or unplated hole with no copper pad becomes a round pad of its own size.
+//! Drill observations are recorded with fixture paths in docs/odbpp/format-notes.md.
+use super::*;
+use crate::copper::Vias;
+use board_model::{CopperItem, Hole, LayerKind, PadShape, Point};
+
+/// Positions this close, in mm, are the same position.
+const TOLERANCE: f64 = 0.001;
+
+/// Points bucketed by cell, to find the ones within [`TOLERANCE`] of another without comparing
+/// every pair.
+#[derive(Default)]
+struct Grid {
+    cells: BTreeMap<(i64, i64), Vec<usize>>,
+}
+
+impl Grid {
+    fn cell(p: Point) -> (i64, i64) {
+        // A float to integer cast saturates; the cell only has to be the same for the same point.
+        (
+            (p.x / (2.0 * TOLERANCE)).floor() as i64,
+            (p.y / (2.0 * TOLERANCE)).floor() as i64,
+        )
+    }
+
+    fn add(&mut self, p: Point, id: usize) {
+        self.cells.entry(Self::cell(p)).or_default().push(id);
+    }
+
+    /// The ids stored near `p`, in the order of their addition within each cell.
+    fn near(&self, p: Point) -> Vec<usize> {
+        let (cx, cy) = Self::cell(p);
+        let mut out = Vec::new();
+        for dx in [-1i64, 0, 1] {
+            for dy in [-1i64, 0, 1] {
+                if let Some(ids) = self
+                    .cells
+                    .get(&(cx.saturating_add(dx), cy.saturating_add(dy)))
+                {
+                    out.extend(ids.iter().copied());
+                }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+}
+
+fn close(a: Point, b: Point) -> bool {
+    (a.x - b.x).hypot(a.y - b.y) < TOLERANCE
+}
+
+/// A via hit waiting for its pad.
+struct ViaHit {
+    at: Point,
+    drill: f64,
+    span: (usize, usize),
+}
+
+/// A hole hit of a through drill layer waiting for its pad.
+struct HoleHit {
+    at: Point,
+    diameter: f64,
+    plated: bool,
+    layer: usize,
+}
+
+fn number(s: &str) -> Result<f64, ReadError> {
+    s.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && v.abs() <= 100_000.0)
+        .ok_or_else(|| bad("drills: invalid or excessive number"))
+}
+
+fn tools(bytes: &[u8]) -> Result<Vec<(f64, String)>, ReadError> {
+    let mut out = Vec::new();
+    let mut block = None::<BTreeMap<&str, &str>>;
+    for line in text_lines(bytes, MAX_FEATURE_BYTES, "drill tools")? {
+        match line {
+            "TOOLS {" if block.is_none() => block = Some(BTreeMap::new()),
+            "}" => {
+                let b = block
+                    .take()
+                    .ok_or_else(|| bad("drills: unexpected tools close"))?;
+                let d = number(
+                    b.get("FINISH_SIZE")
+                        .ok_or_else(|| bad("drills: missing finish size"))?,
+                )?;
+                let kind = b
+                    .get("TYPE")
+                    .ok_or_else(|| bad("drills: missing tool type"))?;
+                if d <= 0.0 || out.len() >= 4096 {
+                    return Err(bad("drills: size or tool count limit"));
+                }
+                let drill = number(
+                    b.get("DRILL_SIZE")
+                        .ok_or_else(|| bad("drills: missing drill size"))?,
+                )?;
+                if (drill - d).abs() > 0.000001 {
+                    return Err(bad("drills: unequal finish and drill sizes are unmeasured"));
+                }
+                out.push((d, kind.to_string()));
+            }
+            _ => {
+                if let Some(b) = block.as_mut() {
+                    let (k, v) =
+                        key_value(line).ok_or_else(|| bad("drills: invalid tool field"))?;
+                    if b.len() >= 64 || b.insert(k, v).is_some() {
+                        return Err(bad("drills: duplicate or excessive tool fields"));
+                    }
+                    if ![
+                        "NUM",
+                        "TYPE",
+                        "TYPE2",
+                        "MIN_TOL",
+                        "MAX_TOL",
+                        "BIT",
+                        "FINISH_SIZE",
+                        "DRILL_SIZE",
+                    ]
+                    .contains(&k)
+                    {
+                        return Err(bad("drills: unmeasured tool field"));
+                    }
+                    if (k == "TYPE2" && v != "STANDARD")
+                        || (["MIN_TOL", "MAX_TOL"].contains(&k) && v != "0")
+                        || (k == "BIT" && !v.is_empty())
+                    {
+                        return Err(bad("drills: unmeasured tool settings"));
+                    }
+                } else if !["UNITS=MM", "THICKNESS=0", "USER_PARAMS="].contains(&line) {
+                    return Err(bad("drills: unmeasured tools header"));
+                }
+            }
+        }
+    }
+    if block.is_some() {
+        return Err(bad("drills: unclosed tool"));
+    }
+    Ok(out)
+}
+
+pub(super) fn read(
+    tree: &dyn Tree,
+    step: &str,
+    matrix: &Matrix,
+    board: &mut Board,
+    vias: &Vias,
+    notes: &mut Vec<Note>,
+) -> Result<(), ReadError> {
+    let mut via_hits: Vec<ViaHit> = Vec::new();
+    let mut hole_hits: Vec<HoleHit> = Vec::new();
+    for layer in matrix.layers.iter().filter(|l| l.kind == "DRILL") {
+        let path = |file| {
+            layer_path(step, &layer.name, file).ok_or_else(|| bad("drills: invalid layer folder"))
+        };
+        let bytes = tree
+            .file(&path("tools")?, MAX_FEATURE_BYTES)?
+            .ok_or_else(|| bad("drills: missing tools"))?;
+        let tools = tools(&bytes)?;
+        let span = layer
+            .span
+            .as_ref()
+            .ok_or_else(|| bad("drills: missing span"))?;
+        let index = |name: &str| {
+            board
+                .layers
+                .iter()
+                .position(|l| l.kind == LayerKind::Copper && l.name == name)
+                .ok_or_else(|| bad("drills: unknown span endpoint"))
+        };
+        let endpoints = (index(&span.0)?, index(&span.1)?);
+        if endpoints.0 >= endpoints.1 {
+            return Err(bad("drills: reversed or empty span"));
+        }
+        let bytes = tree
+            .file(&path("features")?, MAX_FEATURE_BYTES)?
+            .ok_or_else(|| bad("drills: missing features"))?;
+        let mut symbols = BTreeMap::new();
+        let mut hits = 0usize;
+        let mut dropped = 0usize;
+        for line in text_lines(&bytes, MAX_FEATURE_BYTES, "drill features")? {
+            if let Some(units) = line.strip_prefix("UNITS=") {
+                if units != "MM" {
+                    return Err(bad("drills: unmeasured feature units"));
+                }
+            } else if let Some(count) = line.strip_prefix("F ") {
+                if count
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| *n <= 100_000)
+                    .is_none()
+                {
+                    return Err(bad("drills: declared count limit"));
+                }
+            } else if let Some(s) = line.strip_prefix('$') {
+                let (id, name) = s
+                    .split_once(' ')
+                    .ok_or_else(|| bad("drills: invalid symbol"))?;
+                if symbols.len() >= 4096 || symbols.insert(id, name).is_some() {
+                    return Err(bad("drills: symbol count or duplicate"));
+                }
+            } else if line.starts_with("P ") {
+                hits = hits.saturating_add(1);
+                if hits > 100_000 || via_hits.len().saturating_add(hole_hits.len()) >= 100_000 {
+                    return Err(bad("drills: hit count limit"));
+                }
+                let fields: Vec<_> = line
+                    .split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .collect();
+                let [_, x, y, symbol, "P", "0", "8", "0.0"] = fields.as_slice() else {
+                    dropped = dropped.saturating_add(1);
+                    continue;
+                };
+                let at = Point {
+                    x: number(x)?,
+                    y: number(y)?,
+                };
+                let Some(size) = symbols.get(symbol).and_then(|s| s.strip_prefix('r')) else {
+                    dropped = dropped.saturating_add(1);
+                    continue;
+                };
+                let d = number(size)? / 1000.0;
+                let matches: Vec<_> = tools
+                    .iter()
+                    .filter(|(size, _)| (*size - d).abs() < 0.000001)
+                    .collect();
+                let [(diameter, kind)] = matches.as_slice() else {
+                    return Err(bad("drills: ambiguous or missing tool size"));
+                };
+                if kind == "VIA" {
+                    via_hits.push(ViaHit {
+                        at,
+                        drill: *diameter,
+                        span: endpoints,
+                    });
+                } else if kind == "PLATED" || kind == "NON_PLATED" {
+                    if endpoints
+                        != (
+                            0,
+                            board
+                                .layers
+                                .iter()
+                                .rposition(|l| l.kind == LayerKind::Copper)
+                                .ok_or_else(|| bad("drills: no copper"))?,
+                        )
+                    {
+                        dropped = dropped.saturating_add(1);
+                        continue;
+                    }
+                    hole_hits.push(HoleHit {
+                        at,
+                        diameter: *diameter,
+                        plated: kind == "PLATED",
+                        layer: endpoints.0,
+                    });
+                } else {
+                    dropped = dropped.saturating_add(1);
+                }
+            } else if !(line.starts_with(['#', '@', '&'])
+                || line.starts_with("F ")
+                || line == "UNITS=MM")
+            {
+                dropped = dropped.saturating_add(1);
+            }
+        }
+        if dropped > 0 {
+            notes.push(Note { severity: Severity::Dropped, message: format!("ODB++: {dropped} drill record(s) on {} are not understood (including any slots)", layer.name) });
+        }
+    }
+    // Vias: the ring comes from the round via pads at the hit.
+    let mut pads = Grid::default();
+    for (id, (_, at, _)) in vias.round.iter().enumerate() {
+        pads.add(*at, id);
+    }
+    let mut used = vec![false; vias.round.len()];
+    let mut bare_vias = 0usize;
+    for hit in via_hits {
+        let found: Vec<usize> = pads
+            .near(hit.at)
+            .into_iter()
+            .filter(|i| {
+                vias.round
+                    .get(*i)
+                    .is_some_and(|(_, at, _)| close(*at, hit.at))
+            })
+            .collect();
+        // The ring of the outermost layer's pad, as the IPC-2581 reader takes the first one.
+        let ring = found
+            .iter()
+            .filter_map(|i| vias.round.get(*i))
+            .min_by_key(|(layer, _, _)| *layer)
+            .map(|(_, _, d)| *d);
+        for i in found {
+            if let Some(u) = used.get_mut(i) {
+                *u = true;
+            }
+        }
+        if ring.is_none() {
+            bare_vias = bare_vias.saturating_add(1);
+        }
+        board.copper.push(CopperItem::Via {
+            at: hit.at,
+            diameter: ring.unwrap_or(hit.drill),
+            drill: hit.drill,
+            layers: Some(hit.span),
+            tented: [None; 2],
+            mask_expansion: [None; 2],
+        });
+    }
+    let matched = used.iter().filter(|u| **u).count();
+    let loose = vias.total.saturating_sub(matched);
+    if loose > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!("ODB++: {loose} via pad(s) on copper layers match no via drill hit and are not read"),
+        });
+    }
+    if bare_vias > 0 {
+        notes.push(Note {
+            severity: Severity::Info,
+            message: format!("ODB++: {bare_vias} via drill hit(s) match no round via pad; their ring diameter is the drill's, and tenting is unknown"),
+        });
+    }
+
+    // Holes: they go into the copper pads at their centers, on every layer that has one.
+    let mut grid = Grid::default();
+    for (id, item) in board.copper.iter().enumerate() {
+        if let CopperItem::Pad { at, hole: None, .. } = item {
+            grid.add(*at, id);
+        }
+    }
+    let mut bare_plated = 0usize;
+    for hit in hole_hits {
+        let mut found = false;
+        for id in grid.near(hit.at) {
+            if let Some(CopperItem::Pad {
+                at, hole, plated, ..
+            }) = board.copper.get_mut(id)
+            {
+                if hole.is_none() && close(*at, hit.at) {
+                    *hole = Some(Hole::Round {
+                        diameter: hit.diameter,
+                    });
+                    *plated = hit.plated;
+                    found = true;
+                }
+            }
+        }
+        if found {
+            continue;
+        }
+        if hit.plated {
+            bare_plated = bare_plated.saturating_add(1);
+        }
+        // A hole with no copper pad is a round pad of its own size, as in our IPC-2581 reader.
+        board.copper.push(CopperItem::Pad {
+            inner: Vec::new(),
+            layer: hit.layer,
+            at: hit.at,
+            shape: PadShape::Round,
+            size_x: hit.diameter,
+            size_y: hit.diameter,
+            bottom: None,
+            rotation_deg: 0.0,
+            hole: Some(Hole::Round {
+                diameter: hit.diameter,
+            }),
+            plated: hit.plated,
+            owner: None,
+            tented: [None; 2],
+            mask_expansion: [None; 2],
+        });
+    }
+    if bare_plated > 0 {
+        notes.push(Note {
+            severity: Severity::Info,
+            message: format!("ODB++: {bare_plated} plated drill hit(s) match no copper pad; each is a round pad of the hole's size"),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hostile_tools_are_errors() {
+        for text in [
+            "TOOLS {\nFINISH_SIZE=NaN\nTYPE=VIA\n}",
+            "TOOLS {\nFINISH_SIZE=-1\nTYPE=VIA\n}",
+            "TOOLS {",
+            "}",
+            "UNITS=INCH",
+            "TOOLS {\nTYPE=VIA\nTYPE=VIA\n}",
+        ] {
+            assert!(tools(text.as_bytes()).is_err(), "{text}");
+        }
+        assert!(tools("x".repeat(4097).as_bytes()).is_err());
+        assert!(tools(&[255]).is_err());
+        assert!(number("1e200").is_err());
+        assert!(number("inf").is_err());
+    }
+}

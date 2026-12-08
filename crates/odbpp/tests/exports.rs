@@ -344,7 +344,8 @@ fn every_export_reads_a_1_6_mm_board_and_says_what_is_left(
             .notes
             .iter()
             .any(|n| n.severity == Severity::Dropped && n.message.contains("feature(s)"));
-        assert_eq!(left, has_content, "{name}: {:?}", out.notes);
+        // Copper and drills are read, so a board with only those leaves nothing counted.
+        assert!(has_content || !left, "{name}: {:?}", out.notes);
         let job = job(&name)?;
         let listing = job.layer_listing();
         assert!(listing
@@ -364,6 +365,93 @@ fn every_export_reads_a_1_6_mm_board_and_says_what_is_left(
             "{name}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn finished_drills_and_spans_match_f3_f4_f7() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::{CopperItem, Hole};
+    // Each via takes its 0.8 mm ring from the via pads at its center, and its 0.4 mm drill and its
+    // span from the drill layer: the numbers our IPC-2581 reader gives for the same boards.
+    for (name, expected) in [
+        ("k10-one-track-arc-via", vec![(140., -120., (0, 1))]),
+        (
+            "k10-via-tenting-spans",
+            vec![
+                (105., -115., (0, 3)),
+                (110., -115., (0, 3)),
+                (115., -115., (0, 3)),
+                (120., -115., (0, 3)),
+                (125., -115., (0, 3)),
+                (130., -115., (0, 1)),
+                (135., -115., (1, 2)),
+            ],
+        ),
+    ] {
+        let out = read(name)?;
+        let vias = out
+            .board
+            .copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::Via { .. }))
+            .count();
+        assert_eq!(vias, expected.len(), "{name}");
+        for (x, y, span) in expected {
+            assert!(out.board.copper.iter().any(|v| matches!(v, CopperItem::Via { at, diameter, drill, layers, .. } if (at.x-x).abs()<0.001 && (at.y-y).abs()<0.001 && (*diameter-0.8).abs()<0.001 && (*drill-0.4).abs()<0.001 && *layers==Some(span))), "{name} {x}");
+        }
+        // The via pads are matched and the drill layers are read: neither is left as a note.
+        let notes = copper_notes(&out);
+        assert!(!notes.iter().any(|n| n.contains("via pad(s)")), "{notes:?}");
+        assert!(!notes.iter().any(|n| n.contains("drill feature(s)")));
+        assert!(!notes.iter().any(|n| n.contains("finished hole sizes")));
+    }
+    // F7: the pads on both copper layers carry their plated holes; the unplated 2.0 mm hole has no
+    // copper pad and is one round pad of its own size.
+    let out = read("k10-one-thru-hole-pads")?;
+    let pads: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Pad {
+                layer,
+                at,
+                size_x,
+                size_y,
+                hole: Some(Hole::Round { diameter }),
+                plated,
+                ..
+            } => Some((*layer, at.x, at.y, *size_x, *size_y, *diameter, *plated)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(out.board.copper.len(), 5);
+    assert_eq!(pads.len(), 5);
+    for layer in [0, 1] {
+        for (x, w, h, d) in [(120., 1.8, 1.8, 1.0), (125., 2.0, 1.4, 0.8)] {
+            assert!(
+                pads.iter().any(|p| p.0 == layer
+                    && (p.1 - x).abs() < 0.001
+                    && (p.2 + 115.).abs() < 0.001
+                    && (p.3 - w).abs() < 0.001
+                    && (p.4 - h).abs() < 0.001
+                    && (p.5 - d).abs() < 0.001
+                    && p.6),
+                "{layer} {x}: {pads:?}"
+            );
+        }
+    }
+    assert_eq!(
+        pads.iter()
+            .filter(|p| (p.1 - 130.).abs() < 0.001
+                && (p.2 + 115.).abs() < 0.001
+                && (p.3 - 2.0).abs() < 0.001
+                && (p.5 - 2.0).abs() < 0.001
+                && !p.6)
+            .count(),
+        1,
+        "{pads:?}"
+    );
     Ok(())
 }
 
@@ -408,8 +496,8 @@ fn f3_track_arc_and_via_pads() -> Result<(), Box<dyn std::error::Error>> {
     let out = read("k10-one-track-arc-via")?;
     let b = &out.board;
     let (top, bottom) = (layer_index(b, "F.CU")?, layer_index(b, "B.CU")?);
-    // Two tracks and an arc; the two via pads are counted, not drawn.
-    assert_eq!(b.copper.len(), 3);
+    // Two tracks, an arc and the via, which takes its ring from the two via pads.
+    assert_eq!(b.copper.len(), 4);
     let mut found = (0, 0, 0);
     for c in &b.copper {
         match c {
@@ -462,6 +550,12 @@ fn f3_track_arc_and_via_pads() -> Result<(), Box<dyn std::error::Error>> {
                 assert_eq!(net.as_deref(), Some("SIG"));
                 found.2 += 1;
             }
+            CopperItem::Via {
+                diameter, drill, ..
+            } => {
+                close(*diameter, 0.8);
+                close(*drill, 0.4);
+            }
             other => return Err(format!("unexpected copper {other:?}").into()),
         }
     }
@@ -476,15 +570,10 @@ fn f3_track_arc_and_via_pads() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!((t.lines, t.arcs, t.pads, t.vias, t.areas), (1, 1, 0, 1, 0));
     assert_eq!((u.lines, u.arcs, u.pads, u.vias, u.areas), (1, 0, 0, 1, 0));
     let notes = copper_notes(&out);
-    assert!(
-        notes
-            .iter()
-            .any(|n| n.contains("2 via pad(s)") && n.contains("drill layers")),
-        "{notes:?}"
-    );
-    // Copper is no longer counted as unread; the drill layer still is.
+    // The via pads are matched to the drill hit; neither copper nor drills are counted as unread.
+    assert!(!notes.iter().any(|n| n.contains("via pad(s)")), "{notes:?}");
     assert!(!notes.iter().any(|n| n.contains("copper feature(s)")));
-    assert!(notes.iter().any(|n| n.contains("drill feature(s)")));
+    assert!(!notes.iter().any(|n| n.contains("drill feature(s)")));
     Ok(())
 }
 
@@ -578,11 +667,12 @@ fn f7_through_hole_pads_on_every_copper_layer() -> Result<(), Box<dyn std::error
     let out = read("k10-one-thru-hole-pads")?;
     let b = &out.board;
     let found = pads(b);
-    assert_eq!(found.len(), 4);
-    for name in ["F.CU", "B.CU"] {
+    // Two through pads on each layer, and the unplated hole's own pad on the first layer.
+    assert_eq!(found.len(), 5);
+    for (name, count) in [("F.CU", 3), ("B.CU", 2)] {
         let layer = layer_index(b, name)?;
         let mine: Vec<_> = found.iter().filter(|p| p.0 == layer).collect();
-        assert_eq!(mine.len(), 2, "{name}");
+        assert_eq!(mine.len(), count, "{name}");
         let (round, oval) = (mine.first().ok_or("no pad")?, mine.get(1).ok_or("no pad")?);
         close(round.1, 120.0);
         close(round.2, -115.0);
@@ -596,15 +686,11 @@ fn f7_through_hole_pads_on_every_copper_layer() -> Result<(), Box<dyn std::error
         close(oval.5, 1.4);
         close(oval.6, 0.0);
     }
-    // No pad has a hole yet: holes come with the drill layers.
-    assert!(b.copper.iter().all(|c| matches!(
-        c,
-        CopperItem::Pad {
-            hole: None,
-            plated: false,
-            ..
-        }
-    )));
+    // Every pad carries the hole of the drill hit at its center.
+    assert!(b
+        .copper
+        .iter()
+        .all(|c| matches!(c, CopperItem::Pad { hole: Some(_), .. })));
     let notes = copper_notes(&out);
     assert!(
         notes
@@ -620,8 +706,8 @@ fn f8_saved_pour_fill_and_its_clearance() -> Result<(), Box<dyn std::error::Erro
     let out = read("k10-one-zone")?;
     let b = &out.board;
     let top = layer_index(b, "F.CU")?;
-    // One region on F.Cu; the via's two pads are counted, not drawn.
-    assert_eq!(b.copper.len(), 1);
+    // One region on F.Cu, then the via, which takes its ring from the via's two pads.
+    assert_eq!(b.copper.len(), 2);
     let Some(CopperItem::Region {
         layer,
         contour,
@@ -680,7 +766,7 @@ fn inner_layers_are_read_and_counted() -> Result<(), Box<dyn std::error::Error>>
     // Via pads on each of the four layers of the span export: 6, 7, 6, 5 (the IPC-2581 counts).
     let out = read("k10-via-tenting-spans")?;
     let b = &out.board;
-    assert!(b.copper.is_empty());
+    assert!(b.copper.iter().all(|c| matches!(c, CopperItem::Via { .. })));
     for (name, vias) in [("F.CU", 6), ("IN1.CU", 7), ("IN2.CU", 6), ("B.CU", 5)] {
         let counts = b
             .layers
@@ -689,9 +775,8 @@ fn inner_layers_are_read_and_counted() -> Result<(), Box<dyn std::error::Error>>
             .ok_or("no counts")?;
         assert_eq!((counts.vias, counts.pads), (vias, 0), "{name}");
     }
-    assert!(copper_notes(&out)
-        .iter()
-        .any(|n| n.contains("24 via pad(s)")));
+    // All 24 are matched to the seven drill hits.
+    assert!(!copper_notes(&out).iter().any(|n| n.contains("via pad(s)")));
     Ok(())
 }
 
@@ -734,6 +819,7 @@ fn every_export_reads_its_copper_without_warnings() -> Result<(), Box<dyn std::e
                 | CopperItem::TrackArc { layer, .. }
                 | CopperItem::Pad { layer, .. }
                 | CopperItem::Region { layer, .. } => *layer,
+                CopperItem::Via { .. } => continue,
                 other => return Err(format!("{name}: unexpected {other:?}").into()),
             };
             assert_eq!(
@@ -742,7 +828,7 @@ fn every_export_reads_its_copper_without_warnings() -> Result<(), Box<dyn std::e
                 "{name}"
             );
         }
-        // Every copper record was either read or counted as via pads: nothing else is left out.
+        // Every copper record was read; via pads go into the vias of the drill layers.
         assert!(
             !out.notes
                 .iter()

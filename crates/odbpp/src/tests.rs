@@ -606,7 +606,7 @@ S P 0\nOB 0 0 I\nOS 0 0\nOC 1 0 0 1\nOE\nSE\n"
 }
 
 #[test]
-fn via_pads_are_counted_not_drawn() {
+fn via_pads_are_counted_not_drawn_without_drills() {
     let (job, t) = copper_job(&format!(
         "{SYMBOLS}P 1 1 3 P 0 8 0.0 ;0=1\nP 2 1 3 P 0 8 0.0 ;0=1,1=0\nP 3 1 3 P 0 8 0.0 ;0=0\n"
     ));
@@ -707,4 +707,107 @@ fn symbol_of(name: &str) -> Option<()> {
     ));
     let out = job.read(&t).expect("reads");
     (!out.board.copper.is_empty()).then_some(())
+}
+
+#[test]
+fn hostile_drill_features_are_refused() {
+    let matrix = format!("{STACK_MATRIX}LAYER {{\nROW=7\nCONTEXT=BOARD\nTYPE=DRILL\nNAME=DRILLS\nPOLARITY=POSITIVE\nSTART_NAME=F.CU\nEND_NAME=B.CU\n}}\n");
+    let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
+    t.0.insert(
+        "steps/pcb/layers/drills/tools".into(),
+        b"UNITS=MM\nTOOLS {\nTYPE=VIA\nFINISH_SIZE=0.4\nDRILL_SIZE=0.4\n}\n".to_vec(),
+    );
+    for text in [
+        "UNITS=INCH".to_string(),
+        "F 100001".to_string(),
+        "x".repeat(4097),
+        "$0 r400\nP NaN 0 0 P 0 8 0.0".to_string(),
+        "$0 r400\nP 0 inf 0 P 0 8 0.0".to_string(),
+        "$0 r400\n$0 r400".to_string(),
+    ] {
+        t.0.insert("steps/pcb/layers/drills/features".into(), text.into_bytes());
+        assert!(job.read(&t).is_err());
+    }
+}
+
+#[test]
+fn drill_hits_join_the_copper_pads_at_their_centers() {
+    let matrix = format!("{STACK_MATRIX}LAYER {{\nROW=7\nCONTEXT=BOARD\nTYPE=DRILL\nNAME=DRILLS\nPOLARITY=POSITIVE\nSTART_NAME=F.CU\nEND_NAME=B.CU\n}}\n");
+    let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
+    t.0.insert(
+        "steps/pcb/layers/f.cu/features".into(),
+        format!(
+            "{SYMBOLS}P 5 5 0 P 0 8 0.0 ;0=1\nP 20 20 0 P 0 8 0.0 ;0=1\nP 7 5 3 P 0 8 0.0 ;0=0\n"
+        )
+        .into_bytes(),
+    );
+    t.0.insert(
+        "steps/pcb/layers/drills/tools".into(),
+        b"UNITS=MM\nTOOLS {\nTYPE=VIA\nFINISH_SIZE=0.4\nDRILL_SIZE=0.4\n}\n\
+TOOLS {\nTYPE=PLATED\nFINISH_SIZE=1.0\nDRILL_SIZE=1.0\n}\n\
+TOOLS {\nTYPE=NON_PLATED\nFINISH_SIZE=2.0\nDRILL_SIZE=2.0\n}\n"
+            .to_vec(),
+    );
+    t.0.insert(
+        "steps/pcb/layers/drills/features".into(),
+        b"UNITS=MM\n$0 r400.0\n$1 r1000.0\n$2 r2000.0\nP 5 5 0 P 0 8 0.0\nP 7 5 1 P 0 8 0.0\n\
+P 12 5 2 P 0 8 0.0\nP 15 5 0 P 0 8 0.0\n"
+            .to_vec(),
+    );
+    let out = job.read(&t).expect("reads");
+    let near = |a: f64, b: f64| (a - b).abs() < 0.001;
+    let vias: Vec<(f64, f64, f64)> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via {
+                at,
+                diameter,
+                drill,
+                ..
+            } => Some((at.x, *diameter, *drill)),
+            _ => None,
+        })
+        .collect();
+    // The via at 5 takes the 0.5 ring of its pad; the one at 15 has none and keeps its drill.
+    assert_eq!(vias.len(), 2);
+    assert!(vias
+        .iter()
+        .any(|v| near(v.0, 5.0) && near(v.1, 0.5) && near(v.2, 0.4)));
+    assert!(vias
+        .iter()
+        .any(|v| near(v.0, 15.0) && near(v.1, 0.4) && near(v.2, 0.4)));
+    let holes: Vec<(f64, f64, f64, bool)> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Pad {
+                at,
+                size_x,
+                hole: Some(board_model::Hole::Round { diameter }),
+                plated,
+                ..
+            } => Some((at.x, *size_x, *diameter, *plated)),
+            _ => None,
+        })
+        .collect();
+    // The 1.8 mm pad gets the 1.0 hole, plated; the 2.0 hole has no pad and is one of its own size.
+    assert_eq!(holes.len(), 2, "{holes:?}");
+    assert!(holes
+        .iter()
+        .any(|h| near(h.0, 7.0) && near(h.1, 1.8) && near(h.2, 1.0) && h.3));
+    assert!(holes
+        .iter()
+        .any(|h| near(h.0, 12.0) && near(h.1, 2.0) && near(h.2, 2.0) && !h.3));
+    let notes: Vec<String> = out.notes.iter().map(|n| n.message.clone()).collect();
+    assert!(
+        notes.iter().any(|n| n.contains("1 via pad(s)")),
+        "{notes:?}"
+    );
+    assert!(
+        notes.iter().any(|n| n.contains("1 via drill hit(s)")),
+        "{notes:?}"
+    );
 }

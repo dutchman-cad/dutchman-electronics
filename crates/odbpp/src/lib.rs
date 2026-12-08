@@ -7,6 +7,7 @@
 //! provides, the board outline and the physical stack and the copper; everything else is a counted note.
 
 mod copper;
+mod drills;
 mod info;
 mod matrix;
 mod outline;
@@ -245,7 +246,7 @@ impl Job {
     }
 
     /// Reads the board: the outline, with cutouts and exact arcs, and the physical stack. What
-    /// else the job holds (drills, parts, silkscreen, mask) is counted in the notes.
+    /// else the job holds (parts, silkscreen, mask) is counted in the notes.
     pub fn read(&self, tree: &dyn Tree) -> Result<ReadOutcome, ReadError> {
         let note = |severity, message: String| Note { severity, message };
         let first = self
@@ -321,8 +322,9 @@ impl Job {
         board.stack = Some(built.stack);
         board.layers = self.board_layers(built.copper, outline_layer);
         notes.extend(built.notes);
-        notes.extend(copper::read(self, tree, &step, &mut board)?);
-
+        let (copper_notes, via_pads) = copper::read(self, tree, &step, &mut board)?;
+        notes.extend(copper_notes);
+        drills::read(tree, &step, &self.matrix, &mut board, &via_pads, &mut notes)?;
         notes.extend(self.not_read(tree, &step, outline_layer.filter(|_| had_edges))?);
         if self.matrix.steps.len() > 1 {
             notes.push(note(
@@ -396,6 +398,7 @@ impl Job {
         let mut unknown = 0usize;
         for l in &self.matrix.layers {
             if l.kind == "DIELECTRIC"
+                || l.kind == "DRILL"
                 || l.kind == "SIGNAL"
                 || outline_read.is_some_and(|o| o.row == l.row)
             {
