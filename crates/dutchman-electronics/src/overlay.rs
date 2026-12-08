@@ -675,6 +675,8 @@ struct Pile {
     polygons: Vec<Polygon>,
     /// Copper stroke polygons before the STEP contour passes, separate from mask geometry.
     copper_strokes: Vec<(usize, Polygon)>,
+    /// Full stroked circles have file-defined rims, even when joined to tracks.
+    exact_rings: Vec<Polygon>,
     /// Letter outlines of TrueType texts: drawn like `polygons`, but not thinned.
     outlined: Vec<Polygon>,
     /// Raw KiCad text strokes, united and then simplified as KiCad's STEP
@@ -746,7 +748,11 @@ impl Pile {
                     })
             });
             let shape = MultiPolygon::new(vec![polygon]);
-            if touches_stroke {
+            let touches_exact_ring = self
+                .exact_rings
+                .iter()
+                .any(|ring| ring.intersects(&polygon));
+            if touches_stroke && !touches_exact_ring {
                 written.extend(step_outline::step_outline(&shape, false, drills, geometry).0);
             } else {
                 // Independent filled graphics and vias retain their source curves.
@@ -2086,6 +2092,11 @@ fn overlays_with_system_fonts_and_budget(
                 &mut f.masked
             };
             if kicad {
+                if matches!(item, CopperItem::TrackArc { start_deg, end_deg, .. }
+                    if sweep(*start_deg, *end_deg) >= 360.0)
+                {
+                    target.exact_rings.extend(shapes.iter().cloned());
+                }
                 let raw: Vec<Polygon> = match item {
                     CopperItem::Track {
                         from, to, width, ..
@@ -2097,7 +2108,7 @@ fn overlays_with_system_fonts_and_budget(
                         end_deg,
                         width,
                         ..
-                    } => silk::raw_arc_stroke(
+                    } if sweep(*start_deg, *end_deg) < 360.0 => silk::raw_arc_stroke(
                         &geometry, *center, *radius, *start_deg, *end_deg, *width,
                     ),
                     _ => Vec::new(),

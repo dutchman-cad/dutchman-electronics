@@ -1,0 +1,11 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+Hand-written reproduction: 40 x 30 mm outline, (100,100) to (140,130).
+All circles centered at (120,115). Edge hole radius 2 mm.
+Copper centerline radius 3 mm, width 1 mm: rims 2.5/3.5 mm.
+Silkscreen centerline radius 3.5 mm, width 0.2 mm: rims 3.4/3.6 mm.
+Tests derive larger-hole (radius 2.8), bottom-side, filled-circle, and
+intersecting-line (x=120, y=110..120, width 0.4) variants.
+Pad variant: center (120,115), diameter 7, drill 5 mm, plated bore
+radius 2.475 mm. Via variant: diameter 7, drill 5 mm; retained measured
+via bore radius 2.487254 mm. All dimensions in millimeters.
