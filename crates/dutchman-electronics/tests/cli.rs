@@ -2106,6 +2106,30 @@ fn multiple_models_and_scaled_linked_files_reach_the_package(
         .any(|n| n["message"]
             .as_str()
             .is_some_and(|s| s.contains("scale") && s.contains("not applied"))));
+    // Original CC0 box corner fixture: scale in the model frame before placement.
+    let box_step = b"ISO-10303-21;DATA;#1=CARTESIAN_POINT('',(2.,3.,4.));ENDSEC;END-ISO-10303-21;";
+    std::fs::write(dir.join("cylinder.step"), box_step)?;
+    let text = format!(
+        r#"{head}(footprint "test" (layer "F.Cu") (at 10 20 90) (property "Reference" "R1") (model "cylinder.step" (scale (xyz 1 2 1)))))"#
+    );
+    let stretched = build(
+        &dir.join("board.kicad_pcb"),
+        text.as_bytes(),
+        &[],
+        &[],
+        Default::default(),
+    )?;
+    assert!(stretched
+        .files
+        .iter()
+        .any(|(_, bytes)| std::str::from_utf8(bytes).is_ok_and(|s| s.contains("(2.,6.,4.)"))));
+    assert!(!stretched.manifest["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n["message"]
+            .as_str()
+            .is_some_and(|s| s.contains("non-uniform"))));
     for (scale, unknown, warning) in [
         ("1 2 1", false, "non-uniform"),
         ("1.5 1.5 1.5", true, "UNKNOWN_LENGTH_ENTITY"),

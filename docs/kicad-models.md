@@ -93,3 +93,14 @@ If we build a KiCad plugin later, it will follow KiCad's official conventions:
 KiCad's IPC API, its Plugin and Content Manager packaging,
 `${KIPRJMOD}`-relative model paths, and KiCad's own folder names such as
 `3dmodels`. No plugin is built now.
+
+## Model scale
+
+We rewrite supported STEP geometry in the model frame before applying the model
+rotation, offset, and footprint placement. Uniform scale uses length rewriting.
+Non-uniform positive scale transforms points, directions, and vector magnitudes;
+tilted planes get a recomputed normal, aligned circles become ellipses and cylinders become linear extrusions. Spline
+control points change while weights remain unchanged. Unsupported geometry keeps
+the original body and receives a Degraded note. We conservatively refuse cones,
+spheres, tori, tilted circles and cylinders, offsets, parameter-space curves, and assembly
+transforms. We compared the result with KiCad's own export; see the support notes for KiCad.
