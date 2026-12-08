@@ -8,6 +8,7 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
+ipc2581 = { path = "../crates/ipc2581" }
 libfuzzer-sys = "0.4"
 board-model = { path = "../crates/board-model" }
 altium-pcbdoc = { path = "../crates/altium-pcbdoc" }
@@ -75,6 +76,13 @@ bench = false
 [[bin]]
 name = "tscircuit_json"
 path = "fuzz_targets/tscircuit_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ipc2581"
+path = "fuzz_targets/ipc2581.rs"
 test = false
 doc = false
 bench = false

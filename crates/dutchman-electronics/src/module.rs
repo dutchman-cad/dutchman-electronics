@@ -326,7 +326,8 @@ mod tests {
         feature = "kicad",
         feature = "tscircuit",
         feature = "gerber",
-        feature = "eagle"
+        feature = "eagle",
+        feature = "ipc2581"
     ))]
     #[test]
     fn info_lists_altium_and_kicad() {
@@ -341,7 +342,8 @@ mod tests {
                 "kicad_pcb",
                 "pcbdoc",
                 "prjpcb",
-                "tsx"
+                "tsx",
+                "xml"
             ])
         );
         assert_eq!(v["formats"][1]["id"], "kicad_pcb");
@@ -365,9 +367,10 @@ mod tests {
         );
         assert_eq!(v["formats"][4]["id"], "eagle_brd");
         assert_eq!(v["formats"][4]["extensions"], json!(["brd"]));
-        assert_eq!(v["formats"][5]["id"], "altium_prjpcb");
-        assert_eq!(v["formats"][5]["extension"], "prjpcb");
-        assert_eq!(v["formats"][5]["name"], "Altium PCB project (.PrjPcb)");
+        assert_eq!(v["formats"][5]["id"], "ipc2581");
+        assert_eq!(v["formats"][6]["id"], "altium_prjpcb");
+        assert_eq!(v["formats"][6]["extension"], "prjpcb");
+        assert_eq!(v["formats"][6]["name"], "Altium PCB project (.PrjPcb)");
     }
 
     #[cfg(feature = "gerber")]
