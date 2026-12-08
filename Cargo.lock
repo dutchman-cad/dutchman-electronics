@@ -56,6 +56,9 @@ dependencies = [
 [[package]]
 name = "board-model"
 version = "0.3.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "board-step"

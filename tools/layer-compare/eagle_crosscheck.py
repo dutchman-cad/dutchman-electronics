@@ -82,7 +82,7 @@ def compare(eagle, reference, distance):
     from shapely.geometry import GeometryCollection
     rows = []
     for key in sorted(set(eagle) | set(reference), key=str):
-        if key[0] not in ('copper', 'mask'):
+        if key[0] not in ('copper', 'mask', 'holes'):
             continue
         a = eagle.get(key, {}).get('geom')
         b = reference.get(key, {}).get('geom')
@@ -112,20 +112,28 @@ def main():
     import geometry as g
     manifests = [json.loads((p / 'manifest.json').read_text())
                  for p in (args.eagle_package, args.gerber_package)]
-    # Never interpret omitted commands as measured agreement.
-    for manifest in manifests:
-        for note in manifest.get('notes', []):
-            message = str(note.get('message', note) if isinstance(note, dict) else note).lower()
-            if 'unknown' in message or 'unsupported' in message:
-                raise ValueError(f'reference eligibility requires review: {note}')
-    result = dict(rows=compare(*(g.mod_layers(m) for m in manifests), g.edge_distances),
+    import eagle_geometry as raw
+    outcomes = [json.loads((p / 'read-geometry.json').read_text())
+                for p in (args.eagle_package, args.gerber_package)]
+    domain = raw.area(outcomes[0]['board']['outline']['outer'],
+                      outcomes[0]['board']['outline']['cutouts'])
+    measured = [raw.layers(o, domain) for o in outcomes]
+    result = dict(rows=compare(*(m[0] for m in measured), g.edge_distances),
+                  notes=dict(eagle=manifests[0].get('notes', []) + outcomes[0]['notes'],
+                             gerber=manifests[1].get('notes', []) + outcomes[1]['notes']),
+                  excluded=dict(eagle=measured[0][1], gerber=measured[1][1]),
                   feature_counts=None,
-                  limitations=['Pads, vias, rounded and octagonal pads, approximated diameters, '
-                               'individual mask openings and holes require source feature attribution; '
-                               'merged package overlays do not preserve these identities.',
-                               'Mask rows measure coating, not individual openings.',
-                               'Outline and drill measurements are not implemented.'])
+                  limitations=['Only geometry retained by both readers is measured; all notes are reported.',
+                               'Text is excluded with counts.',
+                               'Feature attribution, hole counts and pad subclasses remain unavailable.',
+                               'Mask rows measure openings, clipped to the Eagle panel outline.',
+                               'Curves sampled at 1024 segments per full circle.'])
     args.output.write_text(json.dumps(result, indent=2, allow_nan=False) + '\n')
+    print('| Layer | Symmetric difference (mm²) | Largest boundary distance (mm) |')
+    print('|---|---:|---:|')
+    for row in result['rows']:
+        print(f"| {row['layer']} | {row['symmetric_difference_mm2']} | {row['largest_boundary_distance_mm']} |")
+    print(json.dumps({k: v for k, v in result.items() if k != 'rows'}, indent=2))
     return 0
 
 

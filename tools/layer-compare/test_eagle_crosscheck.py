@@ -65,3 +65,25 @@ class EdgeJobTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'hash mismatch'):
                 ec.write_edge_job(root, root / 'bad', inventory)
             self.assertFalse((root / 'bad').exists())
+
+@unittest.skipUnless(importlib.util.find_spec('shapely'), 'requires Shapely')
+class ReaderGeometryTests(unittest.TestCase):
+    def test_raw_regions_ignore_display_budget(self):
+        import eagle_geometry as raw
+        from shapely.geometry import box
+        def contour(x):
+            pts = [(x, 0), (x+1, 0), (x+1, 1), (x, 1), (x, 0)]
+            return dict(segments=[dict(Line=dict(
+                **{'from': dict(x=a[0], y=a[1]), 'to': dict(x=b[0], y=b[1])}))
+                for a, b in zip(pts, pts[1:])])
+        outcome = dict(board=dict(layers=[dict(kind='Copper', side='Top', position=None)],
+            copper=[dict(Region=dict(layer=0, contour=contour(i), holes=[])) for i in range(3)],
+            mask_openings=[], graphics=[], texts=[]))
+        result, excluded = raw.layers(outcome, box(-1, -1, 4, 2))
+        self.assertAlmostEqual(result[('copper', '1', 0)]['geom'].area, 3)
+        self.assertEqual(excluded, dict(texts=0))
+
+    def test_round_hole_dimensions(self):
+        import eagle_geometry as raw
+        g = raw.hole_geometry(dict(Round=dict(diameter=2)), dict(x=3, y=4))
+        self.assertEqual(g.bounds, (2, 3, 4, 5))
