@@ -1,7 +1,13 @@
-
 //! Hostile boards and solids: each must give a `StepError` or valid STEP text, never panic or
 //! hang. The checks on the text mirror the ones in `src/tests.rs`: entities parse, every
 //! reference resolves, no number is NaN or infinite, and every edge is walked once each way.
+// The helpers below fail a case by panicking, as a test does.
+#![allow(
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing
+)]
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -787,3 +793,4 @@ fn other_solid_builders_take_hostile_input() {
     bounded("5000 coincident tubes", move || tubes(&list, 0.0, 1.6, "t"));
     bounded("no tubes", || tubes(&[], 0.0, 1.6, "t"));
     bounded("no solids", || solids(&[], "s", "d"));
+}
