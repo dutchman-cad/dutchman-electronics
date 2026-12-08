@@ -464,7 +464,7 @@ fn measured_copper_coordinates() {
         }
         _ => false,
     }));
-    assert!(board.copper.iter().any(|c| matches!(c, CopperItem::Via {layers: Some((a,b)), tented, ..} if board.layers[*a].name=="F.Cu" && board.layers[*b].name=="B.Cu" && *tented==[None;2])));
+    assert!(board.copper.iter().any(|c| matches!(c, CopperItem::Via {layers: Some((a,b)), tented, ..} if board.layers[*a].name=="F.Cu" && board.layers[*b].name=="B.Cu" && tented.iter().all(Option::is_some))));
 }
 
 #[test]
@@ -495,7 +495,10 @@ fn every_measured_via_is_emitted_once() {
             close(at.y, -115.);
             close(*diameter, 0.8);
             close(*drill, 0.4);
-            assert_eq!(*tented, [None; 2]);
+            assert_eq!(
+                *tented,
+                [Some(!matches!(n, 3 | 5)), Some(!matches!(n, 3 | 4))]
+            );
             let (a, b) = layers.unwrap();
             let expected = match n {
                 6 => ("F.Cu", "In1.Cu"),
@@ -755,7 +758,7 @@ fn mask_and_paste_pads_count_with_their_layer() {
     assert!(
         f4.notes
             .iter()
-            .any(|n| n.message.starts_with("8 mask and coating features")),
+            .any(|n| n.message.starts_with("4 mask and coating features")),
         "{:?}",
         f4.notes
     );
@@ -911,4 +914,165 @@ fn bom_population_and_pin_losses() {
         .notes
         .iter()
         .any(|n| n.message.contains("pads without a PinRef")));
+}
+
+#[test]
+fn silk_strokes_and_mask_openings() {
+    use board_model::{CopperItem, Graphic, Side};
+    let silk = Ipc2581
+        .read(include_bytes!("boards/k10-silkscreen.xml"))
+        .unwrap()
+        .board;
+    assert!(silk.graphics.iter().any(|g| matches!(g, Graphic::Line {from,to,width,..} if (from.x-105.0).abs()<0.001 && (from.y+105.0).abs()<0.001 && (to.x-115.0).abs()<0.001 && (*width-0.15).abs()<0.001)));
+    assert!(silk.graphics.iter().any(|g| matches!(g, Graphic::Arc {center,radius,width,..} if (center.x-120.0).abs()<0.001 && (center.y+108.0).abs()<0.001 && (*radius-3.0).abs()<0.001 && (*width-0.2).abs()<0.001)));
+    assert!(silk.graphics.len() > 10);
+    for bytes in [
+        include_bytes!("boards/k10-via-tenting-spans.xml").as_slice(),
+        include_bytes!("boards/k10-one-resistor.xml").as_slice(),
+        include_bytes!("boards/k10-one-thru-hole-pads.xml").as_slice(),
+    ] {
+        let b = Ipc2581.read(bytes).unwrap().board;
+        assert!(b.mask_openings.iter().any(|m| m.side == Side::Top));
+
+        for c in b.copper {
+            if let CopperItem::Via { tented, .. } = c {
+                assert!(tented.iter().all(Option::is_some));
+            }
+        }
+    }
+}
+
+#[test]
+fn silk_dictionary_and_text_extent() {
+    use board_model::Graphic;
+    let b = Ipc2581
+        .read(include_bytes!("boards/k10-silkscreen.xml"))
+        .unwrap();
+    assert!(b.board.graphics.iter().any(|g| matches!(g, Graphic::Path {contour,width,..} if (*width-0.15).abs()<0.001 && contour.segments.iter().any(|s|matches!(s,Segment::Arc{center,radius,..} if (center.x-135.0).abs()<0.001 && (center.y+108.0).abs()<0.001 && (*radius-2.0).abs()<0.001)))));
+    let mut points = Vec::new();
+    for g in &b.board.graphics {
+        match g {
+            Graphic::Line {
+                from, to, width, ..
+            } if (*width - 0.2).abs() < 0.001 => points.extend([*from, *to]),
+            Graphic::Path { contour, width, .. } if (*width - 0.2).abs() < 0.001 => {
+                for s in &contour.segments {
+                    if let Segment::Line { from, to } = s {
+                        points.extend([*from, *to]);
+                    }
+                }
+            }
+            _ => (),
+        }
+    }
+    close(
+        points.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max)
+            - points.iter().map(|p| p.y).fold(f64::INFINITY, f64::min),
+        1.5,
+    );
+    close(
+        points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min),
+        126.892856,
+    );
+    assert!(b
+        .notes
+        .iter()
+        .any(|n| n.message.contains("font and anchor unavailable")));
+    let part = Ipc2581
+        .read(include_bytes!("boards/k10-one-resistor.xml"))
+        .unwrap();
+    assert!(part.board.graphics.iter().any(|g|matches!(g,Graphic::Line {owner:Some(owner),from,width,..} if owner=="R1" && (from.x-124.788333).abs()<0.001 && (from.y+115.579271).abs()<0.001 && (*width-0.15).abs()<0.001)));
+}
+
+#[test]
+fn silk_missing_width_and_unknown_mask_shape() {
+    let f9 = std::str::from_utf8(include_bytes!("boards/k10-silkscreen.xml")).unwrap();
+    let missing = f9.replacen("<Line startX=\"105.0\" startY=\"-105.0\" endX=\"115.0\" endY=\"-105.0\">\n                  <LineDesc lineWidth=\"0.150\" lineEnd=\"ROUND\"/>", "<Line startX=\"105.0\" startY=\"-105.0\" endX=\"115.0\" endY=\"-105.0\">", 1);
+    // A missing dictionary width cannot silently produce a zero-width path.
+    assert!(
+        Ipc2581.read(missing.as_bytes()).is_err()
+            || Ipc2581
+                .read(missing.as_bytes())
+                .unwrap()
+                .notes
+                .iter()
+                .any(|n| n.message.contains("width"))
+    );
+    let f4 = std::str::from_utf8(include_bytes!("boards/k10-via-tenting-spans.xml")).unwrap();
+    let unknown = f4.replacen(
+        "<StandardPrimitiveRef id=\"CIRCLE_1\"/>",
+        "<StandardPrimitiveRef id=\"UNKNOWN_MASK\"/>",
+        1,
+    );
+    assert!(Ipc2581.read(unknown.as_bytes()).is_err());
+    let unknown_layer = f9.replace("layerRef=\"F.Silkscreen\"", "layerRef=\"UNKNOWN_LAYER\"");
+    assert!(Ipc2581.read(unknown_layer.as_bytes()).is_err());
+}
+
+#[test]
+fn measured_mask_centers_and_silk_triangle() {
+    use board_model::{Graphic, Side};
+    for (bytes, expected) in [
+        (
+            include_bytes!("boards/k10-via-tenting-spans.xml").as_slice(),
+            vec![
+                (Side::Top, 115.0),
+                (Side::Top, 125.0),
+                (Side::Bottom, 115.0),
+                (Side::Bottom, 120.0),
+            ],
+        ),
+        (
+            include_bytes!("boards/k10-one-resistor.xml").as_slice(),
+            vec![(Side::Top, 124.2), (Side::Top, 125.8)],
+        ),
+        (
+            include_bytes!("boards/k10-one-thru-hole-pads.xml").as_slice(),
+            vec![
+                (Side::Top, 120.0),
+                (Side::Top, 125.0),
+                (Side::Top, 130.0),
+                (Side::Bottom, 120.0),
+                (Side::Bottom, 125.0),
+                (Side::Bottom, 130.0),
+            ],
+        ),
+    ] {
+        let b = Ipc2581.read(bytes).unwrap().board;
+        assert_eq!(b.mask_openings.len(), expected.len());
+        for (side, x) in expected {
+            assert!(b.mask_openings.iter().any(|m| {
+                let mut min_x = f64::INFINITY;
+                let mut max_x = f64::NEG_INFINITY;
+                let mut min_y = f64::INFINITY;
+                let mut max_y = f64::NEG_INFINITY;
+                for s in &m.contour.segments {
+                    match s {
+                        Segment::Line { from, to } => {
+                            for p in [from, to] {
+                                min_x = min_x.min(p.x);
+                                max_x = max_x.max(p.x);
+                                min_y = min_y.min(p.y);
+                                max_y = max_y.max(p.y);
+                            }
+                        }
+                        Segment::Arc { center, radius, .. } => {
+                            min_x = min_x.min(center.x - radius);
+                            max_x = max_x.max(center.x + radius);
+                            min_y = min_y.min(center.y - radius);
+                            max_y = max_y.max(center.y + radius);
+                        }
+                    }
+                }
+                m.side == side
+                    && ((min_x + max_x) / 2.0 - x).abs() < 0.001
+                    && ((min_y + max_y) / 2.0 + 115.0).abs() < 0.001
+            }));
+        }
+    }
+    let b = Ipc2581
+        .read(include_bytes!("boards/k10-silkscreen.xml"))
+        .unwrap()
+        .board;
+    assert!(b.graphics.iter().any(|g|matches!(g, Graphic::Path {contour,width,..} if (*width-0.15).abs()<0.001 && [(105.0,-120.0),(112.0,-120.0),(108.5,-126.0)].iter().all(|(x,y)|contour.segments.iter().any(|s|matches!(s,Segment::Line {from,..} if (from.x-x).abs()<0.001 && (from.y-y).abs()<0.001))))));
 }

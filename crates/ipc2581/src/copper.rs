@@ -28,7 +28,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     let mut r = Reader::from_reader(bytes);
     let mut path = Vec::<String>::new();
     let mut shapes = BTreeMap::<String, (PadShape, f64, f64)>::new();
-    let mut polygons = BTreeMap::new();
+    let mut polygons = BTreeMap::<String, Contour>::new();
     let mut primitive_points = Vec::new();
     let mut losses = BTreeMap::<String, usize>::new();
     let mut ids = std::collections::BTreeSet::new();
@@ -40,6 +40,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     let mut negative_layers = std::collections::BTreeSet::new();
     let mut declared_layer = String::new();
     let mut spans = BTreeMap::<String, (String, String)>::new();
+
     let mut net = None;
     let mut geometry = String::new();
     let mut pad: Option<Pad> = None;
@@ -48,7 +49,13 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     let mut line: Option<(String, Attrs)> = None;
     let mut contours: Vec<Vec<Point>> = Vec::new();
     let mut contour_points = 0usize;
-    let mut vias = 0usize;
+    let mut line_defs = BTreeMap::<String, Attrs>::new();
+    let mut line_id = String::new();
+    let mut polyline = Vec::new();
+    let mut owner = None;
+    let mut location = Point::default();
+    let mut styles = BTreeMap::<String, (f64, bool)>::new();
+    let mut mask_centers = std::collections::BTreeSet::new();
     let mut unowned = 0usize;
     loop {
         let ev = r.read_event().map_err(bad)?;
@@ -133,17 +140,133 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     "LayerFeature" => {
                         layer_name = get(&a, "layerRef")?.into();
-                        layer = out
-                            .board
-                            .layers
-                            .iter()
-                            .position(|l| l.name == layer_name && l.kind == LayerKind::Copper);
+                        layer = out.board.layers.iter().position(|l| {
+                            l.name == layer_name
+                                && matches!(
+                                    l.kind,
+                                    LayerKind::Copper
+                                        | LayerKind::Silkscreen
+                                        | LayerKind::SolderMask
+                                )
+                        });
+                    }
+                    "EntryLineDesc" => line_id = get(&a, "id")?.into(),
+                    "LineDesc" if path.iter().any(|p| p == "EntryLineDesc") => {
+                        line_defs.insert(line_id.clone(), a.clone());
+                    }
+                    "LineDesc" if path.iter().any(|p| p == "EntryUser") => {
+                        styles.entry(entry.clone()).or_default().0 = size(&a, "lineWidth")?;
+                    }
+                    "FillDesc" if path.iter().any(|p| p == "EntryUser") => {
+                        styles.entry(entry.clone()).or_default().1 =
+                            get(&a, "fillProperty")? == "HOLLOW";
+                    }
+                    "Location" if layer.is_some() && pad.is_none() => {
+                        location = point(&a, "x", "y")?
+                    }
+                    "UserPrimitiveRef" if layer.is_some() && pad.is_none() => {
+                        let id = get(&a, "id")?;
+                        let contour = if let Some(c) = polygons.get(id) {
+                            let mut c: Contour = c.clone();
+                            for s in &mut c.segments {
+                                if let Segment::Line { from, to } = s {
+                                    from.x += location.x;
+                                    from.y += location.y;
+                                    to.x += location.x;
+                                    to.y += location.y;
+                                }
+                            }
+                            c
+                        } else if let Some((PadShape::Round, d, _)) = shapes.get(id) {
+                            Contour {
+                                segments: vec![Segment::Arc {
+                                    center: location,
+                                    radius: d / 2.0,
+                                    start_deg: 0.0,
+                                    end_deg: 360.0,
+                                    clockwise: false,
+                                }],
+                            }
+                        } else {
+                            return Err(bad("unsupported graphic primitive"));
+                        };
+                        let l = layer.ok_or_else(|| bad("graphic layer"))?;
+                        let (width, hollow) = styles.get(id).copied().unwrap_or_default();
+                        out.board.graphics.push(if hollow {
+                            Graphic::Path {
+                                layer: l,
+                                contour,
+                                width,
+                                owner: owner.clone(),
+                            }
+                        } else {
+                            Graphic::Area {
+                                layer: l,
+                                contour,
+                                holes: vec![],
+                                owner: owner.clone(),
+                            }
+                        });
+                    }
+                    "Polyline" if layer.is_some() => polyline.clear(),
+                    "PolyBegin" | "PolyStepSegment"
+                        if layer.is_some() && path.iter().any(|p| p == "Polyline") =>
+                    {
+                        if polyline.len() >= 400_000 {
+                            return Err(bad("polyline limit"));
+                        }
+                        polyline.push(point(&a, "x", "y")?);
+                    }
+                    "LineDescRef" if layer.is_some() => {
+                        let desc = line_defs
+                            .get(get(&a, "id")?)
+                            .ok_or_else(|| bad("unknown line description"))?;
+                        let width = size(desc, "lineWidth")?;
+                        if let Some((kind, b)) = line.take() {
+                            emit_line(
+                                &kind,
+                                &b,
+                                width,
+                                layer.ok_or_else(|| bad("line layer"))?,
+                                owner.clone(),
+                                net.clone(),
+                                out,
+                            )?;
+                        } else if !polyline.is_empty() {
+                            let segments = polyline
+                                .windows(2)
+                                .filter_map(|w| {
+                                    Some(Segment::Line {
+                                        from: *w.first()?,
+                                        to: *w.get(1)?,
+                                    })
+                                })
+                                .collect();
+                            out.board.graphics.push(Graphic::Path {
+                                layer: layer.ok_or_else(|| bad("polyline layer"))?,
+                                contour: Contour { segments },
+                                width,
+                                owner: owner.clone(),
+                            });
+                            polyline.clear();
+                        }
                     }
                     "Set" => {
+                        if layer.is_some() && a.get("geometryUsage").is_some_and(|v| v == "TEXT") {
+                            *losses
+                                .entry(
+                                    "text records retained as strokes; font and anchor unavailable"
+                                        .into(),
+                                )
+                                .or_default() += 1;
+                        }
+                        net = a.get("net").cloned();
+                        owner = a.get("componentRef").cloned();
+                        location = Point::default();
                         if negative_layers.contains(&layer_name) {
                             layer = None;
                         }
-                        net = a.get("net").cloned();
+
                         geometry = a.get("geometry").cloned().unwrap_or_default();
                         if a.get("polarity").is_some_and(|p| p != "POSITIVE") {
                             *losses.entry("negative polarity (Set)".into()).or_default() += 1;
@@ -195,36 +318,17 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             }
                             continue;
                         }
-                        let from = point(&b, "startX", "startY")?;
-                        let to = point(&b, "endX", "endY")?;
-                        let layer = layer.ok_or_else(|| bad("missing copper layer"))?;
-                        if kind == "Line" {
-                            out.board.copper.push(CopperItem::Track {
-                                layer,
-                                from,
-                                to,
-                                width,
-                                net: net.clone(),
-                            });
-                        } else {
-                            let center = point(&b, "centerX", "centerY")?;
-                            let mut start_deg =
-                                (from.y - center.y).atan2(from.x - center.x).to_degrees();
-                            let mut end_deg = (to.y - center.y).atan2(to.x - center.x).to_degrees();
-                            if get(&b, "clockwise")? == "true" {
-                                std::mem::swap(&mut start_deg, &mut end_deg);
-                            }
-                            out.board.copper.push(CopperItem::TrackArc {
-                                layer,
-                                center,
-                                radius: (from.x - center.x).hypot(from.y - center.y),
-                                start_deg,
-                                end_deg,
-                                width,
-                                net: net.clone(),
-                            });
-                        }
+                        emit_line(
+                            &kind,
+                            &b,
+                            width,
+                            layer.ok_or_else(|| bad("line layer"))?,
+                            owner.clone(),
+                            net.clone(),
+                            out,
+                        )?;
                     }
+
                     "Polygon" | "Cutout" if layer.is_some() => {
                         if contours.len() >= 4096 {
                             return Err(bad("copper contour limit"));
@@ -274,6 +378,10 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             primitive_points.clear();
                         }
                     }
+                    b"Line" | b"Arc" if line.is_some() => {
+                        line = None;
+                        *losses.entry("features with no width".into()).or_default() += 1;
+                    }
                     b"Pad" => {
                         if let Some(p) = pad.take() {
                             if pads.len() >= 20_000 {
@@ -307,20 +415,36 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             Event::Eof => break,
             _ => (),
         }
-        if out.board.copper.len() > 1_000_000 {
+        if out
+            .board
+            .copper
+            .len()
+            .saturating_add(out.board.graphics.len())
+            > 1_000_000
+        {
             return Err(bad("copper object limit"));
         }
     }
     let mut emitted = std::collections::BTreeSet::new();
     for (layer, p) in pads {
-        if p.owner.is_none() {
+        let noncopper = out
+            .board
+            .layers
+            .get(layer)
+            .is_some_and(|l| l.kind != LayerKind::Copper);
+        if noncopper {
+            if let Some(side) = out.board.layers.get(layer).and_then(|l| l.side) {
+                mask_centers.insert((side == Side::Bottom, p.at.x.to_bits(), p.at.y.to_bits()));
+            }
+        }
+        if p.owner.is_none() && !noncopper {
             unowned += 1;
         }
         let stack = stacks
             .get(&p.stack)
             .ok_or_else(|| bad(format!("unresolved padstack {}", p.stack)))?;
         let key = (p.stack.clone(), p.at.x.to_bits(), p.at.y.to_bits());
-        let hole = holes.get(&key);
+        let hole = if noncopper { None } else { holes.get(&key) };
         if let Some(contour) = polygons.get(&p.shape) {
             let turn = p.rotation.to_radians();
             let transform = |q: Point| Point {
@@ -354,7 +478,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 .or_default() += 1;
             continue;
         };
-        if stack.as_ref().is_some_and(|(_, s)| s == "VIA") {
+        if !noncopper && stack.as_ref().is_some_and(|(_, s)| s == "VIA") {
             if !emitted.insert(key.clone()) {
                 continue;
             }
@@ -381,9 +505,10 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 mask_expansion: [None; 2],
                 layers: Some(endpoints),
             });
-            vias += 1;
         } else {
-            emitted.insert(key);
+            if !noncopper {
+                emitted.insert(key);
+            }
             out.board.copper.push(CopperItem::Pad {
                 inner: Vec::new(),
                 layer,
@@ -438,11 +563,56 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             message: format!("{count} {kind} not read"),
         });
     }
-    if vias > 0 {
-        out.notes.push(Note {
-            severity: Severity::Dropped,
-            message: format!("{vias} via tenting states unavailable; mask interpretation deferred"),
-        });
+    let mut original = out.board.layers.clone();
+    for l in &mut original {
+        if l.kind == LayerKind::SolderMask {
+            l.kind = LayerKind::Copper;
+        }
+    }
+    map_pad_roles(
+        &mut out.board.copper,
+        &mut out.board.graphics,
+        &original,
+        &out.board.layers,
+        &mut out.notes,
+    )?;
+    let mut silk = Vec::new();
+    for g in std::mem::take(&mut out.board.graphics) {
+        match g {
+            Graphic::Area {
+                layer,
+                contour,
+                holes,
+                ..
+            } if out
+                .board
+                .layers
+                .get(layer)
+                .is_some_and(|l| l.kind == LayerKind::SolderMask) =>
+            {
+                let side = out
+                    .board
+                    .layers
+                    .get(layer)
+                    .and_then(|l| l.side)
+                    .ok_or_else(|| bad("mask side"))?;
+                out.board.mask_openings.push(MaskOpening {
+                    side,
+                    contour,
+                    holes,
+                });
+            }
+            g => silk.push(g),
+        }
+    }
+    out.board.graphics = silk;
+    for item in &mut out.board.copper {
+        if let CopperItem::Via { at, tented, .. } = item {
+            *tented = [
+                Some(!mask_centers.contains(&(false, at.x.to_bits(), at.y.to_bits()))),
+                Some(!mask_centers.contains(&(true, at.x.to_bits(), at.y.to_bits()))),
+            ];
+        }
     }
     Ok(())
 }
@@ -539,6 +709,74 @@ fn validate_references(bytes: &[u8]) -> Result<(), ReadError> {
     }
     if let Some((key, _)) = pending.first_key_value() {
         return Err(bad(format!("primitive reference cycle at {}", key.1)));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_line(
+    kind: &str,
+    a: &Attrs,
+    width: f64,
+    layer: usize,
+    owner: Option<String>,
+    net: Option<String>,
+    out: &mut ReadOutcome,
+) -> Result<(), ReadError> {
+    let from = point(a, "startX", "startY")?;
+    let to = point(a, "endX", "endY")?;
+    let copper = out
+        .board
+        .layers
+        .get(layer)
+        .is_some_and(|l| l.kind == LayerKind::Copper);
+    if kind == "Line" {
+        if copper {
+            out.board.copper.push(CopperItem::Track {
+                layer,
+                from,
+                to,
+                width,
+                net,
+            });
+        } else {
+            out.board.graphics.push(Graphic::Line {
+                layer,
+                from,
+                to,
+                width,
+                owner,
+            });
+        }
+    } else {
+        let center = point(a, "centerX", "centerY")?;
+        let radius = (from.x - center.x).hypot(from.y - center.y);
+        let mut start_deg = (from.y - center.y).atan2(from.x - center.x).to_degrees();
+        let mut end_deg = (to.y - center.y).atan2(to.x - center.x).to_degrees();
+        if get(a, "clockwise")? == "true" {
+            std::mem::swap(&mut start_deg, &mut end_deg);
+        }
+        if copper {
+            out.board.copper.push(CopperItem::TrackArc {
+                layer,
+                center,
+                radius,
+                start_deg,
+                end_deg,
+                width,
+                net,
+            });
+        } else {
+            out.board.graphics.push(Graphic::Arc {
+                layer,
+                center,
+                radius,
+                start_deg,
+                end_deg,
+                width,
+                owner,
+            });
+        }
     }
     Ok(())
 }

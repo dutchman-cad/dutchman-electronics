@@ -100,10 +100,10 @@ this planning change. `F1.xml` and the other names stand for the recorded export
    F5/F6/F11 pin side, origin, rotation and pad ownership. `read F11.xml --out
    output --json` places four parts; missing bodies get notes. Add the BOM and
    DNP pairs described above before claiming those semantics.
-6. **Silkscreen/text.** F9 checks line/arc geometry and HELLO as text or measured
+6. **Silkscreen/text — implemented, acceptance validation pending.** F9 checks line/arc geometry and HELLO as text or measured
    exported outlines. `read F9.xml --out output --json` produces the silk and
    reports any unavailable font or text semantics.
-7. **Mask.** Measure explicit openings and tenting with F4/F5/F7 and controlled
+7. **Mask — implemented for explicit pads, acceptance validation pending.** Measure explicit openings and tenting with F4/F5/F7 and controlled
    mask pairs. `read F4.xml --out output --json` preserves each measured side's
    opening behavior and notes exporter omissions.
 8. **Layers listing.** Implement `layers`, counts, roles and explicit mapping;
