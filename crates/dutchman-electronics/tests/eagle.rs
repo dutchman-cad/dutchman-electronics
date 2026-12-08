@@ -6,25 +6,44 @@ fn eagle_package() {
         eprintln!("Skipping Eagle CLI: DUTCHMAN_EAGLE_BOARDS unset");
         return;
     };
-    let input = std::path::Path::new(&dir).join("OpenLog.brd");
-    if !input.is_file() {
-        eprintln!("Skipping missing {}", input.display());
-        return;
+    for row in include_str!("../../../fixtures/eagle/boards.tsv")
+        .lines()
+        .skip(1)
+    {
+        let name = row.split('\t').next().unwrap();
+        let input = std::path::Path::new(&dir).join(format!("{name}.brd"));
+        if !input.is_file() {
+            eprintln!("Skipping missing {}", input.display());
+            continue;
+        }
+        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.lane")
+            .join(format!("eagle-cli-package-{name}-{}", std::process::id()));
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+            .arg("read")
+            .arg(input)
+            .arg("--out")
+            .arg(&out)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+        let reply: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert!(reply.to_string().contains("missing_models"), "{reply}");
+        assert!(std::fs::read_dir(&out).unwrap().next().is_some());
+        std::fs::remove_dir_all(&out).unwrap();
     }
-    let out = std::env::temp_dir().join(format!("eagle-cli-package-{}", std::process::id()));
-    let result = std::process::Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
-        .arg("read")
-        .arg(input)
-        .arg("--out")
-        .arg(&out)
-        .arg("--json")
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stdout)
-    );
-    assert!(std::fs::read_dir(&out).unwrap().next().is_some());
-    std::fs::remove_dir_all(&out).unwrap();
+}
+
+#[test]
+fn eagle_standard_body_from_placed_pads() {
+    use board_model::InputFormat;
+    let xml = r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/></layers><board><libraries><library name="L"><packages><package name="R0603"><smd name="1" x="-0.8" y="0" dx="0.8" dy="0.8" layer="1"/><smd name="2" x="0.8" y="0" dx="0.8" dy="0.8" layer="1"/></package></packages></library></libraries><elements><element name="R1" library="L" package="R0603" x="0" y="0"/></elements></board></drawing></eagle>"#;
+    let out = eagle_brd::Eagle.read(xml.as_bytes()).unwrap();
+    let recognizer = dutchman_electronics::standard::Recognizer::new(&out.board);
+    assert!(recognizer.recognize(&out.board.components[0]).is_some());
 }
