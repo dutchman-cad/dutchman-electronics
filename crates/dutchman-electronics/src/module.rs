@@ -301,6 +301,7 @@ mod tests {
             ("kicad_pcb", cfg!(feature = "kicad")),
             ("tscircuit_circuit_json", cfg!(feature = "tscircuit")),
             ("gerber_x2", cfg!(feature = "gerber")),
+            ("eagle_brd", cfg!(feature = "eagle")),
             ("altium_prjpcb", cfg!(feature = "altium")),
         ]
         .into_iter()

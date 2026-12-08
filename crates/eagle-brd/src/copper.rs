@@ -185,6 +185,7 @@ impl Saved {
     pub(super) fn draw(
         self,
         ids: &[u8],
+        legend_ids: &[u8],
         rules: &Attrs,
         out: &mut ReadOutcome,
     ) -> Result<(), ReadError> {
@@ -194,7 +195,7 @@ impl Saved {
             &self.packages,
             &self.elements,
             &self.attributes,
-            ids,
+            legend_ids,
             out,
         )?;
         for (layer, count) in self.pours {

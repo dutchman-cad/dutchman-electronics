@@ -11,16 +11,17 @@ fn layer(a: &Attrs, mirror: bool, ids: &[u8], out: &mut ReadOutcome) -> Result<u
         .parse()
         .map_err(invalid)?;
     if mirror {
-        id = match id {
-            1..=16 => 17 - id,
-            21 | 25 | 27 => id + 1,
-            22 | 26 | 28 => id - 1,
-            29 | 31 => id + 1,
-            30 | 32 => id - 1,
-            _ => id,
-        };
+        id = layers::paired(id).unwrap_or(id);
     }
     if let Some(i) = ids.iter().position(|v| *v == id) {
+        if out.board.layers.get(i).is_some_and(|l| {
+            matches!(
+                l.kind,
+                LayerKind::Other | LayerKind::Paste | LayerKind::Outline
+            ) || (l.kind == LayerKind::Copper && l.position.is_none())
+        }) {
+            return Err(invalid("omitted layer role"));
+        }
         return Ok(i);
     }
     let side = match id {

@@ -58,3 +58,17 @@ on both faces. Vias at or below the saved via-stop drill limit are covered,
 and larger vias are open on the faces their spans reach. Missing via-stop
 limits leave tenting unknown with a note. Cream switches and cream-layer
 31/32 shapes are counted as omitted paste, never drawn as mask.
+
+## Layer listing and mapping
+
+We list every saved layer with `layers board.brd --json`. Names are the mapping
+keys; number, active and visible flags are preserved in role-source metadata.
+Counts include placed package artwork, pads on every copper layer, and vias only
+on the active copper layers within their saved span. Unused copper has no stack
+number. Unknown user layers keep their names and are left out by default.
+
+We keep names and values (25–28) separate from placement artwork, so mappings
+such as `tNames=none` can switch them off independently. We can draw saved
+Documentation artwork using `Document=silkscreen-top`. Unsupported shapes and
+switched-off artwork receive counted omission notes. Mapping does not compute
+unresolved copper pours or turn documentation holes into physical drills.
