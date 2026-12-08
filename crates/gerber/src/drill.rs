@@ -130,12 +130,15 @@ impl Counts {
     }
 }
 
-/// True when the first line that is not a comment is `M48` (XNC 3.2).
+/// Recognize an XNC header, including a percent-prefixed candidate so it can be
+/// rejected explicitly by the parser rather than reported as a missing job file.
 pub(crate) fn looks_like_drill(head: &[u8]) -> bool {
     String::from_utf8_lossy(head)
         .lines()
         .map(str::trim)
-        .find(|l| !l.is_empty() && !l.starts_with(';'))
+        .filter(|l| !l.is_empty() && !l.starts_with(';'))
+        .take(2)
+        .find(|l| *l != "%")
         .is_some_and(|l| l == "M48")
 }
 
@@ -577,6 +580,9 @@ mod tests {
         assert!(read(b"M48\nMETRIC\nT1C0.8\n%\nT2\n").is_err());
         assert!(read(b"M48\nMETRIC\nT1C0.8\n%\nT1\nX1Y1\n").is_err());
         assert!(looks_like_drill(b"; comment\nM48\n"));
+        // Original hand-written CC0 rejection case: no unit/format is guessed.
+        assert!(looks_like_drill(b"%\nM48\nM72\n%\n"));
+        assert!(read(b"%\nM48\nM72\n%\n").is_err());
         assert!(!looks_like_drill(b"%FSLAX46Y46*%"));
     }
 }
