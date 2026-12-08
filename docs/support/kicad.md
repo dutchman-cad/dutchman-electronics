@@ -55,7 +55,7 @@ We compared the bodies we place against the bodies in KiCad 10.0.8's own STEP ex
 
 Known differences from the same measurement:
 
-- **Non-uniform model scale.** A model scale of (1, 2, 1) on the JST connector gives a body 5.75 mm long in Y in our package, against 11.5 mm in KiCad's export (center 0.525 mm apart). We apply only uniform scale, because a rigid placement cannot stretch curved faces, and we say so in a Degraded note.
+- **Non-uniform model scale.** We bake positive axis scales into supported STEP geometry before model rotation and offset. Aligned circles become ellipses and aligned cylinders become linear extrusions of ellipses. We retain the original body and a Degraded note for oblique placements, cones, spheres, tori, offsets, parameter-space curves, assembly transforms, and unknown entities. The earlier (1, 2, 1) JST comparison measured 5.75 mm in Y against 11.5 mm in KiCad, with centers 0.525 mm apart. Those numbers describe the previous behavior; validation of the rewritten body against KiCad 10.0.8 remains pending.
 - **WRL links.** KiCad's STEP export draws no body for a link to `R_0603_1608Metric.wrl`. We use the same-name STEP file beside it, which gives the body the other rows show.
 - **Do-not-populate parts.** We omit them unless a variant fits them; KiCad's export includes them.
 - **Embedded models.** We read `kicad-embed://` links from the board's and the footprint's `embedded_files` lists, following the file-format documentation. We have no board KiCad saved with an embedded model, so this is checked against hand-made boards only, not against KiCad's export.

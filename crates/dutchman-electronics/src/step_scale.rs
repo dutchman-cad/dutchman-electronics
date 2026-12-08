@@ -265,9 +265,362 @@ pub(crate) fn rewrite(bytes: &[u8], scale: f64) -> Result<Vec<u8>, String> {
     Ok(out.into_bytes())
 }
 
+// Anisotropic rewriting is deliberately stricter than length rewriting: parameter-space
+// curves and assembly transforms require coordinated changes beyond model coordinates.
+pub(crate) fn rewrite_axes(bytes: &[u8], scale: [f64; 3]) -> Result<Vec<u8>, String> {
+    let [sx, sy, sz] = scale;
+    if sx == sy && sy == sz {
+        return rewrite(bytes, sx);
+    }
+    if bytes.len() > board_model::MAX_INPUT_BYTES
+        || scale.iter().any(|s| !s.is_finite() || *s <= 0.0)
+    {
+        return Err("invalid STEP size or scale".into());
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| "STEP is not UTF-8")?;
+    let ts = tokens(text)?;
+    let mut entities = std::collections::BTreeMap::new();
+    for (i, token) in ts.iter().enumerate() {
+        if token.text != "#" {
+            continue;
+        }
+        let id = ts.get(i + 1).ok_or("missing STEP id")?.text;
+        if ts.get(i + 2).map(|t| t.text) != Some("=") {
+            continue;
+        }
+        let kind = ts.get(i + 3).ok_or("missing STEP kind")?;
+        if kind.text == "(" {
+            continue;
+        } // Complex spline/context instances are checked below.
+        let mut depth = 0usize;
+        let mut start = i + 5;
+        let mut args = Vec::new();
+        let mut end = None;
+        for (j, t) in ts.iter().enumerate().skip(start) {
+            match t.text {
+                "(" => {
+                    depth += 1;
+                    if depth > 128 {
+                        return Err("STEP nesting limit".into());
+                    }
+                }
+                ")" if depth == 0 => {
+                    args.push(start..j);
+                    end = Some(t.span.end);
+                    break;
+                }
+                ")" => depth = depth.saturating_sub(1),
+                "," if depth == 0 => {
+                    args.push(start..j);
+                    start = j + 1;
+                }
+                _ => {}
+            }
+        }
+        let end = end.ok_or("unterminated STEP entity")?;
+        if entities
+            .insert(id, (kind.text, args, kind.span.start..end))
+            .is_some()
+        {
+            return Err("duplicate STEP id".into());
+        }
+    }
+    let field = |args: &[Range<usize>], n: usize| -> Result<&[Token<'_>], String> {
+        ts.get(args.get(n).ok_or("missing STEP argument")?.clone())
+            .ok_or("invalid STEP argument".into())
+    };
+    let reference = |args: &[Range<usize>], n: usize| -> Result<&str, String> {
+        let f = field(args, n)?;
+        if f.len() != 2 || f.first().map(|t| t.text) != Some("#") {
+            return Err("expected STEP reference".into());
+        }
+        Ok(f.get(1).ok_or("missing reference")?.text)
+    };
+    let number = |args: &[Range<usize>], n: usize| -> Result<f64, String> {
+        let f = field(args, n)?;
+        if f.len() != 1 {
+            return Err("expected STEP number".into());
+        }
+        f.first()
+            .ok_or("missing number")?
+            .text
+            .parse()
+            .map_err(|_| "invalid STEP number".into())
+    };
+    let mut triples = std::collections::BTreeMap::new();
+    for (id, (kind, args, _)) in &entities {
+        if !matches!(*kind, "CARTESIAN_POINT" | "DIRECTION") {
+            continue;
+        }
+        let f = field(args, 1)?;
+        if f.len() != 7
+            || f.first().map(|t| t.text) != Some("(")
+            || f.last().map(|t| t.text) != Some(")")
+        {
+            return Err("only three-dimensional coordinates are supported".into());
+        }
+        let mut xyz = [0.0; 3];
+        for (axis, slot) in xyz.iter_mut().enumerate() {
+            *slot = f
+                .get(1 + axis * 2)
+                .ok_or("missing coordinate")?
+                .text
+                .parse::<f64>()
+                .map_err(|_| "invalid coordinate")?;
+            if !slot.is_finite() {
+                return Err("non-finite coordinate".into());
+            }
+        }
+        triples.insert(*id, xyz);
+    }
+    let direction = |id: &str| -> Result<[f64; 3], String> {
+        if entities.get(id).map(|e| e.0) != Some("DIRECTION") {
+            return Err("expected direction".into());
+        }
+        triples.get(id).copied().ok_or("missing direction".into())
+    };
+    let coordinate_axis = |d: [f64; 3]| -> Result<usize, String> {
+        let mut axes = d.iter().enumerate().filter(|(_, v)| **v != 0.0);
+        let axis = axes.next().ok_or("zero direction")?.0;
+        if axes.next().is_some() {
+            return Err("oblique placement under non-uniform scale".into());
+        }
+        Ok(axis)
+    };
+    let mut frames = std::collections::BTreeMap::new();
+    for (id, (kind, args, _)) in &entities {
+        if *kind != "AXIS2_PLACEMENT_3D" {
+            continue;
+        }
+        let z = coordinate_axis(direction(reference(args, 2)?)?)?;
+        let x = coordinate_axis(direction(reference(args, 3)?)?)?;
+        if z == x {
+            return Err("non-orthogonal placement".into());
+        }
+        let y = (0..3).find(|a| *a != x && *a != z).ok_or("invalid frame")?;
+        frames.insert(*id, (x, y, z));
+    }
+    let mut edits = Vec::new();
+    let real = |n: f64| -> Result<String, String> {
+        if !n.is_finite() {
+            return Err("non-finite scaled value".into());
+        }
+        let mut s = n.to_string();
+        if !s.contains('.') {
+            let at = s.find(['e', 'E']).unwrap_or(s.len());
+            s.insert(at, '.');
+        }
+        Ok(s)
+    };
+    let simple_starts: std::collections::BTreeSet<_> =
+        entities.values().map(|(_, _, span)| span.start).collect();
+    // Validate every typed entity, including components of complex instances.
+    for (i, t) in ts.iter().enumerate() {
+        if t.text.starts_with(|c: char| c.is_ascii_alphabetic())
+            && ts.get(i + 1).map(|t| t.text) == Some("(")
+        {
+            lengths(t.text)?;
+            if matches!(
+                t.text,
+                "CARTESIAN_POINT"
+                    | "DIRECTION"
+                    | "VECTOR"
+                    | "AXIS2_PLACEMENT_3D"
+                    | "CIRCLE"
+                    | "ELLIPSE"
+                    | "CYLINDRICAL_SURFACE"
+            ) && !simple_starts.contains(&t.span.start)
+            {
+                return Err("complex geometric entity under non-uniform scale".into());
+            }
+            if matches!(
+                t.text,
+                "TOROIDAL_SURFACE"
+                    | "SPHERICAL_SURFACE"
+                    | "CONICAL_SURFACE"
+                    | "OFFSET_SURFACE"
+                    | "OFFSET_CURVE"
+                    | "OFFSET_CURVE_2D"
+                    | "OFFSET_CURVE_3D"
+                    | "PCURVE"
+                    | "SURFACE_OF_REVOLUTION"
+                    | "AXIS1_PLACEMENT"
+                    | "AXIS2_PLACEMENT_2D"
+                    | "ITEM_DEFINED_TRANSFORMATION"
+                    | "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION"
+                    | "TRIMMED_CURVE"
+                    | "SURFACE_OF_LINEAR_EXTRUSION"
+            ) {
+                return Err(format!("unsupported non-uniform STEP entity {}", t.text));
+            }
+        }
+    }
+    // New references use unused ids, bounded by the token limit above.
+    let mut next = entities
+        .keys()
+        .filter_map(|id| id.parse::<u64>().ok())
+        .max()
+        .unwrap_or(0);
+    let mut additions = String::new();
+    for (id, (kind, args, span)) in &entities {
+        match *kind {
+            "CARTESIAN_POINT" | "DIRECTION" => {
+                let xyz = triples.get(id).ok_or("missing coordinates")?;
+                let mut transformed = [0.0; 3];
+                for ((v, p), s) in transformed.iter_mut().zip(xyz).zip(scale) {
+                    *v = p * s;
+                }
+                if *kind == "DIRECTION" {
+                    let norm = transformed.iter().fold(0.0_f64, |n, v| n.hypot(*v));
+                    if !norm.is_finite() || norm == 0.0 {
+                        return Err("invalid scaled direction".into());
+                    }
+                    for v in &mut transformed {
+                        *v /= norm;
+                    }
+                }
+                let f = field(args, 1)?;
+                for (axis, v) in transformed.iter().enumerate() {
+                    edits.push((
+                        f.get(1 + axis * 2)
+                            .ok_or("missing coordinate")?
+                            .span
+                            .clone(),
+                        real(*v)?,
+                    ));
+                }
+            }
+            "VECTOR" => {
+                let d = direction(reference(args, 1)?)?;
+                let norm = d.iter().fold(0.0_f64, |n, v| n.hypot(*v));
+                let scaled = d
+                    .iter()
+                    .zip(scale)
+                    .fold(0.0_f64, |n, (v, s)| n.hypot(v * s));
+                if norm == 0.0 {
+                    return Err("zero vector direction".into());
+                }
+                edits.push((
+                    field(args, 2)?
+                        .first()
+                        .ok_or("missing magnitude")?
+                        .span
+                        .clone(),
+                    real(number(args, 2)? * scaled / norm)?,
+                ));
+            }
+            "CIRCLE" | "ELLIPSE" | "CYLINDRICAL_SURFACE" => {
+                let frame = reference(args, 1)?;
+                let (x, y, z) = *frames.get(frame).ok_or("missing aligned frame")?;
+                let a = number(args, 2)? * scale.get(x).ok_or("missing scale")?;
+                let b = if *kind == "ELLIPSE" {
+                    number(args, 3)?
+                } else {
+                    number(args, 2)?
+                } * scale.get(y).ok_or("missing scale")?;
+                if a <= 0.0 || b <= 0.0 {
+                    return Err("invalid radius".into());
+                }
+                // STEP ellipses permit either ordering of the two positive semi-axes.
+                let ellipse = if a >= b {
+                    format!("ELLIPSE('',#{frame},{},{})", real(a)?, real(b)?)
+                } else {
+                    let placement = &entities.get(frame).ok_or("missing frame")?.1;
+                    let zdir = direction(reference(placement, 2)?)?;
+                    let xdir = direction(reference(placement, 3)?)?;
+                    let [zx, zy, zz] = zdir;
+                    let [xx, xy, xz] = xdir;
+                    let ydir = [zy * xz - zz * xy, zz * xx - zx * xz, zx * xy - zy * xx];
+                    next = next.checked_add(1).ok_or("STEP id overflow")?;
+                    let dir = next;
+                    next = next.checked_add(1).ok_or("STEP id overflow")?;
+                    let aligned = next;
+                    let [dx, dy, dz] = ydir;
+                    additions.push_str(&format!("\n#{dir}=DIRECTION('',({},{},{}));\n#{aligned}=AXIS2_PLACEMENT_3D('',#{},#{},#{dir});\n", real(dx)?, real(dy)?, real(dz)?, reference(placement, 1)?, reference(placement, 2)?));
+                    format!("ELLIPSE('',#{aligned},{},{})", real(b)?, real(a)?)
+                };
+                let replacement = if *kind == "CYLINDRICAL_SURFACE" {
+                    next = next.checked_add(1).ok_or("STEP id overflow")?;
+                    let curve = next;
+                    next = next.checked_add(1).ok_or("STEP id overflow")?;
+                    let vector = next;
+                    next = next.checked_add(1).ok_or("STEP id overflow")?;
+                    let dir = next;
+                    let d = direction(reference(
+                        &entities.get(frame).ok_or("missing frame")?.1,
+                        2,
+                    )?)?;
+                    let norm = d.iter().fold(0.0_f64, |n, v| n.hypot(*v));
+                    additions.push_str(&format!("\n#{curve}={ellipse};\n#{vector}=VECTOR('',#{dir},{});\n#{dir}=DIRECTION('',({},{},{}));\n", real(*scale.get(z).ok_or("missing scale")?)?, real(*d.first().ok_or("missing axis")?/norm)?, real(*d.get(1).ok_or("missing axis")?/norm)?, real(*d.get(2).ok_or("missing axis")?/norm)?));
+                    format!("SURFACE_OF_LINEAR_EXTRUSION('',#{curve},#{vector})")
+                } else {
+                    ellipse
+                };
+                edits.push((span.clone(), replacement));
+            }
+            _ => {}
+        }
+    }
+    let insertion = text
+        .rfind("ENDSEC;")
+        .ok_or("missing STEP DATA terminator")?;
+    edits.push((insertion..insertion, additions));
+    edits.sort_by_key(|(span, _)| span.start);
+    let mut out = String::new();
+    let mut end = 0;
+    for (span, value) in edits {
+        out.push_str(text.get(end..span.start).ok_or("overlapping STEP edits")?);
+        out.push_str(&value);
+        end = span.end;
+        if out.len() > board_model::MAX_INPUT_BYTES {
+            return Err("scaled STEP size limit".into());
+        }
+    }
+    out.push_str(text.get(end..).ok_or("invalid STEP span")?);
+    if out.len() > board_model::MAX_INPUT_BYTES {
+        return Err("scaled STEP size limit".into());
+    }
+    Ok(out.into_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn anisotropic_box_hole_and_refusal() {
+        // Original CC0 fixture: corners (0,0,0), (2,3,4), Z-axis hole radius 0.25.
+        let source = "ISO-10303-21;DATA;#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(2.,3.,4.));#3=DIRECTION('',(0.,0.,1.));#4=DIRECTION('',(1.,0.,0.));#5=AXIS2_PLACEMENT_3D('',#1,#3,#4);#6=PLANE('',#5);#7=CYLINDRICAL_SURFACE('',#5,0.25);ENDSEC;END-ISO-10303-21;";
+        for (scale, expected) in [([1., 2., 1.], [2., 6., 4.]), ([2., 1., 3.], [4., 3., 12.])] {
+            let result =
+                String::from_utf8(rewrite_axes(source.as_bytes(), scale).unwrap()).unwrap();
+            let ts = tokens(&result).unwrap();
+            let at = ts
+                .iter()
+                .position(|t| {
+                    t.text == "CARTESIAN_POINT" && t.span.start > result.find("#2=").unwrap()
+                })
+                .unwrap();
+            let xyz: Vec<f64> = ts
+                .iter()
+                .skip(at + 5)
+                .take(5)
+                .filter_map(|t| t.text.parse().ok())
+                .collect();
+            assert_eq!(xyz, expected);
+            assert!(result.contains("SURFACE_OF_LINEAR_EXTRUSION"));
+            assert!(result.contains("ELLIPSE"));
+            let torus = source.replace(
+                "CYLINDRICAL_SURFACE('',#5,0.25)",
+                "TOROIDAL_SURFACE('',#5,1.,0.25)",
+            );
+            assert!(rewrite_axes(torus.as_bytes(), scale).is_err());
+        }
+        let oblique = source.replace("(1.,0.,0.)", "(1.,1.,0.)");
+        assert!(rewrite_axes(oblique.as_bytes(), [1., 2., 1.]).is_err());
+        let unknown = source.replace("PLANE", "UNKNOWN_ENTITY");
+        assert!(rewrite_axes(unknown.as_bytes(), [1., 2., 1.]).is_err());
+    }
+
     #[test]
     fn cylinder_and_other_lengths_keep_angles_directions_and_weights() {
         let source = b"#1=CARTESIAN_POINT('a,(''b)',\n(2.,/* x */4.,6.));#2=CIRCLE('',#1,2.);#3=CYLINDRICAL_SURFACE('',#1,4.);#4=VECTOR('',#5,8.);#5=DIRECTION('',(0.,0.,1.));#6=CONICAL_SURFACE('',#1,2.,0.5);#7=ELLIPSE('',#1,2.,4.);#8=TOROIDAL_SURFACE('',#1,6.,2.);#9=OFFSET_SURFACE('',#1,2.,.T.);#10=RATIONAL_B_SPLINE_CURVE((1.,2.,1.));";
