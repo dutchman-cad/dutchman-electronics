@@ -17,7 +17,7 @@
 //! areas; the solder mask as mask openings; the holes from the drill files, round and slotted,
 //! plated or not, blind and buried spans included; thickness, stack-up, finish and colors from the
 //! job file. A drill file's round hole is square where an X2 drill file of the same plating
-//! (`.FileFunction` `Plated` or `NonPlated`) flashes a square rectangle aperture at its centre with
+//! (`.FileFunction` `Plated` or `NonPlated`) flashes a square rectangle aperture at its center with
 //! a side of the hole's diameter, both within the coarser of the two files' coordinate steps; a
 //! flash that matches no hole so is named in an Info note, and a set with no X2 drill file says
 //! that square holes read as round. Dark and clear polarity, negative layers, step-and-repeat and

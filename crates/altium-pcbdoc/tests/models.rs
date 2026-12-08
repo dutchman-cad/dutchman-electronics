@@ -196,7 +196,7 @@ fn one_step_header_is_a_through_hole_part_with_its_step_model(
     for (got, want) in pads.iter().zip(want) {
         assert!(near(got.0, want.0) && got.1 == want.1, "{pads:?}");
     }
-    // The model: embedded, at J1's centre, not turned or raised.
+    // The model: embedded, at J1's center, not turned or raised.
     let model = j1.models.first().ok_or("J1 has no model")?;
     assert_eq!(model.name, "header-1x4.step");
     assert_eq!(

@@ -20,7 +20,7 @@
 //! each inner copper layer whose place in the stack is known gets an overlay of its own (side
 //! `inner`): its tracks, arcs, pours and texts, every via and every drilled pad through it, with
 //! every drill cut out, at its height in the stack and its own copper thickness, extruded upward
-//! from its lower face, in plain copper colour and with no mask.
+//! from its lower face, in plain copper color and with no mask.
 //!
 //! The default path uses the neutral board model. The KiCad STEP drawing policy
 //! uses finer polygons, raised pad copper, and planar mask and ink sheets.
