@@ -1353,3 +1353,21 @@ fn panel_unassigned_geometry_is_dropped_and_nested_geometry_is_selected() {
     let second = CircuitJson.read_board(&bytes, Some("2")).unwrap();
     assert_eq!(second.board.outline.cutouts.len(), 2);
 }
+
+/// One silkscreen text with the given content, as the graphics it draws.
+fn silk_text_lines(content: &str) -> Vec<Graphic> {
+    let json = format!(
+        r#"[{{"type":"pcb_board","width":10,"height":10,"center":{{"x":0,"y":0}},"num_layers":2}},
+        {{"type":"pcb_silkscreen_text","layer":"top","text":{content:?},"font_size":1,
+        "anchor_position":{{"x":0,"y":0}},"anchor_alignment":"center"}}]"#
+    );
+    read_json(&json).board.graphics
+}
+
+#[test]
+fn a_crlf_line_break_in_silkscreen_text_is_the_same_as_an_lf_one() {
+    let lf = silk_text_lines("AB\nCD");
+    assert!(!lf.is_empty());
+    assert_eq!(silk_text_lines("AB\r\nCD"), lf);
+    assert_eq!(silk_text_lines("AB\\nCD"), lf);
+}

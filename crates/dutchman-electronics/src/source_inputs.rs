@@ -7,6 +7,13 @@ use std::path::{Path, PathBuf};
 const MAX_FILES: usize = 10_000;
 const MAX_DEPTH: usize = 64;
 
+/// Whether a file is JSON by its extension, whatever its case (`BOARD.JSON` on a Windows or macOS
+/// disk is the same file as `board.json`).
+fn is_json(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+}
+
 fn portable(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
@@ -319,7 +326,7 @@ impl Inputs {
             return Err("source import depth exceeded".into());
         }
         self.add(path.clone(), role)?;
-        if path.extension().is_some_and(|e| e == "json") {
+        if is_json(&path) {
             return Ok(());
         }
         let source = String::from_utf8(self.read(&path)?).map_err(|e| e.to_string())?;
@@ -503,6 +510,20 @@ fn field<'a>(v: &'a Value, key: &str) -> &'a Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_is_recognized_in_any_case() {
+        assert!(is_json(Path::new("a/board.json")));
+        assert!(is_json(Path::new("a/BOARD.JSON")));
+        assert!(!is_json(Path::new("a/board.json5")));
+        assert!(!is_json(Path::new("a/json")));
+    }
+
+    #[test]
+    fn portable_paths_use_forward_slashes() {
+        assert_eq!(portable(Path::new("a\\b\\c.tsx")), "a/b/c.tsx");
+        assert_eq!(portable(Path::new("a/b/c.tsx")), "a/b/c.tsx");
+    }
     #[test]
     fn workspace_siblings_are_outside_the_nearest_package_root(
     ) -> Result<(), Box<dyn std::error::Error>> {

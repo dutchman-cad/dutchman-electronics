@@ -405,3 +405,12 @@ fn listing_role_names_are_accepted() {
     assert_eq!(role_kind("left-out"), Some((LayerKind::Other, None)));
     assert!(LayerMap::parse("edge=outline").is_err());
 }
+
+#[cfg(test)]
+#[test]
+fn a_crlf_mapping_file_reads_as_an_lf_one() {
+    let lf = "# a comment\nart=left-out\n\npurpose:GoldPlating=silkscreen-top\n";
+    let crlf = lf.replace('\n', "\r\n");
+    assert_eq!(LayerMap::parse(&crlf), LayerMap::parse(lf));
+    assert_eq!(LayerMap::parse(lf).map(|m| m.0.len()), Ok(2));
+}
