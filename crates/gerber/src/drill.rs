@@ -276,6 +276,13 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
             }
             continue;
         }
+        // The unit, with the zero suppression XNC allows after it: `METRIC,LZ`, `INCH,TZ`.
+        let (unit_name, zeros) = line.split_once(',').unwrap_or((line, ""));
+        if matches!(unit_name, "METRIC" | "INCH") && matches!(zeros.trim(), "" | "LZ" | "TZ") {
+            unit = Some(if unit_name == "METRIC" { 1.0 } else { 25.4 });
+            lz = zeros.trim() == "LZ";
+            continue;
+        }
         match line {
             "M48" => {
                 header = true;
@@ -284,15 +291,6 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
             }
             "%" if header => {
                 header = false;
-                continue;
-            }
-            "METRIC" | "METRIC,LZ" | "INCH" => {
-                unit = Some(if line.starts_with("METRIC") {
-                    1.0
-                } else {
-                    25.4
-                });
-                lz = line.ends_with(",LZ");
                 continue;
             }
             "FMAT,2" | "G90" => continue,
@@ -331,7 +329,12 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
             };
             let params = rest.get(n_end..).unwrap_or("");
             if let Some(c) = params.find('C') {
+                // The diameter ends at the next parameter letter (`T1C0.8F200S50`).
                 let d = params.get(c + 1..).unwrap_or("");
+                let d = d
+                    .split(|ch: char| ch.is_ascii_uppercase())
+                    .next()
+                    .unwrap_or("");
                 let d: f64 = d
                     .parse()
                     .ok()
