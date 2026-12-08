@@ -17,8 +17,13 @@ pub(super) fn inventory(
     let mut path = Vec::<String>::new();
     loop {
         match r.read_event().map_err(bad)? {
-            Event::Start(e) | Event::Empty(e) => {
-                let empty = e.is_empty();
+            ev @ (Event::Start(_) | Event::Empty(_)) => {
+                // Only a start tag has an end tag to pop it from the path.
+                let (e, empty) = match ev {
+                    Event::Start(e) => (e, false),
+                    Event::Empty(e) => (e, true),
+                    _ => continue,
+                };
                 let tag = String::from_utf8_lossy(e.name().as_ref()).into_owned();
                 let a = attrs(&e, r.decoder())?;
                 if tag == "EntryUser" {
