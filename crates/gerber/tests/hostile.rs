@@ -35,7 +35,11 @@ fn folder(name: &str) -> Vec<SetFile> {
 fn survive(what: &str, entry: &str, files: &[SetFile]) {
     let start = Instant::now();
     let _ = read_set(entry, files);
-    assert!(start.elapsed() < LIMIT, "{what}: took {:?}", start.elapsed());
+    assert!(
+        start.elapsed() < LIMIT,
+        "{what}: took {:?}",
+        start.elapsed()
+    );
 }
 
 /// One file on its own as a layer, as the single-file reader sees it.
@@ -68,6 +72,13 @@ fn job_or_layer(files: &[SetFile]) -> String {
         .iter()
         .find(|f| f.name.ends_with(".gbrjob"))
         .or_else(|| files.iter().find(|f| f.name.ends_with(".gtl")))
+        // Altium names its top copper file this way; a drills-only set starts at any file.
+        .or_else(|| {
+            files
+                .iter()
+                .find(|f| f.name.ends_with("Copper_Signal_Top.gbr"))
+        })
+        .or_else(|| files.first())
         .map(|f| f.name.clone())
         .unwrap()
 }
@@ -187,7 +198,9 @@ fn lines_deleted_repeated_and_swapped() {
 }
 
 fn replaced(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
-    String::from_utf8_lossy(bytes).replace(from, to).into_bytes()
+    String::from_utf8_lossy(bytes)
+        .replace(from, to)
+        .into_bytes()
 }
 
 #[test]
@@ -327,9 +340,26 @@ fn oversize_coordinates_and_counts() {
 #[test]
 fn zero_size_and_negative_apertures() {
     for aperture in [
-        "C,0", "C,-1", "C,1,0", "C,1,-1", "C,1,2", "R,0X0", "R,-1X-1", "R,1X0", "O,0X0", "O,-1X1",
-        "P,0X3", "P,1X2", "P,1X3X0X0", "P,1X3X360X0", "P,1X1000", "P,-1X3", "P,1X3X1X1",
-        "C,nan", "C,inf", "C,1,1e999",
+        "C,0",
+        "C,-1",
+        "C,1,0",
+        "C,1,-1",
+        "C,1,2",
+        "R,0X0",
+        "R,-1X-1",
+        "R,1X0",
+        "O,0X0",
+        "O,-1X1",
+        "P,0X3",
+        "P,1X2",
+        "P,1X3X0X0",
+        "P,1X3X360X0",
+        "P,1X1000",
+        "P,-1X3",
+        "P,1X3X1X1",
+        "C,nan",
+        "C,inf",
+        "C,1,1e999",
     ] {
         let text = format!(
             "%FSLAX46Y46*%\n%MOMM*%\n%ADD10{aperture}*%\nD10*\nX0Y0D03*\nX1000000Y0D01*\n\
@@ -359,8 +389,7 @@ fn macros_nested_self_referencing_and_huge() {
         format!("%AMA*\n{many_vars}1,1,$4999,0,0*%\n%ADD10A,1*%\nD10*\nX0Y0D03*\n"),
         "%AMA*\n$1=$1x$1*\n1,1,$1,0,0*%\n%ADD10A,1e200*%\nD10*\nX0Y0D03*\n".to_string(),
         "%AMA*\n1,1,1/0,0,0*%\n%ADD10A,1*%\nD10*\nX0Y0D03*\n".to_string(),
-        "%AMA*\n$99999999999=1*\n1,1,$99999999999,0,0*%\n%ADD10A,1*%\nD10*\nX0Y0D03*\n"
-            .to_string(),
+        "%AMA*\n$99999999999=1*\n1,1,$99999999999,0,0*%\n%ADD10A,1*%\nD10*\nX0Y0D03*\n".to_string(),
         "%AMA*\n4,1,99999,0,0,1,1*%\n%ADD10A,1*%\nD10*\nX0Y0D03*\n".to_string(),
         "%AMA*\n4,1,3,0,0,1,1,2,2,0,0,0*%\n%ADD10A,1*%\nD10*\nX0Y0D03*\n".to_string(),
         "%AMA*\n5,1,999999999,0,0,1,0*%\n%ADD10A,1*%\nD10*\nX0Y0D03*\n".to_string(),
@@ -378,7 +407,10 @@ fn macros_nested_self_referencing_and_huge() {
         format!("%AM{}*\n1,1,1,0,0*%\n", "N".repeat(100_000)),
     ];
     for (i, body) in cases.iter().enumerate() {
-        layer(&format!("macro {i}"), format!("{head}{body}M02*\n").as_bytes());
+        layer(
+            &format!("macro {i}"),
+            format!("{head}{body}M02*\n").as_bytes(),
+        );
     }
     // Many macros, each used.
     let mut many = String::from(head);
@@ -434,7 +466,10 @@ fn block_apertures_nested_self_referencing_and_unclosed() {
         "%SRX10Y10I1J1*%\n%ABD100*%\nD10*\nX0Y0D03*\n%AB*%\n%SR*%\nD100*\nX0Y0D03*\n".to_string(),
     );
     for (i, body) in cases.iter().enumerate() {
-        layer(&format!("block {i}"), format!("{head}{body}M02*\n").as_bytes());
+        layer(
+            &format!("block {i}"),
+            format!("{head}{body}M02*\n").as_bytes(),
+        );
     }
 }
 
@@ -465,9 +500,7 @@ fn step_and_repeat_counts_and_nesting() {
     // Unclosed, nested, and closed with nothing open.
     cases.push("%SRX3Y3I1J1*%\nX0Y0D03*\n".to_string());
     cases.push("%SR*%\n%SR*%\n".to_string());
-    cases.push(
-        "%SRX3Y3I1J1*%\n%SRX3Y3I1J1*%\nX0Y0D03*\n%SR*%\n%SR*%\n".to_string(),
-    );
+    cases.push("%SRX3Y3I1J1*%\n%SRX3Y3I1J1*%\nX0Y0D03*\n%SR*%\n%SR*%\n".to_string());
     cases.push(format!(
         "{}X0Y0D03*\n{}",
         "%SRX2Y2I1J1*%\n".repeat(40),
@@ -526,7 +559,10 @@ fn unclosed_regions_and_odd_arcs() {
         "%LR1e308*%\nX0Y0D03*\n%LRnan*%\nX0Y0D03*\n",
     ];
     for (i, body) in cases.iter().enumerate() {
-        layer(&format!("shape {i}"), format!("{head}{body}M02*\n").as_bytes());
+        layer(
+            &format!("shape {i}"),
+            format!("{head}{body}M02*\n").as_bytes(),
+        );
     }
 }
 
@@ -534,7 +570,11 @@ fn unclosed_regions_and_odd_arcs() {
 fn a_region_with_a_huge_number_of_vertices() {
     let mut text = String::from("%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,1*%\nD10*\nG36*\nX0Y0D02*\n");
     for i in 1..300_000u64 {
-        text.push_str(&format!("X{}Y{}D01*\n", (i * 7919) % 100_000_000, i * 13 % 99_999_999));
+        text.push_str(&format!(
+            "X{}Y{}D01*\n",
+            (i * 7919) % 100_000_000,
+            i * 13 % 99_999_999
+        ));
     }
     text.push_str("G37*\nM02*\n");
     layer("long region", text.as_bytes());
@@ -656,5 +696,8 @@ fn garbage_is_an_error() {
     layer("junk", &junk);
     layer("percent run", &vec![b'%'; 300_000]);
     layer("star run", &vec![b'*'; 300_000]);
-    layer("long word", format!("%FSLAX46Y46*%{}", "X".repeat(5_000_000)).as_bytes());
+    layer(
+        "long word",
+        format!("%FSLAX46Y46*%{}", "X".repeat(5_000_000)).as_bytes(),
+    );
 }
