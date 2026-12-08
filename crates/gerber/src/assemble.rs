@@ -441,6 +441,55 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         );
     }
 
+    // Net names the copper files carry: connectivity the board model has no place for.
+    let nets: BTreeSet<&str> = by_role
+        .values()
+        .filter(|(role, _, _)| matches!(role, Role::Copper { .. }))
+        .flat_map(|(_, _, file)| file.nets.iter().map(String::as_str))
+        .collect();
+    if !nets.is_empty() {
+        notes.add(
+            Severity::Info,
+            format!(
+                "{} net name(s) on the copper layers (.N attributes) are not kept: the copper \
+                 is read as shapes, without which net each belongs to",
+                nets.len()
+            ),
+        );
+    }
+
+    // What the job file says that the board model has no place for.
+    if let Some((_, j)) = job {
+        if j.design_rules > 0 {
+            notes.add(
+                Severity::Info,
+                format!(
+                    "the job file's {} design rule entr(ies) (DesignRules: spacing and minimum \
+                     line width) are not kept",
+                    j.design_rules
+                ),
+            );
+        }
+        if !j.flags.is_empty() {
+            notes.add(
+                Severity::Info,
+                format!(
+                    "the job file marks the board {}; this is not kept",
+                    names(&j.flags)
+                ),
+            );
+        }
+        if !j.material_properties.is_empty() {
+            notes.add(
+                Severity::Info,
+                format!(
+                    "the job file's stack-up gives {} for its materials; not kept",
+                    names(&j.material_properties)
+                ),
+            );
+        }
+    }
+
     // The job file's list against the folder.
     if let Some((_, j)) = job {
         let present = |p: &str| {
@@ -1183,6 +1232,9 @@ fn holes(
     for (name, file) in drills {
         for w in &file.warnings {
             notes.add(Severity::Warning, format!("{name}: {w}"));
+        }
+        for i in &file.infos {
+            notes.add(Severity::Info, format!("{name}: {i}"));
         }
         let job_function = job.and_then(|j| {
             j.files
