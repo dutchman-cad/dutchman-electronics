@@ -77,6 +77,14 @@ def match_features(eagle, reference, distance, tolerance=0.01):
                 different_size_or_shape=different)
 
 
+def farthest(outside, reference):
+    """The largest distance from a vertex of `outside` to `reference` (0 when empty)."""
+    from shapely import get_coordinates, points
+    if outside.is_empty or reference.is_empty:
+        return 0.0
+    return float(max(reference.distance(points(get_coordinates(outside))), default=0.0))
+
+
 def compare(eagle, reference, distance):
     """Compare raw overlay unions, including missing and empty layers."""
     from shapely.geometry import GeometryCollection
@@ -89,7 +97,15 @@ def compare(eagle, reference, distance):
         a = GeometryCollection() if a is None else a
         b = GeometryCollection() if b is None else b
         bound, _ = distance(a, b)
+        # One-sided: what the Eagle reader draws that the reference lacks. Pours are
+        # absent from a .brd (only their outlines are saved), so the reverse is large.
+        outside = a.difference(b)
         rows.append(dict(layer=' '.join(map(str, key)),
+                         eagle_area_mm2=a.area,
+                         reference_area_mm2=b.area,
+                         eagle_outside_reference_mm2=outside.area,
+                         eagle_outside_reference_farthest_mm=farthest(outside, b),
+                         reference_outside_eagle_mm2=b.difference(a).area,
                          symmetric_difference_mm2=a.symmetric_difference(b).area,
                          largest_boundary_distance_mm=bound,
                          missing_eagle=key not in eagle,
@@ -117,22 +133,41 @@ def main():
                 for p in (args.eagle_package, args.gerber_package)]
     domain = raw.area(outcomes[0]['board']['outline']['outer'],
                       outcomes[0]['board']['outline']['cutouts'])
-    measured = [raw.layers(o, domain) for o in outcomes]
+    # The CAM job that wrote the published Gerbers placed the panel at an offset from the
+    # .brd frame. Fit that one translation from the whole-panel top mask openings (present
+    # for every pad in both), report it, and move the reference by it; nothing else is fitted.
+    from shapely import affinity
+    from shapely.geometry import box
+    everywhere = box(-1e4, -1e4, 1e4, 1e4)
+    whole = [raw.layers(o, everywhere) for o in outcomes]
+    key = ('mask', 'top', 0)
+    ea, ra = whole[0][0][key]['geom'], whole[1][0][key]['geom']
+    shift = (ea.bounds[0] - ra.bounds[0], ea.bounds[1] - ra.bounds[1])
+    corner_check = (ea.bounds[2] - ra.bounds[2] - shift[0], ea.bounds[3] - ra.bounds[3] - shift[1])
+    for k, v in whole[1][0].items():
+        v['geom'] = affinity.translate(v['geom'], *shift)
+    measured = [({k: dict(geom=v['geom'].intersection(domain)) for k, v in w[0].items()}, w[1])
+                for w in whole]
     result = dict(rows=compare(*(m[0] for m in measured), g.edge_distances),
                   notes=dict(eagle=manifests[0].get('notes', []) + outcomes[0]['notes'],
                              gerber=manifests[1].get('notes', []) + outcomes[1]['notes']),
                   excluded=dict(eagle=measured[0][1], gerber=measured[1][1]),
+                  registration=dict(reference_shift_mm=shift, upper_corner_residual_mm=corner_check,
+                                    fitted_from='whole-panel top mask opening bounds'),
                   feature_counts=None,
                   limitations=['Only geometry retained by both readers is measured; all notes are reported.',
                                'Text is excluded with counts.',
                                'Feature attribution, hole counts and pad subclasses remain unavailable.',
                                'Mask rows measure openings, clipped to the Eagle panel outline.',
+                               'The reference is moved by one fitted translation (registration); nothing else is fitted.',
                                'Curves sampled at 1024 segments per full circle.'])
     args.output.write_text(json.dumps(result, indent=2, allow_nan=False) + '\n')
-    print('| Layer | Symmetric difference (mm²) | Largest boundary distance (mm) |')
-    print('|---|---:|---:|')
+    print('| Layer | Eagle (mm²) | Reference (mm²) | Eagle outside reference (mm²) | Farthest (mm) | Reference outside Eagle (mm²) |')
+    print('|---|---:|---:|---:|---:|---:|')
     for row in result['rows']:
-        print(f"| {row['layer']} | {row['symmetric_difference_mm2']} | {row['largest_boundary_distance_mm']} |")
+        print(f"| {row['layer']} | {row['eagle_area_mm2']:.3f} | {row['reference_area_mm2']:.3f} | "
+              f"{row['eagle_outside_reference_mm2']:.3f} | {row['eagle_outside_reference_farthest_mm']:.4f} | "
+              f"{row['reference_outside_eagle_mm2']:.3f} |")
     print(json.dumps({k: v for k, v in result.items() if k != 'rows'}, indent=2))
     return 0
 

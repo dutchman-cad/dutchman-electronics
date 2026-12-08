@@ -108,6 +108,10 @@ def layers(outcome, domain):
             targets = [i for i in stack if s['layers'][0] <= i <= s['layers'][1]]
         if kind in ('Pad', 'PolygonPad') and s['hole']:
             targets = stack
+        if kind in ('Pad', 'PolygonPad') and s['hole'] and s.get('plated') is False:
+            # An unplated hole carries no copper; the reader models it as a pad the size
+            # of the hole, which the package drill then removes. Keep its mask and drill.
+            targets = []
         for i in targets:
             if i in keys:
                 g = geom
@@ -123,8 +127,9 @@ def layers(outcome, domain):
                             g = unary_union([area(c) for c in s['bottom']])
                 piles[keys[i]].append(g)
         if kind in ('Pad', 'PolygonPad', 'Via'):
+            sides = targets or stack
             for n, side in enumerate(('Top', 'Bottom')):
-                face = next((i for i in targets if board['layers'][i]['side'] == side), None)
+                face = next((i for i in sides if board['layers'][i]['side'] == side), None)
                 if face is None or s['tented'][n] is True or (kind == 'Via' and s['tented'][n] is None):
                     continue
                 expansion = s['mask_expansion'][n]

@@ -4,12 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 : "${DUTCHMAN_EAGLE_BOARDS:?set the pinned Eagle board root}"
 : "${DUTCHMAN_EAGLE_GERBERS:?set the pinned CAM root}"
-work="$PWD/.lane/eagle-crosscheck"
+work="${EAGLE_CROSSCHECK_OUT:-$PWD/output/eagle-crosscheck}"
 mkdir -p "$work"
-python="${EAGLE_CROSSCHECK_PYTHON:-$HOME/harness/venv-lc/bin/python}"
-export TMPDIR="$PWD/.lane"
+python="${EAGLE_CROSSCHECK_PYTHON:-python3}"
+export TMPDIR="$work"
 export PYTHONDONTWRITEBYTECODE=1
-buildq run dutchman "$PWD" -- cargo build -p dutchman-electronics --bin dutchman-electronics --example eagle-read-geometry
+cargo build -p dutchman-electronics --bin dutchman-electronics --example eagle-read-geometry
 "$python" tools/layer-compare/eagle_crosscheck.py --stage-edge "$DUTCHMAN_EAGLE_GERBERS" --output "$work/gerbers"
 board=$("$python" - <<'PY'
 import csv, hashlib, os
@@ -22,7 +22,7 @@ if hashlib.sha256(p.read_bytes()).hexdigest() != row[4]:
 print(p)
 PY
 )
-# buildq normally uses the worktree's target directory; honor CARGO_TARGET_DIR too.
+# Honor CARGO_TARGET_DIR when set.
 target="${CARGO_TARGET_DIR:-target}"
 command="$target/debug/dutchman-electronics"
 reader="$target/debug/examples/eagle-read-geometry"
