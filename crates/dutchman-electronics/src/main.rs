@@ -137,7 +137,7 @@ fn privacy_check(path: &str, rest: &[&str]) -> ExitCode {
 }
 
 /// How many bytes `detect` reads from the start of a file.
-const DETECT_HEAD_BYTES: u64 = 4096;
+const DETECT_HEAD_BYTES: u64 = dutchman_electronics::DETECT_HEAD_BYTES as u64;
 
 /// Prints one JSON reply on stdout.
 fn write_json(value: &serde_json::Value, writer: impl std::io::Write) -> std::io::Result<()> {
