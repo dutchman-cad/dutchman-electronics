@@ -4,5 +4,6 @@ History/
 
 # Local scratch files and verification output
 /.lane/
+/output/
 __pycache__/
 *.pyc

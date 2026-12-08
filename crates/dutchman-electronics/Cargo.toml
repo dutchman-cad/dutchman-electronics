@@ -73,6 +73,7 @@ gerber = ["dep:gerber", "dep:miniz_oxide"]
 workspace = true
 
 [dev-dependencies]
+board-model = { path = "../board-model", features = ["serde"] }
 # Freeze package bytes across stack changes; SHA-256, MIT or Apache-2.0.
 sha2 = "0.10"
 
@@ -89,3 +90,7 @@ test = true
 [[test]]
 name = "doc_links"
 path = "../../tools/check_doc_links.rs"
+
+[[example]]
+name = "eagle-read-geometry"
+required-features = ["eagle", "gerber"]

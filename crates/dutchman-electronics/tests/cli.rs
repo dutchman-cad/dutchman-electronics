@@ -2891,6 +2891,45 @@ fn exact_ring_bottom() {
 
 #[cfg(feature = "kicad")]
 #[test]
+fn exact_ring_filled_circle() {
+    let source = EXACT_RING_BOARD.replace(
+        "(fill none) (layer \"F.Cu\")",
+        "(fill yes) (layer \"F.Cu\")",
+    );
+    exact_ring_case("filled", source, "copper", &[2.0, 3.5], true);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn exact_ring_larger_board_hole() {
+    let source = EXACT_RING_BOARD.replace("122 115", "122.8 115");
+    exact_ring_case("larger", source, "copper", &[2.8, 3.5], true);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn exact_ring_bottom_board_hole() {
+    let source = EXACT_RING_BOARD
+        .replace("122 115", "122.8 115")
+        .replace("(layer \"F.Cu\")", "(layer \"B.Cu\")");
+    exact_ring_case("bottom-hole", source, "copper", &[2.8, 3.5], true);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn exact_ring_inner_board_hole() {
+    let source = EXACT_RING_BOARD
+        .replace("122 115", "122.8 115")
+        .replace(
+            "(31 \"B.Cu\" signal)",
+            "(1 \"In1.Cu\" signal) (2 \"In2.Cu\" signal) (31 \"B.Cu\" signal)",
+        )
+        .replace("(layer \"F.Cu\")", "(layer \"In1.Cu\")");
+    exact_ring_case("inner-hole", source, "copper", &[2.8, 3.5], true);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
 fn exact_ring_split_by_overlay() {
     let mut source = EXACT_RING_BOARD
         .trim_end()

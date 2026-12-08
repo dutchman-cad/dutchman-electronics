@@ -5,6 +5,7 @@ use crate::{Layer, LayerKind, LayerPurpose, Note, ReadError, Severity, Side};
 /// [`LayerPurpose::key`] with an optional `Top` or `Bottom` (`purpose:CourtyardTop`), which maps
 /// every layer of that purpose (and side). An entry naming a layer by its name wins over any
 /// purpose entry; otherwise later entries win.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LayerMap(pub Vec<(String, String)>);
 

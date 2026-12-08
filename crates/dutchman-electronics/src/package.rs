@@ -6082,6 +6082,79 @@ mod model_resolution_tests {
         std::fs::remove_dir_all(root)?;
         Ok(())
     }
+
+    /// A model the board holds itself (`kicad-embed://`) becomes the part's body, with no search
+    /// for a file.
+    #[test]
+    fn a_kicad_embedded_model_is_placed_as_the_body() -> Result<(), Box<dyn std::error::Error>> {
+        const ALPHABET: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let text = std::fs::read_to_string(
+            fixtures.join("kicad-pcb/tests/boards/one-resistor.kicad_pcb"),
+        )?;
+        let model =
+            std::fs::read(fixtures.join("altium-pcbdoc/tests/boards/linked-model/box-1608.step"))?;
+        // A zstd frame of stored blocks, then base64, as KiCad writes embedded files.
+        let mut frame = vec![0x28, 0xB5, 0x2F, 0xFD, 0x00, 0x58];
+        let blocks: Vec<&[u8]> = model.chunks(100_000).collect();
+        for (i, block) in blocks.iter().enumerate() {
+            let header = (u32::try_from(block.len())? << 3) | u32::from(i + 1 == blocks.len());
+            frame.extend_from_slice(&header.to_le_bytes()[..3]);
+            frame.extend_from_slice(block);
+        }
+        let mut data = String::new();
+        for c in frame.chunks(3) {
+            let n = c
+                .iter()
+                .enumerate()
+                .fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
+            for i in 0..=c.len() {
+                data.push(char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]));
+            }
+            data.extend(std::iter::repeat_n('=', 2 - (c.len() - 1)));
+        }
+        let end = text.rfind(')').ok_or("no closing parenthesis")?;
+        let bytes = format!(
+            "{}(embedded_files (file (name \"box-1608.step\") (type model) (data |{data}|))))\n",
+            text.get(..end).ok_or("cut")?
+        )
+        .replace("\"box-1608.step\"\n", "\"kicad-embed://box-1608.step\"\n");
+        assert!(bytes.contains("kicad-embed://box-1608.step"));
+        let root = std::env::temp_dir().join(format!("de-embed-model-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root)?;
+        let package = build_selected(
+            &root.join("copy.kicad_pcb"),
+            bytes.as_bytes(),
+            &[],
+            &[],
+            &Selection::default(),
+        )?;
+        let manifest = &package.manifest;
+        assert_eq!(manifest["model_sources"]["embedded"], 1);
+        assert_eq!(manifest["missing_models"], json!([]));
+        let part = manifest["parts"]
+            .as_array()
+            .ok_or("parts")?
+            .iter()
+            .find(|p| p["name"] == "R1")
+            .ok_or("R1")?;
+        assert_eq!(part["model_source"], "embedded");
+        let file = manifest["models"]
+            .as_array()
+            .ok_or("models")?
+            .iter()
+            .find(|m| m["id"] == part["model"])
+            .and_then(|m| m["file"].as_str())
+            .ok_or("model file")?;
+        assert!(package
+            .files
+            .iter()
+            .any(|(name, bytes)| name == file && bytes == &model));
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
 }
 
 #[cfg(all(test, feature = "tscircuit"))]

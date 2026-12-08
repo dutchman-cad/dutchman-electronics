@@ -9,3 +9,8 @@ intersecting-line (x=120, y=110..120, width 0.4) variants.
 Pad variant: center (120,115), diameter 7, drill 5 mm, plated bore
 radius 2.475 mm. Via variant: diameter 7, drill 5 mm; retained measured
 via bore radius 2.487254 mm. All dimensions in millimeters.
+
+Board-cutout variants: filled F.Cu circle (fill yes), rims 2.0/3.5 mm;
+larger Edge.Cuts hole (end 122.8 115), rims 2.8/3.5 mm.
+The larger-hole variant is also tested on B.Cu and In1.Cu (with In1.Cu
+and In2.Cu added to the layer table). Each cutout rim is a full circle.

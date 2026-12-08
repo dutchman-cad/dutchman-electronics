@@ -8,5 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+# Optional neutral geometry export for measurement tools; MIT OR Apache-2.0.
+[dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
+
 [lints]
 workspace = true
