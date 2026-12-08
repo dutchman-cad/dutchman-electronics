@@ -1,13 +1,14 @@
 //! Copper observed in the pinned SparkFun boards; see docs/eagle/format-notes.md.
 use super::*;
 type Attrs = BTreeMap<String, String>;
+type PackageShape = (String, Attrs, Vec<Attrs>);
 const LIMIT: usize = 200_000;
 #[derive(Default)]
 pub(super) struct Saved {
     library: String,
     package: String,
     net: String,
-    packages: BTreeMap<(String, String), Vec<(String, Attrs)>>,
+    packages: BTreeMap<(String, String), Vec<PackageShape>>,
     elements: Vec<Attrs>,
     wires: Vec<(String, Attrs)>,
     vias: Vec<Attrs>,
@@ -91,11 +92,21 @@ impl Saved {
             self.net = get(a, "name")?.into();
         }
         let used = match (tag, parent) {
-            ("smd" | "pad" | "hole", Some("package")) => {
+            ("vertex", Some("polygon")) if path.iter().any(|p| p == "package") => {
+                if let Some((_, _, vertices)) = self
+                    .packages
+                    .get_mut(&(self.library.clone(), self.package.clone()))
+                    .and_then(|p| p.last_mut())
+                {
+                    vertices.push(a.clone());
+                }
+                true
+            }
+            ("smd" | "pad" | "hole" | "wire" | "rectangle" | "polygon", Some("package")) => {
                 self.packages
                     .get_mut(&(self.library.clone(), self.package.clone()))
                     .ok_or_else(|| invalid("missing package"))?
-                    .push((tag.into(), a.clone()));
+                    .push((tag.into(), a.clone(), Vec::new()));
                 true
             }
             ("element", Some("elements")) => {
@@ -308,14 +319,40 @@ impl Saved {
                 bad_holes += 1;
             }
         }
+        let mut names = BTreeMap::<String, usize>::new();
         for el in self.elements {
-            let owner = get(&el, "name")?.to_string();
-            let origin = point(&el)?;
-            let (mirror, angle) = rot(&el)?;
-            let key = (
-                get(&el, "library")?.to_string(),
-                get(&el, "package")?.to_string(),
-            );
+            let parsed = (|| {
+                Ok::<_, ReadError>((
+                    get(&el, "name")?.to_string(),
+                    point(&el)?,
+                    rot(&el)?,
+                    (
+                        get(&el, "library")?.to_string(),
+                        get(&el, "package")?.to_string(),
+                    ),
+                ))
+            })();
+            let Ok((owner, origin, (mirror, angle), key)) = parsed else {
+                note(
+                    &mut out.notes,
+                    Severity::Dropped,
+                    "1 invalid element omitted",
+                );
+                continue;
+            };
+            *names.entry(owner.clone()).or_default() += 1;
+            for field in el.keys().filter(|k| {
+                !matches!(
+                    k.as_str(),
+                    "name" | "library" | "package" | "value" | "x" | "y" | "rot"
+                )
+            }) {
+                note(
+                    &mut out.notes,
+                    Severity::Dropped,
+                    format!("1 element {field} attribute not interpreted"),
+                );
+            }
             out.board.components.push(Placement {
                 designator: owner.clone(),
                 footprint: key.1.clone(),
@@ -340,7 +377,23 @@ impl Saved {
                 );
                 continue;
             };
-            for (tag, a) in pads {
+            for (tag, a, vertices) in pads {
+                if matches!(tag.as_str(), "wire" | "rectangle" | "polygon") {
+                    expanded = expanded
+                        .checked_add(vertices.len())
+                        .and_then(|n| n.checked_add(1))
+                        .ok_or_else(|| invalid("expanded package geometry limit exceeded"))?;
+                    if expanded > LIMIT {
+                        return Err(invalid("expanded package geometry limit exceeded"));
+                    }
+                    let result =
+                        package_graphic(tag, a, vertices, ids, origin, angle, mirror, &owner);
+                    match result {
+                        Ok(g) => out.board.graphics.push(g),
+                        Err(_) => note(&mut out.notes, Severity::Dropped, "1 package graphic omitted (noncopper/unstacked layer or invalid shape)"),
+                    }
+                    continue;
+                }
                 if tag == "hole" {
                     expanded += 1;
                     if expanded > LIMIT {
@@ -515,6 +568,14 @@ impl Saved {
                 }
             }
         }
+        let repeats = names.values().filter(|n| **n > 1).count();
+        if repeats > 0 {
+            note(
+                &mut out.notes,
+                Severity::Warning,
+                format!("{repeats} repeated designators; every element retained"),
+            );
+        }
         for (count, place) in [(bad_holes, "board"), (bad_package_holes, "package")] {
             if count > 0 {
                 note(
@@ -576,4 +637,90 @@ fn free_hole(
         mask_expansion: [None; 2],
     });
     Ok(())
+}
+
+// Only package shapes observed in the public boards are interpreted here.
+#[allow(clippy::too_many_arguments)]
+fn package_graphic(
+    tag: &str,
+    a: &Attrs,
+    vertices: &[Attrs],
+    ids: &[u8],
+    origin: Point,
+    angle: f64,
+    mirror: bool,
+    owner: &str,
+) -> Result<Graphic, ReadError> {
+    let id: u8 = get(a, "layer")?.parse().map_err(invalid)?;
+    let id = if mirror {
+        17u8.checked_sub(id).ok_or_else(|| invalid("layer"))?
+    } else {
+        id
+    };
+    let layer = ids
+        .iter()
+        .position(|v| *v == id)
+        .ok_or_else(|| invalid("unstacked graphic"))?;
+    let tx = |p| transform(p, origin, angle, mirror);
+    let edge = |a: Point, b: Point, curve: f64| {
+        segment(&Edge {
+            a: tx(a),
+            b: tx(b),
+            curve: if mirror { -curve } else { curve },
+        })
+    };
+    let xy = |x, y| -> Result<Point, ReadError> {
+        Ok(Point {
+            x: n(a, x)?,
+            y: n(a, y)?,
+        })
+    };
+    if tag == "wire" {
+        return Ok(Graphic::Path {
+            layer,
+            contour: Contour {
+                segments: vec![edge(
+                    xy("x1", "y1")?,
+                    xy("x2", "y2")?,
+                    a.get("curve").map(|v| num(v)).transpose()?.unwrap_or(0.0),
+                )?],
+            },
+            width: positive(a, "width")?,
+            owner: Some(owner.into()),
+        });
+    }
+    let mut segments = Vec::new();
+    if tag == "rectangle" {
+        let p = xy("x1", "y1")?;
+        let q = xy("x2", "y2")?;
+        // No rotated rectangle occurs in the source set.
+        if a.contains_key("rot") {
+            return Err(invalid("unobserved rectangle rotation"));
+        }
+        let points = [p, Point { x: q.x, y: p.y }, q, Point { x: p.x, y: q.y }];
+        for (p, q) in points.iter().zip(points.iter().cycle().skip(1)).take(4) {
+            segments.push(edge(*p, *q, 0.0)?);
+        }
+    } else {
+        if vertices.len() < 3 {
+            return Err(invalid("short polygon"));
+        }
+        for (p, q) in vertices
+            .iter()
+            .zip(vertices.iter().cycle().skip(1))
+            .take(vertices.len())
+        {
+            segments.push(edge(
+                point(p)?,
+                point(q)?,
+                p.get("curve").map(|v| num(v)).transpose()?.unwrap_or(0.0),
+            )?);
+        }
+    }
+    Ok(Graphic::Area {
+        layer,
+        contour: Contour { segments },
+        holes: Vec::new(),
+        owner: Some(owner.into()),
+    })
 }

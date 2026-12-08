@@ -147,3 +147,29 @@ pads. A free drill becomes an unplated round pad the size of its drill with a
 round hole, as in our neutral model's other readers, so no copper remains. Placed pad drills retain plating,
 including octagonal copper pads. XML objects and expanded package holes share
 the existing 200,000-object bounds. Invalid free holes are counted and omitted.
+
+## Parts and package copper
+
+We checked all ten pinned SparkFun boards. Element counts are Artemis 87,
+Edge 1176, LiPo Fuel Gauge 29, MicroMod ESP32 53, OpenLog 26, Pro Micro 33,
+Qwiic Joystick 43, RedBot 69, Tiny AVR 31 and WS2812 11. None repeats a
+designator or saves populate or locked. We treat parts as fitted, retain value
+as comment, and leave models empty. We retain the saved rotation angle for both
+sides: an MR90 placement reports 90 degrees and bottom side; its local geometry
+turns 90 degrees before mirroring X, consistently with the pad transform above.
+Missing packages retain placements with one missing-package note. Invalid
+element coordinates or references receive a note and do not abort other parts.
+
+Package definitions contain copper wires in Tiny AVR (4), OpenLog (6),
+Pro Micro (54), and MicroMod ESP32 (5 top and 5 bottom); copper rectangles
+in Pro Micro (3) and Qwiic Joystick (2); copper polygons in LiPo Fuel Gauge
+(3 top), MicroMod ESP32 (2 top, 1 bottom), and Artemis (1 layer 15).
+These are definition counts, before expansion at each placement.
+No package copper circle occurs in the set. We draw package polygons as filled
+local artwork, distinct from signal pour boundaries. Curved polygon edges use
+the saved vertex curve; we do not invent signal clearances for package artwork.
+Owned paths and areas rotate, mirror and translate like pads; mirroring maps
+copper layer n to 17-n, and unavailable layers receive counted notes.
+Noncopper package graphics remain counted omissions for step 6.
+LiPo Fuel Gauge saves one element package3d_urn; it remains a counted omission
+for step 9. Element attributes and smashed flags remain counted for later work.

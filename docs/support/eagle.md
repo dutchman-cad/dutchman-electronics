@@ -10,6 +10,10 @@ SMD rectangles with rounded corners, and round, square and octagon through-pad
 copper through all copper layers. We retain component names, packages,
 values, positions, rotations and mirrored side, with empty model lists.
 
+We draw placed-package copper wires, rectangles and filled polygons as owned
+geometry, including mirrored layer swaps. Missing packages retain placements;
+repeated designators retain all elements with a counted warning.
+
 We approximate missing pad diameters as 1.5 times drill and report the count.
 Rounded corners and octagon dimensions follow our saved-file interpretations;
 independent physical measurements remain pending. Mirrored (bottom-side) parts
@@ -21,7 +25,7 @@ including blind spans. We cut unplated board and placed-package holes. Missing
 via diameters, and saved diameters smaller than the rule ring, use a counted
 approximation from saved outer-annulus rules;
 unavailable rules or invalid spans cause a counted omission. Via mask settings
-remain unspecified. Part bodies, text, mask, library
+remain unspecified. Part bodies, text, mask, noncopper library
 graphics and other unsupported content receive Dropped notes. Open or degenerate outline chains are also noted.
 Separate panel contours are noted; we currently keep the largest contour.
 We have not established a single outer panel outline for Edge.
