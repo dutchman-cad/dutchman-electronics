@@ -2,7 +2,7 @@
 
 We make a mechanical view of your board. Choose your file format:
 
-- [KiCad](kicad.md): `.kicad_pcb`, KiCad 9 and 10.
+- [KiCad](kicad.md): `.kicad_pcb`, KiCad 6 through 10 ([header versions](../../crates/kicad-pcb/README.md)).
 - [Altium](altium.md): `.PcbDoc` and `.PrjPcb`.
 - [tscircuit](tscircuit.md): `.circuit.json` and `.tsx`.
 - [Gerber](gerber.md): a folder or ZIP of Gerber X2 and X3 fab outputs (`.gbrjob`, `.gbr`) with Excellon drill files.
