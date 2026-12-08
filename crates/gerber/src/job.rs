@@ -122,7 +122,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Job, String> {
         .map_or(0, Vec::len);
     let flags = FLAGS
         .iter()
-        .filter(|f| at(**f) == Some(&Value::Bool(true)))
+        .filter(|f| at(f) == Some(&Value::Bool(true)))
         .map(|f| (*f).to_string())
         .collect();
     let materials = v.get("MaterialStackup").and_then(Value::as_array);
@@ -132,7 +132,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Job, String> {
     };
     let material_properties = MATERIAL_PROPERTIES
         .iter()
-        .filter(|p| given(**p))
+        .filter(|p| given(p))
         .map(|p| (*p).to_string())
         .collect();
     Ok(Job {
