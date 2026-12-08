@@ -99,8 +99,8 @@ KiCad's IPC API, its Plugin and Content Manager packaging,
 We rewrite supported STEP geometry in the model frame before applying the model
 rotation, offset, and footprint placement. Uniform scale uses length rewriting.
 Non-uniform positive scale transforms points, directions, and vector magnitudes;
-aligned circles become ellipses and cylinders become linear extrusions. Spline
+tilted planes get a recomputed normal, aligned circles become ellipses and cylinders become linear extrusions. Spline
 control points change while weights remain unchanged. Unsupported geometry keeps
 the original body and receives a Degraded note. We conservatively refuse cones,
-spheres, tori, oblique placements, offsets, parameter-space curves, and assembly
-transforms. Export comparison for non-uniform scale remains pending.
+spheres, tori, tilted circles and cylinders, offsets, parameter-space curves, and assembly
+transforms. We compared the result with KiCad's own export; see the support notes for KiCad.

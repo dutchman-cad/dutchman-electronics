@@ -379,14 +379,15 @@ pub(crate) fn rewrite_axes(bytes: &[u8], scale: [f64; 3]) -> Result<Vec<u8>, Str
         }
         triples.get(id).copied().ok_or("missing direction".into())
     };
-    let coordinate_axis = |d: [f64; 3]| -> Result<usize, String> {
-        let mut axes = d.iter().enumerate().filter(|(_, v)| **v != 0.0);
+    // Components below 1e-9 are CAD rounding noise (for example 1.2e-16), not tilt.
+    // Ok(None) means the direction is oblique to every coordinate axis.
+    let coordinate_axis = |d: [f64; 3]| -> Result<Option<usize>, String> {
+        let mut axes = d.iter().enumerate().filter(|(_, v)| v.abs() > 1e-9);
         let axis = axes.next().ok_or("zero direction")?.0;
-        if axes.next().is_some() {
-            return Err("oblique placement under non-uniform scale".into());
-        }
-        Ok(axis)
+        Ok(if axes.next().is_some() { None } else { Some(axis) })
     };
+    // Axis-aligned placements keep their axes under a per-axis scale. Oblique placements
+    // are left out; only planes may use them (rebuilt below), anything else is refused.
     let mut frames = std::collections::BTreeMap::new();
     for (id, (kind, args, _)) in &entities {
         if *kind != "AXIS2_PLACEMENT_3D" {
@@ -394,6 +395,9 @@ pub(crate) fn rewrite_axes(bytes: &[u8], scale: [f64; 3]) -> Result<Vec<u8>, Str
         }
         let z = coordinate_axis(direction(reference(args, 2)?)?)?;
         let x = coordinate_axis(direction(reference(args, 3)?)?)?;
+        let (Some(z), Some(x)) = (z, x) else {
+            continue;
+        };
         if z == x {
             return Err("non-orthogonal placement".into());
         }
@@ -509,6 +513,46 @@ pub(crate) fn rewrite_axes(bytes: &[u8], scale: [f64; 3]) -> Result<Vec<u8>, Str
                     real(number(args, 2)? * scaled / norm)?,
                 ));
             }
+            "PLANE" if !frames.contains_key(reference(args, 1)?) => {
+                // A plane stays a plane under a linear map. Its normal maps by the inverse
+                // transpose, an in-plane direction by the scale itself.
+                let frame = reference(args, 1)?;
+                let placement = &entities.get(frame).ok_or("missing frame")?.1;
+                let normal = direction(reference(placement, 2)?)?;
+                let along = direction(reference(placement, 3)?)?;
+                let mut n = [0.0; 3];
+                let mut a = [0.0; 3];
+                for (((nv, av), (zv, xv)), s) in n
+                    .iter_mut()
+                    .zip(a.iter_mut())
+                    .zip(normal.iter().zip(along.iter()))
+                    .zip(scale)
+                {
+                    *nv = zv / s;
+                    *av = xv * s;
+                }
+                let unit = |v: [f64; 3]| -> Result<[f64; 3], String> {
+                    let norm = v.iter().fold(0.0_f64, |m, c| m.hypot(*c));
+                    if !norm.is_finite() || norm == 0.0 {
+                        return Err("invalid scaled plane axis".into());
+                    }
+                    Ok([v[0] / norm, v[1] / norm, v[2] / norm])
+                };
+                let [nx, ny, nz] = unit(n)?;
+                let [ax, ay, az] = unit(a)?;
+                next = next.checked_add(1).ok_or("STEP id overflow")?;
+                let zid = next;
+                next = next.checked_add(1).ok_or("STEP id overflow")?;
+                let xid = next;
+                next = next.checked_add(1).ok_or("STEP id overflow")?;
+                let pid = next;
+                additions.push_str(&format!(
+                    "\n#{zid}=DIRECTION('',({},{},{}));\n#{xid}=DIRECTION('',({},{},{}));\n#{pid}=AXIS2_PLACEMENT_3D('',#{},#{zid},#{xid});\n",
+                    real(nx)?, real(ny)?, real(nz)?, real(ax)?, real(ay)?, real(az)?,
+                    reference(placement, 1)?
+                ));
+                edits.push((span.clone(), format!("PLANE('',#{pid})")));
+            }
             "CIRCLE" | "ELLIPSE" | "CYLINDRICAL_SURFACE" => {
                 let frame = reference(args, 1)?;
                 let (x, y, z) = *frames.get(frame).ok_or("missing aligned frame")?;
@@ -619,6 +663,31 @@ mod tests {
         assert!(rewrite_axes(oblique.as_bytes(), [1., 2., 1.]).is_err());
         let unknown = source.replace("PLANE", "UNKNOWN_ENTITY");
         assert!(rewrite_axes(unknown.as_bytes(), [1., 2., 1.]).is_err());
+    }
+
+    #[test]
+    fn tilted_planes_are_rebuilt_and_rounding_noise_is_not_tilt() {
+        // Original CC0 fixture: a plane tilted in YZ, and an axis-aligned plane whose
+        // axes carry 1e-16 rounding noise.
+        let source = "ISO-10303-21;DATA;#1=CARTESIAN_POINT('',(0.,0.,0.));#2=DIRECTION('',(0.,0.6,0.8));#3=DIRECTION('',(1.,0.,0.));#4=AXIS2_PLACEMENT_3D('',#1,#2,#3);#5=PLANE('',#4);#6=DIRECTION('',(1.2E-16,0.,1.));#7=DIRECTION('',(1.,-8.E-17,0.));#8=AXIS2_PLACEMENT_3D('',#1,#6,#7);#9=PLANE('',#8);ENDSEC;END-ISO-10303-21;";
+        let result =
+            String::from_utf8(rewrite_axes(source.as_bytes(), [1., 2., 1.]).unwrap()).unwrap();
+        // The tilted plane points at a new frame (ids 10, 11, 12) whose normal is
+        // (0, 0.6 / 2, 0.8) normalized.
+        assert!(result.contains("PLANE('',#12)"), "{result}");
+        let tail = result.get(result.find("#10=").unwrap()..).unwrap();
+        let open = tail.find("'',(").unwrap() + 4;
+        let close = tail.find("))").unwrap();
+        let n: Vec<f64> = tail[open..close]
+            .split(',')
+            .map(|v| v.parse().unwrap())
+            .collect();
+        let norm = (0.09_f64 + 0.64).sqrt();
+        for (got, want) in n.iter().zip([0.0, 0.3 / norm, 0.8 / norm]) {
+            assert!((got - want).abs() < 1e-12, "{n:?}");
+        }
+        // The noisy plane is aligned, so it keeps its own frame.
+        assert!(result.contains("PLANE('',#8)"));
     }
 
     #[test]
