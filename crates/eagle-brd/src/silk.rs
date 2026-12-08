@@ -15,6 +15,8 @@ fn layer(a: &Attrs, mirror: bool, ids: &[u8], out: &mut ReadOutcome) -> Result<u
             1..=16 => 17 - id,
             21 | 25 | 27 => id + 1,
             22 | 26 | 28 => id - 1,
+            29 | 31 => id + 1,
+            30 | 32 => id - 1,
             _ => id,
         };
     }
@@ -26,19 +28,26 @@ fn layer(a: &Attrs, mirror: bool, ids: &[u8], out: &mut ReadOutcome) -> Result<u
         22 => Side::Bottom,
         25 | 27 if DRAW_NAMES_VALUES => Side::Top,
         26 | 28 if DRAW_NAMES_VALUES => Side::Bottom,
+        29 => Side::Top,
+        30 => Side::Bottom,
         _ => return Err(invalid("unsupported layer")),
+    };
+    let kind = if matches!(id, 29 | 30) {
+        LayerKind::SolderMask
+    } else {
+        LayerKind::Silkscreen
     };
     if let Some(i) = out
         .board
         .layers
         .iter()
-        .position(|l| l.kind == LayerKind::Silkscreen && l.side == Some(side))
+        .position(|l| l.kind == kind && l.side == Some(side))
     {
         return Ok(i);
     }
     out.board.layers.push(Layer {
         name: format!("{side:?} silkscreen"),
-        kind: LayerKind::Silkscreen,
+        kind,
         side: Some(side),
         position: None,
         purpose: None,
@@ -69,6 +78,14 @@ fn draw_one(
             .ok_or_else(|| invalid(format!("missing {key}")))?)
     };
     if tag == "text" || tag == "attribute" {
+        if out
+            .board
+            .layers
+            .get(layer)
+            .is_some_and(|l| l.kind == LayerKind::SolderMask)
+        {
+            return Err(invalid("mask text unsupported"));
+        }
         if a.get("font").is_some_and(|v| v == "fixed") {
             return Err(invalid("fixed font"));
         }
@@ -173,7 +190,40 @@ fn draw_one(
             _ => {}
         }
     }
-    out.board.graphics.extend(graphics);
+    if out
+        .board
+        .layers
+        .get(layer)
+        .is_some_and(|l| l.kind == LayerKind::SolderMask)
+    {
+        let side = out
+            .board
+            .layers
+            .get(layer)
+            .and_then(|l| l.side)
+            .ok_or_else(|| invalid("mask side"))?;
+        let mut openings = Vec::new();
+        for graphic in graphics {
+            match graphic {
+                Graphic::Area { contour, holes, .. } => openings.push(MaskOpening {
+                    side,
+                    contour,
+                    holes,
+                }),
+                Graphic::Path { contour, width, .. } => {
+                    for segment in contour.segments {
+                        openings.extend(MaskOpening::stroke(side, segment, width)?);
+                    }
+                }
+                _ => return Err(invalid("unsupported mask graphic")),
+            }
+        }
+        out.board
+            .mask_openings
+            .extend(super::mask::unite(openings)?);
+    } else {
+        out.board.graphics.extend(graphics);
+    }
     Ok(())
 }
 pub(super) fn draw(
@@ -186,6 +236,7 @@ pub(super) fn draw(
 ) -> Result<(), ReadError> {
     let mut dropped = BTreeMap::<String, usize>::new();
     let mut work = 0usize;
+    let mut mask_work = 0usize;
     let mut emit = |tag: &str,
                     a: &Attrs,
                     vertices: &[Attrs],
@@ -199,6 +250,7 @@ pub(super) fn draw(
         if work > 200_000 {
             return Err(invalid("expanded legend limit exceeded"));
         }
+        let before = out.board.mask_openings.len();
         if draw_one(tag, a, vertices, ids, origin, angle, mirror, owner, out).is_err() {
             *dropped
                 .entry(format!(
@@ -206,6 +258,20 @@ pub(super) fn draw(
                     a.get("layer").map(String::as_str).unwrap_or("invalid")
                 ))
                 .or_default() += 1;
+        }
+        mask_work = out
+            .board
+            .mask_openings
+            .iter()
+            .skip(before)
+            .fold(mask_work, |sum, opening| {
+                opening.holes.iter().fold(
+                    sum.saturating_add(opening.contour.segments.len()),
+                    |n, hole| n.saturating_add(hole.segments.len()),
+                )
+            });
+        if mask_work > 400_000 {
+            return Err(invalid("expanded mask limit exceeded"));
         }
         Ok(())
     };

@@ -1,6 +1,7 @@
 //! Eagle XML outline and stack reader. Evidence: docs/eagle/format-notes.md.
 use board_model::*;
 mod copper;
+mod mask;
 mod silk;
 use quick_xml::{events::Event, Reader};
 use std::collections::{BTreeMap, BTreeSet};
@@ -295,6 +296,10 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                             | "rvViaOuter"
                             | "rlMinViaOuter"
                             | "rlMaxViaOuter"
+                            | "mvStopFrame"
+                            | "mlMinStopFrame"
+                            | "mlMaxStopFrame"
+                            | "mlViaStopLimit"
                     ) {
                         rules.insert(key.to_string(), get("value")?.to_string());
                         used = true;

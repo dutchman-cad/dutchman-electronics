@@ -188,6 +188,7 @@ impl Saved {
         rules: &Attrs,
         out: &mut ReadOutcome,
     ) -> Result<(), ReadError> {
+        let mask = super::mask::Rules::new(rules, out);
         super::silk::draw(
             &self.plain,
             &self.packages,
@@ -342,7 +343,7 @@ impl Saved {
                     } else {
                         Some((first, last))
                     },
-                    tented: [None; 2],
+                    tented: [mask.via(drill); 2],
                     mask_expansion: [None; 2],
                 })
             })();
@@ -356,6 +357,7 @@ impl Saved {
             (bad_vias, Severity::Dropped, "vias omitted: invalid dimensions, unavailable annulus rules, or reversed/out-of-stack extent"),
             (shapes, Severity::Warning, "nonround via shapes approximated as round"),
         ] { if count > 0 { note(&mut out.notes, severity, format!("{count} {message}")); } }
+        let mut cream = 0usize;
         let mut expanded = 0usize;
         let mut assumed = 0usize;
         let mut bad_holes = 0usize;
@@ -479,6 +481,9 @@ impl Saved {
                         bad_package_holes += 1;
                     }
                     continue;
+                }
+                if a.contains_key("cream") {
+                    cream += 1;
                 }
                 let at = transform(point(a)?, origin, angle, mirror);
                 let (pm, pa) = rot(a)?;
@@ -605,7 +610,7 @@ impl Saved {
                             },
                             plated: through,
                             owner: Some(owner.clone()),
-                            tented: [None; 2],
+                            tented: [Some(a.get("stop").is_some_and(|v| v == "no")); 2],
                             mask_expansion: [None; 2],
                         }
                     } else {
@@ -627,13 +632,20 @@ impl Saved {
                             },
                             plated: through,
                             owner: Some(owner.clone()),
-                            tented: [None; 2],
+                            tented: [Some(a.get("stop").is_some_and(|v| v == "no")); 2],
                             mask_expansion: [None; 2],
                         }
                     };
                     out.board.copper.push(item);
                 }
             }
+        }
+        if cream > 0 {
+            note(
+                &mut out.notes,
+                Severity::Dropped,
+                format!("{cream} pad cream switches retained only as a count; paste is not mask"),
+            );
         }
         for (what, count) in dropped {
             note(&mut out.notes, Severity::Dropped, format!("{count} {what}"));
@@ -662,7 +674,7 @@ impl Saved {
     }
 }
 
-fn rule_length(s: &str) -> Result<f64, ReadError> {
+pub(super) fn rule_length(s: &str) -> Result<f64, ReadError> {
     if let Some(v) = s.strip_suffix("mil") {
         Ok(num(v)? * 0.0254)
     } else if let Some(v) = s.strip_suffix("mm") {

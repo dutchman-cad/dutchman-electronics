@@ -24,8 +24,7 @@ We cut plated through-pad drills and round vias at their saved layer spans,
 including blind spans. We cut unplated board and placed-package holes. Missing
 via diameters, and saved diameters smaller than the rule ring, use a counted
 approximation from saved outer-annulus rules;
-unavailable rules or invalid spans cause a counted omission. Via mask settings
-remain unspecified. Part bodies, mask, unsupported noncopper library
+unavailable rules or invalid spans cause a counted omission. Part bodies, unsupported noncopper library
 graphics and other unsupported content receive Dropped notes. Open or degenerate outline chains are also noted.
 Separate panel contours are noted; we currently keep the largest contour.
 We have not established a single outer panel outline for Edge.
@@ -45,3 +44,17 @@ We substitute the repository's Roman Simplex stroke font. Text size and explicit
 stroke ratio are retained; absent ratio uses an unverified 8 percent approximation.
 The nine anchors use the neutral model's text box, so glyph metrics, spin and
 readability orientation have no measured Eagle accuracy bound.
+
+
+We draw explicit stop-layer 29/30 wires, circles, rectangles and polygons on
+their saved face, exchanging faces for mirrored packages. Polygon edge widths
+are included; Boolean unions tessellate arcs within 0.001 mm. We use the equal
+saved minimum/maximum stop frame as the board expansion (mil or mm), and note
+that the multiplier's reference dimension is unmeasured. Missing, unequal,
+negative or greater-than-10 mm bounds receive one counted note and no reader
+expansion. The drawing command's ordinary fallback still applies when no
+expansion is known. Pads with stop="no" are covered; through pads are covered
+on both faces. Vias at or below the saved via-stop drill limit are covered,
+and larger vias are open on the faces their spans reach. Missing via-stop
+limits leave tenting unknown with a note. Cream switches and cream-layer
+31/32 shapes are counted as omitted paste, never drawn as mask.

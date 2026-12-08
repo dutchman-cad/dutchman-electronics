@@ -205,6 +205,7 @@ name = "eagle-brd"
 version = "0.3.0"
 dependencies = [
  "board-model",
+ "geo",
  "quick-xml",
 ]
 
