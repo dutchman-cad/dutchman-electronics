@@ -1,0 +1,718 @@
+//! Copper: the `features` file of each signal layer (tracks, arcs, pads, saved pour fill) and the
+//! net names of `eda/data`. See docs/odbpp/format-notes.md for what each record and symbol means
+//! and the export it was read in.
+//!
+//! A pad that the file marks as a via's (`.pad_usage` of 1) is counted, not drawn: the via, with
+//! its drill and span, comes from the drill layers.
+use super::*;
+use board_model::{Contour, CopperItem, LayerCounts, LayerKind, PadShape, Point, Segment};
+use outline::number;
+
+/// The most feature records, surface points and surface contours of one layer we read.
+const MAX_RECORDS: usize = 1_000_000;
+const MAX_POINTS: usize = 1_000_000;
+const MAX_CONTOURS: usize = 10_000;
+/// The most symbols and attribute names of one layer.
+const MAX_SYMBOLS: usize = 4096;
+/// The most net-to-feature entries and net names of `eda/data`.
+const MAX_NET_FEATURES: usize = 2_000_000;
+/// The largest symbol size we accept, in micrometers: 100 mm.
+const MAX_SIZE_UM: f64 = 100_000.0;
+/// Points closer than this, in mm, are the same point; a circle's two ends this close are
+/// equally far from its center.
+const TOLERANCE: f64 = 0.001;
+/// Names of unknown symbols shown in a note.
+const SHOWN_SYMBOLS: usize = 5;
+/// `.pad_usage` of a pad of a component, and of a via.
+const USAGE_PART: i64 = 0;
+const USAGE_VIA: i64 = 1;
+
+/// A symbol of the table at the top of a features file, with its sizes in mm.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Symbol {
+    /// `r<diameter>`.
+    Round(f64),
+    /// `rect<width>x<height>`.
+    Rect(f64, f64),
+    /// `oval<width>x<height>`.
+    Oval(f64, f64),
+}
+
+fn size(text: &str) -> Option<f64> {
+    text.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v > 0.0 && *v <= MAX_SIZE_UM)
+        .map(|um| um / 1000.0)
+}
+
+/// The meaning of a symbol name, with its numbers in micrometers; `None` for any other name.
+fn symbol(name: &str) -> Option<Symbol> {
+    let pair = |rest: &str| -> Option<(f64, f64)> {
+        let (w, h) = rest.split_once('x')?;
+        Some((size(w)?, size(h)?))
+    };
+    if let Some(rest) = name.strip_prefix("rect") {
+        pair(rest).map(|(w, h)| Symbol::Rect(w, h))
+    } else if let Some(rest) = name.strip_prefix("oval") {
+        pair(rest).map(|(w, h)| Symbol::Oval(w, h))
+    } else {
+        size(name.strip_prefix('r')?).map(Symbol::Round)
+    }
+}
+
+/// One thing read from a layer, in file order.
+#[derive(Debug)]
+enum Shape {
+    Track {
+        from: Point,
+        to: Point,
+        width: f64,
+    },
+    Arc {
+        from: Point,
+        to: Point,
+        center: Point,
+        width: f64,
+    },
+    Pad {
+        at: Point,
+        shape: PadShape,
+        size_x: f64,
+        size_y: f64,
+        rotation_deg: f64,
+    },
+    Region {
+        outer: Vec<Point>,
+        holes: Vec<Vec<Point>>,
+    },
+}
+
+/// What a layer's features file held that we read or left out.
+#[derive(Debug, Default)]
+pub(super) struct Layer {
+    /// Each shape with the position of its record among the layer's feature records, counted from
+    /// 0: the number `eda/data` names it by.
+    found: Vec<(usize, Shape)>,
+    /// What the file holds, by kind of record, whether or not we read it.
+    pub counts: LayerCounts,
+    lost: BTreeMap<&'static str, usize>,
+    symbols: BTreeSet<String>,
+    /// Pads not marked `.smd`.
+    unmarked: usize,
+}
+
+impl Layer {
+    fn lose(&mut self, why: &'static str) {
+        let n = self.lost.entry(why).or_default();
+        *n = n.saturating_add(1);
+    }
+}
+
+const NEGATIVE: &str = "negative polarity, whose meaning is not established";
+const SYMBOL: &str = "a symbol that is not understood";
+const DIRECTION: &str = "an arc whose direction is not `Y` or whose ends are not on its circle";
+const ROTATION: &str = "a pad turned by an angle that is not a multiple of 90 degrees";
+const ORIENT: &str = "a pad orientation other than 8 and 9";
+const NUMBERS: &str = "numbers that could not be read";
+const KIND: &str = "a record that is not understood";
+const USAGE: &str = "a pad of a usage other than part and via";
+const SURFACE: &str = "a surface that is open, has an arc or an unknown record";
+const HOLE: &str = "a surface hole inside no island";
+
+fn point(x: Option<&&str>, y: Option<&&str>) -> Option<Point> {
+    Some(Point {
+        x: number(x?)?,
+        y: number(y?)?,
+    })
+}
+
+fn near(a: Point, b: Point) -> bool {
+    (a.x - b.x).hypot(a.y - b.y) < TOLERANCE
+}
+
+/// The value of attribute `index` in a record's trailing `;0=1,1=0` list: `Some(None)` for a
+/// flag without a value (`;0=0,1`: attribute 1), `None` when the list does not name it.
+fn attribute(words: &[&str], index: usize) -> Option<Option<i64>> {
+    let at = words.iter().position(|w| w.starts_with(';'))?;
+    let list = words
+        .get(at..)?
+        .iter()
+        .map(|w| w.trim_start_matches(';'))
+        .collect::<Vec<_>>()
+        .join("");
+    list.split(',').find_map(|item| {
+        let (key, value) = match item.split_once('=') {
+            Some((k, v)) => (k, Some(v)),
+            None => (item, None),
+        };
+        (key.trim().parse::<usize>().ok()? == index).then(|| value.and_then(|v| v.parse().ok()))
+    })
+}
+
+/// A contour's points with repeated points taken out, if they form a closed ring.
+fn ring(points: &[Point]) -> Option<Vec<Point>> {
+    let mut out: Vec<Point> = Vec::with_capacity(points.len());
+    for p in points {
+        if out.last().is_none_or(|q| q.x != p.x || q.y != p.y) {
+            out.push(*p);
+        }
+    }
+    let closed = out
+        .first()
+        .zip(out.last())
+        .is_some_and(|(a, b)| near(*a, *b));
+    (closed && out.len() >= 4).then_some(out)
+}
+
+/// Whether `p` lies inside the polygon `ring` (even-odd).
+fn inside(p: Point, ring: &[Point]) -> bool {
+    let mut inside = false;
+    for pair in ring.windows(2) {
+        let (Some(a), Some(b)) = (pair.first(), pair.get(1)) else {
+            continue;
+        };
+        if (a.y > p.y) != (b.y > p.y) {
+            let x = a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x);
+            if p.x < x {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+/// A surface being read.
+struct Surface {
+    index: usize,
+    positive: bool,
+    ok: bool,
+    done: Vec<(bool, Vec<Point>)>,
+    current: Option<(bool, Vec<Point>)>,
+}
+
+/// The turn of a pad in our model, counter-clockwise in degrees, from the record's orientation
+/// word and angle; `None` when the angle is not a multiple of 90 degrees. With the orientation 8
+/// the angle is clockwise (a top part turned 90 degrees reads 270), with 9 it is the board's.
+fn turned(orient: &str, angle: f64) -> Option<f64> {
+    let quarter = angle / 90.0;
+    if (quarter - quarter.round()).abs() > 1e-6 {
+        return None;
+    }
+    let a = angle.rem_euclid(360.0);
+    Some(if orient == "9" {
+        a
+    } else {
+        (360.0 - a).rem_euclid(360.0)
+    })
+}
+
+/// Reads one layer's features file.
+pub(super) fn parse(bytes: &[u8]) -> Result<Layer, ReadError> {
+    let all = text_lines(bytes, MAX_FEATURE_BYTES, "a copper layer")?;
+    let mut out = Layer::default();
+    let mut symbols: BTreeMap<usize, Option<Symbol>> = BTreeMap::new();
+    let (mut usage_at, mut smd_at) = (None, None);
+    let (mut records, mut points) = (0usize, 0usize);
+    let mut surface: Option<Surface> = None;
+    for line in all {
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Some(value) = line.strip_prefix("UNITS=") {
+            if value.trim() != "MM" {
+                return Err(ReadError::NotYet(format!(
+                    "a copper layer is in {} units; only MM is read",
+                    value.trim().chars().take(16).collect::<String>()
+                )));
+            }
+            continue;
+        }
+        let mut words = line.split_whitespace();
+        let Some(tag) = words.next() else { continue };
+        let rest: Vec<&str> = words.collect();
+        if let Some(n) = tag.strip_prefix('$') {
+            if let (Ok(n), Some(name)) = (n.parse::<usize>(), rest.first()) {
+                if symbols.len() >= MAX_SYMBOLS {
+                    return Err(bad("a copper layer has too many symbols"));
+                }
+                let meaning = symbol(name);
+                if meaning.is_none() && out.symbols.len() < MAX_SYMBOLS {
+                    out.symbols.insert((*name).chars().take(40).collect());
+                }
+                symbols.insert(n, meaning);
+            }
+            continue;
+        }
+        if let Some(n) = tag.strip_prefix('@') {
+            if let (Ok(n), Some(name)) = (n.parse::<usize>(), rest.first()) {
+                match *name {
+                    ".pad_usage" => usage_at = Some(n),
+                    ".smd" => smd_at = Some(n),
+                    _ => {}
+                }
+            }
+            continue;
+        }
+        if tag.starts_with('&') || tag == "F" {
+            continue;
+        }
+        if tag == "SE" {
+            match surface.take() {
+                Some(s) => finish_surface(s, &mut out),
+                None => out.lose(SURFACE),
+            }
+            continue;
+        }
+        // Inside a surface only its own records are allowed.
+        if let Some(s) = surface.as_mut() {
+            match tag {
+                "OB" => {
+                    if s.current.is_some() || s.done.len() >= MAX_CONTOURS {
+                        return Err(bad("a copper surface has a misplaced or too many contours"));
+                    }
+                    let island = rest.get(2).copied() == Some("I");
+                    let hole = rest.get(2).copied() == Some("H");
+                    match point(rest.first(), rest.get(1)).filter(|_| island || hole) {
+                        Some(p) => s.current = Some((island, vec![p])),
+                        None => {
+                            s.ok = false;
+                            s.current = Some((false, Vec::new()));
+                        }
+                    }
+                }
+                "OS" => {
+                    points = points.saturating_add(1);
+                    if points > MAX_POINTS {
+                        return Err(bad("a copper layer has too many surface points"));
+                    }
+                    match (s.current.as_mut(), point(rest.first(), rest.get(1))) {
+                        (Some((_, pts)), Some(p)) => pts.push(p),
+                        _ => s.ok = false,
+                    }
+                }
+                "OE" => match s.current.take() {
+                    Some(c) => s.done.push(c),
+                    None => s.ok = false,
+                },
+                _ => s.ok = false,
+            }
+            continue;
+        }
+        if matches!(tag, "OB" | "OS" | "OE") {
+            out.lose(SURFACE);
+            continue;
+        }
+        let index = records;
+        records = records.saturating_add(1);
+        if records > MAX_RECORDS {
+            return Err(bad("a copper layer has too many records"));
+        }
+        let num = |i: usize| rest.get(i).copied().and_then(number);
+        let positive = |i: usize| rest.get(i).copied() == Some("P");
+        let named = |i: usize| -> Option<Option<Symbol>> {
+            let at = rest.get(i)?.parse::<usize>().ok()?;
+            symbols.get(&at).copied()
+        };
+        match tag {
+            "S" => {
+                out.counts.areas = out.counts.areas.saturating_add(1);
+                surface = Some(Surface {
+                    index,
+                    positive: positive(0),
+                    ok: positive(0) || rest.first().copied() == Some("N"),
+                    done: Vec::new(),
+                    current: None,
+                });
+            }
+            "L" => {
+                out.counts.lines = out.counts.lines.saturating_add(1);
+                let ends = point(rest.first(), rest.get(1)).zip(point(rest.get(2), rest.get(3)));
+                match (ends, named(4)) {
+                    _ if !positive(5) => out.lose(NEGATIVE),
+                    (Some((from, to)), Some(Some(Symbol::Round(width)))) => {
+                        out.found.push((index, Shape::Track { from, to, width }));
+                    }
+                    (Some(_), Some(_)) => out.lose(SYMBOL),
+                    _ => out.lose(NUMBERS),
+                }
+            }
+            "A" => {
+                out.counts.arcs = out.counts.arcs.saturating_add(1);
+                let ends = point(rest.first(), rest.get(1)).zip(point(rest.get(2), rest.get(3)));
+                let center = point(rest.get(4), rest.get(5));
+                match (ends.zip(center), named(6)) {
+                    _ if !positive(7) => out.lose(NEGATIVE),
+                    (Some(((from, to), center)), Some(Some(Symbol::Round(width)))) => {
+                        let radius = (from.x - center.x).hypot(from.y - center.y);
+                        let end_radius = (to.x - center.x).hypot(to.y - center.y);
+                        // `Y` is clockwise (format notes); `N` is in none of our exports.
+                        if rest.get(9).copied() == Some("Y")
+                            && radius > TOLERANCE
+                            && (radius - end_radius).abs() < TOLERANCE
+                            && !near(from, to)
+                        {
+                            out.found.push((
+                                index,
+                                Shape::Arc {
+                                    from,
+                                    to,
+                                    center,
+                                    width,
+                                },
+                            ));
+                        } else {
+                            out.lose(DIRECTION);
+                        }
+                    }
+                    (Some(_), Some(_)) => out.lose(SYMBOL),
+                    _ => out.lose(NUMBERS),
+                }
+            }
+            "P" => {
+                let words: Vec<&str> = rest.clone();
+                let usage = usage_at
+                    .and_then(|a| attribute(&words, a))
+                    .map(|v| v.unwrap_or(-1));
+                let marked_smd = smd_at.is_some_and(|a| attribute(&words, a).is_some());
+                let at = point(rest.first(), rest.get(1));
+                if usage == Some(USAGE_VIA) {
+                    out.counts.vias = out.counts.vias.saturating_add(1);
+                } else {
+                    out.counts.pads = out.counts.pads.saturating_add(1);
+                }
+                if !positive(3) {
+                    out.lose(NEGATIVE);
+                } else if usage == Some(USAGE_VIA) {
+                    // The via comes with the drill layers.
+                } else if usage.is_some_and(|u| u != USAGE_PART) {
+                    out.lose(USAGE);
+                } else if let (Some(at), Some(meaning), Some(angle)) = (at, named(2), num(6)) {
+                    let orient = rest.get(5).copied().unwrap_or("");
+                    let pad = match meaning {
+                        _ if orient != "8" && orient != "9" => Err(ORIENT),
+                        Some(Symbol::Round(d)) => Ok((PadShape::Round, d, d, 0.0)),
+                        Some(Symbol::Rect(w, h)) => turned(orient, angle)
+                            .map(|r| (PadShape::Rectangle, w, h, r))
+                            .ok_or(ROTATION),
+                        Some(Symbol::Oval(w, h)) => turned(orient, angle)
+                            .map(|r| (PadShape::Oval, w, h, r))
+                            .ok_or(ROTATION),
+                        None => Err(SYMBOL),
+                    };
+                    match pad {
+                        Ok((shape, size_x, size_y, rotation_deg)) => {
+                            if !marked_smd {
+                                out.unmarked = out.unmarked.saturating_add(1);
+                            }
+                            out.found.push((
+                                index,
+                                Shape::Pad {
+                                    at,
+                                    shape,
+                                    size_x,
+                                    size_y,
+                                    rotation_deg,
+                                },
+                            ));
+                        }
+                        Err(why) => out.lose(why),
+                    }
+                } else if at.is_some() && named(2).is_some() && num(6).is_some() {
+                    out.lose(SYMBOL);
+                } else {
+                    out.lose(NUMBERS);
+                }
+            }
+            _ => out.lose(KIND),
+        }
+    }
+    if surface.is_some() {
+        return Err(bad("a copper surface is not closed"));
+    }
+    Ok(out)
+}
+
+/// Turns a finished surface into regions: each island with the holes that lie inside it.
+fn finish_surface(s: Surface, out: &mut Layer) {
+    if !s.positive && s.ok {
+        out.lose(NEGATIVE);
+        return;
+    }
+    if !s.ok || s.current.is_some() {
+        out.lose(SURFACE);
+        return;
+    }
+    let mut islands = Vec::new();
+    let mut holes = Vec::new();
+    for (island, pts) in &s.done {
+        match ring(pts) {
+            Some(r) if *island => islands.push((r, Vec::new())),
+            Some(r) => holes.push(r),
+            None => {
+                out.lose(SURFACE);
+                return;
+            }
+        }
+    }
+    if islands.is_empty() {
+        out.lose(SURFACE);
+        return;
+    }
+    for hole in holes {
+        let owner = hole.first().and_then(|p| {
+            islands
+                .iter_mut()
+                .find(|(outer, _): &&mut (Vec<Point>, Vec<Vec<Point>>)| inside(*p, outer))
+        });
+        match owner {
+            Some((_, inner)) => inner.push(hole),
+            None => out.lose(HOLE),
+        }
+    }
+    for (outer, holes) in islands {
+        out.found.push((s.index, Shape::Region { outer, holes }));
+    }
+}
+
+/// Net names from `eda/data`: which net each feature of each layer belongs to.
+#[derive(Debug, Default)]
+pub(super) struct Nets {
+    /// The layers the file lists, in its order (lower-case folder names).
+    layers: Vec<String>,
+    names: Vec<String>,
+    by_feature: BTreeMap<(usize, usize), usize>,
+}
+
+impl Nets {
+    fn of(&self, layer_folder: &str, feature: usize) -> Option<String> {
+        let at = self.layers.iter().position(|l| l == layer_folder)?;
+        let net = self.by_feature.get(&(at, feature))?;
+        self.names.get(*net).cloned()
+    }
+}
+
+/// Reads the `LYR`, `NET` and `FID C` lines of `eda/data`. A net named `$NONE$` is no net.
+pub(super) fn parse_nets(bytes: &[u8]) -> Result<Nets, ReadError> {
+    let all = text_lines(bytes, MAX_FEATURE_BYTES, "eda/data")?;
+    let mut nets = Nets::default();
+    let mut current: Option<usize> = None;
+    for line in all {
+        if line.starts_with('#') {
+            continue;
+        }
+        let mut words = line.split_whitespace();
+        match words.next() {
+            Some("LYR") => nets.layers = words.map(str::to_string).collect(),
+            Some("NET") => {
+                let name = line.strip_prefix("NET").unwrap_or("").trim();
+                current = if name.is_empty() || name == "$NONE$" {
+                    None
+                } else if nets.names.len() >= MAX_NET_FEATURES {
+                    return Err(bad("eda/data has too many nets"));
+                } else {
+                    nets.names.push(name.to_string());
+                    Some(nets.names.len().saturating_sub(1))
+                };
+            }
+            Some("FID") => {
+                let (Some("C"), Some(layer), Some(feature)) = (
+                    words.next(),
+                    words.next().and_then(|w| w.parse::<usize>().ok()),
+                    words.next().and_then(|w| w.parse::<usize>().ok()),
+                ) else {
+                    continue;
+                };
+                if let Some(net) = current {
+                    if nets.by_feature.len() >= MAX_NET_FEATURES {
+                        return Err(bad("eda/data has too many net features"));
+                    }
+                    nets.by_feature.insert((layer, feature), net);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(nets)
+}
+
+fn contour(points: &[Point]) -> Contour {
+    Contour {
+        segments: points
+            .windows(2)
+            .filter_map(|w| w.first().zip(w.get(1)))
+            .map(|(a, b)| Segment::Line { from: *a, to: *b })
+            .collect(),
+    }
+}
+
+fn note(severity: Severity, message: String) -> Note {
+    Note { severity, message }
+}
+
+/// The counts of one copper layer's features file, for the `layers` listing; `None` when the
+/// layer has no readable file.
+pub(super) fn counts(tree: &dyn Tree, step: &str, name: &str) -> Option<LayerCounts> {
+    let path = layer_path(step, name, "features")?;
+    let bytes = tree.file(&path, MAX_FEATURE_BYTES).ok()??;
+    parse(&bytes).ok().map(|l| l.counts)
+}
+
+/// Reads the copper of every signal layer into `board` and says what it left out.
+pub(super) fn read(
+    job: &Job,
+    tree: &dyn Tree,
+    step: &str,
+    board: &mut Board,
+) -> Result<Vec<Note>, ReadError> {
+    let mut notes = Vec::new();
+    let nets = match tree.file(&format!("steps/{step}/eda/data"), MAX_FEATURE_BYTES) {
+        Ok(Some(bytes)) => parse_nets(&bytes).unwrap_or_else(|e| {
+            notes.push(note(
+                Severity::Warning,
+                format!("ODB++: net names are not read: {e}"),
+            ));
+            Nets::default()
+        }),
+        Ok(None) => Nets::default(),
+        Err(e) => {
+            notes.push(note(
+                Severity::Warning,
+                format!("ODB++: net names are not read: {e}"),
+            ));
+            Nets::default()
+        }
+    };
+    let mut lost: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut symbols: BTreeSet<String> = BTreeSet::new();
+    let (mut vias, mut unmarked, mut unplaced) = (0usize, 0usize, 0usize);
+    for signal in job.signals() {
+        let Some(path) = layer_path(step, &signal.name, "features") else {
+            continue;
+        };
+        let Some(bytes) = tree.file(&path, MAX_FEATURE_BYTES)? else {
+            continue;
+        };
+        let layer = parse(&bytes).map_err(|e| match e {
+            ReadError::Invalid(s) => bad(format!("{}: {s}", signal.name)),
+            other => other,
+        })?;
+        let Some(index) = board
+            .layers
+            .iter()
+            .position(|l| l.kind == LayerKind::Copper && l.name == signal.name)
+        else {
+            unplaced = unplaced.saturating_add(layer.counts.total());
+            continue;
+        };
+        let folder = folder_name(&signal.name).unwrap_or_default();
+        for (feature, shape) in layer.found {
+            board.copper.push(match shape {
+                Shape::Track { from, to, width } => CopperItem::Track {
+                    layer: index,
+                    from,
+                    to,
+                    width,
+                    net: nets.of(&folder, feature),
+                },
+                Shape::Arc {
+                    from,
+                    to,
+                    center,
+                    width,
+                } => {
+                    // The record runs clockwise from its start; our arcs run counter-clockwise.
+                    let angle = |p: Point| (p.y - center.y).atan2(p.x - center.x).to_degrees();
+                    CopperItem::TrackArc {
+                        layer: index,
+                        center,
+                        radius: (from.x - center.x).hypot(from.y - center.y),
+                        start_deg: angle(to),
+                        end_deg: angle(from),
+                        width,
+                        net: nets.of(&folder, feature),
+                    }
+                }
+                Shape::Pad {
+                    at,
+                    shape,
+                    size_x,
+                    size_y,
+                    rotation_deg,
+                } => CopperItem::Pad {
+                    inner: Vec::new(),
+                    layer: index,
+                    at,
+                    shape,
+                    size_x,
+                    size_y,
+                    bottom: None,
+                    rotation_deg,
+                    hole: None,
+                    plated: false,
+                    owner: None,
+                    tented: [None; 2],
+                    mask_expansion: [None; 2],
+                },
+                Shape::Region { outer, holes } => CopperItem::Region {
+                    layer: index,
+                    contour: contour(&outer),
+                    holes: holes.iter().map(|h| contour(h)).collect(),
+                },
+            });
+        }
+        if let Some(l) = board.layers.get_mut(index) {
+            l.counts = Some(layer.counts);
+        }
+        for (why, n) in layer.lost {
+            let e = lost.entry(why).or_default();
+            *e = e.saturating_add(n);
+        }
+        symbols.extend(layer.symbols);
+        vias = vias.saturating_add(layer.counts.vias);
+        unmarked = unmarked.saturating_add(layer.unmarked);
+    }
+    if unplaced > 0 {
+        notes.push(note(
+            Severity::Warning,
+            format!(
+                "ODB++: {unplaced} copper record(s) are on layers that have no place in the \
+                 stack, and are not read"
+            ),
+        ));
+    }
+    for (why, n) in lost {
+        let shown = if why == SYMBOL && !symbols.is_empty() {
+            let list: Vec<&str> = symbols
+                .iter()
+                .take(SHOWN_SYMBOLS)
+                .map(String::as_str)
+                .collect();
+            format!(" ({})", list.join(", "))
+        } else {
+            String::new()
+        };
+        notes.push(note(
+            Severity::Dropped,
+            format!("ODB++: {n} copper record(s) are not read: {why}{shown}"),
+        ));
+    }
+    if vias > 0 {
+        notes.push(note(
+            Severity::Dropped,
+            format!(
+                "ODB++: {vias} via pad(s) on copper layers are not read yet: a via takes its \
+                 drill and span from the drill layers"
+            ),
+        ));
+    }
+    if unmarked > 0 {
+        notes.push(note(
+            Severity::Info,
+            format!(
+                "ODB++: {unmarked} pad(s) are not marked surface-mount; any hole they have comes \
+                 with the drill layers"
+            ),
+        ));
+    }
+    Ok(notes)
+}

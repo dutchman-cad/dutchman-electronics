@@ -151,15 +151,20 @@ pub(crate) fn from_path(path: &Path) -> Result<Option<Files>, String> {
     from_zip(&bytes)
 }
 
-/// The layer matrix of the job a path holds, as `layers` lists it; `Ok(None)` when the path
-/// holds no job (a plain folder is then refused like any other file that is not a board).
+/// The layer matrix of the job a path holds, as `layers` lists it, with the counts of each copper
+/// layer's features; `Ok(None)` when the path holds no job (a plain folder is then refused like
+/// any other file that is not a board).
 pub(crate) fn layers_of(path: &Path) -> Result<Option<Vec<board_model::LayerListing>>, String> {
     let Some(files) = from_path(path)? else {
         return Ok(None);
     };
     let job = odbpp::read_job(&files.info, &files.matrix)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(Some(job.layer_listing()))
+    // The counts need the layers' files; without them the listing has none.
+    Ok(Some(
+        with_tree(path, |tree| Ok(job.layer_listing_counted(tree)))?
+            .unwrap_or_else(|| job.layer_listing()),
+    ))
 }
 
 /// True when `path` is an ODB++ job: a folder or a ZIP that holds one.
@@ -258,8 +263,8 @@ impl odbpp::Tree for ZipTree<'_> {
     }
 }
 
-/// Reads the board of the job in `tree`, naming `path` in an error.
-fn read_tree(tree: &dyn odbpp::Tree, path: &Path) -> Result<board_model::ReadOutcome, String> {
+/// The job in `tree`, from its two identifying files, naming `path` in an error.
+fn read_job(tree: &dyn odbpp::Tree, path: &Path) -> Result<odbpp::Job, String> {
     let shown = path.display();
     let get = |rel: &str, most: usize| {
         tree.file(rel, most)
@@ -268,17 +273,20 @@ fn read_tree(tree: &dyn odbpp::Tree, path: &Path) -> Result<board_model::ReadOut
     };
     let info = get(odbpp::INFO_PATH, odbpp::MAX_INFO_BYTES)?;
     let matrix = get(odbpp::MATRIX_PATH, odbpp::MAX_MATRIX_BYTES)?;
-    let job = odbpp::read_job(&info, &matrix).map_err(|e| format!("{shown}: {e}"))?;
-    job.read(tree).map_err(|e| format!("{shown}: {e}"))
+    odbpp::read_job(&info, &matrix).map_err(|e| format!("{shown}: {e}"))
 }
 
-/// The board of the ODB++ job a path holds (a folder, or a ZIP); `Ok(None)` when it holds none.
-pub(crate) fn read(path: &Path) -> Result<Option<board_model::ReadOutcome>, String> {
+/// Runs `f` on the files of the job a path holds (a folder, or a ZIP); `Ok(None)` when the path
+/// holds none.
+fn with_tree<T>(
+    path: &Path,
+    f: impl FnOnce(&dyn odbpp::Tree) -> Result<T, String>,
+) -> Result<Option<T>, String> {
     if path.is_dir() {
         let Some(root) = locate_dir(path)? else {
             return Ok(None);
         };
-        return read_tree(&DirTree(root), path).map(Some);
+        return f(&DirTree(root)).map(Some);
     }
     let mut head = Vec::new();
     let opened = std::fs::File::open(path).and_then(|f| f.take(4).read_to_end(&mut head));
@@ -289,14 +297,20 @@ pub(crate) fn read(path: &Path) -> Result<Option<board_model::ReadOutcome>, Stri
     let Some((archive, prefix)) = zip_job(&bytes, odbpp::MAX_FEATURE_BYTES)? else {
         return Ok(None);
     };
-    read_tree(
-        &ZipTree {
-            archive: &archive,
-            prefix,
-        },
-        path,
-    )
+    f(&ZipTree {
+        archive: &archive,
+        prefix,
+    })
     .map(Some)
+}
+
+/// The board of the ODB++ job a path holds (a folder, or a ZIP); `Ok(None)` when it holds none.
+pub(crate) fn read(path: &Path) -> Result<Option<board_model::ReadOutcome>, String> {
+    with_tree(path, |tree| {
+        read_job(tree, path)?
+            .read(tree)
+            .map_err(|e| format!("{}: {e}", path.display()))
+    })
 }
 
 #[cfg(test)]
