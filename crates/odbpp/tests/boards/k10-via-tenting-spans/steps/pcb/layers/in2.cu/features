@@ -1,0 +1,30 @@
+UNITS=MM
+#
+#Num Features
+#
+F 6
+
+#
+#Feature symbol names
+#
+$0 r800.0
+
+#
+#Feature attribute names
+#
+@0 .pad_usage
+@1 .geometry
+
+#
+#Feature attribute text strings
+#
+&0 VIA_ROUNDD800000
+#
+#Layer features
+#
+P 120.0 -115.0 0 P 0 8 0.0 ;0=1,1=0
+P 115.0 -115.0 0 P 0 8 0.0 ;0=1,1=0
+P 105.0 -115.0 0 P 0 8 0.0 ;0=1,1=0
+P 125.0 -115.0 0 P 0 8 0.0 ;0=1,1=0
+P 110.0 -115.0 0 P 0 8 0.0 ;0=1,1=0
+P 135.0 -115.0 0 P 0 8 0.0 ;0=1,1=0
