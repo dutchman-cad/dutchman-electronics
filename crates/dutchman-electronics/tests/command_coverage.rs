@@ -2,6 +2,10 @@
 //! Boards are the CC0 test boards of the reader crates; Eagle boards come from
 //! `DUTCHMAN_EAGLE_BOARDS` (see fixtures/eagle/fetch.sh) and their tests skip when it is unset.
 
+#![allow(clippy::indexing_slicing)]
+// Samples are pushed one by one because each sits behind its own format feature.
+#![allow(clippy::vec_init_then_push)]
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -147,7 +151,10 @@ fn info_json_lists_every_format() -> Result<()> {
         assert_eq!(format["extension"], extensions[0], "{format}");
         assert!(format["name"].as_str().is_some_and(|n| !n.is_empty()));
         for extension in extensions {
-            assert!(v["extensions"].as_array().ok_or("no extensions")?.contains(extension));
+            assert!(v["extensions"]
+                .as_array()
+                .ok_or("no extensions")?
+                .contains(extension));
         }
     }
     Ok(())
@@ -183,7 +190,10 @@ fn formats_lists_every_format_with_its_extensions() -> Result<()> {
     let text = String::from_utf8(out.stdout)?;
     let rows: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
     assert_eq!(rows.len(), built_ids().len(), "{text}");
-    for (row, format) in rows.iter().zip(v["formats"].as_array().ok_or("no formats")?) {
+    for (row, format) in rows
+        .iter()
+        .zip(v["formats"].as_array().ok_or("no formats")?)
+    {
         let extensions: Vec<&str> = format["extensions"]
             .as_array()
             .ok_or("no extensions")?
@@ -230,10 +240,7 @@ fn info_formats_and_version_refuse_extra_words() -> Result<()> {
 fn detect_json_names_each_format_by_its_contents() -> Result<()> {
     for sample in samples() {
         let path = shown(&sample.path)?;
-        for args in [
-            ["detect", path, "--json"],
-            ["detect", "--json", path],
-        ] {
+        for args in [["detect", path, "--json"], ["detect", "--json", path]] {
             let (ok, v) = json(&args)?;
             assert!(ok, "{path}: {v}");
             assert_eq!(v["schema"], "dutchman.module-detect/1");
@@ -345,7 +352,11 @@ fn detect_an_eagle_board_whatever_its_name() -> Result<()> {
     assert!(ok, "{v}");
     assert_eq!(v["format"], "eagle_brd");
     assert_eq!(v["detection"], "yes");
-    let (ok, v) = json(&["detect", shown(&scratch.file("fake.brd", b"not xml")?)?, "--json"])?;
+    let (ok, v) = json(&[
+        "detect",
+        shown(&scratch.file("fake.brd", b"not xml")?)?,
+        "--json",
+    ])?;
     assert!(ok, "{v}");
     assert_ne!(v["detection"], "yes", "{v}");
     Ok(())
@@ -402,7 +413,8 @@ fn read_json_into(
     args.extend_from_slice(extra);
     let (ok, v) = json(&args)?;
     assert!(ok, "{}: {v}", path.display());
-    let on_disk: serde_json::Value = serde_json::from_slice(&std::fs::read(out.join("manifest.json"))?)?;
+    let on_disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(out.join("manifest.json"))?)?;
     assert_eq!(on_disk, v, "{}", path.display());
     check(&v, &out)
 }
@@ -421,7 +433,10 @@ fn check_package(v: &serde_json::Value, out: &Path, format: &str) -> Result<()> 
     if let Some(notes) = v.get("notes") {
         for note in notes.as_array().ok_or("notes is not a list")? {
             assert!(note["severity"].is_string(), "{note}");
-            assert!(note["message"].as_str().is_some_and(|m| !m.is_empty()), "{note}");
+            assert!(
+                note["message"].as_str().is_some_and(|m| !m.is_empty()),
+                "{note}"
+            );
         }
     }
     Ok(())
@@ -455,11 +470,16 @@ fn read_for_people_says_how_many_files_it_wrote() -> Result<()> {
         let scratch = Scratch::new("read-text")?;
         let out = scratch.0.join("out");
         let result = command(&["read", shown(&sample.path)?, "--out", shown(&out)?])?;
-        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
         let text = String::from_utf8(result.stdout)?;
         let first = text.lines().next().unwrap_or_default();
         assert!(
-            first.starts_with("wrote ") && first.ends_with(&format!(" file(s) into {}", out.display())),
+            first.starts_with("wrote ")
+                && first.ends_with(&format!(" file(s) into {}", out.display())),
             "{text}"
         );
         assert!(out.join("manifest.json").is_file());
@@ -561,17 +581,39 @@ fn read_refuses_options_that_do_not_fit_the_input() -> Result<()> {
         let path = shown(&sample.path)?;
         // `--board` is for projects and tscircuit panels, `--entry` for ZIPs.
         if sample.read_format != "tscircuit_circuit_json" {
-            let (ok, v) = json(&["read", path, "--out", shown(&out)?, "--board", "b", "--json"])?;
+            let (ok, v) = json(&[
+                "read",
+                path,
+                "--out",
+                shown(&out)?,
+                "--board",
+                "b",
+                "--json",
+            ])?;
             assert!(!ok, "{v}");
             assert!(
-                v["error"].as_str().unwrap_or_default().contains("is neither"),
+                v["error"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("is neither"),
                 "{path}: {v}"
             );
         }
-        let (ok, v) = json(&["read", path, "--out", shown(&out)?, "--entry", "x", "--json"])?;
+        let (ok, v) = json(&[
+            "read",
+            path,
+            "--out",
+            shown(&out)?,
+            "--entry",
+            "x",
+            "--json",
+        ])?;
         assert!(!ok, "{v}");
         assert!(
-            v["error"].as_str().unwrap_or_default().contains("is not a ZIP"),
+            v["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("is not a ZIP"),
             "{path}: {v}"
         );
         assert!(!out.exists(), "{path}");
@@ -586,16 +628,46 @@ fn read_usage_mistakes_exit_with_2_and_say_what_is_wrong() -> Result<()> {
         (&["read", "a.PcbDoc"], "read needs --out <dir>"),
         (&["read", "--out", "o"], "read needs a file"),
         (&["read", "a.PcbDoc", "--out"], "--out needs a folder"),
-        (&["read", "a.PcbDoc", "--out", "o", "b.PcbDoc"], "unexpected b.PcbDoc"),
-        (&["read", "a.PcbDoc", "--out", "o", "--frob"], "unknown option --frob"),
-        (&["read", "a.PcbDoc", "--out", "o", "--board"], "--board needs a name"),
-        (&["read", "a.PcbDoc", "--out", "o", "--variant"], "--variant needs a name"),
-        (&["read", "a.PcbDoc", "--out", "o", "--project"], "--project needs a file"),
-        (&["read", "a.PcbDoc", "--out", "o", "--models"], "--models needs a folder"),
-        (&["read", "a.PcbDoc", "--out", "o", "--entry"], "--entry needs a file name"),
-        (&["read", "a.PcbDoc", "--out", "o", "--copper", "some"], "--copper needs outer or all"),
-        (&["read", "a.PcbDoc", "--out", "o", "--copper"], "--copper needs outer or all"),
-        (&["read", "a.PcbDoc", "--out", "o", "--mask", "matte"], "--mask needs conformal or flat"),
+        (
+            &["read", "a.PcbDoc", "--out", "o", "b.PcbDoc"],
+            "unexpected b.PcbDoc",
+        ),
+        (
+            &["read", "a.PcbDoc", "--out", "o", "--frob"],
+            "unknown option --frob",
+        ),
+        (
+            &["read", "a.PcbDoc", "--out", "o", "--board"],
+            "--board needs a name",
+        ),
+        (
+            &["read", "a.PcbDoc", "--out", "o", "--variant"],
+            "--variant needs a name",
+        ),
+        (
+            &["read", "a.PcbDoc", "--out", "o", "--project"],
+            "--project needs a file",
+        ),
+        (
+            &["read", "a.PcbDoc", "--out", "o", "--models"],
+            "--models needs a folder",
+        ),
+        (
+            &["read", "a.PcbDoc", "--out", "o", "--entry"],
+            "--entry needs a file name",
+        ),
+        (
+            &["read", "a.PcbDoc", "--out", "o", "--copper", "some"],
+            "--copper needs outer or all",
+        ),
+        (
+            &["read", "a.PcbDoc", "--out", "o", "--copper"],
+            "--copper needs outer or all",
+        ),
+        (
+            &["read", "a.PcbDoc", "--out", "o", "--mask", "matte"],
+            "--mask needs conformal or flat",
+        ),
         (
             &["read", "a.PcbDoc", "--out", "o", "--bodies", "some"],
             "--bodies needs file, standard or none",
@@ -612,12 +684,31 @@ fn read_usage_mistakes_exit_with_2_and_say_what_is_wrong() -> Result<()> {
             &["read", "a.PcbDoc", "--out", "o", "--param", "=v"],
             "--param =v: expected NAME=VALUE",
         ),
-        (&["read", "a.PcbDoc", "--out", "o", "--layer"], "--layer needs layer=role"),
-        (&["read", "a.PcbDoc", "--out", "o", "--accept-overlay"], "--accept-overlay needs a kind"),
-        (&["read", "a.PcbDoc", "--out", "o", "--accept-model"], "--accept-model needs a format"),
-        (&["read", "a.PcbDoc", "--out", "o", "--layer-map"], "--layer-map needs a file"),
         (
-            &["read", "a.PcbDoc", "--out", "o", "--layer-map", "/no/such/layer-map.txt"],
+            &["read", "a.PcbDoc", "--out", "o", "--layer"],
+            "--layer needs layer=role",
+        ),
+        (
+            &["read", "a.PcbDoc", "--out", "o", "--accept-overlay"],
+            "--accept-overlay needs a kind",
+        ),
+        (
+            &["read", "a.PcbDoc", "--out", "o", "--accept-model"],
+            "--accept-model needs a format",
+        ),
+        (
+            &["read", "a.PcbDoc", "--out", "o", "--layer-map"],
+            "--layer-map needs a file",
+        ),
+        (
+            &[
+                "read",
+                "a.PcbDoc",
+                "--out",
+                "o",
+                "--layer-map",
+                "/no/such/layer-map.txt",
+            ],
             "layer map /no/such/layer-map.txt:",
         ),
     ] {
@@ -648,7 +739,10 @@ fn layers_json_names_the_format_and_lists_layers_for_each() -> Result<()> {
         let layers = v["layers"].as_array().ok_or("no layers")?;
         assert!(!layers.is_empty());
         for layer in layers {
-            assert!(layer["name"].as_str().is_some_and(|n| !n.is_empty()), "{layer}");
+            assert!(
+                layer["name"].as_str().is_some_and(|n| !n.is_empty()),
+                "{layer}"
+            );
             assert!(layer["drawn_as"].is_string(), "{layer}");
             for count in ["lines", "arcs", "areas", "texts", "pads", "bodies", "vias"] {
                 assert!(layer["counts"][count].is_u64(), "{layer}");
@@ -691,11 +785,17 @@ fn layers_cannot_list_a_file_that_is_missing_unreadable_or_not_a_board() -> Resu
         assert!(!ok, "{v}");
         assert_eq!(v["schema"], "dutchman.module-layers/1");
         assert_eq!(v["ok"], false);
-        assert!(v["error"].as_str().unwrap_or_default().starts_with(message), "{v}");
+        assert!(
+            v["error"].as_str().unwrap_or_default().starts_with(message),
+            "{v}"
+        );
         let out = command(&["layers", path])?;
         assert_eq!(out.status.code(), Some(1), "{path}");
         assert!(out.stdout.is_empty());
-        assert!(String::from_utf8(out.stderr)?.starts_with(message), "{path}");
+        assert!(
+            String::from_utf8(out.stderr)?.starts_with(message),
+            "{path}"
+        );
     }
     Ok(())
 }
@@ -709,7 +809,13 @@ fn layers_refuses_a_board_choice_for_a_file_that_holds_one_board() -> Result<()>
         let (ok, v) = json(&["layers", shown(&sample.path)?, "--board", "b", "--json"])?;
         assert!(!ok, "{v}");
         assert_eq!(v["ok"], false);
-        assert!(v["error"].as_str().unwrap_or_default().contains("is neither"), "{v}");
+        assert!(
+            v["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("is neither"),
+            "{v}"
+        );
     }
     Ok(())
 }
