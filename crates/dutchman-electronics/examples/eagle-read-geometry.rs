@@ -20,10 +20,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 });
             }
         }
-        let name = path
-            .file_name()
-            .ok_or("job has no name")?
-            .to_string_lossy();
+        let name = path.file_name().ok_or("job has no name")?.to_string_lossy();
         gerber::read_set(&name, &files)?
     };
     serde_json::to_writer(std::io::stdout().lock(), &outcome)?;

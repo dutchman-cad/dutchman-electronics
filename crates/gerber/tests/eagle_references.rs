@@ -23,14 +23,16 @@ fn pinned_eagle_cam_sets() {
         }
         assert!(!row[3].is_empty(), "usable reference must name a file");
         let relative = std::path::Path::new(row[3]);
-        assert!(
-            relative
-                .components()
-                .all(|c| matches!(c, std::path::Component::Normal(_)))
+        assert!(relative
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_))));
+        let bytes = std::fs::read(std::path::Path::new(&root).join(row[0]).join(relative)).unwrap();
+        assert_eq!(
+            format!("{:x}", Sha256::digest(&bytes)),
+            row[4],
+            "{}",
+            row[3]
         );
-        let bytes =
-            std::fs::read(std::path::Path::new(&root).join(row[0]).join(relative)).unwrap();
-        assert_eq!(format!("{:x}", Sha256::digest(&bytes)), row[4], "{}", row[3]);
         sets.entry(row[0].to_string()).or_default().push(SetFile {
             name: row[3].to_string(),
             bytes,

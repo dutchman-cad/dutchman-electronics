@@ -471,7 +471,8 @@ mod tests {
     // Original hand-written CC0 snippet; Layer Format's G75 may precede FS/MO.
     #[test]
     fn detects_multi_quadrant_header_without_attributes() {
-        let source = b"G75*\n%MOIN*%\n%OFA0B0*%\n%FSLAX25Y25*%\n%IPPOS*%\n%ADD10C,0.01*%\nD10*X0Y0D03*M02*";
+        let source =
+            b"G75*\n%MOIN*%\n%OFA0B0*%\n%FSLAX25Y25*%\n%IPPOS*%\n%ADD10C,0.01*%\nD10*X0Y0D03*M02*";
         assert_eq!(
             set_file_kind(source),
             Some(SetFileKind::Layer { function: false })

@@ -192,9 +192,9 @@ pub(crate) fn looks(head: &[u8]) -> Looks {
     let text = text.trim_start_matches('\u{feff}').trim_start();
     // A file may open with any command: an extended command (`%`), or a G code such as a
     // comment (`G04`) or a draw mode (`G75*`).
-    let g_code = text.as_bytes().get(..4).is_some_and(|b| {
-        matches!(b, [b'G', d1, d2, b'*' | b' '] if d1.is_ascii_digit() && d2.is_ascii_digit())
-    });
+    let g_code = text.as_bytes().get(..4).is_some_and(
+        |b| matches!(b, [b'G', d1, d2, b'*' | b' '] if d1.is_ascii_digit() && d2.is_ascii_digit()),
+    );
     let starts = text.starts_with('%') || text.starts_with("G04") || g_code;
     if starts
         && ["%FS", "%MO", "%TF.", "%AD"]
