@@ -2892,7 +2892,10 @@ fn exact_ring_bottom() {
 #[cfg(feature = "kicad")]
 #[test]
 fn exact_ring_filled_circle() {
-    let source = EXACT_RING_BOARD.replace("(fill none) (layer \"F.Cu\")", "(fill yes) (layer \"F.Cu\")");
+    let source = EXACT_RING_BOARD.replace(
+        "(fill none) (layer \"F.Cu\")",
+        "(fill yes) (layer \"F.Cu\")",
+    );
     exact_ring_case("filled", source, "copper", &[2.0, 3.5], true);
 }
 
