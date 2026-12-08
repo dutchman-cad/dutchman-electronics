@@ -14,6 +14,8 @@ mod gerber_set;
 pub mod linked;
 mod model_format;
 pub mod module;
+#[cfg(feature = "odbpp")]
+mod odb_job;
 pub mod overlay;
 pub mod package;
 #[cfg(feature = "tscircuit")]
@@ -27,7 +29,7 @@ mod tsc_bodies;
 #[cfg(feature = "tscircuit")]
 mod tsx;
 mod variant;
-#[cfg(feature = "gerber")]
+#[cfg(any(feature = "gerber", feature = "odbpp"))]
 mod zip;
 use board_model::{Detection, InputFormat};
 
@@ -80,6 +82,14 @@ fn eagle() -> Option<Box<dyn InputFormat>> {
     return None;
 }
 
+/// The ODB++ job (a folder or ZIP), when this build includes it.
+fn odbpp() -> Option<Box<dyn InputFormat>> {
+    #[cfg(feature = "odbpp")]
+    return Some(Box::new(odbpp::Odbpp));
+    #[cfg(not(feature = "odbpp"))]
+    None
+}
+
 /// Every input format compiled into this build.
 fn ipc2581() -> Option<Box<dyn InputFormat>> {
     #[cfg(feature = "ipc2581")]
@@ -96,6 +106,7 @@ pub fn formats() -> Vec<Box<dyn InputFormat>> {
         gerber_x2(),
         eagle(),
         ipc2581(),
+        odbpp(),
     ]
     .into_iter()
     .flatten()
@@ -115,11 +126,11 @@ pub fn extension_of(path: &std::path::Path) -> Option<String> {
 }
 
 /// True when a file's first bytes are a ZIP archive's. A ZIP is read as a Gerber set (a ZIP of
-/// fab outputs), when this build reads Gerber.
+/// fab outputs) or an ODB++ job, when this build reads them.
 pub fn is_zip(head: &[u8]) -> bool {
-    #[cfg(feature = "gerber")]
+    #[cfg(any(feature = "gerber", feature = "odbpp"))]
     return zip::is_zip(head);
-    #[cfg(not(feature = "gerber"))]
+    #[cfg(not(any(feature = "gerber", feature = "odbpp")))]
     {
         let _ = head;
         false
@@ -190,7 +201,8 @@ mod tests {
         feature = "tscircuit",
         feature = "gerber",
         feature = "eagle",
-        feature = "ipc2581"
+        feature = "ipc2581",
+        feature = "odbpp"
     ))]
     #[test]
     fn both_formats_are_listed_and_picked_by_name() {
@@ -203,7 +215,8 @@ mod tests {
                 "tscircuit_circuit_json",
                 "gerber_x2",
                 "eagle_brd",
-                "ipc2581"
+                "ipc2581",
+                "odbpp"
             ]
         );
         let picked = detect(b"not ole", Some("PcbDoc")).map(|f| f.id());
