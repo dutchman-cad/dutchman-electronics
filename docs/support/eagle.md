@@ -8,7 +8,8 @@ Missing thickness uses 1.6 mm with an Info note.
 We read straight and curved signal tracks on stacked copper layers, placed
 SMD rectangles with rounded corners, and round, square and octagon through-pad
 copper through all copper layers. We retain component names, packages,
-values, positions, rotations and mirrored side, with empty model lists.
+values, positions, rotations and mirrored side. We account for saved 3D links
+as described below, with empty model lists.
 
 We draw placed-package copper wires, rectangles and filled polygons as owned
 geometry, including mirrored layer swaps. Missing packages retain placements;
@@ -31,7 +32,7 @@ We have not established a single outer panel outline for Edge.
 
 We test the [pinned public boards](../../fixtures/eagle/boards.tsv) without
 committing them. See [format observations and limits](../eagle/format-notes.md)
-and [the remaining roadmap](../eagle/plan.md). Fusion-specific exports remain
+and [the completed nine-step roadmap](../eagle/plan.md). Fusion-specific exports remain
 untested.
 
 We draw board and placed-package silkscreen wires, arcs, rectangles, polygons
@@ -72,3 +73,16 @@ such as `tNames=none` can switch them off independently. We can draw saved
 Documentation artwork using `Document=silkscreen-top`. Unsupported shapes and
 switched-off artwork receive counted omission notes. Mapping does not compute
 unresolved copper pours or turn documentation holes into physical drills.
+
+## 3D links
+
+| Saved content | Support |
+|---|---|
+| 3D package links | We match element package3d_urn to saved records by urn and count cloud-only links, missing records and unused records. No model is fetched or resolved. |
+
+We completed steps 1–9 for the tested XML boards, with the limitations on this
+page. Only LiPo Fuel Gauge has a 3D link (I2C); its saved box record has no
+dimensions or usable body. Standard replacement bodies remain available by
+recognized placed pads/package under the command's default `--bodies standard`.
+Cloud bodies, binary boards and Fusion-specific exports remain unsupported or
+untested; completing the plan does not establish their support.
