@@ -1,6 +1,6 @@
 # ODB++ reader plan
 
-Step 1 is done; the later steps are not. We follow the shape of the IPC-2581 reader
+Steps 1 and 2 are done; the later steps are not. We follow the shape of the IPC-2581 reader
 ([its plan](../ipc2581/plan.md)): a new crate `crates/odbpp` that depends only on
 `board-model`, learns only from our own exports ([sources](sources.md)), and is tested
 against the [fixtures](fixtures.md) within 0.001 mm.
@@ -17,8 +17,9 @@ number of files, their sizes, line lengths and every count; refuse paths that le
 1. **Detect and info (done).** Recognize a job by `matrix/matrix` and `misc/info` (folder or
    archive); read units, version and the step. `dutchman-electronics detect` and `info` name it,
    and `layers` lists the matrix layers (all left out until later steps draw them).
-2. **Outline and stack.** Read the profile and cutouts with exact arcs (F1, F2), and the
-   layer matrix order, copper count and thickness (F10).
+2. **Outline and stack (done).** The profile and cutouts with exact arcs (F1, F2), and the
+   layer matrix order, copper count and thickness (F10). `read` writes the board body from a
+   folder or ZIP; copper, drills, parts, silkscreen and mask are counted notes.
 3. **Copper.** Lines, arcs, pads by symbol, surfaces (saved fill) per copper layer (F3, F5,
    F7, F8), with net names where the export gives them.
 4. **Drills and vias.** Drill layers and their tools, plating and spans (F3, F4, F7).

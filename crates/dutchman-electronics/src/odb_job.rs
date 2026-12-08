@@ -1,7 +1,8 @@
 //! Finds an ODB++ job in a folder or a ZIP and reads the two files that identify it
 //! (`matrix/matrix`, `misc/info`). The `odbpp` crate parses them; this module only looks at
-//! the file system and the archive, with every size bounded. A job's other files are not
-//! opened at this step. A `.tgz` is not read.
+//! the file system and the archive, with every size bounded. Besides those two, `read` hands the
+//! `odbpp` crate the job's files one at a time, by path from the job's folder, as a `Tree`.
+//! A `.tgz` is not read.
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -86,8 +87,11 @@ pub(crate) fn from_dir(path: &Path) -> Result<Option<Files>, String> {
 }
 
 /// The readable entries of a ZIP and the job's prefix in it, if it holds one.
-fn zip_job(bytes: &[u8]) -> Result<Option<(crate::zip::Archive<'_>, String)>, String> {
-    let limit = u64::try_from(odbpp::MAX_MATRIX_BYTES).unwrap_or(u64::MAX);
+fn zip_job(
+    bytes: &[u8],
+    limit: usize,
+) -> Result<Option<(crate::zip::Archive<'_>, String)>, String> {
+    let limit = u64::try_from(limit).unwrap_or(u64::MAX);
     let archive = crate::zip::open(bytes, MAX_ZIP_ENTRIES, limit)?;
     if archive.total > archive.entries.len() {
         return Err(format!("the ZIP holds more than {MAX_ZIP_ENTRIES} entries"));
@@ -104,7 +108,7 @@ fn zip_job(bytes: &[u8]) -> Result<Option<(crate::zip::Archive<'_>, String)>, St
 /// True when the ZIP holds a job (`Ok`), or says why it holds several. A ZIP that is not
 /// well formed holds none as far as this format is concerned: the Gerber reader reports it.
 pub(crate) fn zip_holds_job(bytes: &[u8]) -> Result<bool, String> {
-    match zip_job(bytes) {
+    match zip_job(bytes, odbpp::MAX_MATRIX_BYTES) {
         Ok(found) => Ok(found.is_some()),
         Err(message) if message.starts_with("it holds") => Err(message),
         Err(_) => Ok(false),
@@ -113,7 +117,7 @@ pub(crate) fn zip_holds_job(bytes: &[u8]) -> Result<bool, String> {
 
 /// The identifying files of the job in a ZIP.
 pub(crate) fn from_zip(bytes: &[u8]) -> Result<Option<Files>, String> {
-    let Some((archive, prefix)) = zip_job(bytes)? else {
+    let Some((archive, prefix)) = zip_job(bytes, odbpp::MAX_MATRIX_BYTES)? else {
         return Ok(None);
     };
     let get = |rel: &str, most: usize| -> Result<Vec<u8>, String> {
@@ -158,14 +162,141 @@ pub(crate) fn layers_of(path: &Path) -> Result<Option<Vec<board_model::LayerList
     Ok(Some(job.layer_listing()))
 }
 
-/// Why `read` cannot open `path`, when it holds an ODB++ job.
-pub(crate) fn not_readable(path: &Path) -> Option<String> {
-    matches!(from_path(path), Ok(Some(_))).then(|| {
-        format!(
-            "{} is an ODB++ job: reading its board is not supported yet; `layers` lists its layers",
-            path.display()
-        )
-    })
+/// True when `path` is an ODB++ job: a folder or a ZIP that holds one.
+pub(crate) fn is_job(path: &Path) -> bool {
+    matches!(from_path(path), Ok(Some(_)))
+}
+
+/// A job folder as the files `odbpp` asks for: only plain files reached without a symbolic link,
+/// by paths of plain parts.
+struct DirTree(PathBuf);
+
+impl DirTree {
+    fn plain(&self, rel: &str) -> Option<PathBuf> {
+        let safe = rel
+            .split('/')
+            .all(|p| !p.is_empty() && p != "." && p != ".." && !p.contains(['\\', ':']));
+        (safe && is_plain_file(&self.0, rel)).then(|| self.0.join(rel))
+    }
+}
+
+fn io_error(path: &str, e: &str) -> board_model::ReadError {
+    board_model::ReadError::Invalid(format!("cannot read {path}: {e}"))
+}
+
+impl odbpp::Tree for DirTree {
+    fn file(&self, rel: &str, most: usize) -> Result<Option<Vec<u8>>, board_model::ReadError> {
+        let Some(path) = self.plain(rel) else {
+            return Ok(None);
+        };
+        read_bounded(&path, most)
+            .map(Some)
+            .map_err(|e| match e.contains("is larger than") {
+                true => board_model::ReadError::TooLarge { bytes: most },
+                false => io_error(rel, &e),
+            })
+    }
+
+    fn head(&self, rel: &str, most: usize) -> Result<Option<Vec<u8>>, board_model::ReadError> {
+        let Some(path) = self.plain(rel) else {
+            return Ok(None);
+        };
+        let limit = u64::try_from(most).unwrap_or(u64::MAX);
+        let mut bytes = Vec::new();
+        std::fs::File::open(&path)
+            .and_then(|f| f.take(limit).read_to_end(&mut bytes))
+            .map_err(|e| io_error(rel, &e.to_string()))?;
+        Ok(Some(bytes))
+    }
+}
+
+/// A job in a ZIP as the files `odbpp` asks for. An entry the archive refused (too large,
+/// encrypted) is an error for a whole file and absent for a head.
+struct ZipTree<'a> {
+    archive: &'a crate::zip::Archive<'a>,
+    prefix: String,
+}
+
+impl ZipTree<'_> {
+    fn entry(&self, rel: &str) -> Option<&crate::zip::Entry> {
+        let name = format!("{}{rel}", self.prefix);
+        self.archive
+            .entries
+            .iter()
+            .find(|e| e.name == name && !e.folder)
+    }
+}
+
+impl odbpp::Tree for ZipTree<'_> {
+    fn file(&self, rel: &str, most: usize) -> Result<Option<Vec<u8>>, board_model::ReadError> {
+        let Some(entry) = self.entry(rel) else {
+            return Ok(None);
+        };
+        if let Some(why) = &entry.refused {
+            return Err(io_error(rel, why));
+        }
+        self.archive
+            .read(entry, most)
+            .map(Some)
+            .map_err(|e| match e {
+                crate::zip::Fail::TooLarge => board_model::ReadError::TooLarge { bytes: most },
+                crate::zip::Fail::Damaged(why) => io_error(rel, &why),
+            })
+    }
+
+    fn head(&self, rel: &str, most: usize) -> Result<Option<Vec<u8>>, board_model::ReadError> {
+        let Some(entry) = self.entry(rel).filter(|e| e.refused.is_none()) else {
+            return Ok(None);
+        };
+        self.archive
+            .head(entry, most)
+            .map(Some)
+            .map_err(|e| match e {
+                crate::zip::Fail::TooLarge => board_model::ReadError::TooLarge { bytes: most },
+                crate::zip::Fail::Damaged(why) => io_error(rel, &why),
+            })
+    }
+}
+
+/// Reads the board of the job in `tree`, naming `path` in an error.
+fn read_tree(tree: &dyn odbpp::Tree, path: &Path) -> Result<board_model::ReadOutcome, String> {
+    let shown = path.display();
+    let get = |rel: &str, most: usize| {
+        tree.file(rel, most)
+            .map_err(|e| format!("{shown}: {e}"))?
+            .ok_or_else(|| format!("{shown} has no {rel}"))
+    };
+    let info = get(odbpp::INFO_PATH, odbpp::MAX_INFO_BYTES)?;
+    let matrix = get(odbpp::MATRIX_PATH, odbpp::MAX_MATRIX_BYTES)?;
+    let job = odbpp::read_job(&info, &matrix).map_err(|e| format!("{shown}: {e}"))?;
+    job.read(tree).map_err(|e| format!("{shown}: {e}"))
+}
+
+/// The board of the ODB++ job a path holds (a folder, or a ZIP); `Ok(None)` when it holds none.
+pub(crate) fn read(path: &Path) -> Result<Option<board_model::ReadOutcome>, String> {
+    if path.is_dir() {
+        let Some(root) = locate_dir(path)? else {
+            return Ok(None);
+        };
+        return read_tree(&DirTree(root), path).map(Some);
+    }
+    let mut head = Vec::new();
+    let opened = std::fs::File::open(path).and_then(|f| f.take(4).read_to_end(&mut head));
+    if opened.is_err() || !crate::zip::is_zip(&head) {
+        return Ok(None);
+    }
+    let bytes = crate::package::read_file(path)?;
+    let Some((archive, prefix)) = zip_job(&bytes, odbpp::MAX_FEATURE_BYTES)? else {
+        return Ok(None);
+    };
+    read_tree(
+        &ZipTree {
+            archive: &archive,
+            prefix,
+        },
+        path,
+    )
+    .map(Some)
 }
 
 #[cfg(test)]

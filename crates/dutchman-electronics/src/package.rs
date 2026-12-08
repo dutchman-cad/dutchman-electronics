@@ -178,9 +178,20 @@ pub struct Open<'a> {
 /// leaves that folder is refused, and such a board can be read by passing it as the file with
 /// the project as `with.project`.
 pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
+    // An ODB++ job is a tree of files, read whole by `build_selected` from its path.
     #[cfg(feature = "odbpp")]
-    if let Some(why) = crate::odb_job::not_readable(path) {
-        return Err(why);
+    if crate::odb_job::is_job(path) {
+        if with.board.is_some() || with.project.is_some() {
+            return Err("--board and --project do not apply to an ODB++ job".into());
+        }
+        return Ok(Input {
+            circuit_json_source: None,
+            path: path.to_path_buf(),
+            bytes: Vec::new(),
+            parameters: with.parameters.to_vec(),
+            variants: Vec::new(),
+            notes: Vec::new(),
+        });
     }
     #[cfg(feature = "tscircuit")]
     let (bytes, source, source_notes) = if crate::extension_of(path).as_deref() == Some("tsx") {
@@ -818,6 +829,28 @@ pub struct Selection<'a> {
     pub downloads: Option<&'a crate::download::Downloader>,
 }
 
+/// The board of the ODB++ job `path` holds, when it holds one and this build reads them.
+/// Its files are read from the folder or ZIP itself, so no layer mapping or ZIP entry applies.
+fn odb_board(
+    path: &Path,
+    selection: &Selection<'_>,
+) -> Result<Option<board_model::ReadOutcome>, String> {
+    #[cfg(feature = "odbpp")]
+    if let Some(outcome) = crate::odb_job::read(path)? {
+        if selection.layer_map.is_some() {
+            return Err("--layer does not apply to an ODB++ job yet".into());
+        }
+        if let Some(name) = selection.entry {
+            return Err(format!(
+                "--entry {name} picks a file inside a ZIP of Gerber files, not of an ODB++ job"
+            ));
+        }
+        return Ok(Some(outcome));
+    }
+    let _ = (path, selection);
+    Ok(None)
+}
+
 /// Builds a package with an explicit assembly choice.
 pub fn build_selected(
     path: &Path,
@@ -831,9 +864,13 @@ pub fn build_selected(
     let head = bytes
         .get(..bytes.len().min(crate::DETECT_HEAD_BYTES))
         .unwrap_or_default();
-    let format = crate::detect(head, extension.as_deref())
-        .ok_or_else(|| "not a board file this module reads".to_string())?;
-    if let (Some(name), false) = (selection.entry, crate::is_archive(head)) {
+    let odb = odb_board(path, selection)?;
+    let format = match (&odb, crate::odbpp()) {
+        (Some(_), Some(format)) => format,
+        _ => crate::detect(head, extension.as_deref())
+            .ok_or_else(|| "not a board file this module reads".to_string())?,
+    };
+    if let (Some(name), false, None) = (selection.entry, crate::is_archive(head), &odb) {
         return Err(format!(
             "--entry {name} picks a file inside a ZIP, but {} is not a ZIP",
             path.display()
@@ -863,7 +900,9 @@ pub fn build_selected(
             None::<board_model::ReadOutcome>
         }
     };
-    let mut outcome = if let Some(outcome) = selected_tscircuit {
+    let mut outcome = if let Some(outcome) = odb {
+        outcome
+    } else if let Some(outcome) = selected_tscircuit {
         outcome
     } else if let Some(mapping) = selection.layer_map {
         #[cfg(feature = "kicad")]
