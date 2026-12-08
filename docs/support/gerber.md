@@ -11,6 +11,7 @@ Designer 26.12.2). That comparison is not a guarantee for an untested set.
 | Feature | Status | What we read, and how close it is |
 |---|---|---|
 | Copper, solder mask and silkscreen | Approximated | We draw each layer's image (dark and clear objects, negative layers, blocks and step and repeat). The [cross-check][cross] compares every face with the board's own reader: a test tolerance of 0.02 mm mean outline distance (0.04 mm for Altium's silkscreen). |
+| Layer format features | Read exactly | Units and coordinate formats, the standard apertures with holes, every macro primitive (the deprecated moiré by its extent only) with variables and arithmetic, straight and circular draws (multi-quadrant and the deprecated single-quadrant mode), regions with cut-in holes, dark and clear polarity, mirror, rotate and scale of flashes, step and repeat, block apertures, and `.FileFunction` and `.FilePolarity` deciding the role. The [conformance tests][conformance] give each a small hand-written file and check its geometry against hand-worked numbers within 0.001 mm (0.01 mm² where curves are flattened to combine them). They check the cases listed, not every file. |
 | Outline, holes and slots | Read exactly | The profile gives the outline and cutouts; the drill files give round holes and slots, plated or not, with their layer spans. A square hole needs an X2 drill file's square flash. See the [set tests][sets]. |
 | Stack-up, thickness, finish and colors | Approximated | From the job file. Without a complete stack-up, copper layers are spread evenly through the board, and a note says so. |
 | Parts from X3 component layers | Read exactly | Designator, footprint, value, side, place and rotation of each `ComponentMain` flash. The [placement tests][placements] check them against the KiCad board within 0.001 mm, bottom-side rotations included. There are no 3D models: a part whose SMD pads make a known package gets a [standard body](../../README.md#standard-bodies), sized by its `.CHgt` height when the file gives one. A part with a through-hole pad, or a pad drawn other than as a plain SMD flash, keeps all its pads as plain copper and gets no standard body; a note names it. |
@@ -23,6 +24,7 @@ Designer 26.12.2). That comparison is not a guarantee for an untested set.
 [sources]: ../gerber-sources.md
 [cross]: ../../crates/dutchman-electronics/tests/gerber_cross_check.rs
 [sets]: ../../crates/gerber/tests/sets.rs
+[conformance]: ../../crates/gerber/tests/conformance.rs
 [placements]: ../../crates/dutchman-electronics/tests/gerber_cross_check.rs
 
 Without attributes or a job-file role, we recognize the KiCad and Altium X2 names documented on the [sources page][sources]. One Degraded note names every fallback; unknown files are left out with a note. Without a stack we retain the even-spacing note. Altium `.GPn` files have no filename fallback and are left out with a note.
