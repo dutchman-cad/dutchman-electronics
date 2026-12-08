@@ -548,16 +548,17 @@ fn f6_and_f11_turned_pads_on_both_sides() -> Result<(), Box<dyn std::error::Erro
     let out = read("k10-model-placements")?;
     let b = &out.board;
     let (top, bottom) = (layer_index(b, "F.CU")?, layer_index(b, "B.CU")?);
-    // (layer, x, y, size_x, size_y, rotation), as the IPC-2581 reader gives them.
+    // (layer, x, y, size_x, size_y, rotation), as the IPC-2581 reader gives them, in the
+    // order we read them: top layer first.
     let want = [
-        (bottom, 111.5, -117.0, 1.0, 1.0, 90.0),
-        (bottom, 113.5, -114.0, 1.5, 0.8, 90.0),
-        (bottom, 125.5, -113.0, 1.0, 1.0, 270.0),
-        (bottom, 123.5, -116.0, 1.5, 0.8, 270.0),
         (top, 136.0, -115.5, 1.0, 1.0, 0.0),
         (top, 139.0, -113.5, 1.5, 0.8, 0.0),
         (top, 138.5, -127.0, 1.0, 1.0, 90.0),
         (top, 136.5, -124.0, 1.5, 0.8, 90.0),
+        (bottom, 111.5, -117.0, 1.0, 1.0, 90.0),
+        (bottom, 113.5, -114.0, 1.5, 0.8, 90.0),
+        (bottom, 125.5, -113.0, 1.0, 1.0, 270.0),
+        (bottom, 123.5, -116.0, 1.5, 0.8, 270.0),
     ];
     let found = pads(b);
     assert_eq!(found.len(), 8);
