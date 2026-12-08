@@ -386,8 +386,12 @@ fn validate_references(bytes: &[u8]) -> Result<(), ReadError> {
                         owner = if empty { None } else { Some(key) };
                     }
                 }
-                for (attr, space) in [("padstackDefRef", "padstack"), ("layerRef", "layer"),
-                    ("fromLayer", "layer"), ("toLayer", "layer")] {
+                for (attr, space) in [
+                    ("padstackDefRef", "padstack"),
+                    ("layerRef", "layer"),
+                    ("fromLayer", "layer"),
+                    ("toLayer", "layer"),
+                ] {
                     if let Some(id) = a.get(attr) {
                         uses.push(((space.into(), id.clone()), None));
                     }
@@ -406,7 +410,9 @@ fn validate_references(bytes: &[u8]) -> Result<(), ReadError> {
                     return Err(bad("reference limit"));
                 }
             }
-            Event::End(e) if matches!(e.name().as_ref(), b"EntryStandard" | b"EntryUser") => owner = None,
+            Event::End(e) if matches!(e.name().as_ref(), b"EntryStandard" | b"EntryUser") => {
+                owner = None
+            }
             Event::Eof => break,
             _ => (),
         }
@@ -422,7 +428,10 @@ fn validate_references(bytes: &[u8]) -> Result<(), ReadError> {
             dependents.entry(target).or_default().push(source);
         }
     }
-    let mut ready: Vec<_> = definitions.into_iter().filter(|k| !pending.contains_key(k)).collect();
+    let mut ready: Vec<_> = definitions
+        .into_iter()
+        .filter(|k| !pending.contains_key(k))
+        .collect();
     while let Some(key) = ready.pop() {
         if let Some(children) = dependents.remove(&key) {
             for child in children {
