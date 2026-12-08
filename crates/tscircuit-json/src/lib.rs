@@ -1305,9 +1305,7 @@ fn silk_text(e: &Value, layer: usize, bottom: bool) -> Option<(Vec<Graphic>, usi
     let at = point(e, "anchor_position")?;
     // A line break is a bare LF, a CR LF pair (a file written on Windows) or the two characters
     // backslash and n; none of them leaves a carriage return in a line.
-    let content = text(e, "text")?
-        .replace("\\n", "\n")
-        .replace("\r\n", "\n");
+    let content = text(e, "text")?.replace("\\n", "\n").replace("\r\n", "\n");
     if content.chars().count() > MAX_TEXT_CHARS {
         return None;
     }
