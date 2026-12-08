@@ -476,15 +476,11 @@ fn names_that_could_not_be_folders_are_never_opened() {
 fn layers_with_content_are_counted_in_notes() {
     let (job, mut t) = good();
     t.0.insert(
-        "steps/pcb/layers/f.cu/features".into(),
+        "steps/pcb/layers/f.mask/features".into(),
         b"UNITS=MM\n#\nF 3\n#\nL 0 0 1 1 0 P 0\n".to_vec(),
     );
     t.0.insert(
-        "steps/pcb/layers/b.cu/features".into(),
-        b"UNITS=MM\nF 2\n".to_vec(),
-    );
-    t.0.insert(
-        "steps/pcb/layers/f.mask/features".into(),
+        "steps/pcb/layers/f.cu/features".into(),
         b"UNITS=MM\nF 0\n".to_vec(),
     );
     t.0.insert("steps/pcb/eda/data".into(), b"x".to_vec());
@@ -492,14 +488,225 @@ fn layers_with_content_are_counted_in_notes() {
     assert!(
         notes
             .iter()
-            .any(|n| n == "Dropped: ODB++: 5 copper feature(s) on 2 layer(s) are not read yet"),
+            .any(|n| n == "Dropped: ODB++: 3 solder mask feature(s) on 1 layer(s) are not read yet"),
         "{notes:?}"
     );
     assert!(notes
         .iter()
         .any(|n| n.contains("components are not read yet")));
     assert!(notes.iter().any(|n| n.contains("declare no feature count")));
-    assert!(!notes.iter().any(|n| n.contains("solder mask feature")));
+    assert!(!notes.iter().any(|n| n.contains("copper feature")));
+}
+
+// ---- Copper, from small hand-made features files --------------------------------------------
+
+use board_model::{CopperItem, PadShape};
+
+const SYMBOLS: &str =
+    "UNITS=MM\n#\nF 6\n$0 r500.0\n$1 rect900.0x950.0\n$2 oval2000.0x1400.0\n$3 r1800.0\n\
+@0 .pad_usage\n@1 .smd\n";
+
+fn copper_job(front: &str) -> (Job, MemTree) {
+    let (job, mut t) = good();
+    t.0.insert(
+        "steps/pcb/layers/f.cu/features".into(),
+        front.as_bytes().to_vec(),
+    );
+    (job, t)
+}
+
+fn copper_of(front: &str) -> Vec<CopperItem> {
+    let (job, t) = copper_job(front);
+    job.read(&t).expect("reads").board.copper
+}
+
+fn copper_err(front: &str) -> String {
+    let (job, t) = copper_job(front);
+    read_err(&job, &t)
+}
+
+#[test]
+fn copper_records_become_tracks_arcs_pads_and_regions() {
+    let text = format!(
+        "{SYMBOLS}L 1 2 3 4 0 P 0\nA 0 5 5 0 0 0 0 P 0 Y\n\
+P 10 -10 1 P 0 8 0.0 ;0=0,1\nP 11 -10 1 P 0 9 90.0 ;0=0,1\nP 12 -10 1 P 0 8 270.0 ;0=0\n\
+P 13 -10 2 P 0 8 180.0 ;0=0\nP 14 -10 3 P 0 8 33.0 ;0=0\n\
+S P 0\nOB 0 0 I\nOS 0 0\nOS 10 0\nOS 10 10\nOS 0 10\nOS 0 0\nOE\n\
+OB 2 2 H\nOS 2 2\nOS 4 2\nOS 4 4\nOS 2 4\nOS 2 2\nOE\nSE\n"
+    );
+    let copper = copper_of(&text);
+    assert_eq!(copper.len(), 8);
+    assert!(
+        matches!(&copper[0], CopperItem::Track { width, net: None, .. } if (*width - 0.5).abs() < 1e-9)
+    );
+    assert!(
+        matches!(&copper[1], CopperItem::TrackArc { radius, start_deg, end_deg, .. }
+        if (*radius - 5.0).abs() < 1e-9 && start_deg.abs() < 1e-9 && (end_deg - 90.0).abs() < 1e-9)
+    );
+    let turns: Vec<f64> = copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Pad { rotation_deg, .. } => Some(*rotation_deg),
+            _ => None,
+        })
+        .collect();
+    // 8 is clockwise (270 is a quarter turn counter-clockwise), 9 is as written; a round pad
+    // has no turn.
+    assert_eq!(turns, [0.0, 90.0, 90.0, 180.0, 0.0]);
+    assert!(
+        matches!(&copper[5], CopperItem::Pad { shape: PadShape::Oval, size_x, size_y, .. }
+        if (*size_x - 2.0).abs() < 1e-9 && (*size_y - 1.4).abs() < 1e-9)
+    );
+    let CopperItem::Region { contour, holes, .. } = &copper[7] else {
+        panic!("no region");
+    };
+    assert_eq!((contour.segments.len(), holes.len()), (4, 1));
+    assert!((signed_area(contour).abs() - 100.0).abs() < 1e-9);
+    assert!(holes
+        .iter()
+        .all(|h| (signed_area(h).abs() - 4.0).abs() < 1e-9));
+}
+
+#[test]
+fn copper_that_is_not_understood_is_counted_never_guessed() {
+    let (job, t) = copper_job(&format!(
+        "{SYMBOLS}$4 donut_r3100.0x2900.0\n$5 rect1.0x2.0xr0.5\n\
+L 1 2 3 4 1 P 0\nL 1 2 3 4 4 P 0\nL 1 2 3 4 0 N 0\nL 1 2 x 4 0 P 0\n\
+A 5 0 0 5 0 0 0 P 0 N\nA 5 0 0 6 0 0 0 P 0 Y\n\
+P 1 1 4 P 0 8 0.0\nP 1 1 3 N 0 8 0.0\nP 1 1 1 P 0 8 45.0\nP 1 1 1 P 0 7 0.0\n\
+P 1 1 3 P 0 8 0.0 ;0=2\nP 1 1 9 P 0 8 0.0\nT 1 1 x\n\
+S N 0\nOB 0 0 I\nOS 0 0\nOS 1 0\nOS 1 1\nOS 0 0\nOE\nSE\n\
+S P 0\nOB 0 0 I\nOS 0 0\nOC 1 0 0 1\nOE\nSE\n"
+    ));
+    let out = job.read(&t).expect("reads");
+    assert!(out.board.copper.is_empty());
+    let notes: Vec<String> = out.notes.iter().map(|n| n.message.clone()).collect();
+    let find = |what: &str| notes.iter().find(|n| n.contains(what)).cloned();
+    assert!(
+        find("negative polarity").is_some_and(|n| n.contains("3 copper record(s)")),
+        "{notes:?}"
+    );
+    // One of the symbol records names an index the table lacks, one a rect with a corner radius,
+    // one a donut; all are named.
+    let symbol = find("symbol that is not understood").expect("symbol note");
+    assert!(
+        symbol.contains("donut_r3100.0x2900.0") && symbol.contains("rect1.0x2.0xr0.5"),
+        "{symbol}"
+    );
+    assert!(
+        find("not `Y`").is_some_and(|n| n.contains("2 copper")),
+        "{notes:?}"
+    );
+    assert!(find("not a multiple of 90").is_some_and(|n| n.contains("1 copper")));
+    assert!(find("other than 8 and 9").is_some());
+    assert!(find("usage other than").is_some());
+    assert!(find("numbers that could not").is_some());
+    assert!(find("record that is not understood").is_some());
+    assert!(find("open, has an arc").is_some_and(|n| n.contains("1 copper")));
+}
+
+#[test]
+fn via_pads_are_counted_not_drawn_without_drills() {
+    let (job, t) = copper_job(&format!(
+        "{SYMBOLS}P 1 1 3 P 0 8 0.0 ;0=1\nP 2 1 3 P 0 8 0.0 ;0=1,1=0\nP 3 1 3 P 0 8 0.0 ;0=0\n"
+    ));
+    let out = job.read(&t).expect("reads");
+    assert_eq!(out.board.copper.len(), 1);
+    let counts = out
+        .board
+        .layers
+        .first()
+        .and_then(|l| l.counts)
+        .expect("counts");
+    assert_eq!((counts.vias, counts.pads), (2, 1));
+    assert!(out.notes.iter().any(|n| n.message.contains("2 via pad(s)")));
+}
+
+#[test]
+fn net_names_follow_the_feature_position() {
+    let (job, mut t) = copper_job(&format!(
+        "{SYMBOLS}P 1 1 3 P 0 8 0.0 ;0=1\nL 1 2 3 4 0 P 0\nL 1 2 3 4 0 P 0\n"
+    ));
+    t.0.insert(
+        "steps/pcb/eda/data".into(),
+        b"HDR x\nUNITS=MM\nLYR b.cu drill f.cu\n#NET 0\nNET $NONE$ \nSNT TRC\nFID C 2 2\n\
+#NET 1\nNET SIG \nSNT TRC\nFID C 2 1\nFID C 0 1\nFID H 1 0\nNET GND \nSNT TRC\nFID C 0 0\n"
+            .to_vec(),
+    );
+    let out = job.read(&t).expect("reads");
+    let nets: Vec<Option<String>> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Track { net, .. } => Some(net.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(nets, [Some("SIG".to_string()), None]);
+    // A damaged eda/data costs the names, not the copper.
+    t.0.insert("steps/pcb/eda/data".into(), vec![b'x'; 5000]);
+    let out = job.read(&t).expect("reads");
+    assert_eq!(out.board.copper.len(), 2);
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.severity == Sev::Warning && n.message.contains("net names are not read")));
+}
+
+#[test]
+fn hostile_copper_is_refused_not_crashed_on() {
+    assert!(copper_err("UNITS=INCH\nF 0\n").contains("INCH"));
+    assert!(copper_err("UNITS=MM\nS P 0\nOB 0 0 I\n").contains("not closed"));
+    assert!(copper_err("UNITS=MM\nS P 0\nOB 0 0 I\nOB 1 1 I\n").contains("misplaced"));
+    assert!(copper_err("UNITS=MM\nS P 0\nS P 0\n").contains("not closed"));
+    let long = format!("UNITS=MM\nL {}\n", "1 ".repeat(3000));
+    assert!(copper_err(&long).contains("line longer"));
+    let symbols: String = (0..4097).map(|i| format!("${i} r1.0\n")).collect();
+    assert!(copper_err(&format!("UNITS=MM\n{symbols}")).contains("too many symbols"));
+    let records = "L 0 0 1 1 0 P 0\n".repeat(1_000_001);
+    assert!(copper_err(&format!("UNITS=MM\n$0 r1.0\n{records}")).contains("too many records"));
+    let points = "OS 1 1\n".repeat(1_000_001);
+    assert!(
+        copper_err(&format!("UNITS=MM\nS P 0\nOB 0 0 I\n{points}OE\nSE\n"))
+            .contains("too many surface points")
+    );
+    let contours = "OB 0 0 I\nOE\n".repeat(10_001);
+    assert!(copper_err(&format!("UNITS=MM\nS P 0\n{contours}SE\n")).contains("too many contours"));
+    assert!(matches!(
+        {
+            let (job, mut t) = good();
+            t.0.insert(
+                "steps/pcb/layers/f.cu/features".into(),
+                vec![b'#'; MAX_FEATURE_BYTES + 1],
+            );
+            job.read(&t)
+        },
+        Err(ReadError::TooLarge { .. })
+    ));
+    // Numbers that are not finite or are huge are counted, not read.
+    let (job, t) = copper_job(&format!(
+        "{SYMBOLS}L 1 NaN 3 4 0 P 0\nL 1e300 2 3 4 0 P 0\nP inf 1 3 P 0 8 0.0\n"
+    ));
+    let out = job.read(&t).expect("reads");
+    assert!(out.board.copper.is_empty());
+    assert!(out.notes.iter().any(|n| n
+        .message
+        .contains("3 copper record(s) are not read: numbers")));
+    // Symbols of zero, negative or absurd size mean nothing.
+    for name in [
+        "r0", "r-5", "r1e9", "rect0x5", "oval5x", "r", "rectx", "oval5",
+    ] {
+        assert_eq!(symbol_of(name), None, "{name}");
+    }
+}
+
+fn symbol_of(name: &str) -> Option<()> {
+    let (job, t) = copper_job(&format!(
+        "UNITS=MM\n$0 {name}\nP 1 1 0 P 0 8 0.0\nL 1 1 2 2 0 P 0\n"
+    ));
+    let out = job.read(&t).expect("reads");
+    (!out.board.copper.is_empty()).then_some(())
 }
 
 #[test]
@@ -521,4 +728,86 @@ fn hostile_drill_features_are_refused() {
         t.0.insert("steps/pcb/layers/drills/features".into(), text.into_bytes());
         assert!(job.read(&t).is_err());
     }
+}
+
+#[test]
+fn drill_hits_join_the_copper_pads_at_their_centers() {
+    let matrix = format!("{STACK_MATRIX}LAYER {{\nROW=7\nCONTEXT=BOARD\nTYPE=DRILL\nNAME=DRILLS\nPOLARITY=POSITIVE\nSTART_NAME=F.CU\nEND_NAME=B.CU\n}}\n");
+    let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
+    t.0.insert(
+        "steps/pcb/layers/f.cu/features".into(),
+        format!(
+            "{SYMBOLS}P 5 5 0 P 0 8 0.0 ;0=1\nP 20 20 0 P 0 8 0.0 ;0=1\nP 7 5 3 P 0 8 0.0 ;0=0\n"
+        )
+        .into_bytes(),
+    );
+    t.0.insert(
+        "steps/pcb/layers/drills/tools".into(),
+        b"UNITS=MM\nTOOLS {\nTYPE=VIA\nFINISH_SIZE=0.4\nDRILL_SIZE=0.4\n}\n\
+TOOLS {\nTYPE=PLATED\nFINISH_SIZE=1.0\nDRILL_SIZE=1.0\n}\n\
+TOOLS {\nTYPE=NON_PLATED\nFINISH_SIZE=2.0\nDRILL_SIZE=2.0\n}\n"
+            .to_vec(),
+    );
+    t.0.insert(
+        "steps/pcb/layers/drills/features".into(),
+        b"UNITS=MM\n$0 r400.0\n$1 r1000.0\n$2 r2000.0\nP 5 5 0 P 0 8 0.0\nP 7 5 1 P 0 8 0.0\n\
+P 12 5 2 P 0 8 0.0\nP 15 5 0 P 0 8 0.0\n"
+            .to_vec(),
+    );
+    let out = job.read(&t).expect("reads");
+    let near = |a: f64, b: f64| (a - b).abs() < 0.001;
+    let vias: Vec<(f64, f64, f64)> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via {
+                at,
+                diameter,
+                drill,
+                ..
+            } => Some((at.x, *diameter, *drill)),
+            _ => None,
+        })
+        .collect();
+    // The via at 5 takes the 0.5 ring of its pad; the one at 15 has none and keeps its drill.
+    assert_eq!(vias.len(), 2);
+    assert!(vias
+        .iter()
+        .any(|v| near(v.0, 5.0) && near(v.1, 0.5) && near(v.2, 0.4)));
+    assert!(vias
+        .iter()
+        .any(|v| near(v.0, 15.0) && near(v.1, 0.4) && near(v.2, 0.4)));
+    let holes: Vec<(f64, f64, f64, bool)> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Pad {
+                at,
+                size_x,
+                hole: Some(board_model::Hole::Round { diameter }),
+                plated,
+                ..
+            } => Some((at.x, *size_x, *diameter, *plated)),
+            _ => None,
+        })
+        .collect();
+    // The 1.8 mm pad gets the 1.0 hole, plated; the 2.0 hole has no pad and is one of its own size.
+    assert_eq!(holes.len(), 2, "{holes:?}");
+    assert!(holes
+        .iter()
+        .any(|h| near(h.0, 7.0) && near(h.1, 1.8) && near(h.2, 1.0) && h.3));
+    assert!(holes
+        .iter()
+        .any(|h| near(h.0, 12.0) && near(h.1, 2.0) && near(h.2, 2.0) && !h.3));
+    let notes: Vec<String> = out.notes.iter().map(|n| n.message.clone()).collect();
+    assert!(
+        notes.iter().any(|n| n.contains("1 via pad(s)")),
+        "{notes:?}"
+    );
+    assert!(
+        notes.iter().any(|n| n.contains("1 via drill hit(s)")),
+        "{notes:?}"
+    );
 }

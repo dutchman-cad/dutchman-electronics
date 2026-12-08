@@ -173,12 +173,14 @@ fn a_job_folder_is_read_into_a_board_package() -> Result<()> {
     let (ok, v, stderr) = read_json(&board("k10-one-track-arc-via"), &out_dir)?;
     assert!(ok, "{stderr}");
     let notes = notes_of(&v);
+    // Copper and drills are read: the via pads are matched to the drill hit.
     assert!(
-        notes.iter().any(|n| n.contains("copper feature(s)")),
+        !notes.iter().any(|n| n.contains("copper feature(s)")),
         "{notes:?}"
     );
+    assert!(!notes.iter().any(|n| n.contains("via pad(s)")), "{notes:?}");
     assert!(
-        notes.iter().any(|n| n.contains("finished hole sizes")),
+        !notes.iter().any(|n| n.contains("finished hole sizes")),
         "{notes:?}"
     );
     // The four-layer export reads with its four copper layers in the stack.
@@ -399,5 +401,65 @@ fn drill_holes_reach_the_step_and_manifest() -> Result<()> {
     // Round drill walls are cylinders; the rectangular outline has none.
     assert!(step.matches("CYLINDRICAL_SURFACE").count() >= 3);
     assert!(!notes_of(&v).iter().any(|n| n.contains("were not cut")));
+    Ok(())
+}
+
+/// The bounding box (min x, min y, max x, max y) of every ring of the overlay called `name`.
+fn overlay_box(v: &serde_json::Value, name: &str) -> Result<(usize, [f64; 4])> {
+    let overlay = v["overlays"]
+        .as_array()
+        .and_then(|o| o.iter().find(|o| o["name"] == name))
+        .ok_or_else(|| format!("no overlay {name}"))?;
+    let areas = overlay["areas"].as_array().ok_or("no areas")?;
+    let mut bounds = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for area in areas {
+        for point in area["outer"].as_array().ok_or("no outer ring")? {
+            let (x, y) = (point[0].as_f64().ok_or("x")?, point[1].as_f64().ok_or("y")?);
+            bounds = [
+                bounds[0].min(x),
+                bounds[1].min(y),
+                bounds[2].max(x),
+                bounds[3].max(y),
+            ];
+        }
+    }
+    Ok((areas.len(), bounds))
+}
+
+fn assert_box(got: [f64; 4], want: [f64; 4]) {
+    for (g, w) in got.iter().zip(want) {
+        assert!((g - w).abs() < 0.01, "{got:?} should be {want:?}");
+    }
+}
+
+#[test]
+fn copper_is_in_the_manifest_overlays() -> Result<()> {
+    let out_dir = scratch("copper-overlays")?;
+    // Two SMD pads of 0.9 x 0.95 at (124.2,-115) and (125.8,-115).
+    let (ok, v, stderr) = read_json(&board("k10-one-resistor"), &out_dir)?;
+    assert!(ok, "{stderr}");
+    let (areas, bounds) = overlay_box(&v, "Copper top")?;
+    assert_eq!(areas, 2);
+    assert_box(bounds, [123.75, -115.475, 126.25, -114.525]);
+    // The top track and arc: from x = 110 - 0.25 to the arc's end at 135 + 0.15.
+    let (ok, v, stderr) = read_json(&board("k10-one-track-arc-via"), &out_dir)?;
+    assert!(ok, "{stderr}");
+    let (_, top) = overlay_box(&v, "Copper top")?;
+    assert!(
+        (top[0] - 109.75).abs() < 0.01 && (top[2] - 135.15).abs() < 0.01,
+        "{top:?}"
+    );
+    let (_, bottom) = overlay_box(&v, "Copper bottom")?;
+    assert!(
+        (bottom[0] - 109.8).abs() < 0.01 && (bottom[2] - 130.2).abs() < 0.01,
+        "{bottom:?}"
+    );
+    // The saved pour of F8, 105 to 145 across, with the clearance cut around the via.
+    let (ok, v, stderr) = read_json(&board("k10-one-zone"), &out_dir)?;
+    assert!(ok, "{stderr}");
+    let (areas, bounds) = overlay_box(&v, "Copper top")?;
+    assert_eq!(areas, 1);
+    assert_box(bounds, [105.0, -125.0, 145.0, -105.0]);
+    let _ = std::fs::remove_dir_all(&out_dir);
     Ok(())
 }

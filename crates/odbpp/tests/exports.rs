@@ -370,6 +370,8 @@ fn every_export_reads_a_1_6_mm_board_and_says_what_is_left(
 #[test]
 fn finished_drills_and_spans_match_f3_f4_f7() -> Result<(), Box<dyn std::error::Error>> {
     use board_model::{CopperItem, Hole};
+    // Each via takes its 0.8 mm ring from the via pads at its center, and its 0.4 mm drill and its
+    // span from the drill layer: the numbers our IPC-2581 reader gives for the same boards.
     for (name, expected) in [
         ("k10-one-track-arc-via", vec![(140., -120., (0, 1))]),
         (
@@ -386,19 +388,456 @@ fn finished_drills_and_spans_match_f3_f4_f7() -> Result<(), Box<dyn std::error::
         ),
     ] {
         let out = read(name)?;
-        assert_eq!(out.board.copper.len(), expected.len());
-        for (x, y, span) in expected {
-            assert!(out.board.copper.iter().any(|v| matches!(v, CopperItem::Via { at, drill, layers, .. } if (at.x-x).abs()<0.001 && (at.y-y).abs()<0.001 && (*drill-0.4).abs()<0.001 && *layers==Some(span))));
-        }
-        assert!(!out
-            .notes
+        let vias = out
+            .board
+            .copper
             .iter()
-            .any(|n| n.message.contains("drill feature(s)")));
+            .filter(|c| matches!(c, CopperItem::Via { .. }))
+            .count();
+        assert_eq!(vias, expected.len(), "{name}");
+        for (x, y, span) in expected {
+            assert!(out.board.copper.iter().any(|v| matches!(v, CopperItem::Via { at, diameter, drill, layers, .. } if (at.x-x).abs()<0.001 && (at.y-y).abs()<0.001 && (*diameter-0.8).abs()<0.001 && (*drill-0.4).abs()<0.001 && *layers==Some(span))), "{name} {x}");
+        }
+        // The via pads are matched and the drill layers are read: neither is left as a note.
+        let notes = copper_notes(&out);
+        assert!(!notes.iter().any(|n| n.contains("via pad(s)")), "{notes:?}");
+        assert!(!notes.iter().any(|n| n.contains("drill feature(s)")));
+        assert!(!notes.iter().any(|n| n.contains("finished hole sizes")));
     }
+    // F7: the pads on both copper layers carry their plated holes; the unplated 2.0 mm hole has no
+    // copper pad and is one round pad of its own size.
     let out = read("k10-one-thru-hole-pads")?;
-    assert_eq!(out.board.copper.len(), 3);
-    for (x, d, p) in [(120., 1., true), (125., 0.8, true), (130., 2., false)] {
-        assert!(out.board.copper.iter().any(|v| matches!(v, CopperItem::Pad { at, hole: Some(Hole::Round { diameter }), plated, .. } if (at.x-x).abs()<0.001 && (at.y+115.).abs()<0.001 && (*diameter-d).abs()<0.001 && *plated==p)));
+    let pads: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Pad {
+                layer,
+                at,
+                size_x,
+                size_y,
+                hole: Some(Hole::Round { diameter }),
+                plated,
+                ..
+            } => Some((*layer, at.x, at.y, *size_x, *size_y, *diameter, *plated)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(out.board.copper.len(), 5);
+    assert_eq!(pads.len(), 5);
+    for layer in [0, 1] {
+        for (x, w, h, d) in [(120., 1.8, 1.8, 1.0), (125., 2.0, 1.4, 0.8)] {
+            assert!(
+                pads.iter().any(|p| p.0 == layer
+                    && (p.1 - x).abs() < 0.001
+                    && (p.2 + 115.).abs() < 0.001
+                    && (p.3 - w).abs() < 0.001
+                    && (p.4 - h).abs() < 0.001
+                    && (p.5 - d).abs() < 0.001
+                    && p.6),
+                "{layer} {x}: {pads:?}"
+            );
+        }
+    }
+    assert_eq!(
+        pads.iter()
+            .filter(|p| (p.1 - 130.).abs() < 0.001
+                && (p.2 + 115.).abs() < 0.001
+                && (p.3 - 2.0).abs() < 0.001
+                && (p.5 - 2.0).abs() < 0.001
+                && !p.6)
+            .count(),
+        1,
+        "{pads:?}"
+    );
+    Ok(())
+}
+
+// ---- Copper (step 3) -----------------------------------------------------------------------
+
+use board_model::{Board, CopperItem, PadShape};
+
+fn layer_index(b: &Board, name: &str) -> Result<usize, String> {
+    b.layers
+        .iter()
+        .position(|l| l.kind == LayerKind::Copper && l.name == name)
+        .ok_or_else(|| format!("no copper layer {name}"))
+}
+
+type Pads = Vec<(usize, f64, f64, PadShape, f64, f64, f64)>;
+
+/// Every pad as (layer, x, y, shape, size_x, size_y, rotation), in file order.
+fn pads(b: &Board) -> Pads {
+    b.copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Pad {
+                layer,
+                at,
+                shape,
+                size_x,
+                size_y,
+                rotation_deg,
+                ..
+            } => Some((*layer, at.x, at.y, *shape, *size_x, *size_y, *rotation_deg)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn copper_notes(out: &ReadOutcome) -> Vec<String> {
+    out.notes.iter().map(|n| n.message.clone()).collect()
+}
+
+#[test]
+fn f3_track_arc_and_via_pads() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read("k10-one-track-arc-via")?;
+    let b = &out.board;
+    let (top, bottom) = (layer_index(b, "F.CU")?, layer_index(b, "B.CU")?);
+    // Two tracks, an arc and the via, which takes its ring from the two via pads.
+    assert_eq!(b.copper.len(), 4);
+    let mut found = (0, 0, 0);
+    for c in &b.copper {
+        match c {
+            CopperItem::Track {
+                layer,
+                from,
+                to,
+                width,
+                net,
+            } if *layer == top => {
+                close(from.x, 110.0);
+                close(from.y, -110.0);
+                close(to.x, 120.0);
+                close(to.y, -110.0);
+                close(*width, 0.5);
+                assert_eq!(net.as_deref(), Some("SIG"));
+                found.0 += 1;
+            }
+            CopperItem::Track {
+                layer,
+                from,
+                to,
+                width,
+                net,
+            } if *layer == bottom => {
+                close(from.x, 110.0);
+                close(from.y, -120.0);
+                close(to.x, 130.0);
+                close(to.y, -120.0);
+                close(*width, 0.4);
+                assert_eq!(net.as_deref(), Some("GND"));
+                found.1 += 1;
+            }
+            CopperItem::TrackArc {
+                layer,
+                center,
+                radius,
+                start_deg,
+                end_deg,
+                width,
+                net,
+            } if *layer == top => {
+                close(center.x, 130.0);
+                close(center.y, -115.0);
+                close(*radius, 5.0);
+                // Clockwise from (130,-110) to (135,-115) is counter-clockwise from 0 to 90.
+                close(*start_deg, 0.0);
+                close(*end_deg, 90.0);
+                close(*width, 0.3);
+                assert_eq!(net.as_deref(), Some("SIG"));
+                found.2 += 1;
+            }
+            CopperItem::Via {
+                diameter, drill, ..
+            } => {
+                close(*diameter, 0.8);
+                close(*drill, 0.4);
+            }
+            other => return Err(format!("unexpected copper {other:?}").into()),
+        }
+    }
+    assert_eq!(found, (1, 1, 1));
+    let counts = |name: &str| -> Result<_, String> {
+        b.layers
+            .get(layer_index(b, name)?)
+            .and_then(|l| l.counts)
+            .ok_or_else(|| "no counts".to_string())
+    };
+    let (t, u) = (counts("F.CU")?, counts("B.CU")?);
+    assert_eq!((t.lines, t.arcs, t.pads, t.vias, t.areas), (1, 1, 0, 1, 0));
+    assert_eq!((u.lines, u.arcs, u.pads, u.vias, u.areas), (1, 0, 0, 1, 0));
+    let notes = copper_notes(&out);
+    // The via pads are matched to the drill hit; neither copper nor drills are counted as unread.
+    assert!(!notes.iter().any(|n| n.contains("via pad(s)")), "{notes:?}");
+    assert!(!notes.iter().any(|n| n.contains("copper feature(s)")));
+    assert!(!notes.iter().any(|n| n.contains("drill feature(s)")));
+    Ok(())
+}
+
+#[test]
+fn f5_smd_pads() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read("k10-one-resistor")?;
+    let b = &out.board;
+    let top = layer_index(b, "F.CU")?;
+    let found = pads(b);
+    assert_eq!(found.len(), 2);
+    assert_eq!(b.copper.len(), 2);
+    for (want_x, p) in [124.2, 125.8].into_iter().zip(&found) {
+        assert_eq!(p.0, top);
+        close(p.1, want_x);
+        close(p.2, -115.0);
+        assert_eq!(p.3, PadShape::Rectangle);
+        close(p.4, 0.9);
+        close(p.5, 0.95);
+        close(p.6, 0.0);
+    }
+    // SMD pads carry no hole.
+    assert!(b.copper.iter().all(|c| matches!(
+        c,
+        CopperItem::Pad {
+            hole: None,
+            owner: None,
+            ..
+        }
+    )));
+    let counts = |name: &str| -> Result<_, String> {
+        b.layers
+            .get(layer_index(b, name)?)
+            .and_then(|l| l.counts)
+            .ok_or_else(|| "no counts".to_string())
+    };
+    assert_eq!(counts("F.CU")?.pads, 2);
+    assert_eq!(counts("B.CU")?.total(), 0);
+    // The pads are marked `.smd`, so no note about unmarked pads.
+    assert!(!copper_notes(&out)
+        .iter()
+        .any(|n| n.contains("not marked surface-mount")));
+    Ok(())
+}
+
+#[test]
+fn f6_and_f11_turned_pads_on_both_sides() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read("k10-one-bottom-resistor")?;
+    let b = &out.board;
+    let bottom = layer_index(b, "B.CU")?;
+    let found = pads(b);
+    assert_eq!(found.len(), 2);
+    for (want_y, p) in [-115.8, -114.2].into_iter().zip(&found) {
+        assert_eq!(p.0, bottom);
+        close(p.1, 125.0);
+        close(p.2, want_y);
+        assert_eq!(p.3, PadShape::Rectangle);
+        close(p.4, 0.9);
+        close(p.5, 0.95);
+        close(p.6, 90.0);
+    }
+    let out = read("k10-model-placements")?;
+    let b = &out.board;
+    let (top, bottom) = (layer_index(b, "F.CU")?, layer_index(b, "B.CU")?);
+    // (layer, x, y, size_x, size_y, rotation), as the IPC-2581 reader gives them, in the
+    // order we read them: top layer first.
+    let want = [
+        (top, 136.0, -115.5, 1.0, 1.0, 0.0),
+        (top, 139.0, -113.5, 1.5, 0.8, 0.0),
+        (top, 138.5, -127.0, 1.0, 1.0, 90.0),
+        (top, 136.5, -124.0, 1.5, 0.8, 90.0),
+        (bottom, 111.5, -117.0, 1.0, 1.0, 90.0),
+        (bottom, 113.5, -114.0, 1.5, 0.8, 90.0),
+        (bottom, 125.5, -113.0, 1.0, 1.0, 270.0),
+        (bottom, 123.5, -116.0, 1.5, 0.8, 270.0),
+    ];
+    let found = pads(b);
+    assert_eq!(found.len(), 8);
+    for (w, p) in want.iter().zip(&found) {
+        assert_eq!(w.0, p.0);
+        close(w.1, p.1);
+        close(w.2, p.2);
+        close(w.3, p.4);
+        close(w.4, p.5);
+        close(w.5, p.6);
+    }
+    Ok(())
+}
+
+#[test]
+fn f7_through_hole_pads_on_every_copper_layer() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read("k10-one-thru-hole-pads")?;
+    let b = &out.board;
+    let found = pads(b);
+    assert_eq!(found.len(), 4);
+    for name in ["F.CU", "B.CU"] {
+        let layer = layer_index(b, name)?;
+        let mine: Vec<_> = found.iter().filter(|p| p.0 == layer).collect();
+        assert_eq!(mine.len(), 2, "{name}");
+        let (round, oval) = (mine.first().ok_or("no pad")?, mine.get(1).ok_or("no pad")?);
+        close(round.1, 120.0);
+        close(round.2, -115.0);
+        assert_eq!(round.3, PadShape::Round);
+        close(round.4, 1.8);
+        close(round.5, 1.8);
+        close(oval.1, 125.0);
+        close(oval.2, -115.0);
+        assert_eq!(oval.3, PadShape::Oval);
+        close(oval.4, 2.0);
+        close(oval.5, 1.4);
+        close(oval.6, 0.0);
+    }
+    // No pad has a hole yet: holes come with the drill layers.
+    assert!(b.copper.iter().all(|c| matches!(
+        c,
+        CopperItem::Pad {
+            hole: None,
+            plated: false,
+            ..
+        }
+    )));
+    let notes = copper_notes(&out);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("4 pad(s) are not marked surface-mount")),
+        "{notes:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn f8_saved_pour_fill_and_its_clearance() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read("k10-one-zone")?;
+    let b = &out.board;
+    let top = layer_index(b, "F.CU")?;
+    // One region on F.Cu, then the via, which takes its ring from the via's two pads.
+    assert_eq!(b.copper.len(), 2);
+    let Some(CopperItem::Region {
+        layer,
+        contour,
+        holes,
+    }) = b.copper.first()
+    else {
+        return Err("no region".into());
+    };
+    assert_eq!(*layer, top);
+    assert!(holes.is_empty());
+    let mut ring = 0;
+    for s in &contour.segments {
+        let Segment::Line { from, .. } = s else {
+            return Err("an arc in the pour".into());
+        };
+        assert!((105.0..=145.0).contains(&from.x), "{from:?}");
+        assert!((-125.0..=-105.0).contains(&from.y), "{from:?}");
+        let radius = (from.x - 125.0).hypot(from.y + 115.0);
+        if radius < 1.0 {
+            // The gap around the via: radius 0.4 + 0.5, with the saved polygon 0.0005 wide of it.
+            assert!((radius - 0.9).abs() < 0.006, "{radius}");
+            ring += 1;
+        }
+    }
+    assert!(ring > 40, "{ring}");
+    // The contour is closed.
+    let first = contour.segments.first().ok_or("empty")?;
+    let last = contour.segments.last().ok_or("empty")?;
+    let (Segment::Line { from: a, .. }, Segment::Line { to: z, .. }) = (first, last) else {
+        return Err("not lines".into());
+    };
+    close(a.x, z.x);
+    close(a.y, z.y);
+    let counts = b
+        .layers
+        .get(top)
+        .and_then(|l| l.counts)
+        .ok_or("no counts")?;
+    assert_eq!((counts.areas, counts.vias, counts.pads), (1, 1, 0));
+    Ok(())
+}
+
+#[test]
+fn inner_layers_are_read_and_counted() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read("k10-four-layer-stackup")?;
+    let b = &out.board;
+    assert!(b.copper.is_empty());
+    for name in ["F.CU", "IN1.CU", "IN2.CU", "B.CU"] {
+        let counts = b
+            .layers
+            .get(layer_index(b, name)?)
+            .and_then(|l| l.counts)
+            .ok_or("no counts")?;
+        assert_eq!(counts.total(), 0, "{name}");
+    }
+    // Via pads on each of the four layers of the span export: 6, 7, 6, 5 (the IPC-2581 counts).
+    let out = read("k10-via-tenting-spans")?;
+    let b = &out.board;
+    assert!(b.copper.iter().all(|c| matches!(c, CopperItem::Via { .. })));
+    for (name, vias) in [("F.CU", 6), ("IN1.CU", 7), ("IN2.CU", 6), ("B.CU", 5)] {
+        let counts = b
+            .layers
+            .get(layer_index(b, name)?)
+            .and_then(|l| l.counts)
+            .ok_or("no counts")?;
+        assert_eq!((counts.vias, counts.pads), (vias, 0), "{name}");
+    }
+    // All 24 are matched to the seven drill hits.
+    assert!(!copper_notes(&out).iter().any(|n| n.contains("via pad(s)")));
+    Ok(())
+}
+
+#[test]
+fn the_listing_counts_copper() -> Result<(), Box<dyn std::error::Error>> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/boards")
+        .join("k10-one-track-arc-via");
+    let listing = job("k10-one-track-arc-via")?.layer_listing_counted(&Folder(root));
+    let top = listing.iter().find(|l| l.name == "F.CU").ok_or("no F.CU")?;
+    assert_eq!(
+        (top.counts.lines, top.counts.arcs, top.counts.vias),
+        (1, 1, 1)
+    );
+    let mask = listing
+        .iter()
+        .find(|l| l.name == "F.MASK")
+        .ok_or("no mask")?;
+    assert_eq!(mask.counts.total(), 0);
+    Ok(())
+}
+
+#[test]
+fn every_export_reads_its_copper_without_warnings() -> Result<(), Box<dyn std::error::Error>> {
+    let boards = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boards");
+    for entry in std::fs::read_dir(boards)? {
+        let path = entry?.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
+        let out = read(&name)?;
+        for c in &out.board.copper {
+            let layer = match c {
+                CopperItem::Track { layer, .. }
+                | CopperItem::TrackArc { layer, .. }
+                | CopperItem::Pad { layer, .. }
+                | CopperItem::Region { layer, .. } => *layer,
+                CopperItem::Via { .. } => continue,
+                other => return Err(format!("{name}: unexpected {other:?}").into()),
+            };
+            assert_eq!(
+                out.board.layers.get(layer).map(|l| l.kind),
+                Some(LayerKind::Copper),
+                "{name}"
+            );
+        }
+        // Every copper record was read; via pads go into the vias of the drill layers.
+        assert!(
+            !out.notes
+                .iter()
+                .any(|n| n.message.contains("copper record(s) are not read")),
+            "{name}: {:?}",
+            out.notes
+        );
     }
     Ok(())
 }

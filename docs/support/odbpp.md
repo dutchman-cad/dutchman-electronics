@@ -1,6 +1,6 @@
 # ODB++ support
 
-Steps 1, 2 and 4 of [our plan](../odbpp/plan.md). We learn the format only from our own CC0 exports
+Steps 1 to 4 of [our plan](../odbpp/plan.md). We learn the format only from our own CC0 exports
 (see [sources](../odbpp/sources.md) and [format notes](../odbpp/format-notes.md)).
 
 We recognize an ODB++ job given as a folder, or as a ZIP holding the same tree, by its
@@ -21,14 +21,23 @@ job's `profile` (which one is the board, which are cutouts); where `EDGE.CUTS` g
 lines, arcs and circles, they replace the profile's straight segments, and a note says when they
 cannot. A job whose stack cannot be read gets a default 1.6 mm stack and a warning.
 
-We read round finished drill holes, plating, and via spans from the drill layers and tools.
-We use the export coordinates and finished sizes, matching the IPC-2581 holes. We leave
-copper pad matching to the copper step: placeholder pad diameters equal the hole diameter,
-and a note says so. Through, blind and buried vias retain their copper endpoints. Slots
-have not been measured; unrecognized drill records are counted in notes.
+`read` also reads the copper of each signal layer: tracks (width from the symbol), exact arcs,
+pads (round, rectangle and oval symbols, turned by multiples of 90 degrees), the saved pour fill
+(surfaces, with holes), and the net names of tracks and arcs from `eda/data`. `layers` gives
+each copper layer's counts. A record we cannot place (an unknown symbol, a negative polarity, an
+arc that is not `Y`, a pad turned by an angle that is not a multiple of 90 degrees) is counted in
+a note.
 
-We do not read copper shapes, parts, silkscreen or mask yet. A note counts what each kind of
-layer declares (for example "12 copper feature(s) on 2 layer(s) are not read yet"), and says when
+We read round finished drill holes, their plating, and via spans from the drill layers and
+their tools, using the export coordinates and finished sizes, as for the IPC-2581 holes. A hole
+at a through pad's center gives that pad its hole and plating; a via takes its ring diameter
+from the via pads at its center; a hole with no copper pad becomes a round pad of the hole's
+size. Through, blind and buried vias keep their copper endpoints. A via pad that no hit matches,
+and a hit with no pad, are counted in notes. Slots have not been measured; unrecognized drill
+records are counted in notes.
+
+We do not read parts, silkscreen or mask yet. A note counts what each other kind of
+layer declares (for example "3 solder mask feature(s) on 1 layer(s) are not read yet"), and says when
 the job's component or net files are left out. A ZIP reads like its folder. The files are read
 with bounded sizes, line lengths and counts, and a name that could not be a folder name is
 never opened. This coverage is established from our eleven exports, not from general ODB++
