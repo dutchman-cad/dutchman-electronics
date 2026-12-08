@@ -1,4 +1,3 @@
-
 //! Writes a board's substrate as an exact STEP solid (ISO 10303-21, AP214).
 //!
 //! The solid is the board outline extruded from z = 0 to z = thickness, with every cutout and
@@ -2591,6 +2590,5 @@ mod mesh;
 pub use mesh::{mesh, MeshFace};
 
 mod notch;
-
 
 mod union;
