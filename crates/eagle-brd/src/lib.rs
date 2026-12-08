@@ -286,7 +286,15 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                 }
                 if name == "param" && parent == Some("designrules") {
                     let key = get("name")?;
-                    if matches!(key, "mtCopper" | "mtIsolate" | "layerSetup") {
+                    if matches!(
+                        key,
+                        "mtCopper"
+                            | "mtIsolate"
+                            | "layerSetup"
+                            | "rvViaOuter"
+                            | "rlMinViaOuter"
+                            | "rlMaxViaOuter"
+                    ) {
                         rules.insert(key.to_string(), get("value")?.to_string());
                         used = true;
                     }
@@ -512,6 +520,6 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         };
     }
     out.board.thickness = Some(thickness);
-    saved_copper.draw(&ids, &mut out)?;
+    saved_copper.draw(&ids, &rules, &mut out)?;
     Ok(out)
 }

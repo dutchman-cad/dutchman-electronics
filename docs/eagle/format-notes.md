@@ -104,13 +104,44 @@ Tiny AVR Programmer, Qwiic Joystick and MicroMod ESP32 contain pads without
 diameter. The bytes leave an automatic annulus to design rules; they do not
 supply a resolved size. We approximate these as 1.5 times drill and count that
 assumption in an Info note. Each through pad is one pad on a layer that
-stands for all copper, as in the other readers, without a hole or plating
-yet; we count the omitted drills. Holes come in step 4.
+stands for all copper, as in the other readers, with a round plated drill.
 
 OpenLog, Qwiic Joystick and LiPo Fuel Gauge signal polygons contain only vertex
 children, with width/isolate settings, not clearance-resolved fill contours.
 We draw none of these boundaries as copper and count omitted pours per saved
-layer. We do not synthesize thermals or clearances. Package graphics, vias,
-holes, text, masks and unsupported data continue to receive counted notes.
+layer. We do not synthesize thermals or clearances. Package graphics,
+text, masks and unsupported data continue to receive counted notes.
 Copper input objects and expanded pad shapes are each limited to 200,000;
 the existing XML element and input limits also apply to saved libraries.
+
+
+## Drills, vias and free holes
+
+All ten boards save signal-local vias with x/y, drill and extent. The aggregate
+extents are 1-16 (1190), 1-15 (477), 1-2 (453), 15-16 (12). Artemis has
+68 through, 39 top blind and 12 bottom blind vias; Edge has 747 through,
+477 spanning 1-15 and 414 spanning 1-2. MicroMod ESP32 has 144 through vias
+and no blind vias. We map endpoints to the active stack indexes, preserving
+blind depths; reversed or unavailable endpoints are omitted with a note.
+Buried spans have no public-board coverage.
+
+WS2812, Tiny AVR, OpenLog, Pro Micro, Qwiic Joystick, LiPo Fuel Gauge,
+RedBot, MicroMod ESP32 and Artemis omit via diameter; Edge includes explicit
+sizes on some vias. All ten save rvViaOuter=0.25 and rlMinViaOuter /
+rlMaxViaOuter with mil suffixes. We approximate missing diameter as drill plus
+twice clamp(drill * rvViaOuter, rlMinViaOuter, rlMaxViaOuter), converting mil
+by 0.0254 mm. For example WS2812 drill 0.508 and minimum 10mil give 1.016 mm;
+Artemis drill 0.15 and minimum 3mil give 0.3024 mm. This is a counted
+assumption, not a measured resolved annulus. Inner and microvia rules remain
+unevaluated. Missing/invalid rules omit only affected vias. No via in the set
+has shape or alwaysstop attributes; tenting and expansion stay unspecified.
+Nonround shapes, if encountered, receive a counted approximation note.
+
+Free hole definitions occur only inside packages: RedBot 9, Edge 3, Tiny AVR
+2, Pro Micro 2, WS2812 1, Qwiic Joystick 1; the other four have none.
+No board/plain hole is present in this set; inline XML covers that location.
+We use x/y/drill, transformed by the same rotation, mirror and translation as
+pads. An unplated zero-copper pad with a round Hole represents a free drill,
+as in our neutral model's other readers. Placed pad drills retain plating,
+including octagonal copper pads. XML objects and expanded package holes share
+the existing 200,000-object bounds. Invalid free holes are counted and omitted.
