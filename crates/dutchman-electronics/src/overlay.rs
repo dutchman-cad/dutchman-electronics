@@ -1226,6 +1226,17 @@ fn mask_outline(
     (outline, cuts, bad, over)
 }
 
+/// The board cutouts that overlap `copper` (none when it stays clear of every cutout).
+fn cutouts_touching(cutouts: &MultiPolygon, copper: &MultiPolygon) -> MultiPolygon {
+    MultiPolygon::new(
+        cutouts
+            .iter()
+            .filter(|cut| copper.intersects(*cut))
+            .cloned()
+            .collect(),
+    )
+}
+
 /// The overlays of a board whose substrate is `thickness` thick (its top face at z = thickness,
 /// its bottom at z = 0, in the frame of the part named `board_part`), and notes on what was left
 /// out. `fonts` are the TrueType files the board embeds, which texts in those fonts are drawn
@@ -2603,8 +2614,7 @@ fn overlays_with_system_fonts_and_budget(
             copper_holes.union()
         } else {
             all_drilled.clone()
-        }
-        .union_fast(&board_cutouts);
+        };
         let face = outline.as_ref().map(|o| o.difference_fast(&board_cutouts));
         let process_side = |side: &'static str, f: &SideFaces, sign: f64| {
             let mut built = Vec::new();
@@ -2723,13 +2733,18 @@ fn overlays_with_system_fonts_and_budget(
                         .unwrap_or_else(|| MultiPolygon::new(Vec::new())),
                 )
             } else {
-                drilled.union_fast(&board_cutouts)
+                drilled.clone()
             };
-            let copper_all = f
-                .masked
-                .union()
-                .union_fast(&f.bare.union())
-                .difference_fast(&copper_cuts);
+            let copper_raw = f.masked.union().union_fast(&f.bare.union());
+            // Board cutouts remove the copper they overlap. Only cutouts the copper touches
+            // join the cuts, so a board whose copper stays clear keeps its exact bytes.
+            let touched = cutouts_touching(&board_cutouts, &copper_raw);
+            let copper_cuts = if touched.0.is_empty() {
+                copper_cuts
+            } else {
+                copper_cuts.union_fast(&touched)
+            };
+            let copper_all = copper_raw.difference_fast(&copper_cuts);
             let opening_all = f.opening.union();
             let finish = copper_all.intersection_fast(&opening_all);
             // Default silkscreen is clipped by open drills and mask openings.
@@ -3119,10 +3134,18 @@ fn overlays_with_system_fonts_and_budget(
                 z,
                 flat_z: z + t / 2.0,
                 thickness: Some(t),
-                shape: pile
-                    .union()
-                    .difference_fast(&copper_drilled)
-                    .difference_fast(&via_drills.union()),
+                shape: {
+                    let raw = pile.union();
+                    let touched = cutouts_touching(&board_cutouts, &raw);
+                    let cut = raw
+                        .difference_fast(&copper_drilled)
+                        .difference_fast(&via_drills.union());
+                    if touched.0.is_empty() {
+                        cut
+                    } else {
+                        cut.difference_fast(&touched)
+                    }
+                },
                 text: pile.outlined_union(),
                 color: COPPER_COLOR.to_string(),
                 finish_look: COPPER_FINISH,
