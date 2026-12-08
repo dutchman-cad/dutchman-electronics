@@ -188,7 +188,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                 let name = std::str::from_utf8(e.name().as_ref())
                     .map_err(bad)?
                     .to_string();
-                let a = attrs(e)?;
+                let a = attrs(e, r.decoder())?;
                 if path.is_empty() {
                     if seen || name != "IPC-2581" {
                         return Err(bad("expected one IPC-2581 root"));
