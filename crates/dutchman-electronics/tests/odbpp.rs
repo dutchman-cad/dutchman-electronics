@@ -459,7 +459,8 @@ fn copper_is_in_the_manifest_overlays() -> Result<()> {
     let (ok, v, stderr) = read_json(&board("k10-one-zone"), &out_dir)?;
     assert!(ok, "{stderr}");
     let (areas, bounds) = overlay_box(&v, "Copper top")?;
-    assert_eq!(areas, 1);
+    // Two areas: the pour, and the via's 0.8 mm ring, which now lies in the pour's clearance.
+    assert_eq!(areas, 2);
     assert_box(bounds, [105.0, -125.0, 145.0, -105.0]);
     let _ = std::fs::remove_dir_all(&out_dir);
     Ok(())
