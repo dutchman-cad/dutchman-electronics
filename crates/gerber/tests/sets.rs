@@ -1298,8 +1298,16 @@ fn assert_no_bookkeeping_note(out: &ReadOutcome) {
 fn kicad_set_counts_nets_design_rules_and_materials_it_does_not_keep() {
     let out = read("kicad-all-features", "k10-all-features-job.gbrjob");
     // GND and SIG; the N/C marks are no net.
-    assert!(has_note(&out, Severity::Info, "2 net name(s) on the copper layers"));
-    assert!(has_note(&out, Severity::Info, "job file's 2 design rule entr"));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "2 net name(s) on the copper layers"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "job file's 2 design rule entr"
+    ));
     assert!(has_note(
         &out,
         Severity::Info,
@@ -1314,7 +1322,11 @@ fn a_set_without_nets_or_job_rules_has_no_such_note() {
     // Only N/C marks, and one design rule entry.
     let out = read("kicad-oval-drills", "k10-oval-drills-job.gbrjob");
     assert!(!has_note(&out, Severity::Info, "net name(s)"));
-    assert!(has_note(&out, Severity::Info, "job file's 1 design rule entr"));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "job file's 1 design rule entr"
+    ));
     assert_no_bookkeeping_note(&out);
     // Altium writes no nets and has no job file here.
     let out = read("altium-all-features", "all-features_Copper_Signal_Top.gbr");
@@ -1332,7 +1344,11 @@ fn with_more_nets(_name: &str, text: String) -> String {
 #[test]
 fn more_nets_are_counted_once_each() {
     let out = edited(with_more_nets);
-    assert!(has_note(&out, Severity::Info, "4 net name(s) on the copper layers"));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "4 net name(s) on the copper layers"
+    ));
 }
 
 fn with_job_flags(name: &str, text: String) -> String {
@@ -1393,8 +1409,16 @@ fn back_and_castellated_drills_are_read_as_holes_and_counted() {
     });
     let out = read_files("special", "k10-oval-drills-job.gbrjob", files);
     assert_eq!(pads(&out).len() + vias(&out).values().sum::<usize>(), 3);
-    assert!(has_note(&out, Severity::Info, "special.drl: 2 back-drill hole(s)"));
-    assert!(has_note(&out, Severity::Info, "special.drl: 1 castellated hole(s)"));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "special.drl: 2 back-drill hole(s)"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "special.drl: 1 castellated hole(s)"
+    ));
 }
 
 #[test]
@@ -1407,8 +1431,10 @@ fn drill_bookkeeping_adds_no_note() {
     });
     let out = read_files("plain", "k10-oval-drills-job.gbrjob", files);
     assert!(
-        !out.notes.iter().any(|n| n.message.contains("plain.drl")
-            && !n.message.starts_with("read the Gerber set")),
+        !out.notes
+            .iter()
+            .any(|n| n.message.contains("plain.drl")
+                && !n.message.starts_with("read the Gerber set")),
         "{:#?}",
         out.notes
     );
