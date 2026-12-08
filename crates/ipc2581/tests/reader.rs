@@ -747,6 +747,10 @@ fn unsupported_shape_is_counted() {
         .notes
         .iter()
         .any(|n| n.message == "2 unsupported pad shape (RECT_1) not read"));
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.message == "2 unsupported mask opening shape (RECT_1) not read"));
 }
 
 #[test]
@@ -981,7 +985,7 @@ fn silk_dictionary_and_text_extent() {
     let part = Ipc2581
         .read(include_bytes!("boards/k10-one-resistor.xml"))
         .unwrap();
-    assert!(part.board.graphics.iter().any(|g|matches!(g,Graphic::Line {owner:Some(owner),from,width,..} if owner=="R1" && (from.x-124.788333).abs()<0.001 && (from.y+115.579271).abs()<0.001 && (*width-0.15).abs()<0.001)));
+    assert!(part.board.graphics.iter().any(|g|matches!(g,Graphic::Line {owner:Some(owner),from,width,..} if owner=="R1" && (from.x-124.788333).abs()<0.001 && (from.y+115.579271).abs()<0.001 && (*width-0.158750).abs()<0.001)));
 }
 
 #[test]
@@ -1075,4 +1079,62 @@ fn measured_mask_centers_and_silk_triangle() {
         .unwrap()
         .board;
     assert!(b.graphics.iter().any(|g|matches!(g, Graphic::Path {contour,width,..} if (*width-0.15).abs()<0.001 && [(105.0,-120.0),(112.0,-120.0),(108.5,-126.0)].iter().all(|(x,y)|contour.segments.iter().any(|s|matches!(s,Segment::Line {from,..} if (from.x-x).abs()<0.001 && (from.y-y).abs()<0.001))))));
+}
+
+#[test]
+fn dictionary_arcs_follow_location() {
+    use board_model::Graphic;
+    let base = include_str!("boards/k10-silkscreen.xml");
+    let xml = base
+        .replace(
+            "<Circle diameter=\"4.0\">",
+            "<RectRound width=\"4.0\" height=\"4.0\" radius=\"1.0\">",
+        )
+        .replace("</Circle>", "</RectRound>");
+    // The circle dictionary is placed at the exported (135,-108) location.
+    let out = Ipc2581.read(xml.as_bytes()).unwrap();
+    assert!(out.board.graphics.iter().any(|g| matches!(g, Graphic::Path { contour, .. }
+        if contour.segments.iter().any(|s| matches!(s, Segment::Arc { center, radius, .. }
+            if (center.x - 136.0).abs() < 0.001 && (center.y + 107.0).abs() < 0.001 && (*radius - 1.0).abs() < 0.001)))));
+}
+
+#[test]
+fn missing_mask_side_is_unknown_and_nearby_openings_match() {
+    use board_model::CopperItem;
+    let base = include_str!("boards/k10-via-tenting-spans.xml");
+    let xml = base.replace(
+        "layerFunction=\"SOLDERMASK\" polarity=\"POSITIVE\" side=\"BOTTOM\"",
+        "layerFunction=\"COATINGNONCOND\" polarity=\"POSITIVE\" side=\"BOTTOM\"",
+    );
+    let out = Ipc2581.read(xml.as_bytes()).unwrap();
+    let vias: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|p| match p {
+            CopperItem::Via { tented, .. } => Some(tented),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(vias.len(), 7);
+    assert!(vias.iter().all(|t| t[1].is_none()));
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.message == "7 via tenting sides unavailable without a solder-mask layer"));
+    // Move only the mask locations, less than the stated 0.001 mm tolerance.
+    let (before, mask) = base
+        .split_once("<LayerFeature layerRef=\"F.Mask\">")
+        .unwrap();
+    let (mask, after) = mask.split_once("</LayerFeature>").unwrap();
+    let moved = mask.replace(
+        "<Location x=\"115.0\" y=\"-115.0\"/>",
+        "<Location x=\"115.0005\" y=\"-115.0\"/>",
+    );
+    let xml = format!("{before}<LayerFeature layerRef=\"F.Mask\">{moved}</LayerFeature>{after}");
+    let out = Ipc2581.read(xml.as_bytes()).unwrap();
+    assert!(out.board.copper.iter().any(|p| matches!(p, CopperItem::Via { at, tented, .. } if (at.x-115.0).abs()<0.001 && tented[0]==Some(false))));
+    let outside = xml.replace("115.0005", "115.0015");
+    let out = Ipc2581.read(outside.as_bytes()).unwrap();
+    assert!(out.board.copper.iter().any(|p| matches!(p, CopperItem::Via { at, tented, .. } if (at.x-115.0).abs()<0.001 && tented[0]==Some(true))));
 }

@@ -56,6 +56,8 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     let mut location = Point::default();
     let mut styles = BTreeMap::<String, (f64, bool)>::new();
     let mut mask_centers = std::collections::BTreeSet::new();
+    // Nine neighboring 0.001 mm cells bound each lookup to at most 576 candidates.
+    let mut mask_buckets = BTreeMap::<(bool, i64, i64), usize>::new();
     let mut unowned = 0usize;
     loop {
         let ev = r.read_event().map_err(bad)?;
@@ -168,25 +170,12 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         let id = get(&a, "id")?;
                         let contour = if let Some(c) = polygons.get(id) {
                             let mut c: Contour = c.clone();
-                            for s in &mut c.segments {
-                                if let Segment::Line { from, to } = s {
-                                    from.x += location.x;
-                                    from.y += location.y;
-                                    to.x += location.x;
-                                    to.y += location.y;
-                                }
-                            }
+                            move_contour(&mut c, location, 0.0);
                             c
-                        } else if let Some((PadShape::Round, d, _)) = shapes.get(id) {
-                            Contour {
-                                segments: vec![Segment::Arc {
-                                    center: location,
-                                    radius: d / 2.0,
-                                    start_deg: 0.0,
-                                    end_deg: 360.0,
-                                    clockwise: false,
-                                }],
-                            }
+                        } else if let Some((shape, x, y)) = shapes.get(id) {
+                            let mut contour = pad_outline(*shape, *x, *y, Point::default(), 0.0);
+                            move_contour(&mut contour, location, 0.0);
+                            contour
                         } else {
                             return Err(bad("unsupported graphic primitive"));
                         };
@@ -434,7 +423,19 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             .is_some_and(|l| l.kind != LayerKind::Copper);
         if noncopper {
             if let Some(side) = out.board.layers.get(layer).and_then(|l| l.side) {
-                mask_centers.insert((side == Side::Bottom, p.at.x.to_bits(), p.at.y.to_bits()));
+                let bucket = (side == Side::Bottom, cell(p.at.x), cell(p.at.y));
+                let count = mask_buckets.entry(bucket).or_default();
+                *count += 1;
+                if *count > 64 {
+                    return Err(bad("mask matching bucket limit"));
+                }
+                mask_centers.insert((
+                    bucket.0,
+                    bucket.1,
+                    bucket.2,
+                    p.at.x.to_bits(),
+                    p.at.y.to_bits(),
+                ));
             }
         }
         if p.owner.is_none() && !noncopper {
@@ -446,17 +447,20 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
         let key = (p.stack.clone(), p.at.x.to_bits(), p.at.y.to_bits());
         let hole = if noncopper { None } else { holes.get(&key) };
         if let Some(contour) = polygons.get(&p.shape) {
-            let turn = p.rotation.to_radians();
-            let transform = |q: Point| Point {
-                x: p.at.x + q.x * turn.cos() - q.y * turn.sin(),
-                y: p.at.y + q.x * turn.sin() + q.y * turn.cos(),
-            };
             let mut contour = contour.clone();
-            for segment in &mut contour.segments {
-                if let Segment::Line { from, to } = segment {
-                    *from = transform(*from);
-                    *to = transform(*to);
-                }
+            move_contour(&mut contour, p.at, p.rotation);
+            if noncopper {
+                out.board.mask_openings.push(MaskOpening {
+                    side: out
+                        .board
+                        .layers
+                        .get(layer)
+                        .and_then(|l| l.side)
+                        .ok_or_else(|| bad("mask side"))?,
+                    contour,
+                    holes: vec![],
+                });
+                continue;
             }
             out.board.copper.push(CopperItem::PolygonPad {
                 inner: Vec::new(),
@@ -474,10 +478,27 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
         }
         let Some((shape, x, y)) = shapes.get(&p.shape).cloned() else {
             *losses
-                .entry(format!("unsupported pad shape ({})", p.shape))
+                .entry(format!(
+                    "unsupported {} shape ({})",
+                    if noncopper { "mask opening" } else { "pad" },
+                    p.shape
+                ))
                 .or_default() += 1;
             continue;
         };
+        if noncopper {
+            out.board.mask_openings.push(MaskOpening {
+                side: out
+                    .board
+                    .layers
+                    .get(layer)
+                    .and_then(|l| l.side)
+                    .ok_or_else(|| bad("mask side"))?,
+                contour: pad_outline(shape, x, y, p.at, p.rotation),
+                holes: vec![],
+            });
+            continue;
+        }
         if !noncopper && stack.as_ref().is_some_and(|(_, s)| s == "VIA") {
             if !emitted.insert(key.clone()) {
                 continue;
@@ -563,19 +584,6 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             message: format!("{count} {kind} not read"),
         });
     }
-    let mut original = out.board.layers.clone();
-    for l in &mut original {
-        if l.kind == LayerKind::SolderMask {
-            l.kind = LayerKind::Copper;
-        }
-    }
-    map_pad_roles(
-        &mut out.board.copper,
-        &mut out.board.graphics,
-        &original,
-        &out.board.layers,
-        &mut out.notes,
-    )?;
     let mut silk = Vec::new();
     for g in std::mem::take(&mut out.board.graphics) {
         match g {
@@ -606,13 +614,45 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
         }
     }
     out.board.graphics = silk;
+    let has_mask = |side| {
+        out.board
+            .layers
+            .iter()
+            .any(|l| l.kind == LayerKind::SolderMask && l.side == Some(side))
+    };
+    let mask_sides = [(false, has_mask(Side::Top)), (true, has_mask(Side::Bottom))];
+    let mut unknown = 0usize;
     for item in &mut out.board.copper {
         if let CopperItem::Via { at, tented, .. } = item {
-            *tented = [
-                Some(!mask_centers.contains(&(false, at.x.to_bits(), at.y.to_bits()))),
-                Some(!mask_centers.contains(&(true, at.x.to_bits(), at.y.to_bits()))),
-            ];
+            for (state, (bottom, present)) in tented.iter_mut().zip(mask_sides) {
+                if !present {
+                    unknown += 1;
+                }
+                *state = present.then(|| {
+                    let (x, y) = (cell(at.x), cell(at.y));
+                    !(-1..=1).any(|dx| {
+                        (-1..=1).any(|dy| {
+                            mask_centers
+                                .range(
+                                    (bottom, x + dx, y + dy, 0, 0)
+                                        ..=(bottom, x + dx, y + dy, u64::MAX, u64::MAX),
+                                )
+                                .take(64)
+                                .any(|(_, _, _, px, py)| {
+                                    (f64::from_bits(*px) - at.x).hypot(f64::from_bits(*py) - at.y)
+                                        <= 0.001
+                                })
+                        })
+                    })
+                });
+            }
         }
+    }
+    if unknown > 0 {
+        out.notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!("{unknown} via tenting sides unavailable without a solder-mask layer"),
+        });
     }
     Ok(())
 }
@@ -779,4 +819,83 @@ fn emit_line(
         }
     }
     Ok(())
+}
+
+fn pad_outline(shape: PadShape, x: f64, y: f64, at: Point, turn: f64) -> Contour {
+    let r = match shape {
+        PadShape::Round | PadShape::Oval => x.min(y) / 2.0,
+        PadShape::Rectangle => 0.0,
+        PadShape::RoundedRectangle { radius_ratio } => x.min(y) * radius_ratio,
+    };
+    let (sin, cos) = turn.to_radians().sin_cos();
+    let place = |x: f64, y: f64| Point {
+        x: at.x + x * cos - y * sin,
+        y: at.y + x * sin + y * cos,
+    };
+    let (hx, hy) = (x / 2.0, y / 2.0);
+    let mut segments = Vec::new();
+    for (cx, cy, start) in [
+        (hx - r, hy - r, 0.0),
+        (-hx + r, hy - r, 90.0),
+        (-hx + r, -hy + r, 180.0),
+        (hx - r, -hy + r, 270.0),
+    ] {
+        let (s, c) = f64::to_radians(start).sin_cos();
+        let from = place(cx + r * c, cy + r * s);
+        let to = place(cx - r * s, cy + r * c);
+        if r > 0.0 {
+            segments.push(Segment::Arc {
+                center: place(cx, cy),
+                radius: r,
+                start_deg: start + turn,
+                end_deg: start + turn + 90.0,
+                clockwise: false,
+            });
+        }
+        // The next corner starts at the end of this straight side.
+        let next = match start as u16 {
+            0 => place(-hx + r, hy),
+            90 => place(-hx, -hy + r),
+            180 => place(hx - r, -hy),
+            _ => place(hx, hy - r),
+        };
+        let end = if r > 0.0 { to } else { from };
+        if (end.x - next.x).hypot(end.y - next.y) > 1e-12 {
+            segments.push(Segment::Line {
+                from: end,
+                to: next,
+            });
+        }
+    }
+    Contour { segments }
+}
+
+fn cell(value: f64) -> i64 {
+    (value / 0.001).floor() as i64
+}
+
+fn move_contour(contour: &mut Contour, at: Point, turn: f64) {
+    let (sin, cos) = turn.to_radians().sin_cos();
+    let place = |p: Point| Point {
+        x: at.x + p.x * cos - p.y * sin,
+        y: at.y + p.x * sin + p.y * cos,
+    };
+    for segment in &mut contour.segments {
+        match segment {
+            Segment::Line { from, to } => {
+                *from = place(*from);
+                *to = place(*to);
+            }
+            Segment::Arc {
+                center,
+                start_deg,
+                end_deg,
+                ..
+            } => {
+                *center = place(*center);
+                *start_deg += turn;
+                *end_deg += turn;
+            }
+        }
+    }
 }

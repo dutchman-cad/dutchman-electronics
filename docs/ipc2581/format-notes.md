@@ -180,3 +180,5 @@ F4 explicit mask openings are top (115,-115), (125,-115), bottom
 are tented on [both, both, neither, top, bottom, both, both]. F5 mask
 rectangles are top-only at (124.2,-115) and (125.8,-115). F7 has both-side
 openings at (120,-115), (125,-115), (130,-115), including the nonplated hole.
+
+F5 R1’s stroke begins at (124.788333, -115.579271), already in board coordinates. Its LINE_2 dictionary specifies 0.158750 mm, rather than the README’s nominal 0.15 mm; we retain the exported width. Mask pads are read directly as openings, independently of copper pad roles. A missing mask layer leaves that side’s via tenting unknown.
