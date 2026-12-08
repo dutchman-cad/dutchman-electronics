@@ -209,3 +209,39 @@ established. Plain copper text occurs on 16 in MicroMod. Element NAME/VALUE
 attributes use saved board positions; package >NAME/>VALUE use the part frame.
 Hidden display=off attributes are omitted. Unsupported layers and invalid legend
 items are counted by kind and layer, with a 200,000 expanded-work limit.
+
+
+## Stop mask and cream (step 7)
+
+We inspected the ten pinned SparkFun CC BY-SA 4.0 files again. All save
+mvStopFrame=1, mdSmdStop=0mil, mvCreamFrame=0, minimum/maximum cream frames
+0mil and srRoundness=0. Minimum and maximum stop frames are equal: 4mil
+(0.1016 mm) except LiPo Fuel Gauge, 2.5mil (0.0635 mm). These files cannot
+establish what dimension mvStopFrame multiplies: the equal clamp determines
+the result. We use that result with a counted Info assumption. Unequal bounds
+remain unmeasured and are noted rather than extrapolated. Negative frames and
+frames over 10 mm are rejected with a counted note.
+
+WS2812, Tiny AVR Programmer, OpenLog, Pro Micro and RedBot save a 20mil
+(0.508 mm) mlViaStopLimit; Qwiic Joystick, LiPo Fuel Gauge, MicroMod ESP32,
+Artemis and Edge save 25mil (0.635 mm). We interpret drills at or below it
+as covered, larger drills as open. This is a saved-rule interpretation,
+not an independently measured manufactured opening.
+
+Qwiic Joystick saves six pads with stop="no"; LiPo Fuel Gauge saves nine
+SMDs and Artemis one with stop="no". We cover these pads (both faces of
+through pads). Cream switches describe paste and receive a separate count;
+they do not change mask. No thermals, first or alwaysstop attributes occur
+on these pads.
+
+Stop artwork occurs as Artemis wires and a circle, Edge a circle, LiPo
+Fuel Gauge polygons and rectangles, MicroMod polygons on both faces,
+OpenLog and Pro Micro rectangles, and Qwiic Joystick circles and a polygon.
+We interpret 29 (tStop) and 30 (bStop) as openings, with the same package
+transform as copper, exchanging faces on mirrored parts. Wire widths are
+round-ended strokes; circles with zero width are discs, others rings;
+polygons include half their edge width beyond their boundary, as in step 6.
+A stroked shape gives several overlapping openings (its fill, and a
+round-ended stroke per edge); the drawing code unites openings, so we keep
+the pieces as they are, with exact arcs. Expansion work remains bounded. Layers 31/32 are cream artwork;
+we count them by shape and layer and do not draw them as mask.
