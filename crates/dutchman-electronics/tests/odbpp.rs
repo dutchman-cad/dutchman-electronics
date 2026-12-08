@@ -162,9 +162,7 @@ fn a_job_folder_is_read_into_a_board_package() -> Result<()> {
     // Nothing is left out silently: what is not read is counted in notes.
     let notes = notes_of(&v);
     assert!(
-        notes
-            .iter()
-            .any(|n| n.contains("components and nets are not read yet")),
+        notes.iter().any(|n| n.contains("nets are not read yet")),
         "{notes:?}"
     );
     // A board with content says how much.
@@ -448,5 +446,17 @@ fn copper_is_in_the_manifest_overlays() -> Result<()> {
     assert_eq!(areas, 1);
     assert_box(bounds, [105.0, -125.0, 145.0, -105.0]);
     let _ = std::fs::remove_dir_all(&out_dir);
+    Ok(())
+}
+
+#[test]
+fn parts_reach_the_package_manifest() -> Result<()> {
+    let out_dir = scratch("parts-out")?;
+    let (ok, v, stderr) = read_json(&board("k10-one-resistor"), &out_dir)?;
+    assert!(ok, "{stderr}");
+    let missing = v["missing_models"].as_array().expect("missing model list");
+    assert!(missing
+        .iter()
+        .any(|p| p["designator"] == "R1" && p["footprint"] == "test_R_0603"));
     Ok(())
 }

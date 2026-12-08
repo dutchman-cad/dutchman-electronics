@@ -281,3 +281,34 @@ documentation), the `eda/data` and netlist files that exist, the unused stack at
 unused keys and blocks of `misc/info` and `matrix/matrix`, and the copper records not read: via pads (drill
 layers), unknown symbols, negative polarity, arcs not `Y`, pad turns that are not a multiple of 90
 degrees, surfaces with an arc or open contour. A matrix with a layer of non-positive polarity gets a warning.
+
+## Parts (step 5)
+
+- `k10-one-resistor/steps/pcb/layers/comp_+_top/components` contains one `CMP`,
+  absent in `k10-empty-outline` (which has no components file). The fields after CMP
+  are package index, board X, board Y, angle, mirror marker, reference and footprint
+  name, followed by attributes. R1 reads `0 125 -115 0 N R1 test_R_0603`.
+  We keep the component footprint spelling; `eda/data` calls package 0 `R_0603`.
+- `PRP Value '10k'` supplies the value; empty quoted values occur in
+  `k10-model-placements/steps/pcb/layers/comp_+_top/components`. Datasheet and Description
+  properties are counted as unread. No population or height field has been established.
+- `k10-one-bottom-resistor/steps/pcb/layers/comp_+_bot/components` writes R1 at
+  (125,-115), angle 270, marker M. Top uses N. Negating the angle and normalizing
+  to [-180,180) gives the IPC-2581 placements. In `k10-model-placements`, bottom
+  U1/U2 write 270/90; top U3/U4 write 0/270. The resulting rotations are
+  90/-90/0/90 degrees. Bottom placements use the neutral model's Bottom side;
+  their pin coordinates are already in the board frame and are not mirrored again.
+- `TOP` fields are pin index, board X/Y, angle, mirror marker, net index, subnet
+  index and pin name (`k10-one-resistor/.../components`: two pins, indices 0/1).
+  Component indices are zero-based CMP order separately on each side: in
+  `k10-model-placements/.../comp_+_top/components`, U4 is 0 and U3 is 1;
+  bottom U1 is 0 and U2 is 1.
+- `k10-model-placements/steps/pcb/eda/data` links `SNT TOP T 0 0` to the following
+  `FID C 3 2`: top component 0 (U4), pin 0, layer 3 (`f.cu` in LYR order),
+  feature 2. `SNT TOP B` selects bottom component order. These match the TOP
+  coordinates and the copper feature coordinates in the same export. F5 and F6
+  likewise link both resistor pads. We use these explicit links, never proximity.
+- `PKG`, `PIN` and CT/OB/OS/OE/CE records in the same three exports describe
+  package and pin planar contours. We count these as unread geometry; no 3D body
+  or body height has been established. Pads without established links remain
+  unowned and are counted in a note.
