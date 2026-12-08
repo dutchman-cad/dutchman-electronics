@@ -2748,3 +2748,30 @@ fn ipc2581_copper_commands() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+#[cfg(feature = "ipc2581")]
+#[test]
+fn ipc2581_parts_command() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::InputFormat;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let board = root.join("crates/ipc2581/tests/boards/k10-model-placements.xml");
+    assert_eq!(
+        ipc2581::Ipc2581
+            .read(&std::fs::read(&board)?)?
+            .board
+            .components
+            .len(),
+        4
+    );
+    let out = std::env::temp_dir().join(format!("de-ipc-parts-{}", std::process::id()));
+    let (ok, reply) = run(&[
+        "read",
+        &board.to_string_lossy(),
+        "--out",
+        &out.to_string_lossy(),
+        "--json",
+    ])?;
+    assert!(ok, "{reply}");
+    let _ = std::fs::remove_dir_all(out);
+    Ok(())
+}

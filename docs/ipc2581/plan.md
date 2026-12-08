@@ -2,7 +2,7 @@
 
 We plan to read whole-board IPC-2581 exports into the neutral board model,
 starting with board shape and stack, then copper, drills and placed parts.
-Steps 1–4 are implemented for our eleven CC0 revision-C exports. Later
+Steps 1–5 are implemented for our eleven CC0 revision-C exports. Later
 steps remain planned; this is not general revision-C support.
 
 The [sources ledger](sources.md) explains why the standard and its schema are
@@ -96,7 +96,7 @@ this planning change. `F1.xml` and the other names stand for the recorded export
 4. **Drills/vias — implemented for round holes in the measured exports.** Read F3/F4/F7 holes, plating and spans; add controlled slot
    fixtures before supporting slots. `read F4.xml --out output --json` shows
    through, blind and buried holes without cutting through unrelated faces.
-5. **Parts at placements.** Join components, packages and measured BOM data;
+5. **Parts at placements — implemented for the measured exports.** Join components, packages and measured BOM data;
    F5/F6/F11 pin side, origin, rotation and pad ownership. `read F11.xml --out
    output --json` places four parts; missing bodies get notes. Add the BOM and
    DNP pairs described above before claiming those semantics.
