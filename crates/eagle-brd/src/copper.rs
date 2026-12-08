@@ -5,6 +5,7 @@ type PackageShape = (String, Attrs, Vec<Attrs>);
 const LIMIT: usize = 200_000;
 #[derive(Default)]
 pub(super) struct Saved {
+    models: Vec<Attrs>,
     library: String,
     package: String,
     net: String,
@@ -95,6 +96,13 @@ impl Saved {
             self.net = get(a, "name")?.into();
         }
         let used = match (tag, parent) {
+            ("package3d", Some("packages3d")) => {
+                self.models.push(a.clone());
+                true
+            }
+            ("packages3d", Some("library"))
+            | ("packageinstances", Some("package3d"))
+            | ("packageinstance", Some("packageinstances")) => true,
             ("vertex", Some("polygon")) if path.iter().any(|p| p == "package") => {
                 if let Some((_, _, vertices)) = self
                     .packages
@@ -189,6 +197,50 @@ impl Saved {
         rules: &Attrs,
         out: &mut ReadOutcome,
     ) -> Result<(), ReadError> {
+        // XML and capture limits bound both collections. URNs are identifiers, never paths.
+        let mut used = BTreeSet::new();
+        let mut cloud = 0usize;
+        let mut missing = 0usize;
+        let records: BTreeSet<_> = self
+            .models
+            .iter()
+            .filter_map(|record| record.get("urn").filter(|v| !v.is_empty()))
+            .collect();
+        for element in &self.elements {
+            if let Some(urn) = element.get("package3d_urn") {
+                if records.contains(urn) {
+                    used.insert(urn);
+                    cloud = cloud.saturating_add(1);
+                } else {
+                    missing = missing.saturating_add(1);
+                }
+            }
+        }
+        for (count, message) in [
+            (
+                cloud,
+                "parts link cloud-only 3D package identifiers: no model file or dimensions held in the board; no body fetched or resolved",
+            ),
+            (
+                missing,
+                "parts reference 3D packages not saved in the board; no body available",
+            ),
+            (
+                self.models
+                    .iter()
+                    .filter(|record| record.get("urn").is_none_or(|urn| !used.contains(urn)))
+                    .count(),
+                "saved 3D package records are unused; no body available",
+            ),
+        ] {
+            if count > 0 {
+                note(
+                    &mut out.notes,
+                    Severity::Dropped,
+                    format!("{count} {message}"),
+                );
+            }
+        }
         let mask = super::mask::Rules::new(rules, out);
         super::silk::draw(
             &self.plain,
@@ -199,7 +251,13 @@ impl Saved {
             out,
         )?;
         for (layer, count) in self.pours {
-            note(&mut out.notes,Severity::Dropped,format!("{count} unresolved polygon pours on layer {layer}: saved boundaries are not computed fills"));
+            note(
+                &mut out.notes,
+                Severity::Dropped,
+                format!(
+                    "{count} unresolved polygon pours on layer {layer}: saved boundaries are not computed fills"
+                ),
+            );
         }
         let mut omitted = BTreeMap::<String, usize>::new();
         let mut unreadable = 0usize;
@@ -270,7 +328,9 @@ impl Saved {
             note(
                 &mut out.notes,
                 Severity::Dropped,
-                format!("{unreadable} signal wires with no readable shape (a zero-length arc or a full-turn sweep)"),
+                format!(
+                    "{unreadable} signal wires with no readable shape (a zero-length arc or a full-turn sweep)"
+                ),
             );
         }
         for (id, count) in omitted {
@@ -354,10 +414,26 @@ impl Saved {
             }
         }
         for (count, severity, message) in [
-            (automatic, Severity::Info, "via diameters taken from outer annulus rules (missing or smaller saved diameter); inner/microvia rules not evaluated"),
-            (bad_vias, Severity::Dropped, "vias omitted: invalid dimensions, unavailable annulus rules, or reversed/out-of-stack extent"),
-            (shapes, Severity::Warning, "nonround via shapes approximated as round"),
-        ] { if count > 0 { note(&mut out.notes, severity, format!("{count} {message}")); } }
+            (
+                automatic,
+                Severity::Info,
+                "via diameters taken from outer annulus rules (missing or smaller saved diameter); inner/microvia rules not evaluated",
+            ),
+            (
+                bad_vias,
+                Severity::Dropped,
+                "vias omitted: invalid dimensions, unavailable annulus rules, or reversed/out-of-stack extent",
+            ),
+            (
+                shapes,
+                Severity::Warning,
+                "nonround via shapes approximated as round",
+            ),
+        ] {
+            if count > 0 {
+                note(&mut out.notes, severity, format!("{count} {message}"));
+            }
+        }
         let mut cream = 0usize;
         let mut expanded = 0usize;
         let mut assumed = 0usize;
@@ -398,7 +474,7 @@ impl Saved {
             for field in el.keys().filter(|k| {
                 !matches!(
                     k.as_str(),
-                    "name" | "library" | "package" | "value" | "x" | "y" | "rot"
+                    "name" | "library" | "package" | "value" | "x" | "y" | "rot" | "package3d_urn"
                 )
             }) {
                 *dropped
@@ -669,7 +745,13 @@ impl Saved {
             }
         }
         if assumed > 0 {
-            note(&mut out.notes,Severity::Info,format!("{assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated"));
+            note(
+                &mut out.notes,
+                Severity::Info,
+                format!(
+                    "{assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated"
+                ),
+            );
         }
         Ok(())
     }
