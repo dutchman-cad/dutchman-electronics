@@ -82,7 +82,7 @@ jobs:
           if-no-files-found: warn
 
   altium-bodies:
-    runs-on: ${{ (vars.FLYER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","flyer-de"]') || 'ubuntu-24.04' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
