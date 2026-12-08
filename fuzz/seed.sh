@@ -27,6 +27,10 @@ for f in "$root"/crates/kicad-pcb/tests/boards/*.kicad_pcb \
     put package_build "$f"
 done
 
+for f in "$root"/crates/tscircuit-json/tests/boards/*.json; do
+    put tscircuit_json "$f"
+done
+
 # Fonts: the TrueType files we ship for the social images (all open-licensed).
 mkdir -p "$here/corpus/truetype_text"
 for f in "$root"/assets/social/fonts/*.ttf; do
