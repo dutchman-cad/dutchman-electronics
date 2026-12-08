@@ -50,6 +50,22 @@ The file roles the reader accepts, compared without regard to case: `Copper`, `P
 
 A Gerber set may come as one ZIP. The command reads the archive itself (`crates/dutchman-electronics/src/zip.rs`), derived only from PKWARE's public ZIP specification, APPNOTE.TXT version 6.3.10. Its terms allow using it to write programs that read and write ZIP files and forbid copying or passing on the document, so we never commit it, copy none of its text and cite sections. Deflate data is inflated with the `miniz_oxide` crate (MIT, Zlib or Apache-2.0). Never from another ZIP reader's code. Details are in [docs/gerber-sources.md](docs/gerber-sources.md).
 
+### Tar and gzip archives
+
+We read tar and gzip framing in `crates/dutchman-electronics/src/tar.rs`. Sources are
+[RFC 1952](https://www.rfc-editor.org/rfc/rfc1952), section 2.3.1 (member header,
+optional fields, flags, CRC32 and ISIZE), and
+[RFC 1951](https://www.rfc-editor.org/rfc/rfc1951), section 3 (deflate, decoded by
+our existing miniz_oxide dependency). The openly published Open Group
+[pax utility specification](https://pubs.opengroup.org/onlinepubs/9699919799/utilities/pax.html),
+“ustar Interchange Format” and “pax Interchange Format,” describes the 512-byte
+headers, octal sizes, checksum, type flags, prefix paths and extended records.
+We use no other archive reader's code. Tests construct archives from bytes and
+our existing CC0 Gerber fixtures. GNU long-name records use the `././@LongLink`
+name and type `L`; they supply the next entry's path. Unsupported metadata and
+special file types receive notes. We never extract files to disk.
+
+
 ## Forbidden sources
 
 Reader code and format descriptions must not be derived from, and must not contain, any of these:
