@@ -1,0 +1,211 @@
+//! Layer evidence: the ten pinned SparkFun boards, documented in format-notes.md.
+use super::*;
+use copper::Attrs;
+type PackageKey = (String, String);
+type SavedObject = (String, Attrs, Option<PackageKey>);
+#[derive(Default)]
+pub(super) struct Inventory {
+    declared: BTreeMap<u8, Attrs>,
+    objects: Vec<SavedObject>,
+    elements: Vec<Attrs>,
+    library: String,
+    package: String,
+}
+impl Inventory {
+    pub(super) fn capture(&mut self, path: &[String], tag: &str, a: &Attrs) {
+        let parent = path.last().map(String::as_str);
+        if tag == "layer" && parent == Some("layers") {
+            if let Some(id) = a.get("number").and_then(|s| s.parse().ok()) {
+                self.declared.insert(id, a.clone());
+            }
+        }
+        if tag == "library" {
+            self.library = a.get("name").cloned().unwrap_or_default();
+        }
+        if tag == "package" {
+            self.package = a.get("name").cloned().unwrap_or_default();
+        }
+        if tag == "element" && parent == Some("elements") {
+            self.elements.push(a.clone());
+        }
+        if matches!(
+            tag,
+            "wire"
+                | "circle"
+                | "rectangle"
+                | "polygon"
+                | "text"
+                | "attribute"
+                | "smd"
+                | "pad"
+                | "via"
+        ) && matches!(parent, Some("plain" | "signal" | "package" | "element"))
+        {
+            let package =
+                (parent == Some("package")).then(|| (self.library.clone(), self.package.clone()));
+            self.objects.push((tag.into(), a.clone(), package));
+        }
+    }
+    pub(super) fn prepare(
+        self,
+        ids: &[u8],
+        mapping: &LayerMap,
+        out: &mut ReadOutcome,
+    ) -> Result<(Vec<u8>, Vec<LayerListing>), ReadError> {
+        let mut order = ids.to_vec();
+        for id in self.declared.keys() {
+            if !order.contains(id) {
+                order.push(*id);
+            }
+        }
+        for id in order.iter().skip(ids.len()) {
+            let a = self.declared.get(id).cloned().unwrap_or_default();
+            let side = side(*id);
+            let kind = match id {
+                1..=16 => LayerKind::Copper,
+                20 => LayerKind::Outline,
+                21 | 22 | 25..=28 => LayerKind::Silkscreen,
+                29 | 30 => LayerKind::SolderMask,
+                31 | 32 => LayerKind::Paste,
+                _ => LayerKind::Other,
+            };
+            out.board.layers.push(Layer {
+                name: a.get("name").cloned().unwrap_or_default(),
+                kind,
+                side,
+                position: None,
+                purpose: match id {
+                    25 | 26 => Some(LayerPurpose::Designator),
+                    27 | 28 => Some(LayerPurpose::Value),
+                    35 | 36 => Some(LayerPurpose::GluePoints),
+                    23 | 24 => Some(LayerPurpose::ComponentCenter),
+                    47 => Some(LayerPurpose::Dimensions),
+                    51 | 52 => Some(LayerPurpose::Assembly),
+                    _ => None,
+                },
+                pair: None,
+                counts: Some(LayerCounts::default()),
+            });
+        }
+        let mut counts = BTreeMap::<u8, LayerCounts>::new();
+        let mut work = 0usize;
+        let mut placements = BTreeMap::<(String, String), Vec<bool>>::new();
+        for e in &self.elements {
+            let key = (
+                e.get("library").cloned().unwrap_or_default(),
+                e.get("package").cloned().unwrap_or_default(),
+            );
+            placements
+                .entry(key)
+                .or_default()
+                .push(e.get("rot").is_some_and(|r| r.contains('M')));
+        }
+        for (tag, a, package) in &self.objects {
+            let mirrors: &[bool] = if let Some(key) = package {
+                placements.get(key).map(Vec::as_slice).unwrap_or_default()
+            } else {
+                &[false]
+            };
+            for mirror in mirrors {
+                work = work.saturating_add(1);
+                if work > 200_000 {
+                    return Err(invalid("expanded layer count limit exceeded"));
+                }
+                if a.get("display").is_some_and(|s| s == "off") {
+                    continue;
+                }
+                let targets: Vec<u8> = if tag == "via" {
+                    a.get("extent")
+                        .and_then(|s| s.split_once('-'))
+                        .and_then(|(a, b)| Some((a.parse::<u8>().ok()?, b.parse::<u8>().ok()?)))
+                        .map(|(a, b)| {
+                            ids.iter()
+                                .copied()
+                                .filter(|id| *id >= a && *id <= b)
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                } else if tag == "pad" {
+                    ids.to_vec()
+                } else {
+                    a.get("layer")
+                        .and_then(|s| s.parse::<u8>().ok())
+                        .map(|id| {
+                            vec![if *mirror {
+                                paired(id).unwrap_or(id)
+                            } else {
+                                id
+                            }]
+                        })
+                        .unwrap_or_default()
+                };
+                for id in targets {
+                    let c = counts.entry(id).or_default();
+                    let n = match tag.as_str() {
+                        "via" => &mut c.vias,
+                        "pad" | "smd" => &mut c.pads,
+                        "text" | "attribute" => &mut c.texts,
+                        "circle" => &mut c.arcs,
+                        "wire" if a.get("curve").is_some_and(|s| s != "0") => &mut c.arcs,
+                        "wire" => &mut c.lines,
+                        _ => &mut c.areas,
+                    };
+                    *n = n.saturating_add(1);
+                }
+            }
+        }
+        let mut listed = Vec::new();
+        for (i, id) in order.iter().enumerate() {
+            // The model pairs layers by index; the listing names the paired layer.
+            let pair = paired(*id).and_then(|p| order.iter().position(|n| *n == p));
+            if let Some(l) = out.board.layers.get_mut(i) {
+                l.pair = pair;
+                l.counts = Some(counts.get(id).copied().unwrap_or_default());
+            }
+        }
+        for id in self.declared.keys() {
+            let Some(i) = order.iter().position(|n| n == id) else {
+                continue;
+            };
+            let Some(l) = out.board.layers.get(i) else {
+                continue;
+            };
+            let a = self.declared.get(id).cloned().unwrap_or_default();
+            let drawn_as = match id {
+                1..=16 => DrawnAs::Copper(
+                    ids.iter()
+                        .position(|n| n == id)
+                        .map(|n| n.saturating_add(1)),
+                ),
+                20 => DrawnAs::Outline,
+                21 | 22 | 25..=28 => DrawnAs::Silkscreen(l.side),
+                29 => DrawnAs::Mask(Side::Top),
+                30 => DrawnAs::Mask(Side::Bottom),
+                _ => DrawnAs::LeftOut,
+            };
+            listed.push(LayerListing { name:l.name.clone(), drawn_as, side:l.side, kind:Some(format!("{} ({id})", a.get("name").cloned().unwrap_or_default())), pair:paired(*id).and_then(|p| self.declared.get(&p)).and_then(|a| a.get("name")).cloned(), user_name:None, purpose:l.purpose.clone(), role_source:Some(format!("number={id}; active={}; visible={}; omitted shapes receive counted unsupported-layer notes", a.get("active").map(String::as_str).unwrap_or("unsaved"), a.get("visible").map(String::as_str).unwrap_or("unsaved"))), counts:l.counts.unwrap_or_default() });
+        }
+        for (i, target) in mapping.resolve(&out.board.layers, &mut out.notes)? {
+            if let Some(l) = out.board.layers.get_mut(i) {
+                *l = target;
+            }
+        }
+        Ok((order, listed))
+    }
+}
+fn side(id: u8) -> Option<Side> {
+    match id {
+        1 | 21 | 23 | 25 | 27 | 29 | 31 | 33 | 35 | 37 | 39 | 41 | 51 => Some(Side::Top),
+        16 | 22 | 24 | 26 | 28 | 30 | 32 | 34 | 36 | 38 | 40 | 42 | 52 => Some(Side::Bottom),
+        _ => None,
+    }
+}
+pub(super) fn paired(id: u8) -> Option<u8> {
+    match id {
+        1..=16 => Some(17 - id),
+        21..=42 => Some(if id % 2 == 1 { id + 1 } else { id - 1 }),
+        51 => Some(52),
+        52 => Some(51),
+        _ => None,
+    }
+}

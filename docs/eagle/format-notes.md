@@ -245,3 +245,28 @@ A stroked shape gives several overlapping openings (its fill, and a
 round-ended stroke per edge); the drawing code unites openings, so we keep
 the pieces as they are, with exact arcs. Expansion work remains bounded. Layers 31/32 are cream artwork;
 we count them by shape and layer and do not draw them as mask.
+
+## Layer declarations and listing (step 8)
+
+We compared the saved `drawing/layers/layer` declarations in all ten pinned
+SparkFun boards (WS2812, Tiny AVR Programmer, OpenLog, Pro Micro, Qwiic Joystick,
+LiPo Fuel Gauge, RedBot, MicroMod ESP32, Artemis and Edge). Each declares the
+following numbers and names; a declaration alone does not prove fabrication use.
+
+| Numbers | Saved names and interpretation |
+|---|---|
+| 1–16 | Top, numbered Route layers (some renamed power nets), Bottom; only layerSetup members occupy the copper stack |
+| 17–20 | Pads, Vias, Unrouted, Dimension; aggregate pad/via metadata and unrouted artwork are omitted; Dimension defines the outline |
+| 21–28 | tPlace/bPlace, tOrigins/bOrigins, tNames/bNames, tValues/bValues; origins are omitted, placement and names/values are silkscreen |
+| 29–36 | tStop/bStop, tCream/bCream, tFinish/bFinish, tGlue/bGlue; stop is mask, cream is omitted paste, finish and glue are omitted metadata |
+| 37–44 | tTest/bTest, tKeepout/bKeepout, tRestrict/bRestrict, vRestrict, Drills; omitted test, restriction and drill documentation |
+| 45–52 | Holes, Milling, Measures, Document, Reference, dxf, tDocu/bDocu; omitted mechanical/documentation artwork |
+
+Odd/even face pairs 21–42 and 51/52 follow the t/b names above. Copper mirrors
+exchange 1/16, 2/15 and so on without activating unused copper. Other numbers
+retain their saved names with unknown roles; WS2812 and Edge, for example, declare
+150 Notes and many bitmap/user layers. Active/visible are saved metadata, not
+CAM inclusion switches. Counts count saved shape records, including unresolved
+polygon intentions, before geometry validation; package records expand at their
+placements. Vias count on active stack members between their extent endpoints
+(Artemis and Edge show blind spans); they never count on unused copper.

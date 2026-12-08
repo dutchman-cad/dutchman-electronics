@@ -230,8 +230,17 @@ fn layer_setup_sets_the_copper_stack() {
         <param name=\"mtIsolate\" value=\"1.5mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm\"/>\
         </designrules></board></drawing></eagle>";
     let r = Eagle.read(text.as_bytes()).unwrap();
-    let names: Vec<&str> = r.board.layers.iter().map(|l| l.name.as_str()).collect();
+    let names: Vec<&str> = board_model::copper_stack(&r.board.layers)
+        .iter()
+        .map(|l| l.name.as_str())
+        .collect();
     assert_eq!(names, ["Top", "Bottom"]);
+    // The declared but unstacked copper layer is still listed, outside the stack.
+    assert!(r
+        .board
+        .layers
+        .iter()
+        .any(|l| l.name == "Route2" && l.position.is_none()));
     assert!((r.board.thickness.unwrap() - 1.57).abs() < 0.001);
     assert!(r.notes.iter().any(|n| n.message.contains("layerSetup")));
 }

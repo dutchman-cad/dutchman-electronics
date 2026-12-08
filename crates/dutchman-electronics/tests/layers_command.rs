@@ -262,6 +262,7 @@ fn info_advertises_the_layers_command() -> Result<()> {
             "altium_pcbdoc",
             "kicad_pcb",
             "tscircuit_circuit_json",
+            "eagle_brd",
             "gerber_x2",
             "altium_prjpcb"
         ])
@@ -322,5 +323,35 @@ fn altium_body_layer_has_a_json_body_count() -> Result<()> {
         .find(|l| l["name"] == "Top 3D Body")
         .ok_or("no body layer")?;
     assert_eq!(row["counts"]["bodies"], 1);
+    Ok(())
+}
+
+#[test]
+fn eagle_public_boards_layers_as_json() -> Result<()> {
+    let Ok(dir) = std::env::var("DUTCHMAN_EAGLE_BOARDS") else {
+        eprintln!("DUTCHMAN_EAGLE_BOARDS unset; skipping public Eagle boards");
+        return Ok(());
+    };
+    for name in [
+        "Artemis",
+        "Edge",
+        "Lipo_Fuel_Gauge",
+        "MicroMod_Processor_Board-ESP32",
+        "OpenLog",
+        "Pro_Micro",
+        "Qwiic_Joystick",
+        "RedBot",
+        "Tiny-AVR-Programmer",
+        "WS2812_Breakout",
+    ] {
+        let file = std::path::Path::new(&dir).join(format!("{name}.brd"));
+        if !file.is_file() {
+            eprintln!("missing {}; skipping", file.display());
+            continue;
+        }
+        let (ok, value) = json(&["layers", file.to_str().ok_or("path")?, "--json"])?;
+        assert!(ok, "{value}");
+        assert!(!value["layers"].as_array().ok_or("layers")?.is_empty());
+    }
     Ok(())
 }

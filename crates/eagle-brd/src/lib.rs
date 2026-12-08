@@ -1,6 +1,8 @@
 //! Eagle XML outline and stack reader. Evidence: docs/eagle/format-notes.md.
 use board_model::*;
 mod copper;
+mod layers;
+mod mapping;
 mod mask;
 mod silk;
 use quick_xml::{events::Event, Reader};
@@ -63,6 +65,15 @@ impl InputFormat for Eagle {
         } else {
             Detection::No
         }
+    }
+    fn lists_layers(&self) -> bool {
+        true
+    }
+    fn layers(&self, bytes: &[u8]) -> Result<Vec<LayerListing>, ReadError> {
+        Ok(read_with_map(bytes, &LayerMap::default())?.1)
+    }
+    fn read_mapped(&self, bytes: &[u8], mapping: &LayerMap) -> Result<ReadOutcome, ReadError> {
+        Ok(read_with_map(bytes, mapping)?.0)
     }
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         read(bytes)
@@ -192,6 +203,12 @@ fn setup_layers(setup: &str) -> BTreeSet<u8> {
 }
 
 fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
+    Ok(read_with_map(bytes, &LayerMap::default())?.0)
+}
+fn read_with_map(
+    bytes: &[u8],
+    mapping: &LayerMap,
+) -> Result<(ReadOutcome, Vec<LayerListing>), ReadError> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(ReadError::TooLarge { bytes: bytes.len() });
     }
@@ -214,6 +231,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     let mut root_seen = false;
     let mut edges = Vec::new();
     let mut layers = BTreeMap::new();
+    let mut inventory = layers::Inventory::default();
     let mut active = BTreeSet::new();
     let mut duplicates = 0usize;
     let mut rules = BTreeMap::new();
@@ -250,6 +268,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                         .into_owned();
                     a.insert(k, v);
                 }
+                inventory.capture(&path, &name, &a);
                 let get = |k: &str| {
                     a.get(k)
                         .map(String::as_str)
@@ -568,6 +587,26 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         };
     }
     out.board.thickness = Some(thickness);
-    saved_copper.draw(&ids, &rules, &mut out)?;
-    Ok(out)
+    let (legend_ids, listed) = inventory.prepare(&ids, mapping, &mut out)?;
+    saved_copper.draw(&ids, &legend_ids, &rules, &mut out)?;
+    if !mapping.0.is_empty() {
+        let original = read(bytes)?;
+        mapping::apply(&mut out, &original.board.layers)?;
+    }
+    let mut repeats = BTreeMap::<String, usize>::new();
+    for n in &out.notes {
+        let count = repeats.entry(n.message.clone()).or_default();
+        *count = count.saturating_add(1);
+    }
+    let mut seen = BTreeSet::new();
+    out.notes.retain_mut(|n| {
+        if !seen.insert(n.message.clone()) {
+            return false;
+        }
+        if let Some(count) = repeats.get(&n.message).filter(|count| **count > 1) {
+            n.message = format!("{count} occurrences: {}", n.message);
+        }
+        true
+    });
+    Ok((out, listed))
 }

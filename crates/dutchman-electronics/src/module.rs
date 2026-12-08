@@ -300,6 +300,7 @@ mod tests {
             ("altium_pcbdoc", cfg!(feature = "altium")),
             ("kicad_pcb", cfg!(feature = "kicad")),
             ("tscircuit_circuit_json", cfg!(feature = "tscircuit")),
+            ("eagle_brd", cfg!(feature = "eagle")),
             ("gerber_x2", cfg!(feature = "gerber")),
             ("altium_prjpcb", cfg!(feature = "altium")),
         ]
