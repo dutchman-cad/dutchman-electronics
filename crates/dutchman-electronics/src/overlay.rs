@@ -2598,14 +2598,14 @@ fn overlays_with_system_fonts_and_budget(
     // A failure inside the polygon library must not take the whole package down with it.
     let built = catch_unwind(AssertUnwindSafe(|| {
         let all_drilled = holes.union();
+        let board_cutouts = cutouts.union();
         let copper_drilled = if kicad || fabrication {
             copper_holes.union()
         } else {
             all_drilled.clone()
-        };
-        let face = outline
-            .as_ref()
-            .map(|o| o.difference_fast(&cutouts.union()));
+        }
+        .union_fast(&board_cutouts);
+        let face = outline.as_ref().map(|o| o.difference_fast(&board_cutouts));
         let process_side = |side: &'static str, f: &SideFaces, sign: f64| {
             let mut built = Vec::new();
             let mut slivers = Vec::new();
@@ -2723,7 +2723,7 @@ fn overlays_with_system_fonts_and_budget(
                         .unwrap_or_else(|| MultiPolygon::new(Vec::new())),
                 )
             } else {
-                drilled.clone()
+                drilled.union_fast(&board_cutouts)
             };
             let copper_all = f
                 .masked
