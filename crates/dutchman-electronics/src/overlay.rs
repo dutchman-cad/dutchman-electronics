@@ -747,11 +747,11 @@ impl Pile {
                             .is_some_and(|(_, p)| p.intersects(&polygon))
                     })
             });
-            let shape = MultiPolygon::new(vec![polygon]);
             let touches_exact_ring = self
                 .exact_rings
                 .iter()
                 .any(|ring| ring.intersects(&polygon));
+            let shape = MultiPolygon::new(vec![polygon]);
             if touches_stroke && !touches_exact_ring {
                 written.extend(step_outline::step_outline(&shape, false, drills, geometry).0);
             } else {

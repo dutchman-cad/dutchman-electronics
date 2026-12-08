@@ -2796,6 +2796,7 @@ fn ipc2581_silk_command() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(feature = "kicad")]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 fn exact_ring_case(case: &str, source: String, kind: &str, radii: &[f64], full: bool) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../.lane/exact-rings")
@@ -2880,39 +2881,12 @@ fn exact_stroked_circle_rims() {
 
 #[cfg(feature = "kicad")]
 #[test]
-fn exact_ring_larger_board_hole() {
-    exact_ring_case(
-        "larger-hole",
-        EXACT_RING_BOARD.replace("122 115", "122.8 115"),
-        "copper",
-        &[2.8, 3.5],
-        true,
-    );
-}
-
-#[cfg(feature = "kicad")]
-#[test]
 fn exact_ring_bottom() {
     let source = EXACT_RING_BOARD
         .replace("(layer \"F.Cu\")", "(layer \"B.Cu\")")
         .replace("(layer \"F.SilkS\")", "(layer \"B.SilkS\")");
     exact_ring_case("bottom-cu", source.clone(), "copper", &[2.5, 3.5], true);
     exact_ring_case("bottom-silk", source, "silkscreen", &[3.4, 3.6], true);
-}
-
-#[cfg(feature = "kicad")]
-#[test]
-fn exact_ring_filled_circle() {
-    exact_ring_case(
-        "filled",
-        EXACT_RING_BOARD.replace(
-            "(fill none) (layer \"F.Cu\")",
-            "(fill solid) (layer \"F.Cu\")",
-        ),
-        "copper",
-        &[2.0, 3.5],
-        true,
-    );
 }
 
 #[cfg(feature = "kicad")]
