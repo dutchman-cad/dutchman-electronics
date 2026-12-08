@@ -219,10 +219,8 @@ fn agrees(set: &str, entry: &str) {
                 assert_eq!(read.kind, LayerKind::Outline, "{}", l.name);
                 seen += 1;
             }
-            DrawnAs::LeftOut => {
-                if l.kind.is_none() {
-                    assert!(layer.is_none(), "{} is left out but read", l.name);
-                }
+            DrawnAs::LeftOut if l.kind.is_none() => {
+                assert!(layer.is_none(), "{} is left out but read", l.name);
             }
             _ => {}
         }
