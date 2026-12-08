@@ -2398,3 +2398,16 @@ fn outside_drills_do_not_become_castellations_when_subtraction_is_unchanged() {
         check_topology(&out.text);
     }
 }
+
+#[test]
+fn sizes_too_large_to_square_are_refused() {
+    // A length that overflows when squared would write `inf` into the file.
+    let mut b = board(rect(0.0, 0.0, 10.0, 10.0), vec![], vec![]);
+    b.thickness = Some(1e300);
+    assert!(write(&b, "t").is_err());
+    let b = board(rect(0.0, 0.0, f64::MAX, 10.0), vec![], vec![]);
+    assert!(write(&b, "t").is_err());
+    assert!(prism(&rect(0.0, 0.0, 10.0, 10.0), 0.0, 1e300, "p").is_err());
+    let ok = board(rect(-1e5, -1e5, 1e5, 1e5), vec![], vec![]);
+    assert!(write(&ok, "t").is_ok());
+}
