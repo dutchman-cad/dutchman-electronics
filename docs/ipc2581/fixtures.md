@@ -29,6 +29,7 @@ sides, layer spans, designators and text must match exactly.
 | F9: text/silk | `k10-silkscreen.kicad_pcb` | Top line (5,5)–(15,5), width 0.15; arc radius 3 about (20,8), width 0.2; circle (35,8), radius 2, width 0.15; triangle (5,20),(12,20),(8.5,26); HELLO at (30,22), height 1.5, stroke 0.2, centered, 0°. |
 | F10: physical stack | `k10-four-layer-stackup.kicad_pcb` | 50 × 30; F.Cu/In1.Cu/In2.Cu/B.Cu. Top-to-bottom thicknesses: mask 0.01, copper 0.035, FR4 prepreg 0.2, copper 0.0175, FR4 core 1.075, copper 0.0175, FR4 prepreg 0.2, copper 0.035, mask 0.01; total 1.6. Silk/paste add no thickness. |
 | F11: placement transforms | `k10-model-placements.kicad_pcb` | U1 bottom (12,15) 90°, U2 bottom (25,15) -90°, U3 top (38,15) 0°, U4 top (38,25) 90°. Pad pairs: U1 (11.5,17)/(13.5,14); U2 (25.5,13)/(23.5,16); U3 (36,15.5)/(39,13.5); U4 (38.5,27)/(36.5,24). Pad sizes 1 × 1 and 1.5 × 0.8. Model offsets/rotations and reference translations are in model-placements.README.txt; measure whether exports retain any bodies before planning their decoding. |
+| F12: resolvable models | `k10-model-placements-library.kicad_pcb` (in `crates/ipc2581/tests/boards/sources/`) | F11 with each part's model set to KiCad's library `R_0603_1608Metric.step`, so every body resolves; everything else as F11. |
 
 F1–F10 are small focused boards. F11 adds independent top/bottom rotated
 placements so a symmetric resistor cannot hide a mirroring error. We compare
