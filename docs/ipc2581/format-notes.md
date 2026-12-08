@@ -46,12 +46,10 @@ keeps its declared purpose in lowercase. Only copper has stack positions.
 Copper follows stack sequence rather than alphabetical layer names.
 
 Omitted elements are counted by design category, including descendants, not
-as an asserted number of physical objects: material properties (F1/F10),
-copper features (F3/F8), pads and padstacks (F4/F7), holes (F3/F4), parts and
-packages and BOM/sourcing references (F5/F6/F11), drawing and mask features
-(F9/F7), reusable graphic definitions (F1/F2), and design metadata (F1).
-Set net attributes in F3/F5/F7 are counted as omitted net assignments.
-Unknown elements produce one counted note containing all their names.
+as an asserted number of physical objects. Read copper and round drills do not
+produce blanket omissions. Parts/packages, BOM/sourcing, drawing/mask features,
+material properties and electrical grouping remain counted. Unknown elements
+produce a counted note containing their names.
 
 The following bookkeeping was inspected in F1 and compared with F2/F10:
 
@@ -76,3 +74,60 @@ The following bookkeeping was inspected in F1 and compared with F2/F10:
 
 No external resource is loaded. These observations establish support for our
 exports, not general revision-C compliance.
+
+## Initial copper and drill observations
+
+We observe F3 (`k10-one-track-arc-via.xml`) copper `Line` and `Arc`
+coordinates in the same board frame as the profile. Their nested `LineDesc`
+gives width; its ends are ROUND. The clockwise arc reverses its endpoints
+when mapped to the neutral counterclockwise track arc.
+
+F3 and F4 (`k10-via-tenting-spans.xml`) repeat via pads on copper layers,
+while one drill-layer Hole supplies the drill. Set geometry names the padstack;
+Layer Span names its endpoints. We join by padstack and exact exported center.
+F7 (`k10-one-thru-hole-pads.xml`) distinguishes PLATED and NONPLATED holes.
+Its standard dictionary has Circle and Oval sizes; F5/F6/F11 standard
+RectCenter entries give the rectangular pad sizes. LayerFeature pads carry
+board-space locations and optional Xform rotation separately from packages.
+
+F8 (`k10-one-zone.xml`) has saved fill under Contour/Polygon. The via
+clearance is connected to the outer perimeter by a narrow slit in that saved
+polygon; it is not a separate Cutout. We preserve that polygon instead of
+substituting the rectangular zone boundary or inventing a circular cutout.
+We leave tenting unknown pending mask interpretation. Dictionary polygon pads retain the exported straight segments; no arc is fitted to tessellation.
+
+## Reference validation follow-up
+
+F1 indexes declared layers with Content/LayerRef name; F3/F4 refer to drill
+and copper layers with LayerFeature layerRef and Span fromLayer/toLayer.
+F5/F7 use separate EntryStandard and EntryUser id namespaces, with
+StandardPrimitiveRef/UserPrimitiveRef id uses, and Pad padstackDefRef names
+PadStackDef name. We now validate these uses throughout the document, including
+packages and graphics that are not yet emitted. Duplicate definitions in a
+namespace and missing targets are errors naming the id. Validation collects
+bounded definitions and uses before resolving them; forward ordering therefore
+works without a second interpretation of the XML. A bounded dependency graph
+rejects cycles without recursive calls. Cycle and forward-order tests are
+synthetic hostile-input variations of our CC0 exports, not evidence that an
+export uses nested primitive definitions. Via span order is checked against the
+physical copper order established by F4's stack.
+
+## Final copper acceptance observations
+
+All eleven dictionaries were inspected. F2 and F9 contain UPOLY_1, a
+UserSpecial/Contour/Polygon with PolyBegin and PolyStepSegment records. These
+are straight closed contours; none contains a polygon arc record. Pad uses of
+this representation become PolygonPad contours transformed by location and
+rotation. No unobserved polygon-arc syntax is inferred.
+
+F7 plated holes join to pads at (120,-115) and (125,-115), on both copper
+faces. The free nonplated 2 mm hole is at (130,-115). F8's SIG via is at
+(125,-115); saved fill remains inside (105,-125)–(145,-105). Its clearance
+vertices approximate radius 0.9 mm within 0.005 mm, the acceptance tolerance
+for this exported tessellation (not a general format precision).
+
+Read copper, padstack and round-hole records no longer generate blanket loss
+notes. Loss counts name unsupported elements or shapes; nonzero plus/minus
+tolerances are counted separately. Electrical grouping remains a loss even
+where track and arc net names are retained. Counts describe exported records,
+not necessarily distinct physical objects.

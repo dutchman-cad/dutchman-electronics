@@ -2,7 +2,7 @@
 
 We plan to read whole-board IPC-2581 exports into the neutral board model,
 starting with board shape and stack, then copper, drills and placed parts.
-Steps 1 and 2 are implemented for our eleven CC0 revision-C exports. Later
+Steps 1–4 are implemented for our eleven CC0 revision-C exports. Later
 steps remain planned; this is not general revision-C support.
 
 The [sources ledger](sources.md) explains why the standard and its schema are
@@ -90,10 +90,10 @@ this planning change. `F1.xml` and the other names stand for the recorded export
    stack; `dutchman-electronics read F2.xml --out output --json` produces a board
    with the measured rounded corner and three cutouts. F10 tests compare every
    measured layer thickness, not just the total.
-3. **Copper.** Read F3/F5/F7/F8 tracks, arcs, pad shapes and saved fill, with
+3. **Copper — implemented for the measured exports.** Read F3/F5/F7/F8 tracks, arcs, pad shapes and saved fill, with
    bounded shape-reference resolution. `read F8.xml --out output --json` produces
-   the pour with its measured clearance. Drills still omitted receive notes.
-4. **Drills/vias.** Read F3/F4/F7 holes, plating and spans; add controlled slot
+   the pour with its measured clearance. Unsupported shapes receive named notes.
+4. **Drills/vias — implemented for round holes in the measured exports.** Read F3/F4/F7 holes, plating and spans; add controlled slot
    fixtures before supporting slots. `read F4.xml --out output --json` shows
    through, blind and buried holes without cutting through unrelated faces.
 5. **Parts at placements.** Join components, packages and measured BOM data;
@@ -119,3 +119,5 @@ We broaden revision and exporter coverage only after independent export pairs
 show what differs. Later Altium exports use our original boards and the same
 measurement and terms rules. A successful KiCad export is not proof of full
 IPC-2581 revision compliance.
+
+Final-pass coverage adds polygon dictionary geometry, detailed omission notes, F7/F8 assertions and command acceptance tests. Validation of these changes is pending the checks recorded in the pull request.

@@ -297,3 +297,476 @@ fn too_many_exact_edges_are_refused_quickly() {
     assert!(Ipc2581.read(edited.as_bytes()).is_err());
     assert!(start.elapsed() < std::time::Duration::from_secs(10));
 }
+
+#[test]
+fn copper_and_drilled_via() {
+    use board_model::CopperItem;
+    let b = Ipc2581
+        .read(include_bytes!("boards/k10-one-track-arc-via.xml"))
+        .unwrap()
+        .board;
+    assert_eq!(b.copper.len(), 4);
+    assert!(b.copper.iter().any(|c| matches!(c, CopperItem::Via { at, diameter, drill, .. }
+        if (at.x-140.0).abs()<0.001 && (at.y+120.0).abs()<0.001 && (*diameter-0.8).abs()<0.001 && (*drill-0.4).abs()<0.001)));
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::TrackArc { radius, width, .. }
+        if (*radius-5.0).abs()<0.001 && (*width-0.3).abs()<0.001)));
+}
+
+#[test]
+fn invalid_pad_sizes_and_references() {
+    let source = std::str::from_utf8(include_bytes!("boards/k10-one-resistor.xml")).unwrap();
+    for size in ["0", "-1", "10001"] {
+        let changed = source.replace("width=\"0.90\"", &format!("width=\"{size}\""));
+        assert!(Ipc2581.read(changed.as_bytes()).is_err());
+    }
+    let changed = source.replace(
+        "padstackDefRef=\"PADSTACK_1\"",
+        "padstackDefRef=\"missing\"",
+    );
+    assert!(Ipc2581.read(changed.as_bytes()).is_err());
+}
+
+#[test]
+fn via_spans_and_pad_sides() {
+    use board_model::CopperItem;
+    let b = Ipc2581
+        .read(include_bytes!("boards/k10-via-tenting-spans.xml"))
+        .unwrap()
+        .board;
+    assert_eq!(
+        b.copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::Via { .. }))
+            .count(),
+        7
+    );
+    for (x, first, last) in [(130.0, "F.Cu", "In1.Cu"), (135.0, "In1.Cu", "In2.Cu")] {
+        assert!(b.copper.iter().any(|c| match c {
+            CopperItem::Via {
+                at,
+                layers: Some((a, z)),
+                ..
+            } if (at.x - x).abs() < 0.001 =>
+                b.layers[*a].name == first && b.layers[*z].name == last,
+            _ => false,
+        }));
+    }
+    for (bytes, side, count) in [
+        (
+            include_bytes!("boards/k10-one-resistor.xml").as_slice(),
+            board_model::Side::Top,
+            2,
+        ),
+        (
+            include_bytes!("boards/k10-one-bottom-resistor.xml").as_slice(),
+            board_model::Side::Bottom,
+            2,
+        ),
+    ] {
+        let b = Ipc2581.read(bytes).unwrap().board;
+        assert_eq!(
+            b.copper
+                .iter()
+                .filter(
+                    |c| matches!(c,CopperItem::Pad{layer,..} if b.layers[*layer].side==Some(side))
+                )
+                .count(),
+            count
+        );
+    }
+}
+
+#[test]
+fn validates_references_outside_copper_and_forward_graphs() {
+    let base = include_str!("boards/k10-empty-outline.xml");
+    for (extra, missing) in [
+        ("<Pad padstackDefRef='missing-stack'/>", "missing-stack"),
+        ("<LayerFeature layerRef='missing-layer'/>", "missing-layer"),
+        (
+            "<StandardPrimitiveRef id='missing-shape'/>",
+            "missing-shape",
+        ),
+        ("<UserPrimitiveRef id='missing-user'/>", "missing-user"),
+    ] {
+        let xml = base.replace("<CadData>", &format!("<CadData>{extra}"));
+        assert!(Ipc2581
+            .read(xml.as_bytes())
+            .unwrap_err()
+            .to_string()
+            .contains(missing));
+    }
+    for extra in [
+        "<DictionaryStandard><EntryStandard id='a'><StandardPrimitiveRef id='a'/></EntryStandard></DictionaryStandard>",
+        "<DictionaryUser><EntryUser id='a'><UserPrimitiveRef id='b'/></EntryUser><EntryUser id='b'><UserPrimitiveRef id='a'/></EntryUser></DictionaryUser>",
+        "<DictionaryStandard><EntryStandard id='a'/><EntryStandard id='a'/></DictionaryStandard>",
+    ] {
+        let xml = base.replace("<CadData>", &format!("<CadData>{extra}"));
+        assert!(Ipc2581.read(xml.as_bytes()).is_err());
+    }
+    let extra = "<DictionaryStandard><EntryStandard id='forward'><StandardPrimitiveRef id='later'/></EntryStandard><EntryStandard id='later'><Circle diameter='1'/></EntryStandard></DictionaryStandard>";
+    assert!(Ipc2581
+        .read(
+            base.replace("<CadData>", &format!("<CadData>{extra}"))
+                .as_bytes()
+        )
+        .is_ok());
+}
+
+#[test]
+fn measured_copper_coordinates() {
+    use board_model::CopperItem;
+    let board = Ipc2581
+        .read(include_bytes!("boards/k10-one-track-arc-via.xml"))
+        .unwrap()
+        .board;
+    for (name, a, b, width) in [
+        ("F.Cu", (110., -110.), (120., -110.), 0.5),
+        ("B.Cu", (110., -120.), (130., -120.), 0.4),
+    ] {
+        assert!(board.copper.iter().any(|c| match c {
+            CopperItem::Track {
+                layer,
+                from,
+                to,
+                width: w,
+                ..
+            } =>
+                board.layers[*layer].name == name
+                    && (from.x - a.0).abs() < 0.001
+                    && (from.y - a.1).abs() < 0.001
+                    && (to.x - b.0).abs() < 0.001
+                    && (to.y - b.1).abs() < 0.001
+                    && (*w - width).abs() < 0.001,
+            _ => false,
+        }));
+    }
+    assert!(board.copper.iter().any(|c| match c {
+        CopperItem::TrackArc {
+            layer,
+            center,
+            radius,
+            start_deg,
+            end_deg,
+            width,
+            ..
+        } => {
+            assert_eq!(board.layers[*layer].name, "F.Cu");
+            close(center.x, 130.);
+            close(center.y, -115.);
+            close(*radius, 5.);
+            close(*start_deg, 0.);
+            close(*end_deg, 90.);
+            close(*width, 0.3);
+            true
+        }
+        _ => false,
+    }));
+    assert!(board.copper.iter().any(|c| matches!(c, CopperItem::Via {layers: Some((a,b)), tented, ..} if board.layers[*a].name=="F.Cu" && board.layers[*b].name=="B.Cu" && *tented==[None;2])));
+}
+
+#[test]
+fn every_measured_via_is_emitted_once() {
+    use board_model::CopperItem;
+    let board = Ipc2581
+        .read(include_bytes!("boards/k10-via-tenting-spans.xml"))
+        .unwrap()
+        .board;
+    assert_eq!(board.copper.len(), 7);
+    for n in 1..=7 {
+        let x = 100. + f64::from(n) * 5.;
+        let vias: Vec<_> = board
+            .copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::Via {at,..} if (at.x-x).abs()<0.001))
+            .collect();
+        assert_eq!(vias.len(), 1);
+        if let CopperItem::Via {
+            at,
+            diameter,
+            drill,
+            layers,
+            tented,
+            ..
+        } = vias[0]
+        {
+            close(at.y, -115.);
+            close(*diameter, 0.8);
+            close(*drill, 0.4);
+            assert_eq!(*tented, [None; 2]);
+            let (a, b) = layers.unwrap();
+            let expected = match n {
+                6 => ("F.Cu", "In1.Cu"),
+                7 => ("In1.Cu", "In2.Cu"),
+                _ => ("F.Cu", "B.Cu"),
+            };
+            assert_eq!(
+                (board.layers[a].name.as_str(), board.layers[b].name.as_str()),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn measured_smd_pads_and_placement_counts() {
+    use board_model::{CopperItem, PadShape};
+    for (bytes, side, positions, rotation) in [
+        (
+            include_bytes!("boards/k10-one-resistor.xml").as_slice(),
+            board_model::Side::Top,
+            [(124.2, -115.), (125.8, -115.)],
+            0.,
+        ),
+        (
+            include_bytes!("boards/k10-one-bottom-resistor.xml").as_slice(),
+            board_model::Side::Bottom,
+            [(125., -115.8), (125., -114.2)],
+            90.,
+        ),
+    ] {
+        let b = Ipc2581.read(bytes).unwrap().board;
+        assert_eq!(b.copper.len(), 2);
+        for (x, y) in positions {
+            let pad = b.copper.iter().find(|c| matches!(c,CopperItem::Pad{at,..} if (at.x-x).abs()<0.001 && (at.y-y).abs()<0.001)).unwrap();
+            if let CopperItem::Pad {
+                layer,
+                shape,
+                size_x,
+                size_y,
+                rotation_deg,
+                hole,
+                ..
+            } = pad
+            {
+                assert_eq!(b.layers[*layer].side, Some(side));
+                assert_eq!(*shape, PadShape::Rectangle);
+                close(*size_x, 0.9);
+                close(*size_y, 0.95);
+                close(*rotation_deg, rotation);
+                assert!(hole.is_none());
+            }
+        }
+    }
+    let b = Ipc2581
+        .read(include_bytes!("boards/k10-model-placements.xml"))
+        .unwrap()
+        .board;
+    assert_eq!(b.copper.len(), 8);
+    for side in [board_model::Side::Top, board_model::Side::Bottom] {
+        assert_eq!(
+            b.copper
+                .iter()
+                .filter(
+                    |c| matches!(c,CopperItem::Pad{layer,..} if b.layers[*layer].side==Some(side))
+                )
+                .count(),
+            4
+        );
+    }
+}
+
+#[test]
+fn through_pads_and_saved_fill() {
+    use board_model::{CopperItem, Hole, PadShape};
+    let b = Ipc2581
+        .read(include_bytes!("boards/k10-one-thru-hole-pads.xml"))
+        .unwrap()
+        .board;
+    assert_eq!(b.copper.len(), 5);
+    for layer in b
+        .layers
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.kind == LayerKind::Copper)
+        .map(|(i, _)| i)
+    {
+        for (x, shape, sx, sy, drill) in [
+            (120., PadShape::Round, 1.8, 1.8, 1.),
+            (125., PadShape::Oval, 2., 1.4, 0.8),
+        ] {
+            let pads: Vec<_> = b.copper.iter().filter(|c| matches!(c, CopperItem::Pad {layer: l, at, ..} if *l == layer && (at.x-x).abs()<0.001)).collect();
+            assert_eq!(pads.len(), 1);
+            if let CopperItem::Pad {
+                at,
+                shape: s,
+                size_x,
+                size_y,
+                hole: Some(Hole::Round { diameter }),
+                plated,
+                ..
+            } = pads[0]
+            {
+                close(at.y, -115.);
+                assert_eq!(*s, shape);
+                close(*size_x, sx);
+                close(*size_y, sy);
+                close(*diameter, drill);
+                assert!(*plated);
+            } else {
+                panic!("missing drilled pad");
+            }
+        }
+    }
+    assert_eq!(b.copper.iter().filter(|c| matches!(c, CopperItem::Pad {at, size_x, size_y, hole: Some(Hole::Round {diameter}), plated: false, ..} if (at.x-130.).abs()<0.001 && (at.y+115.).abs()<0.001 && (*size_x-2.).abs()<0.001 && (*size_y-2.).abs()<0.001 && (*diameter-2.).abs()<0.001)).count(), 1);
+    let b = Ipc2581
+        .read(include_bytes!("boards/k10-one-zone.xml"))
+        .unwrap()
+        .board;
+    assert_eq!(b.copper.len(), 2);
+    let contour = b
+        .copper
+        .iter()
+        .find_map(|c| {
+            if let CopperItem::Region { layer, contour, .. } = c {
+                assert_eq!(b.layers[*layer].name, "F.Cu");
+                Some(contour)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let mut clearance = 0;
+    for s in &contour.segments {
+        if let Segment::Line { from, .. } = s {
+            assert!((105.0..=145.0).contains(&from.x));
+            assert!((-125.0..=-105.0).contains(&from.y));
+            let radius = (from.x - 125.).hypot(from.y + 115.);
+            if radius < 1. {
+                assert!((radius - 0.9).abs() < 0.005);
+                clearance += 1;
+            }
+        }
+    }
+    assert!(clearance > 20);
+    assert!(b.copper.iter().any(|c| matches!(c, CopperItem::Via {at, diameter, drill, ..} if (at.x-125.).abs()<0.001 && (at.y+115.).abs()<0.001 && (*diameter-0.8).abs()<0.001 && (*drill-0.4).abs()<0.001)));
+}
+
+#[test]
+fn honest_copper_notes() {
+    for bytes in [
+        include_bytes!("boards/k10-one-track-arc-via.xml").as_slice(),
+        include_bytes!("boards/k10-via-tenting-spans.xml").as_slice(),
+        include_bytes!("boards/k10-one-resistor.xml").as_slice(),
+        include_bytes!("boards/k10-one-bottom-resistor.xml").as_slice(),
+        include_bytes!("boards/k10-model-placements.xml").as_slice(),
+        include_bytes!("boards/k10-one-thru-hole-pads.xml").as_slice(),
+        include_bytes!("boards/k10-one-zone.xml").as_slice(),
+    ] {
+        let out = Ipc2581.read(bytes).unwrap();
+        for n in out.notes {
+            assert!(!n.message.contains("copper features"), "{}", n.message);
+            assert!(!n.message.contains("pads and padstacks"), "{}", n.message);
+            assert!(!n.message.contains("drills and holes"), "{}", n.message);
+        }
+    }
+}
+
+#[test]
+fn polygon_primitive_pad() {
+    use board_model::CopperItem;
+    let base = include_str!("boards/k10-one-resistor.xml");
+    let xml = base.replace("<RectCenter width=\"0.90\" height=\"0.950\"/>", "<Contour><Polygon><PolyBegin x='0' y='0'/><PolyStepSegment x='1' y='0'/><PolyStepSegment x='0' y='1'/><PolyStepSegment x='0' y='0'/></Polygon></Contour>");
+    assert_ne!(xml, base);
+    let b = Ipc2581.read(xml.as_bytes()).unwrap().board;
+    assert_eq!(
+        b.copper
+            .iter()
+            .filter(
+                |c| matches!(c, CopperItem::PolygonPad {shapes, ..} if shapes[0].segments.len()==3)
+            )
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn every_export_copper_counts_by_layer() {
+    use board_model::CopperItem;
+    for (file, expected) in [
+        ("k10-empty-outline.xml", vec![0, 0]),
+        ("k10-four-layer-stackup.xml", vec![0, 0, 0, 0]),
+        ("k10-model-placements.xml", vec![4, 4]),
+        ("k10-one-bottom-resistor.xml", vec![0, 2]),
+        ("k10-one-resistor.xml", vec![2, 0]),
+        ("k10-one-thru-hole-pads.xml", vec![3, 2]),
+        ("k10-one-track-arc-via.xml", vec![3, 2]),
+        ("k10-one-zone.xml", vec![2, 1]),
+        ("k10-outline-shapes.xml", vec![0, 0]),
+        ("k10-silkscreen.xml", vec![0, 0]),
+        ("k10-via-tenting-spans.xml", vec![6, 7, 6, 5]),
+    ] {
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/boards")
+                .join(file),
+        )
+        .unwrap();
+        let b = Ipc2581.read(&bytes).unwrap().board;
+        let counts: Vec<_> = b
+            .layers
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.kind == LayerKind::Copper)
+            .map(|(i, _)| {
+                b.copper
+                    .iter()
+                    .filter(|c| match c {
+                        CopperItem::Track { layer, .. }
+                        | CopperItem::TrackArc { layer, .. }
+                        | CopperItem::Pad { layer, .. }
+                        | CopperItem::PolygonPad { layer, .. }
+                        | CopperItem::Region { layer, .. } => *layer == i,
+                        CopperItem::Via {
+                            layers: Some((a, z)),
+                            ..
+                        } => (*a..=*z).contains(&i),
+                        CopperItem::Via { layers: None, .. } => true,
+                    })
+                    .count()
+            })
+            .collect();
+        assert_eq!(counts, expected, "{file}");
+    }
+}
+
+#[test]
+fn unsupported_shape_is_counted() {
+    let base = include_str!("boards/k10-one-resistor.xml");
+    let xml = base.replace(
+        "<RectCenter width=\"0.90\" height=\"0.950\"/>",
+        "<UnmeasuredPad/>",
+    );
+    let out = Ipc2581.read(xml.as_bytes()).unwrap();
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.message == "2 unsupported pad shape (RECT_1) not read"));
+}
+
+#[test]
+fn mask_and_paste_pads_count_with_their_layer() {
+    // F4 draws 4 pads on solder mask and 4 on its coating layer; F5 draws 2 each on mask and paste.
+    let f4 = Ipc2581
+        .read(include_bytes!("boards/k10-via-tenting-spans.xml"))
+        .unwrap();
+    assert!(
+        f4.notes
+            .iter()
+            .any(|n| n.message.starts_with("8 mask and coating features")),
+        "{:?}",
+        f4.notes
+    );
+    let f5 = Ipc2581
+        .read(include_bytes!("boards/k10-one-resistor.xml"))
+        .unwrap();
+    assert!(
+        f5.notes
+            .iter()
+            .any(|n| n.message.starts_with("2 paste features")),
+        "{:?}",
+        f5.notes
+    );
+}
