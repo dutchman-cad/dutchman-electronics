@@ -182,6 +182,7 @@ dependencies = [
 name = "dutchman-electronics"
 version = "0.3.0"
 dependencies = [
+ "ipc2581",
  "altium-pcbdoc",
  "board-model",
  "board-step",
@@ -537,6 +538,14 @@ dependencies = [
  "png",
  "zune-core",
  "zune-jpeg",
+]
+
+[[package]]
+name = "ipc2581"
+version = "0.3.0"
+dependencies = [
+ "board-model",
+ "quick-xml",
 ]
 
 [[package]]

@@ -79,11 +79,25 @@ fn eagle() -> Option<Box<dyn InputFormat>> {
 }
 
 /// Every input format compiled into this build.
+fn ipc2581() -> Option<Box<dyn InputFormat>> {
+    #[cfg(feature = "ipc2581")]
+    return Some(Box::new(ipc2581::Ipc2581));
+    #[cfg(not(feature = "ipc2581"))]
+    None
+}
+
 pub fn formats() -> Vec<Box<dyn InputFormat>> {
-    [altium(), kicad(), tscircuit(), gerber_x2(), eagle()]
-        .into_iter()
-        .flatten()
-        .collect()
+    [
+        altium(),
+        kicad(),
+        tscircuit(),
+        gerber_x2(),
+        eagle(),
+        ipc2581(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// A file's extension as the formats see it, lower case: the last suffix, except for the
@@ -157,7 +171,8 @@ mod tests {
         feature = "kicad",
         feature = "tscircuit",
         feature = "gerber",
-        feature = "eagle"
+        feature = "eagle",
+        feature = "ipc2581"
     ))]
     #[test]
     fn both_formats_are_listed_and_picked_by_name() {
@@ -169,7 +184,8 @@ mod tests {
                 "kicad_pcb",
                 "tscircuit_circuit_json",
                 "gerber_x2",
-                "eagle_brd"
+                "eagle_brd",
+                "ipc2581"
             ]
         );
         let picked = detect(b"not ole", Some("PcbDoc")).map(|f| f.id());

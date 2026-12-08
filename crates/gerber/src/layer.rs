@@ -105,6 +105,9 @@ pub(crate) struct LayerFile {
     /// flashes of block apertures, clear flashes and flashes inside a block or step and repeat.
     /// A name is listed again only after another one.
     pub other_pads: Vec<Arc<str>>,
+    /// The net names the file's objects carry in `.N` (5.6.13), `N/C` and empty names left out:
+    /// connectivity the board model has no place for yet. At most [`MAX_NETS`] are kept.
+    pub nets: std::collections::BTreeSet<String>,
     /// What was skipped or may be wrong, for the read report.
     pub warnings: Vec<String>,
 }
@@ -184,6 +187,9 @@ enum Frame {
 /// the center) before the arc is treated as having no defined shape. Exporters write arcs whose
 /// two radii agree to their coordinate resolution, well inside this.
 const MAX_ARC_RADIUS_GAP: f64 = 0.01;
+
+/// The most distinct net names of one layer file the reader remembers, to count them.
+const MAX_NETS: usize = 100_000;
 
 #[derive(Default)]
 struct Counts {
@@ -680,6 +686,13 @@ impl Reader {
                 None => {
                     self.counts.bad_escapes += 1;
                     values.push(field.to_string());
+                }
+            }
+        }
+        if !aperture && name == ".N" {
+            for net in &values {
+                if !net.is_empty() && net != "N/C" && self.out.nets.len() < MAX_NETS {
+                    self.out.nets.insert(net.clone());
                 }
             }
         }

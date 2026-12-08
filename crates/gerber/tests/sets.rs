@@ -1273,3 +1273,193 @@ fn drill_plating_from_kicad_pth_and_npth_names() {
         .iter()
         .all(|l| !l.name.ends_with(".drl")));
 }
+
+/// The text with every line end rewritten, whatever it had before.
+fn with_line_ends(bytes: &[u8], end: &str) -> Vec<u8> {
+    let text = String::from_utf8_lossy(bytes);
+    text.replace("\r\n", "\n").replace('\n', end).into_bytes()
+}
+
+#[test]
+fn a_set_reads_the_same_with_lf_and_with_crlf_line_ends() {
+    let with = |end: &str| -> Vec<SetFile> {
+        folder("kicad-all-features")
+            .into_iter()
+            .map(|f| SetFile {
+                bytes: with_line_ends(&f.bytes, end),
+                name: f.name,
+            })
+            .collect()
+    };
+    let lf = read_files("lf", "k10-all-features-job.gbrjob", with("\n"));
+    let crlf = read_files("crlf", "k10-all-features-job.gbrjob", with("\r\n"));
+    assert!(!lf.board.copper.is_empty());
+    assert_eq!(lf, crlf);
+}
+
+// Reader loss accounting (docs/reader-loss-audit.md, Gerber). The snippets are original
+// hand-written CC0 text; the sets are our CC0 fixtures.
+
+/// Words of the bookkeeping attributes and records that must never get a note.
+const BOOKKEEPING: [&str; 5] = [
+    "MD5",
+    "CreationDate",
+    "SameCoordinates",
+    "TF.Part",
+    "GenerationSoftware",
+];
+
+fn assert_no_bookkeeping_note(out: &ReadOutcome) {
+    for n in &out.notes {
+        for word in BOOKKEEPING {
+            assert!(!n.message.contains(word), "{word}: {}", n.message);
+        }
+    }
+}
+
+#[test]
+fn kicad_set_counts_nets_design_rules_and_materials_it_does_not_keep() {
+    let out = read("kicad-all-features", "k10-all-features-job.gbrjob");
+    // GND and SIG; the N/C marks are no net.
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "2 net name(s) on the copper layers"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "job file's 2 design rule entr"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "stack-up gives Material for its materials"
+    ));
+    assert!(!has_note(&out, Severity::Info, "marks the board"));
+    assert_no_bookkeeping_note(&out);
+}
+
+#[test]
+fn a_set_without_nets_or_job_rules_has_no_such_note() {
+    // Only N/C marks, and one design rule entry.
+    let out = read("kicad-oval-drills", "k10-oval-drills-job.gbrjob");
+    assert!(!has_note(&out, Severity::Info, "net name(s)"));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "job file's 1 design rule entr"
+    ));
+    assert_no_bookkeeping_note(&out);
+    // Altium writes no nets and has no job file here.
+    let out = read("altium-all-features", "all-features_Copper_Signal_Top.gbr");
+    assert!(!has_note(&out, Severity::Info, "net name(s)"));
+    assert!(!has_note(&out, Severity::Info, "design rule"));
+    assert!(!has_note(&out, Severity::Info, "marks the board"));
+    assert!(!has_note(&out, Severity::Info, "stack-up gives"));
+    assert_no_bookkeeping_note(&out);
+}
+
+fn with_more_nets(_name: &str, text: String) -> String {
+    text.replace("%TO.N,SIG*%", "%TO.N,SIG,X1,X2,GND,N/C,*%")
+}
+
+#[test]
+fn more_nets_are_counted_once_each() {
+    let out = edited(with_more_nets);
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "4 net name(s) on the copper layers"
+    ));
+}
+
+fn with_job_flags(name: &str, text: String) -> String {
+    if !name.ends_with(".gbrjob") {
+        return text;
+    }
+    let text = text.replace(
+        "\"Finish\": \"ENIG\"",
+        "\"Finish\": \"ENIG\", \"ImpedanceControlled\": true, \"EdgePlating\": true, \"Castellated\": false",
+    );
+    text.replace(
+        "\"Name\": \"Top Silk Screen\"",
+        "\"Name\": \"Top Silk Screen\", \"DielectricConstant\": 4.5, \"LossTangent\": null",
+    )
+}
+
+#[test]
+fn job_flags_and_material_properties_are_named() {
+    let out = edited(with_job_flags);
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "marks the board ImpedanceControlled, EdgePlating"
+    ));
+    assert!(!has_note(&out, Severity::Info, "Castellated"));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "stack-up gives Material, DielectricConstant for"
+    ));
+    assert!(!has_note(&out, Severity::Info, "LossTangent"));
+}
+
+fn with_bookkeeping(name: &str, text: String) -> String {
+    if !name.ends_with("-F_Cu.gtl") {
+        return text;
+    }
+    let extra = "%TF.MD5,00112233445566778899aabbccddeeff*%\n%TF.Part,Single*%\n\
+                 %TF.SameCoordinates,abc*%\nG04 a comment*\n";
+    text.replace("%TF.FileFunction", &format!("{extra}%TF.FileFunction"))
+}
+
+#[test]
+fn bookkeeping_attributes_and_comments_add_no_note() {
+    let plain = read("kicad-all-features", "k10-all-features-job.gbrjob");
+    let out = edited(with_bookkeeping);
+    assert_eq!(out.notes.len(), plain.notes.len(), "{:#?}", out.notes);
+    assert_no_bookkeeping_note(&out);
+}
+
+#[test]
+fn back_and_castellated_drills_are_read_as_holes_and_counted() {
+    let mut files = folder("kicad-oval-drills");
+    files.retain(|f| !f.name.ends_with(".drl"));
+    files.push(SetFile {
+        name: "special.drl".into(),
+        bytes: b"M48\n; #@! TF.FileFunction,MixedPlating,1,2\nMETRIC\n; #@! TA.AperFunction,Plated,PTH,BackDrill\nT1C0.9\n; #@! TA.AperFunction,Plated,PTH,CastellatedDrill\nT2C0.6\n; #@! TD\n%\nT1\nX110.0Y-110.0\nX112.0Y-110.0\nT2\nX120.0Y-110.0\nM30\n".to_vec(),
+    });
+    let out = read_files("special", "k10-oval-drills-job.gbrjob", files);
+    assert_eq!(pads(&out).len() + vias(&out).values().sum::<usize>(), 3);
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "special.drl: 2 back-drill hole(s)"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "special.drl: 1 castellated hole(s)"
+    ));
+}
+
+#[test]
+fn drill_bookkeeping_adds_no_note() {
+    let mut files = folder("kicad-oval-drills");
+    files.retain(|f| !f.name.ends_with(".drl"));
+    files.push(SetFile {
+        name: "plain.drl".into(),
+        bytes: b"M48\n; DRILL file made by a test\n; FORMAT={-:-/ absolute / metric / decimal}\n; #@! TF.CreationDate,2026-11-29T00:00:00+00:00\n; #@! TF.GenerationSoftware,Test,Test,1\n; #@! TF.FileFunction,Plated,1,2,PTH\nFMAT,2\nMETRIC\n; #@! TA.AperFunction,Plated,PTH,ComponentDrill\nT1F00S00C0.800\n%\nG90\nT1\nX110.0Y-110.0\nM30\n".to_vec(),
+    });
+    let out = read_files("plain", "k10-oval-drills-job.gbrjob", files);
+    assert!(
+        !out.notes
+            .iter()
+            .any(|n| n.message.contains("plain.drl")
+                && !n.message.starts_with("read the Gerber set")),
+        "{:#?}",
+        out.notes
+    );
+    assert_no_bookkeeping_note(&out);
+}

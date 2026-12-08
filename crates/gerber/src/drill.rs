@@ -27,6 +27,19 @@ struct Tool {
     diameter: f64,
     plated: Option<bool>,
     via: bool,
+    special: Special,
+}
+
+/// What a tool's `TA.AperFunction` says of its holes beyond plating, which the board model
+/// cannot keep: they are read as ordinary holes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Special {
+    #[default]
+    Ordinary,
+    /// `BackDrill`: a drill that removes the plating of a via's stub.
+    Back,
+    /// `CastellatedDrill`: holes cut through at the board's edge.
+    Castellated,
 }
 
 /// Where the file says its plating comes from.
@@ -52,6 +65,8 @@ pub(crate) struct DrillFile {
     /// (`;FILE_FORMAT=`); coordinates with a decimal point give none.
     pub resolution: Option<f64>,
     pub warnings: Vec<String>,
+    /// Design information the file carries that is read without its meaning (Info notes).
+    pub infos: Vec<String>,
 }
 
 impl DrillFile {
@@ -101,6 +116,18 @@ struct Counts {
     undefined: usize,
     routs: usize,
     no_tool: usize,
+    back: usize,
+    castellated: usize,
+}
+
+impl Counts {
+    fn hole(&mut self, special: Special) {
+        match special {
+            Special::Ordinary => {}
+            Special::Back => self.back = self.back.saturating_add(1),
+            Special::Castellated => self.castellated = self.castellated.saturating_add(1),
+        }
+    }
 }
 
 /// True when the first line that is not a comment is `M48` (XNC 3.2).
@@ -139,6 +166,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
     let mut tool: Option<Tool> = None;
     let mut aperture_plating = None;
     let mut aperture_via = false;
+    let mut aperture_special = Special::Ordinary;
     let mut point = Point::default();
     let mut header = false;
     let mut routing = false;
@@ -222,13 +250,16 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
             return;
         }
         match (path.as_slice(), *arcs, tool) {
-            ([(a, b)], 0, Some(t)) => holes.push(DrillHole {
-                plated: t.plated,
-                at: *a,
-                diameter: t.diameter,
-                to: Some(*b),
-                via: t.via,
-            }),
+            ([(a, b)], 0, Some(t)) => {
+                counts.hole(t.special);
+                holes.push(DrillHole {
+                    plated: t.plated,
+                    at: *a,
+                    diameter: t.diameter,
+                    to: Some(*b),
+                    via: t.via,
+                });
+            }
             _ => counts.routs += 1,
         }
         path.clear();
@@ -254,9 +285,17 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
                         _ => None,
                     });
                     aperture_via = values.iter().any(|v| v == "ViaDrill");
+                    aperture_special = if values.iter().any(|v| v == "BackDrill") {
+                        Special::Back
+                    } else if values.iter().any(|v| v == "CastellatedDrill") {
+                        Special::Castellated
+                    } else {
+                        Special::Ordinary
+                    };
                 } else if name == "TD" || name == "TD.AperFunction" {
                     aperture_plating = None;
                     aperture_via = false;
+                    aperture_special = Special::Ordinary;
                 }
             } else if let Some(t) = line.strip_prefix(";TYPE=") {
                 match t.trim() {
@@ -276,6 +315,13 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
             }
             continue;
         }
+        // The unit, with the zero suppression XNC allows after it: `METRIC,LZ`, `INCH,TZ`.
+        let (unit_name, zeros) = line.split_once(',').unwrap_or((line, ""));
+        if matches!(unit_name, "METRIC" | "INCH") && matches!(zeros.trim(), "" | "LZ" | "TZ") {
+            unit = Some(if unit_name == "METRIC" { 1.0 } else { 25.4 });
+            lz = zeros.trim() == "LZ";
+            continue;
+        }
         match line {
             "M48" => {
                 header = true;
@@ -284,15 +330,6 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
             }
             "%" if header => {
                 header = false;
-                continue;
-            }
-            "METRIC" | "METRIC,LZ" | "INCH" => {
-                unit = Some(if line.starts_with("METRIC") {
-                    1.0
-                } else {
-                    25.4
-                });
-                lz = line.ends_with(",LZ");
                 continue;
             }
             "FMAT,2" | "G90" => continue,
@@ -331,7 +368,12 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
             };
             let params = rest.get(n_end..).unwrap_or("");
             if let Some(c) = params.find('C') {
+                // The diameter ends at the next parameter letter (`T1C0.8F200S50`).
                 let d = params.get(c + 1..).unwrap_or("");
+                let d = d
+                    .split(|ch: char| ch.is_ascii_uppercase())
+                    .next()
+                    .unwrap_or("");
                 let d: f64 = d
                     .parse()
                     .ok()
@@ -346,6 +388,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
                         diameter: d * unit.ok_or("a tool comes before the unit")?,
                         plated: aperture_plating,
                         via: aperture_via,
+                        special: aperture_special,
                     },
                 );
                 if !header {
@@ -394,6 +437,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
             if let Some((a, b)) = line.split_once("G85") {
                 let (start, _) = coords(a, point, unit, fixed, lz)?;
                 let (end, _) = coords(b, start, unit, fixed, lz)?;
+                counts.hole(t.special);
                 out.holes.push(DrillHole {
                     plated: t.plated,
                     at: start,
@@ -404,6 +448,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
                 point = end;
             } else {
                 let (at, _) = coords(line, point, unit, fixed, lz)?;
+                counts.hole(t.special);
                 out.holes.push(DrillHole {
                     plated: t.plated,
                     at,
@@ -437,6 +482,20 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
         out.warnings.push(format!(
             "{} hole(s) before any tool was selected were left out",
             counts.no_tool
+        ));
+    }
+    if counts.back > 0 {
+        out.infos.push(format!(
+            "{} back-drill hole(s) (BackDrill) were read as ordinary holes: the depth that \
+             removes a via's stub is not kept",
+            counts.back
+        ));
+    }
+    if counts.castellated > 0 {
+        out.infos.push(format!(
+            "{} castellated hole(s) (CastellatedDrill) were read as ordinary holes: that they \
+             are cut through at the board's edge is not kept",
+            counts.castellated
         ));
     }
     if let (Some(f), Some(unit)) = (fixed, unit) {

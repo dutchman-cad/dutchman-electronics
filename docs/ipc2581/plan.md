@@ -2,8 +2,8 @@
 
 We plan to read whole-board IPC-2581 exports into the neutral board model,
 starting with board shape and stack, then copper, drills and placed parts.
-This change adds no reader, dependencies or fixtures. The format stays Planned
-until measured exports support a runnable first step.
+Steps 1 and 2 are implemented for our eleven CC0 revision-C exports. Later
+steps remain planned; this is not general revision-C support.
 
 The [sources ledger](sources.md) explains why the standard and its schema are
 not used: the standard is sold and copy-protected. The reader is derived from
@@ -81,12 +81,12 @@ hostile-input tests and the provenance declaration from LEGAL.md. Commands below
 are future acceptance checks using the installed command, not commands run by
 this planning change. `F1.xml` and the other names stand for the recorded exports.
 
-1. **Detect/info.** Establish root, namespace and revision from F1; register
+1. **Detect/info — implemented.** Establish root, namespace and revision from F1; register
    `ipc2581` and expose it through `dutchman-electronics info --json`. A small
    read test accepts F1's measured header and rejects unrelated XML, unsupported
    revisions, entities and truncated input. Until geometry is implemented, reading
    F1 reports the omitted outline explicitly.
-2. **Outline and stack.** Read F1/F2/F10 profiles, cutouts, thickness and physical
+2. **Outline and stack — implemented.** Read F1/F2/F10 profiles, cutouts, thickness and physical
    stack; `dutchman-electronics read F2.xml --out output --json` produces a board
    with the measured rounded corner and three cutouts. F10 tests compare every
    measured layer thickness, not just the total.
