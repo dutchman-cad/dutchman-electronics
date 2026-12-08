@@ -5,10 +5,13 @@ We read `.kicad_pcb` files saved by KiCad 6 through 10, as listed in
 We compare against KiCad 10.0.8 exports of our test boards. Those exports are a
 reference for appearance, not a guarantee for an untested board.
 
-As last measured, the full layer comparison has **337 passing and 5 failing
-rows out of 342**. Circular-edge counts are a separate check, with **45
-mismatches as last measured**. Later ink annotation work has no new measured
-count yet. See [the residual report][residuals]. Older totals in the
+As last measured, the full layer comparison covers **348 rows: 337 pass and 11
+fail**. Five of the failures are in the 342-row suite listed in [the residual
+report][residuals]; six are dimensions-and-tables rows added later. Circular-edge
+counts are a separate check. The last total, **45 mismatches**, predates the
+[projected copper-edge counting][rims], which leaves **5 of 116 copper rim rows**
+with a count mismatch; we have no new total for the other layers. Later ink
+annotation work has no new measured count. Older totals in the
 [layer comparison][layers] describe earlier work.
 
 | Feature | Status | What we read, and how close it is |
@@ -36,6 +39,7 @@ count yet. See [the residual report][residuals]. Older totals in the
 | Net-tie groups and lock metadata | Noted and left out | Their physical shapes remain. We count net-tie groups and locked objects in Info notes; the neutral model keeps no connectivity or lock semantics. The [feature inventory][gaps] checks one net-tie group and four locked objects. |
 
 [residuals]: ../kicad-layer-residuals.md
+[rims]: ../kicad-copper-rims.md#copper-comparison-results
 [layerlist]: ../../crates/kicad-pcb/tests/layer_list.rs
 [layers]: ../kicad-layer-comparison.md
 [edges]: ../tscircuit.md#exact-edge-openings-and-the-multiport-area-discrepancy

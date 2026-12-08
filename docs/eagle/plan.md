@@ -1,4 +1,9 @@
-# Planned Eagle / Fusion Electronics XML board reader
+# Eagle / Fusion Electronics XML board reader plan
+
+Steps 1–9 are implemented for the pinned boards, with limitations documented in
+[the support page](../support/eagle.md). Step 9 found cloud identifiers only,
+not usable model assets or dimensions; asymmetric body bounds remain untestable.
+The original evidence gates below record the implementation sequence.
 
 We plan `eagle-brd` beside the other reader crates. The first goal is a board
 with its stack, outline, copper, holes and parts in the right places, followed

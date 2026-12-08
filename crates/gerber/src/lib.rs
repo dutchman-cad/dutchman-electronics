@@ -332,7 +332,38 @@ pub fn read_set_mapped(
     mapping: &board_model::LayerMap,
 ) -> Result<ReadOutcome, ReadError> {
     let mut files = files.to_vec();
-    for (name, role) in &mapping.0 {
+    // A source naming a purpose matches no Gerber file (a file has no purpose): a note, as in
+    // the other formats, so one mapping file can serve boards whose layers differ.
+    let is_purpose = |name: &str, files: &[SetFile]| {
+        name.get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("purpose:"))
+            && !files.iter().any(|f| f.name == name)
+    };
+    let mut notes = Vec::new();
+    for (name, _) in &mapping.0 {
+        if is_purpose(name, &files) {
+            notes.push(board_model::Note {
+                severity: board_model::Severity::Info,
+                message: format!("layer mapping: no layer on this board matches {name}"),
+            });
+        }
+    }
+    // Later entries win: only a file's last entry is applied and noted.
+    let effective: Vec<(&String, &String)> = mapping
+        .0
+        .iter()
+        .enumerate()
+        .filter(|(i, (name, _))| {
+            !is_purpose(name, &files)
+                && !mapping
+                    .0
+                    .iter()
+                    .skip(i.saturating_add(1))
+                    .any(|(n, _)| n == name)
+        })
+        .map(|(_, (name, role))| (name, role))
+        .collect();
+    for (name, role) in effective.iter().copied() {
         let f = files
             .iter_mut()
             .find(|f| f.name == *name)
@@ -407,7 +438,8 @@ pub fn read_set_mapped(
         f.bytes = format!("{text}\n%TF.FileFunction,{function}*%\nM02*\n").into_bytes();
     }
     let mut outcome = read_set(entry, &files)?;
-    for (name, role) in &mapping.0 {
+    outcome.notes.extend(notes);
+    for (name, role) in effective {
         outcome.notes.push(board_model::Note {
             severity: board_model::Severity::Info,
             message: format!("{name} drawn as {role} (mapping)"),
