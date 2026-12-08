@@ -1954,7 +1954,7 @@ impl Reader {
         if scale.iter().any(|s| (s - scale[0]).abs() > 1e-9) {
             self.tally.add(
                 Severity::Warning,
-                "non-uniform 3D model scale(s) were not applied (placements must stay rigid)",
+                "non-uniform 3D model scale(s) require STEP geometry rewriting",
             );
         }
         let source = match file.strip_prefix(crate::embedded_models::PREFIX) {

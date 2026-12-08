@@ -1,6 +1,6 @@
 # Gerber support
 
-We read a board's fab outputs, from one folder or from a ZIP of them, as listed in
+We read a board's fab outputs, from one folder or from a ZIP, tar or gzip-compressed tar archive of them, as listed in
 [our format table](../../README.md#formats): plain RS-274X and Gerber X2 layer files, the Gerber job file when
 there is one, Excellon (XNC) drill files, and Gerber X3 component layers. See the
 [label definitions](README.md). Everything the reader knows comes from Ucamco's published
@@ -47,3 +47,11 @@ and flashes as pads, whatever their polarity. Region edges belong to the area co
 not the line or arc counts. These are file operation counts, before block and
 step-and-repeat expansion. Texts are always zero: Gerber has no text objects.
 Drill rows count holes, including each slot as one hole, as pads; all other counts are zero.
+
+We recognize ZIP, `.tar`, `.tar.gz` and `.tgz` archives by content, regardless of
+extension. We select the one job file or one board's X2 layers; `--entry NAME`
+selects a file when there are several candidates. We read everything in memory
+and never extract files to disk. We bound archive size, file size, file count and
+path length, reject unsafe paths and damaged archives, and note skipped links,
+special files and unsupported metadata. We refuse concatenated gzip members and
+pax size overrides.
