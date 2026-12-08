@@ -195,6 +195,7 @@ dependencies = [
  "ipc2581",
  "kicad-pcb",
  "miniz_oxide 0.9.1",
+ "odbpp",
  "rstar",
  "serde_json",
  "sha2",
@@ -647,6 +648,13 @@ checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
  "libm",
+]
+
+[[package]]
+name = "odbpp"
+version = "0.3.0"
+dependencies = [
+ "board-model",
 ]
 
 [[package]]
