@@ -1274,6 +1274,29 @@ fn drill_plating_from_kicad_pth_and_npth_names() {
         .all(|l| !l.name.ends_with(".drl")));
 }
 
+/// The text with every line end rewritten, whatever it had before.
+fn with_line_ends(bytes: &[u8], end: &str) -> Vec<u8> {
+    let text = String::from_utf8_lossy(bytes);
+    text.replace("\r\n", "\n").replace('\n', end).into_bytes()
+}
+
+#[test]
+fn a_set_reads_the_same_with_lf_and_with_crlf_line_ends() {
+    let with = |end: &str| -> Vec<SetFile> {
+        folder("kicad-all-features")
+            .into_iter()
+            .map(|f| SetFile {
+                bytes: with_line_ends(&f.bytes, end),
+                name: f.name,
+            })
+            .collect()
+    };
+    let lf = read_files("lf", "k10-all-features-job.gbrjob", with("\n"));
+    let crlf = read_files("crlf", "k10-all-features-job.gbrjob", with("\r\n"));
+    assert!(!lf.board.copper.is_empty());
+    assert_eq!(lf, crlf);
+}
+
 // Reader loss accounting (docs/reader-loss-audit.md, Gerber). The snippets are original
 // hand-written CC0 text; the sets are our CC0 fixtures.
 
