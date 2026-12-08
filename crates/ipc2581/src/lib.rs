@@ -1,5 +1,6 @@
 //! Bounded reader derived from our CC0 exports; see docs/ipc2581/format-notes.md.
 mod copper;
+mod layers;
 mod parts;
 use board_model::*;
 use quick_xml::{events::Event, Reader, XmlVersion};
@@ -90,6 +91,13 @@ impl InputFormat for Ipc2581 {
             }
         }
         Detection::No
+    }
+    fn lists_layers(&self) -> bool {
+        true
+    }
+    fn layers(&self, bytes: &[u8]) -> Result<Vec<LayerListing>, ReadError> {
+        let mut out = read(bytes)?;
+        layers::inventory(bytes, &mut out)
     }
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         read(bytes)
@@ -729,13 +737,15 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         mask,
         part_plane: [body + copper[0] + 0.05, -(copper[1] + 0.05)],
     });
-    let mut declared: Vec<_> = layers.into_iter().collect();
-    declared.sort_by_key(|(name, _)| {
-        stack
-            .iter()
-            .position(|(_, n, _)| n == name)
-            .unwrap_or(usize::MAX)
-    });
+    let ranks: BTreeMap<_, _> = stack
+        .iter()
+        .enumerate()
+        .map(|(i, (_, n, _))| (n.clone(), i))
+        .collect();
+    layer_order.sort_by_key(|n| ranks.get(n).copied().unwrap_or(usize::MAX));
+    let declared = layer_order
+        .into_iter()
+        .filter_map(|n| layers.remove(&n).map(|r| (n, r)));
     for (name, (role, side)) in declared {
         let (kind, purpose) = match role.as_str() {
             "DIELPREG" | "DIELCORE" => continue,
@@ -795,5 +805,6 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     }
     parts::read(bytes, &mut out)?;
     copper::read(bytes, &mut out)?;
+    layers::inventory(bytes, &mut out)?;
     Ok(out)
 }

@@ -181,3 +181,21 @@ rectangles are top-only at (124.2,-115) and (125.8,-115). F7 has both-side
 openings at (120,-115), (125,-115), (130,-115), including the nonplated hole.
 
 F5 R1’s stroke begins at (124.788333, -115.579271), already in board coordinates. Its LINE_2 dictionary specifies 0.158750 mm, rather than the README’s nominal 0.15 mm; we retain the exported width. Mask pads are read directly as openings, independently of copper pad roles. A missing mask layer leaves that side’s via tenting unknown.
+
+## Step 8: layer inventory
+
+We list all CadData Layer declarations, including dielectric records and DRILL
+spans. StackupLayer sequence takes priority; declarations outside the stack
+retain their XML order. Opposite TOP/BOTTOM declarations with the same function
+are paired. We retain the function verbatim, even for an unknown function.
+Unsupported functions have an explicit not-drawn reason.
+
+Counts describe layer-feature records, including omitted artwork: Line, Arc,
+Contour/Polygon/Polyline, Pad and Hole. Nested contour vertices and pad shape
+references are not additional objects. Set padUsage=VIA counts its pads as vias
+on each exported copper layer. Hole records count in the drill layer's pads
+column because the shared listing has no separate hole column. Individual
+hole plating remains in the read result. Dictionary user references outside pads use their measured shape: rectangles
+count four lines, circles one arc, and polygons one area. Counts are inventory
+counts, not a claim that every record was drawn. The listing uses the validated
+read path so its roles and input rejection match read.
