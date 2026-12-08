@@ -6,3 +6,4 @@ History/
 /.lane/
 __pycache__/
 *.pyc
+/cli-timings-*.json
