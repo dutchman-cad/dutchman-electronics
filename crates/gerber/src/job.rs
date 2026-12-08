@@ -31,7 +31,25 @@ pub(crate) struct Job {
     pub finish: Option<String>,
     pub files: Vec<JobFile>,
     pub stackup: Vec<Material>,
+    /// Entries of `DesignRules`, which the board model has no place for.
+    pub design_rules: usize,
+    /// `GeneralSpecs` flags set to true that describe the board's manufacture: impedance control,
+    /// castellated holes, edge plating, edge connector.
+    pub flags: Vec<String>,
+    /// Material properties some `MaterialStackup` entry gives beyond type, thickness and color.
+    pub material_properties: Vec<String>,
 }
+
+/// `GeneralSpecs` flags (Job Format) the reader does not keep.
+const FLAGS: [&str; 4] = [
+    "ImpedanceControlled",
+    "Castellated",
+    "EdgePlating",
+    "EdgeConnector",
+];
+
+/// `MaterialStackup` members (Job Format) the reader does not keep.
+const MATERIAL_PROPERTIES: [&str; 3] = ["Material", "DielectricConstant", "LossTangent"];
 
 /// True when `head` starts like a job file: a JSON object with a `Header` member in it.
 pub(crate) fn looks_like_job(head: &[u8]) -> bool {
@@ -98,7 +116,29 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Job, String> {
                 .collect()
         })
         .unwrap_or_default();
+    let design_rules = v
+        .get("DesignRules")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let flags = FLAGS
+        .iter()
+        .filter(|f| at(f) == Some(&Value::Bool(true)))
+        .map(|f| (*f).to_string())
+        .collect();
+    let materials = v.get("MaterialStackup").and_then(Value::as_array);
+    let given = |property: &str| {
+        let present = |x: &Value| x.get(property).is_some_and(|y| !y.is_null());
+        materials.is_some_and(|m| m.iter().any(present))
+    };
+    let material_properties = MATERIAL_PROPERTIES
+        .iter()
+        .filter(|p| given(p))
+        .map(|p| (*p).to_string())
+        .collect();
     Ok(Job {
+        design_rules,
+        flags,
+        material_properties,
         project,
         name,
         layer_number: at("LayerNumber")
