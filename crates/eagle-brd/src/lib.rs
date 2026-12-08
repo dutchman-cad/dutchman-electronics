@@ -1,6 +1,7 @@
 //! Eagle XML outline and stack reader. Evidence: docs/eagle/format-notes.md.
 use board_model::*;
 mod copper;
+mod silk;
 use quick_xml::{events::Event, Reader};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -330,12 +331,17 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                     used = true;
                 }
                 if !used && found {
-                    *dropped.entry(name.clone()).or_default() += 1;
+                    let kind = a.get("layer").map(|layer| format!("{name} on layer {layer}")).unwrap_or_else(|| name.clone());
+                    *dropped.entry(kind).or_default() += 1;
                 }
                 if !empty {
                     path.push(name);
                 }
             }
+            Event::Text(e) if path.last().is_some_and(|p| p == "text") => {
+                saved_copper.text(&path, &e.xml_content().map_err(invalid)?);
+            }
+            Event::CData(e) if path.last().is_some_and(|p| p == "text") => { saved_copper.text(&path, &e.decode().map_err(invalid)?); }
             Event::End(_) => {
                 path.pop();
             }
@@ -352,6 +358,10 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                 }
             }
             Event::GeneralRef(e) => {
+                if path.last().is_some_and(|p| p == "text") {
+                    let raw = format!("&{};", e.decode().map_err(invalid)?);
+                    saved_copper.text(&path, &quick_xml::escape::unescape(&raw).map_err(invalid)?);
+                }
                 if !matches!(e.as_ref(), b"amp" | b"lt" | b"gt" | b"apos" | b"quot")
                     && !e.as_ref().starts_with(b"#")
                 {

@@ -1,6 +1,6 @@
 //! Copper observed in the pinned SparkFun boards; see docs/eagle/format-notes.md.
 use super::*;
-type Attrs = BTreeMap<String, String>;
+pub(super) type Attrs = BTreeMap<String, String>;
 type PackageShape = (String, Attrs, Vec<Attrs>);
 const LIMIT: usize = 200_000;
 #[derive(Default)]
@@ -15,6 +15,8 @@ pub(super) struct Saved {
     holes: Vec<Attrs>,
     pours: BTreeMap<String, usize>,
     count: usize,
+    plain: Vec<PackageShape>,
+    attributes: BTreeMap<usize, Vec<Attrs>>,
 }
 fn get<'a>(a: &'a Attrs, k: &str) -> Result<&'a str, ReadError> {
     a.get(k)
@@ -31,8 +33,9 @@ fn positive(a: &Attrs, k: &str) -> Result<f64, ReadError> {
     }
     Ok(v)
 }
-fn rot(a: &Attrs) -> Result<(bool, f64), ReadError> {
+pub(super) fn rot(a: &Attrs) -> Result<(bool, f64), ReadError> {
     let s = a.get("rot").map(String::as_str).unwrap_or("R0");
+    let s = s.strip_prefix('S').unwrap_or(s);
     let (mirror, s) = match s.strip_prefix('M') {
         Some(s) => (true, s),
         None => (false, s),
@@ -44,7 +47,7 @@ fn rot(a: &Attrs) -> Result<(bool, f64), ReadError> {
             .ok_or_else(|| invalid("unsupported rotation"))?)?,
     ))
 }
-fn point(a: &Attrs) -> Result<Point, ReadError> {
+pub(super) fn point(a: &Attrs) -> Result<Point, ReadError> {
     Ok(Point {
         x: n(a, "x")?,
         y: n(a, "y")?,
@@ -54,7 +57,7 @@ fn point(a: &Attrs) -> Result<Point, ReadError> {
 /// part, mirrored left to right, then moved to `origin`. The order is observed: with it, the
 /// pads of mirrored parts turned 90 or 270 degrees sit on their signals' track ends (Pro
 /// Micro JP7, Qwiic Joystick JP7, MicroMod ESP32 Q2; docs/eagle/format-notes.md).
-fn transform(p: Point, origin: Point, angle: f64, mirror: bool) -> Point {
+pub(super) fn transform(p: Point, origin: Point, angle: f64, mirror: bool) -> Point {
     let (s, c) = angle.to_radians().sin_cos();
     let x = c * p.x - s * p.y;
     let y = s * p.x + c * p.y;
@@ -102,11 +105,23 @@ impl Saved {
                 }
                 true
             }
-            ("smd" | "pad" | "hole" | "wire" | "rectangle" | "polygon", Some("package")) => {
+            ("smd" | "pad" | "hole" | "wire" | "rectangle" | "polygon" | "circle" | "text", Some("package")) => {
                 self.packages
                     .get_mut(&(self.library.clone(), self.package.clone()))
                     .ok_or_else(|| invalid("missing package"))?
                     .push((tag.into(), a.clone(), Vec::new()));
+                true
+            }
+            ("attribute", Some("element")) => {
+                self.attributes.entry(self.elements.len()).or_default().push(a.clone());
+                true
+            }
+            ("text" | "circle" | "rectangle" | "polygon" | "wire", Some("plain")) if a.get("layer").is_none_or(|v| v != "20") || tag == "text" => {
+                self.plain.push((tag.into(), a.clone(), Vec::new()));
+                true
+            }
+            ("vertex", Some("polygon")) if path.last().is_some() && path.iter().any(|p| p == "plain") => {
+                if let Some((_, _, v)) = self.plain.last_mut() { v.push(a.clone()); }
                 true
             }
             ("element", Some("elements")) => {
@@ -139,12 +154,17 @@ impl Saved {
         }
         Ok(used)
     }
+    pub(super) fn text(&mut self, path: &[String], text: &str) {
+        let target = if path.iter().any(|p| p == "package") { self.packages.get_mut(&(self.library.clone(), self.package.clone())).and_then(|v| v.last_mut()) } else { self.plain.last_mut() };
+        if let Some((tag, a, _)) = target { if tag == "text" { a.entry("content".into()).or_default().push_str(text); } }
+    }
     pub(super) fn draw(
         self,
         ids: &[u8],
         rules: &Attrs,
         out: &mut ReadOutcome,
     ) -> Result<(), ReadError> {
+        super::silk::draw(&self.plain, &self.packages, &self.elements, &self.attributes, ids, out)?;
         for (layer, count) in self.pours {
             note(&mut out.notes,Severity::Dropped,format!("{count} unresolved polygon pours on layer {layer}: saved boundaries are not computed fills"));
         }
@@ -383,6 +403,7 @@ impl Saved {
                 continue;
             };
             for (tag, a, vertices) in pads {
+                if matches!(tag.as_str(), "text" | "circle") || a.get("layer").and_then(|v| v.parse::<u8>().ok()).is_some_and(|v| v > 16) { continue; }
                 if matches!(tag.as_str(), "wire" | "rectangle" | "polygon") {
                     expanded = expanded
                         .checked_add(vertices.len())
@@ -682,7 +703,7 @@ fn package_graphic(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn shape(
+pub(super) fn shape(
     tag: &str,
     a: &Attrs,
     vertices: &[Attrs],

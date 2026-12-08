@@ -1,0 +1,123 @@
+use board_model::{InputFormat, LayerKind, Side};
+use eagle_brd::Eagle;
+#[test]
+fn board_and_mirrored_package_legend() {
+    // R90(1,2)=(-2,1), mirror X and translate (10,20)=(12,21).
+    let xml = r#"<eagle version="9"><drawing><layers><layer number="16" name="Bottom" active="yes"/></layers><board><plain><wire x1="0" y1="0" x2="2" y2="0" width="0.2" layer="21"/><wire x1="0" y1="0" x2="2" y2="0" width="0.2" curve="90" layer="21"/><circle x="3" y="4" radius="1" width="0" layer="21"/><circle x="3" y="4" radius="1" width="0.2" layer="21"/><rectangle x1="0" y1="0" x2="1" y2="1" layer="21"/><polygon layer="21" width="0.1"><vertex x="0" y="0"/><vertex x="1" y="0"/><vertex x="0" y="1"/></polygon><text x="3" y="4" size="1" layer="16" font="vector" ratio="15">Copper &amp; text</text></plain><libraries><library name="L"><packages><package name="P"><wire x1="1" y1="2" x2="3" y2="2" width="0.2" layer="21"/><text x="1" y="2" size="1" layer="25">&gt;NAME</text></package></packages></library></libraries><elements><element name="U1" value="chip" library="L" package="P" x="10" y="20" rot="MR90"/></elements></board></drawing></eagle>"#;
+    let out = Eagle.read(xml.as_bytes()).unwrap();
+    assert_eq!(out.board.graphics.len(),8);
+    assert_eq!(out.board.texts.len(),2);
+    assert_eq!(out.board.texts[0].content,"Copper & text");
+    assert_eq!(out.board.layers[out.board.texts[0].layer].kind,LayerKind::Copper);
+    let t = &out.board.texts[1];
+    assert_eq!(t.content,"U1");
+    assert!((t.at.x-12.).abs()<0.001 && (t.at.y-21.).abs()<0.001);
+    assert!(t.mirrored);
+    assert_eq!(out.board.layers[t.layer].side,Some(Side::Bottom));
+}
+
+#[test]
+fn alignments_and_smashed_attributes() {
+    let mut plain = String::new();
+    for align in ["bottom-left","bottom-center","bottom-right","center-left","center","center-right","top-left","top-center","top-right"] {
+        plain.push_str(&format!(r#"<text x="2" y="3" size="1" layer="21" align="{align}">A</text>"#));
+    }
+    let xml = format!(r#"<eagle version="9"><drawing><board><plain>{plain}</plain><libraries><library name="L"><packages><package name="P"><text x="0" y="0" size="1" layer="25">&gt;NAME</text></package></packages></library></libraries><elements><element name="R1" value="10k" library="L" package="P" x="10" y="20" smashed="yes"><attribute name="NAME" x="4" y="5" size="1" layer="26" rot="MR90"/><attribute name="VALUE" x="6" y="7" size="1" layer="28" display="off"/></element></elements></board></drawing></eagle>"#);
+    let out = Eagle.read(xml.as_bytes()).unwrap();
+    assert_eq!(out.board.texts.len(),10);
+    let t = &out.board.texts[9];
+    // Smashed attributes are board positions: no addition of (10,20).
+    assert!((t.at.x-4.).abs()<0.001 && (t.at.y-5.).abs()<0.001);
+    assert_eq!(t.content,"R1");
+    assert!(t.mirrored);
+    let mut notes = std::collections::BTreeSet::new();
+    assert!(out.notes.iter().all(|n| notes.insert(&n.message)));
+}
+
+#[test]
+fn public_legend_counts_and_board_text_positions() {
+    use quick_xml::{events::Event, Reader};
+    use std::collections::BTreeMap;
+    let Ok(dir) = std::env::var("DUTCHMAN_EAGLE_BOARDS") else {
+        eprintln!("Skipping public legend boards: DUTCHMAN_EAGLE_BOARDS unset");
+        return;
+    };
+    for row in include_str!("../../../fixtures/eagle/boards.tsv").lines().skip(1) {
+        let name = row.split('\t').next().unwrap();
+        let path = std::path::Path::new(&dir).join(format!("{name}.brd"));
+        let Ok(bytes) = std::fs::read(path) else { eprintln!("Skipping missing {name}"); continue; };
+        let out = Eagle.read(&bytes).unwrap();
+        let mut reader = Reader::from_reader(bytes.as_slice());
+        let mut stack = Vec::<String>::new();
+        let mut library = String::new();
+        let mut package = String::new();
+        let mut packages = BTreeMap::<(String,String),Vec<(String,BTreeMap<String,String>)>>::new();
+        let mut elements = Vec::new();
+        let mut board_texts = Vec::new();
+        let mut shapes = 0usize;
+        let mut texts = 0usize;
+        let mut picked = Vec::new();
+        loop {
+            let event = reader.read_event().unwrap();
+            match event {
+                Event::Start(ref e) | Event::Empty(ref e) => {
+                    let tag = String::from_utf8(e.name().as_ref().to_vec()).unwrap();
+                    let a: BTreeMap<String,String> = e.attributes().map(|a| { let a = a.unwrap(); (String::from_utf8(a.key.as_ref().to_vec()).unwrap(),a.unescape_value().unwrap().into_owned()) }).collect();
+                    let parent = stack.last().map(String::as_str);
+                    if tag == "library" { library = a["name"].clone(); }
+                    if tag == "package" { package = a["name"].clone(); }
+                    if parent == Some("package") && matches!(tag.as_str(),"wire"|"rectangle"|"polygon"|"circle"|"text") {
+                        packages.entry((library.clone(),package.clone())).or_default().push((tag.clone(),a.clone()));
+                    }
+                    let silk = a.get("layer").is_some_and(|s| matches!(s.as_str(),"21"|"22"|"25"|"26"|"27"|"28"));
+                    if parent == Some("plain") && silk {
+                        if tag == "text" && a.get("font").is_none_or(|s| s != "fixed") {
+                            texts += 1;
+                            board_texts.push(a.clone());
+                        } else if matches!(tag.as_str(),"wire"|"rectangle"|"circle"|"polygon") {
+                            shapes += 1 + usize::from(tag == "polygon" && a.get("width").is_some_and(|s| s.parse::<f64>().unwrap() > 0.0));
+                        }
+                    }
+                    if tag == "element" { elements.push(a.clone()); }
+                    if tag == "attribute" && parent == Some("element") && silk && a.get("display").is_none_or(|s| s != "off") && a.get("font").is_none_or(|s| s != "fixed") { texts += 1; }
+                    if matches!(event,Event::Start(_)) { stack.push(tag); }
+                }
+                Event::Text(e) if stack.last().is_some_and(|s| s == "text") && stack.iter().any(|s| s == "package") => {
+                    if let Some((_,a)) = packages.get_mut(&(library.clone(),package.clone())).and_then(|v| v.last_mut()) { a.entry("content".into()).or_default().push_str(&e.xml_content().unwrap()); }
+                }
+                Event::GeneralRef(e) if stack.last().is_some_and(|s| s == "text") && stack.iter().any(|s| s == "package") => {
+                    if let Some((_,a)) = packages.get_mut(&(library.clone(),package.clone())).and_then(|v| v.last_mut()) { let raw = format!("&{};",e.decode().unwrap()); a.entry("content".into()).or_default().push_str(&quick_xml::escape::unescape(&raw).unwrap()); }
+                }
+                Event::End(_) => { stack.pop(); }
+                Event::Eof => break,
+                _ => {}
+            }
+        }
+        for el in elements {
+            if let Some(items) = packages.get(&(el["library"].clone(),el["package"].clone())) {
+                for (tag,a) in items {
+                    if !a.get("layer").is_some_and(|s| matches!(s.as_str(),"21"|"22"|"25"|"26"|"27"|"28")) { continue; }
+                    if tag == "text" {
+                        let placeholder = a.get("content").is_some_and(|s| matches!(s.as_str(),">NAME"|">VALUE"));
+                        if a.get("font").is_none_or(|s| s != "fixed") && (!placeholder || el.get("smashed").is_none_or(|s| s != "yes")) { texts += 1; }
+                    } else {
+                        shapes += 1 + usize::from(tag == "polygon" && a.get("width").is_some_and(|s| s.parse::<f64>().unwrap() > 0.0));
+                    }
+                }
+            }
+        }
+        for a in board_texts.iter().take(2) {
+            let x: f64 = a["x"].parse().unwrap();
+            let y: f64 = a["y"].parse().unwrap();
+            picked.push((x,y));
+            assert!(out.board.texts.iter().any(|t| t.component.is_none() && (t.at.x-x).abs()<0.001 && (t.at.y-y).abs()<0.001),"{name}: board text at {x},{y}");
+        }
+        assert_eq!(picked.len(),2,"{name}: two board text anchors");
+        let drawn_shapes = out.board.graphics.iter().filter(|g| { let layer = match g { board_model::Graphic::Path {layer,..}|board_model::Graphic::Area {layer,..}|board_model::Graphic::Line {layer,..}|board_model::Graphic::Arc {layer,..} => *layer }; out.board.layers[layer].kind == LayerKind::Silkscreen }).count();
+        let drawn_texts = out.board.texts.iter().filter(|t| out.board.layers[t.layer].kind == LayerKind::Silkscreen).count();
+        assert_eq!(drawn_shapes,shapes,"{name}: shapes");
+        assert_eq!(drawn_texts,texts,"{name}: texts");
+        let mut notes = std::collections::BTreeSet::new();
+        assert!(out.notes.iter().all(|n| notes.insert(&n.message)),"{name}: repeated note");
+    }
+}

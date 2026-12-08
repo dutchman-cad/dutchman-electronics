@@ -25,7 +25,7 @@ including blind spans. We cut unplated board and placed-package holes. Missing
 via diameters, and saved diameters smaller than the rule ring, use a counted
 approximation from saved outer-annulus rules;
 unavailable rules or invalid spans cause a counted omission. Via mask settings
-remain unspecified. Part bodies, text, mask, noncopper library
+remain unspecified. Part bodies, mask, unsupported noncopper library
 graphics and other unsupported content receive Dropped notes. Open or degenerate outline chains are also noted.
 Separate panel contours are noted; we currently keep the largest contour.
 We have not established a single outer panel outline for Edge.
@@ -34,3 +34,14 @@ We test the [pinned public boards](../../fixtures/eagle/boards.tsv) without
 committing them. See [format observations and limits](../eagle/format-notes.md)
 and [the remaining roadmap](../eagle/plan.md). Fusion-specific exports remain
 untested.
+
+We draw board and placed-package silkscreen wires, arcs, rectangles, polygons
+(including their edge width) and filled or ringed circles. Names and values on
+25–28 are included as silkscreen; CAM print selection is not saved. This policy
+is controlled by DRAW_NAMES_VALUES in the reader. Smashed name/value attributes
+use board coordinates; unsmashed placeholders use package coordinates.
+We draw copper text only on stacked layers. Fixed-font text is counted and omitted.
+We substitute the repository's Roman Simplex stroke font. Text size and explicit
+stroke ratio are retained; absent ratio uses an unverified 8 percent approximation.
+The nine anchors use the neutral model's text box, so glyph metrics, spin and
+readability orientation have no measured Eagle accuracy bound.
