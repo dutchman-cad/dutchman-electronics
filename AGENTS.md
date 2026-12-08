@@ -1,14 +1,19 @@
 # Instructions for AI agents
 
-This repository is Dutchman Electronics: it reads circuit boards (Altium `.PcbDoc` first) into a neutral board model that Dutchman turns into SolidCraft designs. Your human is probably a hardware engineer with little software experience. Explain in plain words, one step at a time, and do the typing for them.
+This repository is Dutchman Electronics: it reads circuit boards (Altium `.PcbDoc`, KiCad, Gerber, tscircuit and Eagle XML) into a neutral board model that Dutchman turns into SolidCraft designs. Your human is probably a hardware engineer with little software experience. Explain in plain words, one step at a time, and do the typing for them.
 
 ## Read first
 
 - `README.md`: the goal and the roadmap. Work on one roadmap step at a time.
 - `crates/board-model/src/lib.rs`: the module boundary (`InputFormat`, `Board`).
-- `crates/altium-pcbdoc/src/lib.rs`: the Altium reader, its own crate.
+- `crates/altium-pcbdoc/src/lib.rs`: the Altium `.PcbDoc` reader, its own crate.
+- `crates/kicad-pcb/src/lib.rs`: the KiCad `.kicad_pcb` reader (compatibility notes in its `README.md`).
+- `crates/gerber/src/lib.rs`: the Gerber X2, Excellon drill and job file reader.
+- `crates/tscircuit-json/src/lib.rs`: the tscircuit Circuit JSON reader.
+- `crates/eagle-brd/src/lib.rs`: the Eagle XML (`.brd`) reader, in progress (`docs/eagle/plan.md`).
+- `crates/board-step/src/lib.rs`: writes a board's substrate as a STEP solid; it reads no format.
 - `crates/dutchman-electronics/`: the command Dutchman runs; it only lists the formats and calls them.
-- `CONTRIBUTING.md`: how test boards are made.
+- `CONTRIBUTING.md`: how test boards are made, for each format.
 - `LEGAL.md`: allowed and forbidden sources, and the provenance sentence a reader pull request needs.
 
 ## Hard rules
@@ -20,7 +25,7 @@ This repository is Dutchman Electronics: it reads circuit boards (Altium `.PcbDo
 5. **Never crash.** No `unwrap`, `expect`, `panic!`, `todo!`, indexing that can go out of range, or unchecked arithmetic on file values in shipped code. Input is hostile: bound sizes, counts and loops, return `ReadError`. Clippy denies these; tests may use them.
 6. **Say what was dropped.** Anything the reader skips becomes a `Note`. Never lose data silently.
 7. **Tests are required.** Every change ships with a test. A reader step is tested against a test board with known numbers from its README.txt (a tolerance of 0.001 mm).
-8. **Keep the boundary.** `board-model` knows nothing about Altium and nothing about SolidCraft. Altium details stay in the `altium-pcbdoc` crate, which depends only on `board-model` (never on Dutchman). A new format is a new crate beside it. No Dutchman or SolidCraft types in this repository.
+8. **Keep the boundary.** `board-model` knows nothing about any one input format (Altium, KiCad, Gerber and the rest) and nothing about SolidCraft. Each format's details stay in its own crate, which depends only on `board-model` (never on Dutchman); for example, Altium details stay in `altium-pcbdoc`. A new format is a new crate beside them. No Dutchman or SolidCraft types in this repository.
 9. **Units.** Millimeters and degrees, counter-clockwise, Y up, in the neutral model. Convert at the edge.
 10. **American English** in code, comments, commit messages and docs.
 
