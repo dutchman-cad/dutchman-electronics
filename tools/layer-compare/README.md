@@ -663,3 +663,11 @@ Hausdorff witness (`worst.source`, `worst.target`, direction and distance),
 and P99. Coordinates use millimeters, Y up, at the shared export origin.
 Empty comparisons have no finite witness. These diagnostics do not change
 any verdict or reconstruct exact arcs from exported polygon macros.
+
+## Eagle CAM preparation
+
+The initial `eagle_crosscheck.py` helper compares copper and mask coating unions
+from two packages made by our readers. See [the current status](../../docs/eagle/crosscheck.md)
+and [reference inventory rules](../../fixtures/eagle/GERBERS.md). It performs no
+fetches. Individual feature attribution, outline and hole reporting are unfinished;
+its output must not be cited as a completed public-board cross-check.
