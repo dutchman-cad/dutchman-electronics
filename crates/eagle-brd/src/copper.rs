@@ -10,6 +10,8 @@ pub(super) struct Saved {
     packages: BTreeMap<(String, String), Vec<(String, Attrs)>>,
     elements: Vec<Attrs>,
     wires: Vec<(String, Attrs)>,
+    vias: Vec<Attrs>,
+    holes: Vec<Attrs>,
     pours: BTreeMap<String, usize>,
     count: usize,
 }
@@ -89,7 +91,7 @@ impl Saved {
             self.net = get(a, "name")?.into();
         }
         let used = match (tag, parent) {
-            ("smd" | "pad", Some("package")) => {
+            ("smd" | "pad" | "hole", Some("package")) => {
                 self.packages
                     .get_mut(&(self.library.clone(), self.package.clone()))
                     .ok_or_else(|| invalid("missing package"))?
@@ -98,6 +100,14 @@ impl Saved {
             }
             ("element", Some("elements")) => {
                 self.elements.push(a.clone());
+                true
+            }
+            ("via", Some("signal")) => {
+                self.vias.push(a.clone());
+                true
+            }
+            ("hole", Some("plain")) => {
+                self.holes.push(a.clone());
                 true
             }
             ("wire", Some("signal")) => {
@@ -118,7 +128,12 @@ impl Saved {
         }
         Ok(used)
     }
-    pub(super) fn draw(self, ids: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError> {
+    pub(super) fn draw(
+        self,
+        ids: &[u8],
+        rules: &Attrs,
+        out: &mut ReadOutcome,
+    ) -> Result<(), ReadError> {
         for (layer, count) in self.pours {
             note(&mut out.notes,Severity::Dropped,format!("{count} unresolved polygon pours on layer {layer}: saved boundaries are not computed fills"));
         }
@@ -201,11 +216,98 @@ impl Saved {
                 format!("{count} signal wires on unstacked/noncopper layer {id}"),
             );
         }
+        let mut automatic = 0usize;
+        let mut bad_vias = 0usize;
+        let mut shapes = 0usize;
+        for a in self.vias {
+            let via = (|| -> Result<CopperItem, ReadError> {
+                let (first, last) = get(&a, "extent")?
+                    .split_once('-')
+                    .ok_or_else(|| invalid("invalid extent"))?;
+                let first = ids
+                    .iter()
+                    .position(|v| v.to_string() == first)
+                    .ok_or_else(|| invalid("unstacked extent"))?;
+                let last = ids
+                    .iter()
+                    .position(|v| v.to_string() == last)
+                    .ok_or_else(|| invalid("unstacked extent"))?;
+                if first >= last {
+                    return Err(invalid("reversed extent"));
+                }
+                let drill = positive(&a, "drill")?;
+                // A saved diameter is a lower bound: Edge saves 0.254 on 0.508 drills, smaller
+                // than the hole. The ring from the outer-annulus rules applies when larger.
+                let saved = if a.contains_key("diameter") {
+                    Some(positive(&a, "diameter")?)
+                } else {
+                    None
+                };
+                let ruled = (|| -> Result<f64, ReadError> {
+                    let ratio = num(get(rules, "rvViaOuter")?)?;
+                    let lo = rule_length(get(rules, "rlMinViaOuter")?)?;
+                    let hi = rule_length(get(rules, "rlMaxViaOuter")?)?;
+                    if !ratio.is_finite() || ratio < 0.0 || lo <= 0.0 || hi < lo {
+                        return Err(invalid("invalid annulus rules"));
+                    }
+                    Ok(drill + 2.0 * (drill * ratio).clamp(lo, hi))
+                })();
+                let diameter = match (saved, ruled) {
+                    (Some(d), Ok(r)) if r > d => {
+                        automatic += 1;
+                        r
+                    }
+                    (Some(d), _) => d,
+                    (None, Ok(r)) => {
+                        automatic += 1;
+                        r
+                    }
+                    (None, Err(e)) => return Err(e),
+                };
+                if diameter < drill || diameter > 100_000.0 {
+                    return Err(invalid("invalid via diameter"));
+                }
+                let at = point(&a)?;
+                if a.get("shape").is_some_and(|v| v != "round") {
+                    shapes += 1;
+                }
+                Ok(CopperItem::Via {
+                    at,
+                    diameter,
+                    drill,
+                    layers: if first == 0 && last.checked_add(1) == Some(ids.len()) {
+                        None
+                    } else {
+                        Some((first, last))
+                    },
+                    tented: [None; 2],
+                    mask_expansion: [None; 2],
+                })
+            })();
+            match via {
+                Ok(v) => out.board.copper.push(v),
+                Err(_) => bad_vias += 1,
+            }
+        }
+        for (count, severity, message) in [
+            (automatic, Severity::Info, "via diameters taken from outer annulus rules (missing or smaller saved diameter); inner/microvia rules not evaluated"),
+            (bad_vias, Severity::Dropped, "vias omitted: invalid dimensions, unavailable annulus rules, or reversed/out-of-stack extent"),
+            (shapes, Severity::Warning, "nonround via shapes approximated as round"),
+        ] { if count > 0 { note(&mut out.notes, severity, format!("{count} {message}")); } }
         let mut expanded = 0usize;
-        let mut drills = 0usize;
         let mut assumed = 0usize;
+        let mut bad_holes = 0usize;
+        let mut bad_package_holes = 0usize;
         // Through-hole pads go on one layer that stands for all copper, as in the other readers.
         let mut all_copper: Option<usize> = None;
+        for a in self.holes {
+            if point(&a)
+                .and_then(|at| free_hole(&a, at, None, &mut all_copper, out))
+                .is_err()
+            {
+                bad_holes += 1;
+            }
+        }
         for el in self.elements {
             let owner = get(&el, "name")?.to_string();
             let origin = point(&el)?;
@@ -239,6 +341,25 @@ impl Saved {
                 continue;
             };
             for (tag, a) in pads {
+                if tag == "hole" {
+                    expanded += 1;
+                    if expanded > LIMIT {
+                        return Err(invalid("expanded hole limit exceeded"));
+                    }
+                    let result = point(a).and_then(|p| {
+                        free_hole(
+                            a,
+                            transform(p, origin, angle, mirror),
+                            Some(owner.clone()),
+                            &mut all_copper,
+                            out,
+                        )
+                    });
+                    if result.is_err() {
+                        bad_package_holes += 1;
+                    }
+                    continue;
+                }
                 let at = transform(point(a)?, origin, angle, mirror);
                 let (pm, pa) = rot(a)?;
                 if pm {
@@ -248,7 +369,6 @@ impl Saved {
                 let rotation = if mirror { -(angle + pa) } else { angle + pa };
                 let through = tag == "pad";
                 let (shape, sx, sy, oct) = if through {
-                    drills += 1;
                     let drill = positive(a, "drill")?;
                     let d = match a.get("diameter") {
                         Some(v) => num(v)?,
@@ -356,8 +476,14 @@ impl Saved {
                             shapes: vec![Contour { segments }],
                             bottom: None,
                             inner: Vec::new(),
-                            hole: None,
-                            plated: false,
+                            hole: if through {
+                                Some(Hole::Round {
+                                    diameter: positive(a, "drill")?,
+                                })
+                            } else {
+                                None
+                            },
+                            plated: through,
                             owner: Some(owner.clone()),
                             tented: [None; 2],
                             mask_expansion: [None; 2],
@@ -372,8 +498,14 @@ impl Saved {
                             rotation_deg: rotation,
                             bottom: None,
                             inner: Vec::new(),
-                            hole: None,
-                            plated: false,
+                            hole: if through {
+                                Some(Hole::Round {
+                                    diameter: positive(a, "drill")?,
+                                })
+                            } else {
+                                None
+                            },
+                            plated: through,
                             owner: Some(owner.clone()),
                             tented: [None; 2],
                             mask_expansion: [None; 2],
@@ -383,16 +515,65 @@ impl Saved {
                 }
             }
         }
-        if drills > 0 {
-            note(
-                &mut out.notes,
-                Severity::Dropped,
-                format!("{drills} through-pad drills and plating not cut yet"),
-            );
+        for (count, place) in [(bad_holes, "board"), (bad_package_holes, "package")] {
+            if count > 0 {
+                note(
+                    &mut out.notes,
+                    Severity::Dropped,
+                    format!("{count} invalid {place} holes omitted"),
+                );
+            }
         }
         if assumed > 0 {
             note(&mut out.notes,Severity::Info,format!("{assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated"));
         }
         Ok(())
     }
+}
+
+fn rule_length(s: &str) -> Result<f64, ReadError> {
+    if let Some(v) = s.strip_suffix("mil") {
+        Ok(num(v)? * 0.0254)
+    } else if let Some(v) = s.strip_suffix("mm") {
+        num(v)
+    } else {
+        Err(invalid("unknown annulus unit"))
+    }
+}
+fn free_hole(
+    a: &Attrs,
+    at: Point,
+    owner: Option<String>,
+    all: &mut Option<usize>,
+    out: &mut ReadOutcome,
+) -> Result<(), ReadError> {
+    let diameter = positive(a, "drill")?;
+    let layer = *all.get_or_insert_with(|| {
+        out.board.layers.push(Layer {
+            name: "all copper layers".into(),
+            kind: LayerKind::Copper,
+            side: None,
+            position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
+        });
+        out.board.layers.len() - 1
+    });
+    out.board.copper.push(CopperItem::Pad {
+        layer,
+        at,
+        shape: PadShape::Round,
+        size_x: diameter,
+        size_y: diameter,
+        rotation_deg: 0.0,
+        bottom: None,
+        inner: Vec::new(),
+        hole: Some(Hole::Round { diameter }),
+        plated: false,
+        owner,
+        tented: [None; 2],
+        mask_expansion: [None; 2],
+    });
+    Ok(())
 }
