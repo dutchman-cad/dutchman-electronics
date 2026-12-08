@@ -1,0 +1,31 @@
+# ODB++ reader plan
+
+Nothing is implemented yet. We follow the shape of the IPC-2581 reader
+([its plan](../ipc2581/plan.md)): a new crate `crates/odbpp` that depends only on
+`board-model`, learns only from our own exports ([sources](sources.md)), and is tested
+against the [fixtures](fixtures.md) within 0.001 mm.
+
+## Input
+
+An ODB++ job is a folder tree, or the same tree in a `.zip` or `.tgz`. The command already
+reads ZIP archives; a `.tgz` needs a gzip and tar reader that meets LEGAL.md (a permissive
+crate, or a reader written from the public format descriptions). Hostile input: bound the
+number of files, their sizes, line lengths and every count; refuse paths that leave the tree.
+
+## Small runnable steps
+
+1. **Detect and info.** Recognize a job by `matrix/matrix` and `misc/info` (folder or
+   archive); read units, version and the step. `dutchman-electronics detect` and `info` name it.
+2. **Outline and stack.** Read the profile and cutouts with exact arcs (F1, F2), and the
+   layer matrix order, copper count and thickness (F10).
+3. **Copper.** Lines, arcs, pads by symbol, surfaces (saved fill) per copper layer (F3, F5,
+   F7, F8), with net names where the export gives them.
+4. **Drills and vias.** Drill layers and their tools, plating and spans (F3, F4, F7).
+5. **Parts.** Components at their placements with pad ownership and BOM values (F5, F6, F11).
+6. **Silkscreen and text.** (F9)
+7. **Mask and tenting.** (F4, F5, F7)
+8. **Layers listing.** `layers` lists every matrix layer in order with counts.
+9. **Bodies.** Measure whether the export carries any body or height, as for IPC-2581.
+
+Each step ships with its tests, a counted note for everything it leaves out, and its lines
+in the support page and `docs/odbpp/format-notes.md`.
