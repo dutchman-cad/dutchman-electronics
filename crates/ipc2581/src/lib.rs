@@ -109,6 +109,19 @@ fn polygon(points: &[Point]) -> Result<Contour, ReadError> {
             .collect(),
     })
 }
+fn contains(contour: &Contour, point: Point) -> bool {
+    let mut inside = false;
+    for segment in &contour.segments {
+        if let Segment::Line { from, to } = segment {
+            if (from.y > point.y) != (to.y > point.y)
+                && point.x < (to.x - from.x) * (point.y - from.y) / (to.y - from.y) + from.x
+            {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
 fn winding(c: &mut Contour, positive: bool) {
     let area: f64 = c
         .segments
@@ -165,9 +178,12 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     let mut steps = 0usize;
     let mut loops: Vec<Vec<Point>> = Vec::new();
     let mut layers = BTreeMap::<String, (String, Option<Side>)>::new();
+    let mut layer_order = Vec::new();
     let mut stack = Vec::<(usize, String, f64)>::new();
+    let mut unknown = BTreeMap::<String, usize>::new();
     let mut dropped = BTreeMap::<String, usize>::new();
     let mut edge_layer = false;
+    let mut feature_kind = String::new();
     let mut edges = Vec::<(Point, Point, Segment)>::new();
     let mut circle_defs = BTreeMap::<String, f64>::new();
     let mut definition = String::new();
@@ -262,13 +278,18 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                         {
                             return Err(bad("duplicate layer"));
                         }
+                        layer_order.push(get(&a, "name")?.to_string());
                         used = true;
                     }
                     "Stackup" => {
                         if out.board.thickness.is_some() {
                             return Err(bad("multiple stacks"));
                         }
-                        out.board.thickness = Some(num(get(&a, "overallThickness")?)?);
+                        let thickness = num(get(&a, "overallThickness")?)?;
+                        if thickness <= 0.0 {
+                            return Err(bad("nonpositive overall thickness"));
+                        }
+                        out.board.thickness = Some(thickness);
                         used = true;
                     }
                     "StackupLayer" => {
@@ -283,13 +304,23 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                         used = true;
                     }
                     "LayerFeature" => {
+                        feature_kind = layers
+                            .get(get(&a, "layerRef")?)
+                            .map(|(r, _)| r.clone())
+                            .unwrap_or_default();
                         edge_layer = a.get("layerRef").is_some_and(|s| s == "Edge.Cuts");
                     }
                     "EntryUser" => {
                         definition = get(&a, "id")?.into();
                     }
                     "Circle" if path.iter().any(|s| s == "EntryUser") => {
-                        circle_defs.insert(definition.clone(), num(get(&a, "diameter")?)? / 2.0);
+                        let radius = num(get(&a, "diameter")?)? / 2.0;
+                        if radius <= 0.0
+                            || circle_defs.len() >= 100_000
+                            || circle_defs.insert(definition.clone(), radius).is_some()
+                        {
+                            return Err(bad("invalid or duplicate circle definition"));
+                        }
                     }
                     "Location" if edge_layer => {
                         location = point(&a, "x", "y")?;
@@ -324,8 +355,75 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                     }
                     _ => (),
                 }
+                if a.contains_key("net") {
+                    let n = dropped.entry("net assignments".into()).or_default();
+                    *n = n.checked_add(1).ok_or_else(|| bad("count overflow"))?;
+                }
+                // These bookkeeping records have been checked in our exports; see format-notes.
+                if matches!(
+                    name.as_str(),
+                    "IPC-2581"
+                        | "Content"
+                        | "FunctionMode"
+                        | "StepRef"
+                        | "LayerRef"
+                        | "Ecad"
+                        | "CadData"
+                        | "CadHeader"
+                        | "StackupGroup"
+                        | "HistoryRecord"
+                        | "FileRevision"
+                        | "SoftwarePackage"
+                        | "Certification"
+                        | "LogisticHeader"
+                        | "Role"
+                        | "Enterprise"
+                        | "Person"
+                ) {
+                    used = true;
+                }
                 if !used {
-                    let n = dropped.entry(name.clone()).or_default();
+                    let category = if path.iter().any(|p| p == "Spec") || name == "Spec" {
+                        "material properties"
+                    } else if path.iter().any(|p| p == "Bom") || name == "Bom" {
+                        "BOM entries"
+                    } else if path.iter().any(|p| p == "Package" || p == "Component")
+                        || matches!(name.as_str(), "Package" | "Component")
+                    {
+                        "components and packages"
+                    } else if path.iter().any(|p| p == "PadStackDef")
+                        || matches!(name.as_str(), "PadStackDef" | "Pad" | "PinRef")
+                    {
+                        "pads and padstacks"
+                    } else if matches!(name.as_str(), "Hole" | "Span") {
+                        "drills and holes"
+                    } else if path.iter().any(|p| p == "LayerFeature") || name == "LayerFeature" {
+                        match feature_kind.as_str() {
+                            "CONDUCTOR" => "copper features",
+                            "SOLDERMASK" => "mask features",
+                            _ => "silkscreen and documentation features",
+                        }
+                    } else if path.iter().any(|p| p.starts_with("Dictionary"))
+                        || name.starts_with("Dictionary")
+                    {
+                        "reusable graphic definitions"
+                    } else if matches!(
+                        name.as_str(),
+                        "BomRef" | "AvlRef" | "Avl" | "AvlHeader" | "AvlItem"
+                    ) {
+                        "BOM and sourcing references"
+                    } else if matches!(name.as_str(), "SpecRef") {
+                        "material properties"
+                    } else if matches!(name.as_str(), "Datum" | "NonstandardAttribute") {
+                        "design metadata"
+                    } else {
+                        ""
+                    };
+                    let n = if category.is_empty() {
+                        unknown.entry(name.clone()).or_default()
+                    } else {
+                        dropped.entry(category.into()).or_default()
+                    };
                     *n = n.checked_add(1).ok_or_else(|| bad("count overflow"))?;
                 }
                 if !empty {
@@ -360,25 +458,57 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     if contours.is_empty() {
         return Err(bad("missing outer contour"));
     }
-    out.board.outline.outer = contours.remove(0);
+    let outer = contours
+        .iter()
+        .enumerate()
+        .find(|(i, c)| {
+            contours.iter().enumerate().all(|(j, other)| {
+                *i == j
+                    || other
+                        .segments
+                        .first()
+                        .is_some_and(|s| matches!(s, Segment::Line {from,..} if contains(c, *from)))
+            })
+        })
+        .map(|(i, _)| i)
+        .ok_or_else(|| bad("profiles have no containing outer contour"))?;
+    out.board.outline.outer = contours.remove(outer);
     out.board.outline.cutouts = contours;
-    if !edges.is_empty() {
+    while !edges.is_empty() {
         let (first, start, s) = edges.remove(0);
         let mut end = start;
         let mut segments = vec![s];
         while !near(first, end) {
             let i = edges
                 .iter()
-                .position(|(a, _, _)| near(*a, end))
+                .position(|(a, b, _)| near(*a, end) || near(*b, end))
                 .ok_or_else(|| bad("unconnected exact outline"))?;
-            let (_, b, s) = edges.swap_remove(i);
-            end = b;
+            let (a, b, mut s) = edges.swap_remove(i);
+            if near(b, end) {
+                match &mut s {
+                    Segment::Line { from, to } => std::mem::swap(from, to),
+                    Segment::Arc {
+                        start_deg,
+                        end_deg,
+                        clockwise,
+                        ..
+                    } => {
+                        std::mem::swap(start_deg, end_deg);
+                        *clockwise = !*clockwise;
+                    }
+                }
+                end = a;
+            } else {
+                end = b;
+            }
             segments.push(s);
         }
-        if !edges.is_empty() {
-            return Err(bad("multiple exact outlines"));
-        }
-        out.board.outline.outer = Contour { segments };
+        // Match a chain by a shared profile vertex, never by its order in the XML.
+        let twin = std::iter::once(&mut out.board.outline.outer)
+            .chain(out.board.outline.cutouts.iter_mut())
+            .find(|c| c.segments.iter().any(|s| matches!(s, Segment::Line { from, .. } if (from.x-first.x).hypot(from.y-first.y) < 0.01)))
+            .ok_or_else(|| bad("exact chain has no matching profile"))?;
+        *twin = Contour { segments };
     }
     for (center, radius) in circles {
         if let Some(c)=out.board.outline.cutouts.iter_mut().find(|c|c.segments.iter().all(|s|matches!(s,Segment::Line{from,..} if ((from.x-center.x).hypot(from.y-center.y)-radius).abs()<0.01))) {
@@ -386,51 +516,146 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         } else {return Err(bad("circle has no matching profile cutout"));}
     }
     stack.sort_by_key(|s| s.0);
-    let mut depth = 0.0;
+    let mut positions = BTreeMap::new();
+    let mut body = 0.0;
+    let mut total = 0.0;
+    let mut copper = [0.0; 2];
+    let mut mask = [0.0; 2];
     let mut previous = None;
-    for (seq, name, t) in stack {
-        if previous == Some(seq) || t < 0.0 {
+    for (seq, name, t) in &stack {
+        if previous == Some(*seq) || *t < 0.0 {
             return Err(bad("duplicate stack sequence or negative thickness"));
         }
-        previous = Some(seq);
-        let (role, side) = layers
-            .get(&name)
-            .ok_or_else(|| bad("unresolved stack layer"))?;
-        if t > 0.0 {
-            out.board.layers.push(Layer {
-                name,
-                kind: match role.as_str() {
-                    "CONDUCTOR" => LayerKind::Copper,
-                    "SOLDERMASK" => LayerKind::SolderMask,
-                    _ => LayerKind::Other,
-                },
-                side: *side,
-                position: Some(StackPosition {
-                    depth,
-                    thickness: t,
-                }),
-                purpose: None,
-                pair: None,
-                counts: None,
-            });
+        previous = Some(*seq);
+        if !layers.contains_key(name) {
+            return Err(bad("unresolved stack layer"));
         }
-        depth += t;
     }
-    if !out
+    for (_, name, t) in stack.iter().rev() {
+        let (role, side) = layers
+            .get(name)
+            .ok_or_else(|| bad("unresolved stack layer"))?;
+        match (role.as_str(), side) {
+            ("CONDUCTOR", Some(Side::Top)) => copper[0] = *t,
+            ("CONDUCTOR", Some(Side::Bottom)) => copper[1] = *t,
+            ("SOLDERMASK", Some(Side::Top)) => mask[0] = *t,
+            ("SOLDERMASK", Some(Side::Bottom)) => mask[1] = *t,
+            ("CONDUCTOR", _) => {
+                positions.insert(name.clone(), (body, *t));
+                body += t;
+            }
+            ("DIELPREG" | "DIELCORE", _) => body += t,
+            _ => (),
+        }
+        total += t;
+    }
+    if stack.is_empty() {
+        total = out.board.thickness.unwrap_or(1.6);
+        copper = [0.035; 2];
+        mask = [0.01; 2];
+        body = total - 0.09;
+        out.notes.push(Note {
+            severity: Severity::Info,
+            message: "no stack-up: default stack-up assumed; inner copper placed evenly".into(),
+        });
+        let names: Vec<_> = layer_order
+            .iter()
+            .filter(|n| layers.get(*n).is_some_and(|(r, _)| r == "CONDUCTOR"))
+            .cloned()
+            .collect();
+        let last = names.len().saturating_sub(1);
+        if last > 0 {
+            for (i, name) in names.into_iter().rev().enumerate() {
+                positions.insert(
+                    name,
+                    (-0.035 + i as f64 * (body + 0.035) / last as f64, 0.035),
+                );
+            }
+        }
+    } else if out
         .board
         .thickness
-        .is_some_and(|t| t > 0.0 && (t - depth).abs() < 0.001)
+        .is_some_and(|t| (t - total).abs() > 0.001)
     {
-        return Err(bad("inconsistent stack thickness"));
+        out.notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "stack-up adds up to {total:.3} mm; using the sum instead of overallThickness"
+            ),
+        });
+    }
+    if total <= 0.0 || body <= 0.0 {
+        return Err(bad("nonpositive board thickness"));
+    }
+    out.board.thickness = Some(total);
+    out.board.stack = Some(Stack {
+        body_top: body,
+        copper,
+        mask,
+        part_plane: [body + copper[0] + 0.05, -(copper[1] + 0.05)],
+    });
+    let mut declared: Vec<_> = layers.into_iter().collect();
+    declared.sort_by_key(|(name, _)| {
+        stack
+            .iter()
+            .position(|(_, n, _)| n == name)
+            .unwrap_or(usize::MAX)
+    });
+    for (name, (role, side)) in declared {
+        let (kind, purpose) = match role.as_str() {
+            "DIELPREG" | "DIELCORE" => continue,
+            "CONDUCTOR" => (LayerKind::Copper, None),
+            "SOLDERMASK" => (LayerKind::SolderMask, None),
+            "SOLDERPASTE" => (LayerKind::Paste, None),
+            "SILKSCREEN" => (LayerKind::Silkscreen, None),
+            "BOARD_OUTLINE" => (LayerKind::Outline, None),
+            "GLUE" => (LayerKind::Other, Some(LayerPurpose::GluePoints)),
+            "COURTYARD" => (LayerKind::Other, Some(LayerPurpose::Courtyard)),
+            "ASSEMBLY" => (LayerKind::Other, Some(LayerPurpose::Assembly)),
+            _ => (
+                LayerKind::Other,
+                Some(LayerPurpose::Other(role.to_lowercase())),
+            ),
+        };
+        let position = if kind == LayerKind::Copper {
+            let (z, t) = match side {
+                Some(Side::Top) => (body, copper[0]),
+                Some(Side::Bottom) => (-copper[1], copper[1]),
+                _ => positions
+                    .get(&name)
+                    .copied()
+                    .ok_or_else(|| bad("copper absent from stack"))?,
+            };
+            Some(StackPosition {
+                depth: body - z - t,
+                thickness: t,
+            })
+        } else {
+            None
+        };
+        out.board.layers.push(Layer {
+            name,
+            kind,
+            side,
+            position,
+            purpose,
+            pair: None,
+            counts: None,
+        });
     }
     winding(&mut out.board.outline.outer, true);
     for c in &mut out.board.outline.cutouts {
         winding(c, false);
     }
+    if !unknown.is_empty() {
+        let count: usize = unknown.values().sum();
+        let names = unknown.keys().cloned().collect::<Vec<_>>().join(", ");
+        dropped.insert(format!("unrecognized elements ({names})"), count);
+    }
     for (kind, count) in dropped {
         out.notes.push(Note {
             severity: Severity::Dropped,
-            message: format!("{count} {kind} elements not read"),
+            message: format!("{count} {kind} not read"),
         });
     }
     Ok(out)

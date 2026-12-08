@@ -30,18 +30,43 @@ fn measured_shapes_and_stack() {
         .read(include_bytes!("boards/k10-four-layer-stackup.xml"))
         .unwrap()
         .board;
-    let expected = [0.01, 0.035, 0.2, 0.0175, 1.075, 0.0175, 0.2, 0.035, 0.01];
-    assert_eq!(b.layers.len(), expected.len());
-    for (l, t) in b.layers.iter().zip(expected) {
-        assert!((l.position.unwrap().thickness - t).abs() < 0.001);
+    let stack = b.stack.unwrap();
+    close(stack.body_top, 1.51);
+    assert_eq!(stack.copper, [0.035; 2]);
+    assert_eq!(stack.mask, [0.01; 2]);
+    let copper: Vec<_> = b
+        .layers
+        .iter()
+        .filter(|l| l.kind == LayerKind::Copper)
+        .collect();
+    assert_eq!(copper.len(), 4);
+    let positions: Vec<_> = copper.iter().map(|l| l.position.unwrap()).collect();
+    for (p, (depth, thickness)) in positions.iter().zip([
+        (-0.035, 0.035),
+        (0.2, 0.0175),
+        (1.2925, 0.0175),
+        (1.51, 0.035),
+    ]) {
+        close(p.depth, depth);
+        close(p.thickness, thickness);
     }
-    assert_eq!(
-        b.layers
-            .iter()
-            .filter(|l| l.kind == LayerKind::Copper)
-            .count(),
-        4
+    close(positions[1].depth, 0.2);
+    close(
+        positions[2].depth - positions[1].depth - positions[1].thickness,
+        1.075,
     );
+    close(
+        stack.body_top - positions[2].depth - positions[2].thickness,
+        0.2,
+    );
+    close(stack.part_plane[0], 1.595);
+    close(stack.part_plane[1], -0.085);
+    assert!(b.layers.iter().all(|l| !l.name.starts_with("DIELECTRIC")));
+    assert!(b
+        .layers
+        .iter()
+        .filter(|l| l.kind != LayerKind::Copper)
+        .all(|l| l.position.is_none()));
 }
 #[test]
 fn rejects_hostile_input() {
@@ -89,4 +114,166 @@ fn limits_and_revision() {
             .as_bytes()
         )
         .is_err());
+}
+
+fn close(a: f64, b: f64) {
+    assert!((a - b).abs() < 0.001, "{a} != {b}");
+}
+#[test]
+fn rectangle_and_defaults() {
+    let base = include_str!("boards/k10-empty-outline.xml");
+    let b = Ipc2581.read(base.as_bytes()).unwrap().board;
+    assert_eq!(
+        b.layers
+            .iter()
+            .filter(|l| l.kind == LayerKind::Copper)
+            .count(),
+        2
+    );
+    close(b.thickness.unwrap(), 1.6);
+    for (x, y) in [(100., -100.), (150., -100.), (150., -130.), (100., -130.)] {
+        assert!(b.outline.outer.segments.iter().any(|s| matches!(s,Segment::Line{from,..} if (from.x-x).abs()<0.001 && (from.y-y).abs()<0.001)));
+    }
+    let mismatch = base.replace("overallThickness=\"1.60\"", "overallThickness=\"2.0\"");
+    let r = Ipc2581.read(mismatch.as_bytes()).unwrap();
+    close(r.board.thickness.unwrap(), 1.6);
+    assert!(r
+        .notes
+        .iter()
+        .any(|n| n.severity == board_model::Severity::Warning));
+    let start = base.find("<Stackup ").unwrap();
+    let end = base.find("</Stackup>").unwrap() + "</Stackup>".len();
+    let missing = format!("{}{}", &base[..start], &base[end..]);
+    assert!(Ipc2581
+        .read(missing.as_bytes())
+        .unwrap()
+        .notes
+        .iter()
+        .any(|n| n.severity == board_model::Severity::Info));
+}
+#[test]
+fn references_units_and_entities() {
+    let base = include_str!("boards/k10-empty-outline.xml");
+    for xml in [
+        base.replace("MILLIMETER", "INCH"),
+        base.replace("http://webstds.ipc.org/2581\"", "urn:wrong\""),
+        base.replace("layerOrGroupRef=\"F.Cu\"", "layerOrGroupRef=\"absent\""),
+        base.replace("<Profile>", "<?instruction x?><Profile>"),
+        base.replace(
+            "<CadData>",
+            "<CadData><Layer name='F.Cu' layerFunction='CONDUCTOR'/>",
+        ),
+        base.replace("thickness=\"0.0350\"", "thickness=\"-1\""),
+        base.replace(
+            "<IPC-2581 ",
+            "<!DOCTYPE x [<!ENTITY e SYSTEM 'file:///never'>]><IPC-2581 ",
+        ),
+    ] {
+        assert!(Ipc2581.read(xml.as_bytes()).is_err());
+    }
+}
+
+#[test]
+fn measured_cutouts_and_area() {
+    let b = Ipc2581
+        .read(include_bytes!("boards/k10-outline-shapes.xml"))
+        .unwrap()
+        .board;
+    let mut area = 0.0;
+    let mut lines = 0;
+    for s in &b.outline.outer.segments {
+        match *s {
+            Segment::Line { from, to } => {
+                lines += 1;
+                area += (from.x * to.y - to.x * from.y) / 2.0;
+            }
+            Segment::Arc {
+                center,
+                radius,
+                start_deg,
+                end_deg,
+                clockwise,
+            } => {
+                close(center.x, 146.);
+                close(center.y, -104.);
+                close(radius, 4.);
+                close(start_deg, 0.);
+                close(end_deg, 90.);
+                assert!(!clockwise);
+                let (a, z) = (start_deg.to_radians(), end_deg.to_radians());
+                area += (center.x * radius * (z.sin() - a.sin())
+                    + center.y * radius * (a.cos() - z.cos())
+                    + radius * radius * s.sweep_deg().unwrap().to_radians())
+                    / 2.0;
+            }
+        }
+    }
+    assert_eq!(lines, 4);
+    close(area, 1496.566);
+    for vertices in [
+        vec![(120., -110.), (128., -110.), (128., -114.), (120., -114.)],
+        vec![(135., -120.), (142., -120.), (138.5, -126.)],
+    ] {
+        assert!(b.outline.cutouts.iter().any(|c| c.segments.len()==vertices.len() && vertices.iter().all(|(x,y)| c.segments.iter().any(|s| matches!(s,Segment::Line{from,..} if (from.x-x).abs()<0.001 && (from.y-y).abs()<0.001)))));
+    }
+    assert!(b.outline.cutouts.iter().any(|c| matches!(c.segments.as_slice(),[Segment::Arc{center,radius,start_deg,end_deg,clockwise}] if (center.x-110.).abs()<0.001 && (center.y+115.).abs()<0.001 && (*radius-1.5).abs()<0.001 && start_deg==end_deg && *clockwise)));
+}
+#[test]
+fn count_limits() {
+    let base = include_str!("boards/k10-empty-outline.xml");
+    for (anchor, extra) in [
+        ("<Profile>", "<Cutout/>".repeat(4097)),
+        (
+            "<Profile>",
+            format!(
+                "<Polygon>{}</Polygon>",
+                "<PolyBegin x='0' y='0'/>".repeat(400001)
+            ),
+        ),
+        (
+            "<CadData>",
+            (0..100001)
+                .map(|i| format!("<Layer name='test{i}' layerFunction='DOCUMENT'/>"))
+                .collect(),
+        ),
+        ("<Profile>", "<!--event-->".repeat(4000001)),
+    ] {
+        assert!(Ipc2581
+            .read(base.replace(anchor, &format!("{anchor}{extra}")).as_bytes())
+            .is_err());
+    }
+}
+
+#[test]
+fn exact_cutout_chains() {
+    let base = include_str!("boards/k10-outline-shapes.xml");
+    let mut lines = String::new();
+    for vertices in [
+        vec![
+            (120., -110.),
+            (128., -110.),
+            (128., -114.),
+            (120., -114.),
+            (120., -110.),
+        ],
+        vec![(135., -120.), (142., -120.), (138.5, -126.), (135., -120.)],
+    ] {
+        for pair in vertices.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            lines.push_str(&format!(
+                "<Line startX='{}' startY='{}' endX='{}' endY='{}'/>",
+                a.0, a.1, b.0, b.1
+            ));
+        }
+    }
+    let xml = base.replace(
+        "<LayerFeature layerRef=\"Edge.Cuts\">",
+        &format!("<LayerFeature layerRef=\"Edge.Cuts\">{lines}"),
+    );
+    assert_ne!(xml, base);
+    let board = Ipc2581.read(xml.as_bytes()).unwrap().board;
+    assert_eq!(board.outline.outer.segments.len(), 5);
+    assert_eq!(board.outline.cutouts.len(), 3);
+    assert!(board.outline.cutouts.iter().any(|c| c.segments.len() == 3));
+    assert!(board.outline.cutouts.iter().any(|c| c.segments.len() == 4));
 }
