@@ -241,8 +241,7 @@ We interpret 29 (tStop) and 30 (bStop) as openings, with the same package
 transform as copper, exchanging faces on mirrored parts. Wire widths are
 round-ended strokes; circles with zero width are discs, others rings;
 polygons include half their edge width beyond their boundary, as in step 6.
-We unite the pieces of one shape; arc boundaries in these unions have a
-0.001 mm tessellation tolerance. Expansion work remains bounded. We use
-the already present geo crate (MIT OR Apache-2.0) for this Boolean union,
-not as a source of Eagle format knowledge. Layers 31/32 are cream artwork;
+A stroked shape gives several overlapping openings (its fill, and a
+round-ended stroke per edge); the drawing code unites openings, so we keep
+the pieces as they are, with exact arcs. Expansion work remains bounded. Layers 31/32 are cream artwork;
 we count them by shape and layer and do not draw them as mask.

@@ -46,7 +46,11 @@ fn layer(a: &Attrs, mirror: bool, ids: &[u8], out: &mut ReadOutcome) -> Result<u
         return Ok(i);
     }
     out.board.layers.push(Layer {
-        name: format!("{side:?} silkscreen"),
+        name: if kind == LayerKind::SolderMask {
+            format!("{side:?} solder mask")
+        } else {
+            format!("{side:?} silkscreen")
+        },
         kind,
         side: Some(side),
         position: None,
@@ -218,9 +222,7 @@ fn draw_one(
                 _ => return Err(invalid("unsupported mask graphic")),
             }
         }
-        out.board
-            .mask_openings
-            .extend(super::mask::unite(openings)?);
+        out.board.mask_openings.extend(openings);
     } else {
         out.board.graphics.extend(graphics);
     }

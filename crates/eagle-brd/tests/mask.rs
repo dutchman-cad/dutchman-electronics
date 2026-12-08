@@ -1,6 +1,7 @@
 use board_model::{CopperItem, InputFormat, Segment, Side};
 use eagle_brd::Eagle;
 
+#[allow(clippy::unwrap_used)]
 fn board(rules: &str) -> board_model::ReadOutcome {
     let xml = format!(
         r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/></layers><board><plain><rectangle x1="0" y1="0" x2="2" y2="3" layer="29"/></plain><libraries><library name="L"><packages><package name="P"><smd name="1" x="0" y="0" dx="2" dy="1" layer="1" stop="no" cream="no"/><pad name="2" x="1" y="0" drill="0.5" diameter="1" stop="no"/><circle x="1" y="2" radius="1" width="0" layer="29"/></package></packages></library></libraries><elements><element name="U1" library="L" package="P" x="10" y="20" rot="MR90"/></elements><signals><signal name="N"><via x="0" y="0" drill="0.5" diameter="1" extent="1-16"/><via x="2" y="0" drill="0.6" diameter="1" extent="1-16"/></signal></signals><designrules>{rules}</designrules></board></drawing></eagle>"#
@@ -154,7 +155,18 @@ fn public_stop_shapes_and_via_tenting() {
             .map(|k| packages.get(k).copied().unwrap_or(0))
             .sum::<usize>();
         let out = Eagle.read(&bytes).unwrap();
-        assert_eq!(out.board.mask_openings.len(), shapes, "{name} stop shapes");
+        // A stroked shape gives several overlapping openings: its fill and one stroke per edge.
+        assert!(
+            out.board.mask_openings.len() >= shapes,
+            "{name} stop shapes"
+        );
+        // And none is left out.
+        assert!(
+            !out.notes
+                .iter()
+                .any(|n| n.message.contains("on layer 29") || n.message.contains("on layer 30")),
+            "{name} stop shape omitted"
+        );
         let covered = out
             .board
             .copper
