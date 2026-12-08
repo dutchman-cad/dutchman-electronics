@@ -87,6 +87,19 @@ fn gerber_with_pen(input: &str, expected_strokes: usize, pen: f64) -> Vec<Box4> 
     assert_eq!(strokes, expected_strokes);
     out
 }
+/// Worst boundary difference, in mm, between our silkscreen ink and the ink in Altium's own
+/// Top Overlay Gerber, as last measured: the largest edge difference over every text of
+/// the board, each limit just above the measured value. The docs quote these numbers.
+/// text-frames: stroke 0.047438, TrueType 0.001004. The largest differences are
+/// the Hershey E width residual on a free edge (0.047 mm at height 1).
+const WORST_FRAMES: f64 = 0.0475;
+const WORST_TRUETYPE_FRAMES: f64 = 0.0011;
+/// text-frames-2: stroke 0.071154 (the same residual at height 1.5), TrueType 0.001497.
+const WORST_STROKE_FRAMES_2: f64 = 0.0712;
+const WORST_TRUETYPE_FRAMES_2: f64 = 0.0015;
+/// text-frames-3: stroke 0.071154; it has no TrueType text.
+const WORST_STROKE_FRAMES_3: f64 = 0.0712;
+
 #[test]
 fn altium_frame_ink_matches_gerber() {
     let read = altium_pcbdoc::Altium
@@ -190,6 +203,12 @@ fn altium_frame_ink_matches_gerber() {
         "stroke {:.6} mm; TrueType {:.6} mm",
         font_worst[0], font_worst[1]
     );
+    assert!(worst <= WORST_FRAMES, "frames: {worst}");
+    assert!(
+        font_worst[1] <= WORST_TRUETYPE_FRAMES,
+        "frames TrueType: {}",
+        font_worst[1]
+    );
 }
 
 /// Every frame on the second board has SAMPLE above TEXT (README.txt).
@@ -291,6 +310,16 @@ fn altium_frame_2_ink_matches_gerber() {
         font_worst[0], font_worst[1]
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        font_worst[0] <= WORST_STROKE_FRAMES_2,
+        "frames-2 stroke: {}",
+        font_worst[0]
+    );
+    assert!(
+        font_worst[1] <= WORST_TRUETYPE_FRAMES_2,
+        "frames-2 TrueType: {}",
+        font_worst[1]
+    );
 }
 
 /// text-frames-3 (#242): text-frames-2's seven stroke texts with a 0.25 mm pen instead of
@@ -394,4 +423,5 @@ fn altium_frame_3_ink_matches_gerber() {
     );
     println!("frame3 raw worst edge: {raw_worst:.6} mm");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(raw_worst <= WORST_STROKE_FRAMES_3, "frames-3: {raw_worst}");
 }
