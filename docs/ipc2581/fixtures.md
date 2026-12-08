@@ -1,7 +1,8 @@
 # IPC-2581 fixture plan
 
 We export our existing CC0 boards with KiCad 10.0.8 as a program only.
-No exports are added by this planning change. All paths below are relative to
+The exports are in `crates/ipc2581/tests/boards/`, one `<board>.xml` with a
+`<board>.README.txt` each (source, checksums, command and settings). All board paths below are relative to
 `crates/kicad-pcb/tests/boards/`; each named `.kicad_pcb` exists there.
 Each `k10-` README delegates its numbers to the same name without `k10-`.
 Those paired READMEs are the authority for every number below.
@@ -48,7 +49,8 @@ kicad-cli pcb export ipc2581 --version C --units mm --precision 6 -o <board>.xml
 uncompressed, with no BOM column options and no variant (the default variant).
 On December 7, 2026 this wrote `<IPC-2581 revision="C" ...>` with
 `units="MILLIMETER"` for `k10-empty-outline` (9127 bytes) and
-`k10-via-tenting-spans` (24726 bytes), naming no paths, people or dates. A
+`k10-via-tenting-spans` (24726 bytes), naming no paths or people; each export does record its own
+write time in `HistoryRecord`. A
 revision B pair (`--version B`) comes later, every other setting fixed; we do
 not assume B and C are equivalent.
 
@@ -59,9 +61,9 @@ BOM field mapping (designator, value, footprint, manufacturer and part number
 where available), variant/DNP handling, and every other option/default.
 Record absent settings as unavailable, not guessed. Preserve source saved fills;
 record any refill or save as a separate derivation. Confirm no private paths or
-identifiers survive before sharing. Local scratch/output stays under `.lane/`;
-future committed exports belong in `crates/ipc2581/tests/boards/` with their
-source attribution and this line at the top of each README:
+identifiers survive before sharing. The committed exports are in
+`crates/ipc2581/tests/boards/` with their source attribution and this line at
+the top of each README:
 
 ```text
 Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/

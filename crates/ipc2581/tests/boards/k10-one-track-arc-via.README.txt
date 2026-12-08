@@ -1,0 +1,23 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+F3: tracks, an arc and a through via. An IPC-2581 export of our own CC0 test board
+crates/kicad-pcb/tests/boards/k10-one-track-arc-via.kicad_pcb, whose numbers are in its README (see
+docs/ipc2581/fixtures.md, row F3, for the numbers this export must reproduce).
+
+Source:   ../../../kicad-pcb/tests/boards/k10-one-track-arc-via.kicad_pcb
+Source SHA-256: 6360a686dbe6981c66354389f9b3614ea2265f4997eb60207d778c9feeb50d4b
+Output:   k10-one-track-arc-via.xml (11816 bytes)
+Output SHA-256: 369c77bc11d654640ea62e2c9ae6972fcdccd0d361204995d3b2e678f4185ea3
+
+Program:  KiCad 10.0.8 (kicad-cli version reports 10.0.8), used as a program only.
+Command:  kicad-cli pcb export ipc2581 --version C --units mm --precision 6 -o k10-one-track-arc-via.xml k10-one-track-arc-via.kicad_pcb
+Help:     the help text of that command is in README.txt in this folder.
+
+Written:  revision C; units MILLIMETER; precision 6; not compressed.
+Options:  no drawing sheet, no variables, no BOM column fields and no BOM revision given;
+          no variant given, so the default variant. Origin and offset: no option exists in
+          this command; the export's own coordinates are to be measured, not assumed.
+          Layer and part selection: no option exists; the export holds what KiCad writes.
+History:  the export records its own write time and program in HistoryRecord
+          (origination and lastChange of the export run, software "KiCad EDA"); no paths,
+          people or computer names appear in it.

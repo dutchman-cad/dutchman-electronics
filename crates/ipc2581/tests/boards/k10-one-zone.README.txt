@@ -1,0 +1,23 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+F8: a filled pour. An IPC-2581 export of our own CC0 test board
+crates/kicad-pcb/tests/boards/k10-one-zone.kicad_pcb, whose numbers are in its README (see
+docs/ipc2581/fixtures.md, row F8, for the numbers this export must reproduce).
+
+Source:   ../../../kicad-pcb/tests/boards/k10-one-zone.kicad_pcb
+Source SHA-256: fc2bf2d62d41742c6aa25534b2adc9e0a5bedce1f1f653d52b645e48788db51c
+Output:   k10-one-zone.xml (16907 bytes)
+Output SHA-256: 1ff088f17ee899eb7ea872c17585727fbf2bba3a272aeea6931f5613e57eeafb
+
+Program:  KiCad 10.0.8 (kicad-cli version reports 10.0.8), used as a program only.
+Command:  kicad-cli pcb export ipc2581 --version C --units mm --precision 6 -o k10-one-zone.xml k10-one-zone.kicad_pcb
+Help:     the help text of that command is in README.txt in this folder.
+
+Written:  revision C; units MILLIMETER; precision 6; not compressed.
+Options:  no drawing sheet, no variables, no BOM column fields and no BOM revision given;
+          no variant given, so the default variant. Origin and offset: no option exists in
+          this command; the export's own coordinates are to be measured, not assumed.
+          Layer and part selection: no option exists; the export holds what KiCad writes.
+History:  the export records its own write time and program in HistoryRecord
+          (origination and lastChange of the export run, software "KiCad EDA"); no paths,
+          people or computer names appear in it.
