@@ -16,6 +16,7 @@
 
 mod appearance;
 mod barcode;
+mod embedded_models;
 mod fonts;
 mod geom;
 mod outline;

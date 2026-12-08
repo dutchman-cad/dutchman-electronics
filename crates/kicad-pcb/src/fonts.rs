@@ -49,7 +49,6 @@ pub fn read(root: &crate::sexpr::Node, notes: &mut Vec<Note>) -> Vec<Embedded> {
     let Some(files) = root.child("embedded_files") else {
         return out;
     };
-    let mut skipped_kind = 0usize;
     for (i, file) in files.children("file").enumerate() {
         if i >= MAX_FILES {
             notes.push(Note {
@@ -58,9 +57,18 @@ pub fn read(root: &crate::sexpr::Node, notes: &mut Vec<Note>) -> Vec<Embedded> {
             });
             break;
         }
-        if file.child("type").and_then(|t| t.str_at(0)) != Some("font") {
-            skipped_kind += 1;
-            continue;
+        match file.child("type").and_then(|t| t.str_at(0)) {
+            Some("font") => {}
+            // Models are read by `embedded_models`.
+            Some("model") => continue,
+            _ => {
+                notes.push(Note {
+                    severity: Severity::Info,
+                    message: "embedded file(s) that are neither fonts nor 3D models were not read"
+                        .into(),
+                });
+                continue;
+            }
         }
         let name = file.child("name").and_then(|n| n.str_at(0)).unwrap_or("?");
         let Some(data) = file.child("data").and_then(|d| d.str_at(0)) else {
@@ -85,12 +93,6 @@ pub fn read(root: &crate::sexpr::Node, notes: &mut Vec<Note>) -> Vec<Embedded> {
             }
         }
     }
-    if skipped_kind > 0 {
-        notes.push(Note {
-            severity: Severity::Info,
-            message: format!("{skipped_kind} embedded file(s) that are not fonts were not read"),
-        });
-    }
     out
 }
 
@@ -104,7 +106,7 @@ fn warn(message: String) -> Note {
 /// base64, then zstd, within `limit` unpacked bytes. An error carries what the attempt cost
 /// against the budget: the bytes it unpacked before failing, or the packed size when it stopped
 /// before unpacking.
-fn unpack(data: &str, limit: usize) -> Result<Vec<u8>, (String, usize)> {
+pub(crate) fn unpack(data: &str, limit: usize) -> Result<Vec<u8>, (String, usize)> {
     if data.len() > MAX_PACKED {
         return Err((
             format!("its data is longer than {MAX_PACKED} characters"),
@@ -131,7 +133,7 @@ fn unpack(data: &str, limit: usize) -> Result<Vec<u8>, (String, usize)> {
     }
     if out.len() > limit {
         return Err((
-            format!("it unpacks to more than the {limit} bytes left for fonts"),
+            format!("it unpacks to more than the {limit} bytes left for embedded files"),
             limit,
         ));
     }
@@ -171,7 +173,7 @@ fn check_frame(packed: &[u8], limit: usize) -> Result<(), String> {
         }
         if v > limit as u64 {
             return Err(format!(
-                "it declares {v} bytes, more than the {limit} left for fonts"
+                "it declares {v} bytes, more than the {limit} left for embedded files"
             ));
         }
     }
