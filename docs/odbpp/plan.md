@@ -1,21 +1,22 @@
 # ODB++ reader plan
 
-Nothing is implemented yet. We follow the shape of the IPC-2581 reader
+Step 1 is done; the later steps are not. We follow the shape of the IPC-2581 reader
 ([its plan](../ipc2581/plan.md)): a new crate `crates/odbpp` that depends only on
 `board-model`, learns only from our own exports ([sources](sources.md)), and is tested
 against the [fixtures](fixtures.md) within 0.001 mm.
 
 ## Input
 
-An ODB++ job is a folder tree, or the same tree in a `.zip` or `.tgz`. The command already
-reads ZIP archives; a `.tgz` needs a gzip and tar reader that meets LEGAL.md (a permissive
+An ODB++ job is a folder tree, or the same tree in a `.zip` or `.tgz`. The command reads
+the folder and the ZIP (step 1); a `.tgz` needs a gzip and tar reader that meets LEGAL.md (a permissive
 crate, or a reader written from the public format descriptions). Hostile input: bound the
 number of files, their sizes, line lengths and every count; refuse paths that leave the tree.
 
 ## Small runnable steps
 
-1. **Detect and info.** Recognize a job by `matrix/matrix` and `misc/info` (folder or
-   archive); read units, version and the step. `dutchman-electronics detect` and `info` name it.
+1. **Detect and info (done).** Recognize a job by `matrix/matrix` and `misc/info` (folder or
+   archive); read units, version and the step. `dutchman-electronics detect` and `info` name it,
+   and `layers` lists the matrix layers (all left out until later steps draw them).
 2. **Outline and stack.** Read the profile and cutouts with exact arcs (F1, F2), and the
    layer matrix order, copper count and thickness (F10).
 3. **Copper.** Lines, arcs, pads by symbol, surfaces (saved fill) per copper layer (F3, F5,

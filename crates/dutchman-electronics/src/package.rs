@@ -178,6 +178,10 @@ pub struct Open<'a> {
 /// leaves that folder is refused, and such a board can be read by passing it as the file with
 /// the project as `with.project`.
 pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
+    #[cfg(feature = "odbpp")]
+    if let Some(why) = crate::odb_job::not_readable(path) {
+        return Err(why);
+    }
     #[cfg(feature = "tscircuit")]
     let (bytes, source, source_notes) = if crate::extension_of(path).as_deref() == Some("tsx") {
         let (bytes, source, notes) = crate::tsx::load(path, with.tscircuit_mode)?;
@@ -252,6 +256,10 @@ pub fn list_layers(
         crate::detect(head, extension.as_deref())
             .ok_or_else(|| "not a board file this module reads".to_string())
     };
+    #[cfg(feature = "odbpp")]
+    if let Some(listed) = crate::odb_job::layers_of(path)? {
+        return Ok(("odbpp", listed));
+    }
     let input = open(
         path,
         &Open {

@@ -210,6 +210,9 @@ fn info(json: bool) -> ExitCode {
 
 fn detect(path: &str, json: bool) -> ExitCode {
     use std::io::Read;
+    if let Some(reply) = module::detect_dir(std::path::Path::new(path)) {
+        return print_detect(&reply, json);
+    }
     let mut head = Vec::new();
     let read =
         std::fs::File::open(path).and_then(|f| f.take(DETECT_HEAD_BYTES).read_to_end(&mut head));
@@ -233,15 +236,19 @@ fn detect(path: &str, json: bool) -> ExitCode {
     } else {
         module::detect(&head, extension.as_deref())
     };
+    print_detect(&reply, json)
+}
+
+/// Prints a `detect` reply as JSON or as one line and an optional message.
+fn print_detect(reply: &serde_json::Value, json: bool) -> ExitCode {
     if json {
-        return print_json(&reply);
-    } else {
-        let format = text(&reply, "format", "none");
-        let detection = text(&reply, "detection", "no");
-        println!("{detection} ({format})");
-        if let Some(message) = reply.get("message").and_then(|m| m.as_str()) {
-            println!("{message}");
-        }
+        return print_json(reply);
+    }
+    let format = text(reply, "format", "none");
+    let detection = text(reply, "detection", "no");
+    println!("{detection} ({format})");
+    if let Some(message) = reply.get("message").and_then(|m| m.as_str()) {
+        println!("{message}");
     }
     ExitCode::SUCCESS
 }

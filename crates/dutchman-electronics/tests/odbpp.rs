@@ -1,0 +1,245 @@
+//! ODB++ jobs through the command: `detect` and `layers` on a folder and on a ZIP, on our CC0
+//! exports (crates/odbpp/tests/boards).
+#![cfg(feature = "odbpp")]
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn command(args: &[&str]) -> Result<Output> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+        .env("DUTCHMAN_ELECTRONICS_KICAD", "none")
+        .env("DUTCHMAN_NO_DOWNLOADS", "1")
+        .args(args)
+        .output()?)
+}
+
+fn board(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../odbpp/tests/boards")
+        .join(name)
+}
+
+fn text(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn scratch(name: &str) -> Result<PathBuf> {
+    let dir = std::env::temp_dir().join(format!("odbpp-cli-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn copy_job(from: &Path, to: &Path) -> Result<()> {
+    for rel in ["misc/info", "matrix/matrix"] {
+        let target = to.join(rel);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(from.join(rel), target)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_job_folder_is_detected() -> Result<()> {
+    let folder = board("k10-one-track-arc-via");
+    let path = folder.to_string_lossy().into_owned();
+    let out = command(&["detect", &path])?;
+    assert!(out.status.success());
+    assert_eq!(text(&out), "yes (odbpp)\n");
+    let out = command(&["detect", &path, "--json"])?;
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(v["detection"], "yes");
+    assert_eq!(v["format"], "odbpp");
+    Ok(())
+}
+
+#[test]
+fn a_folder_around_the_job_is_detected_and_a_plain_folder_is_not() -> Result<()> {
+    let outer = scratch("wrapped")?;
+    copy_job(&board("k10-empty-outline"), &outer.join("job"))?;
+    let out = command(&["detect", &outer.to_string_lossy()])?;
+    assert_eq!(text(&out).lines().next(), Some("yes (odbpp)"));
+    let empty = scratch("empty")?;
+    let out = command(&["detect", &empty.to_string_lossy()])?;
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).starts_with("cannot read "));
+    // Only one of the two files is not a job.
+    let half = scratch("half")?;
+    std::fs::create_dir_all(half.join("misc"))?;
+    std::fs::copy(
+        board("k10-empty-outline").join("misc/info"),
+        half.join("misc/info"),
+    )?;
+    let out = command(&["detect", &half.to_string_lossy()])?;
+    assert!(!out.status.success());
+    Ok(())
+}
+
+#[test]
+fn a_tgz_is_not_detected() -> Result<()> {
+    let dir = scratch("tgz")?;
+    let file = dir.join("job.tgz");
+    std::fs::write(&file, [0x1f, 0x8b, 8, 0, 0, 0, 0, 0])?;
+    let out = command(&["detect", &file.to_string_lossy()])?;
+    assert_eq!(text(&out).lines().next(), Some("no (none)"));
+    Ok(())
+}
+
+#[test]
+fn the_layers_of_a_job_folder_are_listed() -> Result<()> {
+    let folder = board("k10-one-track-arc-via");
+    let out = command(&["layers", &folder.to_string_lossy(), "--json"])?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(v["format"], "odbpp");
+    let layers = v["layers"].as_array().ok_or("no layers")?;
+    assert_eq!(layers.len(), 27);
+    assert_eq!(layers[0]["name"], "COMP_+_TOP");
+    assert_eq!(layers[0]["kind"], "COMPONENT");
+    assert_eq!(layers[4]["name"], "F.CU");
+    assert_eq!(layers[4]["kind"], "SIGNAL");
+    assert_eq!(layers[4]["drawn_as"], "left-out");
+    assert_eq!(layers[26]["name"], "DRILL_PLATED_F.CU-B.CU");
+    assert_eq!(layers[26]["kind"], "DRILL");
+    let human = command(&["layers", &folder.to_string_lossy()])?;
+    assert!(human.status.success());
+    assert!(text(&human).contains("DRILL_PLATED_F.CU-B.CU"));
+    Ok(())
+}
+
+#[test]
+fn a_job_folder_cannot_be_read_yet_and_says_so() -> Result<()> {
+    let folder = board("k10-one-track-arc-via");
+    let out_dir = scratch("read-out")?;
+    let out = command(&[
+        "read",
+        &folder.to_string_lossy(),
+        "--out",
+        &out_dir.to_string_lossy(),
+    ])?;
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("ODB++ job"));
+    let plain = scratch("plain-folder")?;
+    let out = command(&["layers", &plain.to_string_lossy()])?;
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).starts_with("cannot read "));
+    Ok(())
+}
+
+#[test]
+fn info_names_the_format() -> Result<()> {
+    let out = command(&["info", "--json"])?;
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    assert!(v["formats"]
+        .as_array()
+        .ok_or("no formats")?
+        .iter()
+        .any(|f| f["id"] == "odbpp"));
+    assert!(v["commands"]["layers"]["formats"]
+        .as_array()
+        .ok_or("no formats")?
+        .iter()
+        .any(|f| f == "odbpp"));
+    Ok(())
+}
+
+/// The CRC-32 of a ZIP entry (reflected polynomial 0xEDB88320).
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+/// A ZIP of stored (uncompressed) entries, written here so no binary archive is committed.
+fn stored_zip(files: &[(&str, Vec<u8>)]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in files {
+        let offset = u32::try_from(out.len())?;
+        let (crc, size, name_len) = (
+            crc32(data),
+            u32::try_from(data.len())?,
+            u16::try_from(name.len())?,
+        );
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        for value in [crc, size, size] {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&[20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        for value in [crc, size, size] {
+            central.extend_from_slice(&value.to_le_bytes());
+        }
+        central.extend_from_slice(&name_len.to_le_bytes());
+        central.extend_from_slice(&[0; 12]);
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let start = u32::try_from(out.len())?;
+    let count = u16::try_from(files.len())?;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&u32::try_from(central.len())?.to_le_bytes());
+    out.extend_from_slice(&start.to_le_bytes());
+    out.extend_from_slice(&[0, 0]);
+    Ok(out)
+}
+
+#[test]
+fn a_zip_of_a_job_is_detected_and_its_layers_listed() -> Result<()> {
+    let source = board("k10-four-layer-stackup");
+    let info = std::fs::read(source.join("misc/info"))?;
+    let matrix = std::fs::read(source.join("matrix/matrix"))?;
+    let dir = scratch("zip")?;
+    for (file, prefix) in [("top.zip", ""), ("wrapped.zip", "job/")] {
+        let path = dir.join(file);
+        let misc = format!("{prefix}misc/info");
+        let mat = format!("{prefix}matrix/matrix");
+        std::fs::write(
+            &path,
+            stored_zip(&[(&misc, info.clone()), (&mat, matrix.clone())])?,
+        )?;
+        let shown = path.to_string_lossy();
+        let out = command(&["detect", &shown])?;
+        assert_eq!(text(&out), "yes (odbpp)\n", "{file}");
+        let out = command(&["layers", &shown, "--json"])?;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+        assert_eq!(v["format"], "odbpp");
+        assert_eq!(v["layers"].as_array().map(Vec::len), Some(30), "{file}");
+    }
+    // A ZIP with neither job nor Gerber files is not detected.
+    let other = dir.join("other.zip");
+    std::fs::write(&other, stored_zip(&[("notes.txt", b"hello".to_vec())])?)?;
+    let out = command(&["detect", &other.to_string_lossy()])?;
+    assert_eq!(text(&out).lines().next(), Some("no (none)"));
+    Ok(())
+}
