@@ -131,3 +131,25 @@ notes. Loss counts name unsupported elements or shapes; nonzero plus/minus
 tolerances are counted separately. Electrical grouping remains a loss even
 where track and arc net names are retained. Counts describe exported records,
 not necessarily distinct physical objects.
+
+## Step 5: measured placement and BOM joins
+
+F5 (k10-one-resistor.xml), F6 (k10-one-bottom-resistor.xml) and F11
+(k10-model-placements.xml) use Component refDes/packageRef/layerRef, Location
+in the board frame and optional Xform rotation. Package names are R_0603_1
+and Part_1; we retain those exported names, rather than reconstructing the
+original library identifier. Package Pin Locations are local coordinates.
+F11 pins are (-2,-0.5) and (1,1.5). Top rotation is counterclockwise.
+Bottom mirror=true together with the same exported rotation matches the
+model's local Y flip followed by board rotation. F6 uses 90 degrees; F11 uses
+90 and 270 degrees on bottom, 0 and 90 on top. We normalize 270 to -90.
+Other mirror/scale combinations are rejected. No body records were observed.
+
+F5/F6 BomItem Characteristics/Textual names Value and contains 10k.
+F11 Value is empty. RefDes name joins Component refDes; BOM packageRef is
+R_0603/Part, unlike the Component's suffixed package definition, so it is not
+used as a package-definition reference. Quantity equals the RefDes count.
+All observed populate values are true; false is accepted but lacks a measured
+DNP export and receives an explicit qualification. BOM-only references never
+create components. Procurement and unrepresented package outlines remain losses.
+Copper Pad PinRef identifies componentRef and pin; ownership retains designator.

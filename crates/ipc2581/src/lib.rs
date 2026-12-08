@@ -1,5 +1,6 @@
 //! Bounded reader derived from our CC0 exports; see docs/ipc2581/format-notes.md.
 mod copper;
+mod parts;
 use board_model::*;
 use quick_xml::{events::Event, Reader, XmlVersion};
 use std::collections::BTreeMap;
@@ -461,6 +462,21 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                 {
                     used = true;
                 }
+                if matches!(
+                    name.as_str(),
+                    "Component" | "Package" | "Pin" | "PickupPoint"
+                ) || (path.iter().any(|p| p == "Component" || p == "Pin")
+                    && matches!(name.as_str(), "Location" | "Xform" | "StandardPrimitiveRef"))
+                    || matches!(
+                        name.as_str(),
+                        "Bom" | "BomItem" | "RefDes" | "Characteristics"
+                    )
+                    || (name == "Textual"
+                        && a.get("textualCharacteristicName")
+                            .is_some_and(|s| s == "Value"))
+                {
+                    used = true;
+                }
                 if !used {
                     let category = if path.iter().any(|p| p == "Spec") || name == "Spec" {
                         "material properties"
@@ -761,6 +777,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
             message: format!("{count} {kind} not read"),
         });
     }
+    parts::read(bytes, &mut out)?;
     copper::read(bytes, &mut out)?;
     Ok(out)
 }

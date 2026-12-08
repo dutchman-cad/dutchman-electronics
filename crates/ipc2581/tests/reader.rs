@@ -770,3 +770,126 @@ fn mask_and_paste_pads_count_with_their_layer() {
         f5.notes
     );
 }
+
+#[test]
+fn measured_placements_and_bom() {
+    use board_model::{CopperItem, Side};
+    for (bytes, count) in [
+        (include_bytes!("boards/k10-one-resistor.xml").as_slice(), 1),
+        (
+            include_bytes!("boards/k10-one-bottom-resistor.xml").as_slice(),
+            1,
+        ),
+        (
+            include_bytes!("boards/k10-model-placements.xml").as_slice(),
+            4,
+        ),
+    ] {
+        let b = Ipc2581.read(bytes).unwrap().board;
+        assert_eq!(b.components.len(), count);
+        for c in &b.components {
+            assert!(c.models.is_empty());
+            let (x, y, rotation, side, footprint) = match c.designator.as_str() {
+                "U1" => (112.0, -115.0, 90.0, Side::Bottom, "Part_1"),
+                "U2" => (125.0, -115.0, -90.0, Side::Bottom, "Part_1"),
+                "U3" => (138.0, -115.0, 0.0, Side::Top, "Part_1"),
+                "U4" => (138.0, -125.0, 90.0, Side::Top, "Part_1"),
+                "R1" if bytes == include_bytes!("boards/k10-one-bottom-resistor.xml") => {
+                    (125.0, -115.0, 90.0, Side::Bottom, "R_0603_1")
+                }
+                "R1" => (125.0, -115.0, 0.0, Side::Top, "R_0603_1"),
+                other => panic!("unexpected designator {other}"),
+            };
+            close(c.at.x, x);
+            close(c.at.y, y);
+            close(c.rotation_deg, rotation);
+            assert_eq!(c.side, side);
+            assert_eq!(c.footprint, footprint);
+            let pins = if count == 4 {
+                [(-2.0, -0.5), (1.0, 1.5)]
+            } else {
+                [(-0.8, 0.0), (0.8, 0.0)]
+            };
+            if count == 1 {
+                assert_eq!(c.comment, "10k");
+            }
+            let pads: Vec<_> = b
+                .copper
+                .iter()
+                .filter_map(|p| match p {
+                    CopperItem::Pad {
+                        at,
+                        owner: Some(owner),
+                        ..
+                    } if owner == &c.designator => Some(at),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(pads.len(), 2);
+            for (x, mut y) in pins {
+                if c.side == Side::Bottom {
+                    y = -y;
+                }
+                let r = c.rotation_deg.to_radians();
+                let x1 = c.at.x + x * r.cos() - y * r.sin();
+                let y1 = c.at.y + x * r.sin() + y * r.cos();
+                assert!(pads.iter().any(|p| (p.x - x1).hypot(p.y - y1) < 0.001));
+            }
+        }
+    }
+}
+
+#[test]
+fn placement_join_errors_and_losses() {
+    let source = include_str!("boards/k10-one-resistor.xml");
+    for xml in [
+        source.replace("packageRef=\"R_0603_1\"", "packageRef=\"missing\""),
+        source.replace(
+            "<Location x=\"125.0\" y=\"-115.0\"/>",
+            "<Xform mirror=\"true\"/><Location x=\"125.0\" y=\"-115.0\"/>",
+        ),
+        source.replace("quantity=\"1\"", "quantity=\"2\""),
+        source.replace("</Component>", "</Component><Component refDes=\"R1\"/>"),
+    ] {
+        assert!(Ipc2581.read(xml.as_bytes()).is_err());
+    }
+    let xml = source.replace("<RefDes name=\"R1\"", "<RefDes name=\"R2\"");
+    let out = Ipc2581.read(xml.as_bytes()).unwrap();
+    assert_eq!(out.board.components.len(), 1);
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("BOM RefDes without components")));
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("components without BOM")));
+}
+
+#[test]
+fn bom_population_and_pin_losses() {
+    let source = include_str!("boards/k10-one-resistor.xml");
+    let out = Ipc2581
+        .read(
+            source
+                .replace("populate=\"true\"", "populate=\"false\"")
+                .as_bytes(),
+        )
+        .unwrap();
+    assert!(!out.board.components[0].fitted);
+    let out = Ipc2581
+        .read(
+            source
+                .replace("<PinRef componentRef=\"R1\" pin=\"1\"/>", "")
+                .as_bytes(),
+        )
+        .unwrap();
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("pins without pads")));
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("pads without a PinRef")));
+}

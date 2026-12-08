@@ -14,10 +14,17 @@ struct Pad {
     shape: String,
     at: Point,
     rotation: f64,
+    owner: Option<String>,
 }
 /// The first pass has already bounded bytes, tokens, depth and events.
 pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError> {
     validate_references(bytes)?;
+    let component_ids: std::collections::BTreeSet<_> = out
+        .board
+        .components
+        .iter()
+        .map(|c| c.designator.as_str())
+        .collect();
     let mut r = Reader::from_reader(bytes);
     let mut path = Vec::<String>::new();
     let mut shapes = BTreeMap::<String, (PadShape, f64, f64)>::new();
@@ -42,6 +49,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     let mut contours: Vec<Vec<Point>> = Vec::new();
     let mut contour_points = 0usize;
     let mut vias = 0usize;
+    let mut unowned = 0usize;
     loop {
         let ev = r.read_event().map_err(bad)?;
         match ev {
@@ -147,6 +155,15 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             stack: get(&a, "padstackDefRef")?.into(),
                             ..Pad::default()
                         });
+                    }
+                    "PinRef" if pad.is_some() => {
+                        if let Some(p) = pad.as_mut() {
+                            let id = get(&a, "componentRef")?;
+                            if !component_ids.contains(id) {
+                                return Err(bad(format!("unknown PinRef component {id}")));
+                            }
+                            p.owner = Some(id.into());
+                        }
                     }
                     "Location" if pad.is_some() => {
                         if let Some(p) = pad.as_mut() {
@@ -296,6 +313,9 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     }
     let mut emitted = std::collections::BTreeSet::new();
     for (layer, p) in pads {
+        if p.owner.is_none() {
+            unowned += 1;
+        }
         let stack = stacks
             .get(&p.stack)
             .ok_or_else(|| bad(format!("unresolved padstack {}", p.stack)))?;
@@ -322,7 +342,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 bottom: None,
                 hole: hole.map(|(d, _, _)| Hole::Round { diameter: *d }),
                 plated: hole.is_some_and(|(_, s, _)| s == "PLATED"),
-                owner: None,
+                owner: p.owner.clone(),
                 tented: [None; 2],
                 mask_expansion: [None; 2],
             });
@@ -375,7 +395,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 rotation_deg: p.rotation,
                 hole: hole.map(|(d, _, _)| Hole::Round { diameter: *d }),
                 plated: hole.is_some_and(|(_, s, _)| s == "PLATED"),
-                owner: None,
+                owner: p.owner.clone(),
                 tented: [None; 2],
                 mask_expansion: [None; 2],
             });
@@ -408,6 +428,9 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 mask_expansion: [None; 2],
             });
         }
+    }
+    if unowned > 0 {
+        losses.insert("pads without a PinRef".into(), unowned);
     }
     for (kind, count) in losses {
         out.notes.push(Note {
