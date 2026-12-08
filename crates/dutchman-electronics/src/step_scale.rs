@@ -384,7 +384,11 @@ pub(crate) fn rewrite_axes(bytes: &[u8], scale: [f64; 3]) -> Result<Vec<u8>, Str
     let coordinate_axis = |d: [f64; 3]| -> Result<Option<usize>, String> {
         let mut axes = d.iter().enumerate().filter(|(_, v)| v.abs() > 1e-9);
         let axis = axes.next().ok_or("zero direction")?.0;
-        Ok(if axes.next().is_some() { None } else { Some(axis) })
+        Ok(if axes.next().is_some() {
+            None
+        } else {
+            Some(axis)
+        })
     };
     // Axis-aligned placements keep their axes under a per-axis scale. Oblique placements
     // are left out; only planes may use them (rebuilt below), anything else is refused.
