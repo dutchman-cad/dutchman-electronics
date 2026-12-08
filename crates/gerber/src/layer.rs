@@ -132,7 +132,7 @@ pub(crate) struct PadFlash {
     pub function: Option<Fields>,
 }
 
-/// A flash of a rectangle aperture: its centre, its sides along its own x and y (mm), and how
+/// A flash of a rectangle aperture: its center, its sides along its own x and y (mm), and how
 /// far it is turned (degrees counterclockwise, mirroring included).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RectangleFlash {

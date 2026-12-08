@@ -87,7 +87,7 @@ const INVERT_BY_OFFSET_AT: usize = 231;
 const MAX_MARGIN: f64 = 100.0;
 /// `text-kinds`: byte 230 is 1 on a text frame, whose width and height are at bytes 124..128 and
 /// 128..132 (10.000 and 4.000; on a plain string they hold Altium's own text box), and byte 132
-/// is the justification: 1, 2, 3 left top, middle, bottom; 4, 5, 6 centre; 7, 8, 9 right (3 on
+/// is the justification: 1, 2, 3 left top, middle, bottom; 4, 5, 6 center; 7, 8, 9 right (3 on
 /// every plain string).
 const FRAME_AT: usize = 230;
 const FRAME_WIDTH_AT: usize = 124;

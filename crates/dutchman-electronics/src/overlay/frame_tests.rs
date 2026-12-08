@@ -157,7 +157,7 @@ fn altium_frame_ink_matches_gerber() {
             // The Hershey E is 0.047 mm narrower than Altium's, so a stroke line ending
             // in E is that much short on the edge its justification leaves free: the
             // right edge when left justified, the left edge when right justified.
-            // Centred, each edge is off by half of it and stays within 0.025 mm.
+            // Centered, each edge is off by half of it and stays within 0.025 mm.
             let free_edge = match t.anchor.horizontal {
                 board_model::HorizontalAnchor::Left => Some(2),
                 board_model::HorizontalAnchor::Right => Some(0),
@@ -301,7 +301,7 @@ fn altium_frame_2_ink_matches_gerber() {
 /// no longer fits the 6 mm frame. Altium then lays the text out in a frame widened to
 /// 6.16484 mm (the box it reports) while the file still stores 6 mm, which we read. We wrap
 /// and justify in the stored 6 mm, so our right-justified lines sit 0.16484 mm left of
-/// Altium's and centred ones half that. Each line is compared after that recorded shift;
+/// Altium's and centered ones half that. Each line is compared after that recorded shift;
 /// all other tolerances are the second board's.
 #[test]
 fn altium_frame_3_ink_matches_gerber() {

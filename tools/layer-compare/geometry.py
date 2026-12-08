@@ -439,7 +439,7 @@ def compare_layers(board, package, ref_path, classifier):
     domain = refl.pop(OUTLINE_KEY, {}).get("geom") if classifier == "kicad" else None
 
     # module groups by label; inner layers ordered top to bottom
-    def labelled(d, inner_key_pos):
+    def labeled(d, inner_key_pos):
         out = {}
         inner = sorted([k for k in d if k[0] == "copper" and k[1] == "inner"], key=lambda k: -d[k]["zmax"])
         for i, k in enumerate(inner, 1):
@@ -455,7 +455,7 @@ def compare_layers(board, package, ref_path, classifier):
     for k, v in refl.items():
         if k[1] != "inner":
             rl[(k[0], k[1])] = v
-    ml = labelled(modl, 0)
+    ml = labeled(modl, 0)
     for key in sorted(set(rl) | {k for k in ml if k[0] in ("copper", "mask", "silkscreen")},
                       key=lambda k: (["copper", "mask", "silkscreen"].index(k[0]) if k[0] in ("copper", "mask", "silkscreen") else 9, k[1])):
         a, b = rl.get(key), ml.get(key)

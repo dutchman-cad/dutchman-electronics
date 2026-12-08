@@ -302,7 +302,7 @@ impl MechLayer {
 }
 
 /// Altium's run-together kind name in words: a new word at each capital that follows a small
-/// letter, or that starts a capitalised word; a word that is all capitals and digits ("3D")
+/// letter, or that starts a capitalized word; a word that is all capitals and digits ("3D")
 /// keeps its case, the others are put in small letters.
 fn kind_words(name: &str) -> String {
     let chars: Vec<char> = name.chars().collect();
