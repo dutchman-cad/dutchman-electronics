@@ -1,6 +1,6 @@
 # ODB++ support
 
-Steps 1 and 2 of [our plan](../odbpp/plan.md). We learn the format only from our own CC0 exports
+Steps 1 to 3 of [our plan](../odbpp/plan.md). We learn the format only from our own CC0 exports
 (see [sources](../odbpp/sources.md) and [format notes](../odbpp/format-notes.md)).
 
 We recognize an ODB++ job given as a folder, or as a ZIP holding the same tree, by its
@@ -21,8 +21,16 @@ job's `profile` (which one is the board, which are cutouts); where `EDGE.CUTS` g
 lines, arcs and circles, they replace the profile's straight segments, and a note says when they
 cannot. A job whose stack cannot be read gets a default 1.6 mm stack and a warning.
 
-We do not read copper, drills, parts, silkscreen or mask yet. A note counts what each kind of
-layer declares (for example "12 copper feature(s) on 2 layer(s) are not read yet"), and says when
+`read` also reads the copper of each signal layer: tracks (width from the symbol), exact arcs,
+pads (round, rectangle and oval symbols, turned by multiples of 90 degrees), the saved pour fill
+(surfaces, with holes), and the net names of tracks and arcs from `eda/data`. `layers` gives
+each copper layer's counts. Vias are not drawn: their pads are counted in a note, as a via
+takes its drill and span from the drill layers, and through pads have no hole until those are
+read. A copper record we cannot place (an unknown symbol, a negative polarity, an arc that is not
+`Y`, a pad turned by an angle that is not a multiple of 90 degrees) is counted in a note.
+
+We do not read drills, parts, silkscreen or mask yet. A note counts what each other kind of
+layer declares (for example "3 solder mask feature(s) on 1 layer(s) are not read yet"), and says when
 the job's component or net files are left out. A ZIP reads like its folder. The files are read
 with bounded sizes, line lengths and counts, and a name that could not be a folder name is
 never opened. This coverage is established from our eleven exports, not from general ODB++

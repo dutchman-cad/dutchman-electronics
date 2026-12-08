@@ -162,14 +162,122 @@ The matrix gives no side field: a layer's side is only in its name here, and we 
   thickness that is not a number from 0 to 100 gets the default stack-up (1.6 mm, copper 0.035,
   mask 0.01, inner copper spread evenly) and a warning that says why, as in the IPC-2581 reader.
 
-## What steps 1 and 2 read and leave out
+## Copper (`steps/pcb/layers/<layer>/features` of each `SIGNAL` layer, `steps/pcb/eda/data`)
+
+Every statement names the export it was read in. Units of every number are mm, except in
+symbol names (below).
+
+### The file
+
+- `UNITS=MM`, then `#` comments, then `F <n>` (the number of feature records; `k10-one-track-arc-via/`
+  `f.cu` has `F 3` and three records), a symbol table `$<n> <name>` (numbered from 0), an attribute
+  name table `@<n> <name>`, an attribute text table `&<n> <text>`, then the records. A layer
+  with no copper has `F 0` and no tables (`k10-one-resistor/steps/pcb/layers/b.cu/features`).
+- A record may end with an attribute list after a `;`: `;0=1,1=0` is attribute 0 with value 1 and
+  attribute 1 (a text, `&0`) with value 0; `;0=0,1` is attribute 0 with value 0 and attribute 1
+  alone, a flag (`k10-one-resistor/` `f.cu`: `@0 .pad_usage`, `@1 .smd`).
+- A feature is identified by its position among the records, counted from 0, a surface (from `S`
+  to `SE`) as one. `eda/data` names it so (below): `k10-one-track-arc-via/` `f.cu` is the pad (0),
+  the track (1), the arc (2).
+- Every record we saw has polarity `P`. A record whose polarity word is not `P` (or `N` on a
+  surface) is counted and not read: no export has one, so what it means is not established.
+
+### Symbols (width and pad shape)
+
+Names seen on copper layers, and what each one measures, always in micrometers:
+
+- `r<d>`: a round symbol of diameter d. `r500.0` is the 0.5 mm top track, `r300.0` the 0.3 mm arc,
+  `r400.0` the 0.4 mm bottom track, `r800.0` the 0.8 mm via pad (`k10-one-track-arc-via/` `f.cu`
+  and `b.cu`, against `kicad-pcb/tests/boards/one-track-arc-via.README.txt`), `r1800.0` the 1.8 mm round
+  through pad (`k10-one-thru-hole-pads/`). A line or arc is drawn with an `r` symbol: its width.
+- `rect<w>x<h>`: a rectangle w wide and h high before any turn. `rect900.0x950.0` is the 0.9 x 0.95
+  pad (`k10-one-resistor/`, and turned 90 degrees in `k10-one-bottom-resistor/`);
+  `rect1000.0x1000.0` and `rect1500.0x800.0` are 1 x 1 and 1.5 x 0.8 (`k10-model-placements/`).
+- `oval<w>x<h>`: an oval, w along its own x. `oval2000.0x1400.0` is the 2.0 x 1.4 through pad
+  (`k10-one-thru-hole-pads/`), the IPC-2581 reader's size_x and size_y.
+- `donut_r<outer>x<inner>` appears on copper in no export (only in `EDGE.CUTS`, above). Any other
+  symbol is left out and counted, with its name in the note.
+
+### Records
+
+- `L <x1> <y1> <x2> <y2> <sym> P 0`: a track from start to end with the width of an `r` symbol
+  (`k10-one-track-arc-via/` `f.cu`: `L 110.0 -110.0 120.0 -110.0 1 P 0` with `$1 r500.0`; `b.cu`:
+  `L 110.0 -120.0 130.0 -120.0 0 P 0` with `r400.0`). The coordinates are the frame above.
+- `A <xs> <ys> <xe> <ye> <xc> <yc> <sym> P 0 Y`: an arc, as in `EDGE.CUTS`: `Y` is clockwise.
+  `f.cu`: `A 130.0 -110.0 135.0 -115.0 130.0 -115.0 2 P 0 Y` runs from straight above its center
+  (90 degrees) to straight right of it (0 degrees), radius 5, width 0.3 (`r300.0`): the source's
+  quarter arc about (30,15) from (30,10) to (35,15). Our model's arcs run counter-clockwise, so
+  start is the record's end angle (0) and end its start angle (90). An arc whose last word is not `Y`,
+  whose two ends are not the same distance from the center, or whose ends are the same point is
+  left out and counted (none is in an export).
+- `P <x> <y> <sym> P 0 <o> <angle>`: a pad at that point with the symbol's shape and size.
+  `<o>` is `8` in every pad of a top part and `9` in every pad of a bottom part
+  (`k10-model-placements/` `f.cu` against `b.cu`; `k10-one-bottom-resistor/` `b.cu`); we read no
+  other word. Rotation, measured against the same source boards and the IPC-2581 reader's numbers
+  (the pad turns in `k10-model-placements.xml`):
+  - with `9`, the angle is our counter-clockwise rotation: `90.0` in `k10-one-bottom-resistor/`
+    and for U1 of `k10-model-placements/`, `270.0` for U2, as IPC-2581 gives (90, 90, 270, 270);
+  - with `8`, our rotation is 360 less the angle: U4 (turned 90 in the source) has `270.0`
+    where IPC-2581 has 90; U3 and the top resistor have `0.0`.
+  Every angle in our exports is a multiple of 90, and a rectangle or oval turned by 90 or 270 is
+  the same shape, so the two directions cannot be told apart from the pad's shape alone; we have
+  only the numbers, and so we read only multiples of 90 on a rectangle or oval and count any other
+  angle as not read. A round pad has no turn. A mirror (`9`) of a rectangle, oval or circle is the
+  same shape, so it changes nothing else here.
+- `S P 0`, then contours, then `SE`: a surface (a filled area). A contour is `OB <x> <y> I` (island) or
+  `H` (hole), a repeat of its first point as the first `OS`, one `OS <x> <y>` per vertex, the last
+  one the start again, `OE`. This is the profile's layout (above). All the surfaces we have are
+  in `k10-one-zone/steps/pcb/layers/f.cu/features`, with one island and no hole. A hole is
+  read as in the profile: it belongs to the island that holds its first vertex (geometry, not a
+  convention). An arc record (`OC`) inside a surface is in no export: the surface is left out and
+  counted.
+- Via pads: a pad whose attribute `.pad_usage` is 1 is a via's copper (`@0 .pad_usage`, `;0=1,1=0`
+  with `&0 VIA_ROUNDD800000` as `.geometry`; the via of `k10-one-track-arc-via/`, `k10-one-zone/`
+  and the seven of `k10-via-tenting-spans/`, one pad on every layer of the via's span); the pads
+  of parts have 0 (`k10-one-resistor/`, `k10-one-thru-hole-pads/`). A via is its drill and span as much as its
+  pad, which are in the drill layers; we count its pads (`k10-via-tenting-spans/`: 6, 7, 6 and 5 on the four layers, the IPC-2581
+  counts) and draw none. A through pad is on every copper layer
+  (`k10-one-thru-hole-pads/` `f.cu` and `b.cu`, the same two pads), as in the IPC-2581 reader, which gives one pad per layer.
+- An unplated hole as large as its pad has no copper pad: `k10-one-thru-hole-pads/`'s third pad
+  (unplated, 2.0 round with a 2.0 drill) is in no copper layer, only in the unplated drill layer.
+- `.smd` is a flag on the pads of surface-mount parts (`k10-one-resistor/`,
+  `k10-model-placements/`); the through pads of `k10-one-thru-hole-pads/` lack it. We say in a
+  note how many pads lack it, because their holes come with the drill layers.
+
+### The saved fill (`k10-one-zone/`, F8)
+
+`f.cu` is one surface and the via's pad. The surface is a single island of 82 `OS` vertices:
+the zone's rectangle (105,-105)-(145,-125), 0.124 mm rounded corners, and the gap around the via at
+(125,-115): a ring of vertices 0.9 mm from the center (0.9005 on the axes: KiCad's own 0.0005
+allowance), joined to the left edge at x = 105 by a bridge written as a path out along y = -114.911 and
+back along the same line, so the island has no hole and no width at the bridge. This matches the IPC-2581 reader's
+polygon. The surface gives the fill of the pour; the pour's net (`GND`) is in `eda/data`, and the
+model's region has no net, so none is kept.
+
+### Net names (`steps/pcb/eda/data`)
+
+- `LYR <names>` lists layers by their folder names (`LYR b.cu drill_plated_f.cu-b.cu f.cu`), in the
+  order used by `FID` lines below, counted from 0 (`k10-one-zone/`).
+- `NET <name>` starts a net (`#NET 1`, `NET GND`); `NET $NONE$` is the group of items with no
+  net (`k10-one-resistor/`). Each `SNT` line (`TRC` track, `VIA`, `PLN S` plane, `TOP T <part> <pin>`
+  component) is followed by `FID C <layer> <feature>` lines naming copper features by the layer's
+  position in `LYR` and the feature's position in its file (above), and `FID H` for a drill.
+- Checked against the source README: `k10-one-track-arc-via/`: `GND` has `b.cu` feature 0 (the
+  0.4 mm bottom track), `SIG` has `f.cu` features 1 and 2 (the top track and the arc). `k10-one-zone/`: `GND`
+  has `f.cu` feature 0 (the surface), `SIG` the via.
+- Tracks and arcs take the net of the `FID C` that names them; the pads, regions and vias of the model have no net field
+  (for pads the part and pin of `SNT TOP` come with step 5).
+
+## What steps 1 to 3 read and leave out
 
 We read the units and version, the program names, the step name, every layer's row, context,
 type, name and polarity (with dielectric type and drill span), the profile, the `EDGE.CUTS`
-layer, the thickness of each stack layer, and the first line of each layer's features file,
-`F <n>`, the number of records it declares. We list every matrix layer, with copper layers
-(numbered from the top, outer ones given their side) and `EDGE.CUTS` as drawn, and the rest as left
-out. Everything else is a counted note: the declared feature records per kind of layer (copper,
-solder mask, solder paste, silkscreen, component, drill, documentation), the `eda/data` and
-netlist files that exist, the unused stack attributes, and the unused keys and blocks of
-`misc/info` and `matrix/matrix`. A matrix with a layer of non-positive polarity gets a warning.
+layer, the thickness of each stack layer, every copper layer's features (tracks, arcs, pads of
+round, rectangle and oval symbols, surfaces) and the net names of tracks and arcs. We list every matrix layer, with copper
+layers (numbered from the top, outer ones given their side, with the counts of their records) and
+`EDGE.CUTS` as drawn, and the rest as left out. Everything else is a counted note: the declared
+feature records per kind of other layer (solder mask, solder paste, silkscreen, component, drill,
+documentation), the `eda/data` and netlist files that exist, the unused stack attributes, and the
+unused keys and blocks of `misc/info` and `matrix/matrix`, and the copper records not read: via pads (drill
+layers), unknown symbols, negative polarity, arcs not `Y`, pad turns that are not a multiple of 90
+degrees, surfaces with an arc or open contour. A matrix with a layer of non-positive polarity gets a warning.
