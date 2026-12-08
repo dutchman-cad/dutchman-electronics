@@ -106,7 +106,7 @@ this planning change. `F1.xml` and the other names stand for the recorded export
 7. **Mask — implemented for explicit mask pads in the measured exports.** Measure explicit openings and tenting with F4/F5/F7 and controlled
    mask pairs. `read F4.xml --out output --json` preserves each measured side's
    opening behavior and notes exporter omissions.
-8. **Layers listing.** Implement `layers`, counts, roles and explicit mapping;
+8. **Layers listing — implemented for the measured exports.** Implement `layers`, counts, roles and explicit mapping;
    `dutchman-electronics layers F10.xml --json` lists every measured layer in
    order. Unknown roles and unsupported mappings cannot silently disappear.
 9. **3D/package bodies.** Use F11 and original asymmetric box-body pairs to

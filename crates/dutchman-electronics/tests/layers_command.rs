@@ -263,6 +263,7 @@ fn info_advertises_the_layers_command() -> Result<()> {
             "kicad_pcb",
             "tscircuit_circuit_json",
             "eagle_brd",
+            "ipc2581",
             "gerber_x2",
             "altium_prjpcb"
         ])
@@ -358,16 +359,21 @@ fn eagle_public_boards_layers_as_json() -> Result<()> {
 
 #[cfg(feature = "ipc2581")]
 #[test]
-fn ipc2581_layers_unavailable() -> Result<()> {
-    let board = fixture("ipc2581/tests/boards/k10-one-track-arc-via.xml");
-    let out = command(&["layers", &board, "--json"])?;
-    assert!(!out.status.success());
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(text.to_lowercase().contains("layer"), "{text}");
-    assert!(!text.contains("\"layers\":["), "{text}");
+fn ipc2581_layers_list_stack() -> Result<()> {
+    let board = fixture("ipc2581/tests/boards/k10-four-layer-stackup.xml");
+    let (ok, v) = json(&["layers", &board, "--json"])?;
+    assert!(ok, "{v}");
+    let rows = v["layers"].as_array().ok_or("layers")?;
+    let copper: Vec<_> = rows
+        .iter()
+        .filter(|l| {
+            l["drawn_as"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("copper-"))
+        })
+        .collect();
+    for (i, name) in ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"].iter().enumerate() {
+        assert_eq!(copper.get(i).ok_or("copper")?["name"], *name);
+    }
     Ok(())
 }

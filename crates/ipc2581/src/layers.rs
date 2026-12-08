@@ -1,0 +1,174 @@
+//! Inventory measured from our eleven CC0 exports, after the reader validates the XML.
+use super::*;
+
+pub(super) fn inventory(
+    bytes: &[u8],
+    out: &mut ReadOutcome,
+) -> Result<Vec<LayerListing>, ReadError> {
+    let mut r = Reader::from_reader(bytes);
+    let mut declarations = Vec::new();
+    let mut functions = BTreeMap::new();
+    let mut stack = BTreeMap::new();
+    let mut counts = BTreeMap::<String, LayerCounts>::new();
+    let mut feature = None;
+    let mut via = false;
+    let mut user = None;
+    let mut shapes = BTreeMap::new();
+    let mut path = Vec::<String>::new();
+    loop {
+        match r.read_event().map_err(bad)? {
+            Event::Start(e) | Event::Empty(e) => {
+                let empty = e.is_empty();
+                let tag = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                let a = attrs(&e, r.decoder())?;
+                if tag == "EntryUser" {
+                    user = Some(get(&a, "id")?.to_string());
+                }
+                if let Some(id) = &user {
+                    match tag.as_str() {
+                        "RectRound" => {
+                            shapes.insert(id.clone(), (4usize, 0usize, 0usize));
+                        }
+                        "Circle" => {
+                            shapes.insert(id.clone(), (0, 1, 0));
+                        }
+                        "Polygon" => {
+                            shapes.insert(id.clone(), (0, 0, 1));
+                        }
+                        _ => (),
+                    }
+                }
+                if tag == "Layer" {
+                    let name = get(&a, "name")?.to_string();
+                    declarations.push(name.clone());
+                    functions.insert(name, get(&a, "layerFunction")?.to_string());
+                }
+                if tag == "StackupLayer" {
+                    stack.insert(
+                        get(&a, "layerOrGroupRef")?.to_string(),
+                        get(&a, "sequence")?.parse::<usize>().map_err(bad)?,
+                    );
+                }
+                if tag == "LayerFeature" {
+                    feature = Some(get(&a, "layerRef")?.to_string());
+                }
+                if tag == "Set" {
+                    via = a.get("padUsage").is_some_and(|v| v == "VIA");
+                }
+                if let Some(name) = &feature {
+                    let c = counts.entry(name.clone()).or_default();
+                    // Contour/Polygon and Pad/reference children describe a single object.
+                    let nested = path
+                        .iter()
+                        .any(|p| matches!(p.as_str(), "Pad" | "Contour" | "Polygon" | "Polyline"));
+                    if !nested && tag == "UserPrimitiveRef" {
+                        let (lines, arcs, areas) =
+                            shapes.get(get(&a, "id")?).copied().unwrap_or((0, 0, 1));
+                        c.lines = c
+                            .lines
+                            .checked_add(lines)
+                            .ok_or_else(|| bad("layer count overflow"))?;
+                        c.arcs = c
+                            .arcs
+                            .checked_add(arcs)
+                            .ok_or_else(|| bad("layer count overflow"))?;
+                        c.areas = c
+                            .areas
+                            .checked_add(areas)
+                            .ok_or_else(|| bad("layer count overflow"))?;
+                    }
+                    if !nested {
+                        let count = match tag.as_str() {
+                            "Line" => Some(&mut c.lines),
+                            "Arc" => Some(&mut c.arcs),
+                            "Contour" | "Polygon" | "Polyline" => Some(&mut c.areas),
+                            "Pad" if via => Some(&mut c.vias),
+                            "Pad" | "Hole" => Some(&mut c.pads),
+                            "Text" => Some(&mut c.texts),
+                            _ => None,
+                        };
+                        if let Some(n) = count {
+                            *n = n
+                                .checked_add(1)
+                                .ok_or_else(|| bad("layer count overflow"))?;
+                        }
+                    }
+                }
+                if !empty {
+                    path.push(tag);
+                } else if tag == "LayerFeature" {
+                    feature = None;
+                }
+            }
+            Event::End(_) => {
+                let ended = path.pop();
+                if ended.as_deref() == Some("EntryUser") {
+                    user = None;
+                }
+                if ended.as_deref() == Some("LayerFeature") {
+                    feature = None;
+                }
+            }
+            Event::Eof => break,
+            _ => (),
+        }
+    }
+    declarations.sort_by_key(|n| stack.get(n).copied().unwrap_or(usize::MAX));
+    let model: BTreeMap<_, _> = out
+        .board
+        .layers
+        .iter()
+        .enumerate()
+        .map(|(i, l)| (l.name.clone(), i))
+        .collect();
+    let mut pairs = BTreeMap::new();
+    for l in &out.board.layers {
+        if let Some(side) = l.side {
+            let key = (
+                functions.get(&l.name).cloned().unwrap_or_default(),
+                side == Side::Top,
+            );
+            pairs.entry(key).or_insert_with(|| l.name.clone());
+        }
+    }
+    let copper: BTreeMap<_, _> = copper_stack(&out.board.layers)
+        .into_iter()
+        .enumerate()
+        .map(|(i, l)| (l.name.clone(), i.saturating_add(1)))
+        .collect();
+    let mut listed = Vec::new();
+    for name in declarations {
+        let function = functions.get(&name).cloned().unwrap_or_default();
+        let layer = model.get(&name).and_then(|i| out.board.layers.get(*i));
+        let side = layer.and_then(|l| l.side);
+        let drawn_as = match layer.map(|l| l.kind) {
+            Some(LayerKind::Copper) => DrawnAs::Copper(copper.get(&name).copied()),
+            Some(LayerKind::Silkscreen) => DrawnAs::Silkscreen(side),
+            Some(LayerKind::SolderMask) if side.is_some() => {
+                side.map(DrawnAs::Mask).unwrap_or(DrawnAs::LeftOut)
+            }
+            Some(LayerKind::Outline) => DrawnAs::Outline,
+            _ if function == "DRILL" => DrawnAs::PlatedHoles,
+            _ => DrawnAs::LeftOut,
+        };
+        let pair = side
+            .and_then(|s| pairs.get(&(function.clone(), s != Side::Top)))
+            .cloned();
+        let purpose = layer.and_then(|l| l.purpose.clone());
+        let count = counts.get(&name).copied().unwrap_or_default();
+        if let Some(l) = model.get(&name).and_then(|i| out.board.layers.get_mut(*i)) {
+            l.counts = Some(count);
+            l.pair = pair.as_ref().and_then(|n| model.get(n)).copied();
+        }
+        listed.push(LayerListing {
+            name, drawn_as, side, kind: Some(function.clone()), pair, user_name: None, purpose,
+            role_source: Some(if drawn_as == DrawnAs::LeftOut {
+                format!("layerFunction={function}; not drawn: this function has no supported drawing representation")
+            } else if function == "DRILL" {
+                "layerFunction=DRILL; round holes drawn with individual plating; pads counts hole records".into()
+            } else { format!("layerFunction={function}") }),
+            counts: count,
+        });
+    }
+    Ok(listed)
+}
