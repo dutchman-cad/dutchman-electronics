@@ -320,6 +320,8 @@ impl Saved {
             }
         }
         let mut names = BTreeMap::<String, usize>::new();
+        // Counted per kind and reason, one note each after the loop.
+        let mut dropped = BTreeMap::<String, usize>::new();
         for el in self.elements {
             let parsed = (|| {
                 Ok::<_, ReadError>((
@@ -333,11 +335,9 @@ impl Saved {
                 ))
             })();
             let Ok((owner, origin, (mirror, angle), key)) = parsed else {
-                note(
-                    &mut out.notes,
-                    Severity::Dropped,
-                    "1 invalid element omitted",
-                );
+                *dropped
+                    .entry("invalid elements omitted".into())
+                    .or_default() += 1;
                 continue;
             };
             *names.entry(owner.clone()).or_default() += 1;
@@ -347,17 +347,22 @@ impl Saved {
                     "name" | "library" | "package" | "value" | "x" | "y" | "rot"
                 )
             }) {
-                note(
-                    &mut out.notes,
-                    Severity::Dropped,
-                    format!("1 element {field} attribute not interpreted"),
-                );
+                *dropped
+                    .entry(format!("element {field} attributes not interpreted"))
+                    .or_default() += 1;
             }
             out.board.components.push(Placement {
                 designator: owner.clone(),
                 footprint: key.1.clone(),
                 at: origin,
-                rotation_deg: angle,
+                // The model turns a bottom part's frame, then flips it about its X axis (y to -y).
+                // Eagle turns by `angle`, then mirrors X: the same as turning by 180 - angle, then
+                // flipping y.
+                rotation_deg: if mirror {
+                    (180.0 - angle).rem_euclid(360.0)
+                } else {
+                    angle
+                },
                 side: if mirror { Side::Bottom } else { Side::Top },
                 models: Vec::new(),
                 models_hidden: false,
@@ -389,8 +394,12 @@ impl Saved {
                     let result =
                         package_graphic(tag, a, vertices, ids, origin, angle, mirror, &owner);
                     match result {
-                        Ok(g) => out.board.graphics.push(g),
-                        Err(_) => note(&mut out.notes, Severity::Dropped, "1 package graphic omitted (noncopper/unstacked layer or invalid shape)"),
+                        Ok(g) => out.board.graphics.extend(g),
+                        Err(why) => {
+                            *dropped
+                                .entry(format!("package {tag}s omitted {why}"))
+                                .or_default() += 1
+                        }
                     }
                     continue;
                 }
@@ -568,6 +577,9 @@ impl Saved {
                 }
             }
         }
+        for (what, count) in dropped {
+            note(&mut out.notes, Severity::Dropped, format!("{count} {what}"));
+        }
         let repeats = names.values().filter(|n| **n > 1).count();
         if repeats > 0 {
             note(
@@ -639,7 +651,8 @@ fn free_hole(
     Ok(())
 }
 
-// Only package shapes observed in the public boards are interpreted here.
+// Only package shapes observed in the public boards are interpreted here. The error is the
+// reason the shape is left out, counted in a note.
 #[allow(clippy::too_many_arguments)]
 fn package_graphic(
     tag: &str,
@@ -650,17 +663,35 @@ fn package_graphic(
     angle: f64,
     mirror: bool,
     owner: &str,
-) -> Result<Graphic, ReadError> {
-    let id: u8 = get(a, "layer")?.parse().map_err(invalid)?;
-    let id = if mirror {
-        17u8.checked_sub(id).ok_or_else(|| invalid("layer"))?
-    } else {
-        id
-    };
+) -> Result<Vec<Graphic>, String> {
+    let saved: u8 = get(a, "layer")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .ok_or("with an invalid layer")?;
+    if !(1..=16).contains(&saved) {
+        return Err(format!("on noncopper layer {saved}"));
+    }
+    // A mirrored part moves to the opposite copper layer: 1 and 16, 2 and 15, and so on.
+    let id = if mirror { 17 - saved } else { saved };
     let layer = ids
         .iter()
         .position(|v| *v == id)
-        .ok_or_else(|| invalid("unstacked graphic"))?;
+        .ok_or_else(|| format!("on unstacked copper layer {id}"))?;
+    shape(tag, a, vertices, layer, origin, angle, mirror, owner)
+        .map_err(|_| "with invalid geometry".to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn shape(
+    tag: &str,
+    a: &Attrs,
+    vertices: &[Attrs],
+    layer: usize,
+    origin: Point,
+    angle: f64,
+    mirror: bool,
+    owner: &str,
+) -> Result<Vec<Graphic>, ReadError> {
     let tx = |p| transform(p, origin, angle, mirror);
     let edge = |a: Point, b: Point, curve: f64| {
         segment(&Edge {
@@ -676,7 +707,7 @@ fn package_graphic(
         })
     };
     if tag == "wire" {
-        return Ok(Graphic::Path {
+        return Ok(vec![Graphic::Path {
             layer,
             contour: Contour {
                 segments: vec![edge(
@@ -687,7 +718,7 @@ fn package_graphic(
             },
             width: positive(a, "width")?,
             owner: Some(owner.into()),
-        });
+        }]);
     }
     let mut segments = Vec::new();
     if tag == "rectangle" {
@@ -717,10 +748,30 @@ fn package_graphic(
             )?);
         }
     }
-    Ok(Graphic::Area {
-        layer,
-        contour: Contour { segments },
-        holes: Vec::new(),
-        owner: Some(owner.into()),
-    })
+    let contour = Contour { segments };
+    let mut out = Vec::new();
+    // A package polygon's width strokes its edge (Artemis 0.0254, LiPo 0.0127, MicroMod 0.05):
+    // the copper reaches half of it past the vertices.
+    if tag == "polygon" {
+        if let Some(width) = a.get("width").map(|v| num(v)).transpose()? {
+            if width > 0.0 {
+                out.push(Graphic::Path {
+                    layer,
+                    contour: contour.clone(),
+                    width,
+                    owner: Some(owner.into()),
+                });
+            }
+        }
+    }
+    out.insert(
+        0,
+        Graphic::Area {
+            layer,
+            contour,
+            holes: Vec::new(),
+            owner: Some(owner.into()),
+        },
+    );
+    Ok(out)
 }

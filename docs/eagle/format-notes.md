@@ -154,9 +154,11 @@ We checked all ten pinned SparkFun boards. Element counts are Artemis 87,
 Edge 1176, LiPo Fuel Gauge 29, MicroMod ESP32 53, OpenLog 26, Pro Micro 33,
 Qwiic Joystick 43, RedBot 69, Tiny AVR 31 and WS2812 11. None repeats a
 designator or saves populate or locked. We treat parts as fitted, retain value
-as comment, and leave models empty. We retain the saved rotation angle for both
-sides: an MR90 placement reports 90 degrees and bottom side; its local geometry
-turns 90 degrees before mirroring X, consistently with the pad transform above.
+as comment, and leave models empty. A bottom part (rotation `MR`) turns by
+its angle and then mirrors X, as the pad transform above does. The neutral
+model turns a bottom part's frame and then flips it about its own X axis, so we
+report 180 minus the saved angle: MR0 is 180 degrees, MR90 is 90 and MR270 is
+270, all on the bottom side.
 Missing packages retain placements with one missing-package note. Invalid
 element coordinates or references receive a note and do not abort other parts.
 
@@ -166,10 +168,13 @@ in Pro Micro (3) and Qwiic Joystick (2); copper polygons in LiPo Fuel Gauge
 (3 top), MicroMod ESP32 (2 top, 1 bottom), and Artemis (1 layer 15).
 These are definition counts, before expansion at each placement.
 No package copper circle occurs in the set. We draw package polygons as filled
-local artwork, distinct from signal pour boundaries. Curved polygon edges use
+local artwork, distinct from signal pour boundaries, and stroke their edge with
+the saved width (Artemis 0.0254, LiPo Fuel Gauge 0.0127, MicroMod ESP32 0.05),
+so the copper reaches half the width past the vertices. Curved polygon edges use
 the saved vertex curve; we do not invent signal clearances for package artwork.
 Owned paths and areas rotate, mirror and translate like pads; mirroring maps
 copper layer n to 17-n, and unavailable layers receive counted notes.
-Noncopper package graphics remain counted omissions for step 6.
+Noncopper package graphics remain counted omissions for step 6, one note per
+shape kind and layer.
 LiPo Fuel Gauge saves one element package3d_urn; it remains a counted omission
 for step 9. Element attributes and smashed flags remain counted for later work.

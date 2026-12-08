@@ -109,10 +109,18 @@ fn public_parts_and_package_copper() {
                     {
                         let layer: u8 = attrs["layer"].parse().unwrap();
                         if (1..=16).contains(&layer) {
-                            shapes
+                            let entry = shapes
                                 .entry((library.clone(), package.clone()))
-                                .or_default()
-                                .push(layer);
+                                .or_default();
+                            entry.push(layer);
+                            // A polygon with a width is a filled area plus its stroked edge.
+                            if tag == "polygon"
+                                && attrs
+                                    .get("width")
+                                    .is_some_and(|w| w.parse::<f64>().unwrap() > 0.0)
+                            {
+                                entry.push(layer);
+                            }
                         }
                     }
                     if tag == "element" && parent == Some("elements") {
@@ -132,6 +140,9 @@ fn public_parts_and_package_copper() {
         }
         let r = Eagle.read(&bytes).unwrap();
         assert_eq!(r.board.components.len(), elements.len(), "{name}");
+        // Omissions are counted, one note per kind: Edge alone has 1176 smashed elements.
+        let messages: std::collections::BTreeSet<_> = r.notes.iter().map(|n| &n.message).collect();
+        assert_eq!(messages.len(), r.notes.len(), "{name}: repeated notes");
         // Check every part, including top and bottom, rather than only two samples.
         for (p, a) in r.board.components.iter().zip(&elements) {
             assert_eq!(p.designator, a["name"]);
@@ -144,8 +155,14 @@ fn public_parts_and_package_copper() {
                 .trim_start_matches('R')
                 .parse()
                 .unwrap();
-            // Placement stores the saved angle; local points rotate by it before mirroring X.
-            assert!((p.rotation_deg - angle).abs() < 0.001);
+            // Eagle turns, then mirrors X; the model turns a bottom part, then flips y:
+            // the same frame at 180 - angle.
+            let expected = if bottom {
+                (180.0 - angle).rem_euclid(360.0)
+            } else {
+                angle
+            };
+            assert!((p.rotation_deg - expected).abs() < 0.001);
             assert_eq!(p.side, if bottom { Side::Bottom } else { Side::Top });
             for (actual, key) in [(p.at.x, "x"), (p.at.y, "y")] {
                 assert!((actual - a[key].parse::<f64>().unwrap()).abs() < 0.001);
