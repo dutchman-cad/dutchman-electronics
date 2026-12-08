@@ -301,6 +301,7 @@ mod tests {
             ("kicad_pcb", cfg!(feature = "kicad")),
             ("tscircuit_circuit_json", cfg!(feature = "tscircuit")),
             ("eagle_brd", cfg!(feature = "eagle")),
+            ("ipc2581", cfg!(feature = "ipc2581")),
             ("gerber_x2", cfg!(feature = "gerber")),
             ("altium_prjpcb", cfg!(feature = "altium")),
         ]

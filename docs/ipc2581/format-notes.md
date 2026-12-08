@@ -1,6 +1,6 @@
 # Measured export observations
 
-Evidence is solely the eleven CC0 XML exports in crates/ipc2581/tests/boards,
+Evidence is solely the twelve CC0 XML exports in crates/ipc2581/tests/boards,
 not the standard, schema or exporter source.
 
 F1 has root IPC-2581, namespace http://webstds.ipc.org/2581 and revision C.
@@ -181,3 +181,32 @@ rectangles are top-only at (124.2,-115) and (125.8,-115). F7 has both-side
 openings at (120,-115), (125,-115), (130,-115), including the nonplated hole.
 
 F5 R1’s stroke begins at (124.788333, -115.579271), already in board coordinates. Its LINE_2 dictionary specifies 0.158750 mm, rather than the README’s nominal 0.15 mm; we retain the exported width. Mask pads are read directly as openings, independently of copper pad roles. A missing mask layer leaves that side’s via tenting unknown.
+
+## Step 8: layer inventory
+
+We list all CadData Layer declarations, including dielectric records and DRILL
+spans. StackupLayer sequence takes priority; declarations outside the stack
+retain their XML order. Opposite TOP/BOTTOM declarations with the same function
+are paired. We retain the function verbatim, even for an unknown function.
+Unsupported functions have an explicit not-drawn reason.
+
+Counts describe layer-feature records, including omitted artwork: Line, Arc,
+Contour/Polygon/Polyline, Pad and Hole. Nested contour vertices and pad shape
+references are not additional objects. Set padUsage=VIA counts its pads as vias
+on each exported copper layer. Hole records count in the drill layer's pads
+column because the shared listing has no separate hole column. Individual
+hole plating remains in the read result. Dictionary user references outside pads use their measured shape: rectangles
+count four lines, circles one arc, and polygons one area. Counts are inventory
+counts, not a claim that every record was drawn. The listing uses the validated
+read path so its roles and input rejection match read.
+
+## Bodies
+
+F12 is F11 with each part's 3D model resolvable from KiCad's own library (a VRML export of
+the same board grows from 50620 to 75367 bytes, so the bodies are found). Its IPC-2581 export
+is identical to F11's apart from names taken from the file name and the write time: the export
+carries no body, model reference or part height. A footprint property named "Height" (or
+"HEIGHT", "Component Height") appears only as a BOM `Textual` characteristic under that name,
+the same as any other property; we do not read a body or height from it. So the reader leaves
+every placement's models empty, with one note per package, and the command supplies bodies as
+it does for other formats without them.
