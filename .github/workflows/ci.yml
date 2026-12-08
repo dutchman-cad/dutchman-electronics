@@ -8,7 +8,7 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.FLYER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","flyer-de"]') || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -82,7 +82,7 @@ jobs:
           if-no-files-found: warn
 
   altium-bodies:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.FLYER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","flyer-de"]') || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -159,7 +159,7 @@ jobs:
   # most people have, and the newest one) and cadmpeg. Every test board is opened: the Altium
   # ones, the KiCad CC0 ones and the open-hardware KiCad boards by others.
   board-step-readers:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.FLYER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","flyer-de"]') || 'ubuntu-24.04' }}
     env:
       SOLIDCRAFT_VERSIONS: "0.46.2 0.47.0"
       CADMPEG_VERSION: "0.6.12"
