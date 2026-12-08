@@ -196,6 +196,11 @@ bottom-left these cover all nine anchors. We map their names to model anchors;
 font-box metrics are approximate. Tiny AVR saves SR0, LiPo saves SMR0, and
 MicroMod saves SMR90: we retain the saved angle and mirror, ignoring automatic
 readability adjustment, without claiming spin fidelity.
+A text turns and then mirrors X, as parts do. Inside a part the two compose:
+turning past a mirror reverses the turn, so a mirrored text in a mirrored part
+reads unmirrored at its own angle minus the part's. The model mirrors a text
+before turning it, so a mirrored result reports the negative angle: board text
+MR90 is a mirrored text turned 270 degrees.
 All boards mix absent and explicit ratio; these bytes do not prove the absent
 default. We use 8 percent as an explicitly disclosed approximation, not a format
 fact. Explicit ratio is interpreted as percent of size. We use our existing

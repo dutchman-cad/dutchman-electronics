@@ -105,7 +105,10 @@ impl Saved {
                 }
                 true
             }
-            ("smd" | "pad" | "hole" | "wire" | "rectangle" | "polygon" | "circle" | "text", Some("package")) => {
+            (
+                "smd" | "pad" | "hole" | "wire" | "rectangle" | "polygon" | "circle" | "text",
+                Some("package"),
+            ) => {
                 self.packages
                     .get_mut(&(self.library.clone(), self.package.clone()))
                     .ok_or_else(|| invalid("missing package"))?
@@ -113,15 +116,26 @@ impl Saved {
                 true
             }
             ("attribute", Some("element")) => {
-                self.attributes.entry(self.elements.len()).or_default().push(a.clone());
+                self.attributes
+                    .entry(self.elements.len())
+                    .or_default()
+                    .push(a.clone());
                 true
             }
-            ("text" | "circle" | "rectangle" | "polygon" | "wire", Some("plain")) if a.get("layer").is_none_or(|v| v != "20") || tag == "text" => {
+            // Layer 20 wires are the outline, read above; every other plain shape is kept here
+            // so a polygon's vertices always attach to their own polygon.
+            ("text" | "circle" | "rectangle" | "polygon" | "wire", Some("plain"))
+                if tag != "wire" || a.get("layer").is_none_or(|v| v != "20") =>
+            {
                 self.plain.push((tag.into(), a.clone(), Vec::new()));
                 true
             }
-            ("vertex", Some("polygon")) if path.last().is_some() && path.iter().any(|p| p == "plain") => {
-                if let Some((_, _, v)) = self.plain.last_mut() { v.push(a.clone()); }
+            ("vertex", Some("polygon"))
+                if path.last().is_some() && path.iter().any(|p| p == "plain") =>
+            {
+                if let Some((_, _, v)) = self.plain.last_mut() {
+                    v.push(a.clone());
+                }
                 true
             }
             ("element", Some("elements")) => {
@@ -155,8 +169,18 @@ impl Saved {
         Ok(used)
     }
     pub(super) fn text(&mut self, path: &[String], text: &str) {
-        let target = if path.iter().any(|p| p == "package") { self.packages.get_mut(&(self.library.clone(), self.package.clone())).and_then(|v| v.last_mut()) } else { self.plain.last_mut() };
-        if let Some((tag, a, _)) = target { if tag == "text" { a.entry("content".into()).or_default().push_str(text); } }
+        let target = if path.iter().any(|p| p == "package") {
+            self.packages
+                .get_mut(&(self.library.clone(), self.package.clone()))
+                .and_then(|v| v.last_mut())
+        } else {
+            self.plain.last_mut()
+        };
+        if let Some((tag, a, _)) = target {
+            if tag == "text" {
+                a.entry("content".into()).or_default().push_str(text);
+            }
+        }
     }
     pub(super) fn draw(
         self,
@@ -164,7 +188,14 @@ impl Saved {
         rules: &Attrs,
         out: &mut ReadOutcome,
     ) -> Result<(), ReadError> {
-        super::silk::draw(&self.plain, &self.packages, &self.elements, &self.attributes, ids, out)?;
+        super::silk::draw(
+            &self.plain,
+            &self.packages,
+            &self.elements,
+            &self.attributes,
+            ids,
+            out,
+        )?;
         for (layer, count) in self.pours {
             note(&mut out.notes,Severity::Dropped,format!("{count} unresolved polygon pours on layer {layer}: saved boundaries are not computed fills"));
         }
@@ -403,7 +434,13 @@ impl Saved {
                 continue;
             };
             for (tag, a, vertices) in pads {
-                if matches!(tag.as_str(), "text" | "circle") || a.get("layer").and_then(|v| v.parse::<u8>().ok()).is_some_and(|v| v > 16) { continue; }
+                if matches!(tag.as_str(), "text" | "circle")
+                    || a.get("layer")
+                        .and_then(|v| v.parse::<u8>().ok())
+                        .is_some_and(|v| v > 16)
+                {
+                    continue;
+                }
                 if matches!(tag.as_str(), "wire" | "rectangle" | "polygon") {
                     expanded = expanded
                         .checked_add(vertices.len())
@@ -754,19 +791,34 @@ pub(super) fn shape(
             segments.push(edge(*p, *q, 0.0)?);
         }
     } else {
-        if vertices.len() < 3 {
+        // Drop a vertex within 0.001 mm of the one kept before it, and a closing vertex on the
+        // first: Tiny AVR's flame logo has an edge of 0.0001 mm, too short for one segment.
+        let mut kept: Vec<(Point, f64)> = Vec::new();
+        for v in vertices {
+            let at = point(v)?;
+            let curve = v.get("curve").map(|c| num(c)).transpose()?.unwrap_or(0.0);
+            if kept.last().is_some_and(|(p, _)| near(*p, at)) {
+                continue;
+            }
+            kept.push((at, curve));
+        }
+        while kept.len() > 1
+            && kept
+                .first()
+                .zip(kept.last())
+                .is_some_and(|(a, b)| near(a.0, b.0))
+        {
+            kept.pop();
+        }
+        if kept.len() < 3 {
             return Err(invalid("short polygon"));
         }
-        for (p, q) in vertices
+        for (p, q) in kept
             .iter()
-            .zip(vertices.iter().cycle().skip(1))
-            .take(vertices.len())
+            .zip(kept.iter().cycle().skip(1))
+            .take(kept.len())
         {
-            segments.push(edge(
-                point(p)?,
-                point(q)?,
-                p.get("curve").map(|v| num(v)).transpose()?.unwrap_or(0.0),
-            )?);
+            segments.push(edge(p.0, q.0, p.1)?);
         }
     }
     let contour = Contour { segments };
