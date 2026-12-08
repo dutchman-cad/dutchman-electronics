@@ -156,10 +156,8 @@ impl Inventory {
         }
         let mut listed = Vec::new();
         for (i, id) in order.iter().enumerate() {
-            let pair = paired(*id)
-                .and_then(|p| self.declared.get(&p))
-                .and_then(|a| a.get("name"))
-                .cloned();
+            // The model pairs layers by index; the listing names the paired layer.
+            let pair = paired(*id).and_then(|p| order.iter().position(|n| *n == p));
             if let Some(l) = out.board.layers.get_mut(i) {
                 l.pair = pair;
                 l.counts = Some(counts.get(id).copied().unwrap_or_default());
@@ -185,7 +183,7 @@ impl Inventory {
                 30 => DrawnAs::Mask(Side::Bottom),
                 _ => DrawnAs::LeftOut,
             };
-            listed.push(LayerListing { name:l.name.clone(), drawn_as, side:l.side, kind:Some(format!("{} ({id})", a.get("name").cloned().unwrap_or_default())), pair:l.pair.clone(), user_name:None, purpose:l.purpose.clone(), role_source:Some(format!("number={id}; active={}; visible={}; omitted shapes receive counted unsupported-layer notes", a.get("active").map(String::as_str).unwrap_or("unsaved"), a.get("visible").map(String::as_str).unwrap_or("unsaved"))), counts:l.counts.unwrap_or_default() });
+            listed.push(LayerListing { name:l.name.clone(), drawn_as, side:l.side, kind:Some(format!("{} ({id})", a.get("name").cloned().unwrap_or_default())), pair:paired(*id).and_then(|p| self.declared.get(&p)).and_then(|a| a.get("name")).cloned(), user_name:None, purpose:l.purpose.clone(), role_source:Some(format!("number={id}; active={}; visible={}; omitted shapes receive counted unsupported-layer notes", a.get("active").map(String::as_str).unwrap_or("unsaved"), a.get("visible").map(String::as_str).unwrap_or("unsaved"))), counts:l.counts.unwrap_or_default() });
         }
         for (i, target) in mapping.resolve(&out.board.layers, &mut out.notes)? {
             if let Some(l) = out.board.layers.get_mut(i) {

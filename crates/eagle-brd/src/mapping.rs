@@ -10,6 +10,8 @@ pub(super) fn apply(out: &mut ReadOutcome, original: &[Layer]) -> Result<(), Rea
         &mut out.notes,
     )?;
     let mut retained = Vec::new();
+    // Copper items with no artwork form (pads, vias) on a layer mapped away from copper.
+    let mut unmapped = 0usize;
     for item in std::mem::take(&mut board.copper) {
         let layer = match &item {
             CopperItem::Track { layer, .. }
@@ -67,11 +69,21 @@ pub(super) fn apply(out: &mut ReadOutcome, original: &[Layer]) -> Result<(), Rea
                 holes,
                 owner: None,
             },
-            _ => continue,
+            _ => {
+                unmapped = unmapped.saturating_add(1);
+                continue;
+            }
         };
         board.graphics.push(graphic);
     }
     board.copper = retained;
+    if unmapped > 0 {
+        note(
+            &mut out.notes,
+            Severity::Dropped,
+            format!("{unmapped} pads or vias omitted: their copper layer is mapped to a non-copper role"),
+        );
+    }
     let before = board.graphics.len();
     board.graphics.retain(|g| {
         let (Graphic::Line { layer, .. }

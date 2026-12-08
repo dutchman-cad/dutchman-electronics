@@ -262,8 +262,8 @@ fn info_advertises_the_layers_command() -> Result<()> {
             "altium_pcbdoc",
             "kicad_pcb",
             "tscircuit_circuit_json",
-            "gerber_x2",
             "eagle_brd",
+            "gerber_x2",
             "altium_prjpcb"
         ])
     );
