@@ -1295,6 +1295,7 @@ fn a_set_reads_the_same_with_lf_and_with_crlf_line_ends() {
     let crlf = read_files("crlf", "k10-all-features-job.gbrjob", with("\r\n"));
     assert!(!lf.board.copper.is_empty());
     assert_eq!(lf, crlf);
+}
 
 // Reader loss accounting (docs/reader-loss-audit.md, Gerber). The snippets are original
 // hand-written CC0 text; the sets are our CC0 fixtures.
