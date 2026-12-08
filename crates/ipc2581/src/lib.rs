@@ -238,6 +238,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                             return Err(bad("multiple steps or panel unsupported"));
                         }
                         out.board.name = get(&a, "name")?.into();
+                        used = true;
                     }
                     "Profile" => {
                         profiles += 1;
@@ -387,18 +388,30 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                     used = true;
                 }
                 if a.contains_key("net") {
-                    let n = dropped.entry("net assignments on pads/regions and electrical grouping".into()).or_default();
+                    let n = dropped
+                        .entry("net assignments on pads/regions and electrical grouping".into())
+                        .or_default();
                     *n = n.checked_add(1).ok_or_else(|| bad("count overflow"))?;
                 }
-                if matches!(name.as_str(), "PadStackDef" | "PadstackHoleDef" | "PadstackPadDef" | "Hole" | "Span")
-                    || (path.iter().any(|p| p == "PadStackDef") && matches!(name.as_str(), "Location" | "StandardPrimitiveRef" | "UserPrimitiveRef"))
+                if matches!(
+                    name.as_str(),
+                    "PadStackDef" | "PadstackHoleDef" | "PadstackPadDef" | "Hole" | "Span"
+                ) || (path.iter().any(|p| p == "PadStackDef")
+                    && matches!(
+                        name.as_str(),
+                        "Location" | "StandardPrimitiveRef" | "UserPrimitiveRef"
+                    ))
                     || (name == "LayerFeature" && feature_kind == "CONDUCTOR")
                 {
                     used = true;
                 }
                 for key in ["plusTol", "minusTol"] {
-                    if a.get(key).is_some_and(|v| v.parse::<f64>().is_ok_and(|n| n != 0.0)) {
-                        *dropped.entry(format!("hole tolerances ({key})")).or_default() += 1;
+                    if a.get(key)
+                        .is_some_and(|v| v.parse::<f64>().is_ok_and(|n| n != 0.0))
+                    {
+                        *dropped
+                            .entry(format!("hole tolerances ({key})"))
+                            .or_default() += 1;
                     }
                 }
                 // These bookkeeping records have been checked in our exports; see format-notes.
@@ -424,6 +437,30 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                 ) {
                     used = true;
                 }
+                // Inside a layer's features, containers and the parts of one feature (its place,
+                // transform, line or fill description, shape reference, pin and outline steps) are
+                // not features of their own: only the feature itself is counted.
+                if (name == "LayerFeature" || path.iter().any(|p| p == "LayerFeature"))
+                    && matches!(
+                        name.as_str(),
+                        "LayerFeature"
+                            | "Set"
+                            | "Features"
+                            | "UserSpecial"
+                            | "Location"
+                            | "Xform"
+                            | "LineDesc"
+                            | "FillDesc"
+                            | "StandardPrimitiveRef"
+                            | "UserPrimitiveRef"
+                            | "PinRef"
+                            | "PolyBegin"
+                            | "PolyStepSegment"
+                            | "PolyStepCurve"
+                    )
+                {
+                    used = true;
+                }
                 if !used {
                     let category = if path.iter().any(|p| p == "Spec") || name == "Spec" {
                         "material properties"
@@ -434,7 +471,11 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                     {
                         "components and packages"
                     } else if path.iter().any(|p| p == "PadStackDef")
-                        || matches!(name.as_str(), "PadStackDef" | "Pad" | "PinRef")
+                        || (matches!(name.as_str(), "PadStackDef" | "Pad" | "PinRef")
+                            // A pad drawn on a mask, paste or coating layer is that layer's
+                            // opening, counted with the layer's features below.
+                            && !(path.iter().any(|p| p == "LayerFeature")
+                                && feature_kind != "CONDUCTOR"))
                     {
                         "pads and padstacks"
                     } else if matches!(name.as_str(), "Hole" | "Span") {
@@ -442,7 +483,8 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                     } else if path.iter().any(|p| p == "LayerFeature") || name == "LayerFeature" {
                         match feature_kind.as_str() {
                             "CONDUCTOR" => "copper features",
-                            "SOLDERMASK" => "mask features",
+                            "SOLDERMASK" | "COATINGNONCOND" => "mask and coating features",
+                            "SOLDERPASTE" => "paste features",
                             _ => "silkscreen and documentation features",
                         }
                     } else if path.iter().any(|p| p.starts_with("Dictionary"))
@@ -464,7 +506,18 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                     let n = if category.is_empty() {
                         unknown.entry(name.clone()).or_default()
                     } else {
-                        dropped.entry(if matches!(category, "copper features" | "pads and padstacks" | "drills and holes") { format!("{category} ({name})") } else { category.into() }).or_default()
+                        dropped
+                            .entry(
+                                if matches!(
+                                    category,
+                                    "copper features" | "pads and padstacks" | "drills and holes"
+                                ) {
+                                    format!("{category} ({name})")
+                                } else {
+                                    category.into()
+                                },
+                            )
+                            .or_default()
                     };
                     *n = n.checked_add(1).ok_or_else(|| bad("count overflow"))?;
                 }

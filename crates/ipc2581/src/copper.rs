@@ -86,8 +86,14 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         };
                         shapes.insert(entry.clone(), (shape, x, y));
                     }
-                    "PolyBegin" | "PolyStepSegment" if path.iter().any(|p| p == "EntryUser" || p == "EntryStandard") => {
-                        if primitive_points.len() >= 400_000 { return Err(bad("primitive point limit")); }
+                    "PolyBegin" | "PolyStepSegment"
+                        if path
+                            .iter()
+                            .any(|p| p == "EntryUser" || p == "EntryStandard") =>
+                    {
+                        if primitive_points.len() >= 400_000 {
+                            return Err(bad("primitive point limit"));
+                        }
                         primitive_points.push(point(&a, "x", "y")?);
                     }
                     "PadStackDef" => {
@@ -105,7 +111,9 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     "Layer" => {
                         declared_layer = get(&a, "name")?.into();
                         if a.get("polarity").is_some_and(|p| p != "POSITIVE") {
-                            *losses.entry("negative polarity (Layer)".into()).or_default() += 1;
+                            *losses
+                                .entry("negative polarity (Layer)".into())
+                                .or_default() += 1;
                             negative_layers.insert(declared_layer.clone());
                         }
                     }
@@ -124,7 +132,9 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             .position(|l| l.name == layer_name && l.kind == LayerKind::Copper);
                     }
                     "Set" => {
-                        if negative_layers.contains(&layer_name) { layer = None; }
+                        if negative_layers.contains(&layer_name) {
+                            layer = None;
+                        }
                         net = a.get("net").cloned();
                         geometry = a.get("geometry").cloned().unwrap_or_default();
                         if a.get("polarity").is_some_and(|p| p != "POSITIVE") {
@@ -160,8 +170,12 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         let (kind, b) = line.take().ok_or_else(|| bad("missing line"))?;
                         let width = size(&a, "lineWidth")?;
                         if a.get("lineEnd").is_some_and(|s| s != "ROUND") {
-                            *losses.entry(format!("line ends ({})", get(&a, "lineEnd")?)).or_default() += 1;
-                            if !empty { path.push(name); }
+                            *losses
+                                .entry(format!("line ends ({})", get(&a, "lineEnd")?))
+                                .or_default() += 1;
+                            if !empty {
+                                path.push(name);
+                            }
                             continue;
                         }
                         let from = point(&b, "startX", "startY")?;
@@ -289,16 +303,35 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
         let hole = holes.get(&key);
         if let Some(contour) = polygons.get(&p.shape) {
             let turn = p.rotation.to_radians();
-            let transform = |q: Point| Point { x: p.at.x + q.x * turn.cos() - q.y * turn.sin(), y: p.at.y + q.x * turn.sin() + q.y * turn.cos() };
+            let transform = |q: Point| Point {
+                x: p.at.x + q.x * turn.cos() - q.y * turn.sin(),
+                y: p.at.y + q.x * turn.sin() + q.y * turn.cos(),
+            };
             let mut contour = contour.clone();
             for segment in &mut contour.segments {
-                if let Segment::Line { from, to } = segment { *from = transform(*from); *to = transform(*to); }
+                if let Segment::Line { from, to } = segment {
+                    *from = transform(*from);
+                    *to = transform(*to);
+                }
             }
-            out.board.copper.push(CopperItem::PolygonPad { inner: Vec::new(), layer, at: p.at, shapes: vec![contour], bottom: None, hole: hole.map(|(d, _, _)| Hole::Round { diameter: *d }), plated: hole.is_some_and(|(_, s, _)| s == "PLATED"), owner: None, tented: [None; 2], mask_expansion: [None; 2] });
+            out.board.copper.push(CopperItem::PolygonPad {
+                inner: Vec::new(),
+                layer,
+                at: p.at,
+                shapes: vec![contour],
+                bottom: None,
+                hole: hole.map(|(d, _, _)| Hole::Round { diameter: *d }),
+                plated: hole.is_some_and(|(_, s, _)| s == "PLATED"),
+                owner: None,
+                tented: [None; 2],
+                mask_expansion: [None; 2],
+            });
             continue;
         }
         let Some((shape, x, y)) = shapes.get(&p.shape).cloned() else {
-            *losses.entry(format!("unsupported pad shape ({})", p.shape)).or_default() += 1;
+            *losses
+                .entry(format!("unsupported pad shape ({})", p.shape))
+                .or_default() += 1;
             continue;
         };
         if stack.as_ref().is_some_and(|(_, s)| s == "VIA") {
@@ -376,7 +409,12 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             });
         }
     }
-    for (kind, count) in losses { out.notes.push(Note { severity: Severity::Dropped, message: format!("{count} {kind} not read") }); }
+    for (kind, count) in losses {
+        out.notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!("{count} {kind} not read"),
+        });
+    }
     if vias > 0 {
         out.notes.push(Note {
             severity: Severity::Dropped,

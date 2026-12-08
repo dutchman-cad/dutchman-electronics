@@ -362,7 +362,11 @@ fn ipc2581_layers_unavailable() -> Result<()> {
     let board = fixture("ipc2581/tests/boards/k10-one-track-arc-via.xml");
     let out = command(&["layers", &board, "--json"])?;
     assert!(!out.status.success());
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(text.to_lowercase().contains("layer"), "{text}");
     assert!(!text.contains("\"layers\":["), "{text}");
     Ok(())
