@@ -270,3 +270,22 @@ CAM inclusion switches. Counts count saved shape records, including unresolved
 polygon intentions, before geometry validation; package records expand at their
 placements. Vias count on active stack members between their extent endpoints
 (Artemis and Edge show blind spans); they never count on unused copper.
+
+## 3D links (step 9)
+
+We inspected all ten pinned SparkFun CC BY-SA 4.0 boards. Only LiPo Fuel
+Gauge saves 3D data: its SparkFun-Jumpers library has a package3d named
+SMT-JUMPER_3_2-NC_TRACE_SILK, urn `urn:adsk.eagle:package:39289/1`,
+type `box`, locally_modified `yes`. Its packageinstances child contains
+one packageinstance with that same name, without dimensions. The matching
+2D package has urn `urn:adsk.eagle:footprint:39270/1`; this is not a model.
+Element I2C at MR180 links the package urn through package3d_urn.
+The other nine boards have no such references.
+
+We match saved package3d records by urn and count linked parts, missing
+records and unused records separately. The record attributes and named
+instance supply neither dimensions nor a model file, path or geometry.
+We leave model lists empty, never turn a urn into a filename and never
+fetch or resolve it. The command can still supply its ordinary standard
+replacement bodies where the placed pads/package are recognized. No
+asymmetric 3D bounds can be tested from these records.

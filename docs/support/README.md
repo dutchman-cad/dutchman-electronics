@@ -3,11 +3,11 @@
 We make a mechanical view of your board. Choose your file format:
 
 - [IPC-2581](ipc2581.md): measured revision C outline, cutouts and stack, in progress.
-- [KiCad](kicad.md): `.kicad_pcb`, KiCad 9 and 10.
+- [KiCad](kicad.md): `.kicad_pcb`, KiCad 6 through 10 ([header versions](../../crates/kicad-pcb/README.md)).
 - [Altium](altium.md): `.PcbDoc` and `.PrjPcb`.
 - [tscircuit](tscircuit.md): `.circuit.json` and `.tsx`.
 - [Gerber](gerber.md): a folder or ZIP of Gerber X2 and X3 fab outputs (`.gbrjob`, `.gbr`) with Excellon drill files.
-- [Eagle / Fusion Electronics](eagle.md): Eagle 6–9 XML `.brd`: outline, copper stack, copper, drills, vias, placed parts, silkscreen, layer listing and explicit layer mapping, rule-derived and explicit solder mask openings, and approximate stroke text.
+- [Eagle / Fusion Electronics](eagle.md): Eagle 6–9 XML `.brd`: outline, copper stack, copper, drills, vias, placed parts, silkscreen, layer listing and explicit layer mapping, rule-derived and explicit solder mask openings, approximate stroke text and counted cloud-only 3D links (no model assets).
 
 These are the formats listed in [our main README](../../README.md#formats).
 We use four labels in the tables:
