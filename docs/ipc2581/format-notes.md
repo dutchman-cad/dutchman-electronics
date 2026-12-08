@@ -149,7 +149,7 @@ F5/F6 BomItem Characteristics/Textual names Value and contains 10k.
 F11 Value is empty. RefDes name joins Component refDes; BOM packageRef is
 R_0603/Part, unlike the Component's suffixed package definition, so it is not
 used as a package-definition reference. Quantity equals the RefDes count.
-All observed populate values are true; false is accepted but lacks a measured
-DNP export and receives an explicit qualification. BOM-only references never
+All observed populate values are true; false is read as not fitted, which no
+export shows yet. BOM-only references never
 create components. Procurement and unrepresented package outlines remain losses.
 Copper Pad PinRef identifies componentRef and pin; ownership retains designator.

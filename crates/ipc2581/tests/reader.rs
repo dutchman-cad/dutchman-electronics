@@ -848,10 +848,29 @@ fn placement_join_errors_and_losses() {
             "<Location x=\"125.0\" y=\"-115.0\"/>",
             "<Xform mirror=\"true\"/><Location x=\"125.0\" y=\"-115.0\"/>",
         ),
-        source.replace("quantity=\"1\"", "quantity=\"2\""),
         source.replace("</Component>", "</Component><Component refDes=\"R1\"/>"),
     ] {
         assert!(Ipc2581.read(xml.as_bytes()).is_err());
+    }
+    // A BOM that disagrees with itself is counted; the board is still read.
+    for (xml, note) in [
+        (
+            source.replace("quantity=\"1\"", "quantity=\"2\""),
+            "1 BOM items whose quantity differs from their RefDes count",
+        ),
+        (
+            source.replace("populate=\"true\"", "populate=\"maybe\""),
+            "1 BOM RefDes without a readable populate value (read as fitted)",
+        ),
+    ] {
+        assert_ne!(xml, source);
+        let out = Ipc2581.read(xml.as_bytes()).unwrap();
+        assert_eq!(out.board.components.len(), 1);
+        assert!(
+            out.notes.iter().any(|n| n.message == note),
+            "{:?}",
+            out.notes
+        );
     }
     let xml = source.replace("<RefDes name=\"R1\"", "<RefDes name=\"R2\"");
     let out = Ipc2581.read(xml.as_bytes()).unwrap();

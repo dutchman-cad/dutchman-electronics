@@ -21,6 +21,10 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     let mut value = String::new();
     let mut quantity = 0usize;
     let mut in_bom = false;
+    // BOM entries that disagree with themselves are counted and the read goes on.
+    let mut bad_quantity = 0usize;
+    let mut bad_populate = 0usize;
+    let mut duplicate_bom = 0usize;
     loop {
         match r.read_event().map_err(bad)? {
             Event::Start(e) | Event::Empty(e) => {
@@ -95,10 +99,13 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         if refs.len() >= 100_000 {
                             return Err(bad("BOM reference limit"));
                         }
-                        let fitted = match get(&a, "populate")? {
-                            "true" => true,
-                            "false" => false,
-                            _ => return Err(bad("invalid populate")),
+                        let fitted = match a.get("populate").map(String::as_str) {
+                            Some("false") => false,
+                            Some("true") => true,
+                            _ => {
+                                bad_populate = bad_populate.saturating_add(1);
+                                true
+                            }
                         };
                         refs.push((get(&a, "name")?.into(), fitted));
                     }
@@ -116,12 +123,20 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 b"Component" => current = None,
                 b"BomItem" => {
                     if quantity != refs.len() {
-                        return Err(bad("BOM quantity disagrees with RefDes count"));
+                        bad_quantity = bad_quantity.saturating_add(1);
                     }
                     for (id, fitted) in refs.drain(..) {
-                        if bom.len() >= 100_000 || bom.insert(id, (value.clone(), fitted)).is_some()
-                        {
-                            return Err(bad("duplicate or excessive BOM RefDes"));
+                        if bom.len() >= 100_000 {
+                            return Err(bad("BOM reference limit"));
+                        }
+                        // The first entry for a designator is kept.
+                        match bom.entry(id) {
+                            std::collections::btree_map::Entry::Occupied(_) => {
+                                duplicate_bom = duplicate_bom.saturating_add(1);
+                            }
+                            std::collections::btree_map::Entry::Vacant(v) => {
+                                v.insert((value.clone(), fitted));
+                            }
                         }
                     }
                     in_bom = false;
@@ -189,6 +204,15 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
         (missing_pads, "package pins without pads"),
         (missing_bom, "components without BOM entries"),
         (bom.len(), "BOM RefDes without components"),
+        (
+            bad_quantity,
+            "BOM items whose quantity differs from their RefDes count",
+        ),
+        (
+            bad_populate,
+            "BOM RefDes without a readable populate value (read as fitted)",
+        ),
+        (duplicate_bom, "repeated BOM RefDes (the first is kept)"),
     ] {
         if count > 0 {
             out.notes.push(Note {
@@ -196,9 +220,6 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 message: format!("{count} {label}"),
             });
         }
-    }
-    if !out.board.components.is_empty() {
-        out.notes.push(Note { severity: Severity::Info, message: "No measured export demonstrates populate=false; fitted-state support is unverified for that case".into() });
     }
     Ok(())
 }
