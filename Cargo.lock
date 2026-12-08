@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "altium-pcbdoc"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "board-model",
  "cfb",
@@ -55,14 +55,14 @@ dependencies = [
 
 [[package]]
 name = "board-model"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "board-step"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "board-model",
 ]
@@ -183,9 +183,8 @@ dependencies = [
 
 [[package]]
 name = "dutchman-electronics"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
- "ipc2581",
  "altium-pcbdoc",
  "board-model",
  "board-step",
@@ -193,6 +192,7 @@ dependencies = [
  "geo",
  "gerber",
  "image",
+ "ipc2581",
  "kicad-pcb",
  "miniz_oxide 0.9.1",
  "rstar",
@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "eagle-brd"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "board-model",
  "quick-xml",
@@ -345,7 +345,7 @@ dependencies = [
 
 [[package]]
 name = "gerber"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "board-model",
  "geo",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "ipc2581"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "board-model",
  "quick-xml",
@@ -571,7 +571,7 @@ dependencies = [
 
 [[package]]
 name = "kicad-pcb"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "board-model",
  "qrcodegen",
@@ -1001,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "tscircuit-json"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "board-model",
  "serde_json",
