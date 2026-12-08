@@ -125,6 +125,7 @@ fn built_ids() -> Vec<&'static str> {
         ("tscircuit_circuit_json", cfg!(feature = "tscircuit")),
         ("gerber_x2", cfg!(feature = "gerber")),
         ("eagle_brd", cfg!(feature = "eagle")),
+        ("ipc2581", cfg!(feature = "ipc2581")),
         ("altium_prjpcb", cfg!(feature = "altium")),
     ]
     .into_iter()

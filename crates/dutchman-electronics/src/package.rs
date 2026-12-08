@@ -565,7 +565,9 @@ fn read_board(
 fn is_circuit_json(path: &Path, bytes: &[u8]) -> bool {
     let extension =
         crate::extension_of(path).map(|e| if e == "tsx" { "circuit.json".into() } else { e });
-    let head = bytes.get(..bytes.len().min(crate::DETECT_HEAD_BYTES)).unwrap_or_default();
+    let head = bytes
+        .get(..bytes.len().min(crate::DETECT_HEAD_BYTES))
+        .unwrap_or_default();
     crate::detect(head, extension.as_deref()).is_some_and(|f| f.id() == "tscircuit_circuit_json")
 }
 
@@ -818,7 +820,9 @@ pub fn build_selected(
 ) -> Result<Package, String> {
     let extension =
         crate::extension_of(path).map(|e| if e == "tsx" { "circuit.json".into() } else { e });
-    let head = bytes.get(..bytes.len().min(crate::DETECT_HEAD_BYTES)).unwrap_or_default();
+    let head = bytes
+        .get(..bytes.len().min(crate::DETECT_HEAD_BYTES))
+        .unwrap_or_default();
     let format = crate::detect(head, extension.as_deref())
         .ok_or_else(|| "not a board file this module reads".to_string())?;
     if let (Some(name), false) = (selection.entry, crate::is_zip(head)) {
