@@ -190,7 +190,12 @@ pub(crate) fn looks(head: &[u8]) -> Looks {
     // (a comment, most often). A text that only quotes some, such as a README, is not one.
     let text = String::from_utf8_lossy(head);
     let text = text.trim_start_matches('\u{feff}').trim_start();
-    let starts = text.starts_with('%') || text.starts_with("G04") || text.starts_with("G75*");
+    // A file may open with any command: an extended command (`%`), or a G code such as a
+    // comment (`G04`) or a draw mode (`G75*`).
+    let g_code = text.as_bytes().get(..4).is_some_and(|b| {
+        matches!(b, [b'G', d1, d2, b'*' | b' '] if d1.is_ascii_digit() && d2.is_ascii_digit())
+    });
+    let starts = text.starts_with('%') || text.starts_with("G04") || g_code;
     if starts
         && ["%FS", "%MO", "%TF.", "%AD"]
             .iter()
