@@ -86,3 +86,10 @@ silkscreen, and solder mask overlays. Both rims of a stroked circle use the file
 center and radius plus or minus half the stroke width. Clipped rims retain only
 the surviving circular runs. Plated pad and via bores retain the documented
 plating insets; their circular rims remain exact.
+
+We subtract board cutouts from top, bottom, and inner copper overlays before
+splitting finish, mask over copper, and silkscreen over copper. Circular cutouts
+retain exact arcs: the exact-ring fixture covers a filled circle with a 2 mm
+hole and a stroked circle with a 2.8 mm hole, both with a 3.5 mm outer rim.
+Copper outside the outer board outline retains its existing behavior; comparison
+with a reference STEP export for that case remains pending.
