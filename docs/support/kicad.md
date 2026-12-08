@@ -56,3 +56,9 @@ annotation work has no new measured count. Older totals in the
 
 We count each via on every copper layer of its resolved span, including through,
 blind and buried vias. Micro vias follow the same span rule.
+
+We preserve exact circular rims for stroked circles and round holes on copper,
+silkscreen, and solder mask overlays. Both rims of a stroked circle use the file's
+center and radius plus or minus half the stroke width. Clipped rims retain only
+the surviving circular runs. Plated pad and via bores retain the documented
+plating insets; their circular rims remain exact.

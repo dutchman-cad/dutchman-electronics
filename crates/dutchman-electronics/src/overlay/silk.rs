@@ -257,15 +257,9 @@ pub(super) fn arc_stroke(
     let half_step = PI / sides(inner) as f64;
     let expanded = inner / half_step.cos();
     if sweep >= 360.0 {
-        let (Some(o), Some(i)) = (
-            geometry.circle(center, outer),
-            geometry.circle(center, expanded),
-        ) else {
-            return Vec::new();
-        };
-        let mut hole = i.exterior().clone();
-        hole.0.reverse();
-        return vec![Polygon::new(o.exterior().clone(), vec![hole])];
+        // Both rims are specified by the file. Partial arcs below retain the
+        // measured STEP polygon rules; a whole ring needs no fitted radius.
+        return geometry.arc_stroke(center, radius, start_deg, end_deg, width);
     }
     if sweep.to_radians() <= 2.0 * half_step {
         return geometry.arc_stroke(center, radius, start_deg, end_deg, width);
@@ -443,7 +437,7 @@ mod tests {
             .first()
             .map(|p| (p.x - 110.0).hypot(p.y + 110.0))
             .unwrap();
-        assert!((radius - 0.904355).abs() < 0.000001);
+        assert!((radius - 0.9).abs() < 0.000001);
     }
 
     #[test]

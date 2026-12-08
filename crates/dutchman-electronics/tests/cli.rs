@@ -2794,3 +2794,130 @@ fn ipc2581_silk_command() -> Result<(), Box<dyn std::error::Error>> {
     let _ = std::fs::remove_dir_all(out);
     Ok(())
 }
+
+#[cfg(feature = "kicad")]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+fn exact_ring_case(case: &str, source: String, kind: &str, radii: &[f64], full: bool) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.lane/exact-rings")
+        .join(case);
+    std::fs::create_dir_all(&root).unwrap();
+    let input = root.join("hole.kicad_pcb");
+    std::fs::write(&input, source).unwrap();
+    let (ok, manifest) = run(&[
+        "read",
+        &input.to_string_lossy(),
+        "--out",
+        &root.join("out").to_string_lossy(),
+        "--json",
+        "--copper",
+        "all",
+    ])
+    .unwrap();
+    assert!(ok, "{manifest}");
+    for &radius in radii {
+        let mut found = false;
+        for overlay in manifest["overlays"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|o| o["kind"] == kind)
+        {
+            for area in overlay["areas"].as_array().unwrap() {
+                let mut rims = vec![(&area["outer"], &area["outer_arcs"])];
+                if let (Some(holes), Some(arcs)) =
+                    (area["holes"].as_array(), area["holes_arcs"].as_array())
+                {
+                    rims.extend(holes.iter().zip(arcs));
+                }
+                for (points, arcs) in rims {
+                    for arc in arcs.as_array().into_iter().flatten() {
+                        if (arc["radius"].as_f64().unwrap() - radius).abs() > 1e-6 {
+                            continue;
+                        }
+                        found = true;
+                        if full {
+                            assert_eq!(arc["from"], arc["to"], "{case}: {arc}");
+                            for p in points.as_array().unwrap() {
+                                let distance = (p[0].as_f64().unwrap() - 120.0)
+                                    .hypot(p[1].as_f64().unwrap() + 115.0);
+                                assert!(distance <= radius + 1e-6, "{case}: {distance} > {radius}");
+                                assert!(
+                                    (distance - radius).abs() <= 0.0201,
+                                    "{case}: rim tolerance"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(found, "{case}: missing {kind} radius {radius}: {manifest}");
+    }
+}
+
+#[cfg(feature = "kicad")]
+const EXACT_RING_BOARD: &str = include_str!("boards/exact-rings/hole.kicad_pcb");
+
+#[cfg(feature = "kicad")]
+#[test]
+fn exact_stroked_circle_rims() {
+    exact_ring_case(
+        "copper",
+        EXACT_RING_BOARD.into(),
+        "copper",
+        &[2.5, 3.5],
+        true,
+    );
+    exact_ring_case(
+        "silk",
+        EXACT_RING_BOARD.into(),
+        "silkscreen",
+        &[3.4, 3.6],
+        true,
+    );
+    exact_ring_case("mask", EXACT_RING_BOARD.into(), "mask", &[2.0], true);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn exact_ring_bottom() {
+    let source = EXACT_RING_BOARD
+        .replace("(layer \"F.Cu\")", "(layer \"B.Cu\")")
+        .replace("(layer \"F.SilkS\")", "(layer \"B.SilkS\")");
+    exact_ring_case("bottom-cu", source.clone(), "copper", &[2.5, 3.5], true);
+    exact_ring_case("bottom-silk", source, "silkscreen", &[3.4, 3.6], true);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn exact_ring_split_by_overlay() {
+    let mut source = EXACT_RING_BOARD
+        .trim_end()
+        .trim_end_matches(')')
+        .to_string();
+    source.push_str("(gr_line (start 120 110) (end 120 120) (stroke (width 0.4) (type default)) (layer \"F.Cu\")))");
+    exact_ring_case("split", source, "copper", &[2.5, 3.5], false);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn exact_round_pad_drill() {
+    let mut source = EXACT_RING_BOARD
+        .trim_end()
+        .trim_end_matches(')')
+        .to_string();
+    source.push_str("(footprint \"test\" (layer \"F.Cu\") (at 120 115) (pad \"1\" thru_hole circle (at 0 0) (size 7 7) (drill 5) (layers \"*.Cu\" \"*.Mask\"))))");
+    exact_ring_case("pad", source, "copper", &[2.475, 3.5], true);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn exact_round_via_drill() {
+    let mut source = EXACT_RING_BOARD
+        .trim_end()
+        .trim_end_matches(')')
+        .to_string();
+    source.push_str("(via (at 120 115) (size 7) (drill 5) (layers \"F.Cu\" \"B.Cu\")))");
+    exact_ring_case("via", source, "copper", &[2.487254, 3.5], true);
+}
