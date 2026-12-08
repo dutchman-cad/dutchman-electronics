@@ -19,11 +19,11 @@ struct Pad {
 /// The first pass has already bounded bytes, tokens, depth and events.
 pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError> {
     validate_references(bytes)?;
-    let component_ids: std::collections::BTreeSet<_> = out
+    let component_ids: std::collections::BTreeSet<String> = out
         .board
         .components
         .iter()
-        .map(|c| c.designator.as_str())
+        .map(|c| c.designator.clone())
         .collect();
     let mut r = Reader::from_reader(bytes);
     let mut path = Vec::<String>::new();
