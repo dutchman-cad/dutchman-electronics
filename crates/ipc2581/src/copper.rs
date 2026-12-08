@@ -17,6 +17,7 @@ struct Pad {
 }
 /// The first pass has already bounded bytes, tokens, depth and events.
 pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError> {
+    validate_references(bytes)?;
     let mut r = Reader::from_reader(bytes);
     let mut path = Vec::<String>::new();
     let mut shapes = BTreeMap::<String, (PadShape, f64, f64)>::new();
@@ -264,11 +265,11 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     for (layer, p) in pads {
         let stack = stacks
             .get(&p.stack)
-            .ok_or_else(|| bad("unresolved padstack"))?;
+            .ok_or_else(|| bad(format!("unresolved padstack {}", p.stack)))?;
         let (shape, x, y) = shapes
             .get(&p.shape)
             .cloned()
-            .ok_or_else(|| bad("unresolved pad shape"))?;
+            .ok_or_else(|| bad(format!("unresolved pad shape {}", p.shape)))?;
         let key = (p.stack.clone(), p.at.x.to_bits(), p.at.y.to_bits());
         let hole = holes.get(&key);
         if stack.as_ref().is_some_and(|(_, s)| s == "VIA") {
@@ -286,13 +287,17 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     .position(|l| &l.name == n && l.kind == LayerKind::Copper)
                     .ok_or_else(|| bad("unresolved span endpoint"))
             };
+            let endpoints = (index(a)?, index(b)?);
+            if endpoints.0 > endpoints.1 {
+                return Err(bad(format!("reversed drill span {span}")));
+            }
             out.board.copper.push(CopperItem::Via {
                 at: p.at,
                 diameter: x,
                 drill: *drill,
                 tented: [None; 2],
                 mask_expansion: [None; 2],
-                layers: Some((index(a)?, index(b)?)),
+                layers: Some(endpoints),
             });
             vias += 1;
         } else {
@@ -346,6 +351,93 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             severity: Severity::Dropped,
             message: format!("{vias} via tenting states unavailable; mask interpretation deferred"),
         });
+    }
+    Ok(())
+}
+
+/// Validate even references in geometry that is not emitted. Definitions and uses
+/// are collected separately so XML order cannot change reference validity.
+fn validate_references(bytes: &[u8]) -> Result<(), ReadError> {
+    type Key = (String, String);
+    let mut definitions = std::collections::BTreeSet::<Key>::new();
+    let mut uses = Vec::<(Key, Option<Key>)>::new();
+    let mut owner = None;
+    let mut r = Reader::from_reader(bytes);
+    loop {
+        let event = r.read_event().map_err(bad)?;
+        let empty = matches!(event, Event::Empty(_));
+        match event {
+            Event::Start(e) | Event::Empty(e) => {
+                let a = attrs(&e, r.decoder())?;
+                let name = e.name();
+                let definition = match name.as_ref() {
+                    b"EntryStandard" => Some(("standard", "id")),
+                    b"EntryUser" => Some(("user", "id")),
+                    b"PadStackDef" => Some(("padstack", "name")),
+                    b"Layer" => Some(("layer", "name")),
+                    _ => None,
+                };
+                if let Some((space, attr)) = definition {
+                    let key = (space.to_string(), get(&a, attr)?.to_string());
+                    if definitions.len() >= 300_000 || !definitions.insert(key.clone()) {
+                        return Err(bad(format!("duplicate or excessive {space} id {}", key.1)));
+                    }
+                    if space == "standard" || space == "user" {
+                        owner = if empty { None } else { Some(key) };
+                    }
+                }
+                for (attr, space) in [("padstackDefRef", "padstack"), ("layerRef", "layer"),
+                    ("fromLayer", "layer"), ("toLayer", "layer")] {
+                    if let Some(id) = a.get(attr) {
+                        uses.push(((space.into(), id.clone()), None));
+                    }
+                }
+                let space = match name.as_ref() {
+                    b"StandardPrimitiveRef" => Some("standard"),
+                    b"UserPrimitiveRef" => Some("user"),
+                    b"LayerRef" => Some("layer"),
+                    _ => None,
+                };
+                if let Some(space) = space {
+                    let attr = if space == "layer" { "name" } else { "id" };
+                    uses.push(((space.into(), get(&a, attr)?.into()), owner.clone()));
+                }
+                if uses.len() > 1_000_000 {
+                    return Err(bad("reference limit"));
+                }
+            }
+            Event::End(e) if matches!(e.name().as_ref(), b"EntryStandard" | b"EntryUser") => owner = None,
+            Event::Eof => break,
+            _ => (),
+        }
+    }
+    let mut pending = BTreeMap::<Key, usize>::new();
+    let mut dependents = BTreeMap::<Key, Vec<Key>>::new();
+    for (target, source) in uses {
+        if !definitions.contains(&target) {
+            return Err(bad(format!("unresolved {} id {}", target.0, target.1)));
+        }
+        if let Some(source) = source {
+            *pending.entry(source.clone()).or_default() += 1;
+            dependents.entry(target).or_default().push(source);
+        }
+    }
+    let mut ready: Vec<_> = definitions.into_iter().filter(|k| !pending.contains_key(k)).collect();
+    while let Some(key) = ready.pop() {
+        if let Some(children) = dependents.remove(&key) {
+            for child in children {
+                if let Some(count) = pending.get_mut(&child) {
+                    *count -= 1;
+                    if *count == 0 {
+                        pending.remove(&child);
+                        ready.push(child);
+                    }
+                }
+            }
+        }
+    }
+    if let Some((key, _)) = pending.first_key_value() {
+        return Err(bad(format!("primitive reference cycle at {}", key.1)));
     }
     Ok(())
 }

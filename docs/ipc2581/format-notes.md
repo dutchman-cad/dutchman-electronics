@@ -98,3 +98,19 @@ polygon; it is not a separate Cutout. We preserve that polygon instead of
 substituting the rectangular zone boundary or inventing a circular cutout.
 We leave tenting unknown pending mask interpretation. Unsupported dictionary
 reference graphs and polygon pads still need acceptance work.
+
+## Reference validation follow-up
+
+F1 indexes declared layers with Content/LayerRef name; F3/F4 refer to drill
+and copper layers with LayerFeature layerRef and Span fromLayer/toLayer.
+F5/F7 use separate EntryStandard and EntryUser id namespaces, with
+StandardPrimitiveRef/UserPrimitiveRef id uses, and Pad padstackDefRef names
+PadStackDef name. We now validate these uses throughout the document, including
+packages and graphics that are not yet emitted. Duplicate definitions in a
+namespace and missing targets are errors naming the id. Validation collects
+bounded definitions and uses before resolving them; forward ordering therefore
+works without a second interpretation of the XML. A bounded dependency graph
+rejects cycles without recursive calls. Cycle and forward-order tests are
+synthetic hostile-input variations of our CC0 exports, not evidence that an
+export uses nested primitive definitions. Via span order is checked against the
+physical copper order established by F4's stack.

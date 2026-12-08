@@ -119,3 +119,8 @@ We broaden revision and exporter coverage only after independent export pairs
 show what differs. Later Altium exports use our original boards and the same
 measurement and terms rules. A successful KiCad export is not proof of full
 IPC-2581 revision compliance.
+
+Second-pass progress: document-wide bounded reference validation and cycle
+checks are implemented, with additional F3/F4 and SMD placement assertions.
+Steps 3–4 remain incomplete until polygon-pad emission, detailed omission notes,
+remaining fixture assertions and copper command acceptance tests are finished.
