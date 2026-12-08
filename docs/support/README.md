@@ -2,7 +2,7 @@
 
 We make a mechanical view of your board. Choose your file format:
 
-- [IPC-2581](ipc2581.md): measured revision C outline, cutouts and stack, in progress.
+- [IPC-2581](ipc2581.md): measured revision C outline, cutouts, stack and initial copper/drills, in progress.
 - [KiCad](kicad.md): `.kicad_pcb`, KiCad 6 through 10 ([header versions](../../crates/kicad-pcb/README.md)).
 - [Altium](altium.md): `.PcbDoc` and `.PrjPcb`.
 - [tscircuit](tscircuit.md): `.circuit.json` and `.tsx`.

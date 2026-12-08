@@ -1,4 +1,5 @@
 //! Bounded reader derived from our CC0 exports; see docs/ipc2581/format-notes.md.
+mod copper;
 use board_model::*;
 use quick_xml::{events::Event, Reader, XmlVersion};
 use std::collections::BTreeMap;
@@ -361,6 +362,30 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                     }
                     _ => (),
                 }
+                if feature_kind == "CONDUCTOR"
+                    && path.iter().any(|p| p == "LayerFeature")
+                    && matches!(
+                        name.as_str(),
+                        "Set"
+                            | "Features"
+                            | "UserSpecial"
+                            | "Pad"
+                            | "Location"
+                            | "Xform"
+                            | "StandardPrimitiveRef"
+                            | "PinRef"
+                            | "Line"
+                            | "Arc"
+                            | "LineDesc"
+                            | "Contour"
+                            | "Polygon"
+                            | "Cutout"
+                            | "PolyBegin"
+                            | "PolyStepSegment"
+                    )
+                {
+                    used = true;
+                }
                 if a.contains_key("net") {
                     let n = dropped.entry("net assignments".into()).or_default();
                     *n = n.checked_add(1).ok_or_else(|| bad("count overflow"))?;
@@ -672,5 +697,6 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
             message: format!("{count} {kind} not read"),
         });
     }
+    copper::read(bytes, &mut out)?;
     Ok(out)
 }

@@ -90,10 +90,10 @@ this planning change. `F1.xml` and the other names stand for the recorded export
    stack; `dutchman-electronics read F2.xml --out output --json` produces a board
    with the measured rounded corner and three cutouts. F10 tests compare every
    measured layer thickness, not just the total.
-3. **Copper.** Read F3/F5/F7/F8 tracks, arcs, pad shapes and saved fill, with
+3. **Copper — initial implementation, acceptance incomplete.** Read F3/F5/F7/F8 tracks, arcs, pad shapes and saved fill, with
    bounded shape-reference resolution. `read F8.xml --out output --json` produces
    the pour with its measured clearance. Drills still omitted receive notes.
-4. **Drills/vias.** Read F3/F4/F7 holes, plating and spans; add controlled slot
+4. **Drills/vias — initial implementation, acceptance incomplete.** Read F3/F4/F7 holes, plating and spans; add controlled slot
    fixtures before supporting slots. `read F4.xml --out output --json` shows
    through, blind and buried holes without cutting through unrelated faces.
 5. **Parts at placements.** Join components, packages and measured BOM data;

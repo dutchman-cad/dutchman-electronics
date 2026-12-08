@@ -297,3 +297,84 @@ fn too_many_exact_edges_are_refused_quickly() {
     assert!(Ipc2581.read(edited.as_bytes()).is_err());
     assert!(start.elapsed() < std::time::Duration::from_secs(10));
 }
+
+#[test]
+fn copper_and_drilled_via() {
+    use board_model::CopperItem;
+    let b = Ipc2581
+        .read(include_bytes!("boards/k10-one-track-arc-via.xml"))
+        .unwrap()
+        .board;
+    assert_eq!(b.copper.len(), 4);
+    assert!(b.copper.iter().any(|c| matches!(c, CopperItem::Via { at, diameter, drill, .. }
+        if (at.x-140.0).abs()<0.001 && (at.y+120.0).abs()<0.001 && (*diameter-0.8).abs()<0.001 && (*drill-0.4).abs()<0.001)));
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::TrackArc { radius, width, .. }
+        if (*radius-5.0).abs()<0.001 && (*width-0.3).abs()<0.001)));
+}
+
+#[test]
+fn invalid_pad_sizes_and_references() {
+    let source = std::str::from_utf8(include_bytes!("boards/k10-one-resistor.xml")).unwrap();
+    for size in ["0", "-1", "10001"] {
+        let changed = source.replace("width=\"0.90\"", &format!("width=\"{size}\""));
+        assert!(Ipc2581.read(changed.as_bytes()).is_err());
+    }
+    let changed = source.replace(
+        "padstackDefRef=\"PADSTACK_1\"",
+        "padstackDefRef=\"missing\"",
+    );
+    assert!(Ipc2581.read(changed.as_bytes()).is_err());
+}
+
+#[test]
+fn via_spans_and_pad_sides() {
+    use board_model::CopperItem;
+    let b = Ipc2581
+        .read(include_bytes!("boards/k10-via-tenting-spans.xml"))
+        .unwrap()
+        .board;
+    assert_eq!(
+        b.copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::Via { .. }))
+            .count(),
+        7
+    );
+    for (x, first, last) in [(130.0, "F.Cu", "In1.Cu"), (135.0, "In1.Cu", "In2.Cu")] {
+        assert!(b.copper.iter().any(|c| match c {
+            CopperItem::Via {
+                at,
+                layers: Some((a, z)),
+                ..
+            } if (at.x - x).abs() < 0.001 =>
+                b.layers[*a].name == first && b.layers[*z].name == last,
+            _ => false,
+        }));
+    }
+    for (bytes, side, count) in [
+        (
+            include_bytes!("boards/k10-one-resistor.xml").as_slice(),
+            board_model::Side::Top,
+            2,
+        ),
+        (
+            include_bytes!("boards/k10-one-bottom-resistor.xml").as_slice(),
+            board_model::Side::Bottom,
+            2,
+        ),
+    ] {
+        let b = Ipc2581.read(bytes).unwrap().board;
+        assert_eq!(
+            b.copper
+                .iter()
+                .filter(
+                    |c| matches!(c,CopperItem::Pad{layer,..} if b.layers[*layer].side==Some(side))
+                )
+                .count(),
+            count
+        );
+    }
+}

@@ -76,3 +76,25 @@ The following bookkeeping was inspected in F1 and compared with F2/F10:
 
 No external resource is loaded. These observations establish support for our
 exports, not general revision-C compliance.
+
+## Initial copper and drill observations
+
+We observe F3 (`k10-one-track-arc-via.xml`) copper `Line` and `Arc`
+coordinates in the same board frame as the profile. Their nested `LineDesc`
+gives width; its ends are ROUND. The clockwise arc reverses its endpoints
+when mapped to the neutral counterclockwise track arc.
+
+F3 and F4 (`k10-via-tenting-spans.xml`) repeat via pads on copper layers,
+while one drill-layer Hole supplies the drill. Set geometry names the padstack;
+Layer Span names its endpoints. We join by padstack and exact exported center.
+F7 (`k10-one-thru-hole-pads.xml`) distinguishes PLATED and NONPLATED holes.
+Its standard dictionary has Circle and Oval sizes; F5/F6/F11 standard
+RectCenter entries give the rectangular pad sizes. LayerFeature pads carry
+board-space locations and optional Xform rotation separately from packages.
+
+F8 (`k10-one-zone.xml`) has saved fill under Contour/Polygon. The via
+clearance is connected to the outer perimeter by a narrow slit in that saved
+polygon; it is not a separate Cutout. We preserve that polygon instead of
+substituting the rectangular zone boundary or inventing a circular cutout.
+We leave tenting unknown pending mask interpretation. Unsupported dictionary
+reference graphs and polygon pads still need acceptance work.
