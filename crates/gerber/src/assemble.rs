@@ -190,7 +190,7 @@ pub(crate) fn looks(head: &[u8]) -> Looks {
     // (a comment, most often). A text that only quotes some, such as a README, is not one.
     let text = String::from_utf8_lossy(head);
     let text = text.trim_start_matches('\u{feff}').trim_start();
-    let starts = text.starts_with('%') || text.starts_with("G04");
+    let starts = text.starts_with('%') || text.starts_with("G04") || text.starts_with("G75*");
     if starts
         && ["%FS", "%MO", "%TF.", "%AD"]
             .iter()

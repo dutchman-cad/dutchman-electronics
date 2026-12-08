@@ -5,6 +5,56 @@ import json
 from pathlib import Path
 
 
+
+def write_edge_job(root, output, inventory=None):
+    """Stage hash-verified pinned CAM bytes and our explicit role metadata.
+
+    The job is our comparison input, not independently published reference data.
+    No roles are inferred from arbitrary file names.
+    """
+    import csv
+    import hashlib
+    if inventory is None:
+        inventory = Path(__file__).resolve().parents[2] / 'fixtures/eagle/gerbers.tsv'
+    roles = {
+        'GTL': 'Copper,L1,Top', 'GL2': 'Copper,L2,Inr',
+        'GL3': 'Copper,L3,Inr', 'GBL': 'Copper,L4,Bot',
+        'GTS': 'Soldermask,Top', 'GBS': 'Soldermask,Bot',
+        'GTO': 'Legend,Top', 'GBO': 'Legend,Bot',
+        'GTP': 'Paste,Top', 'GBP': 'Paste,Bot', 'GKO': 'Profile,NP',
+        'TXT.0102': 'Plated,1,2,PTH', 'TXT.0115': 'Plated,1,3,PTH',
+        'TXT.0116': 'Plated,1,4,PTH',
+    }
+    verified = []
+    with Path(inventory).open() as source:
+        for row in csv.reader(source, delimiter='\t'):
+            if row[0] != 'Edge':
+                continue
+            relative = Path(row[3])
+            if relative.is_absolute() or '..' in relative.parts:
+                raise ValueError('unsafe reference path')
+            name = relative.name
+            suffix = name.split('-Panel.', 1)[-1]
+            if suffix not in roles:
+                raise ValueError(f'no explicit Edge role: {name}')
+            data = (Path(root) / 'Edge' / relative).read_bytes()
+            if hashlib.sha256(data).hexdigest() != row[4]:
+                raise ValueError(f'reference hash mismatch: {name}')
+            entry = dict(Path=name, FileFunction=roles[suffix])
+            if suffix in ('GTS', 'GBS'):
+                entry['FilePolarity'] = 'Negative'
+            verified.append((entry, data))
+    if len(verified) != len(roles):
+        raise ValueError('incomplete Edge reference inventory')
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    for entry, data in verified:
+        (output / entry['Path']).write_bytes(data)
+    job = output / 'edge-roles.gbrjob'
+    job.write_text(json.dumps(dict(Header={}, GeneralSpecs=dict(LayerNumber=4),
+                                  FilesAttributes=[e for e, _ in verified]), indent=2) + '\n')
+    return job
+
 def match_features(eagle, reference, distance, tolerance=0.01):
     """Match unique center candidates only; ambiguous neighborhoods remain unmatched.
 
@@ -49,10 +99,16 @@ def compare(eagle, reference, distance):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--eagle-package', required=True, type=Path)
-    parser.add_argument('--gerber-package', required=True, type=Path)
+    parser.add_argument('--stage-edge', type=Path, help='stage pinned Edge CAM from this reference root')
+    parser.add_argument('--eagle-package', type=Path)
+    parser.add_argument('--gerber-package', type=Path)
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args()
+    if args.stage_edge:
+        write_edge_job(args.stage_edge, args.output)
+        return 0
+    if not args.eagle_package or not args.gerber_package:
+        parser.error('comparison requires both packages')
     import geometry as g
     manifests = [json.loads((p / 'manifest.json').read_text())
                  for p in (args.eagle_package, args.gerber_package)]

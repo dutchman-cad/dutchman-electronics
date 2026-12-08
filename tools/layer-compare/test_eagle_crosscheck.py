@@ -30,3 +30,38 @@ class GeometryTests(unittest.TestCase):
         self.assertAlmostEqual(rows[0]['largest_boundary_distance_mm'], .02)
         self.assertTrue(rows[1]['missing_eagle'])
         self.assertIsNone(rows[1]['largest_boundary_distance_mm'])
+
+
+class EdgeJobTests(unittest.TestCase):
+    def test_pinned_roles_and_hash_rejection(self):
+        import csv
+        import hashlib
+        import json
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            production = root / 'Edge' / 'Production'
+            production.mkdir(parents=True)
+            suffixes = ['GTL', 'GL2', 'GL3', 'GBL', 'GTS', 'GBS',
+                        'GTO', 'GBO', 'GTP', 'GBP', 'GKO',
+                        'TXT.0102', 'TXT.0115', 'TXT.0116']
+            inventory = root / 'inventory.tsv'
+            with inventory.open('w') as target:
+                writer = csv.writer(target, delimiter='\t')
+                for suffix in suffixes:
+                    name = 'test-Panel.' + suffix
+                    data = suffix.encode()
+                    (production / name).write_bytes(data)
+                    writer.writerow(['Edge', 'repo', 'commit', 'Production/' + name,
+                                     hashlib.sha256(data).hexdigest()])
+            job = ec.write_edge_job(root, root / 'staged', inventory)
+            entries = json.loads(job.read_text())['FilesAttributes']
+            self.assertEqual(len(entries), 14)
+            roles = {e['FileFunction']: e for e in entries}
+            self.assertEqual(roles['Soldermask,Top']['FilePolarity'], 'Negative')
+            self.assertIn('Plated,1,3,PTH', roles)
+            (production / 'test-Panel.GTL').write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'hash mismatch'):
+                ec.write_edge_job(root, root / 'bad', inventory)
+            self.assertFalse((root / 'bad').exists())
