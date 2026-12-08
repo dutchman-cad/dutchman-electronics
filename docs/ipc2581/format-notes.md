@@ -1,6 +1,6 @@
 # Measured export observations
 
-Evidence is solely the eleven CC0 XML exports in crates/ipc2581/tests/boards,
+Evidence is solely the twelve CC0 XML exports in crates/ipc2581/tests/boards,
 not the standard, schema or exporter source.
 
 F1 has root IPC-2581, namespace http://webstds.ipc.org/2581 and revision C.
@@ -199,3 +199,14 @@ hole plating remains in the read result. Dictionary user references outside pads
 count four lines, circles one arc, and polygons one area. Counts are inventory
 counts, not a claim that every record was drawn. The listing uses the validated
 read path so its roles and input rejection match read.
+
+## Bodies
+
+F12 is F11 with each part's 3D model resolvable from KiCad's own library (a VRML export of
+the same board grows from 50620 to 75367 bytes, so the bodies are found). Its IPC-2581 export
+is identical to F11's apart from names taken from the file name and the write time: the export
+carries no body, model reference or part height. A footprint property named "Height" (or
+"HEIGHT", "Component Height") appears only as a BOM `Textual` characteristic under that name,
+the same as any other property; we do not read a body or height from it. So the reader leaves
+every placement's models empty, with one note per package, and the command supplies bodies as
+it does for other formats without them.

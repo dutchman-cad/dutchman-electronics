@@ -2,8 +2,8 @@
 
 We plan to read whole-board IPC-2581 exports into the neutral board model,
 starting with board shape and stack, then copper, drills and placed parts.
-Steps 1–5 are implemented for our eleven CC0 revision-C exports. Later
-steps remain planned; this is not general revision-C support.
+Steps 1–9 are done for our twelve CC0 revision-C exports;
+this is not general revision-C support.
 
 The [sources ledger](sources.md) explains why the standard and its schema are
 not used: the standard is sold and copy-protected. The reader is derived from
@@ -109,7 +109,7 @@ this planning change. `F1.xml` and the other names stand for the recorded export
 8. **Layers listing — implemented for the measured exports.** Implement `layers`, counts, roles and explicit mapping;
    `dutchman-electronics layers F10.xml --json` lists every measured layer in
    order. Unknown roles and unsupported mappings cannot silently disappear.
-9. **3D/package bodies.** Use F11 and original asymmetric box-body pairs to
+9. **3D/package bodies — the exporter supplies none.** F12 (F11 with every model resolvable) exports identically to F11: no body, model reference or height. Each package gets a note that no body is available; the command's model search and standard bodies apply as for other formats. Original plan: use F11 and original asymmetric box-body pairs to
    establish transforms, then support only measured representations.
    `read F11.xml --out output --json` includes supported bodies at measured
    positions or explicitly reports that the exporter supplies none. External

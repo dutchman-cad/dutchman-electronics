@@ -1,11 +1,11 @@
 Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
 
-IPC-2581 exports of our own CC0 KiCad test boards, F1 to F11 of docs/ipc2581/fixtures.md.
+IPC-2581 exports of our own CC0 KiCad test boards, F1 to F12 of docs/ipc2581/fixtures.md.
 Each <board>.xml has a <board>.README.txt with its source, checksums, command and settings.
 They are exported with KiCad 10.0.8 as a program only; the reader learns the format from
 these files (docs/ipc2581/sources.md says why the standard itself is not used).
 
-All eleven use the baseline command
+All twelve use the baseline command
 
   kicad-cli pcb export ipc2581 --version C --units mm --precision 6 -o <board>.xml <board>.kicad_pcb
 

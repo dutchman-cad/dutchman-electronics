@@ -1138,3 +1138,26 @@ fn missing_mask_side_is_unknown_and_nearby_openings_match() {
     let out = Ipc2581.read(outside.as_bytes()).unwrap();
     assert!(out.board.copper.iter().any(|p| matches!(p, CopperItem::Via { at, tented, .. } if (at.x-115.0).abs()<0.001 && tented[0]==Some(true))));
 }
+
+#[test]
+fn resolvable_models_add_nothing_to_the_export() {
+    // F12 is F11 with every part's 3D model resolvable; KiCad still writes no body.
+    let f11 = Ipc2581
+        .read(include_bytes!("boards/k10-model-placements.xml"))
+        .unwrap();
+    let f12 = Ipc2581
+        .read(include_bytes!("boards/k10-model-placements-library.xml"))
+        .unwrap();
+    assert_eq!(f12.board.components, f11.board.components);
+    assert_eq!(f12.board.components.len(), 4);
+    assert!(f12
+        .board
+        .components
+        .iter()
+        .all(|c| c.models.is_empty() && c.height.is_none()));
+    assert_eq!(f12.notes, f11.notes);
+    assert!(f12
+        .notes
+        .iter()
+        .any(|n| n.message == "No 3D body available for package Part_1"));
+}
