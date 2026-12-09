@@ -2444,21 +2444,51 @@ fn overlays_with_system_fonts_and_budget(
         };
         if let Graphic::Path { contour, width, .. } = g {
             let mut raw = Vec::new();
+            // Paths retain the measured Bezier outline on every layer, including copper.
+            let path_geometry = Geometry::for_format(true, false);
             for segment in contour.segments.iter().take(4096) {
-                if let Segment::Line { from, to } = *segment {
-                    if let Some(p) = silk::raw_stroke(from, to, *width) {
-                        let count = p.exterior().0.len();
-                        if count > hole_budget {
+                match *segment {
+                    Segment::Line { from, to } => {
+                        if let Some(p) = silk::raw_stroke(from, to, *width) {
+                            let count = p.exterior().0.len();
+                            if count > hole_budget {
+                                unusable = unusable.saturating_add(1);
+                                break;
+                            }
+                            hole_budget -= count;
+                            raw.push(p);
+                        } else {
                             unusable = unusable.saturating_add(1);
-                            break;
                         }
-                        hole_budget -= count;
-                        raw.push(p);
-                    } else {
-                        unusable = unusable.saturating_add(1);
                     }
-                } else {
-                    unusable = unusable.saturating_add(1);
+                    // An arc is stroked exactly, as a standalone arc is; a clockwise one is
+                    // the same curve run the other way.
+                    Segment::Arc {
+                        center,
+                        radius,
+                        start_deg,
+                        end_deg,
+                        clockwise,
+                    } => {
+                        let (from, to) = if clockwise {
+                            (end_deg, start_deg)
+                        } else {
+                            (start_deg, end_deg)
+                        };
+                        let pieces = path_geometry.arc_stroke(center, radius, from, to, *width);
+                        if pieces.is_empty() {
+                            unusable = unusable.saturating_add(1);
+                        }
+                        for p in pieces {
+                            let count = p.exterior().0.len();
+                            if count > hole_budget {
+                                unusable = unusable.saturating_add(1);
+                                break;
+                            }
+                            hole_budget -= count;
+                            raw.push(p);
+                        }
+                    }
                 }
             }
             if contour.segments.len() > 4096 {
@@ -2470,10 +2500,9 @@ fn overlays_with_system_fonts_and_budget(
                     &united,
                     false,
                     &MultiPolygon::new(Vec::new()),
-                    // Paths retain the measured Bezier outline on every layer,
-                    // including copper. Coarser chords can erase short circle runs
-                    // during union and exceed the one-micron boundary budget.
-                    &Geometry::for_format(true, false),
+                    // Coarser chords can erase short circle runs during union and exceed the
+                    // one-micron boundary budget.
+                    &path_geometry,
                 )
             }));
             match outlined {

@@ -550,11 +550,10 @@ fn silkscreen_and_its_text_are_in_the_manifest_overlays() -> Result<()> {
     assert!(ok, "{stderr}");
     let (areas, bounds) = overlay_box(&v, "Silkscreen top")?;
     assert!(areas >= 1, "{areas}");
-    // From the line's round end at x = 105 - 0.075 to the end of HELLO (133.178572 + 0.1), and from
-    // the line's upper edge at y = -105 + 0.075 down to the triangle's apex. The circle is a path of
-    // arcs, which the overlay does not draw for any reader's paths yet, so it does not widen this.
+    // From the line's round end at x = 105 - 0.075 to the circle's outer edge at 135 + 2 + 0.075,
+    // and from the line's upper edge at y = -105 + 0.075 down to the triangle's apex.
     assert!((bounds[0] - 104.925).abs() < 0.05, "{bounds:?}");
-    assert!((bounds[2] - 133.278).abs() < 0.05, "{bounds:?}");
+    assert!((bounds[2] - 137.075).abs() < 0.05, "{bounds:?}");
     assert!((bounds[3] + 104.925).abs() < 0.05, "{bounds:?}");
     assert!(bounds[1] < -126.0 && bounds[1] > -126.3, "{bounds:?}");
     // The text is kept as strokes and says so.
@@ -602,5 +601,60 @@ fn parts_reach_the_package_manifest() -> Result<()> {
         .filter_map(serde_json::Value::as_u64)
         .sum();
     assert_eq!(placed, 1, "{v}");
+    Ok(())
+}
+
+/// Whether some area of the overlay called `name` is a ring about `center`: its outer boundary
+/// at `outer` and its one hole at `inner` from it, within 0.01 mm.
+fn has_ring(
+    v: &serde_json::Value,
+    name: &str,
+    center: [f64; 2],
+    outer: f64,
+    inner: f64,
+) -> Result<bool> {
+    let overlay = v["overlays"]
+        .as_array()
+        .and_then(|o| o.iter().find(|o| o["name"] == name))
+        .ok_or_else(|| format!("no overlay {name}"))?;
+    let on = |ring: &serde_json::Value, radius: f64| -> bool {
+        ring.as_array().is_some_and(|points| {
+            !points.is_empty()
+                && points.iter().all(|p| {
+                    let (x, y) = (
+                        p[0].as_f64().unwrap_or(f64::NAN),
+                        p[1].as_f64().unwrap_or(f64::NAN),
+                    );
+                    ((x - center[0]).hypot(y - center[1]) - radius).abs() < 0.01
+                })
+        })
+    };
+    Ok(overlay["areas"]
+        .as_array()
+        .ok_or("no areas")?
+        .iter()
+        .any(|a| {
+            on(&a["outer"], outer)
+                && a["holes"]
+                    .as_array()
+                    .is_some_and(|h| h.len() == 1 && on(&h[0], inner))
+        }))
+}
+
+#[test]
+fn the_silkscreen_circle_is_a_ring_in_both_readers_overlays() -> Result<()> {
+    let out_dir = scratch("silk-circle")?;
+    // F9's circle: radius 2 about (135,-108), width 0.15, so a ring from 1.925 to 2.075.
+    let ipc =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../ipc2581/tests/boards/k10-silkscreen.xml");
+    for (label, path) in [("ODB++", board("k10-silkscreen")), ("IPC-2581", ipc)] {
+        let (ok, v, stderr) = read_json(&path, &out_dir)?;
+        assert!(ok, "{label}: {stderr}");
+        assert!(
+            has_ring(&v, "Silkscreen top", [135.0, -108.0], 2.075, 1.925)?,
+            "{label}: no ring in the top silkscreen overlay"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&out_dir);
     Ok(())
 }
