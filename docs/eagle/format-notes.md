@@ -289,3 +289,16 @@ We leave model lists empty, never turn a urn into a filename and never
 fetch or resolve it. The command can still supply its ordinary standard
 replacement bodies where the placed pads/package are recognized. No
 asymmetric 3D bounds can be tested from these records.
+
+## Circular cut-outs from Fusion Electronics
+
+A Fusion Electronics export saves a circular board cut-out as a `<circle>` in
+`plain` on layer 20 (Dimension), not as wires: `<circle x="44" y="8"
+radius="1.5" width="0" layer="20"/>` is the 3 mm cut-out at (44, 8) in
+`crates/eagle-brd/tests/boards/fusion/f01-outline/f01-outline.brd` (and f02-track-via),
+where the design was built with a 3 mm circle and the outline wires carry the rest of
+the board. We read a Dimension circle with a positive radius and a width of zero or more as
+an exact circular cut-out, a whole circle in the outline's holes, when its center and its four
+extreme points lie inside the outer outline. Other Dimension circles (outside the outline,
+negative width, unreadable numbers) are counted in a Dropped note, as before. This rests on
+the two Fusion exports; we have not checked the public boards for Dimension circles.

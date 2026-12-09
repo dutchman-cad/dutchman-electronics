@@ -5,6 +5,14 @@
 //! table (printed, and written to the target directory), not failed; features listed in
 //! `MUST_PASS` fail the test when they fall short. Adding a design is copying its folder.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::indexing_slicing
+)]
+
 use board_model::{Contour, CopperItem, Hole, InputFormat, ReadOutcome, Segment, Side};
 use eagle_brd::Eagle;
 use serde_json::Value;
