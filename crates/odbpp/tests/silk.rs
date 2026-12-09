@@ -203,6 +203,13 @@ fn part_references_are_strokes_on_the_side_of_their_part() -> Result<(), Failure
             .iter()
             .any(|n| n.message.contains("silkscreen stroke(s) spell text")));
     }
+    // The strokes of R1 belong to the part R1 (the text spells its designator).
+    let out = read("k10-one-resistor")?;
+    assert!(out
+        .board
+        .graphics
+        .iter()
+        .all(|g| matches!(g, Graphic::Line { owner: Some(o), .. } if o == "R1")));
     // R1 of the top resistor starts at (124.788333, -115.579271), as the IPC-2581 reader has it.
     let out = read("k10-one-resistor")?;
     assert!(out

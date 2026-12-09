@@ -142,14 +142,22 @@ pub(super) fn read(
             left.unsided = left.unsided.saturating_add(1);
         }
         for (record, shape) in &parsed.found {
+            let mut owner = None;
             if let Some(text) = parsed.text_of.get(record) {
                 left.strokes = left.strokes.saturating_add(1);
+                let string = parsed.strings.get(text).map_or("?", String::as_str);
                 if left.texts.len() < MAX_SHOWN_SET {
-                    let s = parsed.strings.get(text).map_or("?", String::as_str);
-                    left.texts.insert(s.chars().take(SHOWN_CHARS).collect());
+                    left.texts
+                        .insert(string.chars().take(SHOWN_CHARS).collect());
                 }
+                // A text that spells the designator of a part on this side is that part's.
+                owner = board
+                    .components
+                    .iter()
+                    .find(|c| c.designator == string && Some(c.side) == side)
+                    .map(|c| c.designator.clone());
             }
-            board.graphics.push(graphic(index, shape));
+            board.graphics.push(graphic(index, shape, owner));
         }
         for (why, n) in parsed.lost {
             let e = left.lost.entry(why).or_default();
@@ -180,14 +188,14 @@ pub(super) fn read(
 /// A cap on how many distinct texts we keep for a note.
 const MAX_SHOWN_SET: usize = 1024;
 
-fn graphic(layer: usize, shape: &Shape) -> Graphic {
+fn graphic(layer: usize, shape: &Shape, owner: Option<String>) -> Graphic {
     match shape {
         Shape::Track { from, to, width } => Graphic::Line {
             layer,
             from: *from,
             to: *to,
             width: *width,
-            owner: None,
+            owner,
         },
         Shape::Arc {
             from,
@@ -204,7 +212,7 @@ fn graphic(layer: usize, shape: &Shape) -> Graphic {
                 start_deg: angle(*to),
                 end_deg: angle(*from),
                 width: *width,
-                owner: None,
+                owner,
             }
         }
         Shape::Pad {
@@ -217,7 +225,7 @@ fn graphic(layer: usize, shape: &Shape) -> Graphic {
             layer,
             contour: outline(*shape, *size_x, *size_y, *at, *rotation_deg),
             holes: Vec::new(),
-            owner: None,
+            owner,
         },
         // A ring is a circle of the mean diameter, drawn with the ring's thickness, as the
         // IPC-2581 reader gives a circle outline.
@@ -231,13 +239,13 @@ fn graphic(layer: usize, shape: &Shape) -> Graphic {
                 0.0,
             ),
             width: (outer - inner) / 2.0,
-            owner: None,
+            owner,
         },
         Shape::Region { outer, holes } => Graphic::Area {
             layer,
             contour: contour(outer),
             holes: holes.iter().map(|h| contour(h)).collect(),
-            owner: None,
+            owner,
         },
     }
 }
@@ -255,7 +263,7 @@ fn notes(left: Left) -> Vec<Note> {
             Severity::Dropped,
             format!(
                 "ODB++: {} silkscreen stroke(s) spell text ({}); they are kept as strokes, and \
-                 the text's string, font, height and anchor are not read",
+                 the string's font, height and anchor are not read",
                 left.strokes,
                 texts.join(", ")
             ),
