@@ -637,7 +637,7 @@ fn has_ring(
             on(&a["outer"], outer)
                 && a["holes"]
                     .as_array()
-                    .is_some_and(|h| h.len() == 1 && on(&h[0], inner))
+                    .is_some_and(|h| h.len() == 1 && h.first().is_some_and(|r| on(r, inner)))
         }))
 }
 
