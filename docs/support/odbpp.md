@@ -3,9 +3,10 @@
 Steps 1 to 7 of [our plan](../odbpp/plan.md). We learn the format only from our own CC0 exports
 (see [sources](../odbpp/sources.md) and [format notes](../odbpp/format-notes.md)).
 
-We recognize an ODB++ job given as a folder, or as a ZIP holding the same tree, by its
-`matrix/matrix` and `misc/info` files. They may lie in the folder itself or in its one
-subfolder. A `.tgz` is not read, so it is not detected.
+We recognize an ODB++ job given as a folder, or as a ZIP, a tar or a gzip-compressed
+tar (`.zip`, `.tar`, `.tgz`, `.tar.gz`) holding the same tree, by its `matrix/matrix` and
+`misc/info` files. They may lie in the folder or archive root itself or in its one top-level
+folder. An archive that holds no job is read as a Gerber set.
 
 `detect` names the job (`odbpp`). `layers` lists every layer of the job's matrix in row order,
 with its matrix type (`SIGNAL`, `SOLDER_MASK`, `DRILL` and the like). Copper layers are listed as
@@ -58,7 +59,9 @@ counted, not read: the model has no place for it.
 
 A note counts what each other kind of
 layer declares (for example "2 solder paste feature(s) on 1 layer(s) are not read yet"), and says when
-the job's separate cadnet netlist is left out. A ZIP reads like its folder. The files are read
+the job's separate cadnet netlist is left out. A ZIP or tar reads like its folder. An archive that names a path that leaves the tree, an
+absolute path, a file twice, or more than 100,000 entries is refused, as is one larger than
+256 MiB once inflated or with a damaged gzip or tar frame. The files are read
 with bounded sizes, line lengths and counts, and a name that could not be a folder name is
 never opened. This coverage is established from our eleven exports, not from general ODB++
 compliance. A layer mapping (`--layer`) does not apply to a job yet.

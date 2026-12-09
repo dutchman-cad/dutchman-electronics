@@ -1,10 +1,11 @@
-//! Finds an ODB++ job in a folder or a ZIP and reads the two files that identify it
-//! (`matrix/matrix`, `misc/info`). The `odbpp` crate parses them; this module only looks at
+//! Finds an ODB++ job in a folder, a ZIP or a tar (plain or gzip-compressed) and reads the two
+//! files that identify it (`matrix/matrix`, `misc/info`). The `odbpp` crate parses them; this module only looks at
 //! the file system and the archive, with every size bounded. Besides those two, `read` hands the
 //! `odbpp` crate the job's files one at a time, by path from the job's folder, as a `Tree`.
-//! A `.tgz` is not read.
 use std::io::Read;
 use std::path::{Path, PathBuf};
+
+use board_model::MAX_INPUT_BYTES;
 
 /// The most entries of a folder looked at when searching for a job one level down.
 const MAX_CHILDREN: usize = 1024;
@@ -86,15 +87,31 @@ pub(crate) fn from_dir(path: &Path) -> Result<Option<Files>, String> {
     }))
 }
 
-/// The readable entries of a ZIP and the job's prefix in it, if it holds one.
-fn zip_job(
+/// The readable entries of a ZIP or tar archive and the job's prefix in it, if it holds one.
+/// `limit` bounds each ZIP entry; a tar is inflated whole, within [`MAX_INPUT_BYTES`], and its
+/// entries are bounded when read. `Ok(None)` when the bytes are neither kind of archive.
+fn archive_job(
     bytes: &[u8],
     limit: usize,
 ) -> Result<Option<(crate::zip::Archive<'_>, String)>, String> {
-    let limit = u64::try_from(limit).unwrap_or(u64::MAX);
-    let archive = crate::zip::open(bytes, MAX_ZIP_ENTRIES, limit)?;
+    let archive = if crate::zip::is_zip(bytes) {
+        let limit = u64::try_from(limit).unwrap_or(u64::MAX);
+        crate::zip::open(bytes, MAX_ZIP_ENTRIES, limit)?
+    } else if crate::tar::is_tar(bytes) {
+        let archive = crate::tar::open(bytes, MAX_ZIP_ENTRIES, MAX_INPUT_BYTES)?;
+        // A tar may name a file twice; which one a reader takes is not ours to guess.
+        let mut seen = std::collections::BTreeSet::new();
+        for entry in archive.entries.iter().filter(|e| !e.folder) {
+            if !seen.insert(entry.name.as_str()) {
+                return Err(format!("the archive holds {} twice", entry.name));
+            }
+        }
+        archive
+    } else {
+        return Ok(None);
+    };
     if archive.total > archive.entries.len() {
-        return Err(format!("the ZIP holds more than {MAX_ZIP_ENTRIES} entries"));
+        return Err(format!("the archive holds more than {MAX_ZIP_ENTRIES} entries"));
     }
     let names = archive
         .entries
@@ -105,19 +122,19 @@ fn zip_job(
     Ok(prefix.map(|p| (archive, p)))
 }
 
-/// True when the ZIP holds a job (`Ok`), or says why it holds several. A ZIP that is not
+/// True when the archive holds a job (`Ok`), or says why it holds several. An archive that is not
 /// well formed holds none as far as this format is concerned: the Gerber reader reports it.
-pub(crate) fn zip_holds_job(bytes: &[u8]) -> Result<bool, String> {
-    match zip_job(bytes, odbpp::MAX_MATRIX_BYTES) {
+pub(crate) fn archive_holds_job(bytes: &[u8]) -> Result<bool, String> {
+    match archive_job(bytes, odbpp::MAX_MATRIX_BYTES) {
         Ok(found) => Ok(found.is_some()),
         Err(message) if message.starts_with("it holds") => Err(message),
         Err(_) => Ok(false),
     }
 }
 
-/// The identifying files of the job in a ZIP.
-pub(crate) fn from_zip(bytes: &[u8]) -> Result<Option<Files>, String> {
-    let Some((archive, prefix)) = zip_job(bytes, odbpp::MAX_MATRIX_BYTES)? else {
+/// The identifying files of the job in a ZIP or tar archive.
+pub(crate) fn from_archive(bytes: &[u8]) -> Result<Option<Files>, String> {
+    let Some((archive, prefix)) = archive_job(bytes, odbpp::MAX_MATRIX_BYTES)? else {
         return Ok(None);
     };
     let get = |rel: &str, most: usize| -> Result<Vec<u8>, String> {
@@ -126,7 +143,7 @@ pub(crate) fn from_zip(bytes: &[u8]) -> Result<Option<Files>, String> {
             .entries
             .iter()
             .find(|e| e.name == name && !e.folder && e.refused.is_none())
-            .ok_or_else(|| format!("the ZIP has no {name}"))?;
+            .ok_or_else(|| format!("the archive has no {name}"))?;
         archive
             .read(entry, most)
             .map_err(|e| format!("{name}: {e:?}"))
@@ -137,18 +154,23 @@ pub(crate) fn from_zip(bytes: &[u8]) -> Result<Option<Files>, String> {
     }))
 }
 
-/// The job a path holds: a folder, or a ZIP file. `Ok(None)` when it is neither.
+/// True when the file at `path` starts like a ZIP, a tar or a gzip file.
+fn is_archive_file(path: &Path) -> bool {
+    let mut head = Vec::new();
+    let opened = std::fs::File::open(path).and_then(|f| f.take(512).read_to_end(&mut head));
+    opened.is_ok() && crate::is_archive(&head)
+}
+
+/// The job a path holds: a folder, or a ZIP or tar file. `Ok(None)` when it is neither.
 pub(crate) fn from_path(path: &Path) -> Result<Option<Files>, String> {
     if path.is_dir() {
         return from_dir(path);
     }
-    let mut head = Vec::new();
-    let opened = std::fs::File::open(path).and_then(|f| f.take(4).read_to_end(&mut head));
-    if opened.is_err() || !crate::zip::is_zip(&head) {
+    if !is_archive_file(path) {
         return Ok(None);
     }
     let bytes = crate::package::read_file(path)?;
-    from_zip(&bytes)
+    from_archive(&bytes)
 }
 
 /// The layer matrix of the job a path holds, as `layers` lists it, with the counts of each copper
@@ -167,7 +189,7 @@ pub(crate) fn layers_of(path: &Path) -> Result<Option<Vec<board_model::LayerList
     ))
 }
 
-/// True when `path` is an ODB++ job: a folder or a ZIP that holds one.
+/// True when `path` is an ODB++ job: a folder, a ZIP or a tar that holds one.
 pub(crate) fn is_job(path: &Path) -> bool {
     matches!(from_path(path), Ok(Some(_)))
 }
@@ -215,14 +237,14 @@ impl odbpp::Tree for DirTree {
     }
 }
 
-/// A job in a ZIP as the files `odbpp` asks for. An entry the archive refused (too large,
+/// A job in a ZIP or tar as the files `odbpp` asks for. An entry the archive refused (too large,
 /// encrypted) is an error for a whole file and absent for a head.
-struct ZipTree<'a> {
+struct ArchiveTree<'a> {
     archive: &'a crate::zip::Archive<'a>,
     prefix: String,
 }
 
-impl ZipTree<'_> {
+impl ArchiveTree<'_> {
     fn entry(&self, rel: &str) -> Option<&crate::zip::Entry> {
         let name = format!("{}{rel}", self.prefix);
         self.archive
@@ -232,7 +254,7 @@ impl ZipTree<'_> {
     }
 }
 
-impl odbpp::Tree for ZipTree<'_> {
+impl odbpp::Tree for ArchiveTree<'_> {
     fn file(&self, rel: &str, most: usize) -> Result<Option<Vec<u8>>, board_model::ReadError> {
         let Some(entry) = self.entry(rel) else {
             return Ok(None);
@@ -276,7 +298,7 @@ fn read_job(tree: &dyn odbpp::Tree, path: &Path) -> Result<odbpp::Job, String> {
     odbpp::read_job(&info, &matrix).map_err(|e| format!("{shown}: {e}"))
 }
 
-/// Runs `f` on the files of the job a path holds (a folder, or a ZIP); `Ok(None)` when the path
+/// Runs `f` on the files of the job a path holds (a folder, a ZIP or a tar); `Ok(None)` when the path
 /// holds none.
 fn with_tree<T>(
     path: &Path,
@@ -288,23 +310,21 @@ fn with_tree<T>(
         };
         return f(&DirTree(root)).map(Some);
     }
-    let mut head = Vec::new();
-    let opened = std::fs::File::open(path).and_then(|f| f.take(4).read_to_end(&mut head));
-    if opened.is_err() || !crate::zip::is_zip(&head) {
+    if !is_archive_file(path) {
         return Ok(None);
     }
     let bytes = crate::package::read_file(path)?;
-    let Some((archive, prefix)) = zip_job(&bytes, odbpp::MAX_FEATURE_BYTES)? else {
+    let Some((archive, prefix)) = archive_job(&bytes, odbpp::MAX_FEATURE_BYTES)? else {
         return Ok(None);
     };
-    f(&ZipTree {
+    f(&ArchiveTree {
         archive: &archive,
         prefix,
     })
     .map(Some)
 }
 
-/// The board of the ODB++ job a path holds (a folder, or a ZIP); `Ok(None)` when it holds none.
+/// The board of the ODB++ job a path holds (a folder, a ZIP or a tar); `Ok(None)` when it holds none.
 pub(crate) fn read(path: &Path) -> Result<Option<board_model::ReadOutcome>, String> {
     with_tree(path, |tree| {
         read_job(tree, path)?
@@ -333,8 +353,8 @@ mod tests {
     fn a_zip_holds_a_job_at_its_top_or_one_folder_down() -> Result<(), String> {
         for prefix in ["", "job/"] {
             let bytes = job_zip(prefix);
-            assert_eq!(zip_holds_job(&bytes), Ok(true));
-            let files = from_zip(&bytes)?.ok_or("no job")?;
+            assert_eq!(archive_holds_job(&bytes), Ok(true));
+            let files = from_archive(&bytes)?.ok_or("no job")?;
             assert_eq!(files.info, INFO);
             assert_eq!(files.matrix, MATRIX);
         }
@@ -344,10 +364,10 @@ mod tests {
     #[test]
     fn a_zip_without_a_job_or_with_two_is_not_one_job() {
         let none = zip(&[File::new("a.gbr", b"G04*")]);
-        assert_eq!(zip_holds_job(&none), Ok(false));
-        assert!(from_zip(&none).is_ok_and(|f| f.is_none()));
+        assert_eq!(archive_holds_job(&none), Ok(false));
+        assert!(from_archive(&none).is_ok_and(|f| f.is_none()));
         let deep = job_zip("a/b/");
-        assert_eq!(zip_holds_job(&deep), Ok(false));
+        assert_eq!(archive_holds_job(&deep), Ok(false));
         let mut two = job_zip("a/");
         two.clear();
         let two = zip(&[
@@ -356,8 +376,8 @@ mod tests {
             File::new("b/misc/info", INFO),
             File::new("b/matrix/matrix", MATRIX),
         ]);
-        assert!(zip_holds_job(&two).is_err());
-        assert_eq!(zip_holds_job(b"PK not really"), Ok(false));
+        assert!(archive_holds_job(&two).is_err());
+        assert_eq!(archive_holds_job(b"PK not really"), Ok(false));
     }
 
     #[test]
@@ -368,7 +388,7 @@ mod tests {
             File::new("matrix/matrix", &big),
         ]);
         // The entry is refused by the archive, so the ZIP holds no readable job.
-        assert_eq!(zip_holds_job(&bytes), Ok(false));
+        assert_eq!(archive_holds_job(&bytes), Ok(false));
     }
 
     #[test]
@@ -377,6 +397,71 @@ mod tests {
             File::new("../misc/info", INFO),
             File::new("../matrix/matrix", MATRIX),
         ]);
-        assert_eq!(zip_holds_job(&bytes), Ok(false));
+        assert_eq!(archive_holds_job(&bytes), Ok(false));
+    }
+
+    fn job_tar(prefix: &str) -> Vec<u8> {
+        crate::tar::tests::tar(&[
+            (&format!("{prefix}misc/info"), INFO, b'0'),
+            (&format!("{prefix}matrix/matrix"), MATRIX, b'0'),
+            (&format!("{prefix}steps/pcb/profile"), b"not read", b'0'),
+        ])
+    }
+
+    #[test]
+    fn a_tar_or_tgz_holds_a_job_at_its_top_or_one_folder_down() -> Result<(), String> {
+        for prefix in ["", "job/"] {
+            let tar = job_tar(prefix);
+            for bytes in [tar.clone(), crate::tar::tests::gzip(&tar)] {
+                assert_eq!(archive_holds_job(&bytes), Ok(true));
+                let files = from_archive(&bytes)?.ok_or("no job")?;
+                assert_eq!(files.info, INFO);
+                assert_eq!(files.matrix, MATRIX);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_tar_without_a_job_or_with_two_is_not_one_job() {
+        let none = crate::tar::tests::tar(&[("a.gbr", b"G04*", b'0')]);
+        assert_eq!(archive_holds_job(&none), Ok(false));
+        assert!(from_archive(&none).is_ok_and(|f| f.is_none()));
+        assert_eq!(archive_holds_job(&job_tar("a/b/")), Ok(false));
+        let two = crate::tar::tests::tar(&[
+            ("a/misc/info", INFO, b'0'),
+            ("a/matrix/matrix", MATRIX, b'0'),
+            ("b/misc/info", INFO, b'0'),
+            ("b/matrix/matrix", MATRIX, b'0'),
+        ]);
+        assert!(archive_holds_job(&two).is_err());
+    }
+
+    #[test]
+    fn a_hostile_tar_holds_no_job() {
+        for name in ["../matrix/matrix", "/matrix/matrix"] {
+            let bytes = crate::tar::tests::tar(&[
+                ("misc/info", INFO, b'0'),
+                (name, MATRIX, b'0'),
+            ]);
+            assert_eq!(archive_holds_job(&bytes), Ok(false), "{name}");
+            assert!(from_archive(&bytes).is_err(), "{name}");
+        }
+        let twice = crate::tar::tests::tar(&[
+            ("misc/info", INFO, b'0'),
+            ("matrix/matrix", MATRIX, b'0'),
+            ("matrix/matrix", b"STEP {\n}\n", b'0'),
+        ]);
+        assert_eq!(archive_holds_job(&twice), Ok(false));
+        assert!(from_archive(&twice).is_err());
+        let tgz = crate::tar::tests::gzip(&job_tar(""));
+        let cut = tgz.get(..tgz.len() / 2).unwrap_or_default();
+        assert_eq!(archive_holds_job(cut), Ok(false));
+        assert!(from_archive(cut).is_err());
+        let link = crate::tar::tests::tar(&[
+            ("misc/info", INFO, b'0'),
+            ("matrix/matrix", MATRIX, b'2'),
+        ]);
+        assert_eq!(archive_holds_job(&link), Ok(false));
     }
 }
