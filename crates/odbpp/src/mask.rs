@@ -5,7 +5,8 @@
 //! The model is filled the way the IPC-2581 reader fills it: every opening is kept as an explicit
 //! contour in [`Board::mask_openings`] (no expansion is guessed), a via's `tented` says per side
 //! whether no opening lies at its center, and the pads' own tenting and expansion stay unsaid. The
-//! size of each opening against the copper under it is measured and reported in a note.
+//! size of each opening against the copper under it is measured and reported in a note; when
+//! every opening on copper is larger by the same amount, that is the board's expansion rule.
 use super::*;
 use crate::copper::{parse_as, Shape};
 use board_model::{Contour, CopperItem, MaskOpening, PadShape, Point, Segment};
@@ -342,6 +343,11 @@ pub(super) fn read(
             openings.len()
         );
         if matched > 0 {
+            // One measured expansion for every opening on copper is the board's rule: without
+            // it a pad's opening would be grown by the default on top of the one drawn.
+            if (most - least).abs() <= TOLERANCE && least >= -TOLERANCE {
+                board.solder_mask_expansion = Some(least.max(0.0));
+            }
             let size = if (most - least).abs() <= TOLERANCE {
                 format!("{most:.3} mm")
             } else {
@@ -482,6 +488,8 @@ LAYER {\nROW=4\nCONTEXT=BOARD\nTYPE=SOLDER_MASK\nNAME=B.MASK\nPOLARITY=POSITIVE\
         let (board, notes, result) = run(MATRIX, Some(FRONT), Some(BACK));
         assert!(result.is_ok());
         assert_eq!(board.mask_openings.len(), 3);
+        // The openings are 0.0 and 0.1 larger than their copper: no one rule.
+        assert_eq!(board.solder_mask_expansion, None);
         // The via at 5 is open on top only, the one at 10 on the bottom only.
         assert_eq!(
             tented(&board),

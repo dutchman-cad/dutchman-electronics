@@ -139,6 +139,7 @@ fn f4_openings_and_the_tenting_of_seven_vias() -> Result<(), Box<dyn std::error:
         "{text:?}"
     );
     assert!(!text.iter().any(|n| n.contains("tenting sides unavailable")));
+    assert_eq!(out.board.solder_mask_expansion, Some(0.0));
     assert!(!text.iter().any(|n| n.contains("solder mask feature(s)")));
     Ok(())
 }
@@ -165,6 +166,7 @@ fn f5_openings_are_the_two_top_pads() -> Result<(), Box<dyn std::error::Error>> 
         assert!(near(o.1, x) && near(o.2, -115.0), "{o:?}");
         assert!(near(o.3, 0.9) && near(o.4, 0.95), "{o:?}");
     }
+    assert_eq!(out.board.solder_mask_expansion, Some(0.0));
     let text = notes(&out);
     assert!(
         text.iter().any(|n| n.contains("2 solder mask opening(s)")
@@ -199,6 +201,7 @@ fn f7_openings_cover_both_plated_pads_and_the_unplated_hole(
         assert!(near(o.1, x) && near(o.2, -115.0), "{o:?}");
         assert!(near(o.3, w) && near(o.4, h), "{o:?}");
     }
+    assert_eq!(out.board.solder_mask_expansion, Some(0.0));
     let text = notes(&out);
     assert!(
         text.iter().any(|n| n.contains("6 solder mask opening(s)")

@@ -344,9 +344,11 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
   in `k10-one-thru-hole-pads/` the six openings are 1.8, 2.0 x 1.4 and 2.0 like the pads and the
   unplated hole's pad; in `k10-via-tenting-spans/` the four are 0.8 like the via rings. So the mask
   is as large as the copper: expansion 0.000 mm in all three, within 0.001 mm. We keep
-  the openings as drawn and read no expansion into the model (the pads' and vias' own `tented`
-  and `mask_expansion` stay `None`, as in the IPC-2581 reader); a note gives the measured
-  difference for each export.
+  the openings as drawn (the pads' and vias' own `tented` and `mask_expansion` stay `None`, as in
+  the IPC-2581 reader), and, when every opening that sits on copper is larger by the same amount,
+  set the board's expansion to it (0.0 here; without it the command would grow each pad's opening
+  by its 0.1 default on top of the drawn one: measured in the manifest overlays of
+  `k10-one-resistor/`). A note gives the measured difference for each export.
 - Solder paste layers (`F.PASTE`, `B.PASTE`) hold, in the exports with SMD parts, the same pad
   records as the mask on the same side (`k10-one-resistor/` `f.paste` and `f.mask`;
   `k10-one-bottom-resistor/` `b.paste` and `b.mask`; four each side in `k10-model-placements/`)
