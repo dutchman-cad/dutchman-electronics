@@ -22,7 +22,7 @@ pub mod package;
 mod source_inputs;
 pub mod standard;
 mod step_scale;
-#[cfg(feature = "gerber")]
+#[cfg(any(feature = "gerber", feature = "odbpp"))]
 mod tar;
 #[cfg(feature = "tscircuit")]
 mod tsc_bodies;
@@ -139,9 +139,9 @@ pub fn is_zip(head: &[u8]) -> bool {
 
 /// True for supported ZIP, gzip and ustar signatures, regardless of the file name.
 pub fn is_archive(head: &[u8]) -> bool {
-    #[cfg(feature = "gerber")]
+    #[cfg(any(feature = "gerber", feature = "odbpp"))]
     return zip::is_zip(head) || tar::is_tar(head);
-    #[cfg(not(feature = "gerber"))]
+    #[cfg(not(any(feature = "gerber", feature = "odbpp")))]
     {
         let _ = head;
         false

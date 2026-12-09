@@ -222,7 +222,7 @@ pub fn detect(head: &[u8], extension: Option<&str>) -> Value {
 /// `read` needs `--entry` when the ZIP holds more than one candidate.
 pub fn detect_zip(bytes: &[u8]) -> Value {
     #[cfg(feature = "odbpp")]
-    match crate::odb_job::zip_holds_job(bytes) {
+    match crate::odb_job::archive_holds_job(bytes) {
         Ok(true) => return detected("odbpp"),
         Err(message) => return detect_zip_error(&message),
         Ok(false) => {}

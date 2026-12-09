@@ -81,7 +81,7 @@ fn a_folder_around_the_job_is_detected_and_a_plain_folder_is_not() -> Result<()>
 }
 
 #[test]
-fn a_tgz_is_not_detected() -> Result<()> {
+fn a_broken_gzip_is_not_detected() -> Result<()> {
     let dir = scratch("tgz")?;
     let file = dir.join("job.tgz");
     std::fs::write(&file, [0x1f, 0x8b, 8, 0, 0, 0, 0, 0])?;
@@ -656,5 +656,163 @@ fn the_silkscreen_circle_is_a_ring_in_both_readers_overlays() -> Result<()> {
         );
     }
     let _ = std::fs::remove_dir_all(&out_dir);
+    Ok(())
+}
+
+/// A ustar archive of the files, written here so no binary archive is committed.
+fn ustar(files: &[(&str, Vec<u8>)]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    for (name, data) in files {
+        let mut header = [0u8; 512];
+        let field = header.get_mut(..name.len()).ok_or("tar name too long")?;
+        field.copy_from_slice(name.as_bytes());
+        let size = format!("{:011o}\0", data.len());
+        header
+            .get_mut(124..136)
+            .ok_or("tar header")?
+            .copy_from_slice(size.as_bytes());
+        header.get_mut(148..156).ok_or("tar header")?.fill(b' ');
+        *header.get_mut(156).ok_or("tar header")? = b'0';
+        header
+            .get_mut(257..263)
+            .ok_or("tar header")?
+            .copy_from_slice(b"ustar\0");
+        let sum: usize = header.iter().map(|v| usize::from(*v)).sum();
+        header
+            .get_mut(148..156)
+            .ok_or("tar header")?
+            .copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        out.extend_from_slice(&header);
+        out.extend_from_slice(data);
+        out.resize(out.len().div_ceil(512) * 512, 0);
+    }
+    out.resize(out.len() + 1024, 0);
+    Ok(out)
+}
+
+/// A gzip file holding `data`.
+fn gzip(data: &[u8]) -> Result<Vec<u8>> {
+    let mut out = vec![31, 139, 8, 0, 0, 0, 0, 0, 0, 255];
+    out.extend(miniz_oxide::deflate::compress_to_vec(data, 6));
+    out.extend(crc32(data).to_le_bytes());
+    out.extend(u32::try_from(data.len())?.to_le_bytes());
+    Ok(out)
+}
+
+/// The whole job `name` as (path, bytes) files, each path put after `prefix`.
+fn job_files(name: &str, prefix: &str) -> Result<Vec<(String, Vec<u8>)>> {
+    let mut files = Vec::new();
+    all_files(&board(name), "", &mut files)?;
+    files.retain(|(n, _)| !n.ends_with(".README.txt"));
+    files.sort();
+    Ok(files
+        .into_iter()
+        .map(|(n, b)| (format!("{prefix}{n}"), b))
+        .collect())
+}
+
+fn archive_of(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
+    let refs: Vec<(&str, Vec<u8>)> = files.iter().map(|(n, b)| (n.as_str(), b.clone())).collect();
+    ustar(&refs)
+}
+
+#[test]
+fn a_tar_or_tgz_of_a_whole_job_reads_like_its_folder() -> Result<()> {
+    let dir = scratch("tgz-read")?;
+    for job in ["k10-one-track-arc-via", "k10-four-layer-stackup"] {
+        let (ok, folder, stderr) = read_json(&board(job), &dir.join(format!("out-{job}")))?;
+        assert!(ok, "{stderr}");
+        let want_step = std::fs::read(dir.join(format!("out-{job}")).join("board.step"))?;
+        for (ext, prefix) in [
+            ("tar", ""),
+            ("tgz", ""),
+            ("tar.gz", "job/"),
+            ("tar", "job/"),
+        ] {
+            let tar = archive_of(&job_files(job, prefix)?)?;
+            let bytes = if ext == "tar" { tar } else { gzip(&tar)? };
+            let file = format!("{job}-{}.{ext}", prefix.trim_end_matches('/'));
+            let path = dir.join(&file);
+            std::fs::write(&path, bytes)?;
+            let shown = path.to_string_lossy();
+            let out = command(&["detect", &shown])?;
+            assert_eq!(text(&out), "yes (odbpp)\n", "{file}");
+            let out = command(&["layers", &shown, "--json"])?;
+            assert!(out.status.success(), "{file}");
+            let v: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+            assert_eq!(v["format"], "odbpp", "{file}");
+            let out_dir = dir.join(format!("out-{file}"));
+            let (ok, v, stderr) = read_json(&path, &out_dir)?;
+            assert!(ok, "{file}: {stderr}");
+            assert_eq!(v["notes"], folder["notes"], "{file}");
+            assert_eq!(v["name"], folder["name"], "{file}");
+            assert_eq!(v["source"]["format"], "odbpp", "{file}");
+            assert_eq!(
+                std::fs::read(out_dir.join("board.step"))?,
+                want_step,
+                "{file}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// The exit status and message of `read` on `bytes` saved as `file`; the command must not crash.
+fn read_refused(dir: &Path, file: &str, bytes: &[u8]) -> Result<String> {
+    let path = dir.join(file);
+    std::fs::write(&path, bytes)?;
+    let (ok, v, stderr) = read_json(&path, &dir.join(format!("out-{file}")))?;
+    assert!(!ok, "{file}: {v}");
+    assert!(!stderr.contains("panicked"), "{file}: {stderr}");
+    assert!(!stderr.trim().is_empty(), "{file}: no reason given");
+    Ok(stderr)
+}
+
+#[test]
+fn hostile_tar_archives_of_a_job_are_refused() -> Result<()> {
+    let dir = scratch("tgz-hostile")?;
+    let good = job_files("k10-one-track-arc-via", "")?;
+    // A path that leaves the tree, and an absolute one.
+    for name in ["../misc/info", "/misc/info", "a/../../misc/info"] {
+        let mut files = good.clone();
+        files.push((name.to_string(), b"x".to_vec()));
+        let tar = archive_of(&files)?;
+        read_refused(&dir, "up.tar", &tar)?;
+        read_refused(&dir, "up.tgz", &gzip(&tar)?)?;
+    }
+    // A file named twice is not guessed at.
+    let mut twice = good.clone();
+    twice.push(("matrix/matrix".to_string(), b"STEP {\n}\n".to_vec()));
+    read_refused(&dir, "twice.tar", &archive_of(&twice)?)?;
+    // An entry over the limit.
+    let mut big = good.clone();
+    for (n, b) in &mut big {
+        if n == "matrix/matrix" {
+            *b = vec![b'#'; 4 * 1024 * 1024 + 1];
+        }
+    }
+    let stderr = read_refused(&dir, "big.tgz", &gzip(&archive_of(&big)?)?)?;
+    assert!(stderr.contains("too large"), "{stderr}");
+    // Too many entries.
+    let mut many = good.clone();
+    for i in 0..100_001 {
+        many.push((format!("extra/{i}"), Vec::new()));
+    }
+    read_refused(&dir, "many.tgz", &gzip(&archive_of(&many)?)?)?;
+    // A truncated gzip, a damaged one, and a tar cut short.
+    let whole = gzip(&archive_of(&good)?)?;
+    let half = whole.get(..whole.len() / 2).ok_or("short")?;
+    read_refused(&dir, "cut.tgz", half)?;
+    let mut flipped = whole.clone();
+    let last = flipped.len().checked_sub(6).ok_or("short")?;
+    *flipped.get_mut(last).ok_or("short")? ^= 0xff;
+    read_refused(&dir, "flipped.tgz", &flipped)?;
+    let tar = archive_of(&good)?;
+    read_refused(&dir, "cut.tar", tar.get(..tar.len() / 2).ok_or("short")?)?;
+    // Detection says no for a damaged archive, without failing.
+    let out = command(&["detect", &dir.join("cut.tgz").to_string_lossy()])?;
+    assert_eq!(text(&out).lines().next(), Some("no (none)"));
+    let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
