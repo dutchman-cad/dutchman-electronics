@@ -6,6 +6,18 @@ available (see [sources](sources.md)), and published boards cover two- and
 four-layer stacks, blind vias, panels and real-world quirks that a small
 synthetic set would miss.
 
+## Fusion Electronics test boards
+
+Unlike the pinned set below, these boards are committed: they are original CC0
+test boards that a contributor made in Fusion Electronics from scripts, one
+feature apart, and released under CC0 1.0 (each README.txt starts with the CC0
+line). They live in `crates/eagle-brd/tests/boards/fusion/<name>/` with the
+exported `.brd`, Fusion's own 3D PCB export (`.step`), the script that built the
+design (`.scr`), the `README.txt` and an `expected.json` with the numbers the
+design was built to. `crates/eagle-brd/tests/fusion.rs` reads every folder there
+and measures the reader per feature; to add a design, copy its folder. Results
+and what the files carry are in [Fusion Electronics](fusion.md).
+
 ## Rules
 
 - Only boards under a license CONTRIBUTING.md accepts for others' open hardware:
@@ -54,5 +66,6 @@ attribution is in [`fixtures/eagle/ATTRIBUTION.md`](../../fixtures/eagle/ATTRIBU
   note until a public board with one is found.
 - **Binary (pre-6) Eagle boards**: out of scope; the reader refuses them with a
   clear error.
-- **Fusion Electronics exports**: Fusion saves the same XML format; we add a
-  public board exported from Fusion when we find one under an accepted license.
+- **Fusion Electronics designs beyond the set below**: the first designs are
+  listed under "Fusion Electronics test boards"; features not yet in a design
+  (see [Fusion Electronics](fusion.md)) are untested.

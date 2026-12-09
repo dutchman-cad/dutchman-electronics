@@ -15,3 +15,5 @@
 *.PrjPcbVariants binary
 # Gerber, Excellon and job files exported for the Gerber reader's tests: kept byte for byte too.
 crates/gerber/tests/boards/** -text
+# Fusion Electronics test boards: exports kept byte for byte.
+crates/eagle-brd/tests/boards/fusion/** -text

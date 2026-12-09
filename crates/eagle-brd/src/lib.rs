@@ -95,6 +95,27 @@ fn length(s: &str) -> Result<f64, ReadError> {
         Err(invalid("unsupported stack length unit"))
     }
 }
+/// A Dimension-layer `<circle>`: center and radius, when its radius is positive and its
+/// width is zero or more.
+pub(crate) fn dimension_circle(a: &BTreeMap<String, String>) -> Result<(Point, f64), ReadError> {
+    let get = |k: &str| {
+        a.get(k)
+            .map(String::as_str)
+            .ok_or_else(|| invalid(format!("missing {k}")))
+    };
+    let radius = num(get("radius")?)?;
+    let width = a.get("width").map(|s| num(s)).transpose()?.unwrap_or(0.0);
+    if radius <= 0.0 || width < 0.0 {
+        return Err(invalid("circle dimensions"));
+    }
+    Ok((
+        Point {
+            x: num(get("x")?)?,
+            y: num(get("y")?)?,
+        },
+        radius,
+    ))
+}
 #[derive(Clone)]
 struct Edge {
     a: Point,
@@ -234,6 +255,8 @@ fn read_with_map(
     let mut inventory = layers::Inventory::default();
     let mut active = BTreeSet::new();
     let mut duplicates = 0usize;
+    // Circles on the Dimension layer: circular board cut-outs (Fusion Electronics exports).
+    let mut circles: Vec<(Point, f64)> = Vec::new();
     let mut rules = BTreeMap::new();
     let mut dropped: BTreeMap<String, usize> = BTreeMap::new();
     let mut saved_copper = copper::Saved::default();
@@ -351,6 +374,19 @@ fn read_with_map(
                     }
                     used = true;
                 }
+                if name == "circle"
+                    && path == ["eagle", "drawing", "board", "plain"]
+                    && a.get("layer").is_some_and(|v| v == "20")
+                    && circles.len() < 10_000
+                {
+                    // A Dimension circle with a width of zero or more is a cut-out; an
+                    // unreadable one stays counted as not read.
+                    let read = dimension_circle(&a);
+                    if let Ok(circle) = read {
+                        circles.push(circle);
+                        used = true;
+                    }
+                }
                 if saved_copper.capture(&path, &name, &a)? {
                     used = true;
                 }
@@ -435,6 +471,16 @@ fn read_with_map(
             "No readable Dimension outline wires",
         );
     }
+    if edges.is_empty() && !circles.is_empty() {
+        note(
+            &mut out.notes,
+            Severity::Dropped,
+            format!(
+                "{} Dimension circles without an outline left out",
+                circles.len()
+            ),
+        );
+    }
     if duplicates > 0 {
         note(
             &mut out.notes,
@@ -488,6 +534,36 @@ fn read_with_map(
                 panels += 1;
                 pieces = pieces.saturating_add(c.len());
             }
+        }
+        let mut outside = 0usize;
+        for (c, r) in &circles {
+            let probes = [
+                *c,
+                Point { x: c.x + r, y: c.y },
+                Point { x: c.x - r, y: c.y },
+                Point { x: c.x, y: c.y + r },
+                Point { x: c.x, y: c.y - r },
+            ];
+            if probes.iter().all(|p| inside(*p, &outer)) {
+                out.board.outline.cutouts.push(Contour {
+                    segments: vec![Segment::Arc {
+                        center: *c,
+                        radius: *r,
+                        start_deg: 0.0,
+                        end_deg: 0.0,
+                        clockwise: false,
+                    }],
+                });
+            } else {
+                outside = outside.saturating_add(1);
+            }
+        }
+        if outside > 0 {
+            note(
+                &mut out.notes,
+                Severity::Dropped,
+                format!("{outside} Dimension circles not inside the board outline left out"),
+            );
         }
         if panels > 0 {
             note(
