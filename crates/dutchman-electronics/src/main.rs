@@ -514,6 +514,11 @@ fn layers_table(listed: &[board_model::LayerListing]) -> Vec<String> {
             if let Some(user) = &l.user_name {
                 about.push(format!("\"{user}\""));
             }
+            // An ODB++ job's matrix row, context and polarity, and what the reader does with it.
+            let matrix = l.role_source.as_deref().unwrap_or_default();
+            if matrix.starts_with("matrix row") {
+                about.push(matrix.to_string());
+            }
             if let Some(source) = board_model::purpose_source_of(l.purpose.as_ref(), l.side) {
                 about.push(source);
             }

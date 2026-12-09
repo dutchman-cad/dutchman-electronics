@@ -123,7 +123,9 @@ fn layer_formats() -> Vec<&'static str> {
 /// `pair` and `user_name` are `null` when the file gives none. `purpose` is the key a `purpose:`
 /// layer mapping takes (`Courtyard`, `Body3D`; with the side it maps `purpose:CourtyardTop`),
 /// `null` for a layer with no purpose or one a mapping cannot name. A Gerber set's drill files
-/// are of kind `drill` and take `plated-holes` or `unplated-holes`.
+/// are of kind `drill` and take `plated-holes` or `unplated-holes`. A Gerber set and an ODB++
+/// job also give `role_source`: for ODB++ the layer's matrix row, context and polarity, and what
+/// the reader does with it.
 pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
     let side = |s: Option<board_model::Side>| match s {
         Some(board_model::Side::Top) => Value::from("top"),
@@ -135,7 +137,7 @@ pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
         .map(|l| {
             // A Gerber set's files say where each role came from in `role_source`; its drill
             // files of unknown plating are of kind `drill` and take a hole role.
-            let gerber = format == "gerber_x2";
+            let gerber = matches!(format, "gerber_x2" | "odbpp");
             let mut row = json!({
                 "name": l.name,
                 "drawn_as": l.drawn_as.name(),

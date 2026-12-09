@@ -1,6 +1,6 @@
 # ODB++ support
 
-Steps 1 to 7 of [our plan](../odbpp/plan.md). We learn the format only from our own CC0 exports
+Steps 1 to 9 of [our plan](../odbpp/plan.md). We learn the format only from our own CC0 exports
 (see [sources](../odbpp/sources.md) and [format notes](../odbpp/format-notes.md)).
 
 We recognize an ODB++ job given as a folder, or as a ZIP, a tar or a gzip-compressed
@@ -8,11 +8,16 @@ tar (`.zip`, `.tar`, `.tgz`, `.tar.gz`) holding the same tree, by its `matrix/ma
 `misc/info` files. They may lie in the folder or archive root itself or in its one top-level
 folder. An archive that holds no job is read as a Gerber set.
 
-`detect` names the job (`odbpp`). `layers` lists every layer of the job's matrix in row order,
-with its matrix type (`SIGNAL`, `SOLDER_MASK`, `DRILL` and the like). Copper layers are listed as
-copper (numbered from the top, the outer ones with their side) and the `EDGE.CUTS` layer as the
-outline; everything else is listed as left out. We read millimeter exports only; other units are
-refused as not yet supported.
+`detect` names the job (`odbpp`). `layers` lists every layer of the job's matrix in matrix order,
+one line each, with the layer's matrix type (`SIGNAL`, `SOLDER_MASK`, `DRILL` and the like), its row,
+context and polarity, what the reader does with it, and its feature counts. Drawn: copper layers
+(numbered from the top, the outer ones with their side), solder mask (`mask-top`, `mask-bottom`),
+silkscreen, drill layers (`plated-holes`, or `unplated-holes` when every tool is unplated, with the
+hits counted as pads) and the `EDGE.CUTS` outline. Counted but not drawn (`left-out`, with their
+counts): solder paste, documents (`F.FAB`, `USER.1` and the like) and other layers; component
+layers are read as parts and dielectrics into the stack. `--json` gives the same fields as for the
+other formats, with `role_source` carrying the matrix row, context, polarity and what the reader
+does. We read millimeter exports only; other units are refused as not yet supported.
 
 `read` writes the board's body: its outline with exact arcs and circles, its cutouts, its
 thickness and its physical stack (copper layer count and order, each layer's thickness). The
@@ -48,7 +53,10 @@ silkscreen has no owner. `layers` lists each silkscreen layer as such, with coun
 We read component references, footprint names, quoted BOM values, positions, rotations
 and sides from the measured top and bottom component layers. Explicit pin-to-feature
 links assign copper pads to their components. Unlinked pads stay unowned with a count.
-Package contours are counted as unread; no 3D body or height has been established.
+Package contours are counted as unread. None of our exports carries a 3D body, a model
+reference or a height, so the parts have none, and a note says so once for each package ("No 3D
+body available for package ..."), as for IPC-2581; the command supplies bodies as for other formats
+without them.
 
 We read the solder mask layers' pads as the mask's openings, kept as drawn (the board's expansion rule is set to the measured one when it is the same everywhere; none is
 added otherwise), and tent a via on each side where no opening lies at its center. A note gives the

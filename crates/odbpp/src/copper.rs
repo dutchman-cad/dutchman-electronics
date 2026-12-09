@@ -612,12 +612,18 @@ fn note(severity: Severity, message: String) -> Note {
     Note { severity, message }
 }
 
-/// The counts of one copper layer's features file, for the `layers` listing; `None` when the
-/// layer has no readable file.
-pub(super) fn counts(tree: &dyn Tree, step: &str, name: &str) -> Option<LayerCounts> {
+/// The counts of one layer's features file, for the `layers` listing; `None` when the layer has
+/// no readable file. `rings` and `mask` are as for [`parse_as`].
+pub(super) fn counts(
+    tree: &dyn Tree,
+    step: &str,
+    name: &str,
+    rings: bool,
+    mask: bool,
+) -> Option<LayerCounts> {
     let path = layer_path(step, name, "features")?;
     let bytes = tree.file(&path, MAX_FEATURE_BYTES).ok()??;
-    parse(&bytes).ok().map(|l| l.counts)
+    parse_as(&bytes, rings, mask).ok().map(|l| l.counts)
 }
 
 /// Reads the copper of every signal layer into `board` and says what it left out.

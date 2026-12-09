@@ -142,7 +142,7 @@ fn pad_outline(shape: PadShape, x: f64, y: f64, at: Point, turn: f64) -> Contour
 
 /// The side of a mask layer: before the first copper layer in the matrix is the top, after the
 /// last the bottom, between them none. `None` unless the job has two copper layers.
-fn side_of(row: u32, signals: &[&MatrixLayer]) -> Option<Side> {
+pub(super) fn side_of(row: u32, signals: &[&MatrixLayer]) -> Option<Side> {
     let (first, last) = (signals.first()?, signals.last()?);
     if signals.len() < 2 {
         None

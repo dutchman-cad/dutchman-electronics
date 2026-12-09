@@ -143,6 +143,32 @@ fn tools(bytes: &[u8]) -> Result<Vec<(f64, String)>, ReadError> {
     Ok(out)
 }
 
+/// True when the drill layer's tools are all unplated (`NON_PLATED`), for the `layers` listing.
+pub(super) fn all_unplated(tree: &dyn Tree, step: &str, name: &str) -> bool {
+    let Some(path) = layer_path(step, name, "tools") else {
+        return false;
+    };
+    let Ok(Some(bytes)) = tree.file(&path, MAX_FEATURE_BYTES) else {
+        return false;
+    };
+    let Ok(found) = tools(&bytes) else {
+        return false;
+    };
+    !found.is_empty() && found.iter().all(|(_, kind)| kind == "NON_PLATED")
+}
+
+/// The hits of a drill layer's features file, counted as pads (as the IPC-2581 listing counts
+/// its hole records); `None` when the layer has no readable file.
+pub(super) fn counts(tree: &dyn Tree, step: &str, name: &str) -> Option<LayerCounts> {
+    let path = layer_path(step, name, "features")?;
+    let bytes = tree.file(&path, MAX_FEATURE_BYTES).ok()??;
+    let lines = text_lines(&bytes, MAX_FEATURE_BYTES, "drill features").ok()?;
+    Some(LayerCounts {
+        pads: lines.iter().filter(|l| l.starts_with("P ")).count(),
+        ..LayerCounts::default()
+    })
+}
+
 pub(super) fn read(
     tree: &dyn Tree,
     step: &str,

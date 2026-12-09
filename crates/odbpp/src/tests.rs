@@ -229,12 +229,12 @@ fn a_small_job_reads_its_outline_and_stack() {
     assert!((b.thickness.unwrap_or(0.0) - 1.6).abs() < 1e-9);
     let names: Vec<&str> = b.layers.iter().map(|l| l.name.as_str()).collect();
     assert_eq!(names, ["F.CU", "B.CU", "EDGE.CUTS"]);
-    // Outline layer and two copper layers are drawn; nothing is lost silently.
+    // The outline, two copper layers and two mask layers are drawn; nothing is lost silently.
     let listing = job.layer_listing();
     let drawn: Vec<String> = listing.iter().map(|l| l.drawn_as.name()).collect();
     assert_eq!(
-        drawn,
-        ["left-out", "copper-1", "left-out", "copper-2", "left-out", "outline"]
+        drawn.join(","),
+        "mask-top,copper-1,left-out,copper-2,mask-bottom,outline"
     );
     assert_eq!(
         listing.get(1).and_then(|l| l.side),
