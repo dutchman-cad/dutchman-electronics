@@ -928,7 +928,10 @@ fn parts_own_through_pads_but_not_a_bare_hole() -> Result<(), Box<dyn std::error
     // Two through pads on each of two copper layers, plus the 2.0 mm unplated hole that has
     // no copper pad: the drill layer gives it a round pad of its own, which no part owns.
     assert_eq!(pads.len(), 5);
-    assert_eq!(pads.iter().filter(|(o, h)| *o == Some("J1") && *h).count(), 4);
+    assert_eq!(
+        pads.iter().filter(|(o, h)| *o == Some("J1") && *h).count(),
+        4
+    );
     assert_eq!(pads.iter().filter(|(o, h)| o.is_none() && *h).count(), 1);
     // That bare hole is not an unexplained pad: the ownership note counts copper pads only.
     assert!(!out
