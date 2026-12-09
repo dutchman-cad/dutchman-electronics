@@ -123,7 +123,7 @@ pub(super) fn read(
         let Some(bytes) = tree.file(&path, MAX_FEATURE_BYTES)? else {
             continue;
         };
-        let parsed = copper::parse_as(&bytes, true).map_err(|e| match e {
+        let parsed = copper::parse_as(&bytes, true, false).map_err(|e| match e {
             ReadError::Invalid(s) => bad(format!("{}: {s}", matrix_layer.name)),
             other => other,
         })?;

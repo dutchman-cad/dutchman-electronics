@@ -1,6 +1,6 @@
 # ODB++ reader plan
 
-Steps 1 to 6 are done; the later steps are not. We follow the shape of the IPC-2581 reader
+Steps 1 to 7 are done; the later steps are not. We follow the shape of the IPC-2581 reader
 ([its plan](../ipc2581/plan.md)): a new crate `crates/odbpp` that depends only on
 `board-model`, learns only from our own exports ([sources](sources.md)), and is tested
 against the [fixtures](fixtures.md) within 0.001 mm.
@@ -31,7 +31,10 @@ number of files, their sizes, line lengths and every count; refuse paths that le
    pads (circles), other pads and surfaces as silkscreen graphics, and text as the strokes the
    export already holds (F9). A stroke of text is counted in a note; its string, font and anchor
    are not read.
-7. **Mask and tenting.** (F4, F5, F7)
+7. **Mask and tenting (done).** The pads of the solder mask layers are the openings, kept as
+   explicit contours as in IPC-2581 (F4, F5, F7); a via is tented on a side where no opening lies
+   at its center. Each opening is measured against the copper under it (0.000 mm in all three).
+   Paste is counted, not read: the model has no place for it.
 8. **Layers listing.** `layers` lists every matrix layer in order with counts.
 9. **Bodies.** Measure whether the export carries any body or height, as for IPC-2581.
 

@@ -241,11 +241,13 @@ fn turned(orient: &str, angle: f64) -> Option<f64> {
 
 /// Reads one copper layer's features file.
 pub(super) fn parse(bytes: &[u8]) -> Result<Layer, ReadError> {
-    parse_as(bytes, false)
+    parse_as(bytes, false, false)
 }
 
-/// Reads one layer's features file; with `rings`, a `donut_r<outer>x<inner>` pad is a ring.
-pub(super) fn parse_as(bytes: &[u8], rings: bool) -> Result<Layer, ReadError> {
+/// Reads one layer's features file. With `rings`, a `donut_r<outer>x<inner>` pad is a ring. With
+/// `mask` a pad marked as a via's is an ordinary pad (a solder mask opens over a via like over any
+/// pad) instead of being handed to the drill layers.
+pub(super) fn parse_as(bytes: &[u8], rings: bool, mask: bool) -> Result<Layer, ReadError> {
     let all = text_lines(bytes, MAX_FEATURE_BYTES, "a copper layer")?;
     let mut out = Layer::default();
     let mut symbols: BTreeMap<usize, Option<Symbol>> = BTreeMap::new();
@@ -427,9 +429,11 @@ pub(super) fn parse_as(bytes: &[u8], rings: bool) -> Result<Layer, ReadError> {
                 let usage = usage_at
                     .and_then(|a| attribute(&words, a))
                     .map(|v| v.unwrap_or(-1));
+                let via = usage == Some(USAGE_VIA);
+                let usage = if mask && via { Some(USAGE_PART) } else { usage };
                 let marked_smd = smd_at.is_some_and(|a| attribute(&words, a).is_some());
                 let at = point(rest.first(), rest.get(1));
-                if usage == Some(USAGE_VIA) {
+                if via {
                     out.counts.vias = out.counts.vias.saturating_add(1);
                 } else {
                     out.counts.pads = out.counts.pads.saturating_add(1);

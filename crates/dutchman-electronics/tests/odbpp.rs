@@ -464,6 +464,84 @@ fn copper_is_in_the_manifest_overlays() -> Result<()> {
     Ok(())
 }
 
+/// The bounding box (min x, min y, max x, max y) of each hole ring of the first area of the
+/// overlay called `name`: the openings of a solder mask overlay.
+fn hole_boxes(v: &serde_json::Value, name: &str) -> Result<Vec<[f64; 4]>> {
+    let overlay = v["overlays"]
+        .as_array()
+        .and_then(|o| o.iter().find(|o| o["name"] == name))
+        .ok_or_else(|| format!("no overlay {name}"))?;
+    let mut out = Vec::new();
+    for ring in overlay["areas"]
+        .get(0)
+        .and_then(|a| a.get("holes"))
+        .and_then(|h| h.as_array())
+        .ok_or("no holes")?
+    {
+        let mut bounds = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        for point in ring.as_array().ok_or("no ring")? {
+            let (x, y) = (
+                point.get(0).and_then(|v| v.as_f64()).ok_or("x")?,
+                point.get(1).and_then(|v| v.as_f64()).ok_or("y")?,
+            );
+            bounds = [
+                bounds[0].min(x),
+                bounds[1].min(y),
+                bounds[2].max(x),
+                bounds[3].max(y),
+            ];
+        }
+        out.push(bounds);
+    }
+    out.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    Ok(out)
+}
+
+/// The overlay rings come out a hair larger than the drawn opening, within 0.02 mm.
+fn assert_close(got: [f64; 4], want: [f64; 4]) {
+    for (g, w) in got.iter().zip(want) {
+        assert!((g - w).abs() < 0.02, "{got:?} should be {want:?}");
+    }
+}
+
+#[test]
+fn mask_openings_are_in_the_manifest_overlays() -> Result<()> {
+    let out_dir = scratch("mask-overlays")?;
+    // F5: two openings of 0.9 x 0.95 at (124.2,-115) and (125.8,-115), on the top mask only.
+    let (ok, v, stderr) = read_json(&board("k10-one-resistor"), &out_dir)?;
+    assert!(ok, "{stderr}");
+    let holes = hole_boxes(&v, "Solder mask top")?;
+    assert_eq!(holes.len(), 2, "{holes:?}");
+    assert_close(holes[0], [123.75, -115.475, 124.65, -114.525]);
+    assert_close(holes[1], [125.35, -115.475, 126.25, -114.525]);
+    let notes = notes_of(&v);
+    assert!(
+        notes.iter().any(|n| n.contains("2 solder mask opening(s)")),
+        "{notes:?}"
+    );
+    assert!(
+        !notes.iter().any(|n| n.contains("solder mask feature(s)")),
+        "{notes:?}"
+    );
+    // F4: the vias open on the top mask are those at 115 and 125, as the notes say: the other
+    // five are tented, so the file's tenting is not guessed.
+    let (ok, v, stderr) = read_json(&board("k10-via-tenting-spans"), &out_dir)?;
+    assert!(ok, "{stderr}");
+    let notes = notes_of(&v);
+    assert!(
+        notes.iter().any(|n| n.contains("4 solder mask opening(s)")),
+        "{notes:?}"
+    );
+    assert!(
+        !notes
+            .iter()
+            .any(|n| n.contains("drawn tented; the file doesn't say")),
+        "{notes:?}"
+    );
+    let _ = std::fs::remove_dir_all(&out_dir);
+    Ok(())
+}
+
 #[test]
 fn silkscreen_and_its_text_are_in_the_manifest_overlays() -> Result<()> {
     let out_dir = scratch("silkscreen-overlays")?;

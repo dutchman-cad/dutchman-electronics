@@ -9,6 +9,7 @@
 mod copper;
 mod drills;
 mod info;
+mod mask;
 mod matrix;
 mod outline;
 mod parts;
@@ -338,6 +339,7 @@ impl Job {
         let (copper_notes, via_pads) = copper::read(self, tree, &step, &mut board, &owners)?;
         notes.extend(copper_notes);
         drills::read(tree, &step, &self.matrix, &mut board, &via_pads, &mut notes)?;
+        mask::read(self, tree, &step, &mut board, &mut notes)?;
         notes.extend(silk::read(self, tree, &step, &mut board)?);
         notes.extend(self.not_read(tree, &step, outline_layer.filter(|_| had_edges))?);
         if self.matrix.steps.len() > 1 {
@@ -414,6 +416,7 @@ impl Job {
             if l.kind == "DIELECTRIC"
                 || l.kind == "DRILL"
                 || l.kind == "SIGNAL"
+                || l.kind == "SOLDER_MASK"
                 || l.kind == "COMPONENT"
                 || (l.kind == "SILK_SCREEN" && l.context == "BOARD")
                 || outline_read.is_some_and(|o| o.row == l.row)
