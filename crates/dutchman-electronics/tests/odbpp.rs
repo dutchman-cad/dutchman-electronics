@@ -474,10 +474,18 @@ fn hole_boxes(v: &serde_json::Value, name: &str) -> Result<Vec<[f64; 4]>> {
         .and_then(|o| o.iter().find(|o| o["name"] == name))
         .ok_or_else(|| format!("no overlay {name}"))?;
     let mut out = Vec::new();
-    for ring in overlay["areas"][0]["holes"].as_array().ok_or("no holes")? {
+    for ring in overlay["areas"]
+        .get(0)
+        .and_then(|a| a.get("holes"))
+        .and_then(|h| h.as_array())
+        .ok_or("no holes")?
+    {
         let mut bounds = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
         for point in ring.as_array().ok_or("no ring")? {
-            let (x, y) = (point[0].as_f64().ok_or("x")?, point[1].as_f64().ok_or("y")?);
+            let (x, y) = (
+                point.get(0).and_then(|v| v.as_f64()).ok_or("x")?,
+                point.get(1).and_then(|v| v.as_f64()).ok_or("y")?,
+            );
             bounds = [
                 bounds[0].min(x),
                 bounds[1].min(y),
