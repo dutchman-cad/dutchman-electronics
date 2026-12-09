@@ -1,6 +1,6 @@
 # ODB++ reader plan
 
-Steps 1 to 4 are done; the later steps are not. We follow the shape of the IPC-2581 reader
+Steps 1 to 4 and 6 are done; the others are not. We follow the shape of the IPC-2581 reader
 ([its plan](../ipc2581/plan.md)): a new crate `crates/odbpp` that depends only on
 `board-model`, learns only from our own exports ([sources](sources.md)), and is tested
 against the [fixtures](fixtures.md) within 0.001 mm.
@@ -27,7 +27,10 @@ number of files, their sizes, line lengths and every count; refuse paths that le
    A hit gives the through pads at its position their hole and plating, a via takes its ring from
    the via pads there, and a hole with no pad is a round pad of its own size, as in IPC-2581.
 5. **Parts.** Components at their placements with pad ownership and BOM values (F5, F6, F11).
-6. **Silkscreen and text.** (F9)
+6. **Silkscreen and text (done).** The `SILK_SCREEN` layers, top and bottom: lines, arcs, ring
+   pads (circles), other pads and surfaces as silkscreen graphics, and text as the strokes the
+   export already holds (F9). A stroke of text is counted in a note; its string, font and anchor
+   are not read.
 7. **Mask and tenting.** (F4, F5, F7)
 8. **Layers listing.** `layers` lists every matrix layer in order with counts.
 9. **Bodies.** Measure whether the export carries any body or height, as for IPC-2581.

@@ -37,6 +37,8 @@ enum Symbol {
     Rect(f64, f64),
     /// `oval<width>x<height>`.
     Oval(f64, f64),
+    /// `donut_r<outer>x<inner>`: a ring, read only on silkscreen layers.
+    Donut(f64, f64),
 }
 
 fn size(text: &str) -> Option<f64> {
@@ -61,9 +63,17 @@ fn symbol(name: &str) -> Option<Symbol> {
     }
 }
 
+/// The meaning of a ring symbol, `donut_r<outer>x<inner>`, with its diameters in micrometers; `None`
+/// for any other name or an inner diameter that is not smaller than the outer one.
+fn ring_symbol(name: &str) -> Option<Symbol> {
+    let (outer, inner) = name.strip_prefix("donut_r")?.split_once('x')?;
+    let (outer, inner) = (size(outer)?, size(inner)?);
+    (inner < outer).then_some(Symbol::Donut(outer, inner))
+}
+
 /// One thing read from a layer, in file order.
 #[derive(Debug)]
-enum Shape {
+pub(super) enum Shape {
     Track {
         from: Point,
         to: Point,
@@ -86,6 +96,12 @@ enum Shape {
         outer: Vec<Point>,
         holes: Vec<Vec<Point>>,
     },
+    /// A ring pad: center and outer and inner diameters (only where rings are read).
+    Ring {
+        at: Point,
+        outer: f64,
+        inner: f64,
+    },
 }
 
 /// What a layer's features file held that we read or left out.
@@ -93,11 +109,16 @@ enum Shape {
 pub(super) struct Layer {
     /// Each shape with the position of its record among the layer's feature records, counted from
     /// 0: the number `eda/data` names it by.
-    found: Vec<(usize, Shape)>,
+    pub(super) found: Vec<(usize, Shape)>,
     /// What the file holds, by kind of record, whether or not we read it.
     pub counts: LayerCounts,
-    lost: BTreeMap<&'static str, usize>,
-    symbols: BTreeSet<String>,
+    pub(super) lost: BTreeMap<&'static str, usize>,
+    pub(super) symbols: BTreeSet<String>,
+    /// The texts of the file's attribute text table (`&<n> <text>`), by number.
+    pub(super) strings: BTreeMap<usize, String>,
+    /// The record positions that carry the `.string` attribute, with the number of the text
+    /// they name.
+    pub(super) text_of: BTreeMap<usize, usize>,
     /// Pads not marked `.smd`.
     unmarked: usize,
     /// The round pads marked as a via's, with their diameters.
@@ -120,8 +141,8 @@ impl Layer {
     }
 }
 
-const NEGATIVE: &str = "negative polarity, whose meaning is not established";
-const SYMBOL: &str = "a symbol that is not understood";
+pub(super) const NEGATIVE: &str = "negative polarity, whose meaning is not established";
+pub(super) const SYMBOL: &str = "a symbol that is not understood";
 const DIRECTION: &str = "an arc whose direction is not `Y` or whose ends are not on its circle";
 const ROTATION: &str = "a pad turned by an angle that is not a multiple of 90 degrees";
 const ORIENT: &str = "a pad orientation other than 8 and 9";
@@ -218,12 +239,17 @@ fn turned(orient: &str, angle: f64) -> Option<f64> {
     })
 }
 
-/// Reads one layer's features file.
+/// Reads one copper layer's features file.
 pub(super) fn parse(bytes: &[u8]) -> Result<Layer, ReadError> {
+    parse_as(bytes, false)
+}
+
+/// Reads one layer's features file; with `rings`, a `donut_r<outer>x<inner>` pad is a ring.
+pub(super) fn parse_as(bytes: &[u8], rings: bool) -> Result<Layer, ReadError> {
     let all = text_lines(bytes, MAX_FEATURE_BYTES, "a copper layer")?;
     let mut out = Layer::default();
     let mut symbols: BTreeMap<usize, Option<Symbol>> = BTreeMap::new();
-    let (mut usage_at, mut smd_at) = (None, None);
+    let (mut usage_at, mut smd_at, mut string_at) = (None, None, None);
     let (mut records, mut points) = (0usize, 0usize);
     let mut surface: Option<Surface> = None;
     for line in all {
@@ -247,7 +273,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Layer, ReadError> {
                 if symbols.len() >= MAX_SYMBOLS {
                     return Err(bad("a copper layer has too many symbols"));
                 }
-                let meaning = symbol(name);
+                let meaning = symbol(name).or_else(|| rings.then(|| ring_symbol(name)).flatten());
                 if meaning.is_none() && out.symbols.len() < MAX_SYMBOLS {
                     out.symbols.insert((*name).chars().take(40).collect());
                 }
@@ -260,12 +286,23 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Layer, ReadError> {
                 match *name {
                     ".pad_usage" => usage_at = Some(n),
                     ".smd" => smd_at = Some(n),
+                    ".string" => string_at = Some(n),
                     _ => {}
                 }
             }
             continue;
         }
-        if tag.starts_with('&') || tag == "F" {
+        if let Some(n) = tag.strip_prefix('&') {
+            if let Ok(n) = n.parse::<usize>() {
+                if out.strings.len() >= MAX_SYMBOLS {
+                    return Err(bad("a layer has too many attribute texts"));
+                }
+                let text = line.get(tag.len()..).unwrap_or("").trim();
+                out.strings.insert(n, text.to_string());
+            }
+            continue;
+        }
+        if tag == "F" {
             continue;
         }
         if tag == "SE" {
@@ -318,6 +355,11 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Layer, ReadError> {
         records = records.saturating_add(1);
         if records > MAX_RECORDS {
             return Err(bad("a copper layer has too many records"));
+        }
+        if let Some(Some(text)) = string_at.and_then(|a| attribute(&rest, a)) {
+            if let Ok(text) = usize::try_from(text) {
+                out.text_of.insert(index, text);
+            }
         }
         let num = |i: usize| rest.get(i).copied().and_then(number);
         let positive = |i: usize| rest.get(i).copied() == Some("P");
@@ -401,6 +443,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Layer, ReadError> {
                     }
                 } else if usage.is_some_and(|u| u != USAGE_PART) {
                     out.lose(USAGE);
+                } else if let (Some(at), Some(Some(Symbol::Donut(outer, inner)))) = (at, named(2)) {
+                    out.found.push((index, Shape::Ring { at, outer, inner }));
                 } else if let (Some(at), Some(meaning), Some(angle)) = (at, named(2), num(6)) {
                     let orient = rest.get(5).copied().unwrap_or("");
                     let pad = match meaning {
@@ -412,7 +456,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Layer, ReadError> {
                         Some(Symbol::Oval(w, h)) => turned(orient, angle)
                             .map(|r| (PadShape::Oval, w, h, r))
                             .ok_or(ROTATION),
-                        None => Err(SYMBOL),
+                        Some(Symbol::Donut(..)) | None => Err(SYMBOL),
                     };
                     match pad {
                         Ok((shape, size_x, size_y, rotation_deg)) => {
@@ -623,6 +667,8 @@ pub(super) fn read(
         let folder = folder_name(&signal.name).unwrap_or_default();
         for (feature, shape) in layer.found {
             board.copper.push(match shape {
+                // Rings are only read on silkscreen layers.
+                Shape::Ring { .. } => continue,
                 Shape::Track { from, to, width } => CopperItem::Track {
                     layer: index,
                     from,

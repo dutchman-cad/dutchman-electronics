@@ -465,3 +465,47 @@ fn copper_is_in_the_manifest_overlays() -> Result<()> {
     let _ = std::fs::remove_dir_all(&out_dir);
     Ok(())
 }
+
+#[test]
+fn silkscreen_and_its_text_are_in_the_manifest_overlays() -> Result<()> {
+    let out_dir = scratch("silkscreen-overlays")?;
+    // F9: a line, an arc, a circle, a triangle and the stroked text HELLO, on the top face.
+    let (ok, v, stderr) = read_json(&board("k10-silkscreen"), &out_dir)?;
+    assert!(ok, "{stderr}");
+    let (areas, bounds) = overlay_box(&v, "Silkscreen top")?;
+    assert!(areas >= 1, "{areas}");
+    // From the line's round end at x = 105 - 0.075 to the circle's outer edge at 135 + 2 + 0.075,
+    // and from the line's upper edge at y = -105 + 0.075 down to the triangle's apex.
+    assert!((bounds[0] - 104.925).abs() < 0.02, "{bounds:?}");
+    assert!((bounds[2] - 137.075).abs() < 0.02, "{bounds:?}");
+    assert!((bounds[3] + 104.925).abs() < 0.02, "{bounds:?}");
+    assert!(bounds[1] < -126.0 && bounds[1] > -126.3, "{bounds:?}");
+    // The text is kept as strokes and says so.
+    let notes = notes_of(&v);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("27 silkscreen stroke(s) spell text (HELLO)")),
+        "{notes:?}"
+    );
+    assert!(
+        !notes.iter().any(|n| n.contains("silkscreen feature(s)")),
+        "{notes:?}"
+    );
+    // The listing draws the silkscreen layers as such, with counts.
+    let folder = board("k10-silkscreen");
+    let out = command(&["layers", &folder.to_string_lossy(), "--json"])?;
+    assert!(out.status.success());
+    let l: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    let layers = l["layers"].as_array().ok_or("no layers")?;
+    assert_eq!(layers[1]["name"], "F.SILKSCREEN");
+    assert_eq!(layers[1]["drawn_as"], "silkscreen-top");
+    assert_eq!(layers[1]["side"], "top");
+    assert_eq!(layers[1]["counts"]["lines"], 31);
+    assert_eq!(layers[1]["counts"]["arcs"], 1);
+    assert_eq!(layers[1]["counts"]["pads"], 1);
+    assert_eq!(layers[9]["name"], "B.SILKSCREEN");
+    assert_eq!(layers[9]["drawn_as"], "silkscreen-bottom");
+    let _ = std::fs::remove_dir_all(&out_dir);
+    Ok(())
+}

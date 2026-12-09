@@ -1,6 +1,6 @@
 # ODB++ support
 
-Steps 1 to 4 of [our plan](../odbpp/plan.md). We learn the format only from our own CC0 exports
+Steps 1 to 4 and 6 of [our plan](../odbpp/plan.md). We learn the format only from our own CC0 exports
 (see [sources](../odbpp/sources.md) and [format notes](../odbpp/format-notes.md)).
 
 We recognize an ODB++ job given as a folder, or as a ZIP holding the same tree, by its
@@ -36,7 +36,15 @@ size. Through, blind and buried vias keep their copper endpoints. A via pad that
 and a hit with no pad, are counted in notes. Slots have not been measured; unrecognized drill
 records are counted in notes.
 
-We do not read parts, silkscreen or mask yet. A note counts what each other kind of
+`read` also reads the silkscreen of the top and bottom silkscreen layers: lines, exact arcs,
+circles (ring symbols), pads and surfaces, as drawings on the layer (the layer's side comes from its
+place above the first or below the last copper layer). The export has no text records: its letters
+are already strokes, so text is drawn as those strokes, exactly as in our IPC-2581 reader, and a note
+counts the strokes and names the first strings (for example "27 silkscreen stroke(s) spell text
+(HELLO)"). The text's font, height and anchor are not read, and a part's silkscreen is not tied
+to the part until parts are read. `layers` lists each silkscreen layer as such, with counts.
+
+We do not read parts or mask yet. A note counts what each other kind of
 layer declares (for example "3 solder mask feature(s) on 1 layer(s) are not read yet"), and says when
 the job's component or net files are left out. A ZIP reads like its folder. The files are read
 with bounded sizes, line lengths and counts, and a name that could not be a folder name is
