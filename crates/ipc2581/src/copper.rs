@@ -894,7 +894,11 @@ fn measure_expansion(out: &mut ReadOutcome, drawn: &[(Side, Point, PadShape, f64
                 size_y,
                 rotation_deg,
                 ..
-            } => (Some(*layer), *at, (*at, *shape, *size_x, *size_y, *rotation_deg)),
+            } => (
+                Some(*layer),
+                *at,
+                (*at, *shape, *size_x, *size_y, *rotation_deg),
+            ),
             CopperItem::Via { at, diameter, .. } => {
                 (None, *at, (*at, PadShape::Round, *diameter, *diameter, 0.0))
             }

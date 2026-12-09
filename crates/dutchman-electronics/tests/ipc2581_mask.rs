@@ -26,7 +26,11 @@ fn read_json(path: &Path, name: &str) -> Result<serde_json::Value> {
         .arg("--json")
         .output()?;
     let _ = std::fs::remove_dir_all(&out_dir);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     Ok(serde_json::from_slice(&out.stdout)?)
 }
 
