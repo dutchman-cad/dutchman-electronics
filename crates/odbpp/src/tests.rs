@@ -476,7 +476,7 @@ fn names_that_could_not_be_folders_are_never_opened() {
 fn layers_with_content_are_counted_in_notes() {
     let matrix = format!(
         "{STACK_MATRIX}LAYER {{\nROW=7\nCONTEXT=BOARD\nTYPE=SOLDER_PASTE\nNAME=F.PASTE\nPOLARITY=POSITIVE\n}}\n\
-LAYER {{\nROW=8\nCONTEXT=BOARD\nTYPE=SILK_SCREEN\nNAME=F.SILK\nPOLARITY=POSITIVE\n}}\n"
+LAYER {{\nROW=8\nCONTEXT=BOARD\nTYPE=DOCUMENT\nNAME=F.DOC\nPOLARITY=POSITIVE\n}}\n"
     );
     let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
     t.0.insert(
