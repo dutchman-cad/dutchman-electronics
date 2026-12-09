@@ -8,7 +8,7 @@ Units: mm and degrees. Values are computed from the design table.
 Board outline: 50 x 30, area 1489.497787 mm2
   arc: center (46, 26) radius 4, 0 to 90 deg
   cut-out: center (44, 8) diameter 3
-Copper layers: 2, stack thickness 1.6 mm (nominal, not set by rules)
+Copper layers: 2, stack thickness 1.57 mm (1.5 mm core plus 0.035 mm copper on each side; not set by rules)
 Parts: 0
 Nets: 0 
 Tracks: 0; length per layer: none; width classes: none

@@ -24,7 +24,7 @@
   },
   "stack": {
     "copper_layers": 2,
-    "total_thickness_mm": 1.6,
+    "total_thickness_mm": 1.57,
     "layer_thickness_set_by_rules": false,
     "layers": [],
     "layer_setup": "(1*16)"
