@@ -578,6 +578,7 @@ pub(super) fn read(
     tree: &dyn Tree,
     step: &str,
     board: &mut Board,
+    owners: &parts::Owners,
 ) -> Result<(Vec<Note>, Vias), ReadError> {
     let mut notes = Vec::new();
     let mut via_pads = Vias::default();
@@ -665,7 +666,7 @@ pub(super) fn read(
                     rotation_deg,
                     hole: None,
                     plated: false,
-                    owner: None,
+                    owner: owners.get(&(folder.clone(), feature)).cloned(),
                     tented: [None; 2],
                     mask_expansion: [None; 2],
                 },
@@ -722,6 +723,17 @@ pub(super) fn read(
                 "ODB++: {unmarked} pad(s) are not marked surface-mount; any hole they have comes \
                  with the drill layers"
             ),
+        ));
+    }
+    let unowned = board
+        .copper
+        .iter()
+        .filter(|item| matches!(item, CopperItem::Pad { owner: None, .. }))
+        .count();
+    if unowned > 0 {
+        notes.push(note(
+            Severity::Dropped,
+            format!("ODB++: {unowned} copper pads have no established component ownership"),
         ));
     }
     Ok((notes, via_pads))

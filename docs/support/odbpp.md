@@ -1,6 +1,6 @@
 # ODB++ support
 
-Steps 1 to 4 of [our plan](../odbpp/plan.md). We learn the format only from our own CC0 exports
+Steps 1 to 5 of [our plan](../odbpp/plan.md). We learn the format only from our own CC0 exports
 (see [sources](../odbpp/sources.md) and [format notes](../odbpp/format-notes.md)).
 
 We recognize an ODB++ job given as a folder, or as a ZIP holding the same tree, by its
@@ -36,9 +36,14 @@ size. Through, blind and buried vias keep their copper endpoints. A via pad that
 and a hit with no pad, are counted in notes. Slots have not been measured; unrecognized drill
 records are counted in notes.
 
-We do not read parts, silkscreen or mask yet. A note counts what each other kind of
+We read component references, footprint names, quoted BOM values, positions, rotations
+and sides from the measured top and bottom component layers. Explicit pin-to-feature
+links assign copper pads to their components. Unlinked pads stay unowned with a count.
+Package contours are counted as unread; no 3D body or height has been established.
+
+We do not read silkscreen or mask yet. A note counts what each other kind of
 layer declares (for example "3 solder mask feature(s) on 1 layer(s) are not read yet"), and says when
-the job's component or net files are left out. A ZIP reads like its folder. The files are read
+the job's separate cadnet netlist is left out. A ZIP reads like its folder. The files are read
 with bounded sizes, line lengths and counts, and a name that could not be a folder name is
 never opened. This coverage is established from our eleven exports, not from general ODB++
 compliance. A layer mapping (`--layer`) does not apply to a job yet.

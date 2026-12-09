@@ -491,7 +491,7 @@ fn layers_with_content_are_counted_in_notes() {
             .any(|n| n == "Dropped: ODB++: 3 solder mask feature(s) on 1 layer(s) are not read yet"),
         "{notes:?}"
     );
-    assert!(notes
+    assert!(!notes
         .iter()
         .any(|n| n.contains("components are not read yet")));
     assert!(notes.iter().any(|n| n.contains("declare no feature count")));
@@ -644,14 +644,9 @@ fn net_names_follow_the_feature_position() {
         })
         .collect();
     assert_eq!(nets, [Some("SIG".to_string()), None]);
-    // A damaged eda/data costs the names, not the copper.
+    // Part ownership now uses eda/data too; malformed text is refused.
     t.0.insert("steps/pcb/eda/data".into(), vec![b'x'; 5000]);
-    let out = job.read(&t).expect("reads");
-    assert_eq!(out.board.copper.len(), 2);
-    assert!(out
-        .notes
-        .iter()
-        .any(|n| n.severity == Sev::Warning && n.message.contains("net names are not read")));
+    assert!(job.read(&t).is_err());
 }
 
 #[test]

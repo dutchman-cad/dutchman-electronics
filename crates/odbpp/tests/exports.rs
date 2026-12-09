@@ -599,7 +599,7 @@ fn f5_smd_pads() -> Result<(), Box<dyn std::error::Error>> {
         c,
         CopperItem::Pad {
             hole: None,
-            owner: None,
+            owner: Some(_),
             ..
         }
     )));
@@ -837,5 +837,106 @@ fn every_export_reads_its_copper_without_warnings() -> Result<(), Box<dyn std::e
             out.notes
         );
     }
+    Ok(())
+}
+
+#[test]
+fn parts_f5_f6_f11() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::CopperItem;
+    for (fixture, expected) in [
+        (
+            "k10-one-resistor",
+            vec![("R1", 125.0, -115.0, 0.0, Side::Top, "test_R_0603", "10k")],
+        ),
+        (
+            "k10-one-bottom-resistor",
+            vec![(
+                "R1",
+                125.0,
+                -115.0,
+                90.0,
+                Side::Bottom,
+                "test_R_0603",
+                "10k",
+            )],
+        ),
+        (
+            "k10-model-placements",
+            vec![
+                ("U1", 112.0, -115.0, 90.0, Side::Bottom, "test_Part", ""),
+                ("U2", 125.0, -115.0, -90.0, Side::Bottom, "test_Part", ""),
+                ("U3", 138.0, -115.0, 0.0, Side::Top, "test_Part", ""),
+                ("U4", 138.0, -125.0, 90.0, Side::Top, "test_Part", ""),
+            ],
+        ),
+    ] {
+        let out = read(fixture)?;
+        assert_eq!(out.board.components.len(), expected.len());
+        assert_eq!(
+            out.board
+                .copper
+                .iter()
+                .filter(|p| matches!(p, CopperItem::Pad { .. }))
+                .count(),
+            expected.len() * 2
+        );
+        for (reference, x, y, rotation, side, footprint, value) in expected {
+            let c = out
+                .board
+                .components
+                .iter()
+                .find(|c| c.designator == reference)
+                .ok_or("missing component")?;
+            close(c.at.x, x);
+            close(c.at.y, y);
+            close(c.rotation_deg, rotation);
+            assert_eq!(c.side, side);
+            assert_eq!(c.footprint, footprint);
+            assert_eq!(c.comment, value);
+            assert_eq!(
+                out.board
+                    .copper
+                    .iter()
+                    .filter(
+                        |p| matches!(p, CopperItem::Pad { owner: Some(o), .. } if o == reference)
+                    )
+                    .count(),
+                2
+            );
+        }
+        assert!(!out
+            .notes
+            .iter()
+            .any(|n| n.message.contains("components are not read")));
+    }
+    Ok(())
+}
+
+#[test]
+fn parts_own_through_pads_but_not_a_bare_hole() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::CopperItem;
+    let out = read("k10-one-thru-hole-pads")?;
+    let pads: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Pad { owner, hole, .. } => Some((owner.as_deref(), hole.is_some())),
+            _ => None,
+        })
+        .collect();
+    // Two through pads on each of two copper layers, plus the 2.0 mm unplated hole that has
+    // no copper pad: the drill layer gives it a round pad of its own, which no part owns.
+    assert_eq!(pads.len(), 5);
+    assert_eq!(
+        pads.iter().filter(|(o, h)| *o == Some("J1") && *h).count(),
+        4
+    );
+    assert_eq!(pads.iter().filter(|(o, h)| o.is_none() && *h).count(), 1);
+    // That bare hole is not an unexplained pad: the ownership note counts copper pads only.
+    assert!(!out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("no established component ownership")));
     Ok(())
 }

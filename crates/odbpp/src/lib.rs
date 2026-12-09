@@ -11,6 +11,7 @@ mod drills;
 mod info;
 mod matrix;
 mod outline;
+mod parts;
 mod stack;
 
 use board_model::{
@@ -322,7 +323,9 @@ impl Job {
         board.stack = Some(built.stack);
         board.layers = self.board_layers(built.copper, outline_layer);
         notes.extend(built.notes);
-        let (copper_notes, via_pads) = copper::read(self, tree, &step, &mut board)?;
+        let (owners, part_notes) = parts::read(self, tree, &step, &mut board)?;
+        notes.extend(part_notes);
+        let (copper_notes, via_pads) = copper::read(self, tree, &step, &mut board, &owners)?;
         notes.extend(copper_notes);
         drills::read(tree, &step, &self.matrix, &mut board, &via_pads, &mut notes)?;
         notes.extend(self.not_read(tree, &step, outline_layer.filter(|_| had_edges))?);
@@ -400,6 +403,7 @@ impl Job {
             if l.kind == "DIELECTRIC"
                 || l.kind == "DRILL"
                 || l.kind == "SIGNAL"
+                || l.kind == "COMPONENT"
                 || outline_read.is_some_and(|o| o.row == l.row)
             {
                 continue;
@@ -444,27 +448,22 @@ impl Job {
                 ),
             });
         }
-        let present: Vec<&str> = [
-            ("eda/data", "components"),
-            ("netlists/cadnet/netlist", "nets"),
-        ]
-        .into_iter()
-        .filter_map(|(p, what)| {
-            tree.head(&format!("steps/{step}/{p}"), 1)
-                .ok()
-                .flatten()
-                .filter(|b| !b.is_empty())
-                .map(|_| what)
-        })
-        .collect();
-        if !present.is_empty() {
-            notes.push(Note {
-                severity: Severity::Dropped,
-                message: format!(
-                    "ODB++: the job's {} are not read yet",
-                    present.join(" and ")
-                ),
-            });
+        if let Some(bytes) = tree.file(
+            &format!("steps/{step}/netlists/cadnet/netlist"),
+            MAX_FEATURE_BYTES,
+        )? {
+            let count = text_lines(&bytes, MAX_FEATURE_BYTES, "cadnet netlist")?
+                .iter()
+                .filter(|line| !line.starts_with('#'))
+                .count();
+            if count > 0 {
+                notes.push(Note {
+                    severity: Severity::Dropped,
+                    message: format!(
+                        "ODB++: {count} cadnet records describing nets are not read yet"
+                    ),
+                });
+            }
         }
         Ok(notes)
     }
