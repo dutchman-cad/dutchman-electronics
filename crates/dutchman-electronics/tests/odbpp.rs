@@ -129,7 +129,7 @@ fn the_listing_says_what_is_drawn_and_what_is_counted() -> Result<()> {
     assert!(out.status.success());
     let v: serde_json::Value = serde_json::from_slice(&out.stdout)?;
     let layers = v["layers"].as_array().ok_or("no layers")?;
-    let find = |name: &str| layers.iter().find(|l| l["name"] == name).ok_or("no such layer");
+    let find = |name: &str| layers.iter().find(|l| l["name"] == name).ok_or("none");
     let mask = find("F.MASK")?;
     assert_eq!(mask["drawn_as"], "mask-top");
     assert_eq!(mask["side"], "top");
