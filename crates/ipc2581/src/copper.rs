@@ -415,6 +415,9 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
         }
     }
     let mut emitted = std::collections::BTreeSet::new();
+    // Mask openings written as pad shapes: side, center, shape, size and turn, to measure each
+    // against the copper under it.
+    let mut drawn: Vec<(Side, Point, PadShape, f64, f64, f64)> = Vec::new();
     for (layer, p) in pads {
         let noncopper = out
             .board
@@ -487,13 +490,15 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             continue;
         };
         if noncopper {
+            let side = out
+                .board
+                .layers
+                .get(layer)
+                .and_then(|l| l.side)
+                .ok_or_else(|| bad("mask side"))?;
+            drawn.push((side, p.at, shape, x, y, p.rotation));
             out.board.mask_openings.push(MaskOpening {
-                side: out
-                    .board
-                    .layers
-                    .get(layer)
-                    .and_then(|l| l.side)
-                    .ok_or_else(|| bad("mask side"))?,
+                side,
                 contour: pad_outline(shape, x, y, p.at, p.rotation),
                 holes: vec![],
             });
@@ -575,6 +580,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             });
         }
     }
+    measure_expansion(out, &drawn);
     if unowned > 0 {
         losses.insert("pads without a PinRef".into(), unowned);
     }
@@ -868,6 +874,97 @@ fn pad_outline(shape: PadShape, x: f64, y: f64, at: Point, turn: f64) -> Contour
         }
     }
     Contour { segments }
+}
+
+/// Sets the board's mask expansion when every drawn opening that sits on a pad or via of the
+/// same shape and center is larger than that copper by one amount on every side. The openings
+/// stay explicit; without the rule the overlay would grow each pad by its default expansion on
+/// top of the opening already drawn.
+fn measure_expansion(out: &mut ReadOutcome, drawn: &[(Side, Point, PadShape, f64, f64, f64)]) {
+    const TOLERANCE: f64 = 0.001;
+    type Under = (Point, PadShape, f64, f64, f64);
+    let mut unders = BTreeMap::<(bool, i64, i64), Vec<Under>>::new();
+    for item in &out.board.copper {
+        let (layer, at, under) = match item {
+            CopperItem::Pad {
+                layer,
+                at,
+                shape,
+                size_x,
+                size_y,
+                rotation_deg,
+                ..
+            } => (
+                Some(*layer),
+                *at,
+                (*at, *shape, *size_x, *size_y, *rotation_deg),
+            ),
+            CopperItem::Via { at, diameter, .. } => {
+                (None, *at, (*at, PadShape::Round, *diameter, *diameter, 0.0))
+            }
+            _ => continue,
+        };
+        let sides: Vec<Side> = match layer {
+            Some(l) => out
+                .board
+                .layers
+                .get(l)
+                .and_then(|l| l.side)
+                .into_iter()
+                .collect(),
+            None => vec![Side::Top, Side::Bottom],
+        };
+        for side in sides {
+            let list = unders
+                .entry((side == Side::Bottom, cell(at.x), cell(at.y)))
+                .or_default();
+            if list.len() < 64 {
+                list.push(under);
+            }
+        }
+    }
+    let (mut least, mut most, mut matched) = (f64::INFINITY, f64::NEG_INFINITY, 0usize);
+    for &(side, at, shape, ox, oy, turn) in drawn {
+        let (bx, by) = (cell(at.x), cell(at.y));
+        let mut found = None;
+        'cells: for dx in -1..=1 {
+            for dy in -1..=1 {
+                let key = (
+                    side == Side::Bottom,
+                    bx.saturating_add(dx),
+                    by.saturating_add(dy),
+                );
+                for &(uat, ushape, ux, uy, uturn) in unders.get(&key).into_iter().flatten() {
+                    let apart = (uat.x - at.x).hypot(uat.y - at.y);
+                    if ushape != shape || apart > TOLERANCE {
+                        continue;
+                    }
+                    let (mut w, mut h) = (ox, oy);
+                    if shape != PadShape::Round {
+                        let diff = (turn - uturn).rem_euclid(180.0);
+                        if (diff - 90.0).abs() < 1e-6 {
+                            std::mem::swap(&mut w, &mut h);
+                        } else if diff > 1e-6 && (180.0 - diff) > 1e-6 {
+                            continue;
+                        }
+                    }
+                    let (ex, ey) = (w - ux, h - uy);
+                    if (ex - ey).abs() <= TOLERANCE {
+                        found = Some(ex / 2.0);
+                        break 'cells;
+                    }
+                }
+            }
+        }
+        if let Some(e) = found {
+            matched += 1;
+            least = least.min(e);
+            most = most.max(e);
+        }
+    }
+    if matched > 0 && (most - least).abs() <= TOLERANCE && least >= -TOLERANCE {
+        out.board.solder_mask_expansion = Some(least.max(0.0));
+    }
 }
 
 fn cell(value: f64) -> i64 {

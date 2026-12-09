@@ -1161,3 +1161,14 @@ fn resolvable_models_add_nothing_to_the_export() {
         .iter()
         .any(|n| n.message == "No 3D body available for package Part_1"));
 }
+
+#[test]
+fn mask_expansion_is_measured_from_the_drawn_openings() {
+    // F5 draws each opening exactly the size of its pad, so the rule is no expansion at all.
+    let b = Ipc2581
+        .read(include_bytes!("boards/k10-one-resistor.xml"))
+        .unwrap()
+        .board;
+    assert_eq!(b.mask_openings.len(), 2);
+    assert_eq!(b.solder_mask_expansion, Some(0.0));
+}
