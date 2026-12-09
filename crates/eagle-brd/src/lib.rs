@@ -97,7 +97,7 @@ fn length(s: &str) -> Result<f64, ReadError> {
 }
 /// A Dimension-layer `<circle>`: center and radius, when its radius is positive and its
 /// width is zero or more.
-fn dimension_circle(a: &BTreeMap<String, String>) -> Result<(Point, f64), ReadError> {
+pub(crate) fn dimension_circle(a: &BTreeMap<String, String>) -> Result<(Point, f64), ReadError> {
     let get = |k: &str| {
         a.get(k)
             .map(String::as_str)

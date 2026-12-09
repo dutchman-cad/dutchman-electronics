@@ -32,8 +32,8 @@ We have not established a single outer panel outline for Edge.
 
 We test the [pinned public boards](../../fixtures/eagle/boards.tsv) without
 committing them. See [format observations and limits](../eagle/format-notes.md)
-and [the completed nine-step roadmap](../eagle/plan.md). Fusion-specific exports remain
-untested.
+and [the completed nine-step roadmap](../eagle/plan.md). Fusion Electronics exports are measured per
+feature in [Fusion Electronics](../eagle/fusion.md).
 
 We draw board and placed-package silkscreen wires, arcs, rectangles, polygons
 (including their edge width) and filled or ringed circles. Names and values on

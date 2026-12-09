@@ -279,6 +279,13 @@ pub(super) fn draw(
         Ok(())
     };
     for (tag, a, v) in plain {
+        // A Dimension circle that is a board cut-out is read with the outline.
+        if tag == "circle"
+            && a.get("layer").is_some_and(|l| l == "20")
+            && crate::dimension_circle(a).is_ok()
+        {
+            continue;
+        }
         emit(tag, a, v, Point { x: 0.0, y: 0.0 }, 0.0, false, None, out)?;
     }
     for (index, el) in elements.iter().enumerate() {

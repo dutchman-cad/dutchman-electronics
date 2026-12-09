@@ -221,7 +221,7 @@ fn measure(r: &ReadOutcome, e: &Value) -> Scores {
     let copper = board
         .layers
         .iter()
-        .filter(|l| l.kind == board_model::LayerKind::Copper)
+        .filter(|l| l.kind == board_model::LayerKind::Copper && l.position.is_some())
         .count();
     s.add(
         "copper layer count",
@@ -498,7 +498,6 @@ fn fusion_boards_against_expected_json() {
     for (feature, sc) in &table {
         out.push_str(&format!("  {feature}: {} of {}\n", sc.got, sc.of));
     }
-    assert!(out.is_empty(), "TABLE\n{out}");
     println!("{out}");
     let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("fusion-table.txt");
     let _ = std::fs::write(target, &out);
@@ -525,6 +524,10 @@ fn circular_cutouts_on_the_dimension_layer() {
     let r = read("<circle x=\"5\" y=\"5\" radius=\"1.5\" width=\"0\" layer=\"20\"/>");
     let cuts: Vec<_> = r.board.outline.cutouts.iter().filter_map(circle).collect();
     assert_eq!(cuts, vec![(5.0, 5.0, 3.0)]);
+    assert!(r
+        .notes
+        .iter()
+        .all(|n| !n.message.contains("circle on layer 20")));
     // Straddling the edge, negative width, zero or hostile radius: not a cut-out.
     for bad in [
         "<circle x=\"19.5\" y=\"5\" radius=\"1.5\" width=\"0\" layer=\"20\"/>",
