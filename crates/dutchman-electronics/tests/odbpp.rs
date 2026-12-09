@@ -469,9 +469,15 @@ fn parts_reach_the_package_manifest() -> Result<()> {
     let out_dir = scratch("parts-out")?;
     let (ok, v, stderr) = read_json(&board("k10-one-resistor"), &out_dir)?;
     assert!(ok, "{stderr}");
-    let missing = v["missing_models"].as_array().expect("missing model list");
-    assert!(missing
-        .iter()
-        .any(|p| p["designator"] == "R1" && p["footprint"] == "test_R_0603"));
+    // The one resistor is placed, whichever body it ends up with (a standard 0603 body or
+    // none): the manifest counts it under exactly one model source. Without the parts step
+    // the board has no components and every count is zero.
+    let placed: u64 = v["model_sources"]
+        .as_object()
+        .ok_or("no model sources")?
+        .values()
+        .filter_map(serde_json::Value::as_u64)
+        .sum();
+    assert_eq!(placed, 1, "{v}");
     Ok(())
 }
