@@ -22,7 +22,8 @@ Designs present: f01-outline, f02-track-via (Fusion Electronics 2707.1.23).
 | Tracks (straight and arc) | 3 of 3 |
 | Track length per layer | 2 of 2 |
 | Track width classes | 2 of 2 |
-| Vias (position, drill, diameter, span) | 0 of 1 |
+| Vias (position, drill, span) | 1 of 1 |
+| Via diameter | 0 of 1 |
 | Stack thickness | 0 of 2 |
 
 Not in these designs yet, so not measured: parts and placements, holes,
@@ -32,7 +33,7 @@ design folder is added.
 
 The two gaps:
 
-- **Via diameter.** The via is saved with drill 0.3 and diameter 0.6. We raise a
+- **Via diameter** (the gap above). The via is saved with drill 0.3 and diameter 0.6. We raise a
   saved diameter that is smaller than the ring the design rules ask for
   (`rvViaOuter`, `rlMinViaOuter`), so we read 0.706 mm. We keep that rule
   because the public boards led to it; whether Fusion's own tools draw 0.6 mm

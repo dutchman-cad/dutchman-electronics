@@ -328,11 +328,7 @@ fn measure(r: &ReadOutcome, e: &Value) -> Scores {
         });
         let hit = board.copper.iter().any(|c| match c {
             CopperItem::Via {
-                at,
-                diameter,
-                drill,
-                layers,
-                ..
+                at, drill, layers, ..
             } => {
                 let copper_last = copper.saturating_sub(1);
                 let span_ok = match (span, layers) {
@@ -344,12 +340,20 @@ fn measure(r: &ReadOutcome, e: &Value) -> Scores {
                 close(at.x, f(v, "x"))
                     && close(at.y, f(v, "y"))
                     && close(*drill, f(v, "drill"))
-                    && close(*diameter, f(v, "diameter"))
                     && span_ok
             }
             _ => false,
         });
         s.add("vias", hit);
+        let ring = board.copper.iter().any(|c| match c {
+            CopperItem::Via { at, diameter, .. } => {
+                close(at.x, f(v, "x"))
+                    && close(at.y, f(v, "y"))
+                    && close(*diameter, f(v, "diameter"))
+            }
+            _ => false,
+        });
+        s.add("via diameter", ring);
     }
 
     // Holes: unplated board holes and plated pad drills, as sorted diameter lists.
