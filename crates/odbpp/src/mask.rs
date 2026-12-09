@@ -204,7 +204,7 @@ pub(super) fn read(
             unplaced = unplaced.saturating_add(1);
             continue;
         };
-        let read = parse_as(&bytes, true).map_err(|e| match e {
+        let read = parse_as(&bytes, false, true).map_err(|e| match e {
             ReadError::Invalid(s) => bad(format!("{}: {s}", layer.name)),
             other => other,
         })?;

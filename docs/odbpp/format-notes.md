@@ -276,7 +276,7 @@ layer, the thickness of each stack layer, every copper layer's features (tracks,
 round, rectangle and oval symbols, surfaces) the net names of tracks and arcs, and the tools and hits of the drill layers, and the parts (see below). We list every matrix layer, with copper
 layers (numbered from the top, outer ones given their side, with the counts of their records) and
 `EDGE.CUTS` as drawn, and the rest as left out. Everything else is a counted note: the declared
-feature records per kind of other layer (solder paste, silkscreen, documentation; the solder
+feature records per kind of other layer (solder paste, documentation; silkscreen is read from step 6 on, below; the solder
 mask is read from step 7 on, see the last section), the cadnet netlist records, the unused stack attributes, and the
 unused keys and blocks of `misc/info` and `matrix/matrix`, and the copper records not read: via pads that no drill hit matches, unknown symbols, negative polarity, arcs not `Y`, pad turns that are not a multiple of 90
 degrees, surfaces with an arc or open contour. A matrix with a layer of non-positive polarity gets a warning.
@@ -384,3 +384,61 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
   records as the mask on the same side (`k10-one-resistor/` `f.paste` and `f.mask`;
   `k10-one-bottom-resistor/` `b.paste` and `b.mask`; four each side in `k10-model-placements/`)
   and nothing in the other exports. The model has no place for paste, so it stays a counted note.
+
+## Silkscreen and text (step 6)
+
+Compared with `k10-empty-outline/` (two silkscreen layers, each `F 0`),
+`k10-silkscreen/steps/pcb/layers/f.silkscreen/features` has `F 33` and nothing else differs in the
+matrix or the other layers. Every statement names the export it was read in.
+
+- A silkscreen layer is a matrix row with `TYPE=SILK_SCREEN` and `CONTEXT=BOARD`
+  (`k10-silkscreen/matrix/matrix`: `F.SILKSCREEN` row 2, above the first copper; `B.SILKSCREEN`
+  row 10, below the last). The matrix has no side field; as for the solder mask, a silkscreen row
+  above the first copper layer is the top side and one below the last is the bottom. A part's
+  reference text is on the layer of its part's side (`k10-one-bottom-resistor/` has its
+  `.string` strokes in `b.silkscreen`, `k10-one-resistor/` in `f.silkscreen`).
+- The file is the copper layer's file (above): `UNITS=MM`, `F <n>`, symbol, attribute-name and
+  attribute-text tables, then records. The symbols are `r<d>` for a line or arc width
+  (`$0 r150.0`, `$1 r200.0` of `k10-silkscreen/`, 0.15 and 0.2 mm, the source's line and text
+  stroke widths) and, for a circle, `donut_r<outer>x<inner>`.
+- F9's numbers, in our frame (source (X, Y) is (100 + X, -(100 + Y))), against the source README:
+  - `L 105.0 -105.0 115.0 -105.0 0 P 0`: the line (5,5)-(15,5), width 0.15.
+  - `A 120.0 -105.0 123.0 -108.0 120.0 -108.0 1 P 0 Y`: the arc of radius 3 about (20,8), width
+    0.2 (`$1 r200.0`), clockwise from straight above its center to straight right of it, as in
+    copper.
+  - `P 135.0 -108.0 2 P 0 8 0.0` with `$2 donut_r4150.0x3850.0`: the circle of radius 2 about
+    (35,8), width 0.15. A circle is a ring: its middle line has radius (outer + inner) / 4 =
+    2.0 mm and its width is (outer - inner) / 2 = 0.15 mm, the source's 2 mm radius and 0.15 mm
+    width. The same symbol is the circular cutout of `EDGE.CUTS` (above).
+  - The polygon, the triangle (5,20), (12,20), (8.5,26), is not a surface: it is three `L`
+    records of width 0.15 (`L 108.50 -126.0 105.0 -120.0 0 P 0`, `L 105.0 -120.0 112.0 -120.0 0 P 0`,
+    `L 112.0 -120.0 108.50 -126.0 0 P 0`), the source's polygon, which is not filled (`(fill no)` in `k10-silkscreen.kicad_pcb`).
+  - The `.string` text HELLO is 27 `L` records of width 0.2 (`$1`).
+- Text is not stored as a text record: no `T` record, font, size, rotation or mirror appears in
+  any export (`k10-silkscreen/` and the five exports with part references hold only `L`, `A` and
+  `P` records, 140 `L`, one `A`, one `P`; no `T`, `B` or `S`). The letters are already strokes,
+  each `L` followed by `;0=<n>`: attribute 0 (`@0 .string`) with the number of an attribute text
+  (`&0 HELLO`). The strokes of U3 and U4 share one layer and one table (`k10-model-placements/`
+  `f.silkscreen`: `&0 U3`, `&1 U4`, strokes `;0=0` then `;0=1`). So a text is known by its string
+  and its strokes, not by an anchor, height or font: the strokes of HELLO span 126.892856 to
+  133.178572 in x and -122.683528 to -121.183528 in y, 1.5 mm tall, the source's text height; the
+  stroke font table `fonts/standard` is not needed and not read.
+- The four strokes of `k10-silkscreen/` that are not text (the line and the triangle) have no
+  attribute list; every text stroke has one.
+- In the neutral model each record is one graphic on a silkscreen layer, as in the IPC-2581 reader
+  (`ipc2581/tests/reader.rs`: `silk_strokes_and_mask_openings`, `silk_dictionary_and_text_extent`,
+  `measured_mask_centers_and_silk_triangle`): a line is `Graphic::Line`, an arc `Graphic::Arc`
+  counter-clockwise (start is the record's end angle), a ring pad a `Graphic::Path` of four quarter
+  arcs of the mean radius and the ring's width, a rectangle, oval or round pad a filled
+  `Graphic::Area`, a surface a `Graphic::Area` with its holes. Text strokes are lines like the
+  rest (the IPC-2581 reader also keeps text as strokes, and counts that "font and anchor
+  [are] unavailable"); the IPC-2581 reader joins a polyline's pieces into one path, we keep each
+  record, which draws the same ink.
+- The silkscreen records carry no part name; only the `.string` text does. A text stroke whose
+  string is the designator of a part placed on the same side (`k10-one-resistor/`: `&0 R1` and
+  the part `R1` on top; `k10-one-bottom-resistor/` on the bottom) is given that part as its
+  owner, as the IPC-2581 reader's text of R1 is. Any other record has no owner.
+- What is counted and not read (as a note): the strings of text strokes (their number and the
+  first five strings), a record with another polarity, an unknown symbol, an arc that is not `Y`,
+  numbers that cannot be read, a record kind that is not understood, and a silkscreen layer
+  that lies between copper layers (or in a job with fewer than two coppers), which has no side.

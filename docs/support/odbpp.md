@@ -1,6 +1,6 @@
 # ODB++ support
 
-Steps 1 to 5 of [our plan](../odbpp/plan.md). We learn the format only from our own CC0 exports
+Steps 1 to 7 of [our plan](../odbpp/plan.md). We learn the format only from our own CC0 exports
 (see [sources](../odbpp/sources.md) and [format notes](../odbpp/format-notes.md)).
 
 We recognize an ODB++ job given as a folder, or as a ZIP holding the same tree, by its
@@ -36,6 +36,14 @@ size. Through, blind and buried vias keep their copper endpoints. A via pad that
 and a hit with no pad, are counted in notes. Slots have not been measured; unrecognized drill
 records are counted in notes.
 
+`read` also reads the silkscreen of the top and bottom silkscreen layers: lines, exact arcs,
+circles (ring symbols), pads and surfaces, as drawings on the layer (the layer's side comes from its
+place above the first or below the last copper layer). The export has no text records: its letters
+are already strokes, so text is drawn as those strokes, exactly as in our IPC-2581 reader, and a note
+counts the strokes and names the first strings (for example "27 silkscreen stroke(s) spell text
+(HELLO)"). The text's font, height and anchor are not read, and a text that spells the designator of a part on its side belongs to that part, and the rest of the
+silkscreen has no owner. `layers` lists each silkscreen layer as such, with counts.
+
 We read component references, footprint names, quoted BOM values, positions, rotations
 and sides from the measured top and bottom component layers. Explicit pin-to-feature
 links assign copper pads to their components. Unlinked pads stay unowned with a count.
@@ -48,7 +56,7 @@ exports: exactly as large). A mask line, arc or surface, a mask layer between co
 a side with no mask layer (its vias' tenting is unknown) are counted in notes. Solder paste is
 counted, not read: the model has no place for it.
 
-We do not read silkscreen yet. A note counts what each other kind of
+A note counts what each other kind of
 layer declares (for example "2 solder paste feature(s) on 1 layer(s) are not read yet"), and says when
 the job's separate cadnet netlist is left out. A ZIP reads like its folder. The files are read
 with bounded sizes, line lengths and counts, and a name that could not be a folder name is

@@ -543,6 +543,50 @@ fn mask_openings_are_in_the_manifest_overlays() -> Result<()> {
 }
 
 #[test]
+fn silkscreen_and_its_text_are_in_the_manifest_overlays() -> Result<()> {
+    let out_dir = scratch("silkscreen-overlays")?;
+    // F9: a line, an arc, a circle, a triangle and the stroked text HELLO, on the top face.
+    let (ok, v, stderr) = read_json(&board("k10-silkscreen"), &out_dir)?;
+    assert!(ok, "{stderr}");
+    let (areas, bounds) = overlay_box(&v, "Silkscreen top")?;
+    assert!(areas >= 1, "{areas}");
+    // From the line's round end at x = 105 - 0.075 to the circle's outer edge at 135 + 2 + 0.075,
+    // and from the line's upper edge at y = -105 + 0.075 down to the triangle's apex.
+    assert!((bounds[0] - 104.925).abs() < 0.05, "{bounds:?}");
+    assert!((bounds[2] - 137.075).abs() < 0.05, "{bounds:?}");
+    assert!((bounds[3] + 104.925).abs() < 0.05, "{bounds:?}");
+    assert!(bounds[1] < -126.0 && bounds[1] > -126.3, "{bounds:?}");
+    // The text is kept as strokes and says so.
+    let notes = notes_of(&v);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("27 silkscreen stroke(s) spell text (HELLO)")),
+        "{notes:?}"
+    );
+    assert!(
+        !notes.iter().any(|n| n.contains("silkscreen feature(s)")),
+        "{notes:?}"
+    );
+    // The listing draws the silkscreen layers as such, with counts.
+    let folder = board("k10-silkscreen");
+    let out = command(&["layers", &folder.to_string_lossy(), "--json"])?;
+    assert!(out.status.success());
+    let l: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    let layers = l["layers"].as_array().ok_or("no layers")?;
+    assert_eq!(layers[1]["name"], "F.SILKSCREEN");
+    assert_eq!(layers[1]["drawn_as"], "silkscreen-top");
+    assert_eq!(layers[1]["side"], "top");
+    assert_eq!(layers[1]["counts"]["lines"], 31);
+    assert_eq!(layers[1]["counts"]["arcs"], 1);
+    assert_eq!(layers[1]["counts"]["pads"], 1);
+    assert_eq!(layers[9]["name"], "B.SILKSCREEN");
+    assert_eq!(layers[9]["drawn_as"], "silkscreen-bottom");
+    let _ = std::fs::remove_dir_all(&out_dir);
+    Ok(())
+}
+
+#[test]
 fn parts_reach_the_package_manifest() -> Result<()> {
     let out_dir = scratch("parts-out")?;
     let (ok, v, stderr) = read_json(&board("k10-one-resistor"), &out_dir)?;
@@ -557,5 +601,60 @@ fn parts_reach_the_package_manifest() -> Result<()> {
         .filter_map(serde_json::Value::as_u64)
         .sum();
     assert_eq!(placed, 1, "{v}");
+    Ok(())
+}
+
+/// Whether some area of the overlay called `name` is a ring about `center`: its outer boundary
+/// at `outer` and its one hole at `inner` from it, within 0.01 mm.
+fn has_ring(
+    v: &serde_json::Value,
+    name: &str,
+    center: [f64; 2],
+    outer: f64,
+    inner: f64,
+) -> Result<bool> {
+    let overlay = v["overlays"]
+        .as_array()
+        .and_then(|o| o.iter().find(|o| o["name"] == name))
+        .ok_or_else(|| format!("no overlay {name}"))?;
+    let on = |ring: &serde_json::Value, radius: f64| -> bool {
+        ring.as_array().is_some_and(|points| {
+            !points.is_empty()
+                && points.iter().all(|p| {
+                    let (x, y) = (
+                        p[0].as_f64().unwrap_or(f64::NAN),
+                        p[1].as_f64().unwrap_or(f64::NAN),
+                    );
+                    ((x - center[0]).hypot(y - center[1]) - radius).abs() < 0.01
+                })
+        })
+    };
+    Ok(overlay["areas"]
+        .as_array()
+        .ok_or("no areas")?
+        .iter()
+        .any(|a| {
+            on(&a["outer"], outer)
+                && a["holes"]
+                    .as_array()
+                    .is_some_and(|h| h.len() == 1 && h.first().is_some_and(|r| on(r, inner)))
+        }))
+}
+
+#[test]
+fn the_silkscreen_circle_is_a_ring_in_both_readers_overlays() -> Result<()> {
+    let out_dir = scratch("silk-circle")?;
+    // F9's circle: radius 2 about (135,-108), width 0.15, so a ring from 1.925 to 2.075.
+    let ipc =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../ipc2581/tests/boards/k10-silkscreen.xml");
+    for (label, path) in [("ODB++", board("k10-silkscreen")), ("IPC-2581", ipc)] {
+        let (ok, v, stderr) = read_json(&path, &out_dir)?;
+        assert!(ok, "{label}: {stderr}");
+        assert!(
+            has_ring(&v, "Silkscreen top", [135.0, -108.0], 2.075, 1.925)?,
+            "{label}: no ring in the top silkscreen overlay"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&out_dir);
     Ok(())
 }

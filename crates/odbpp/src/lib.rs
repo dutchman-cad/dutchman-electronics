@@ -13,6 +13,7 @@ mod mask;
 mod matrix;
 mod outline;
 mod parts;
+mod silk;
 mod stack;
 
 use board_model::{
@@ -189,6 +190,7 @@ impl Job {
             .map(|l| {
                 let copper = signals.iter().position(|s| s.row == l.row);
                 let outline = l.name == OUTLINE_LAYER && l.kind == "DOCUMENT";
+                let is_silk = l.kind == "SILK_SCREEN" && l.context == "BOARD";
                 let (drawn_as, side, why) = match copper {
                     Some(k) if signals.len() > 1 => (
                         DrawnAs::Copper(Some(k.saturating_add(1))),
@@ -204,6 +206,14 @@ impl Job {
                         None,
                         "its tracks, arcs, pads and saved pour fill are read",
                     ),
+                    None if is_silk => {
+                        let side = silk::side_of(self, l);
+                        (
+                            DrawnAs::Silkscreen(side),
+                            side,
+                            "its lines, arcs, rings, pads and surfaces are read; text is kept as strokes",
+                        )
+                    }
                     None if outline => (
                         DrawnAs::Outline,
                         None,
@@ -240,7 +250,7 @@ impl Job {
             .unwrap_or_default();
         let mut listing = self.layer_listing();
         for l in &mut listing {
-            if matches!(l.drawn_as, DrawnAs::Copper(_)) {
+            if matches!(l.drawn_as, DrawnAs::Copper(_) | DrawnAs::Silkscreen(_)) {
                 l.counts = copper::counts(tree, &step, &l.name).unwrap_or_default();
             }
         }
@@ -248,7 +258,7 @@ impl Job {
     }
 
     /// Reads the board: the outline, with cutouts and exact arcs, and the physical stack. What
-    /// else the job holds (parts, silkscreen, mask) is counted in the notes.
+    /// else the job holds (parts, mask) is counted in the notes.
     pub fn read(&self, tree: &dyn Tree) -> Result<ReadOutcome, ReadError> {
         let note = |severity, message: String| Note { severity, message };
         let first = self
@@ -330,6 +340,7 @@ impl Job {
         notes.extend(copper_notes);
         drills::read(tree, &step, &self.matrix, &mut board, &via_pads, &mut notes)?;
         mask::read(self, tree, &step, &mut board, &mut notes)?;
+        notes.extend(silk::read(self, tree, &step, &mut board)?);
         notes.extend(self.not_read(tree, &step, outline_layer.filter(|_| had_edges))?);
         if self.matrix.steps.len() > 1 {
             notes.push(note(
@@ -407,6 +418,7 @@ impl Job {
                 || l.kind == "SIGNAL"
                 || l.kind == "SOLDER_MASK"
                 || l.kind == "COMPONENT"
+                || (l.kind == "SILK_SCREEN" && l.context == "BOARD")
                 || outline_read.is_some_and(|o| o.row == l.row)
             {
                 continue;
