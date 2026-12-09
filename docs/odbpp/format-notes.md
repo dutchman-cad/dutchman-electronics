@@ -442,3 +442,48 @@ matrix or the other layers. Every statement names the export it was read in.
   first five strings), a record with another polarity, an unknown symbol, an arc that is not `Y`,
   numbers that cannot be read, a record kind that is not understood, and a silkscreen layer
   that lies between copper layers (or in a job with fewer than two coppers), which has no side.
+
+## Layers listing (step 8)
+
+- `layers` lists the matrix rows in matrix order (`k10-one-resistor/matrix/matrix`: 26 layers,
+  `COMP_+_TOP` first, `USER.4` last). Each row's `TYPE`, `ROW`, `CONTEXT` and `POLARITY` are
+  shown; all eleven exports have positive polarity.
+- What the reader does with each type: `SIGNAL` is copper (numbered from the top, the outer two
+  with their side), `SOLDER_MASK` is mask openings on the side its place among the copper rows
+  gives, `SILK_SCREEN` (context `BOARD`) is silkscreen, `DRILL` is plated or unplated holes
+  (plated unless every tool of its `tools` file is `NON_PLATED`: `k10-one-thru-hole-pads/` has
+  `DRILL_PLATED_F.CU-B.CU` and `DRILL_NON-PLATED_F.CU-B.CU`), and the `DOCUMENT` layer
+  `EDGE.CUTS` is the outline. `SOLDER_PASTE`, the other `DOCUMENT` layers (`F.FAB`, `USER.1`
+  and the like), `COMPONENT` (read as parts) and `DIELECTRIC` (read into the stack) are not drawn.
+- Counts are by the record letter of each `features` file (`L` lines, `A` arcs, `S` surfaces, `P`
+  pads) and, for a drill layer, its `P` hits, shown as pads. `k10-one-resistor/`: `F.CU` 2 pads,
+  `F.MASK` 2, `F.PASTE` 2, `F.SILKSCREEN` 16 lines, `F.FAB` 28 lines, `EDGE.CUTS` 4 lines; each of
+  them equals the `F <n>` line of its file. A component layer (its records are
+  in `components`, read as parts) and a dielectric have no counts.
+
+## Bodies (step 9)
+
+We looked in every file of all eleven exports for a component body, a model reference or a height:
+`matrix/matrix`, `misc/info`, `steps/pcb/stephdr`, `profile`, `eda/data`, `netlists/cadnet/netlist`,
+and for each layer `attrlist`, `features`, and for `COMP_+_TOP` and `COMP_+_BOT` also `components`.
+Nothing carries one.
+
+- `components` has only `CMP`, `PRP` and `TOP` records. `CMP` is the package index, X, Y, angle,
+  mirror, reference and footprint (`k10-model-placements/.../comp_+_top/components`:
+  `CMP 0 138.0 -125.0 270.0 N U4 test_Part ;0=0`). `PRP` names are only `Datasheet`,
+  `Description` and `Value` (21 records in all exports). `TOP` is a pin. The only attribute name
+  is `.comp_mount_type`, an index, not a length.
+- `eda/data` has `PKG` records with five numbers: pitch and the package's bounding box in X, Y
+  (`PKG R_0603 1.60 -1.834696 -1.021556 1.834697 1.021557;` in `k10-one-resistor/`), then the
+  `CT`/`OB`/`OS`/`OE`/`CE` contour and `PIN` records in the plane. The numbers are 2D; no record
+  gives a Z.
+- The attribute lists name only `.material`, `.layer_dielectric`, `.copper_weight`,
+  `.dielectric_constant`, `.loss_tangent` (the stack, step 2), `.drill`, `.pad_usage`, `.string`,
+  `.geometry`, `.smd` (features) and `.comp_mount_type`. None is a height.
+- The source board of `k10-model-placements` gives its parts a model (`(model "box.step"` with an
+  offset, a scale and a rotation), as the IPC-2581 finding says for the same board; its ODB++ export
+  has no trace of any model, offset, scale or rotation.
+
+So, as for IPC-2581, the reader gives each part no model and no height, and one note per package
+says "No 3D body available for package <name>" (`k10-model-placements/`: one note, `test_Part`).
+The command supplies bodies for it as for other formats without them.

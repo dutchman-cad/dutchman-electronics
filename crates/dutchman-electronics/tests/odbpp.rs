@@ -122,6 +122,43 @@ fn the_layers_of_a_job_folder_are_listed() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn the_listing_says_what_is_drawn_and_what_is_counted() -> Result<()> {
+    let folder = board("k10-one-thru-hole-pads");
+    let out = command(&["layers", &folder.to_string_lossy(), "--json"])?;
+    assert!(out.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    let layers = v["layers"].as_array().ok_or("no layers")?;
+    let find = |name: &str| layers.iter().find(|l| l["name"] == name).ok_or(name);
+    let mask = find("F.MASK")?;
+    assert_eq!(mask["drawn_as"], "mask-top");
+    assert_eq!(mask["side"], "top");
+    assert_eq!(mask["counts"]["pads"], 3);
+    let plated = find("DRILL_PLATED_F.CU-B.CU")?;
+    assert_eq!(plated["drawn_as"], "plated-holes");
+    assert_eq!(plated["counts"]["pads"], 2);
+    assert_eq!(
+        find("DRILL_NON-PLATED_F.CU-B.CU")?["drawn_as"],
+        "unplated-holes"
+    );
+    let silk = find("F.SILKSCREEN")?;
+    assert_eq!(silk["counts"]["lines"], 10);
+    let paste = find("F.PASTE")?;
+    assert_eq!(paste["drawn_as"], "left-out");
+    let source = paste["role_source"].as_str().ok_or("no role_source")?;
+    assert!(source.starts_with("matrix row 3, context BOARD, polarity POSITIVE;"));
+    assert!(source.contains("counted, not read"));
+    // The people-readable form says the same on one line per layer.
+    let human = text(&command(&["layers", &folder.to_string_lossy()])?);
+    let line = human
+        .lines()
+        .find(|l| l.starts_with("F.MASK"))
+        .ok_or("no F.MASK line")?;
+    assert!(line.contains("mask-top") && line.contains("SOLDER_MASK"));
+    assert!(line.contains("matrix row 4, context BOARD, polarity POSITIVE"));
+    Ok(())
+}
+
 fn read_json(path: &Path, out_dir: &Path) -> Result<(bool, serde_json::Value, String)> {
     let out = command(&[
         "read",

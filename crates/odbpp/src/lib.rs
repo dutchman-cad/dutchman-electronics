@@ -179,8 +179,9 @@ impl Job {
             .collect()
     }
 
-    /// Every matrix layer in row order. Copper layers and the outline layer are drawn as such
-    /// (their content is read from step 2 on); the rest is `LeftOut` and says why.
+    /// Every matrix layer in row order. Copper, drill, solder mask, silkscreen and outline layers
+    /// are drawn as such; the rest (solder paste, components, documents and dielectrics) is
+    /// `LeftOut`, and the layer's own words say which.
     pub fn layer_listing(&self) -> Vec<LayerListing> {
         let signals = self.signals();
         let last = signals.len().saturating_sub(1);
@@ -191,6 +192,12 @@ impl Job {
                 let copper = signals.iter().position(|s| s.row == l.row);
                 let outline = l.name == OUTLINE_LAYER && l.kind == "DOCUMENT";
                 let is_silk = l.kind == "SILK_SCREEN" && l.context == "BOARD";
+                let other = match l.kind.as_str() {
+                    "SOLDER_PASTE" => "counted, not read: the model has no paste",
+                    "COMPONENT" => "its parts are read from the component records",
+                    "DIELECTRIC" => "its thickness is read into the stack",
+                    _ => "counted, not read",
+                };
                 let (drawn_as, side, why) = match copper {
                     Some(k) if signals.len() > 1 => (
                         DrawnAs::Copper(Some(k.saturating_add(1))),
@@ -219,7 +226,20 @@ impl Job {
                         None,
                         "its edges give the board outline's exact arcs",
                     ),
-                    None => (DrawnAs::LeftOut, None, "not read yet"),
+                    None if l.kind == "DRILL" => (
+                        DrawnAs::PlatedHoles,
+                        None,
+                        "its round holes are read with their plating and span",
+                    ),
+                    None if l.kind == "SOLDER_MASK" => {
+                        let side = mask::side_of(l.row, &signals);
+                        let why = match side {
+                            Some(_) => "its pads are the mask's openings",
+                            None => "its side is unknown, so its openings are counted, not read",
+                        };
+                        (side.map_or(DrawnAs::LeftOut, DrawnAs::Mask), side, why)
+                    }
+                    None => (DrawnAs::LeftOut, None, other),
                 };
                 LayerListing {
                     name: l.name.clone(),
@@ -239,8 +259,11 @@ impl Job {
             .collect()
     }
 
-    /// Like [`Job::layer_listing`], with the counts of what each copper layer's features file
-    /// holds, read through `tree`. A layer whose file cannot be read keeps empty counts.
+    /// Like [`Job::layer_listing`], with the counts of what each layer's features file holds,
+    /// read through `tree`: tracks, arcs, pads and surfaces of copper, silkscreen, mask, paste,
+    /// documents and the outline, and the hits of a drill layer (as pads). A drill layer whose
+    /// tools are all unplated is listed as unplated holes. A layer whose file cannot be read
+    /// keeps empty counts.
     pub fn layer_listing_counted(&self, tree: &dyn Tree) -> Vec<LayerListing> {
         let step = self
             .matrix
@@ -249,10 +272,24 @@ impl Job {
             .and_then(|s| folder_name(&s.name))
             .unwrap_or_default();
         let mut listing = self.layer_listing();
-        for l in &mut listing {
-            if matches!(l.drawn_as, DrawnAs::Copper(_) | DrawnAs::Silkscreen(_)) {
-                l.counts = copper::counts(tree, &step, &l.name).unwrap_or_default();
-            }
+        for (l, m) in listing.iter_mut().zip(&self.matrix.layers) {
+            let found = match m.kind.as_str() {
+                "DRILL" => {
+                    if drills::all_unplated(tree, &step, &m.name) {
+                        l.drawn_as = DrawnAs::UnplatedHoles;
+                    }
+                    drills::counts(tree, &step, &m.name)
+                }
+                "DIELECTRIC" | "COMPONENT" => None,
+                kind => copper::counts(
+                    tree,
+                    &step,
+                    &m.name,
+                    kind == "SILK_SCREEN" || kind == "DOCUMENT",
+                    kind == "SOLDER_MASK",
+                ),
+            };
+            l.counts = found.unwrap_or_default();
         }
         listing
     }

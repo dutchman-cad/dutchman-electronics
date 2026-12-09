@@ -187,6 +187,19 @@ pub(super) fn read(
             });
         }
     }
+    // As in IPC-2581: the export carries no body or height (format notes, "Bodies"), so each
+    // package gets one note and the command supplies bodies as for other formats without them.
+    let packages: BTreeSet<&str> = board
+        .components
+        .iter()
+        .map(|c| c.footprint.as_str())
+        .collect();
+    for package in packages {
+        notes.push(Note {
+            severity: Severity::Info,
+            message: format!("No 3D body available for package {package}"),
+        });
+    }
     Ok((owners, notes))
 }
 
