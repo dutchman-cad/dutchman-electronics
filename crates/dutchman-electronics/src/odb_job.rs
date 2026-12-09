@@ -111,7 +111,9 @@ fn archive_job(
         return Ok(None);
     };
     if archive.total > archive.entries.len() {
-        return Err(format!("the archive holds more than {MAX_ZIP_ENTRIES} entries"));
+        return Err(format!(
+            "the archive holds more than {MAX_ZIP_ENTRIES} entries"
+        ));
     }
     let names = archive
         .entries
@@ -440,10 +442,7 @@ mod tests {
     #[test]
     fn a_hostile_tar_holds_no_job() {
         for name in ["../matrix/matrix", "/matrix/matrix"] {
-            let bytes = crate::tar::tests::tar(&[
-                ("misc/info", INFO, b'0'),
-                (name, MATRIX, b'0'),
-            ]);
+            let bytes = crate::tar::tests::tar(&[("misc/info", INFO, b'0'), (name, MATRIX, b'0')]);
             assert_eq!(archive_holds_job(&bytes), Ok(false), "{name}");
             assert!(from_archive(&bytes).is_err(), "{name}");
         }
@@ -458,10 +457,8 @@ mod tests {
         let cut = tgz.get(..tgz.len() / 2).unwrap_or_default();
         assert_eq!(archive_holds_job(cut), Ok(false));
         assert!(from_archive(cut).is_err());
-        let link = crate::tar::tests::tar(&[
-            ("misc/info", INFO, b'0'),
-            ("matrix/matrix", MATRIX, b'2'),
-        ]);
+        let link =
+            crate::tar::tests::tar(&[("misc/info", INFO, b'0'), ("matrix/matrix", MATRIX, b'2')]);
         assert_eq!(archive_holds_job(&link), Ok(false));
     }
 }

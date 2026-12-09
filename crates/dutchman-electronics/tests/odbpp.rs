@@ -723,7 +723,12 @@ fn a_tar_or_tgz_of_a_whole_job_reads_like_its_folder() -> Result<()> {
         let (ok, folder, stderr) = read_json(&board(job), &dir.join(format!("out-{job}")))?;
         assert!(ok, "{stderr}");
         let want_step = std::fs::read(dir.join(format!("out-{job}")).join("board.step"))?;
-        for (ext, prefix) in [("tar", ""), ("tgz", ""), ("tar.gz", "job/"), ("tar", "job/")] {
+        for (ext, prefix) in [
+            ("tar", ""),
+            ("tgz", ""),
+            ("tar.gz", "job/"),
+            ("tar", "job/"),
+        ] {
             let tar = archive_of(&job_files(job, prefix)?)?;
             let bytes = if ext == "tar" { tar } else { gzip(&tar)? };
             let file = format!("{job}-{}.{ext}", prefix.trim_end_matches('/'));
@@ -742,7 +747,11 @@ fn a_tar_or_tgz_of_a_whole_job_reads_like_its_folder() -> Result<()> {
             assert_eq!(v["notes"], folder["notes"], "{file}");
             assert_eq!(v["name"], folder["name"], "{file}");
             assert_eq!(v["source"]["format"], "odbpp", "{file}");
-            assert_eq!(std::fs::read(out_dir.join("board.step"))?, want_step, "{file}");
+            assert_eq!(
+                std::fs::read(out_dir.join("board.step"))?,
+                want_step,
+                "{file}"
+            );
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
