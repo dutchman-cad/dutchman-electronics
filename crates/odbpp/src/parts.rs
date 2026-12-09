@@ -165,9 +165,7 @@ pub(super) fn read(
                     if s.starts_with('#')
                         || s.starts_with('@')
                         || matches!(s, "HDR" | "UNITS=MM" | "NET" | "FID") =>
-                {
-                    ()
-                }
+                {}
                 _ => dropped = dropped.saturating_add(1),
             }
         }

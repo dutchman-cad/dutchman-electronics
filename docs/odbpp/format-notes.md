@@ -268,19 +268,50 @@ model's region has no net, so none is kept.
 - Tracks and arcs take the net of the `FID C` that names them; the pads, regions and vias of the model have no net field
   (for pads the part and pin of `SNT TOP` come with step 5).
 
-## What steps 1 to 3 read and leave out
+## What steps 1 to 4 read and leave out
 
 We read the units and version, the program names, the step name, every layer's row, context,
 type, name and polarity (with dielectric type and drill span), the profile, the `EDGE.CUTS`
 layer, the thickness of each stack layer, every copper layer's features (tracks, arcs, pads of
-round, rectangle and oval symbols, surfaces) and the net names of tracks and arcs. We list every matrix layer, with copper
+round, rectangle and oval symbols, surfaces) the net names of tracks and arcs, and the tools and hits of the drill layers, and the parts (see below). We list every matrix layer, with copper
 layers (numbered from the top, outer ones given their side, with the counts of their records) and
 `EDGE.CUTS` as drawn, and the rest as left out. Everything else is a counted note: the declared
-feature records per kind of other layer (solder mask, solder paste, silkscreen, component, drill,
-documentation), the `eda/data` and netlist files that exist, the unused stack attributes, and the
-unused keys and blocks of `misc/info` and `matrix/matrix`, and the copper records not read: via pads (drill
-layers), unknown symbols, negative polarity, arcs not `Y`, pad turns that are not a multiple of 90
+feature records per kind of other layer (solder mask, solder paste, silkscreen,
+documentation), the cadnet netlist records, the unused stack attributes, and the
+unused keys and blocks of `misc/info` and `matrix/matrix`, and the copper records not read: via pads that no drill hit matches, unknown symbols, negative polarity, arcs not `Y`, pad turns that are not a multiple of 90
 degrees, surfaces with an arc or open contour. A matrix with a layer of non-positive polarity gets a warning.
+
+## Drills (step 4)
+
+- Compared with `k10-empty-outline/matrix/matrix` (no drill row),
+  `k10-one-track-arc-via/matrix/matrix` adds a `TYPE=DRILL` row with
+  `START_NAME=F.CU`, `END_NAME=B.CU`. Its `steps/pcb/layers/drill_plated_f.cu-b.cu/features`
+  has `$0 r400.0` and a positive pad at (140,-120), matching the source's 0.4 mm drill.
+- That layer's `tools` has a `TOOLS` block with `NUM=1`, `TYPE=VIA`, `TYPE2=STANDARD`,
+  zero tolerances, empty BIT, and equal `FINISH_SIZE=0.40`, `DRILL_SIZE=0.40`.
+  We match round symbol diameter (in thousandths of mm) to a unique finished tool size;
+  we do not infer a symbol-to-tool index relationship. We use finished sizes, which equal
+  the hole diameters our IPC-2581 reader reads for these boards; unequal sizes are unmeasured and refused.
+- `k10-via-tenting-spans/matrix/matrix` and `steps/pcb/layers/drill_plated_*/features`
+  separate five through hits (x=105 through 125, y=-115), one F.CU–IN1.CU hit at x=130,
+  and one IN1.CU–IN2.CU hit at x=135. All three `tools` files use VIA and 0.40 mm.
+- `k10-one-thru-hole-pads/steps/pcb/layers/drill_plated_f.cu-b.cu/{features,tools}`
+  pairs round symbols 1000 and 800 with PLATED tools of 1.0 and 0.80 mm, at (120,-115)
+  and (125,-115). The neighboring `drill_non-plated_f.cu-b.cu/{features,tools}` uses
+  NON_PLATED, 2.0 mm, at (130,-115). Their matrix rows both span F.CU–B.CU.
+- In those features, `@0 .drill` and hit suffixes `;0=0`, `;0=1`, `;0=2` correlate with
+  plated, nonplated and via tools respectively. We use tool types for classification.
+  Via files also carry `.geometry` strings; we do not infer copper pad dimensions from them.
+  Drill layer `attrlist` files are empty. No slots were observed in these fixtures.
+- In the neutral model a hit becomes a hole in the copper pads at its position (within 0.001 mm,
+  on every copper layer that has such a pad), as our IPC-2581 reader gives it: in
+  `k10-one-thru-hole-pads`, the signal layers `f.cu` and `b.cu` each hold the round 1.8 mm pad at
+  (120,-115) and the oval 2.0 x 1.4 mm pad at (125,-115), and the 1.0 and 0.80 mm plated hits sit
+  at those centers. The 2.0 mm non-plated hit at (130,-115) has no pad on any signal layer; it
+  is a round pad of its own size on the first copper layer. A via hit takes its ring from the
+  round `.pad_usage` 1 pad at the same position (`r800.0` in `k10-one-track-arc-via`, at
+  (140,-120), on `f.cu` and `b.cu`). Tenting remains unknown. Unsupported drill feature records,
+  via pads with no hit and hits with no pad receive counted notes.
 
 ## Parts (step 5)
 

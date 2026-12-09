@@ -2,8 +2,9 @@
 //! net names of `eda/data`. See docs/odbpp/format-notes.md for what each record and symbol means
 //! and the export it was read in.
 //!
-//! A pad that the file marks as a via's (`.pad_usage` of 1) is counted, not drawn: the via, with
-//! its drill and span, comes from the drill layers.
+//! A pad that the file marks as a via's (`.pad_usage` of 1) is not drawn: the via, with its drill
+//! and span, comes from the drill layers, which take the ring diameter from the round via pads
+//! handed back as [`Vias`].
 use super::*;
 use board_model::{Contour, CopperItem, LayerCounts, LayerKind, PadShape, Point, Segment};
 use outline::number;
@@ -99,6 +100,17 @@ pub(super) struct Layer {
     symbols: BTreeSet<String>,
     /// Pads not marked `.smd`.
     unmarked: usize,
+    /// The round pads marked as a via's, with their diameters.
+    via_pads: Vec<(Point, f64)>,
+}
+
+/// The via pads of every copper layer, for the drill layers to match their hits to.
+#[derive(Debug, Default)]
+pub(super) struct Vias {
+    /// Every via pad the file holds, round or not.
+    pub total: usize,
+    /// The round ones: layer index, center and diameter.
+    pub round: Vec<(usize, Point, f64)>,
 }
 
 impl Layer {
@@ -383,7 +395,10 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Layer, ReadError> {
                 if !positive(3) {
                     out.lose(NEGATIVE);
                 } else if usage == Some(USAGE_VIA) {
-                    // The via comes with the drill layers.
+                    // The via comes with the drill layers; a round pad gives its ring.
+                    if let (Some(at), Some(Some(Symbol::Round(d)))) = (at, named(2)) {
+                        out.via_pads.push((at, d));
+                    }
                 } else if usage.is_some_and(|u| u != USAGE_PART) {
                     out.lose(USAGE);
                 } else if let (Some(at), Some(meaning), Some(angle)) = (at, named(2), num(6)) {
@@ -564,8 +579,9 @@ pub(super) fn read(
     step: &str,
     board: &mut Board,
     owners: &parts::Owners,
-) -> Result<Vec<Note>, ReadError> {
+) -> Result<(Vec<Note>, Vias), ReadError> {
     let mut notes = Vec::new();
+    let mut via_pads = Vias::default();
     let nets = match tree.file(&format!("steps/{step}/eda/data"), MAX_FEATURE_BYTES) {
         Ok(Some(bytes)) => parse_nets(&bytes).unwrap_or_else(|e| {
             notes.push(note(
@@ -585,7 +601,7 @@ pub(super) fn read(
     };
     let mut lost: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut symbols: BTreeSet<String> = BTreeSet::new();
-    let (mut vias, mut unmarked, mut unplaced) = (0usize, 0usize, 0usize);
+    let (mut unmarked, mut unplaced) = (0usize, 0usize);
     for signal in job.signals() {
         let Some(path) = layer_path(step, &signal.name, "features") else {
             continue;
@@ -669,7 +685,10 @@ pub(super) fn read(
             *e = e.saturating_add(n);
         }
         symbols.extend(layer.symbols);
-        vias = vias.saturating_add(layer.counts.vias);
+        via_pads.total = via_pads.total.saturating_add(layer.counts.vias);
+        for (at, d) in layer.via_pads {
+            via_pads.round.push((index, at, d));
+        }
         unmarked = unmarked.saturating_add(layer.unmarked);
     }
     if unplaced > 0 {
@@ -697,15 +716,6 @@ pub(super) fn read(
             format!("ODB++: {n} copper record(s) are not read: {why}{shown}"),
         ));
     }
-    if vias > 0 {
-        notes.push(note(
-            Severity::Dropped,
-            format!(
-                "ODB++: {vias} via pad(s) on copper layers are not read yet: a via takes its \
-                 drill and span from the drill layers"
-            ),
-        ));
-    }
     if unmarked > 0 {
         notes.push(note(
             Severity::Info,
@@ -726,5 +736,5 @@ pub(super) fn read(
             format!("ODB++: {unowned} copper pads have no established component ownership"),
         ));
     }
-    Ok(notes)
+    Ok((notes, via_pads))
 }
