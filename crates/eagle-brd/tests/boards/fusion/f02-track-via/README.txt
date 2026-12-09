@@ -8,7 +8,7 @@ Units: mm and degrees. Values are computed from the design table.
 Board outline: 50 x 30, area 1489.497787 mm2
   arc: center (46, 26) radius 4, 0 to 90 deg
   cut-out: center (44, 8) diameter 3
-Copper layers: 2, stack thickness 1.6 mm (nominal, not set by rules)
+Copper layers: 2, stack thickness 1.57 mm (1.5 mm core plus 0.035 mm copper on each side; not set by rules)
 Parts: 0
 Nets: 1 SIG
 Tracks: 3; length per layer: Bottom 12, Top 18.283185; width classes: 0.25, 0.4
@@ -22,6 +22,6 @@ The XML export may drop (to confirm in Fusion):
   - Fusion-only data: cloud library links, manufacturing settings
 
 Made in Fusion Electronics 2707.1.23 (2026-12-09): the .scr ran with no failed command; the files are
-f02-track-via.brd (Eagle XML board, Fusion's own export) and f02-track-via.step (Fusion's 3D PCB export). No schematic:
+f02-track-via.brd (Eagle XML board, Fusion's own export); its 3D PCB export is added once it is re-exported. No schematic:
 this design has none. Checked against expected.json: outline,
 corner arc, 3 mm cut-out (a layer-20 circle in the XML), the three tracks (Top 18.283185, Bottom 12.0) and the via all match.

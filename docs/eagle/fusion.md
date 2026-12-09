@@ -24,24 +24,20 @@ Designs present: f01-outline, f02-track-via (Fusion Electronics 2707.1.23).
 | Track width classes | 2 of 2 |
 | Vias (position, drill, span) | 1 of 1 |
 | Via diameter | 0 of 1 |
-| Stack thickness | 0 of 2 |
+| Stack thickness | 2 of 2 |
 
 Not in these designs yet, so not measured: parts and placements, holes,
 polygons, copper text, four-layer stacks, blind and buried vias, a custom part
 with a 3D package, a schematic and design rules. Each is measured when its
 design folder is added.
 
-The two gaps:
+The gap:
 
 - **Via diameter** (the gap above). The via is saved with drill 0.3 and diameter 0.6. We raise a
   saved diameter that is smaller than the ring the design rules ask for
-  (`rvViaOuter`, `rlMinViaOuter`), so we read 0.706 mm. We keep that rule
-  because the public boards led to it; whether Fusion's own tools draw 0.6 mm
-  here is not settled by these files.
-- **Stack thickness.** The designs list 1.6 mm as nominal. The saved design
-  rules (`mtCopper`, `mtIsolate`, layer setup `(1*16)`) add up to 1.57 mm (two
-  35 micron copper layers and a 1.5 mm core), which is what we read. The files
-  do not say 1.6 mm anywhere.
+  (`rvViaOuter`, `rlMinViaOuter`), so we read 0.706 mm. Fusion's own 3D
+  export of this design draws the via ring at 0.60 mm, so we are checking this
+  rule against more designs.
 
 ## What the XML export carries
 
@@ -62,7 +58,7 @@ From the two exports:
 
 ## What the 3D export carries
 
-Fusion's own `.step` export of the same design holds products named Board,
+Fusion's own `.step` export of `f01-outline` holds products named Board,
 Packages, 1-copper, 64-copper, 1-soldermask and 64-soldermask: the board solid
 and the copper and mask layers as separate parts. The `.brd` itself has no
 link to it. We do not read these STEP files with `eagle-brd`; they are kept as
