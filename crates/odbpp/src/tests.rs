@@ -474,7 +474,15 @@ fn names_that_could_not_be_folders_are_never_opened() {
 
 #[test]
 fn layers_with_content_are_counted_in_notes() {
-    let (job, mut t) = good();
+    let matrix = format!(
+        "{STACK_MATRIX}LAYER {{\nROW=7\nCONTEXT=BOARD\nTYPE=SOLDER_PASTE\nNAME=F.PASTE\nPOLARITY=POSITIVE\n}}\n\
+LAYER {{\nROW=8\nCONTEXT=BOARD\nTYPE=SILK_SCREEN\nNAME=F.SILK\nPOLARITY=POSITIVE\n}}\n"
+    );
+    let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
+    t.0.insert(
+        "steps/pcb/layers/f.paste/features".into(),
+        b"UNITS=MM\n#\nF 2\n#\n".to_vec(),
+    );
     t.0.insert(
         "steps/pcb/layers/f.mask/features".into(),
         b"UNITS=MM\n#\nF 3\n#\nL 0 0 1 1 0 P 0\n".to_vec(),
@@ -485,10 +493,17 @@ fn layers_with_content_are_counted_in_notes() {
     );
     t.0.insert("steps/pcb/eda/data".into(), b"x".to_vec());
     let notes = notes_of(&job, &t);
+    // The mask is read now: its one line is counted by the mask step, not by the declared count.
     assert!(
         notes
             .iter()
-            .any(|n| n == "Dropped: ODB++: 3 solder mask feature(s) on 1 layer(s) are not read yet"),
+            .any(|n| n.starts_with("Dropped: ODB++: 1 solder mask record(s) are not read")),
+        "{notes:?}"
+    );
+    assert!(
+        notes.iter().any(
+            |n| n == "Dropped: ODB++: 2 solder paste feature(s) on 1 layer(s) are not read yet"
+        ),
         "{notes:?}"
     );
     assert!(!notes

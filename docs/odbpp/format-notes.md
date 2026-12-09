@@ -276,8 +276,8 @@ layer, the thickness of each stack layer, every copper layer's features (tracks,
 round, rectangle and oval symbols, surfaces) the net names of tracks and arcs, and the tools and hits of the drill layers, and the parts (see below). We list every matrix layer, with copper
 layers (numbered from the top, outer ones given their side, with the counts of their records) and
 `EDGE.CUTS` as drawn, and the rest as left out. Everything else is a counted note: the declared
-feature records per kind of other layer (solder mask, solder paste, silkscreen,
-documentation), the cadnet netlist records, the unused stack attributes, and the
+feature records per kind of other layer (solder paste, silkscreen, documentation; the solder
+mask is read from step 7 on, see the last section), the cadnet netlist records, the unused stack attributes, and the
 unused keys and blocks of `misc/info` and `matrix/matrix`, and the copper records not read: via pads that no drill hit matches, unknown symbols, negative polarity, arcs not `Y`, pad turns that are not a multiple of 90
 degrees, surfaces with an arc or open contour. A matrix with a layer of non-positive polarity gets a warning.
 
@@ -343,3 +343,44 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
   package and pin planar contours. We count these as unread geometry; no 3D body
   or body height has been established. Pads without established links remain
   unowned and are counted in a note.
+
+## Solder mask and via tenting (step 7)
+
+- Mask layers are the matrix rows of `TYPE=SOLDER_MASK` (`F.MASK`, `B.MASK`; all eleven exports have
+  both). The matrix has no side field, so the side is by position: before the first copper row is
+  the top, after the last is the bottom (`k10-via-tenting-spans/matrix/matrix`: `F.MASK` row 4
+  before `F.CU`, `B.MASK` after `B.CU`). A mask layer between copper rows, or with no file, is
+  not read and is counted.
+- A mask layer is a `features` file like a copper layer's (`UNITS=MM`, `F <n>`, symbol and
+  attribute tables), whose records are positive pads, `P <x> <y> <sym> P 0 <o> <angle>`, with the
+  symbols and orientation words of copper (`k10-one-resistor/steps/pcb/layers/f.mask/features`:
+  `rect900.0x950.0` at (124.20,-115.0) and (125.80,-115.0), orientation `8`; `k10-one-thru-hole-pads/`
+  `f.mask`: `r2000.0`, `r1800.0`, `oval2000.0x1400.0`). A pad there is an opening of the mask: it
+  is the place where the mask is absent. A line, arc or surface on a mask layer is in no export,
+  so what it means is not established; they are counted, not read, as are the other records
+  copper does not read (negative polarity, unknown symbols, turns that are not a multiple of 90).
+- A via's pad on the mask (`@0 .pad_usage`, `;0=1`, `&0 VIA_ROUNDD800000`) is an opening
+  like any other pad (`k10-via-tenting-spans/steps/pcb/layers/f.mask/features`: `r800.0` at
+  (115,-115) and (125,-115)). Mask layers have no other attribute we use.
+- Compared with `k10-one-track-arc-via/` (both mask layers `F 0`, the via is covered on both sides
+  in its README), `k10-via-tenting-spans/` has openings: top at x = 115 and 125, bottom at 115
+  and 120 (all y = -115, round 0.8). Those are the vias at KiCad X = 15 and 25 (top), 15 and 20
+  (bottom). The seven vias (x = 105 to 135 in this frame) are therefore tented on [both, both,
+  neither, top, bottom, both, both], the README's list and the IPC-2581 reader's. A via with no
+  opening on a side whose mask layer exists is tented there, including the blind (x = 130) and
+  buried (x = 135) vias, whose README says the board default (both) applies. A side with no mask
+  layer leaves the tenting unknown (`None`).
+- Opening against copper (the expansion): in `k10-one-resistor/` the two mask rectangles
+  are 0.9 x 0.95 like the copper pads (and like the paste records, which are the same two pads);
+  in `k10-one-thru-hole-pads/` the six openings are 1.8, 2.0 x 1.4 and 2.0 like the pads and the
+  unplated hole's pad; in `k10-via-tenting-spans/` the four are 0.8 like the via rings. So the mask
+  is as large as the copper: expansion 0.000 mm in all three, within 0.001 mm. We keep
+  the openings as drawn (the pads' and vias' own `tented` and `mask_expansion` stay `None`, as in
+  the IPC-2581 reader), and, when every opening that sits on copper is larger by the same amount,
+  set the board's expansion to it (0.0 here; without it the command would grow each pad's opening
+  by its 0.1 default on top of the drawn one: measured in the manifest overlays of
+  `k10-one-resistor/`). A note gives the measured difference for each export.
+- Solder paste layers (`F.PASTE`, `B.PASTE`) hold, in the exports with SMD parts, the same pad
+  records as the mask on the same side (`k10-one-resistor/` `f.paste` and `f.mask`;
+  `k10-one-bottom-resistor/` `b.paste` and `b.mask`; four each side in `k10-model-placements/`)
+  and nothing in the other exports. The model has no place for paste, so it stays a counted note.

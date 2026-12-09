@@ -41,8 +41,15 @@ and sides from the measured top and bottom component layers. Explicit pin-to-fea
 links assign copper pads to their components. Unlinked pads stay unowned with a count.
 Package contours are counted as unread; no 3D body or height has been established.
 
-We do not read silkscreen or mask yet. A note counts what each other kind of
-layer declares (for example "3 solder mask feature(s) on 1 layer(s) are not read yet"), and says when
+We read the solder mask layers' pads as the mask's openings, kept as drawn (the board's expansion rule is set to the measured one when it is the same everywhere; none is
+added otherwise), and tent a via on each side where no opening lies at its center. A note gives the
+number of openings per side and how much larger each is than the copper pad or via under it (our
+exports: exactly as large). A mask line, arc or surface, a mask layer between copper layers, and
+a side with no mask layer (its vias' tenting is unknown) are counted in notes. Solder paste is
+counted, not read: the model has no place for it.
+
+We do not read silkscreen yet. A note counts what each other kind of
+layer declares (for example "2 solder paste feature(s) on 1 layer(s) are not read yet"), and says when
 the job's separate cadnet netlist is left out. A ZIP reads like its folder. The files are read
 with bounded sizes, line lengths and counts, and a name that could not be a folder name is
 never opened. This coverage is established from our eleven exports, not from general ODB++

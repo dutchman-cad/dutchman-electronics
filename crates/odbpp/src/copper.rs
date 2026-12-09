@@ -63,7 +63,7 @@ fn symbol(name: &str) -> Option<Symbol> {
 
 /// One thing read from a layer, in file order.
 #[derive(Debug)]
-enum Shape {
+pub(super) enum Shape {
     Track {
         from: Point,
         to: Point,
@@ -93,11 +93,11 @@ enum Shape {
 pub(super) struct Layer {
     /// Each shape with the position of its record among the layer's feature records, counted from
     /// 0: the number `eda/data` names it by.
-    found: Vec<(usize, Shape)>,
+    pub found: Vec<(usize, Shape)>,
     /// What the file holds, by kind of record, whether or not we read it.
     pub counts: LayerCounts,
-    lost: BTreeMap<&'static str, usize>,
-    symbols: BTreeSet<String>,
+    pub lost: BTreeMap<&'static str, usize>,
+    pub symbols: BTreeSet<String>,
     /// Pads not marked `.smd`.
     unmarked: usize,
     /// The round pads marked as a via's, with their diameters.
@@ -218,8 +218,14 @@ fn turned(orient: &str, angle: f64) -> Option<f64> {
     })
 }
 
-/// Reads one layer's features file.
+/// Reads one copper layer's features file.
 pub(super) fn parse(bytes: &[u8]) -> Result<Layer, ReadError> {
+    parse_as(bytes, false)
+}
+
+/// Reads one layer's features file. With `mask` a pad marked as a via's is an ordinary pad (a
+/// solder mask opens over a via like over any pad) instead of being handed to the drill layers.
+pub(super) fn parse_as(bytes: &[u8], mask: bool) -> Result<Layer, ReadError> {
     let all = text_lines(bytes, MAX_FEATURE_BYTES, "a copper layer")?;
     let mut out = Layer::default();
     let mut symbols: BTreeMap<usize, Option<Symbol>> = BTreeMap::new();
@@ -385,9 +391,11 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Layer, ReadError> {
                 let usage = usage_at
                     .and_then(|a| attribute(&words, a))
                     .map(|v| v.unwrap_or(-1));
+                let via = usage == Some(USAGE_VIA);
+                let usage = if mask && via { Some(USAGE_PART) } else { usage };
                 let marked_smd = smd_at.is_some_and(|a| attribute(&words, a).is_some());
                 let at = point(rest.first(), rest.get(1));
-                if usage == Some(USAGE_VIA) {
+                if via {
                     out.counts.vias = out.counts.vias.saturating_add(1);
                 } else {
                     out.counts.pads = out.counts.pads.saturating_add(1);
