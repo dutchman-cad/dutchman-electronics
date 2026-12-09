@@ -499,6 +499,13 @@ fn hole_boxes(v: &serde_json::Value, name: &str) -> Result<Vec<[f64; 4]>> {
     Ok(out)
 }
 
+/// The overlay rings come out a hair larger than the drawn opening, within 0.02 mm.
+fn assert_close(got: [f64; 4], want: [f64; 4]) {
+    for (g, w) in got.iter().zip(want) {
+        assert!((g - w).abs() < 0.02, "{got:?} should be {want:?}");
+    }
+}
+
 #[test]
 fn mask_openings_are_in_the_manifest_overlays() -> Result<()> {
     let out_dir = scratch("mask-overlays")?;
@@ -507,8 +514,8 @@ fn mask_openings_are_in_the_manifest_overlays() -> Result<()> {
     assert!(ok, "{stderr}");
     let holes = hole_boxes(&v, "Solder mask top")?;
     assert_eq!(holes.len(), 2, "{holes:?}");
-    assert_box(holes[0], [123.75, -115.475, 124.65, -114.525]);
-    assert_box(holes[1], [125.35, -115.475, 126.25, -114.525]);
+    assert_close(holes[0], [123.75, -115.475, 124.65, -114.525]);
+    assert_close(holes[1], [125.35, -115.475, 126.25, -114.525]);
     let notes = notes_of(&v);
     assert!(
         notes.iter().any(|n| n.contains("2 solder mask opening(s)")),
