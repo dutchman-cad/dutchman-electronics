@@ -15,6 +15,8 @@
 //! Altium overlay precision changes 46 manifests across 16 fixtures: finer circle chords,
 //! retained rim tangent points, grown octagon openings and retained split ink. Only overlay
 //! rings, arc annotations, area lists and obsolete sliver notes change; STEP files stay identical.
+//! The serial comma in the standard-body notes ("R3, R2, and R1"; two names "R2 and R1")
+//! changes 15 manifests: only `/notes/<n>/message` strings differ; STEP files stay identical.
 //! We derive every intended frozen hash change field by field before updating the hashes.
 //! Save dumps from the old revision and the changed revision into separate, empty directories:
 //! ```sh
