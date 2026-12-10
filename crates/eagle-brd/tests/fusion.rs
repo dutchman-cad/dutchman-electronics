@@ -30,11 +30,25 @@ const MUST_PASS: &[&str] = &[
     "outline arcs",
     "cut-outs",
     "copper layer count",
+    "stack thickness",
     "nets",
     "tracks",
     "track lengths",
     "track widths",
     "vias",
+    "part count",
+    "parts",
+    "part values",
+    "part packages",
+    "part positions",
+    "part rotations",
+    "part sides",
+    "pads per part",
+    "pad positions",
+    "pad sizes and shapes",
+    "pad sides",
+    "unplated holes",
+    "polygon pours noted",
 ];
 
 fn dir() -> PathBuf {
@@ -543,9 +557,19 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
 
     // Nets (named by the copper that carries them).
     let nets: Vec<&String> = board.copper.iter().filter_map(net_of).collect();
+    // A net that only a polygon pour carries has no copper item to name it: the model's
+    // Region holds no net.
+    let pour_nets: Vec<&str> = list(e, &["polygons", "list"])
+        .iter()
+        .filter_map(|p| p.get("net").and_then(Value::as_str))
+        .collect();
     for n in list(e, &["nets", "names"]) {
         let name = n.as_str().unwrap_or("");
-        s.add("nets", nets.iter().any(|x| x.as_str() == name));
+        if pour_nets.contains(&name) {
+            s.add("pour net names", false);
+        } else {
+            s.add("nets", nets.iter().any(|x| x.as_str() == name));
+        }
     }
 
     // Tracks.
