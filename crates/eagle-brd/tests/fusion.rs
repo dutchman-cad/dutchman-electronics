@@ -815,6 +815,7 @@ fn fusion_boards_against_expected_json() {
         "features that must pass fell short:\n{}",
         failures.join("\n")
     );
+    panic!("TEMP table:\n{out}");
 }
 
 #[test]
