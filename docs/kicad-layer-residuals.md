@@ -5,7 +5,7 @@ embedded-font correction. The later [expanded comparison](kicad-copper-rims.md#c
 adds six dimensions-and-tables failures, for **337 PASS / 11 FAIL over 348 rows**.
 Historical raw rim counts below precede projected copper-edge counting.
 
-We retain the failures below under the unchanged comparison limits. We summarize the layer comparison in [our layer measurements](kicad-layer-comparison.md). Distances include hole boundaries; coordinates use millimeters, X right and Y up. These measurements do not waive the remaining differences.
+We retain the failures below under the unchanged comparison limits. We summarize the layer comparison in [our layer measurements](kicad-layer-comparison.md). Distances include hole boundaries; coordinates use millimeters, X right, and Y up. These measurements do not waive the remaining differences.
 
 | Board | Layer | Hausdorff mm | Net area difference % | Worst direction | Worst reference/package boundary points |
 |---|---|---:|---:|---|---|
@@ -28,7 +28,7 @@ k10-one-thru-hole-pads, k10-pad-shapes-turned bottom, k10-silkscreen,
 k10-zone-thermal, model-placements (both sides), pad-arcs bottom,
 pad-shapes-turned bottom, silkscreen, text-plain (both sides) and
 text-sweep-plain. The bottom silkscreen of k10-copper-shapes, k10-oval-drills,
-k10-footprint-zone and k10-mask-shapes held one footprint Reference at 150 on
+k10-footprint-zone, and k10-mask-shapes held one footprint Reference at 150 on
 a flipped footprint; with footprint texts turned upright as KiCad draws them
 ([text metrics](kicad-text-metrics.md), "Footprint texts read upright") they
 pass too. Knockout texts go through the same writer after their raw stroke ink
@@ -45,7 +45,7 @@ justification") fixed text-justify top. Before the embedded-font follow-up, this
 
 The remaining silkscreen text rows have these causes:
 
-- **KiCad's union vertices** (text-strings top, k10-text-vars top and
+- **KiCad's union vertices** (text-strings top, k10-text-vars top, and
   bottom). Started from KiCad's own polygon, the rules reproduce every STEP
   edge of the rings at these worst points, so the difference is in our united
   stroke outline. Each worst point is on the same small closed glyph, 0.34 mm
@@ -71,7 +71,7 @@ adaptive quadratic sampling. Its worst boundary difference falls from
 to 0.117895%. The full comparison is 337 PASS / 5 FAIL over 342 rows, without losing a
 passing row. We record the derivation and the unresolved stricter probe target in the [font sweep](kicad-embedded-font-probes.md).
 
-The two copper rows, pad-arcs top and k10-text-vars top, come from KiCad's STEP export fitting its own polygons back into circles: on pad-arcs it replaces the top rings' 1.35 mm outer edge with a smaller, off-center circle (its solder mask keeps the whole ring), and on k10-text-vars it joins the straight strokes of a "u" into one 0.433996 mm circle. [The ring probes](kicad-ring-fit-probes.md) isolate the first and record the second. Our [copper writer measurements](kicad-copper-outline.md) show that the silkscreen rules reproduce the text circle but cannot reproduce the pad rings: copper STEP retains a seam vertex that the silkscreen chord pass removes. We keep production copper unchanged until a measured rule preserves the passing rows.
+The two copper rows (pad-arcs top and k10-text-vars top) come from KiCad's STEP export fitting its own polygons back into circles: on pad-arcs it replaces the top rings' 1.35 mm outer edge with a smaller, off-center circle (its solder mask keeps the whole ring), and on k10-text-vars it joins the straight strokes of a "u" into one 0.433996 mm circle. [The ring probes](kicad-ring-fit-probes.md) isolate the first and record the second. Our [copper writer measurements](kicad-copper-outline.md) show that the silkscreen rules reproduce the text circle but cannot reproduce the pad rings: copper STEP retains a seam vertex that the silkscreen chord pass removes. We keep production copper unchanged until a measured rule preserves the passing rows.
 
 We still see custom-pad ring fragments, offset fits, and outer pad rims counted
 at two package heights. See [the geometry measurements](kicad-padstack-zone.md),
@@ -120,7 +120,7 @@ Three bottom-ink rows still differ: k10-model-placements has 17 reference
 circles / 18 annotations, k10-text-vars has 266 / 267, and k10-all-features
 has 92 / 90. These now retain their generated circles; their residuals are
 in outline unions and fitted glyph curves, rather than worker capture.
-The 12 other ink rows, 29 copper rows and three mask rows retain their
+The 12 other ink rows, 29 copper rows, and three mask rows retain their
 baseline status. We preserve valid pad rims at both heights and the file's
 primitive circles instead of imitating the documented polygon refits.
 
@@ -144,7 +144,7 @@ polygon and offset refits, union vertices, and font-outline differences.
 After the embedded-font follow-up, the full comparison is
 **337 PASS / 5 FAIL over 342 rows**, with no passing row lost. The
 three stroke-text rows remain unresolved. Our [nanometer measurements](kicad-union-nm.md)
-record stroke ends, cap rounding differences and crossing vertices confirmed
+record stroke ends, cap rounding differences, and crossing vertices confirmed
 in the reference STEP. Final coordinate rounding alone does not establish
 KiCad's placement or union behavior.
 

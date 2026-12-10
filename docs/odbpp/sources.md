@@ -21,7 +21,7 @@ We checked by web search on December 8, 2026, and by running the exporter.
 
 So the reader is derived from our own exports only: files we are entitled to possess,
 observed byte by byte and compared in pairs that differ by one thing (LEGAL.md, allowed
-sources). File names, record letters, field orders and keywords are taken from those files,
+sources). File names, record letters, field orders, and keywords are taken from those files,
 and each claim in [format notes](format-notes.md) cites the export it was observed in.
 
 | Candidate description | Publisher | Revision | Terms as found | Decision under LEGAL.md |

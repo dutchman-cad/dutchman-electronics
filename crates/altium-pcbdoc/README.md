@@ -31,7 +31,7 @@ See [Altium support](../../docs/support/altium.md).
 ## Tests
 
 `tests/*.rs` hold one file per feature area (copper, vias, planes, texts, models, variants,
-robustness and so on). The boards they read are in `tests/boards`: `.PcbDoc` files we made, one
+robustness, and so on). The boards they read are in `tests/boards`: `.PcbDoc` files we made, one
 feature each, with the LICENSE for the font used by the text boards. `tests/hostile` holds
 malformed inputs the reader must refuse without panicking, and `tests/gerber` holds Altium's own
 Gerber exports used to cross-check geometry (see its `README.txt`).

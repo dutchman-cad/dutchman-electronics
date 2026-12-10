@@ -3,7 +3,7 @@
 We test the Eagle XML reader on openly licensed open-hardware boards that their
 makers publish, not on boards we draw ourselves. Standalone Eagle is no longer
 available (see [sources](sources.md)), and published boards cover two- and
-four-layer stacks, blind vias, panels and real-world quirks that a small
+four-layer stacks, blind vias, panels, and real-world quirks that a small
 synthetic set would miss.
 
 ## Fusion Electronics test boards

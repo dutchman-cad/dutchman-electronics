@@ -302,7 +302,7 @@ fn board_elements<'a>(
         Note {
             severity: Severity::Dropped,
             message: format!(
-                "We omitted pcb_panel records (no panel substrate), {excluded} elements of other boards and {unowned} unassigned PCB/CAD elements; shared source metadata is retained."
+                "We omitted pcb_panel records (no panel substrate), {excluded} elements of other boards, and {unowned} unassigned PCB/CAD elements; shared source metadata is retained."
             ),
         },
     ];

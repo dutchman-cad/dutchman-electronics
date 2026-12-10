@@ -267,7 +267,7 @@ pub(crate) fn read(
         notes.push(Note {
             severity: Severity::Info,
             message: format!(
-                "{unknown_fonts} stroke text(s) name a stroke font other than Default, Sans Serif \
+                "{unknown_fonts} stroke text(s) name a stroke font other than Default, Sans Serif, \
                  or Serif; drawn in Default"
             ),
         });

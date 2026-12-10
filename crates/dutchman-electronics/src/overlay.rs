@@ -3315,7 +3315,7 @@ fn overlays_with_system_fonts_and_budget(
         }
         Err(_) => notes.push(json!({
             "severity": "Dropped",
-            "message": "the laminate, copper, finish, silkscreen and solder mask overlays could not be drawn",
+            "message": "the laminate, copper, finish, silkscreen, and solder mask overlays could not be drawn",
         })),
     }
     if unshrunk > 0 {
@@ -3349,9 +3349,9 @@ fn overlays_with_system_fonts_and_budget(
         (
             skipped,
             if extended_graphics {
-                "copper, graphic, mask opening or text item(s) past the first 200000 were not drawn"
+                "copper, graphic, mask opening, or text item(s) past the first 200000 were not drawn"
             } else {
-                "copper, silkscreen or text item(s) past the first 200000 were not drawn"
+                "copper, silkscreen, or text item(s) past the first 200000 were not drawn"
             },
         ),
         (
@@ -3385,7 +3385,7 @@ fn overlays_with_system_fonts_and_budget(
         (
             unusable,
             if extended_graphics {
-                "copper, silkscreen, graphic or mask opening item(s) have unusable sizes or layers and were left out"
+                "copper, silkscreen, graphic, or mask opening item(s) have unusable sizes or layers and were left out"
             } else {
                 "copper or silkscreen item(s) have unusable sizes or layers and were left out"
             },
@@ -3416,7 +3416,7 @@ fn overlays_with_system_fonts_and_budget(
         ),
         (
             texts.glyphs_failed,
-            "glyph(s) were too complex, too far out or could not be built and were not drawn",
+            "glyph(s) were too complex, too far out, or could not be built and were not drawn",
         ),
     ] {
         if count > 0 {

@@ -1116,7 +1116,7 @@ fn build_outcome_selected(
                 }
             })).unwrap_or_else(|_| (Vec::new(), vec![json!({
                 "severity": "Dropped",
-                "message": "the laminate, copper, finish, silkscreen and solder mask overlays could not be drawn",
+                "message": "the laminate, copper, finish, silkscreen, and solder mask overlays could not be drawn",
             })]))
         };
         // We start only after STEP succeeds. Plating and components read the same board
@@ -1281,14 +1281,14 @@ fn without_bodies(outcome: &mut board_model::ReadOutcome) {
     if parts == 0 && free == 0 {
         return;
     }
-    let free = if free > 0 {
-        format!(" and {free} free 3D bod(ies)")
-    } else {
-        String::new()
-    };
+    let mut counts = vec![format!("{parts} component(s)")];
+    if free > 0 {
+        counts.push(format!("{free} free 3D bod(ies)"));
+    }
+    let counts = board_model::english_list(&counts, board_model::Conjunction::And);
     outcome.notes.push(Note {
         severity: Severity::Info,
-        message: format!("--bodies none: no 3D bodies for {parts} component(s){free}"),
+        message: format!("--bodies none: no 3D bodies for {counts}"),
     });
 }
 
@@ -1820,15 +1820,14 @@ fn record_component_status(
     }
 }
 
-/// "R1, R2 and 3 more"
+/// "R1, R2, and 3 more"
 fn named(list: &[String]) -> String {
-    let shown: Vec<&str> = list.iter().take(MAX_NAMED).map(String::as_str).collect();
+    let mut shown: Vec<String> = list.iter().take(MAX_NAMED).cloned().collect();
     let more = list.len().saturating_sub(MAX_NAMED);
     if more > 0 {
-        format!("{} and {more} more", shown.join(", "))
-    } else {
-        shown.join(", ")
+        shown.push(format!("{more} more"));
     }
+    board_model::english_list(&shown, board_model::Conjunction::And)
 }
 
 /// Each component with a model the package can build becomes a part named by its designator.

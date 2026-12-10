@@ -490,7 +490,7 @@ fn read_with_map(
         );
     }
     for (name, n) in dropped {
-        note(&mut out.notes,Severity::Dropped,format!("{n} {name} elements not read (unsupported graphics, holes, text or other design data)"));
+        note(&mut out.notes,Severity::Dropped,format!("{n} {name} elements not read (unsupported graphics, holes, text, or other design data)"));
     }
     let mut contours: Vec<Vec<Edge>> = Vec::new();
     while let Some(first) = edges.pop() {

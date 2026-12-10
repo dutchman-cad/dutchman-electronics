@@ -63,9 +63,9 @@ We observed these colors from kicad-cli 10.0.8 STEP exports of our own 50 x 40 m
 - Named choices KiCad 10.0.8 recognizes for the solder mask: Green, Red, Blue, Black, White, Purple, Yellow. Orange, Pink, "Matte ..." and a nonsense name all fell back to the default #507c69 (the same as setting no color). A custom hex such as `#33CC99` is accepted but is not written as given (#6fd1b8 came out), so custom colors are changed on the way into the STEP.
 - Silkscreen: White, Black, Yellow, Red, Green, Blue are recognized; `#FF8800` came out as #ffc100 (also changed). With no silk color the STEP carries white #ffffff.
 - The written mask values differ from the swatch you might expect (Green is #476f5e when named, #507c69 when unset).
-- Pads (`--include-pads`): the STEP carries NO color for the pads or for any copper finish; ENIG, HAL, OSP and the rest all give the same uncolored shape. A reader must pick the copper/finish color itself.
+- Pads (`--include-pads`): the STEP carries NO color for the pads or for any copper finish; ENIG, HAL, OSP, and the rest all give the same uncolored shape. A reader must pick the copper/finish color itself.
 - Board body: with `--include-soldermask --include-silkscreen --include-pads` the body is the substrate color #adb393 (0.680, 0.701, 0.575) whatever the mask is. Without those flags the body itself takes the mask color (Green -> #476f5e; unset -> #507c69).
-- Mask and silk layers are surfaces (faces), not solids, named `<board>_soldermask` (two, front and back), `<board>_silkscreen` (two) and `<board>_pad`; front and back carry the same color.
+- Mask and silk layers are surfaces (faces), not solids, named `<board>_soldermask` (two: front and back), `<board>_silkscreen` (two) and `<board>_pad`; front and back carry the same color.
 - Raw numbers: the hex above are the file's `COLOUR_RGB` values times 255 (the values read through OpenCascade's sRGB accessor equal the numbers in the file text; e.g. the board body 0.679975718802, 0.701410709185, 0.574871009914).
 
 ## Our rendering choices
@@ -78,8 +78,8 @@ does, and keep AA / 255 as mask opacity (the package's existing minimum opacity 
 applies; KiCad's STEP writes the same RGB whatever AA is).
 
 KiCad's STEP exports write no pad color. We choose gold for ENIG, ENEPIG, Immersion
-gold and Hard gold; silver for HAL SnPb, HAL lead-free, Immersion tin, Immersion
-silver and Immersion nickel; copper for OSP, HT_OSP and None. We choose gold for
+gold, and Hard gold; silver for HAL SnPb, HAL lead-free, Immersion tin, Immersion
+silver, and Immersion nickel; copper for OSP, HT_OSP, and None. We choose gold for
 User defined or unknown finishes and add an Info note. We retain the original
 finish name in the neutral model's material field and use a canonical process
 name for the existing package finish handling. With no finish field we retain

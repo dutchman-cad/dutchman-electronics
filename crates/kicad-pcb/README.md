@@ -6,7 +6,7 @@ No Dutchman dependencies; the reader fills the neutral `board-model` types.
 Supported `(version N)` headers range from `20211014` through `20260206`, inclusive:
 KiCad 6 (`20211014`), 7 (`20221018`), 8 (`20240108`), 9 (`20241229`), and
 10 (`20260206`). The header, rather than the optional generator label, decides support.
-Missing and duplicate headers return `ReadError::Invalid`. A non-numeric, earlier or later
+Missing and duplicate headers return `ReadError::Invalid`. A non-numeric, earlier, or later
 version returns an empty board with one Dropped note that names the version. Open and
 save an unsupported board in a supported
 KiCad release before converting it. Legacy `.brd` and pre-6 syntax are not supported.
@@ -25,14 +25,14 @@ were accepted without a limit.
 | Board model | From the file |
 |---|---|
 | outline and cutouts | `gr_line`, `gr_arc`, `gr_circle`, `gr_rect`, `gr_poly` on `Edge.Cuts` (also inside footprints), joined end to end; the biggest closed contour is the outline, the rest are cutouts |
-| thickness | the stack-up (`setup` > `stackup`): copper, dielectric and solder mask layers added up; else `general` > `thickness` |
+| thickness | the stack-up (`setup` > `stackup`): copper, dielectric, and solder mask layers added up; else `general` > `thickness` |
 | appearance | per-side mask and silk colors from `setup` > `stackup` > `layer`; `copper_finish` uses the existing package finish handling (observations and choices in [kicad-colors.md](../../docs/kicad-colors.md)) |
 | solder mask opening | `setup` > `pad_to_mask_clearance` |
 | layers | the `layers` table, in stack order (top silkscreen, paste, mask, copper top to bottom, bottom mask, paste, silkscreen, then the rest), with kind and side |
 | placements | `footprint`: reference, library name, comment (the Value field), `at`, side from `layer`, first `model` (file, offset, rotate), not fitted when `attr` holds `dnp` (`k10-dnp`) |
 | variants | KiCad 10's `(variants (variant (name ...)))` and each footprint's `(variant ...)` entry: `(dnp yes)` leaves the part out of that variant (`not_fitted`), `(dnp no)` on a part the board marks `dnp` fits it (`fitted`), a `Value` field changes its comment; a part is never in both lists (two entries that disagree keep the first, with a warning); other settings and fields of an entry get a note |
-| copper | `segment`, `arc`, `via`, `pad` (circle, rect, oval, roundrect as a rounded rectangle; trapezoid, chamfered and custom pads as polygon pads; drills, plating, copper layers), `filled_polygon` of zones, split into an outer contour and its holes |
-| silkscreen | `gr_*` and `fp_*` lines, arcs, circles, rectangles, polygons; `gr_text`, `fp_text` and the reference and value `property` texts |
+| copper | `segment`, `arc`, `via`, `pad` (circle, rect, oval, roundrect as a rounded rectangle; trapezoid, chamfered, and custom pads as polygon pads; drills, plating, copper layers), `filled_polygon` of zones, split into an outer contour and its holes |
+| silkscreen | `gr_*` and `fp_*` lines, arcs, circles, rectangles, polygons; `gr_text`, `fp_text`, and the reference and value `property` texts |
 
 Everything else is a note: keep-out zones, zones without a saved fill, dimensions, text boxes,
 drawings on layers other than silkscreen, copper and `Edge.Cuts`, extra model references, model
@@ -75,19 +75,19 @@ rules. See [text metrics](../../docs/kicad-text-metrics.md),
   as the single contour KiCad wrote, with a warning; a hole inside none of the pieces is left out
   with a warning.
 - Custom pads: the anchor (rectangle of the pad's size, or circle of its width) plus filled
-  `gr_poly`, `gr_rect` and `gr_circle` primitives, and `gr_line`, `gr_arc` and unfilled polygons,
-  rectangles and circles drawn with their width as round-ended strokes (an unfilled circle is a ring
+  `gr_poly`, `gr_rect`, and `gr_circle` primitives, and `gr_line`, `gr_arc`, and unfilled polygons,
+  rectangles, and circles drawn with their width as round-ended strokes (an unfilled circle is a ring
   of that width). An arc inside a `gr_poly`'s points and a `gr_arc` stroke are kept as exact arcs in
   the pad's contour, so the outline tessellates them as it does every other arc.
   Unsupported custom-pad curves and strokes without width are left out with a note;
   a stroke width on a filled primitive
   is not added to it (a warning). A pad with a chamfer keeps the rounding of its other corners
-  (`roundrect_rratio`), as KiCad's own Gerber export shows. Corners of trapezoid, chamfered and custom
-  pads are checked against that export (`tests/gerber`) for pads turned, in turned footprints and on
+  (`roundrect_rratio`), as KiCad's own Gerber export shows. Corners of trapezoid, chamfered, and custom
+  pads are checked against that export (`tests/gerber`) for pads turned, in turned footprints, and on
   the bottom; the arcs of the `pad-arcs` board are checked against it too.
 - Fonts: a text set in a named font (`face`) is drawn with that font's own outlines when the board
-  embeds the font (`embedded_files`, KiCad 9 and later): the data is base64 of a zstd-packed font
-  file, unpacked within a size cap and handed over as `ReadOutcome::fonts`. The font's family, style
+  embeds the font (`embedded_files` in KiCad 9 and later): the data is base64 of a zstd-packed font
+  file, unpacked within a size cap and handed over as `ReadOutcome::fonts`. The font's family, style,
   and bold and italic marks come from the font file's own tables. A text whose font the board does
   not embed keeps the stroke font, with a warning naming the font. The checksum KiCad writes beside
   the data is not checked.
@@ -122,23 +122,23 @@ layer) the behavior comes from those boards and from KiCad's own exports of them
 `tests/boards/*.kicad_pcb` are CC0 boards, one feature each, with every number in the board's
 `README.txt`; the `k10-` boards are the same boards made with KiCad 10.0.8 and must read the
 same. `model-placements` pins where a model lands on a top and a bottom part against KiCad's own
-VRML export. `fixtures/kicad/run.sh` rebuilds them (needs podman). `pad-shapes`, `pad-arcs`, `embedded-font`, `zone-thermal`
-and `four-layer-stackup` cover the pad shapes, a pour with holes and the stack-up table (KiCad
+VRML export. `fixtures/kicad/run.sh` rebuilds them (needs podman). `pad-shapes`, `pad-arcs`, `embedded-font`, `zone-thermal`,
+and `four-layer-stackup` cover the pad shapes, a pour with holes, and the stack-up table (KiCad
 cannot be scripted to write one, so the table was pasted into a saved board and KiCad rewrote the
 file; see that board's README.txt). `tests/hand_written.rs` covers what no KiCad-made board holds
 yet from text written by hand from the documentation: stack-ups that disagree with the general
-thickness, older and newer version numbers, net names written as strings and fills that pinch.
+thickness, older and newer version numbers, net names written as strings, and fills that pinch.
 
 `tests/open-hardware/<board>/` holds larger real-world boards made by others under an open
 Creative Commons license (CC0, CC-BY 4.0 or CC-BY-SA 4.0), each with its license text and a
-`README.txt` naming the source, commit, attribution and the numbers KiCad itself gives for the
+`README.txt` naming the source, commit, attribution, and the numbers KiCad itself gives for the
 board; `tests/open_hardware.rs` checks the reader against those numbers. The rules are in
 CONTRIBUTING.md.
 
 The four CC0 stack-up material probes also have KiCad 10.0.8 re-saves
 (`stackup-*-resaved.kicad_pcb`). Their measured STEP body heights are
 0.640 mm for the 0.8 mm boards and 2.240 mm for the 2.4 mm boards.
-These measurements confirm that the physical stack uses copper, mask and
+These measurements confirm that the physical stack uses copper, mask, and
 dielectric thicknesses; silk and paste do not enlarge the body. The body
 itself contains dielectrics and inner copper. Each probe README records
 every measured copper Z band, checked within 0.001 mm by the package

@@ -195,7 +195,7 @@ fn map_one(
             notes.push(Note {
                 severity: Severity::Info,
                 message: format!(
-                    "{name} mapped to copper geometry with no net, no plating and no mask \
+                    "{name} mapped to copper geometry with no net, no plating, and no mask \
                      opening ({why})"
                 ),
             });

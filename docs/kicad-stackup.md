@@ -10,7 +10,7 @@ We observed these measurements only from kicad-cli 10.0.8 STEP exports of our ow
 
 1. **Board body:** z from 0 to D, where
    - with stack-up: D = (sum of all dielectric layers) + (sum of all INNER copper layers) = everything between B.Cu's top face and F.Cu's bottom face;
-   - without stack-up and with both mask layers: D = T - 0.09 (= T - 2*(0.035 + 0.01)), for 2, 4 and 6 layers alike (T = 0.4 gives 0.31, 1.6 gives 1.51, 3.2 gives 3.11; a 4-layer board without stack-up at T 1.6 also gives 1.51).
+   - without stack-up and with both mask layers: D = T - 0.09 (= T - 2*(0.035 + 0.01)), for 2, 4, and 6 layers alike (T = 0.4 gives 0.31, 1.6 gives 1.51, 3.2 gives 3.11; a 4-layer board without stack-up at T 1.6 also gives 1.51).
    The STEP has one body solid; it has no separate dielectric solids.
 2. **Bottom copper** (tracks, zones, pads): z from -cuB to 0. **Top copper:** D to D + cuF. Tracks and zones give identical bands.
 3. **Pads:** same bands plus EXTRA = 0.005 on the outward face only: top D .. D + cuF + 0.005, bottom -(cuB + 0.005) .. 0 (zero EXTRA with `--no-extra-pad-thickness`, which changes nothing else).

@@ -20,7 +20,8 @@ const MAX_CANDIDATES: usize = 64;
 /// How every note of this module begins.
 const NOTE: &str = "ODB++:";
 
-const SURFACE_LINE: &str = "a line, an arc or a surface, which a solder mask layer has in none of \
+const SURFACE_LINE: &str =
+    "a line, an arc, or a surface, which a solder mask layer has in none of \
                             our exports";
 
 /// One opening: where it is and the pad shape it was written as.

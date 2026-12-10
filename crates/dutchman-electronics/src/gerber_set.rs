@@ -207,10 +207,10 @@ fn listed<S: AsRef<str>>(names: &[S]) -> String {
     let mut text: Vec<&str> = names.iter().take(MAX_LISTED).map(AsRef::as_ref).collect();
     let more;
     if names.len() > MAX_LISTED {
-        more = format!("and {} more", names.len() - MAX_LISTED);
+        more = format!("{} more", names.len() - MAX_LISTED);
         text.push(&more);
     }
-    text.join(", ")
+    board_model::english_list(&text, board_model::Conjunction::And)
 }
 
 /// Why no entry could be picked.

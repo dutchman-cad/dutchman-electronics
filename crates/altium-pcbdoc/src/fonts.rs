@@ -171,7 +171,7 @@ fn read_within(
         let Some((index, record)) = found else {
             missing.push(format!(
                 "{n} text(s) use the TrueType font {face}, which the board does not embed; their \
-                 position, height and rotation are read"
+                 position, height, and rotation are read"
             ));
             continue;
         };
@@ -196,7 +196,7 @@ fn read_within(
                     message: format!(
                         "the embedded font {face} could not be unpacked ({}; {budget} of the \
                          {limit} bytes allowed for all fonts were left for it); {n} text(s) use \
-                         it, and their position, height and rotation are read",
+                         it, and their position, height, and rotation are read",
                         e.why
                     ),
                 });
@@ -422,9 +422,9 @@ mod tests {
             messages,
             [
                 "1 text(s) use the TrueType font \"Arial\", which the board does not embed; \
-                 their position, height and rotation are read",
+                 their position, height, and rotation are read",
                 "1 text(s) use the TrueType font \"Test Sans\" italic, which the board does not \
-                 embed; their position, height and rotation are read",
+                 embed; their position, height, and rotation are read",
                 "2 embedded font(s) that no text uses were not handed over",
             ]
         );
@@ -454,7 +454,7 @@ mod tests {
             [
                 "the embedded font \"Test Sans\" could not be unpacked (it unpacks to more than 5 \
                  bytes; 5 of the 5 bytes allowed for all fonts were left for it); 2 text(s) use \
-                 it, and their position, height and rotation are read"
+                 it, and their position, height, and rotation are read"
             ]
         );
     }

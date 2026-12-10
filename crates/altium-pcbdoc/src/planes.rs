@@ -210,7 +210,7 @@ pub(crate) fn rules(data: Option<&[u8]>, notes: &mut Vec<Note>) -> Result<Rules,
             severity: Severity::Warning,
             message: format!(
                 "no board-wide {} rule: Altium's default values are used for the planes",
-                missing.join(" or ")
+                board_model::english_list(&missing, board_model::Conjunction::Or)
             ),
         });
     }
@@ -425,15 +425,15 @@ pub(crate) fn read(
     }
     if !rounded.is_empty() {
         let more = rounded.len().saturating_sub(MAX_NAMED_ROUNDED);
-        let mut named = rounded
+        let mut shown = rounded
             .iter()
             .take(MAX_NAMED_ROUNDED)
             .cloned()
-            .collect::<Vec<_>>()
-            .join(", ");
+            .collect::<Vec<_>>();
         if more > 0 {
-            named.push_str(&format!(" and {more} more"));
+            shown.push(format!("{more} more"));
         }
+        let named = board_model::english_list(&shown, board_model::Conjunction::And);
         notes.push(Note {
             severity: Severity::Info,
             message: format!(

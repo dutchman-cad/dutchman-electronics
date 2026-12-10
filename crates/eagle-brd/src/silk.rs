@@ -395,11 +395,11 @@ pub(super) fn draw(
         note(
             &mut out.notes,
             Severity::Dropped,
-            format!("{n} {kind} omitted: unsupported layer, font or invalid geometry"),
+            format!("{n} {kind} omitted: unsupported layer, font, or invalid geometry"),
         );
     }
     if !out.board.texts.is_empty() {
-        note(&mut out.notes,Severity::Info,"We substitute Roman Simplex stroke text; glyph widths, anchors and automatic orientation are approximate; absent ratio uses an unverified 8 percent stroke. Spin keeps the saved rotation.");
+        note(&mut out.notes,Severity::Info,"We substitute Roman Simplex stroke text; glyph widths, anchors, and automatic orientation are approximate; absent ratio uses an unverified 8 percent stroke. Spin keeps the saved rotation.");
     }
     if DRAW_NAMES_VALUES {
         note(&mut out.notes,Severity::Info,"We draw name/value layers 25–28 as silkscreen of their side; the board does not record the fabricator's CAM selection.");

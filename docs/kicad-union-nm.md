@@ -71,8 +71,8 @@ six failing rows and no new failing row. Results are frozen under
 We isolated placement from cap and union geometry by measuring
 `GetEffectiveTextShape()` directly on our CC0 `text-strings`, `text-justify`,
 `text-justify-probe`, `k10-text-upright`, and `k10-text-vars` boards. We also
-varied H, HH and 0.1uF at 1 and 1.5 mm, left/center/right and top/center/bottom,
-0/30/90/150 degrees, mirrored and ordinary, and italic and ordinary.
+varied H, HH, and 0.1uF at 1 and 1.5 mm, left/center/right and top/center/bottom,
+0/30/90/150 degrees, mirrored, and ordinary, and italic and ordinary.
 The reproducible controlled sweep contains 1,728 texts, including bold with
 explicit thickness. Its endpoints agree
 with the following rule in an independent arithmetic reconstruction.
@@ -161,13 +161,13 @@ reconstruction covers that refinement; final Rust execution remains for CI.
 ## H geometry verification
 
 We verified the disputed STEP-derived H readings against KiCad 10.0.8's
-`GetEffectiveTextShape()` at sizes 1 and 2 mm, pens 0.15 and 0.3 mm,
-left and center anchors, for H, Hg, HH and HHHH. The program agrees with
+`GetEffectiveTextShape()` at sizes 1 and 2 mm, pens 0.15 and 0.3 mm;
+left and center anchors, for H, Hg, HH, and HHHH. The program agrees with
 our placement: size 1/pen 0.3 has first-stem X=0.435463 mm, rather than
 the older STEP estimate 0.4379 mm. We correct the test expectations and
 add 656 measured endpoints without changing the original 64,384.
 [The derivation](kicad-h-geometry-derivation.md) records the raw stem ends,
-reproduction command and pen coverage. It also qualifies the earlier sweep:
+reproduction command, and pen coverage. It also qualifies the earlier sweep:
 setting bold changed its stored pen from 0.15 to 0.2 or 0.3 mm; it was not
 an independent pen-width sweep with explicit thickness held constant.
 
@@ -191,7 +191,7 @@ The candidate construction, in the file frame (Y down), is:
    round each resulting coordinate to integer nm, then translate by A.
 
 The rounded lengths, in the segment order above, are 101016, 101015,
-101014, 101015 and 142857 nm. For the third segment, A is
+101014, 101015, and 142857 nm. For the third segment, A is
 (131368422, 184612100), B is (131439850, 184683528), and the unrounded
 length is 101014.446333185435 nm. Rounding the complete capsule and
 ordering its ends resolves the earlier 1 nm residue in this example;
@@ -202,7 +202,7 @@ would not distinguish these constructions.
 
 This does **not** establish a general cap rule. The observations cover one
 pen width (200000 nm) and five segments, including repeated directions.
-Odd pen widths, signed coordinates, other angles, endpoint reversal and
+Odd pen widths, signed coordinates, other angles, endpoint reversal, and
 zero-length strokes still need controlled observations. We prepared a
 1,680-case angle/width/reversal sweep plus the five dot segments, but did not run it.
 The candidate renderer and its unexecuted regression test were removed.
@@ -243,7 +243,7 @@ implementation and its direct dependency.
 
 We compared complete output-file SHA-256 maps against the frozen
 `union-final-1008` binary for our CC0 Altium `all-features`, `stroke-fonts`
-and `dense-board` fixtures. All **72 files are byte-identical** (37, 2 and
+and `dense-board` fixtures. All **72 files are byte-identical** (37, 2, and
 33 files respectively), including manifests and STEP files. This check is
 limited to those three boards.
 
@@ -297,7 +297,7 @@ alive while reading its segments. J1 has ten segments at 150000 nm pen
 width, each with 20 polygon vertices at 5000 nm inside error. We freeze
 those 200 vertices in `kicad-caps-nm-j1.json` and include them alongside
 the original dot observations in the exact-cap regression. The probe
-also records the three pad copper polygons (33, 33 and 36 vertices).
+also records the three pad copper polygons (33, 33, and 36 vertices).
 We observe the installed program's results without consulting its source.
 
 The baseline J1 comparison had area 0.6044951244529854 mm² and worst
@@ -319,7 +319,7 @@ not an ordered writer ring.
 
 `python3 fixtures/kicad/stroke_union_exact.py` reproduces the calculation
 using only Python's standard library. Its `--test` mode checks signed
-rounding, containment, winding, fractional intersections and the recorded
+rounding, containment, winding, fractional intersections, and the recorded
 counterexample. The reference ring in `fixtures/kicad/stroke_union_dot.json`
 is the existing 36-vertex KiCad 10.0.8 observation described above, retained
 from the original probe output; it is not a newly executed KiCad measurement.

@@ -11,7 +11,7 @@ recorded, not failed; the test lists the features that must be complete.
 ## What we read, per feature
 
 Designs present: f01-outline, f02-track-via, f03-smd, f04-tht,
-f05-bottom-rotated and f06-polygon (Fusion Electronics 2707.1.23). Counts are
+f05-bottom-rotated, and f06-polygon (Fusion Electronics 2707.1.23). Counts are
 items over all six designs ("got of N").
 
 | Feature | Read |
@@ -31,8 +31,8 @@ items over all six designs ("got of N").
 | Parts: designator, value, package, position, rotation, side (each, then all) | 15 of 15 |
 | Pads per part (count) | 15 of 15 |
 | Pad positions | 30 of 30 |
-| Pad sizes, shapes and drills as saved | 30 of 30 |
-| Pad sides (SMD, top or bottom) | 24 of 24 |
+| Pad sizes, shapes, and drills as saved | 30 of 30 |
+| Pad sides (SMD, top, or bottom) | 24 of 24 |
 | Unplated board holes | 3 of 3 |
 | Plated pad drills against expected.json | 0 of 6 |
 | Polygon pours reported (left out, with a note) | 1 of 1 |
@@ -40,7 +40,7 @@ items over all six designs ("got of N").
 
 Not measured, because the model has no place for them: the schematic (the
 `.sch` is not read) and the design rules beyond the stack and annulus rules we
-use. Not in these designs yet: copper text, four-layer stacks, blind and buried
+use. Not in these designs yet: copper text, four-layer stacks; blind and buried
 vias, a custom part with a 3D package.
 
 The gaps:
@@ -70,7 +70,7 @@ The gaps:
   script drew (28, 16) to (40, 26): Fusion saves the boundary inset by half the
   pour width, and its 3D export of the copper layer spans 28.0 to 40.0 in x and
   16.0 to 26.0 in y. The file holds no computed fill (no `<contour>` or
-  cut-out copper around the track, via or pads), and a boundary drawn as copper
+  cut-out copper around the track, via, or pads), and a boundary drawn as copper
   would short every net inside it, so we draw none and report the pour in a
   note ("1 unresolved polygon pours on layer 1"). The model's region has no
   net, so GND appears nowhere in the model.
@@ -91,9 +91,9 @@ From the six exports:
   [format notes](format-notes.md)); an unplated hole is a `<hole>` in `<plain>`.
 - The stack is in the design rules: `layerSetup`, `mtCopper`, `mtIsolate`. The
   inner layers 2 and 15 are declared but inactive on a two-layer board.
-- Tracks, vias and pours are in `<signals>` under the net name.
+- Tracks, vias, and pours are in `<signals>` under the net name.
 - A placed part is an `<element>` with `name`, `library`, `package`, `value`,
-  `base_value`, `x`, `y`, `smashed` and `rot` (`R90`, `MR90` for a part on the
+  `base_value`, `x`, `y`, `smashed`, and `rot` (`R90`, `MR90` for a part on the
   bottom side, none for zero). The part's package is saved in `<libraries>`,
   with the pads in package coordinates. A bottom-side part is saved mirrored
   (`MR90`, `MR270`), its name and value texts on layers 26 and 28; the
@@ -107,7 +107,7 @@ From the six exports:
 ## What the 3D export carries
 
 Fusion's own `.step` export of each design holds products named Board,
-Packages, 1-copper, 64-copper, 1-soldermask and 64-soldermask: the board solid
+Packages, 1-copper, 64-copper, 1-soldermask, and 64-soldermask: the board solid
 and the copper and mask layers as separate parts, and, once parts are placed,
 one product per package (R0603, TH2) under Packages. Lengths are in
 centimeters. The `.brd` itself has no link to it. We do not read these STEP files with `eagle-brd`; they are kept as

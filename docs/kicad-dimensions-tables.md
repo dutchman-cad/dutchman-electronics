@@ -2,7 +2,7 @@
 
 We made `k10-dims-tables` with KiCad 10.0.8, using our CC0 builder and
 coordinates in its README.txt. We inspected the STEP layer geometry generated
-with tracks, pads, zones, silkscreen and soldermask enabled. We used the
+with tracks, pads, zones, silkscreen, and soldermask enabled. We used the
 comparison harness's `ref_layers` geometry and intersected it with horizontal
 bands separating each kind of board item. For mask we measured openings:
 the board rectangle minus the exported mask sheet.
@@ -27,7 +27,7 @@ Mask cell texts cut openings rather than adding ink. This rendering policy
 is confined to KiCad; the other readers retain their drawing policy.
 
 We read QR barcode text, size, position, rotation, layer, error correction,
-caption height and caption visibility. Modules become filled rectangles on
+caption height, and caption visibility. Modules become filled rectangles on
 silkscreen and copper, and openings on mask. Captions use the existing KiCad
 stroke-text renderer. We use the MIT-licensed `qrcodegen` encoder with the
 stored error correction level, without automatically increasing correction.
@@ -52,11 +52,11 @@ united before subtraction so connected QR cells remain valid polygons.
 We verified automatic mask 0 and correction L against every cell of the STEP
 sample. Barcode rotation turns both modules and caption about the stored center,
 with no automatic upright text adjustment. KiCad program-output probes at 0,
-90, 180, 270 and 37 degrees independently confirm the direction and bounds.
+90, 180, 270, and 37 degrees independently confirm the direction and bounds.
 The board README records the measurements and count derivations.
 
 Unsupported barcode kinds and invalid encoding settings receive Dropped notes.
-The probe uses QR; Code 39, Code 128, Data Matrix and Micro QR remain outside
+The probe uses QR; Code 39, Code 128, Data Matrix, and Micro QR remain outside
 this measurement. Caption strokes use our existing KiCad approximation, so
 complete caption boundaries and mask/silk outline simplification retain that
 renderer's small differences. We have not validated broader table styles such
@@ -83,7 +83,7 @@ are formed. The eight original cells are three complete white islands of
 four, two, and two modules. Their disappearance adds exactly
 `8*(8/21)^2 = 1.160997732 mm²` to the symbol opening.
 
-The same eight cells disappear at sizes 4, 8 and 16 mm, at a second position,
+The same eight cells disappear at sizes 4, 8, and 16 mm, at a second position,
 and with an overlapping different barcode on copper or silk. Board mask
 expansion 0.2 mm and minimum mask web 0.3 mm leave all sampled cells unchanged.
 Rotation changes the result: CC0 has 7 front/2 back extra openings at 90 degrees

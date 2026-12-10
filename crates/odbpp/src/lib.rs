@@ -206,19 +206,19 @@ impl Job {
                             k if k == last => Some(Side::Bottom),
                             _ => None,
                         },
-                        "its tracks, arcs, pads and saved pour fill are read",
+                        "its tracks, arcs, pads, and saved pour fill are read",
                     ),
                     Some(_) => (
                         DrawnAs::Copper(None),
                         None,
-                        "its tracks, arcs, pads and saved pour fill are read",
+                        "its tracks, arcs, pads, and saved pour fill are read",
                     ),
                     None if is_silk => {
                         let side = silk::side_of(self, l);
                         (
                             DrawnAs::Silkscreen(side),
                             side,
-                            "its lines, arcs, rings, pads and surfaces are read; text is kept as strokes",
+                            "its lines, arcs, rings, pads, and surfaces are read; text is kept as strokes",
                         )
                     }
                     None if outline => (
@@ -360,7 +360,7 @@ impl Job {
                     Severity::Dropped,
                     format!(
                         "ODB++: {unused} record(s) of {OUTLINE_LAYER} are not part of the outline \
-                         (open, unmatched or not understood)"
+                         (open, unmatched, or not understood)"
                     ),
                 ));
             }

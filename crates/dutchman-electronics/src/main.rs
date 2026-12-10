@@ -129,7 +129,7 @@ fn privacy_check(path: &str, rest: &[&str]) -> ExitCode {
         );
     }
     if report.is_clean() {
-        println!("clean: no paths, e-mail addresses, computer names or watched words found");
+        println!("clean: no paths, e-mail addresses, computer names, or watched words found");
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -347,7 +347,7 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
                 args.bodies = rest
                     .next()
                     .and_then(|value| dutchman_electronics::package::Bodies::parse(value))
-                    .ok_or("--bodies needs file, standard or none")?;
+                    .ok_or("--bodies needs file, standard, or none")?;
             }
             "--accept-model" => {
                 let format = rest.next().ok_or("--accept-model needs a format")?;
@@ -724,7 +724,7 @@ mod tests {
         let err = read_args(&["b.PcbDoc", "--out", "d", "--bodies", "nothing"]).err();
         assert_eq!(
             err.as_deref(),
-            Some("--bodies needs file, standard or none")
+            Some("--bodies needs file, standard, or none")
         );
         assert!(USAGE.contains("[--bodies file|standard|none]"));
         Ok(())

@@ -6,8 +6,8 @@ not usable model assets or dimensions; asymmetric body bounds remain untestable.
 The original evidence gates below record the implementation sequence.
 
 We plan `eagle-brd` beside the other reader crates. The first goal is a board
-with its stack, outline, copper, holes and parts in the right places, followed
-by text, mask and model links. This change adds no reader, dependency or fixture.
+with its stack, outline, copper, holes, and parts in the right places, followed
+by text, mask, and model links. This change adds no reader, dependency, or fixture.
 Binary Eagle `.brd` files are outside the initial scope. A `.brd` suffix alone
 cannot identify XML Eagle: other board formats use it too.
 
@@ -33,7 +33,7 @@ Confirm compatibility with the workspace's unsafe-code policy before adding it.
 Before recognizing geometry, enforce `MAX_INPUT_BYTES`, bounded nesting, attribute
 lengths, decoded text bytes, object counts, vertices, and loop work. Publish the
 chosen limits and test every boundary. Reject non-finite and out-of-range values,
-invalid references and arithmetic overflow with `ReadError`, never a crash.
+invalid references, and arithmetic overflow with `ReadError`, never a crash.
 Do not resolve the external DTD or expand document-defined entities; a normal
 export's DOCTYPE may be recognized without loading it. Reject entity declarations
 and malformed XML, test entity expansion attempts, and allow only explicitly
@@ -49,11 +49,11 @@ board size and placements the maker publishes (product dimensions, assembly
 drawings), across the Eagle 6.4 to 9.6.2 files, and with the file's own grid
 settings where it states them. There is no checked unit citation yet.
 
-The neutral model requires millimeters, degrees counter-clockwise and Y up
+The neutral model requires millimeters, degrees counter-clockwise, and Y up
 ([model interface](../../crates/board-model/src/lib.rs)). Measure source Y and
 angle direction from asymmetric parts placed at known rotations and on the bottom
 side in the set; do not borrow KiCad's coordinate transform. Measure the order of
-mirror, rotation and translation, bottom-side layer swaps, package-local versus
+mirror, rotation, and translation, bottom-side layer swaps, package-local versus
 board coordinates, and text anchors separately. Convert at the reader edge once.
 
 ## Layer mapping worksheet
@@ -106,15 +106,15 @@ include LEGAL.md's true provenance declaration and report unimplemented content.
 
 | Order | Deliverable and board gate | Runnable result at the end |
 |---|---|---|
-| 1. Detect / info | Add `fixtures/eagle/fetch.sh` use in CI, add crate and register `InputFormat`. Recognize XML board structure from evidence, distinguish libraries/schematics/binary files, enforce bounds and version policy. Test malformed XML, truncated headers, wrong `.brd`, entities and oversized input. | `dutchman-electronics info empty-outline.brd --json` identifies supported XML versions and current limits. |
-| 2. Outline and stack | WS2812, Pro Micro, MicroMod ESP32: exact lines, arcs, nested cutouts, measured thickness and active copper order. Test open/ambiguous contours and unavailable thickness with useful errors/notes. Introduce only measured stack fields. | `dutchman-electronics read outline-cutout.brd --out output --json` produces a board solid, or an explicit missing-thickness diagnostic. |
-| 3. Copper | OpenLog, Qwiic Joystick, LiPo Fuel Gauge: tracks, arcs, SMD and through-pad copper, rounded shapes and polygons. Determine whether pour boundaries or resolved fills are actually saved. A polygon intent is not a finished fill; do not invent clearance/thermal results. Start with saved representable geometry and note unresolved pours. | `read copper.brd --out output --json` draws supported copper and states exactly which pours are omitted. |
+| 1. Detect / info | Add `fixtures/eagle/fetch.sh` use in CI, add crate, and register `InputFormat`. Recognize XML board structure from evidence, distinguish libraries/schematics/binary files; enforce bounds and version policy. Test malformed XML, truncated headers, wrong `.brd`, entities, and oversized input. | `dutchman-electronics info empty-outline.brd --json` identifies supported XML versions and current limits. |
+| 2. Outline and stack | WS2812, Pro Micro, MicroMod ESP32: exact lines, arcs, nested cutouts, measured thickness, and active copper order. Test open/ambiguous contours and unavailable thickness with useful errors/notes. Introduce only measured stack fields. | `dutchman-electronics read outline-cutout.brd --out output --json` produces a board solid, or an explicit missing-thickness diagnostic. |
+| 3. Copper | OpenLog, Qwiic Joystick, LiPo Fuel Gauge: tracks and arcs; SMD and through-pad copper; rounded shapes and polygons. Determine whether pour boundaries or resolved fills are actually saved. A polygon intent is not a finished fill; do not invent clearance/thermal results. Start with saved representable geometry and note unresolved pours. | `read copper.brd --out output --json` draws supported copper and states exactly which pours are omitted. |
 | 4. Drills / vias | Artemis, Edge panel, MicroMod ESP32: round and any observed shaped holes, plating, annuli, physical spans, blind vias (Artemis); buried vias untested. Validate endpoints against active stack; invalid/unknown spans cannot become through holes silently. | `read vias.brd --out output --json` includes holes and plating at measured depths. |
-| 5. Parts at placements | All boards: resolve the library/package definitions saved in the board, reference/value, origins, pads and graphics, top/bottom rotation/mirroring. Test missing definitions and repeated identifiers. Keep model lists empty until supported. | `read placed-parts.brd --out output --json` includes correctly placed parts and package geometry. |
+| 5. Parts at placements | All boards: resolve the library/package definitions saved in the board, reference/value, origins, pads, and graphics, top/bottom rotation/mirroring. Test missing definitions and repeated identifiers. Keep model lists empty until supported. | `read placed-parts.brd --out output --json` includes correctly placed parts and package geometry. |
 | 6. Silkscreen / text | All boards: lines/arcs and vector text, anchors, names/values and mirrored bottom text. No extraction or copying of proprietary font programs. If glyphs are absent and no permitted font source exists, note any substitute and its measured limits. | `read vector-text.brd --out output --json` shows supported legend with documented font accuracy. |
-| 7. Mask | OpenLog, Artemis: explicit openings, automatic rule-derived openings only after measurement, tenting and per-side expansion. Keep paste distinct and note it until supported. Test negative/oversized expansions. | `read mask.brd --out output --json` shows measured openings on both faces. |
-| 8. Layers listing | All boards: complete measured layer table, names, roles, pairs and counts, including unused and unknown layers. Add overrides only when geometry can honor them; test listing/read consistency and count vias on their physical spans. | `dutchman-electronics layers placed-parts.brd --json` lists retained and omitted roles. |
-| 9. 3D links | All boards: determine whether XML contains a usable model reference, local file or cloud-only identifier. Preserve supported references via `ModelSource`/`ModelRef`; note unavailable cloud bodies. No implicit fetching, SDK resolution or fabricated filenames. Test asymmetric top/bottom box bounds and missing assets. | `read model-link.brd --out output --json` includes an explicitly supplied supported model or a precise missing-link note. |
+| 7. Mask | OpenLog, Artemis: explicit openings, automatic rule-derived openings only after measurement, tenting, and per-side expansion. Keep paste distinct and note it until supported. Test negative/oversized expansions. | `read mask.brd --out output --json` shows measured openings on both faces. |
+| 8. Layers listing | All boards: complete measured layer table, names, roles, pairs, and counts, including unused and unknown layers. Add overrides only when geometry can honor them; test listing/read consistency and count vias on their physical spans. | `dutchman-electronics layers placed-parts.brd --json` lists retained and omitted roles. |
+| 9. 3D links | All boards: determine whether XML contains a usable model reference, local file, or cloud-only identifier. Preserve supported references via `ModelSource`/`ModelRef`; note unavailable cloud bodies. No implicit fetching, SDK resolution, or fabricated filenames. Test asymmetric top/bottom box bounds and missing assets. | `read model-link.brd --out output --json` includes an explicitly supplied supported model or a precise missing-link note. |
 
 The order follows the existing KiCad reader's board-first progression, using its
 [crate README](../../crates/kicad-pcb/README.md) and fixture README conventions,

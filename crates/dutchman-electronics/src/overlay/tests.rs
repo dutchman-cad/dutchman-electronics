@@ -2786,7 +2786,7 @@ fn unusable_and_over_budget_areas_are_noted() {
     // needs zero points but has no polygon: one unusable item, counted separately.
     assert_eq!(messages(&notes), [
         "1 drawn area(s) left out: the drawing budget of 0 points is used up",
-        "1 copper, silkscreen, graphic or mask opening item(s) have unusable sizes or layers and were left out",
+        "1 copper, silkscreen, graphic, or mask opening item(s) have unusable sizes or layers and were left out",
     ]);
     assert!(notes.iter().all(|n| n["severity"] == "Dropped"));
 }
@@ -2998,7 +2998,7 @@ fn area_presence_selects_the_expanded_note_vocabulary() {
             // The same zero-width track fails once in every case. Only the
             // presence of areas or manual openings changes the note vocabulary.
             let expected = if area_present || opening_present {
-                "1 copper, silkscreen, graphic or mask opening item(s) have unusable sizes or layers and were left out"
+                "1 copper, silkscreen, graphic, or mask opening item(s) have unusable sizes or layers and were left out"
             } else {
                 "1 copper or silkscreen item(s) have unusable sizes or layers and were left out"
             };
@@ -3415,7 +3415,7 @@ fn openings_use_the_item_budget_left_after_copper_and_graphics() {
     assert!((area(named(&list, "Solder mask top")) - 96.0).abs() < 0.001);
     assert!((area(named(&list, "Solder mask bottom")) - 100.0).abs() < 0.001);
     assert!(notes.iter().any(|n| n["severity"] == "Dropped"
-        && n["message"] == "1 copper, graphic, mask opening or text item(s) past the first 200000 were not drawn"));
+        && n["message"] == "1 copper, graphic, mask opening, or text item(s) past the first 200000 were not drawn"));
 }
 
 #[test]

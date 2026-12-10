@@ -149,7 +149,7 @@ const ORIENT: &str = "a pad orientation other than 8 and 9";
 const NUMBERS: &str = "numbers that could not be read";
 const KIND: &str = "a record that is not understood";
 const USAGE: &str = "a pad of a usage other than part and via";
-const SURFACE: &str = "a surface that is open, has an arc or an unknown record";
+const SURFACE: &str = "a surface that is open, has an arc, or an unknown record";
 const HOLE: &str = "a surface hole inside no island";
 
 fn point(x: Option<&&str>, y: Option<&&str>) -> Option<Point> {

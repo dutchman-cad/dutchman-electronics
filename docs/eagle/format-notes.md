@@ -53,7 +53,7 @@ and dimension wires at 10,000 (also bounding quadratic chain matching).
 Coordinates and radii are bounded at 100,000 mm; stack thickness at 100 mm.
 We accept UTF-8 and major versions 6–9. We reject entity declarations and DTD
 subsets (CDATA sections are read as text), and never load external DTDs. Other elements are counted by tag in
-Dropped notes, including saved libraries, copper, holes, parts and text.
+Dropped notes, including saved libraries, copper, holes, parts, and text.
 
 The generic tokenizer quick-xml 0.41.0 declares `license = "MIT"` in its
 published Cargo metadata. Default features are disabled; its memchr dependency
@@ -102,32 +102,32 @@ boards; we omit unobserved shapes with a note rather than invent dimensions. The
 Electronics test boards add the long pad, which we read as an oval (see
 [Fusion Electronics](fusion.md)); an offset pad is still omitted with a note.
 
-Tiny AVR Programmer, Qwiic Joystick and MicroMod ESP32 contain pads without
+Tiny AVR Programmer, Qwiic Joystick, and MicroMod ESP32 contain pads without
 diameter. The bytes leave an automatic annulus to design rules; they do not
 supply a resolved size. We approximate these as 1.5 times drill and count that
 assumption in an Info note. Each through pad is one pad on a layer that
 stands for all copper, as in the other readers, with a round plated drill.
 
-OpenLog, Qwiic Joystick and LiPo Fuel Gauge signal polygons contain only vertex
+OpenLog, Qwiic Joystick, and LiPo Fuel Gauge signal polygons contain only vertex
 children, with width/isolate settings, not clearance-resolved fill contours.
 We draw none of these boundaries as copper and count omitted pours per saved
 layer. We do not synthesize thermals or clearances. Package graphics,
-text, masks and unsupported data continue to receive counted notes.
+text, masks, and unsupported data continue to receive counted notes.
 Copper input objects and expanded pad shapes are each limited to 200,000;
 the existing XML element and input limits also apply to saved libraries.
 
-## Drills, vias and free holes
+## Drills, vias, and free holes
 
-All ten boards save signal-local vias with x/y, drill and extent. The aggregate
+All ten boards save signal-local vias with x/y, drill, and extent. The aggregate
 extents are 1-16 (1190), 1-15 (477), 1-2 (453), 15-16 (12). Artemis has
-68 through, 39 top blind and 12 bottom blind vias; Edge has 747 through,
+68 through, 39 top blind, and 12 bottom blind vias; Edge has 747 through,
 477 spanning 1-15 and 414 spanning 1-2. MicroMod ESP32 has 144 through vias
 and no blind vias. We map endpoints to the active stack indexes, preserving
 blind depths; reversed or unavailable endpoints are omitted with a note.
 Buried spans have no public-board coverage.
 
 WS2812, Tiny AVR, OpenLog, Pro Micro, Qwiic Joystick, LiPo Fuel Gauge,
-RedBot, MicroMod ESP32 and Artemis omit via diameter; Edge includes explicit
+RedBot, MicroMod ESP32, and Artemis omit via diameter; Edge includes explicit
 sizes on some vias. All ten save rvViaOuter=0.25 and rlMinViaOuter /
 rlMaxViaOuter with mil suffixes. We approximate missing diameter as drill plus
 twice clamp(drill * rvViaOuter, rlMinViaOuter, rlMaxViaOuter), converting mil
@@ -144,7 +144,7 @@ Nonround shapes, if encountered, receive a counted approximation note.
 Free hole definitions occur only inside packages: RedBot 9, Edge 3, Tiny AVR
 2, Pro Micro 2, WS2812 1, Qwiic Joystick 1; the other four have none.
 No board/plain hole is present in this set; inline XML covers that location.
-We use x/y/drill, transformed by the same rotation, mirror and translation as
+We use x/y/drill, transformed by the same rotation, mirror, and translation as
 pads. A free drill becomes an unplated round pad the size of its drill with a
 round hole, as in our neutral model's other readers, so no copper remains. Placed pad drills retain plating,
 including octagonal copper pads. XML objects and expanded package holes share
@@ -154,12 +154,12 @@ the existing 200,000-object bounds. Invalid free holes are counted and omitted.
 
 We checked all ten pinned SparkFun boards. Element counts are Artemis 87,
 Edge 1176, LiPo Fuel Gauge 29, MicroMod ESP32 53, OpenLog 26, Pro Micro 33,
-Qwiic Joystick 43, RedBot 69, Tiny AVR 31 and WS2812 11. None repeats a
+Qwiic Joystick 43, RedBot 69, Tiny AVR 31, and WS2812 11. None repeats a
 designator or saves populate or locked. We treat parts as fitted, retain value
 as comment, and leave models empty. A bottom part (rotation `MR`) turns by
 its angle and then mirrors X, as the pad transform above does. The neutral
 model turns a bottom part's frame and then flips it about its own X axis, so we
-report 180 minus the saved angle: MR0 is 180 degrees, MR90 is 90 and MR270 is
+report 180 minus the saved angle: MR0 is 180 degrees, MR90 is 90, and MR270 is
 270, all on the bottom side.
 Missing packages retain placements with one missing-package note. Invalid
 element coordinates or references receive a note and do not abort other parts.
@@ -174,7 +174,7 @@ local artwork, distinct from signal pour boundaries, and stroke their edge with
 the saved width (Artemis 0.0254, LiPo Fuel Gauge 0.0127, MicroMod ESP32 0.05),
 so the copper reaches half the width past the vertices. Curved polygon edges use
 the saved vertex curve; we do not invent signal clearances for package artwork.
-Owned paths and areas rotate, mirror and translate like pads; mirroring maps
+Owned paths and areas rotate, mirror, and translate like pads; mirroring maps
 copper layer n to 17-n, and unavailable layers receive counted notes.
 Noncopper package graphics remain counted omissions for step 6, one note per
 shape kind and layer.
@@ -187,7 +187,7 @@ We inspected only the ten registered SparkFun boards, without copying them.
 WS2812 and Pro Micro declare tPlace/bPlace on 21/22 and tNames/bNames,
 tValues/bValues on 25–28. We include the latter for a useful mechanical view;
 the saved board does not establish CAM printing choices.
-Package wires, rectangles, polygons and circles occur on 21; plain wires and
+Package wires, rectangles, polygons, and circles occur on 21; plain wires and
 circles occur on 21/22. A zero-width circle is treated as a disc, positive width
 as a stroked ring. This is an interpretation, without a measured rendering bound.
 Rotated rectangles exist on other layers, but none on silkscreen 21/22 in any
@@ -224,19 +224,19 @@ the result. We use that result with a counted Info assumption. Unequal bounds
 remain unmeasured and are noted rather than extrapolated. Negative frames and
 frames over 10 mm are rejected with a counted note.
 
-WS2812, Tiny AVR Programmer, OpenLog, Pro Micro and RedBot save a 20mil
+WS2812, Tiny AVR Programmer, OpenLog, Pro Micro, and RedBot save a 20mil
 (0.508 mm) mlViaStopLimit; Qwiic Joystick, LiPo Fuel Gauge, MicroMod ESP32,
-Artemis and Edge save 25mil (0.635 mm). We interpret drills at or below it
+Artemis, and Edge save 25mil (0.635 mm). We interpret drills at or below it
 as covered, larger drills as open. This is a saved-rule interpretation,
 not an independently measured manufactured opening.
 
 Qwiic Joystick saves six pads with stop="no"; LiPo Fuel Gauge saves nine
 SMDs and Artemis one with stop="no". We cover these pads (both faces of
 through pads). Cream switches describe paste and receive a separate count;
-they do not change mask. No thermals, first or alwaysstop attributes occur
+they do not change mask. No thermals, first, or alwaysstop attributes occur
 on these pads.
 
-Stop artwork occurs as Artemis wires and a circle, Edge a circle, LiPo
+Stop artwork occurs as Artemis wires and a circle, Edge a circle; LiPo
 Fuel Gauge polygons and rectangles, MicroMod polygons on both faces,
 OpenLog and Pro Micro rectangles, and Qwiic Joystick circles and a polygon.
 We interpret 29 (tStop) and 30 (bStop) as openings, with the same package
@@ -252,16 +252,16 @@ we count them by shape and layer and do not draw them as mask.
 
 We compared the saved `drawing/layers/layer` declarations in all ten pinned
 SparkFun boards (WS2812, Tiny AVR Programmer, OpenLog, Pro Micro, Qwiic Joystick,
-LiPo Fuel Gauge, RedBot, MicroMod ESP32, Artemis and Edge). Each declares the
+LiPo Fuel Gauge, RedBot, MicroMod ESP32, Artemis, and Edge). Each declares the
 following numbers and names; a declaration alone does not prove fabrication use.
 
 | Numbers | Saved names and interpretation |
 |---|---|
 | 1–16 | Top, numbered Route layers (some renamed power nets), Bottom; only layerSetup members occupy the copper stack |
 | 17–20 | Pads, Vias, Unrouted, Dimension; aggregate pad/via metadata and unrouted artwork are omitted; Dimension defines the outline |
-| 21–28 | tPlace/bPlace, tOrigins/bOrigins, tNames/bNames, tValues/bValues; origins are omitted, placement and names/values are silkscreen |
-| 29–36 | tStop/bStop, tCream/bCream, tFinish/bFinish, tGlue/bGlue; stop is mask, cream is omitted paste, finish and glue are omitted metadata |
-| 37–44 | tTest/bTest, tKeepout/bKeepout, tRestrict/bRestrict, vRestrict, Drills; omitted test, restriction and drill documentation |
+| 21–28 | tPlace/bPlace, tOrigins/bOrigins, tNames/bNames, tValues/bValues; origins are omitted; placement and names/values are silkscreen |
+| 29–36 | tStop/bStop, tCream/bCream, tFinish/bFinish, tGlue/bGlue; stop is mask, cream is omitted paste; finish and glue are omitted metadata |
+| 37–44 | tTest/bTest, tKeepout/bKeepout, tRestrict/bRestrict, vRestrict, Drills; omitted test, restriction, and drill documentation |
 | 45–52 | Holes, Milling, Measures, Document, Reference, dxf, tDocu/bDocu; omitted mechanical/documentation artwork |
 
 Odd/even face pairs 21–42 and 51/52 follow the t/b names above. Copper mirrors
@@ -285,8 +285,8 @@ Element I2C at MR180 links the package urn through package3d_urn.
 The other nine boards have no such references.
 
 We match saved package3d records by urn and count linked parts, missing
-records and unused records separately. The record attributes and named
-instance supply neither dimensions nor a model file, path or geometry.
+records, and unused records separately. The record attributes and named
+instance supply neither dimensions nor a model file, path, or geometry.
 We leave model lists empty, never turn a urn into a filename and never
 fetch or resolve it. The command can still supply its ordinary standard
 replacement bodies where the placed pads/package are recognized. No

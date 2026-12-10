@@ -98,7 +98,7 @@ millimeters.
 
 ## The probes
 
-Our CC0 boards silk-arc-along, silk-arc-chords and silk-arc-turns (written by
+Our CC0 boards silk-arc-along, silk-arc-chords, and silk-arc-turns (written by
 `fixtures/kicad/silk_arc_probe.py`; their README files list every case and
 KiCad's answer) hold filled silkscreen polygons whose bottom is a chain of
 vertices on a circle, closed by two corners well above it. Rule 4 decides every
@@ -122,7 +122,7 @@ distance from the circle through the first three predicts. Five-vertex probes
 confirm the order: moving the second vertex 0.00025 mm stops the circle after
 four vertices, moving the fourth 0.0003 mm does not.
 
-Our CC0 boards silk-start-upright, silk-start-turned and silk-start-mirrored
+Our CC0 boards silk-start-upright, silk-start-turned, and silk-start-mirrored
 (written by `fixtures/kicad/silk_start_probe.py`) show where the circle pass
 starts. Each holds the 62 letters and digits of KiCad's default stroke font,
 one glyph per text, 1 mm high with a 0.15 mm pen; they differ only in whether
@@ -138,7 +138,7 @@ bottom silkscreen.
 - The upright "8" has one top row, the two ends of its flat top, the second
   of which is the chord pass's start. KiCad's circle over the top starts two
   kept vertices before it, at the end of the left curve.
-- On the turned a, h, m and n and the mirrored P and R the top row ends at the
+- On the turned a, h, m, and n and the mirrored P and R the top row ends at the
   chord pass's start, where a straight side of 0.41 to 0.55 mm meets a cap
   chord of 0.029 mm: no circle runs through that vertex, and KiCad starts the
   circle pass there. The round end after it becomes one circle and the two
@@ -152,9 +152,9 @@ bottom silkscreen.
 ## How well the rules reproduce KiCad
 
 Starting from KiCad's own united polygon, the rules reproduce every STEP edge
-(same vertices, same lines and circles) of 1454 of the 1457 rings on the 43
+(same vertices, same lines, and circles) of 1454 of the 1457 rings on the 43
 board sides we compared, including every text ring of text-plain,
-text-sweep-plain, text-justify, text-strings and k10-text-vars; 254 of the 255
+text-sweep-plain, text-justify, text-strings, and k10-text-vars; 254 of the 255
 rings of the three silk-start boards; all 8 drilled rings of our
 one-thru-hole-pads and zone-thermal boards and their k10 versions, cut as rule 3
 says; and 506 of the 507 probe rings, as before. The three rings left are not
@@ -259,7 +259,7 @@ difference of 0.000611437 mm; see the [final font measurements](kicad-embedded-f
 ## Scope in the package
 
 The package applies these rules to KiCad stroke-font text on the silkscreen
-layers, plain and knockout. Silkscreen lines, arcs, circles and filled shapes
+layers, plain and knockout. Silkscreen lines, arcs, circles, and filled shapes
 keep their earlier measured models. TrueType uses the fixed nominal outline
 sampling above and the exclusive seam stops measured below for its later
 STEP chord/circle fitting.
@@ -268,7 +268,7 @@ STEP chord/circle fitting.
 
 After the embedded-font follow-up, the result is
 **337 PASS / 5 FAIL over 342 rows**. The three stroke-text rows remain unresolved. Our [nanometer measurements](kicad-union-nm.md)
-record stroke ends, cap rounding differences and crossing vertices confirmed
+record stroke ends, cap rounding differences, and crossing vertices confirmed
 in the reference STEP. Final coordinate rounding alone does not establish
 KiCad's placement or union behavior.
 
@@ -314,7 +314,7 @@ We measured the six decimal dots in the `0.1uF` strings of our CC0
 `text-strings` board with KiCad 10.0.8. The regression data in
 `crates/dutchman-electronics/tests/data/kicad-dot-outlines.json` records
 stroke endpoints, pen widths, united raw rings, and STEP edge endpoints,
-centers and radii. Coordinates are in millimeters, Y up.
+centers, and radii. Coordinates are in millimeters, Y up.
 
 The worst reference point, (110.789513860, -184.727332779), belongs to the
 centered size-1.5 dot. Its lower-right STEP arc has center

@@ -7,7 +7,7 @@ X2 as the layer reference for Altium boards. We compare our own CC0 boards only.
 
 [`tools/layer-compare/altium_gerber.py`](../tools/layer-compare/README.md#altium-packages-against-altiums-gerber-x2)
 reads each board with `--copper all --accept-overlay laminate` and compares every
-copper, solder mask and silkscreen overlay with the Gerber layer of the same X2
+copper, solder mask, and silkscreen overlay with the Gerber layer of the same X2
 `FileFunction`.
 
 - **Cap.** For the full `all-features` set it is built from the Gerber files: the
@@ -25,7 +25,7 @@ copper, solder mask and silkscreen overlay with the Gerber layer of the same X2
 - **Limits.** PASS: net area difference <= 0.5 % and boundary Hausdorff <= 0.01 mm,
   as in the KiCad comparison.
 - **Reader.** The measurement reader now also takes 4.4 and 4.5 coordinates,
-  circular interpolation, and the center line, circle, outline and thermal macro
+  circular interpolation, and the center line, circle, outline, and thermal macro
   primitives Altium writes.
 
 ## Results
@@ -33,7 +33,7 @@ copper, solder mask and silkscreen overlay with the Gerber layer of the same X2
 We reran the comparison with a fresh output directory and release binary SHA-256
 `33b3ae639b25199f266d194073c86a61496323648776fa4b69d26ebaa7c9ca04`.
 
-14 rows: 7 PASS, 7 FAIL. Both board rows, outer copper, mask and the
+14 rows: 7 PASS, 7 FAIL. Both board rows, outer copper, mask, and the
 `plane-polygon-connect` plane pass. Every net area difference of copper and
 mask on the X2 set is under 0.037 %.
 
@@ -61,7 +61,7 @@ The corrected rows below retain their original measurements for comparison.
 
 | cause | layers | Hausdorff mm | kind |
 |---|---|---:|---|
-| Plane clearance of a slot or square pad hole: Altium grows the slot by the clearance, and draws a square of side hole + twice the clearance with sharp corners (pads OCT, RND and SQH). We drew both round. We now clear each in its hole's shape and turn; the inner planes' maximum falls from 0.395404 to 0.011922 and 0.016054 mm, now set by the round cutout's pull-back on both planes, see [Round-cutout measurement](#round-cutout-measurement) and [Slot-end intersection](#slot-end-intersection). | copper inner 1, 2 | 0.011660 | fixed |
+| Plane clearance of a slot or square pad hole: Altium grows the slot by the clearance, and draws a square of side hole + twice the clearance with sharp corners (pads OCT, RND, and SQH). We drew both round. We now clear each in its hole's shape and turn; the inner planes' maximum falls from 0.395404 to 0.011922 and 0.016054 mm, now set by the round cutout's pull-back on both planes, see [Round-cutout measurement](#round-cutout-measurement) and [Slot-end intersection](#slot-end-intersection). | copper inner 1, 2 | 0.011660 | fixed |
 | Rounded board corners: we retain the tangent points through rim annotation so straight edges stay on the board edge. Mask boundary maximum falls from 0.014446 to 0.004933 mm (now set by opening chords). | mask top, bottom | 0.004933 | fixed |
 | Large circles: we refine Altium chords from 0.02 to 0.004975 mm. The 5 mm pad sag was 0.012040 mm, the 5.2 mm mask opening 0.0125 mm and the plane clearance 0.0102 mm; the new drawing bound is 0.005 mm. Outer copper bottom maximum falls from 0.012040 to 0.005004 mm against the polygonized reference. | copper, mask | 0.005004 | fixed overlay chord tolerance |
 | Octagon pads' mask openings: we draw an octagon of the grown size, replacing an outline offset (0.0122 mm difference). Both mask rows now pass at 0.004933 mm overall. | mask top, bottom | 0.004933 | fixed |
@@ -92,7 +92,7 @@ the Gerber comparison also includes the reference's own polygonization.
 
 ## Follow-ups
 
-We fixed follow-ups 1, 3, 4 and 6 in the overlays, with regression tests.
+We fixed follow-ups 1, 3, 4, and 6 in the overlays, with regression tests.
 Altium circles use a 0.004975 mm chord tolerance through the existing drawing
 budget; KiCad and tscircuit keep their existing geometry. Tangent points survive
 rim annotation, octagon openings use the grown dimensions, and usable split ink
