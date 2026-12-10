@@ -2,7 +2,7 @@
 
 We export our existing CC0 boards with KiCad 10.0.8 as a program only.
 The exports are in `crates/ipc2581/tests/boards/`, one `<board>.xml` with a
-`<board>.README.txt` each (source, checksums, command and settings). All board paths below are relative to
+`<board>.README.txt` each (source, checksums, command, and settings). All board paths below are relative to
 `crates/kicad-pcb/tests/boards/`; each named `.kicad_pcb` exists there.
 Each `k10-` README delegates its numbers to the same name without `k10-`.
 Those paired READMEs are the authority for every number below.
@@ -11,10 +11,10 @@ Those paired READMEs are the authority for every number below.
 
 Coordinates below are the README's millimeters relative to page (100,100),
 with Y down. The existing neutral reference is x = 100 + X, y = -(100 + Y).
-We must measure the export origin, axis directions and angles before using
+We must measure the export origin, axis directions, and angles before using
 that reference; we must not assume the XML uses KiCad's stored frame.
 Lengths and positions must reproduce the README within 0.001 mm. Counts,
-sides, layer spans, designators and text must match exactly.
+sides, layer spans, designators, and text must match exactly.
 
 | Fixture | Board path | Numbers to reproduce from its README.txt |
 |---|---|---|
@@ -41,7 +41,7 @@ we make a new CC0 pair changing only one thing before inferring a layout.
 We use KiCad 10.0.8 (`kicad-cli version` reports `10.0.8`). Its
 `kicad-cli pcb export ipc2581 --help` lists `--version` (IPC-2581 revision,
 default `C`), `--units` (default `mm`), `--precision` (default 6), `--compress`,
-BOM column choices and `--variant`. Our baseline command is:
+BOM column choices, and `--variant`. Our baseline command is:
 
 ```sh
 kicad-cli pcb export ipc2581 --version C --units mm --precision 6 -o <board>.xml <board>.kicad_pcb
@@ -56,9 +56,9 @@ revision B pair (`--version B`) comes later, every other setting fixed; we do
 not assume B and C are equivalent.
 
 Each export README must include the source path and SHA-256, output SHA-256,
-exact executable version, full command and help snapshot, revision actually
+exact executable version, full command, and help snapshot, revision actually
 written, units, precision, compression, origin/offset, layer/part selection,
-BOM field mapping (designator, value, footprint, manufacturer and part number
+BOM field mapping (designator, value, footprint, manufacturer, and part number
 where available), variant/DNP handling, and every other option/default.
 Record absent settings as unavailable, not guessed. Preserve source saved fills;
 record any refill or save as a separate derivation. Confirm no private paths or
@@ -73,5 +73,5 @@ Original test board made for Dutchman Electronics. Released under CC0 1.0 (publi
 If the exporter omits a feature, record the omission and seek a controlled
 fixture rather than teaching the reader a fabricated representation. Later we
 export our own Altium boards with their contributor, keeping the same CC0,
-privacy, exact-number and option records, including the Altium version. We use
+privacy, exact-number, and option records, including the Altium version. We use
 neither customer boards nor vendor sample boards and never upload boards.

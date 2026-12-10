@@ -104,7 +104,7 @@ fn gunzip(b: &[u8], limit: usize) -> Result<Vec<u8>, String> {
     }
     let trailer = raw.get(consumed..).ok_or("missing gzip trailer")?;
     if trailer.len() != 8 {
-        return Err("gzip trailer missing, concatenated members or trailing data".into());
+        return Err("gzip trailer missing, concatenated members, or trailing data".into());
     }
     if word(field(trailer, 0, 4)?)? != crc32(&out)
         || u64::from(word(field(trailer, 4, 8)?)?) != out.len() as u64

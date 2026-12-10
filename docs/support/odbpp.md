@@ -3,20 +3,20 @@
 Steps 1 to 9 of [our plan](../odbpp/plan.md). We learn the format only from our own CC0 exports
 (see [sources](../odbpp/sources.md) and [format notes](../odbpp/format-notes.md)).
 
-We recognize an ODB++ job given as a folder, or as a ZIP, a tar or a gzip-compressed
+We recognize an ODB++ job given as a folder, or as a ZIP, a tar, or a gzip-compressed
 tar (`.zip`, `.tar`, `.tgz`, `.tar.gz`) holding the same tree, by its `matrix/matrix` and
 `misc/info` files. They may lie in the folder or archive root itself or in its one top-level
 folder. An archive that holds no job is read as a Gerber set.
 
 `detect` names the job (`odbpp`). `layers` lists every layer of the job's matrix in matrix order,
-one line each, with the layer's matrix type (`SIGNAL`, `SOLDER_MASK`, `DRILL` and the like), its row,
-context and polarity, what the reader does with it, and its feature counts. Drawn: copper layers
+one line each, with the layer's matrix type (`SIGNAL`, `SOLDER_MASK`, `DRILL`, and the like), its row,
+context, and polarity, what the reader does with it, and its feature counts. Drawn: copper layers
 (numbered from the top, the outer ones with their side), solder mask (`mask-top`, `mask-bottom`),
 silkscreen, drill layers (`plated-holes`, or `unplated-holes` when every tool is unplated, with the
 hits counted as pads) and the `EDGE.CUTS` outline. Counted but not drawn (`left-out`, with their
 counts): solder paste, documents (`F.FAB`, `USER.1` and the like) and other layers; component
 layers are read as parts and dielectrics into the stack. `--json` gives the same fields as for the
-other formats, with `role_source` carrying the matrix row, context, polarity and what the reader
+other formats, with `role_source` carrying the matrix row, context, polarity, and what the reader
 does. We read millimeter exports only; other units are refused as not yet supported.
 
 `read` writes the board's body: its outline with exact arcs and circles, its cutouts, its
@@ -24,11 +24,11 @@ thickness and its physical stack (copper layer count and order, each layer's thi
 board's frame is the exports' own (the KiCad source's X, Y written as 100 + X, -(100 + Y)), the same
 numbers our IPC-2581 reader gives for the same board. The outline's contours come from the
 job's `profile` (which one is the board, which are cutouts); where `EDGE.CUTS` gives the exact
-lines, arcs and circles, they replace the profile's straight segments, and a note says when they
+lines, arcs, and circles, they replace the profile's straight segments, and a note says when they
 cannot. A job whose stack cannot be read gets a default 1.6 mm stack and a warning.
 
 `read` also reads the copper of each signal layer: tracks (width from the symbol), exact arcs,
-pads (round, rectangle and oval symbols, turned by multiples of 90 degrees), the saved pour fill
+pads (round, rectangle, and oval symbols, turned by multiples of 90 degrees), the saved pour fill
 (surfaces, with holes), and the net names of tracks and arcs from `eda/data`. `layers` gives
 each copper layer's counts. A record we cannot place (an unknown symbol, a negative polarity, an
 arc that is not `Y`, a pad turned by an angle that is not a multiple of 90 degrees) is counted in
@@ -38,7 +38,7 @@ We read round finished drill holes, their plating, and via spans from the drill 
 their tools, using the export coordinates and finished sizes, as for the IPC-2581 holes. A hole
 at a through pad's center gives that pad its hole and plating; a via takes its ring diameter
 from the via pads at its center; a hole with no copper pad becomes a round pad of the hole's
-size. Through, blind and buried vias keep their copper endpoints. A via pad that no hit matches,
+size. Through, blind, and buried vias keep their copper endpoints. A via pad that no hit matches,
 and a hit with no pad, are counted in notes. Slots have not been measured; unrecognized drill
 records are counted in notes.
 
@@ -47,21 +47,21 @@ circles (ring symbols), pads and surfaces, as drawings on the layer (the layer's
 place above the first or below the last copper layer). The export has no text records: its letters
 are already strokes, so text is drawn as those strokes, exactly as in our IPC-2581 reader, and a note
 counts the strokes and names the first strings (for example "27 silkscreen stroke(s) spell text
-(HELLO)"). The text's font, height and anchor are not read, and a text that spells the designator of a part on its side belongs to that part, and the rest of the
+(HELLO)"). The text's font, height, and anchor are not read, and a text that spells the designator of a part on its side belongs to that part, and the rest of the
 silkscreen has no owner. `layers` lists each silkscreen layer as such, with counts.
 
-We read component references, footprint names, quoted BOM values, positions, rotations
+We read component references, footprint names, quoted BOM values, positions, rotations,
 and sides from the measured top and bottom component layers. Explicit pin-to-feature
 links assign copper pads to their components. Unlinked pads stay unowned with a count.
 Package contours are counted as unread. None of our exports carries a 3D body, a model
-reference or a height, so the parts have none, and a note says so once for each package ("No 3D
+reference, or a height, so the parts have none, and a note says so once for each package ("No 3D
 body available for package ..."), as for IPC-2581; the command supplies bodies as for other formats
 without them.
 
 We read the solder mask layers' pads as the mask's openings, kept as drawn (the board's expansion rule is set to the measured one when it is the same everywhere; none is
 added otherwise), and tent a via on each side where no opening lies at its center. A note gives the
 number of openings per side and how much larger each is than the copper pad or via under it (our
-exports: exactly as large). A mask line, arc or surface, a mask layer between copper layers, and
+exports: exactly as large). A mask line, arc, or surface, a mask layer between copper layers, and
 a side with no mask layer (its vias' tenting is unknown) are counted in notes. Solder paste is
 counted, not read: the model has no place for it.
 
@@ -70,6 +70,6 @@ layer declares (for example "2 solder paste feature(s) on 1 layer(s) are not rea
 the job's separate cadnet netlist is left out. A ZIP or tar reads like its folder. An archive that names a path that leaves the tree, an
 absolute path, a file twice, or more than 100,000 entries is refused, as is one larger than
 256 MiB once inflated or with a damaged gzip or tar frame. The files are read
-with bounded sizes, line lengths and counts, and a name that could not be a folder name is
+with bounded sizes, line lengths, and counts, and a name that could not be a folder name is
 never opened. This coverage is established from our eleven exports, not from general ODB++
 compliance. A layer mapping (`--layer`) does not apply to a job yet.

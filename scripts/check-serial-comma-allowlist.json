@@ -1,0 +1,102 @@
+[
+  {
+    "path": "LEGAL.md",
+    "text": "I derived this contribution solely by analyzing files I am legally entitled to possess and from publicly available information. I did not use vendor SDKs, decompiled binaries, confidential or NDA-covered material, or any source listed as forbidden in LEGAL.md.",
+    "reason": "Required verbatim provenance declaration from LEGAL.md."
+  },
+  {
+    "path": ".github/pull_request_template.md",
+    "text": "I derived this contribution solely by analyzing files I am legally entitled to possess and from publicly available information. I did not use vendor SDKs, decompiled binaries, confidential or NDA-covered material, or any source listed as forbidden in LEGAL.md.",
+    "reason": "Required verbatim provenance declaration from LEGAL.md."
+  },
+  {
+    "path": "PR-TEXT.md",
+    "text": "I derived this contribution solely by analyzing files I am legally entitled to possess and from publicly available information. I did not use vendor SDKs, decompiled binaries, confidential or NDA-covered material, or any source listed as forbidden in LEGAL.md.",
+    "reason": "Required verbatim provenance declaration from LEGAL.md."
+  },
+  {
+    "path": "README.md",
+    "text": "geometry, electrical grouping and rules",
+    "reason": "Not a list of three: \"electrical grouping and rules\" is one item of the list."
+  },
+  {
+    "path": "README.md",
+    "text": "contacts, shaped or partial-depth",
+    "reason": "Not a list of three: \"shaped or partial-depth edge drills\" is one item of the list."
+  },
+  {
+    "path": "README.md",
+    "text": "body, ceramic or plastic",
+    "reason": "Not a list of three: \"ceramic or plastic\" describes the molded body; it is not a list."
+  },
+  {
+    "path": "docs/altium-step-comparison.md",
+    "text": "replies, via and square",
+    "reason": "Not a list of three: \"via and square pad drill metadata\" is one item of the list."
+  },
+  {
+    "path": "docs/kicad-layer-residuals.md",
+    "text": "top, k10-text-vars top and bottom",
+    "reason": "Not a list of three: \"k10-text-vars top and bottom\" is one item of the list."
+  },
+  {
+    "path": "docs/kicad-rim-count-audit.md",
+    "text": "bottom, dimensions and tables",
+    "reason": "Not a list of three: \"dimensions and tables top and bottom\" is one item of the list."
+  },
+  {
+    "path": "docs/kicad-union-nm.md",
+    "text": "degrees, mirrored and ordinary",
+    "reason": "Not a list of three: \"mirrored and ordinary\" is one item of the list."
+  },
+  {
+    "path": "docs/odbpp/fixtures.md",
+    "text": "layers, blind and buried",
+    "reason": "Not a list of three: \"blind and buried spans\" is one item of the list."
+  },
+  {
+    "path": "docs/odbpp/plan.md",
+    "text": "layers, top and bottom",
+    "reason": "Not a list of three: \"top and bottom\" names the two silkscreen layers; it is not a three-item list."
+  },
+  {
+    "path": "docs/reader-loss-audit.md",
+    "text": "plating, blind and buried",
+    "reason": "Not a list of three: \"blind and buried spans\" is one item of the list."
+  },
+  {
+    "path": "docs/tscircuit-feature-gaps.md",
+    "text": "rectangles, polygon plated pads and their",
+    "reason": "Not a list of three: \"polygon plated pads and their offset drills\" is one item of the list."
+  },
+  {
+    "path": "docs/tscircuit.md",
+    "text": "geometry, scene node matrices and TRS",
+    "reason": "Not a list of three: \"scene node matrices and TRS\" is one item of the list."
+  },
+  {
+    "path": "docs/tscircuit.md",
+    "text": "input, cyclic or unknown",
+    "reason": "Not a list of three: \"cyclic or unknown USE references\" is one item of the list."
+  },
+  {
+    "path": "docs/tscircuit.md",
+    "text": "SOT-223, SOD-123 and its",
+    "reason": "Not a list of three: \"SOD-123 and its flat variants\" is one item of the list."
+  },
+  {
+    "path": "tools/layer-compare/README.md",
+    "text": "closure, free and nonmanifold",
+    "reason": "Not a list of three: \"free and nonmanifold edges\" is one item of the list."
+  },
+  {
+    "path": "tools/layer-compare/README.md",
+    "text": "self-intersections, tiny edges and faces",
+    "reason": "Not a list of three: \"tiny edges and faces\" is one item of the list."
+  },
+  {
+    "path": "tools/layer-compare/README.md",
+    "text": "hash, expected and completed",
+    "reason": "Not a list of three: \"expected and completed package counts\" is one item of the list."
+  }
+]

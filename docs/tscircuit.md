@@ -20,7 +20,7 @@ follow-build; otherwise build is selected. The saved output's age is irrelevant.
 The manifest records `circuit_json_source` as an object with `mode` and, for
 follow-build, the project-relative `path` to Circuit JSON. Build mode omits
 `path`. Follow-build tracks only the saved file in `source_inputs`, with role
-`circuit-json`. Build tracks the entry, imports, package manifests, configuration
+`circuit-json`. Build tracks the entry, imports, package manifests, configuration,
 and lockfiles, with fingerprints and flags for imports outside the project.
 Linking a `.circuit.json` directly records mode `circuit-json` with its relative
 path, and tracks only itself. All manifest paths use `/`.
@@ -42,7 +42,7 @@ packaging uses those bytes. The CLI does this automatically.
 
 ## Models linked by URL
 
-A part can link OBJ, STEP, GLB, glTF, STL or WRL by URL (`model_obj_url`, `model_step_url`, `model_glb_url`, `model_gltf_url`, `model_stl_url`, `model_wrl_url`). We preserve OBJ then STEP preference, followed by GLB, glTF, STL and WRL. We download it once, over `https` only, into the Dutchman
+A part can link OBJ, STEP, GLB, glTF, STL, or WRL by URL (`model_obj_url`, `model_step_url`, `model_glb_url`, `model_gltf_url`, `model_stl_url`, `model_wrl_url`). We preserve OBJ then STEP preference, followed by GLB, glTF, STL, and WRL. We download it once, over `https` only, into the Dutchman
 cache folder, and read it from there afterward:
 
 ```sh
@@ -50,7 +50,7 @@ dutchman-electronics read board.circuit.json --out parts --json --no-downloads
 ```
 
 `--no-downloads` (or `DUTCHMAN_NO_DOWNLOADS=1`) turns the download off; a model already in the cache is still used.
-The limits are 3 redirects, 50 MB and 30 seconds for one model, with no cookies or credentials. A model that cannot
+The limits are 3 redirects, 50 MB, and 30 seconds for one model, with no cookies or credentials. A model that cannot
 be had gets the generic body of its footprint string and a note.
 OBJ geometry becomes faceted STEP solids; non-closed pieces remain surface shells with a Degraded note.
 Diffuse colors come from inline materials or referenced MTL files, downloaded under the same rules.
@@ -62,7 +62,7 @@ Buffers may be embedded base64 data URIs or external resources (at most 16, 50 M
 External buffers use the same HTTPS/cache/offline rules as MTL files. Texture files use the same rules.
 Required extensions (including Draco and meshopt) and sparse accessors cause fallback with a note;
 non-triangle primitives are omitted with a note. Vertex colors, animation,
-skinning, morph targets and opacity are reported when omitted. Binary and ASCII STL use gray
+skinning, morph targets, and opacity are reported when omitted. Binary and ASCII STL use gray
 with a note. All meshes share OBJ's vertex/triangle limits and faceted STEP/shell conversion.
 We follow the installed MIT `circuit-json-to-gltf` 0.0.169 frame: GLB/glTF coordinates
 match OBJ; STL reverses model Y. Model units default to millimeters, including glTF
@@ -81,11 +81,11 @@ We derive the WRL reader from **ISO/IEC 14772-1:1997**: clauses 4.4.4–4.4.5
 The source pages are `concepts.html`, `fieldsRef.html`, `nodesRef.html`, and
 `grammar.html` in the public VRML97 specification.
 We support Transform and Group nesting, Shape, Appearance/Material diffuseColor,
-IndexedFaceSet and Coordinate, with DEF/USE reuse. Transform uses the specified
+IndexedFaceSet, and Coordinate, with DEF/USE reuse. Transform uses the specified
 `T × C × R × SR × S × inverse(SR) × inverse(C)` order; rotations are radians
 inside WRL. We preserve polygon winding, including `ccw FALSE`.
 
-We inspected the MIT package `circuit-json-to-gltf` **0.0.169**, `dist/index.js`,
+We inspected the MIT package `circuit-json-to-gltf` **0.0.169**, `dist/index.js`:
 functions `loadCadComponentBox` and `getDefaultModelTransform`. Its viewer has
 no WRL loader. We therefore place WRL through the same path as `model_step_url`,
 including CAD rotation, origin, side, and `model_unit_to_mm_scale_factor`.
@@ -122,14 +122,14 @@ the original triangles; lettering and detail within a triangle become one color.
 OBJ multiplies by `Kd`; glTF converts sRGB texels to linear values before
 averaging and multiplying by `baseColorFactor`, then returns to sRGB. VRML97 RGB
 textures replace `diffuseColor`. OBJ and WRL use bottom-left UV origins; glTF uses
-top-left. We support repeat, glTF mirrored-repeat and clamp, and WRL repeat flags.
-Texture alpha, MTL map options and texture transforms are omitted with notes.
+top-left. We support repeat, glTF mirrored-repeat, and clamp, and WRL repeat flags.
+Texture alpha, MTL map options, and texture transforms are omitted with notes.
 
 We allow at most 16 textured materials, 50 MB of encoded texture data, 4096×4096
-pixels per image and 128 MiB of decoder allocations. Invalid, oversized or
+pixels per image and 128 MiB of decoder allocations. Invalid, oversized, or
 unavailable images keep the base material color and produce a note. Missing UVs
 also keep that color with a note. External images use the existing HTTPS,
-redirect, timeout, cache, offline and board-wide byte-budget rules. We never
+redirect, timeout, cache, offline, and board-wide byte-budget rules. We never
 upload images or boards. WRL Inline and EXTERNPROTO remain unfetched.
 
 We add `image` (MIT OR Apache-2.0), with only its PNG and JPEG features, because
@@ -154,15 +154,15 @@ board-named mask (`solder_mask_color`) is read as the view reads it: its own nam
 `blue`, `purple`, `black`, `white`, `yellow`, `gray`), `#rgb`, `#rrggbb` or `rgb(...)`. Over copper such a mask is
 mixed 0.32 toward white, or 0.28 toward black on a light mask (luminance 0.6 or more), the board edge 0.24 (light:
 0.14) toward black, and the silkscreen defaults to white, or near-black `#111827` on a light mask. A flex board with
-no mask color is amber `#cc9c33`. Copper pours may be rectangles, polygons or boundary representations (an outer ring
+no mask color is amber `#cc9c33`. Copper pours may be rectangles, polygons, or boundary representations (an outer ring
 and inner rings, edges bulging into arcs); a pour not covered with mask is bare copper.
 
-The mask is opened as the view opens it. An uncovered pad, plated hole or via is opened by itself (no fab margin). A
+The mask is opened as the view opens it. An uncovered pad, plated hole, or via is opened by itself (no fab margin). A
 covered SMT pad with no `soldermask_margin` stays under the mask; a covered pad or plated hole with a margin is opened
 by the pad grown by it, so a fiducial (a 1 mm dot with a 1 mm margin) shows its dot inside a 3 mm ring of bare board.
 A rectangle's per-side margins (`soldermask_margin_left` and so on) open a rectangle of their own. A covered hole with
 a margin gets the same ring. A via is open unless it or the board tents it (`tented_on_top`, `is_tented`,
-`default_via_tented_on_top` and the bottom equivalents).
+`default_via_tented_on_top`, and the bottom equivalents).
 
 Silkscreen text is drawn as the view draws it: the stroke glyphs of tscircuit's own alphabet (`@tscircuit/alphabet`,
 credited in [THIRD-PARTY-tscircuit.md](../THIRD-PARTY-tscircuit.md)), the pen 0.09 of the font size, each character
@@ -391,7 +391,7 @@ circuit-json-to-gltf 0.0.169 renderer. OBJ follows the renderer’s mesh rotatio
 Generated bodies and linked STEP retain their separate viewer paths. A displaced-origin
 90-degree regression and a bottom-side default-flip regression cover this distinction. The mesh parser and faceted STEP writer are Rust;
 no new dependency was added. Regression tests cover OBJ indices, colors,
-relative material URLs, offline cache reuse, closed solids and open shells.
+relative material URLs, offline cache reuse, closed solids, and open shells.
 The C160404 connector source has 26 unmatched triangle edges after welding
 coordinates to 0.0000001 mm; it is correctly retained as a shell, not labeled
 a closed solid. OpenCascade reads its 6 × 4.95 × 2.91 mm extent and measures
@@ -399,7 +399,7 @@ a closed solid. OpenCascade reads its 6 × 4.95 × 2.91 mm extent and measures
 
 The substrate now cuts circular edge cutouts as exact circular notches when
 they cross two straight outline segments. Distant existing circular notches
-are preserved. Intersecting curved edges, tangencies and cuts that would split
+are preserved. Intersecting curved edges, tangencies, and cuts that would split
 the board into separate pieces keep the existing explicit Dropped note.
 
 Fuse's reference contains three substrate solids. The supplied outline has
@@ -424,7 +424,7 @@ extra module hole matches an explicit Circuit JSON via or rectangular-pad
 plated drill in center and diameter within 0.001 mm, all reference holes
 remain present, and matched reference holes have no position or size error
 above 0.001 mm. Those rows read `PASS (viewer: drilled)` and state the
-number verified. Negative tests reject missing, moved or incorrectly sized
+number verified. Negative tests reject missing, moved, or incorrectly sized
 drills. No component shape or offset failures are reclassified by this rule.
 
 Multiport's corrected body is one solid of 508.46998788 mm³. Its filled
@@ -472,7 +472,7 @@ the measured STEP mismatch rather than calling it an implementation pass.
 
 The final table has 22 geometry/component FAIL rows, down from 37:
 five sewn-reference chip volumes, three generic headers missing only from
-STEP, eleven linked-model registration or model-content differences (all
+STEP; eleven linked-model registration or model-content differences (all
 verified against viewer geometry), and three substrate body/outline rows
 explained by the edge-hole artifacts above. All 11 formerly missing parts
 are present. All seven STEP-omitted-drill rows pass the explicit-input check.
@@ -494,7 +494,7 @@ and their surface-area shares within 0.5 percentage points.
 
 The Python measurement uses pygltflib, NumPy, and trimesh in our comparison. It follows
 the complete node hierarchy, applies each node’s matrix or translation,
-quaternion and scale, and combines all material primitives for each named
+quaternion, and scale, and combines all material primitives for each named
 component before measuring its bounds and mesh volume. Signed triangle volumes
 are summed before taking the absolute value; taking each material’s absolute
 volume separately would give incorrect results for open material boundaries.
@@ -673,7 +673,7 @@ baseline remains 336 PASS / 6 FAIL; the existing failures are retained.
 
 ## Feature coverage beyond component boards
 
-We track unusual pads, holes, filled markings, panels and unsupported source
+We track unusual pads, holes, filled markings, panels, and unsupported source
 options in [tscircuit feature gaps](tscircuit-feature-gaps.md). Its CC0 probes
 include generated Circuit JSON for offline reader tests and retain measured
 reference differences separately from measured corrected-package geometry.
@@ -689,7 +689,7 @@ lists the layers of the same board.
 ## Layer roles
 
 We accept `--layer NAME=ROLE` and `--layer-map FILE` for the exact names shown by
-`layers`: copper in stack order, silkscreen and mask openings; the outline is the
+`layers`: copper in stack order, silkscreen, and mask openings; the outline is the
 board edge and keeps its role. We apply
 mappings after `--board` selects a panel board. Unmapped layers keep their roles;
 an empty mapping preserves the original output. We report each override in notes.

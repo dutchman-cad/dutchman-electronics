@@ -22,7 +22,7 @@ We now measure 40 substrate caps. We also match the two inner copper names,
 removing the two extra unmatched-name entries from the package comparison.
 The current STEP total is **98 PASS / 24 FAIL** (before: 84 / 38).
 In the measured tables, a row whose numbers changed ends its details with its
-"before" numbers: Gerber area, area difference, Hausdorff distance and verdict.
+"before" numbers: Gerber area, area difference, Hausdorff distance, and verdict.
 
 ## Causes and corrections
 
@@ -43,7 +43,7 @@ A via's bore is the observed 0.374508 mm for a 0.4 mm drill (0.012746 mm per
 side). A round plated hole whose drill tool says `ViaDrill`, or that stops short
 of a face, reads as a via; a drill file that says neither gives it the pad's
 lining. Vias add no copper of their own: copper comes from the layer images. We
-keep nominal drill sizes in the board model, laminate and plating tubes, and the
+keep nominal drill sizes in the board model, laminate, and plating tubes, and the
 existing note about the assumed lining, since a Gerber set gives no plating
 thickness.
 

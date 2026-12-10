@@ -65,7 +65,7 @@ What the rows show:
 - **Copper pours are not in a `.brd`.** Eagle saves a pour's boundary, not its
   computed fill, so the reader leaves pours out with a note ("unresolved polygon
   pours ... saved boundaries are not computed fills"). That is the large
-  "reference outside Eagle" area on copper 2, 3 and 4.
+  "reference outside Eagle" area on copper 2, 3, and 4.
 - **Inner pads and vias reach up to 0.178 mm past the reference.** The reader
   takes via diameters from the outer annulus rules and says so ("1638 via
   diameters taken from outer annulus rules ...; inner/microvia rules not
@@ -76,9 +76,9 @@ What the rows show:
 - **Holes are not compared**: the published drill files cannot be read (below).
 
 Notes from the Eagle read, grouped: design data the board model has no place
-for (approved, contactref, param, description and similar elements); 12
+for (approved, contactref, param, description, and similar elements); 12
 separate panel contours (80 pieces), where we keep the largest; 1647 texts
-excluded from the measurement; layers 31, 35, 39, 41, 42, 46 and 51 not drawn;
+excluded from the measurement; layers 31, 35, 39, 41, 42, 46, and 51 not drawn;
 45 unresolved polygon pours; edge drills that do not form a notch; and the via
 annulus and stroke-text approximations above. `result.json` keeps every note
 from both readers.

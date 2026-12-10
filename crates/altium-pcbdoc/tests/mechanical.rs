@@ -144,10 +144,9 @@ fn mapped_mechanical_artwork_keeps_its_geometry() -> Result<(), Box<dyn std::err
     assert_eq!(text.content, "MECH");
     assert!(near(text.at.x, 20.0) && near(text.at.y, 10.0) && near(text.height, 1.5));
     assert!(dropped(&out).is_empty(), "{:?}", out.notes);
-    assert!(out
-        .notes
-        .iter()
-        .any(|n| n.message.contains("no net, no plating and no mask opening")));
+    assert!(out.notes.iter().any(|n| n
+        .message
+        .contains("no net, no plating, and no mask opening")));
     assert_eq!(
         out.notes
             .iter()

@@ -495,7 +495,7 @@ impl Reader {
                     "X" => (true, false),
                     "Y" => (false, true),
                     "XY" => (true, true),
-                    _ => return Err(format!("mirroring {rest} is not N, X, Y or XY")),
+                    _ => return Err(format!("mirroring {rest} is not N, X, Y, or XY")),
                 };
             }
             "LR" => self.rotation = parse_decimal(rest)?,

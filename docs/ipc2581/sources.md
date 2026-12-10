@@ -49,7 +49,7 @@ our destination types and units, not for IPC-2581 syntax. No external format
 source has been approved in this change. Every proposed file mapping therefore
 remains “to measure” against a numbered fixture.
 
-We never fetch or read GPL, LGPL or AGPL importer/exporter code, including
+We never fetch or read GPL, LGPL, or AGPL importer/exporter code, including
 KiCad's IPC-2581 exporter and all KiCad source, or vendor SDKs, scripting API
-documentation for reader research, decompiled programs or confidential material.
+documentation for reader research, decompiled programs, or confidential material.
 Running an installed exporter as a program is allowed; its source is not evidence.

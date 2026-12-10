@@ -472,7 +472,7 @@ fn kicad_component_layers_place_every_part() {
     assert!(has_note(
         &out,
         Severity::Info,
-        "all their pads stay plain copper, so they get no standard body: J1, U1, U4"
+        "all their pads stay plain copper, so they get no standard body: J1, U1, and U4"
     ));
     assert!(pads
         .iter()
@@ -718,7 +718,7 @@ fn a_clear_object_over_one_pad_leaves_the_part_without_pads() {
     assert!(has_note(
         &out,
         Severity::Info,
-        "so they get no standard body: J1, R1, U1, U4"
+        "so they get no standard body: J1, R1, U1, and U4"
     ));
 }
 

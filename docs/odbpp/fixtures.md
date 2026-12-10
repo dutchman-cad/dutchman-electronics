@@ -2,13 +2,13 @@
 
 We export the same CC0 boards as for IPC-2581 with KiCad 10.0.8 as a program only. The
 exports are in `crates/odbpp/tests/boards/`, one `<board>/` tree each with a
-`<board>.README.txt` (source, checksums, command and settings). Board paths are relative
+`<board>.README.txt` (source, checksums, command, and settings). Board paths are relative
 to `crates/kicad-pcb/tests/boards/`.
 
 The numbers each export must reproduce are those of the IPC-2581 fixture of the same name,
 listed in [docs/ipc2581/fixtures.md](../ipc2581/fixtures.md) (rows F1 to F11), whose
 authority is each board's own README. Lengths and positions within 0.001 mm; counts,
-sides, layer spans, designators and text exactly.
+sides, layer spans, designators, and text exactly.
 
 | Fixture | Export | Tests |
 |---|---|---|
@@ -20,7 +20,7 @@ sides, layer spans, designators and text exactly.
 | F6 | `k10-one-bottom-resistor/` | bottom rotated part |
 | F7 | `k10-one-thru-hole-pads/` | plated pads and an unplated hole |
 | F8 | `k10-one-zone/` | saved pour fill and its clearance |
-| F9 | `k10-silkscreen/` | silkscreen lines, arc, circle, polygon and text |
+| F9 | `k10-silkscreen/` | silkscreen lines, arc, circle, polygon, and text |
 | F10 | `k10-four-layer-stackup/` | physical stack and dielectric layers |
 | F11 | `k10-model-placements/` | top and bottom rotated placements |
 
@@ -38,7 +38,7 @@ is in each README) and the reader must not need it.
 
 From `k10-one-track-arc-via/`: `misc/info` gives `ODB_VERSION_MAJOR=8`,
 `ODB_VERSION_MINOR=1` and `UNITS=MM`; `matrix/matrix` lists the step and every layer with
-its row, context, type and polarity; each layer has `features` (and `attrlist`), drill
+its row, context, type, and polarity; each layer has `features` (and `attrlist`), drill
 layers a `tools` file; `steps/pcb/eda/data` and `steps/pcb/netlists/cadnet/netlist` exist.
 The F3 top copper features show its via as a pad at (140, −120), the track from (110, −110)
 to (120, −110), and the arc from (130, −110) to (135, −115) about (130, −115), so the frame

@@ -269,13 +269,13 @@ two-sided boundary Hausdorff distance is at most 0.01 mm **and** its absolute
 net area difference is at most 0.5% of KiCad area. The old symmetric-difference
 percentage stays visible: a 0.001 mm edge shift can produce about 1% on thin
 ink without indicating a visible shape error. Height, volume, missing-layer,
-rim and per-text checks retain their previous rules. P99 is the larger of
+rim, and per-text checks retain their previous rules. P99 is the larger of
 the two directional 99th percentiles, using equal arc-length samples at
 0.001 mm spacing or finer. Hausdorff includes outer and hole boundaries and
 uses adaptive distance bounds accurate to 0.0000001 mm on the tessellated
 outlines; the reference STEP arcs retain their 0.0005 mm chord error.
 Our synthetic comparison tests cover identity, a known translation, hole boundaries,
-missing geometry and the two-sided comparison.
+missing geometry, and the two-sided comparison.
 
 The paired original CC0 silk-clip probes add only a plated pad to centered
 J1 text (1.27 mm height, 0.15 mm pen). KiCad 10.0.8 STEP ink changes from
@@ -304,7 +304,7 @@ policy remains covered by the Altium byte-identity test.
 A general post-union glyph-arc recovery experiment regressed the controlled
 through-hole case and was discarded. The retained previous stroke-rule work
 and the narrower fixes do **not** establish identical STEP silkscreen.
-No web, KiCad source, customer boards or restricted sources were used.
+No web, KiCad source, customer boards, or restricted sources were used.
 
 At the boundary-distance/drill-clipping stage, original-suite counts were: **231 PASS / 57 FAIL over 288 layer rows on 60
 boards**, with no comparison errors, versus the previous 219 / 69 under the old outline
@@ -324,7 +324,7 @@ The full requested identical-STEP goal is not achieved.
 
 Before the embedded-font correction, the result was **336 PASS / 6 FAIL over 342 rows**. The
 three stroke-text rows remain unresolved. Our [nanometer measurements](kicad-union-nm.md)
-record stroke ends, cap rounding differences and crossing vertices confirmed
+record stroke ends, cap rounding differences, and crossing vertices confirmed
 in the reference STEP. Final coordinate rounding alone does not establish
 KiCad's placement or union behavior.
 
@@ -379,7 +379,7 @@ layer table. See [the runner instructions](../tools/layer-compare/README.md#ever
 | Committed KiCad STEP references | 0 | All 139 references are generated during comparison, not committed |
 
 Coverage includes `k10-feature-sweep`, `k10-castellated`, and all four
-`k10-holes-*` boards, plus the copper-rule, silk-rule and other probe families.
+`k10-holes-*` boards, plus the copper-rule, silk-rule, and other probe families.
 `bezier-step` and `bezier-circle-threshold` are now discovered too. Their size
 inventory uses 80 × 150 mm and 60 × 120 mm outlines, respectively, with the
 default 1.51 mm substrate (1.6 mm total less two 0.035 mm copper and 0.010 mm
@@ -499,10 +499,10 @@ By cause:
 - **4 rows: thin copper rings** (`copper-rule-ring-w0.2-*`, `ring-fit-20`). KiCad
   draws a 0.2 mm ring as polygons rather than circles; see
   [Thin copper rings](../tools/layer-compare/README.md#thin-copper-rings).
-- **4 rows: decimal dots in text** (`text-strings` silkscreen top, `k10-text-vars`
+- **4 rows: decimal dots in text** (`text-strings` silkscreen top; `k10-text-vars`
   silkscreen and copper), 0.0113 to 0.0116 mm against the 0.01 mm limit; see
   [Decimal-dot crossings](kicad-step-outline.md#decimal-dot-crossings).
-- **2 rows: a drill outside its pad's mask opening** (`copper-rule-circle-offset-drill`,
+- **2 rows: a drill outside its pad's mask opening** (`copper-rule-circle-offset-drill`:
   mask top and bottom), described below.
 
 #### Gerber verdicts for the invalid-STEP rows
@@ -535,7 +535,7 @@ mm², with the same limits: 0.5% net area and 0.01 mm boundary distance.
 | ring-fit-30 | copper top | 2.418596 | 2.457170 | 1.594904 | 0.005577 | FAIL |
 
 - The five QR rows pass.
-- The six thick-ring rows, `ring-fit-30` and `pad-arcs` fail on area only: their
+- The six thick-ring rows from `ring-fit-30` and `pad-arcs` fail on area only: their
   boundaries are within 0.0056 mm. KiCad's Gerber writes these pads as polygon
   macros with coarse arcs, and the package area is larger.
 - Both `copper-rule-custom-offset-drill` rows fail on area and distance
@@ -572,7 +572,7 @@ in the export origin.
   Gerber draws that top as two straight strokes with a flat middle; its own STEP
   export, and our package, draw it as a curve 0.0187 mm higher. See
   [Table text measurement](#table-text-measurement).
-- **The six thick-ring rows, `ring-fit-30` and `pad-arcs` (area only): KiCad's
+- **The six thick-ring rows from `ring-fit-30` and `pad-arcs` (area only): KiCad's
   polygon arcs.** KiCad 10.0.8 writes each ring pad as two outline macros: the
   0.5 mm anchor as a 16-sided polygon with its vertices on the circle, and the
   ring as one outline whose outer edge is a 40-sided polygon with its vertices
@@ -627,10 +627,10 @@ export and leave package geometry unchanged. The comparison keeps its 0.01 mm
 limit, and these two rows stay FAIL as a known reference difference.
 
 We measured this from one fresh export, keeping the Gerber aperture
-definitions and D01/D02 records in the cell and the package, Gerber and STEP
+definitions and D01/D02 records in the cell and the package, Gerber, and STEP
 outlines clipped to a 1.6 × 1.1 mm window around each witness.
 `tools/layer-compare/macro_measure.py` reads a Gerber's outline macros (and
-KiCad's rotation parameter) and measures their vertex radii, chord sag and area,
+KiCad's rotation parameter) and measures their vertex radii, chord sag, and area,
 as used for the ring pads above.
 
 #### A drill that pokes out of its pad's mask opening

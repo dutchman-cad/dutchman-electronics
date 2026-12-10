@@ -15,7 +15,7 @@ impl Rules {
                 out.board.solder_mask_expansion = Some(lo);
                 note(&mut out.notes, Severity::Info, "1 stop-frame rule assumption: equal saved minimum and maximum decide the expansion; the multiplier's reference dimension is unmeasured");
             }
-            _ => note(&mut out.notes, Severity::Dropped, "1 unavailable or unmeasured stop-frame rule: missing, negative, oversized or unequal bounds; no expansion invented"),
+            _ => note(&mut out.notes, Severity::Dropped, "1 unavailable or unmeasured stop-frame rule: missing, negative, oversized, or unequal bounds; no expansion invented"),
         }
         let limit = length("mlViaStopLimit").filter(|v| *v >= 0.0 && *v <= 100_000.0);
         if limit.is_none() {

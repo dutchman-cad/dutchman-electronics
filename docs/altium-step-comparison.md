@@ -26,7 +26,7 @@ We do not fit XY, thickness, or rotation. Raw-coordinate results remain part of
 the run artifacts. Thickness differences therefore remain measurable.
 
 We compare both cap boundaries, including openings, to 0.01 mm; thickness,
-face heights, opening centers and XY sizes to 0.01 mm; and opening counts
+face heights, opening centers, and XY sizes to 0.01 mm; and opening counts
 exactly. Component checks require position within 0.01 mm, full relative
 rotation within 0.1 degree, and all six bounding-box coordinates within 0.01 mm.
 A different local model frame can fail the pose checks even when placed geometry
@@ -85,7 +85,7 @@ We classify every baseline failure as follows:
   reader-identified via, and only if no reference opening intersects them.
   We report these as **“via holes not in Altium's export”**, with side, count,
   and coordinates. We apply the same intersection safeguard to reader-identified
-  square pad holes, verifying center and the full rotated square boundary within
+  square pad holes; we verify center and the full rotated square boundary within
   0.001 mm. We report **“square pad holes not in Altium's export”** with side,
   count, center, side length, and rotation. Round pad holes, slots, cutouts, and
   any intersecting reference opening remain measured. We keep all holes in the
@@ -133,7 +133,7 @@ X=39.249999..39.950000, Y=4.550000..5.250001 mm.
 ### Square pad hole correction
 
 We now exclude SQH from the normalized comparison only after verifying its
-reader identity, square geometry and absence in each reference cap, just as
+reader identity, square geometry, and absence in each reference cap, just as
 we verify absent vias. The raw report still measures every hole. The real
 `all-features.step` regression drills the README's 0.700 mm square at
 (39.600, 4.900) into a copy of the reference solid and checks both caps,

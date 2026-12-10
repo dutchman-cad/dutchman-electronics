@@ -17,7 +17,7 @@ We stop at the first usable file in this order:
 2. Project model folders, in order: `3dmodels` in the project root,
    `packages3d` in the project root, `Models` in the board's folder, then
    `*.3dshapes` folders directly in the project root, then the board folder itself (non-recursive). Inside a library folder
-   we drop the link's variable, absolute-path or drive prefix and keep its
+   we drop the link's variable, absolute-path, or drive prefix and keep its
    remaining path parts. We try the longest trailing path first, then shorter
    suffixes down to the bare file name at the root. Finally we look for that
    name at any depth below the root, up to eight folders deep. Each root is walked once per read and cached, with a limit of 100000 entries per root
@@ -33,7 +33,7 @@ We stop at the first usable file in this order:
    bounded recursive name matching as step 2. Direct hits through variables
    from `kicad_common.json` remain `file` sources.
    We prefer the version that saved the board, then newer versions before
-   older ones. Discovery covers native Windows, macOS and Linux layouts and
+   older ones. Discovery covers native Windows, macOS, and Linux layouts and
    system and per-user Flatpak layouts.
 4. Folders passed with `--models`, in their given order, using the same suffix and bounded name matching.
 
@@ -62,7 +62,7 @@ Altium links still require their saved checksum.
 
 Set `DUTCHMAN_ELECTRONICS_KICAD=none` to disable installed library discovery for
 testing or reproducible runs. It also disables `kicad_common.json` discovery.
-Process environment expansion, project and explicitly supplied folders still work.
+Process environment expansion, project, and explicitly supplied folders still work.
 
 ## Manifest fields
 
@@ -102,5 +102,5 @@ Non-uniform positive scale transforms points, directions, and vector magnitudes;
 tilted planes get a recomputed normal, aligned circles become ellipses and cylinders become linear extrusions. Spline
 control points change while weights remain unchanged. Unsupported geometry keeps
 the original body and receives a Degraded note. We conservatively refuse cones,
-spheres, tori, tilted circles and cylinders, offsets, parameter-space curves, and assembly
+spheres, tori, tilted circles/cylinders, offsets, parameter-space curves, and assembly
 transforms. We compared the result with KiCad's own export; see the support notes for KiCad.

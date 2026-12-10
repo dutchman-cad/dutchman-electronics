@@ -327,14 +327,14 @@ fn unread_note(why: &str, owners: &[String]) -> Note {
         })
         .collect();
     if named.len() > MAX_NAMED_PARTS {
-        parts.push(format!("and {} more", named.len() - MAX_NAMED_PARTS));
+        parts.push(format!("{} more", named.len() - MAX_NAMED_PARTS));
     }
     Note {
         severity: Severity::Dropped,
         message: format!(
             "{} component 3D bod(ies) not read: {why}; of {}",
             owners.len(),
-            parts.join(", ")
+            board_model::english_list(&parts, board_model::Conjunction::And)
         ),
     }
 }
@@ -1025,7 +1025,7 @@ mod tests {
         assert_eq!(note.severity, Severity::Dropped);
         assert_eq!(
             note.message,
-            "5 component 3D bod(ies) not read: a reason; of D2 (3), D3, no component"
+            "5 component 3D bod(ies) not read: a reason; of D2 (3), D3, and no component"
         );
         let many: Vec<String> = (1..=25).map(|n| format!("R{n}")).collect();
         let note = unread_note("a reason", &many);

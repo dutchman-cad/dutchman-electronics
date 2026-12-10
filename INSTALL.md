@@ -67,7 +67,7 @@ On Windows, we find KiCad 10 models in `%ProgramFiles%\KiCad\<version>\share\kic
    "$modules/dutchman-electronics" --version
    ```
 
-   `chmod +x` ensures the program can run; it changes nothing if that permission is already set. This location works with the tarball, AppImage and Arch package.
+   `chmod +x` ensures the program can run; it changes nothing if that permission is already set. This location works with the tarball, AppImage, and Arch package.
 
 ## Check the installation
 

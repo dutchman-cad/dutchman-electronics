@@ -40,13 +40,12 @@ pub(crate) struct Tally {
 }
 
 fn listed(list: &[String]) -> String {
-    let shown: Vec<&str> = list.iter().take(MAX_LISTED).map(String::as_str).collect();
+    let mut shown: Vec<String> = list.iter().take(MAX_LISTED).cloned().collect();
     let more = list.len().saturating_sub(MAX_LISTED);
     if more > 0 {
-        format!("{} and {more} more", shown.join(", "))
-    } else {
-        shown.join(", ")
+        shown.push(format!("{more} more"));
     }
+    board_model::english_list(&shown, board_model::Conjunction::And)
 }
 
 /// A decimal as the Layer Format writes one (3.4.1): an optional sign, digits and at most one
@@ -171,7 +170,7 @@ pub(crate) fn notes(tally: &Tally, parts: &[Placement], notes: &mut Notes) {
         format!(
             "placed {} part(s) from the component layers {}, with no 3D models (a part whose \
              pads make a package the package writer knows gets its standard body); the layers' \
-             outlines, pins and other objects are not part of the board model and were not read",
+             outlines, pins, and other objects are not part of the board model and were not read",
             parts.len(),
             listed(&tally.files)
         ),
@@ -470,7 +469,7 @@ mod tests {
         pad_notes(&taken.refused, &[], &mut notes);
         assert!(notes.list().iter().any(|n| n.severity == Severity::Info
             && n.message.contains("all their pads stay plain copper")
-            && n.message.ends_with(": R2, R3, R4")));
+            && n.message.ends_with(": R2, R3, and R4")));
     }
 
     #[test]

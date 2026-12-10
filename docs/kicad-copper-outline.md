@@ -42,9 +42,9 @@ after the 0.003 mm chord pass. Four successive kept vertices are:
 (109.158285, -159.772971)
 ```
 
-The existing circle rule accepts this run. Its first, earlier-middle and
+The existing circle rule accepts this run. Its first, earlier-middle, and
 last vertices give center **(109.31028158511, -159.3664622548)** and radius
-**0.433995762377 mm**, the center, radius and endpoints of the STEP edge.
+**0.433995762377 mm**, the center, radius, and endpoints of the STEP edge.
 This supports sharing the rule for this glyph once our generated copper
 text polygons and the other copper rows have been validated. It does not
 establish that applying the writer to all copper preserves passing rows.
@@ -81,7 +81,7 @@ removes it. KiCad's copper STEP instead retains **29 and 30** as the ends
 of a **6.280894677359 radian** circular edge, closed by their **0.002504 mm**
 straight seam. That edge's center is **(117.74731066139, -107.895332)** and
 its radius is **1.093149378358 mm**. The circle through raw vertices 29,
-30 and 34 reproduces that center and radius within 0.00001 mm. This
+30, and 34 reproduces that center and radius within 0.00001 mm. This
 three-point agreement is an observation, not a demonstrated selection rule.
 
 The retained endpoint alone disproves applying the silkscreen chord pass
@@ -127,7 +127,7 @@ silkscreen writer wholesale is already ruled out by the retained endpoint.
 We measured all 52 original CC0 boards using `copper_rule_capture.py` and
 `copper_rule_edges.py`. We retain the compact results in
 `crates/dutchman-electronics/tests/data/kicad-copper-rule-evidence.json`:
-source/filled hashes, raw vertex counts and upper-face wire summaries for
+source/filled hashes, raw vertex counts, and upper-face wire summaries for
 all 52 cases, plus full XY raw rings and measured edges for 20 cases.
 We exclude PCB faces and duplicated lower sheet faces. Pads end at Z=1.55 mm;
 graphics/zones end at Z=1.545 mm. Separate wires may overlap: they are not
@@ -268,7 +268,7 @@ Altium expectation update follows from these invalid reference solids.
 We can reproduce the eight ring-related rows independently with
 `python3 tools/layer-compare/copper_rings.py <module> --output <directory>`.
 This uses fresh exports with the same options and limits as the full comparison.
-`audit.json` retains area, boundary distance and circular-edge counts from the
+`audit.json` retains area, boundary distance, and circular-edge counts from the
 ordinary comparison, and adds independent OpenCascade copper-sheet validity
 counts. Barrels remain excluded. Invalid solids do not become passing rows.
 

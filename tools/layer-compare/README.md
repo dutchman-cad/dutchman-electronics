@@ -1,4 +1,4 @@
-# Package, body and layer comparison
+# Package, body, and layer comparison
 
 We compare only our own CC0 test boards. We use STEP exports as observations;
 we do not use exporter source code. Altium 26.12.2 exports board and component bodies without layers. We use body
@@ -7,7 +7,7 @@ mode for those exports; the older Altium layer classifier remains provisional.
 ## Install
 
 We use Python 3.10 or later, **OCP** (not pythonocc-core), Shapely 2 and NumPy.
-OCP supplies OpenCascade's STEP reader, topology and curve sampling. Shapely
+OCP supplies OpenCascade's STEP reader, topology, and curve sampling. Shapely
 supplies planar unions and distances; NumPy batches boundary samples.
 The recorded checks used cadquery-ocp 8.0.1.1.0, Shapely 2.2.0, and
 NumPy 2.4.6 with Python 3.11. In an activated Python environment:
@@ -52,16 +52,16 @@ An empty reference cannot pass a nonempty package.
 ## Classification and measurements
 
 The KiCad classifier retains the harness's `<stem>_PCB`, `_copper`, `_pad`,
-`_silkscreen` and `_soldermask` assembly naming convention. It excludes barrels
+`_silkscreen`, and `_soldermask` assembly naming convention. It excludes barrels
 from the layer comparison. It assumes the export and package share XY coordinates.
 
 The name-free Altium classifier matches each solid's complete Z interval against
-package overlay `z`, `thickness` and `side` (bottom extrudes downward). It also
+package overlay `z`, `thickness`, and `side` (bottom extrudes downward). It also
 supports standalone flat faces matching flat package overlays. `BAND_MAPPING`
 in `layers.py` is the small kind/side selection table. Split conformal coats
 are grouped together; surface finish and laminate are outside this comparison.
 We match at 0.00001 mm, to distinguish adjoining thin coats. Ambiguous and
-unmatched shapes produce ERROR notes, including substrate, plating or components
+unmatched shapes produce ERROR notes, including substrate, plating, or components
 in a full assembly. We deliberately require inspection of these before accepting
 an Altium mapping. Export height conventions may differ: inspect `--dump-tree`
 and update this table/classifier with measured evidence, rather than guessing.
@@ -89,7 +89,7 @@ package overlays to STEP, because `board.step` contains only substrate. This tes
 the comparison plumbing, not agreement with Altium. STEP decimal rounding may
 leave sub-nanometer numerical noise; we expect zero at displayed precision.
 
-On the recorded CC0 checks, `empty-outline`, `one-track` and `one-resistor`
+On the recorded CC0 checks, `empty-outline`, `one-track`, and `one-resistor`
 Altium packages round-trip through the helper with nine passing layer rows:
 zero displayed area/distance differences, maximum numerical distance below
 4 × 10⁻¹⁵ mm. This is a self-reference check only.
@@ -117,7 +117,7 @@ python3 tools/layer-compare/altium_bodies.py target/release/dutchman-electronics
 We include every CC0 `.PcbDoc` with a same-name `.step` in `altium-step`.
 We use file bodies, disable downloads and system font lookup, and compare raw
 coordinates before applying the guarded Altium top-origin translation. We save
-`results.json`, `results.md`, per-board raw measurements and reader replies,
+`results.json`, `results.md`, per-board raw measurements, and reader replies,
 and the module SHA-256. The table also prints to stdout. Missing counts include
 both missing reference bodies and extra package bodies. Zero components is a
 valid empty comparison; a reader error leaves components explicitly unmeasured.
@@ -186,7 +186,7 @@ runs in this mode; the positional board argument supplies the report label.
 Both modes retain exit codes 0 (all PASS), 1 (differences), 2 (input/geometry
 errors). Body mode also supports the existing batch paths. Package mode accepts
 one pair at a time. Optional `test_geometry.py` checks a synthetic substrate with
-a drill, slot and square hole, plus package identity, moved-part failure and
+a drill, slot, and square hole, plus package identity, moved-part failure, and
 inner-name mismatches when OCP is installed; other tests need only Python.
 
 On the CC0 `one-resistor` package self-check, the named STEP stand-in's tree is:
@@ -218,9 +218,9 @@ and pass `--via-metadata target/release/examples/altium-via-drills` to
 classify a pad hole as a via by diameter alone. Only absent reference via
 openings are omitted, with a note and coordinates. Raw measurements retain
 all holes. The same example with `--square-pads` supplies square pad drill
-centers, sides and absolute rotations. We omit a matching square only when no
+centers, sides, and absolute rotations. We omit a matching square only when no
 reference opening intersects it, with a separate “square pad holes not in
-Altium's export” note. Round pads, slots and cutouts remain measured. The normalized Altium comparison also checks Boolean differences
+Altium's export” note. Round pads, slots, and cutouts remain measured. The normalized Altium comparison also checks Boolean differences
 of placed solids when local model frames differ; original pose deltas remain
 in JSON. See the comparison document for the tolerances and first-run analysis.
 
@@ -275,7 +275,7 @@ the audit finds.
 
 Default tiny thresholds are 0.000001 mm for edge length and 0.000000000001 mm²
 for face area; `--tiny-edge-mm` and `--tiny-face-mm2` can change them. The JSON
-reports each solid, remaining shell and standalone face separately. Cylindrical
+reports each solid, remaining shell, and standalone face separately. Cylindrical
 seams count twice, and degenerate pole edges are excluded from free/tiny edge
 counts. Free sheet boundaries are valid only when explicitly selected with
 `--sheet relative/path.step`; this still requires valid, non-self-intersecting
@@ -293,12 +293,12 @@ per-shape fields retain the actual edge/face counts.
 The campaign discovers all documented CC0 boards in the three readers' test
 board folders, rejects missing declarations, and builds standard/file bodies
 with conformal/flat mask. It uses saved Circuit JSON instead of compiling TSX,
-disables downloads, installed model libraries and system fonts, and retains
+disables downloads, installed model libraries, and system fonts, and retains
 conversion errors with reader logs. Results include a module hash, expected
-and completed package counts, per-file diagnostics and defect totals by kind.
+and completed package counts, per-file diagnostics, and defect totals by kind.
 The OCP comparison CI job runs the campaign and publishes `validity.json`;
 `test_validity.py` exercises independent boxes, cylinders, open shells, crossed
-wires, reversed orientation, tiny geometry and STEP unit declarations.
+wires, reversed orientation, tiny geometry, and STEP unit declarations.
 
 ## Every KiCad fixture
 
@@ -349,7 +349,7 @@ stops at the edge as the real board does. For every KiCad board we take the
 exterior rings of the top cap of KiCad's own board solid as the board outline and
 clip both the reference and the package copper to it. A row whose copper area
 changes by more than 1e-6 mm² carries a note in JSON and the Markdown table, and
-keeps `raw_ref_area`, `raw_mod_area`, `raw_ref_vol` and `raw_mod_vol` in JSON.
+keeps `raw_ref_area`, `raw_mod_area`, `raw_ref_vol`, and `raw_mod_vol` in JSON.
 Volume is recomputed from each clipped cap and its own thickness, including
 separate raised pad caps. Circular rim counts remain diagnostics of the unclipped
 geometry. On `k10-castellated` the clipped copper keeps half of each annulus and
@@ -539,7 +539,7 @@ STEP failures remain visible and do not determine this command's exit status.
 ### Measured results
 
 Of the 17 invalid STEP rows, the Gerber reference passes the five QR rows
-(`k10-qr-mask-probes` copper top and both masks, `k10-qr-small` mask top and
+(`k10-qr-mask-probes` copper top and both masks; `k10-qr-small` mask top and
 silkscreen top) with differences of 0.000001 mm or less. The ring rows
 (`copper-rule-ring-*`, `copper-rule-custom-offset-drill`, `pad-arcs`,
 `ring-fit-30`) fail on area alone, 0.69-1.64% with boundaries within 0.0056 mm
@@ -630,7 +630,7 @@ python3 tools/layer-compare/altium_gerber.py target/release/dutchman-electronics
 ```
 
 We read `all-features` and the single-layer boards ourselves (`--copper all
---accept-overlay laminate`) and compare every copper, solder mask and silkscreen
+--accept-overlay laminate`) and compare every copper, solder mask, and silkscreen
 overlay. Layers are classified by the X2 `FileFunction`; the two plain Gerber
 plane files carry none, so their layer is the one their README states. Paste is
 not compared: packages have no paste overlay.
@@ -659,7 +659,7 @@ of the package witness investigation are recorded in the comparison document.
 
 Gerber signed differences under each board's `gerber-differences/` directory
 include individual missing/extra polygons with areas and bounds, the certified
-Hausdorff witness (`worst.source`, `worst.target`, direction and distance),
+Hausdorff witness (`worst.source`, `worst.target`, direction, and distance),
 and P99. Coordinates use millimeters, Y up, at the shared export origin.
 Empty comparisons have no finite witness. These diagnostics do not change
 any verdict or reconstruct exact arcs from exported polygon macros.
@@ -669,12 +669,12 @@ any verdict or reconstruct exact arcs from exported polygon macros.
 The initial `eagle_crosscheck.py` helper compares copper and mask coating unions
 from two packages made by our readers. See [the current status](../../docs/eagle/crosscheck.md)
 and [reference inventory rules](../../fixtures/eagle/GERBERS.md). It performs no
-fetches. Individual feature attribution, outline and hole reporting are unfinished;
+fetches. Individual feature attribution, outline, and hole reporting are unfinished;
 its output must not be cited as a completed public-board cross-check.
 
 For the single pinned Eagle panel cross-check, run
 `tools/layer-compare/run_eagle_crosscheck.sh` on the build host with
 `DUTCHMAN_EAGLE_BOARDS` and `DUTCHMAN_EAGLE_GERBERS` set. It prints tables and
-retains packages, neutral reader geometry and all notes under
+retains packages, neutral reader geometry, and all notes under
 `.lane/eagle-crosscheck`. See [the measurement status](../../docs/eagle/crosscheck.md)
-for exclusions, pending feature attribution and the rejected drill syntax.
+for exclusions, pending feature attribution, and the rejected drill syntax.

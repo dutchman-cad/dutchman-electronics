@@ -16,14 +16,14 @@ Public availability alone does not establish permission to reuse a source.
 
 ## What the reader learns from
 
-Eagle XML boards are self-describing: element and attribute names, units and
+Eagle XML boards are self-describing: element and attribute names, units, and
 layer numbers are in each file. We learn the format only from:
 
 - **Openly licensed published boards**, listed with their licenses in the
   [test-board plan](fixtures.md): we compare boards and count their elements.
   LEGAL.md allows files whose terms allow inspection and sharing what we learn.
 - **Public vendor documentation with no restriction on use**, if we cite one,
-  with its URL, date and the terms as published.
+  with its URL, date, and the terms as published.
 
 Each claim the reader relies on names the board (or boards) it was observed on.
 

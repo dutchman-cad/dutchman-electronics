@@ -1,7 +1,7 @@
 # Measured export observations
 
 Evidence is solely the twelve CC0 XML exports in crates/ipc2581/tests/boards,
-not the standard, schema or exporter source.
+not the standard, schema, or exporter source.
 
 F1 has root IPC-2581, namespace http://webstds.ipc.org/2581 and revision C.
 CadHeader and dictionaries declare MILLIMETER. F1 profile corners are
@@ -39,33 +39,33 @@ stack uses reported thickness or 1.6 and default copper/mask with an Info note.
 The neutral model cannot retain individual dielectric material records.
 
 F1/F10 CadData Layer declarations include SILKSCREEN, SOLDERPASTE,
-SOLDERMASK, CONDUCTOR, GLUE, DOCUMENT, BOARD_OUTLINE, COURTYARD and ASSEMBLY.
+SOLDERMASK, CONDUCTOR, GLUE, DOCUMENT, BOARD_OUTLINE, COURTYARD, and ASSEMBLY.
 We list these layers with the declared top/bottom side (no side for internal,
-ALL or NONE). Glue, courtyard and assembly map to model purposes; DOCUMENT
+ALL or NONE). Glue, courtyard, and assembly map to model purposes; DOCUMENT
 keeps its declared purpose in lowercase. Only copper has stack positions.
 Copper follows stack sequence rather than alphabetical layer names.
 
 Omitted elements are counted by design category, including descendants, not
 as an asserted number of physical objects. Read copper and round drills do not
 produce blanket omissions. Parts/packages, BOM/sourcing, drawing/mask features,
-material properties and electrical grouping remain counted. Unknown elements
+material properties, and electrical grouping remain counted. Unknown elements
 produce a counted note containing their names.
 
 The following bookkeeping was inspected in F1 and compared with F2/F10:
 
 | Elements ignored without a note | Evidence that these records add no design geometry or material data |
 | --- | --- |
-| IPC-2581 | Revision, namespace and schema-location wrapper; validated, never fetched. |
+| IPC-2581 | Revision, namespace, and schema-location wrapper; validated, never fetched. |
 | Content | Owner role and dictionary/reference container; children still processed. |
 | FunctionMode | ASSEMBLY export mode marker. |
 | StepRef, LayerRef | Name-only index of the Step and Layer declarations read separately. |
 | Ecad | Design container; children still processed. |
-| CadData | Layer, stack and step container; children still processed. |
+| CadData | Layer, stack, and step container; children still processed. |
 | CadHeader | Unit declaration, validated; material children counted separately. |
 | StackupGroup | Stack grouping; layer children still processed. |
 | HistoryRecord | Export timestamp and writing program. |
 | FileRevision | Revision identifier with NO COMMENT and NO LABEL. |
-| SoftwarePackage | Writing program name, revision and vendor. |
+| SoftwarePackage | Writing program name, revision, and vendor. |
 | Certification | SELFTEST export status. |
 | LogisticHeader | Sender identity container. |
 | Role | Owner/SENDER identity. |
@@ -126,7 +126,7 @@ faces. The free nonplated 2 mm hole is at (130,-115). F8's SIG via is at
 vertices approximate radius 0.9 mm within 0.005 mm, the acceptance tolerance
 for this exported tessellation (not a general format precision).
 
-Read copper, padstack and round-hole records no longer generate blanket loss
+Read copper, padstack, and round-hole records no longer generate blanket loss
 notes. Loss counts name unsupported elements or shapes; nonzero plus/minus
 tolerances are counted separately. Electrical grouping remains a loss even
 where track and arc net names are retained. Counts describe exported records,
@@ -191,7 +191,7 @@ are paired. We retain the function verbatim, even for an unknown function.
 Unsupported functions have an explicit not-drawn reason.
 
 Counts describe layer-feature records, including omitted artwork: Line, Arc,
-Contour/Polygon/Polyline, Pad and Hole. Nested contour vertices and pad shape
+Contour/Polygon/Polyline, Pad, and Hole. Nested contour vertices and pad shape
 references are not additional objects. Set padUsage=VIA counts its pads as vias
 on each exported copper layer. Hole records count in the drill layer's pads
 column because the shared listing has no separate hole column. Individual
@@ -205,7 +205,7 @@ read path so its roles and input rejection match read.
 F12 is F11 with each part's 3D model resolvable from KiCad's own library (a VRML export of
 the same board grows from 50620 to 75367 bytes, so the bodies are found). Its IPC-2581 export
 is identical to F11's apart from names taken from the file name and the write time: the export
-carries no body, model reference or part height. A footprint property named "Height" (or
+carries no body, model reference, or part height. A footprint property named "Height" (or
 "HEIGHT", "Component Height") appears only as a BOM `Textual` characteristic under that name,
 the same as any other property; we do not read a body or height from it. So the reader leaves
 every placement's models empty, with one note per package, and the command supplies bodies as

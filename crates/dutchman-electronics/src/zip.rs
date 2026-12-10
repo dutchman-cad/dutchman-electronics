@@ -326,7 +326,10 @@ pub(crate) fn open(bytes: &[u8], most: usize, limit: u64) -> Result<Archive<'_>,
         if let [(_, end_a, a), (start_b, _, b)] = pair {
             if start_b < end_a {
                 let name = |i: &usize| entries.get(*i).map(|e| e.name.as_str()).unwrap_or("");
-                return Err(format!("the data of {} and {} overlap", name(a), name(b)));
+                return Err(format!(
+                    "the data of {} overlap",
+                    board_model::english_list(&[name(a), name(b)], board_model::Conjunction::And)
+                ));
             }
         }
     }

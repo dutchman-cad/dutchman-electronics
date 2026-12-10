@@ -263,7 +263,7 @@ fn notes(left: Left) -> Vec<Note> {
             Severity::Dropped,
             format!(
                 "ODB++: {} silkscreen stroke(s) spell text ({}); they are kept as strokes, and \
-                 the text's font, height and anchor are not read",
+                 the text's font, height, and anchor are not read",
                 left.strokes,
                 texts.join(", ")
             ),

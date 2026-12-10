@@ -2,7 +2,7 @@
 
 We compare the eight bottom-justified frames of our CC0 `text-frames.PcbDoc`
 with Altium Designer 26.12.2's own `text-frames_Legend_Top.gbr` export.
-The regression reads the export's 4.5 millimeter coordinates, regions and
+The regression reads the export's 4.5 millimeter coordinates, regions, and
 205 line draws with the 0.15 mm round aperture. It expands each drawn segment
 by the aperture radius, then groups overlapping vertical intervals into ink
 boxes, separately for each frame. Embedded TrueType outlines use their flattened
@@ -66,8 +66,8 @@ The worst per-text ink-edge differences across the second board are:
 
 | Font / placement | Before (mm) | After (mm) |
 |---|---:|---:|
-| Default, center or top, height 1, left/right | 0.047438 | 0.047438 |
-| Default, center or top, height 1, centered horizontally | 0.023722 | 0.023722 |
+| Default; center or top, height 1, left/right | 0.047438 | 0.047438 |
+| Default; center or top, height 1, centered horizontally | 0.023722 | 0.023722 |
 | Default, bottom left, height 1.5 | 0.180486 | 0.071154 |
 | DejaVu, center, height 1.4 | 0.038466 | 0.001004 |
 | DejaVu, top, height 1.4 | 0.206986 | 0.001004 |
@@ -90,7 +90,7 @@ The measured ink-bottom pitch is 1.79961 mm at height 1 and 2.39941 mm at
 height 1.5: 1.1996 × height + 0.6 mm, so the second term is 2.4 pen widths
 (0.6 mm at 0.25), not a fixed 0.36 mm (that would give 1.5596 and 2.1594 mm).
 Our pitch agrees within 0.00002 mm. Vertical edges agree within 0.0005 mm, the
-half-pen ink insets at the frame's left, bottom and top included.
+half-pen ink insets at the frame's left, bottom, and top included.
 
 For Default stroke frames, we lay out and justify in the larger of the stored
 width and the widest unbreakable word's ink width plus one pen (two half-pen
@@ -110,9 +110,9 @@ The 9 mm frame at height 1.5 and the first two boards' ordinary frames fit.
 
 | Text (height 1 unless noted) | Measured before (mm) | Measured after (mm) |
 |---|---:|---:|
-| Left, vertically center or top | 0.047438 | 0.047438 |
-| Centered, vertically center or top | 0.106137 | 0.023738 |
-| Right, vertically center or top | 0.164836 | 0.047401 |
+| Left; vertically center or top | 0.047438 | 0.047438 |
+| Centered; vertically center or top | 0.106137 | 0.023738 |
+| Right; vertically center or top | 0.164836 | 0.047401 |
 | Left, bottom, height 1.5 | 0.071154 | 0.071154 |
 
 Both columns are raw Gerber comparisons. The overall worst edge falls from
@@ -132,10 +132,10 @@ board has no TrueType text. Other stroke fonts remain unmeasured.
 We generated complete packages with the previous renderer and the measured frame
 renderer for every Altium fixture in all three package modes, then recursively
 compared every JSON field and every package-file hash. Nine manifest hashes
-change: `text-frames`, `text-kinds` and `all-features`, each in default,
+change: `text-frames`, `text-kinds`, and `all-features`, each in default,
 laminate-all-conformal and laminate-all-flat mode. All other files and manifest
 fields are identical. Every changed field is under a silkscreen overlay's
-`areas`: `outer`, `holes`, `outer_arcs` or `holes_arcs`. Area counts stay at 88
+`areas`: `outer`, `holes`, `outer_arcs`, or `holes_arcs`. Area counts stay at 88
 for text-frames, 29 for text-kinds, and 235 for all-features' affected overlay.
 Polygon ordering can change after union; corresponding text-kinds ink boxes
 are matched by their known frame locations below (xmin, ymin, xmax, ymax, mm).
@@ -155,7 +155,7 @@ are matched by their known frame locations below (xmin, ymin, xmax, ymax, mm).
 For all-features, only the three FRM glyphs in `Silkscreen top over copper`
 move: their 68 x-coordinate fields translate by -0.015205 or -0.015206 mm,
 the ink-versus-advance centering correction on the 1 nm output grid. Other
-coordinates, clipping, topology and package properties are identical. In flat
+coordinates, clipping, topology, and package properties are identical. In flat
 mode the corresponding glyphs are in the combined top silkscreen overlay.
 For text-frames, the 3786 changed fields per mode include moved outline points
 and regenerated stroke arc annotations. The independent Gerber regression

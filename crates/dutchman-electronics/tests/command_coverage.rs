@@ -678,7 +678,7 @@ fn read_usage_mistakes_exit_with_2_and_say_what_is_wrong() -> Result<()> {
         ),
         (
             &["read", "a.PcbDoc", "--out", "o", "--bodies", "some"],
-            "--bodies needs file, standard or none",
+            "--bodies needs file, standard, or none",
         ),
         (
             &["read", "a.PcbDoc", "--out", "o", "--tscircuit-mode", "x"],

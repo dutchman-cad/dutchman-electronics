@@ -19,7 +19,7 @@ You are the one who can make the test boards and say what they should look like.
 
 - Git and a GitHub account.
 - Rust: install from https://rustup.rs (it gives you `cargo`, the Rust build tool).
-- The design tool for the format you work on (for example Altium Designer, KiCad or tscircuit), to make your own test boards.
+- The design tool for the format you work on (for example Altium Designer, KiCad, or tscircuit), to make your own test boards.
 - An AI assistant that can read and run commands in the project folder (for example Claude Code).
 
 ## Build and test
@@ -66,15 +66,15 @@ CC0 means anyone may use it for anything with no conditions. Do not add a board 
 
 ### Check a board for personal traces before sharing it
 
-A board file can carry more than the board: the folder it was saved in, a user or computer name,
-a company or license name. Before a board leaves your computer (a pull request, a zip, a chat), run:
+A board file can carry personal traces: folder paths, user names, computer names,
+company names, and license names. Before a board leaves your computer (a pull request, a zip, a chat), run:
 
 ```sh
 cargo run -- privacy-check path/to/board.PcbDoc --watch "Your Name" --watch "Your Company" --watch "your-login"
 ```
 
 Add a `--watch` for anything that would point to you or your employer: your name, your Windows
-login, your computer's name, your company, your license or serial number. It searches every part
+login, your computer's name, your company, your license, or serial number. It searches every part
 of the file, in both text encodings Altium uses, ignoring upper and lower case. It must end with
 `clean`. If it does not, it shows where the text is; tell us in #electronics-dev (without pasting
 the personal text itself) and we will work out how the builder script blanks it.
@@ -105,7 +105,7 @@ component bodies. Record the dialog's board/component selection, any component
 filtering or model substitution, coordinate origin, Altium version, and the exact
 option labels/values (or a screenshot) beside the export. Dialog labels can vary
 by version; we have not established an exhaustive option list from a recorded
-26.12.2 dialog. Keep drilled holes, slots, square holes and cutouts; keep the same
+26.12.2 dialog. Keep drilled holes, slots, square holes, and cutouts; keep the same
 origin as the package and use the board's own bodies (`--bodies file`) when
 making the package. A standard replacement body is not an exporter reference.
 Save the STEP under `crates/altium-pcbdoc/tests/boards/altium-step/` and document
@@ -117,7 +117,7 @@ python3 tools/layer-compare/layers.py crates/altium-pcbdoc/tests/boards/one-resi
 ```
 
 This checks both board faces' outline and opening boundaries, thickness, opening
-counts and centers/sizes, and component placements, rotations and bounding boxes.
+counts and centers/sizes, and component placements, rotations, and bounding boxes.
 It does not validate layers or certify the original board reader. See
 [the comparison tool](tools/layer-compare/README.md) for package-to-package checks,
 limits, named STEP assemblies, and `--dump-tree` inspection.
@@ -140,7 +140,7 @@ Original boards of every format carry the same CC0 line at the top of their READ
 
 KiCad boards go in `crates/kicad-pcb/tests/boards/`, each `<name>.kicad_pcb` with a
 `<name>.README.txt` that starts with the same CC0 line and lists every number. A KiCad file is
-text, so a test (`boards_are_ours.rs`) also refuses a board that names a path, an e-mail address
+text, so a test (`boards_are_ours.rs`) also refuses a board that names a path, an e-mail address,
 or a computer. The board scripts are in `fixtures/kicad`; `fixtures/kicad/run.sh` rebuilds all
 boards with KiCad 9 in a container (needs podman).
 
@@ -153,20 +153,20 @@ that may carry a license line other than the CC0 one, and only with one of these
 | License line id | What it asks of us |
 |---|---|
 | `CC0-1.0` | nothing |
-| `CC-BY-4.0` | name the creator, the license and the source, and say it was changed |
+| `CC-BY-4.0` | name the creator, the license, and the source, and say it was changed |
 | `CC-BY-SA-4.0` | the same, and the board file (and any changed copy of it) stays under CC BY-SA 4.0 |
 
 We accept only version 4.0 of the two attribution licenses, and no `-NC` (non-commercial) or
 `-ND` (no changes) variant, because we must be free to re-save a board and to ship the repository
 commercially. Reading a board with our code does not make our code a copy of it, so the
 Apache-2.0 license of the rest of the repository stays as it is; the board folder keeps its own
-license. CERN-OHL, TAPR, GPL-family and other hardware licenses are not accepted for now: ask first.
+license. CERN-OHL, TAPR, GPL-family, and other hardware licenses are not accepted for now: ask first.
 
 Rules for such a folder (the test `boards_are_ours.rs` enforces them):
 
 - The board is saved by KiCad 9 or later. If the project published an older file, re-save it with
   KiCad 9 (`kicad/kicad:9.0`) and say so in the README.txt. Change nothing else, and strip nothing
-  silently: if a board names a person, a company, an e-mail address or a path on someone's computer
+  silently: if a board names a person, a company, an e-mail address, or a path on someone's computer
   that is not the project's own public attribution, choose another board.
 - The board comes from the project's own published repository or release, never from KiCad's
   source repositories (they are GPL: see [LEGAL.md](LEGAL.md)). The download goes in its own empty
@@ -191,7 +191,7 @@ cd fuzz
 cargo +nightly fuzz run kicad_pcb -- -max_total_time=600 -timeout=10
 ```
 
-The targets are `altium_pcbdoc`, `altium_project`, `kicad_pcb`, `package_build` (read, STEP and every overlay), `truetype_text` and `gerber_set` (Gerber, drill and job file sets, including explicit roles). A crash lands in `fuzz/artifacts/<target>/`. Fix it, and add the (shrunk) input as a test fixture with a test that reads it: `cargo fuzz tmin <target> <file>` shrinks it.
+The targets are `altium_pcbdoc`, `altium_project`, `kicad_pcb`, `package_build` (read through STEP and every overlay), `truetype_text` and `gerber_set` (Gerber, drill, and job file sets, including explicit roles). A crash lands in `fuzz/artifacts/<target>/`. Fix it, and add the (shrunk) input as a test fixture with a test that reads it: `cargo fuzz tmin <target> <file>` shrinks it.
 
 ## Make a change, step by step
 
@@ -208,8 +208,22 @@ Keep one topic per pull request. Small is good.
 - **Clean-room.** We learn the format only from public information and from files you made. Read [LEGAL.md](LEGAL.md) before working on a reader: it lists the allowed and forbidden sources (no Altium SDK or scripting docs for reader code, no decompiled programs, no NDA material, no GPL code such as KiCad's Altium importer). A pull request that changes a reader carries the provenance sentence from LEGAL.md (a box in the pull-request template; CI checks it).
 - **A bad file must never crash the program.** It returns an error with a clear message.
 - **Every change has a test.**
-- **American English** for code, comments and messages.
+- **American English** for code, comments, and messages.
 
 ## Getting stuck
 
 Ask in the dev channel or open an issue with: what you tried, the command you ran, and what you saw. Pasting the exact error text helps more than describing it. There are no silly questions here.
+
+### English lists
+
+We use the serial comma in English lists: “copper, mask, and silkscreen” or
+“copper, mask, or silkscreen.” Two items use “copper and mask.” For generated
+English lists, we use `board_model::english_list` with `Conjunction::And` or
+`Conjunction::Or`.
+
+The prose check covers Markdown and Rust string literals, including new release
+notes. Released notes through 0.4.0 and fixture data are excluded. We preserve
+verbatim external quotations; narrowly scoped exceptions belong in
+`scripts/check-serial-comma-allowlist.json`, with the exact path, quoted text,
+and a reason. The check uses conservative phrase matching; we still review
+English lists that contain complex clauses.

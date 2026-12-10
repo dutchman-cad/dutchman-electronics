@@ -15,7 +15,7 @@ and it returns an error or a `Note` instead of panicking.
 Read `src/lib.rs`:
 
 - `write(&Board, name)`: the board's substrate as a `BoardStep`.
-- `prism`, `tubes`, `tubes_and_unions`, `tubes_unions_and_edges`, `sphere` and `solids`: the
+- `prism`, `tubes`, `tubes_and_unions`, `tubes_unions_and_edges`, `sphere`, and `solids`: the
   other solids the same writer can produce (extruded outlines, tubes, a sphere, polyhedra).
 - `shapes` (`Polyhedron`, `Pit`, `Shape`) and `mesh` (`MeshFace`): polyhedral bodies and meshes.
 - `StepError` and `Stats`.

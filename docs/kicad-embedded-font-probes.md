@@ -100,7 +100,7 @@ the installed DejaVu Sans Mono Oblique instead gives x = -0.054955 to
 italic l retains regular's 10.629449 mm. The installed oblique face is not
 the face used for this embedded-family request.
 
-The italic H, x and period vertices instead reproduce the regular hinted
+The italic H, x, and period vertices instead reproduce the regular hinted
 outline with this nominal-pixel transform:
 
 ```
@@ -139,7 +139,7 @@ measurement copy, where it bypasses the silkscreen STEP fitter. The source
 probe board and its reference coordinates remain unchanged.
 
 Before the closed-curve follow-up below, against STEP, 97 of 105 cases passed the unchanged 0.001 mm probe limit. Four
-upright cases remain: bold o at 0.5, 0.75, 1 and 1.333333 mm, respectively
+upright cases remain: bold o at 0.5, 0.75, 1, and 1.333333 mm, respectively
 0.001084312, 0.001626055, 0.002168547 and 0.002863161 mm. Four italic o
 cases remain: 0.75, 1, 1.333333 and 5 mm, respectively 0.001122515,
 0.001533510, 0.002044816 and 0.002435058 mm. Their small counters selected

@@ -384,10 +384,13 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 };
                 if let Some((_, other, _)) = by_role.get(&key) {
                     return Err(ReadError::Invalid(format!(
-                        "{other} and {} are both the {key}: the folder holds more than one \
+                        "{} are both the {key}: the folder holds more than one \
                          board's files, and nothing in them tells the boards apart; put each \
                          board's files in a folder of their own",
-                        r.name
+                        board_model::english_list(
+                            &[*other, r.name.as_str()],
+                            board_model::Conjunction::And
+                        )
                     )));
                 }
                 by_role.insert(key, (role, r.name.as_str(), l.as_ref()));

@@ -2,13 +2,13 @@
 
 The command Dutchman runs to read circuit boards into the neutral board model and turn them
 into files Dutchman imports. The library gathers the format readers, each its own crate behind a
-cargo feature, and holds the parts that use the model: package bodies, copper and silkscreen
-overlays, colors and the module interface.
+cargo feature, and holds the parts that use the model: package bodies, copper, and silkscreen
+overlays, colors, and the module interface.
 
 ## Depends on
 
 - `board-model` and `board-step` (path), always.
-- Readers, optional: `altium-pcbdoc`, `kicad-pcb`, `tscircuit-json`, `gerber` and `eagle-brd`,
+- Readers, optional: `altium-pcbdoc`, `kicad-pcb`, `tscircuit-json`, `gerber`, and `eagle-brd`,
   each switched on by its own feature (`altium`, `kicad`, `tscircuit`, `gerber`, `eagle`). All
   five are on by default.
 - `image`, `rstar`, `geo`, `ttf-parser`, `skrifa`, `serde_json`, `sha2`, and optionally `ureq`
@@ -21,8 +21,8 @@ overlays, colors and the module interface.
   `extension_of` and `is_zip` help it. The reader crates and `board_model` are re-exported.
 - `src/module.rs`: the module interface behind the commands.
 - `src/main.rs`: the `dutchman-electronics` command. Its header comment lists every option;
-  the commands are `info`, `detect`, `read`, `layers`, `formats`, `streams` and `privacy-check`.
-- Other public modules: `colors`, `download`, `linked`, `overlay`, `package` and `standard`.
+  the commands are `info`, `detect`, `read`, `layers`, `formats`, `streams`, and `privacy-check`.
+- Other public modules: `colors`, `download`, `linked`, `overlay`, `package`, and `standard`.
 
 ## What is supported
 

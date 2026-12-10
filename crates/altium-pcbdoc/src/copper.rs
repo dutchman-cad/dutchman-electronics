@@ -1115,15 +1115,15 @@ pub(crate) fn pads(
     }
     if !swapped_slots.is_empty() {
         let more = swapped_slots.len().saturating_sub(MAX_NAMED_HOLES);
-        let mut at = swapped_slots
+        let mut shown = swapped_slots
             .iter()
             .take(MAX_NAMED_HOLES)
             .cloned()
-            .collect::<Vec<_>>()
-            .join(", ");
+            .collect::<Vec<_>>();
         if more > 0 {
-            at.push_str(&format!(" and {more} more"));
+            shown.push(format!("{more} more"));
         }
+        let at = board_model::english_list(&shown, board_model::Conjunction::And);
         notes.push(Note {
             severity: Severity::Info,
             message: format!(

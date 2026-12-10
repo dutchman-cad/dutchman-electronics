@@ -1,11 +1,11 @@
 # KiCad custom-pad ring probes
 
-The two copper rows that fail our layer comparison, pad-arcs top and
-k10-text-vars top, come from how KiCad's STEP export turns its own
+The two copper rows that fail our layer comparison (pad-arcs top and
+k10-text-vars top) come from how KiCad's STEP export turns its own
 polygons back into curves, not from a pad or primitive we read wrongly.
 We isolated the pad-arcs case with two original CC0 boards that differ by
 one number, and we measured them with KiCad 10's STEP export (tracks, pads,
-zones, silkscreen and solder mask). We consulted no KiCad source or web
+zones, silkscreen, and solder mask). We consulted no KiCad source or web
 material.
 
 ## The probe pair
@@ -21,7 +21,7 @@ whole ring, centered on the pad, with the documented radii and area.
 
 ## What KiCad's STEP export contains
 
-Coordinates are relative to the pad center, X right and Y up, in mm.
+Coordinates are relative to the pad center, X right, and Y up, in mm.
 
 | Board | Ring edge | KiCad STEP | The file |
 |---|---|---|---|

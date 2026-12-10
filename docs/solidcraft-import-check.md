@@ -49,7 +49,7 @@ kernel shell counts, volume, body notes, structured diagnostics, and text output
 CLI 0.54.1 has no per-body `valid` field. We retain it as `null`, meaning
 unknown, without requiring it for a clean import. If an executable does report
 `valid: false`, we reject that body. A clean import requires nonempty closed
-bodies, positive volume, positive face and kernel shell counts, a successful
+bodies, positive volume, positive face, and kernel shell counts, a successful
 command, and no timeline errors/warnings, body notes, skipped open bodies, or
 other structured/text diagnostics. This is an import check, not independent
 proof of kernel validity. Packaging errors and packages without STEP still fail.
@@ -71,7 +71,7 @@ SOLIDCRAFT_RECLASSIFY_ROOT=/path/to/saved-campaign cargo test -p dutchman-electr
 This writes `reclassified.json` alongside the saved batch directories, preserving
 the original results and reports. It uses the same classifier as fresh imports.
 The saved campaign directory must contain only the batches we intend to combine;
-check their version, revision, inventory and coverage before reporting totals.
+check their version, revision, inventory, and coverage before reporting totals.
 
 ## Measurements
 
@@ -112,7 +112,7 @@ code or frozen Altium package expectations.
 
 ## Kernel repros
 
-We retain the STEP files, real report excerpts, dimensions and provenance in
+We retain the STEP files, real report excerpts, dimensions, and provenance in
 [solidcraft-reports](../crates/dutchman-electronics/tests/fixtures/solidcraft-reports/README.txt).
 For each repro, use CLI **0.54.1** with the exact command pattern:
 
@@ -184,5 +184,5 @@ The maximum dimensional change is 0.0002 mm, below the fixture tolerance of
 
 With SolidCraft 0.55.0 the full campaign now finishes with no case to review.
 Before these changes it reported 16, all in four package modes each: the sphere
-bodies of `all-features`, `body-sphere` and `body-led-lying`, and the
+bodies of `all-features`, `body-sphere`, and `body-led-lying`, and the
 `k10-holes-point-touch` board.

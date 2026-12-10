@@ -548,7 +548,7 @@ impl Reader {
             }
             _ => self.tally.add(
                 Severity::Dropped,
-                format!("drawing item(s) on layer {layer_name} (only silkscreen, copper and the outline are read)"),
+                format!("drawing item(s) on layer {layer_name} (only silkscreen, copper, and the outline are read)"),
             ),
         }
     }
@@ -1288,7 +1288,7 @@ impl Reader {
         if self.read_text_box(n, f, owner, name).is_none() {
             self.tally.add(
                 Severity::Dropped,
-                "text box(es) with invalid corners, margins or stroke",
+                "text box(es) with invalid corners, margins, or stroke",
             );
         }
     }

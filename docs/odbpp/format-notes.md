@@ -135,7 +135,7 @@ The matrix gives no side field: a layer's side is only in its name here, and we 
 
 ## The stack (`matrix/matrix`, `steps/pcb/layers/<layer>/attrlist`)
 
-- The `BOARD`-context layers of types `SOLDER_MASK`, `SIGNAL` and `DIELECTRIC` are the stack,
+- The `BOARD`-context layers of types `SOLDER_MASK`, `SIGNAL`, and `DIELECTRIC` are the stack,
   top to bottom in row order: mask, copper, dielectric, copper, ..., copper, mask
   (`k10-four-layer-stackup/matrix/matrix` rows 4 to 12).
 - Each of them has an `attrlist` of `.key=value` lines whose `.layer_dielectric` is the
@@ -148,7 +148,7 @@ The matrix gives no side field: a layer's side is only in its name here, and we 
     (adds to 1.6).
 - Other attributes: `.dielectric_constant`, `.loss_tangent` and `.material` on dielectrics and
   mask, `.copper_weight` on copper (35.0 for 0.0350, 17.50 for 0.01750). Silkscreen layers
-  have `.material=not_specified` only; paste, component and outline layers have empty
+  have `.material=not_specified` only; paste, component, and outline layers have empty
   attrlists. We do not use any of these and count them in a note.
 - Board thickness is the sum of the stack layers. There is no other thickness field in the
   exports (`stephdr` has none).
@@ -222,7 +222,7 @@ Names seen on copper layers, and what each one measures, always in micrometers:
   Every angle in our exports is a multiple of 90, and a rectangle or oval turned by 90 or 270 is
   the same shape, so the two directions cannot be told apart from the pad's shape alone; we have
   only the numbers, and so we read only multiples of 90 on a rectangle or oval and count any other
-  angle as not read. A round pad has no turn. A mirror (`9`) of a rectangle, oval or circle is the
+  angle as not read. A round pad has no turn. A mirror (`9`) of a rectangle, oval, or circle is the
   same shape, so it changes nothing else here.
 - `S P 0`, then contours, then `SE`: a surface (a filled area). A contour is `OB <x> <y> I` (island) or
   `H` (hole), a repeat of its first point as the first `OS`, one `OS <x> <y>` per vertex, the last
@@ -235,7 +235,7 @@ Names seen on copper layers, and what each one measures, always in micrometers:
   with `&0 VIA_ROUNDD800000` as `.geometry`; the via of `k10-one-track-arc-via/`, `k10-one-zone/`
   and the seven of `k10-via-tenting-spans/`, one pad on every layer of the via's span); the pads
   of parts have 0 (`k10-one-resistor/`, `k10-one-thru-hole-pads/`). A via is its drill and span as much as its
-  pad, which are in the drill layers; we count its pads (`k10-via-tenting-spans/`: 6, 7, 6 and 5 on the four layers, the IPC-2581
+  pad, which are in the drill layers; we count its pads (`k10-via-tenting-spans/`: 6, 7, 6, and 5 on the four layers, the IPC-2581
   counts) and draw none. A through pad is on every copper layer
   (`k10-one-thru-hole-pads/` `f.cu` and `b.cu`, the same two pads), as in the IPC-2581 reader, which gives one pad per layer.
 - An unplated hole as large as its pad has no copper pad: `k10-one-thru-hole-pads/`'s third pad
@@ -265,15 +265,15 @@ model's region has no net, so none is kept.
 - Checked against the source README: `k10-one-track-arc-via/`: `GND` has `b.cu` feature 0 (the
   0.4 mm bottom track), `SIG` has `f.cu` features 1 and 2 (the top track and the arc). `k10-one-zone/`: `GND`
   has `f.cu` feature 0 (the surface), `SIG` the via.
-- Tracks and arcs take the net of the `FID C` that names them; the pads, regions and vias of the model have no net field
+- Tracks and arcs take the net of the `FID C` that names them; the pads, regions, and vias of the model have no net field
   (for pads the part and pin of `SNT TOP` come with step 5).
 
 ## What steps 1 to 4 read and leave out
 
 We read the units and version, the program names, the step name, every layer's row, context,
-type, name and polarity (with dielectric type and drill span), the profile, the `EDGE.CUTS`
+type, name, and polarity (with dielectric type and drill span), the profile, the `EDGE.CUTS`
 layer, the thickness of each stack layer, every copper layer's features (tracks, arcs, pads of
-round, rectangle and oval symbols, surfaces) the net names of tracks and arcs, and the tools and hits of the drill layers, and the parts (see below). We list every matrix layer, with copper
+round, rectangle, and oval symbols, surfaces) the net names of tracks and arcs, and the tools and hits of the drill layers, and the parts (see below). We list every matrix layer, with copper
 layers (numbered from the top, outer ones given their side, with the counts of their records) and
 `EDGE.CUTS` as drawn, and the rest as left out. Everything else is a counted note: the declared
 feature records per kind of other layer (solder paste, documentation; silkscreen is read from step 6 on, below; the solder
@@ -300,7 +300,7 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
   and (125,-115). The neighboring `drill_non-plated_f.cu-b.cu/{features,tools}` uses
   NON_PLATED, 2.0 mm, at (130,-115). Their matrix rows both span F.CU–B.CU.
 - In those features, `@0 .drill` and hit suffixes `;0=0`, `;0=1`, `;0=2` correlate with
-  plated, nonplated and via tools respectively. We use tool types for classification.
+  plated, nonplated, and via tools respectively. We use tool types for classification.
   Via files also carry `.geometry` strings; we do not infer copper pad dimensions from them.
   Drill layer `attrlist` files are empty. No slots were observed in these fixtures.
 - In the neutral model a hit becomes a hole in the copper pads at its position (within 0.001 mm,
@@ -317,7 +317,7 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
 
 - `k10-one-resistor/steps/pcb/layers/comp_+_top/components` contains one `CMP`,
   absent in `k10-empty-outline` (which has no components file). The fields after CMP
-  are package index, board X, board Y, angle, mirror marker, reference and footprint
+  are package index, board X, board Y, angle, mirror marker, reference, and footprint
   name, followed by attributes. R1 reads `0 125 -115 0 N R1 test_R_0603`.
   We keep the component footprint spelling; `eda/data` calls package 0 `R_0603`.
 - `PRP Value '10k'` supplies the value; empty quoted values occur in
@@ -330,7 +330,7 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
   90/-90/0/90 degrees. Bottom placements use the neutral model's Bottom side;
   their pin coordinates are already in the board frame and are not mirrored again.
 - `TOP` fields are pin index, board X/Y, angle, mirror marker, net index, subnet
-  index and pin name (`k10-one-resistor/.../components`: two pins, indices 0/1).
+  index, and pin name (`k10-one-resistor/.../components`: two pins, indices 0/1).
   Component indices are zero-based CMP order separately on each side: in
   `k10-model-placements/.../comp_+_top/components`, U4 is 0 and U3 is 1;
   bottom U1 is 0 and U2 is 1.
@@ -339,7 +339,7 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
   feature 2. `SNT TOP B` selects bottom component order. These match the TOP
   coordinates and the copper feature coordinates in the same export. F5 and F6
   likewise link both resistor pads. We use these explicit links, never proximity.
-- `PKG`, `PIN` and CT/OB/OS/OE/CE records in the same three exports describe
+- `PKG`, `PIN`, and CT/OB/OS/OE/CE records in the same three exports describe
   package and pin planar contours. We count these as unread geometry; no 3D body
   or body height has been established. Pads without established links remain
   unowned and are counted in a note.
@@ -356,7 +356,7 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
   symbols and orientation words of copper (`k10-one-resistor/steps/pcb/layers/f.mask/features`:
   `rect900.0x950.0` at (124.20,-115.0) and (125.80,-115.0), orientation `8`; `k10-one-thru-hole-pads/`
   `f.mask`: `r2000.0`, `r1800.0`, `oval2000.0x1400.0`). A pad there is an opening of the mask: it
-  is the place where the mask is absent. A line, arc or surface on a mask layer is in no export,
+  is the place where the mask is absent. A line, arc, or surface on a mask layer is in no export,
   so what it means is not established; they are counted, not read, as are the other records
   copper does not read (negative polarity, unknown symbols, turns that are not a multiple of 90).
 - A via's pad on the mask (`@0 .pad_usage`, `;0=1`, `&0 VIA_ROUNDD800000`) is an opening
@@ -397,7 +397,7 @@ matrix or the other layers. Every statement names the export it was read in.
   above the first copper layer is the top side and one below the last is the bottom. A part's
   reference text is on the layer of its part's side (`k10-one-bottom-resistor/` has its
   `.string` strokes in `b.silkscreen`, `k10-one-resistor/` in `f.silkscreen`).
-- The file is the copper layer's file (above): `UNITS=MM`, `F <n>`, symbol, attribute-name and
+- The file is the copper layer's file (above): `UNITS=MM`, `F <n>`, symbol, attribute-name, and
   attribute-text tables, then records. The symbols are `r<d>` for a line or arc width
   (`$0 r150.0`, `$1 r200.0` of `k10-silkscreen/`, 0.15 and 0.2 mm, the source's line and text
   stroke widths) and, for a circle, `donut_r<outer>x<inner>`.
@@ -414,13 +414,13 @@ matrix or the other layers. Every statement names the export it was read in.
     records of width 0.15 (`L 108.50 -126.0 105.0 -120.0 0 P 0`, `L 105.0 -120.0 112.0 -120.0 0 P 0`,
     `L 112.0 -120.0 108.50 -126.0 0 P 0`), the source's polygon, which is not filled (`(fill no)` in `k10-silkscreen.kicad_pcb`).
   - The `.string` text HELLO is 27 `L` records of width 0.2 (`$1`).
-- Text is not stored as a text record: no `T` record, font, size, rotation or mirror appears in
+- Text is not stored as a text record: no `T` record, font, size, rotation, or mirror appears in
   any export (`k10-silkscreen/` and the five exports with part references hold only `L`, `A` and
-  `P` records, 140 `L`, one `A`, one `P`; no `T`, `B` or `S`). The letters are already strokes,
+  `P` records, 140 `L`, one `A`, one `P`; no `T`, `B`, or `S`). The letters are already strokes,
   each `L` followed by `;0=<n>`: attribute 0 (`@0 .string`) with the number of an attribute text
   (`&0 HELLO`). The strokes of U3 and U4 share one layer and one table (`k10-model-placements/`
   `f.silkscreen`: `&0 U3`, `&1 U4`, strokes `;0=0` then `;0=1`). So a text is known by its string
-  and its strokes, not by an anchor, height or font: the strokes of HELLO span 126.892856 to
+  and its strokes, not by an anchor, height, or font: the strokes of HELLO span 126.892856 to
   133.178572 in x and -122.683528 to -121.183528 in y, 1.5 mm tall, the source's text height; the
   stroke font table `fonts/standard` is not needed and not read.
 - The four strokes of `k10-silkscreen/` that are not text (the line and the triangle) have no
@@ -429,7 +429,7 @@ matrix or the other layers. Every statement names the export it was read in.
   (`ipc2581/tests/reader.rs`: `silk_strokes_and_mask_openings`, `silk_dictionary_and_text_extent`,
   `measured_mask_centers_and_silk_triangle`): a line is `Graphic::Line`, an arc `Graphic::Arc`
   counter-clockwise (start is the record's end angle), a ring pad a `Graphic::Path` of four quarter
-  arcs of the mean radius and the ring's width, a rectangle, oval or round pad a filled
+  arcs of the mean radius and the ring's width, a rectangle, oval, or round pad a filled
   `Graphic::Area`, a surface a `Graphic::Area` with its holes. Text strokes are lines like the
   rest (the IPC-2581 reader also keeps text as strokes, and counts that "font and anchor
   [are] unavailable"); the IPC-2581 reader joins a polyline's pieces into one path, we keep each
@@ -446,7 +446,7 @@ matrix or the other layers. Every statement names the export it was read in.
 ## Layers listing (step 8)
 
 - `layers` lists the matrix rows in matrix order (`k10-one-resistor/matrix/matrix`: 26 layers,
-  `COMP_+_TOP` first, `USER.4` last). Each row's `TYPE`, `ROW`, `CONTEXT` and `POLARITY` are
+  `COMP_+_TOP` first, `USER.4` last). Each row's `TYPE`, `ROW`, `CONTEXT`, and `POLARITY` are
   shown; all eleven exports have positive polarity.
 - What the reader does with each type: `SIGNAL` is copper (numbered from the top, the outer two
   with their side), `SOLDER_MASK` is mask openings on the side its place among the copper rows
@@ -463,15 +463,15 @@ matrix or the other layers. Every statement names the export it was read in.
 
 ## Bodies (step 9)
 
-We looked in every file of all eleven exports for a component body, a model reference or a height:
+We looked in every file of all eleven exports for a component body, a model reference, or a height:
 `matrix/matrix`, `misc/info`, `steps/pcb/stephdr`, `profile`, `eda/data`, `netlists/cadnet/netlist`,
 and for each layer `attrlist`, `features`, and for `COMP_+_TOP` and `COMP_+_BOT` also `components`.
 Nothing carries one.
 
-- `components` has only `CMP`, `PRP` and `TOP` records. `CMP` is the package index, X, Y, angle,
-  mirror, reference and footprint (`k10-model-placements/.../comp_+_top/components`:
+- `components` has only `CMP`, `PRP`, and `TOP` records. `CMP` is the package index, X, Y, angle,
+  mirror, reference, and footprint (`k10-model-placements/.../comp_+_top/components`:
   `CMP 0 138.0 -125.0 270.0 N U4 test_Part ;0=0`). `PRP` names are only `Datasheet`,
-  `Description` and `Value` (21 records in all exports). `TOP` is a pin. The only attribute name
+  `Description`, and `Value` (21 records in all exports). `TOP` is a pin. The only attribute name
   is `.comp_mount_type`, an index, not a length.
 - `eda/data` has `PKG` records with five numbers: pitch and the package's bounding box in X, Y
   (`PKG R_0603 1.60 -1.834696 -1.021556 1.834697 1.021557;` in `k10-one-resistor/`), then the
@@ -481,8 +481,8 @@ Nothing carries one.
   `.dielectric_constant`, `.loss_tangent` (the stack, step 2), `.drill`, `.pad_usage`, `.string`,
   `.geometry`, `.smd` (features) and `.comp_mount_type`. None is a height.
 - The source board of `k10-model-placements` gives its parts a model (`(model "box.step"` with an
-  offset, a scale and a rotation), as the IPC-2581 finding says for the same board; its ODB++ export
-  has no trace of any model, offset, scale or rotation.
+  offset, a scale, and a rotation), as the IPC-2581 finding says for the same board; its ODB++ export
+  has no trace of any model, offset, scale, or rotation.
 
 So, as for IPC-2581, the reader gives each part no model and no height, and one note per package
 says "No 3D body available for package <name>" (`k10-model-placements/`: one note, `test_Part`).

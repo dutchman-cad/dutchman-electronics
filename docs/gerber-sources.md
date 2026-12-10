@@ -23,7 +23,7 @@ File names as downloaded: `gerber-layer-format-specification-revision-2026-05_en
 
 Each document is © Ucamco NV, Gent, Belgium, with all rights reserved. In our own words:
 
-- **The documents themselves** may not be redistributed, reproduced, published or translated
+- **The documents themselves** may not be redistributed, reproduced, published, or translated
   without Ucamco's written permission (Layer Format section 1.4, Job Format section 5, XNC's
   closing "Copyright" page). XNC adds one exception: the software organizations named on its
   front page may publish it unchanged.
@@ -39,7 +39,7 @@ Each document is © Ucamco NV, Gent, Belgium, with all rights reserved. In our o
 
 ## What we do because of that
 
-- We never commit the PDFs, and we do not copy their text into code, comments or docs. Code
+- We never commit the PDFs, and we do not copy their text into code, comments, or docs. Code
   names commands and attributes by their identifiers (`%FS`, `G36`, `.FileFunction`) and cites
   the section, for example "Layer Format 4.10".
 - The reader follows the latest revision we have (table above). When Ucamco publishes a new
@@ -67,7 +67,7 @@ README.txt says how it was made). Each was checked against the board the file ca
 | `FMAT,2` and `G90` in a drill file | KiCad 10.0.8, every `.drl` | Ignored: absolute coordinates, as the XNC body is anyway. |
 | `X..Y..G85X..Y..` in a drill file | KiCad 10.0.8, `kicad-oval-drills/*.drl` | A slot of the tool's width from the first point to the second, the same slot as KiCad's routed export of the same board (`kicad-oval-drills/route/`). |
 | A drill hit giving only `X` or only `Y` (`X0022`, `Y0005`) | Altium 26.12.2, `altium-all-features/all-features-RoundHoles-Plated.TXT` | The coordinate left out keeps its last value, so the hit lies on the same row or column as the one before (checked against the board's hole positions). |
-| Round, slot and square holes in three files (`-RoundHoles-`, `-SlotHoles-`, `-SquareHoles-Plated.TXT`), the square hole as a round tool of its side | Altium 26.12.2, `altium-all-features/` | Every file is read alike. The square hole is square because the X2 drill file of the same plating (`all-features_PTH_Drill.gbr`, `Plated,1,4,PTH,Drill`) flashes `R,0.70000X0.70000` at its center, the tool's diameter (agreed on issue 198); without that flash it would be a round hole of the tool's diameter. |
+| Round, slot, and square holes in three files (`-RoundHoles-`, `-SlotHoles-`, `-SquareHoles-Plated.TXT`), the square hole as a round tool of its side | Altium 26.12.2, `altium-all-features/` | Every file is read alike. The square hole is square because the X2 drill file of the same plating (`all-features_PTH_Drill.gbr`, `Plated,1,4,PTH,Drill`) flashes `R,0.70000X0.70000` at its center, the tool's diameter (agreed on issue 198); without that flash it would be a round hole of the tool's diameter. |
 
 ## Component layers (Gerber X3)
 
@@ -79,13 +79,13 @@ Format Specification, revision 2026.05, by section:
 | The attribute dictionary: `TA` and `TO` add or change an attribute, `TD` deletes one or all; an aperture takes the aperture attributes in force when `AD` or `AB` makes it, an object the object attributes in force when it is made | 5.1, 5.3, 5.4, 5.5 | Followed as written, for every layer file. At most 64 aperture and 64 object attributes at once, names of at most 128 bytes, and values of at most 1024 bytes and 64 fields; others are skipped with a note (a skipped value deletes the attribute, so no older value stays in force). Attributes written as `G04 #@!` comments (5.1) are not read. |
 | Fields and their escapes (`\u` and 4 hex digits, `\U` and 8) | 3.4.3, 3.4.4 | Values are split at commas and unescaped; a field with a malformed escape is read as written, with a note. |
 | `.FileFunction` `Component,L<p>,(Top\|Bot)` | 5.6.3 | The file is a component layer for the parts on the top or bottom of copper layer `p`; one file per layer and side. Only the outer ones are placed (`L1,Top` and the last layer's `Bot`); an embedded-component layer is left out with a Dropped note, also beside an outer one on the same side. The last layer is the job file's `LayerNumber`; without it, the highest copper or component layer of the set, so a missing bottom copper file does not make the bottom component layer embedded (an embedded `Bot` layer in a set without its outer `Bot` layer and without a job file is then taken as the outer one). |
-| `.AperFunction` `ComponentMain` | 5.6.10 | Each flash of such an aperture is one part, placed at the flash (its reference point). The layer's other objects (`ComponentOutline` draws, `ComponentPin` and fiducial flashes) are not placements and are not drawn. A `ComponentMain` flash in a block or step and repeat is left out with a note; at most 10000 per file. |
+| `.AperFunction` `ComponentMain` | 5.6.10 | Each flash of such an aperture is one part, placed at the flash (its reference point). The layer's other objects (`ComponentOutline` draws, `ComponentPin`, and fiducial flashes) are not placements and are not drawn. A `ComponentMain` flash in a block or step and repeat is left out with a note; at most 10000 per file. |
 | `.C` | 5.6.15 | The part's designator. A `ComponentMain` flash without one is left out with a Warning (the reader does not make one up); the same designator on several parts is a Warning, and all are placed. |
 | `.CRot` | 5.6.16 | The rotation, counterclockwise seen from the top. A bottom-side part's zero is the top side's flipped along X (x negated), and the board model's bottom-side frame is flipped about X (y negated), so the model's rotation is `.CRot` + 180 on the bottom. Missing or not a decimal: 0 degrees, with a Warning. |
 | `.CFtp`, `.CVal` | 5.6.16 | The footprint and the comment (value). |
-| `.CHgt` | 5.6.16 | The part's height, in the file's unit, as `Placement.height` in mm. Not a decimal, not above 0 or above 1000 mm: no height, with a Warning. A standard body takes it as its height, when the part gets one. |
+| `.CHgt` | 5.6.16 | The part's height, in the file's unit, as `Placement.height` in mm. Not a decimal, not above 0, or above 1000 mm: no height, with a Warning. A standard body takes it as its height, when the part gets one. |
 | `.CMfr`, `.CMPN`, `.CMnt`, `.CPgN`, `.CPgD`, `.CLbN`, `.CLbD`, `.CSup`, and any other attribute on a `ComponentMain` flash | 5.6.16 | Not read (the board model has no place for them yet); one Info note per attribute name, with the number of parts carrying it, for the first 64 names; one more note counts the rest. |
-| `.P` on a pad of a copper layer, and the pad functions `SMDPad`, `BGAPad` and `ComponentPad` | 5.6.10, 5.6.14 | On the copper layer a component layer names, the objects whose `.P` names one of its parts become pads that part owns, so the package can recognize the part's package from its pads: all of them, when each is a dark `SMDPad` or `BGAPad` flash outside blocks and step and repeat, with no hole in its shape and no later clear object touching it; otherwise none, and an Info note names the part. Through-hole pads (`ComponentPad`) stay plain copper (their holes are in the drill files), and so do the SMD pads of a part that has one. Past 10,000,000 pad-against-clear-object checks on one layer, no pad of it is taken, with a Warning. |
+| `.P` on a pad of a copper layer, and the pad functions `SMDPad`, `BGAPad`, and `ComponentPad` | 5.6.10, 5.6.14 | On the copper layer a component layer names, the objects whose `.P` names one of its parts become pads that part owns, so the package can recognize the part's package from its pads: all of them, when each is a dark `SMDPad` or `BGAPad` flash outside blocks and step and repeat, with no hole in its shape and no later clear object touching it; otherwise none, and an Info note names the part. Through-hole pads (`ComponentPad`) stay plain copper (their holes are in the drill files), and so do the SMD pads of a part that has one. Past 10,000,000 pad-against-clear-object checks on one layer, no pad of it is taken, with a Warning. |
 
 From our own exports (`kicad-all-features` and `kicad-oval-drills`, KiCad 10.0.8,
 `kicad-cli pcb export pos --format gerber`): KiCad writes `.CRot` -90 and -30 for its
@@ -100,7 +100,7 @@ itself (`crates/dutchman-electronics/src/zip.rs`), from PKWARE's public ZIP spec
 `https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT`. Its section 1.4 permits using it to
 make programs that read and write ZIP files, and forbids passing the document on, so it is not in
 this repository; we copy none of its text and cite sections ("APPNOTE 4.3.12"). Deflate
-data is inflated with the `miniz_oxide` crate (MIT, Zlib or Apache-2.0). No other ZIP reader's
+data is inflated with the `miniz_oxide` crate (MIT, Zlib, or Apache-2.0). No other ZIP reader's
 code was used.
 
 What we took from it:
@@ -137,7 +137,7 @@ The regression snippets are original hand-written CC0 text.
 ## Plain sets: observed file names
 
 Our CC0 `kicad-all-features-plain` export (KiCad 10.0.8, made from
-`k10-all-features.kicad_pcb`, attributes removed and job omitted) supplies these rules:
+`k10-all-features.kicad_pcb` with attributes removed and job omitted) supplies these rules:
 
 | Name suffix or extension | Role |
 |---|---|
@@ -236,7 +236,7 @@ using the same path as the X2 planes. A GP-number extension or negative copper
 polarity identifies a plane after its copper position is known.
 
 Removing all FileFunction lines and the job from the all-features set preserves
-the four copper images, mask openings, silkscreen, outline and holes, including
+the four copper images, mask openings, silkscreen, outline, and holes, including
 the square hole, using the observed names above and copper comments.
 
 ## Tar and gzip archives
@@ -244,5 +244,5 @@ the square hole, using the observed names above and copper comments.
 We also accept `.tar`, `.tar.gz` and `.tgz` Gerber sets by content. See
 [Tar and gzip archives](../LEGAL.md#tar-and-gzip-archives) for the framing sources
 and sections. The same set selection and file-role rules apply as for ZIP.
-Inflated archive size, entry size, entry count and path length are bounded;
+Inflated archive size, entry size, entry count, and path length are bounded;
 concatenated gzip members are refused. Only regular files are read.
