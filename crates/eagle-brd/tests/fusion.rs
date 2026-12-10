@@ -455,7 +455,10 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
     // Parts: each field apart, then all of them together.
     let parts = list(e, &["parts", "list"]);
     if let Some(all) = e.get("parts") {
-        s.add("part count", f(all, "count") == board.components.len() as f64);
+        s.add(
+            "part count",
+            f(all, "count") == board.components.len() as f64,
+        );
     }
     for p in parts {
         let name = p.get("ref").and_then(Value::as_str).unwrap_or("");
@@ -779,7 +782,10 @@ fn fusion_boards_against_expected_json() {
         }
         lines.push(format!("{name}: {}", row.join(", ")));
         if !scores.not_measured.is_empty() {
-            lines.push(format!("  not measured: {}", scores.not_measured.join(", ")));
+            lines.push(format!(
+                "  not measured: {}",
+                scores.not_measured.join(", ")
+            ));
         }
         for n in &r.notes {
             lines.push(format!("  note: {}", n.message));

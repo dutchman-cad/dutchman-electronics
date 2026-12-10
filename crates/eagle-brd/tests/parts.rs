@@ -235,7 +235,10 @@ fn long_pads_are_ovals_elongated_by_the_rule() {
         // R90 turns (1, 0) to (0, 1): the pad sits at (10, 21).
         assert!((at.x - 10.0).abs() < 0.001 && (at.y - 21.0).abs() < 0.001);
         assert_eq!(shape, PadShape::Oval);
-        assert!((sx - length).abs() < 1e-9 && (sy - 1.0).abs() < 1e-9, "{rule}");
+        assert!(
+            (sx - length).abs() < 1e-9 && (sy - 1.0).abs() < 1e-9,
+            "{rule}"
+        );
         assert!((rot - 90.0).abs() < 1e-9);
         assert_eq!(hole, Some(Hole::Round { diameter: 0.5 }));
         assert!(plated);
