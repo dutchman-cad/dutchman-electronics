@@ -62,7 +62,7 @@ The gaps:
   cylinders have radius 0.00114281, a drill of 0.0229 mm, and the long pad's
   copper spans 8.06807 to 8.18999 mm in x. We read the file as saved, so the
   pad sizes and drills match the `.brd` (the "pad sizes" row), and the expected
-  0.9 is left as the builder wrote it.
+  0.9 is left as the design table gives it.
 - **Polygon pours drawn** (0 of 1) and **net names carried only by a pour**
   (0 of 1). In `f06-polygon.brd` the GND pour is
   `<polygon width="0.2" layer="1" spacing="1.27" pour="solid" isolate="0.5"
