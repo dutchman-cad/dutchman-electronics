@@ -756,7 +756,7 @@ mod tests {
         assert_eq!(
             e,
             "fab.zip is not a Gerber set: it holds no Gerber job file and no Gerber X2 layer \
-             file that states its .FileFunction; it holds README.txt, board.pdf"
+             file that states its .FileFunction; it holds README.txt and board.pdf"
         );
         let e = from_zip(&zip(&[]), None).unwrap_err();
         assert!(e.contains("it holds no file that can be read"), "{e}");
@@ -825,7 +825,7 @@ mod tests {
             note.message,
             "entries of fab.zip that were not read: ../evil.gbr (its name leaves the archive \
              (..)), /abs.gbr (its name is an absolute path), C:/drive.gbr (its name holds a drive \
-             letter or a colon), a\\..\\..\\back.gbr (its name holds a backslash), secret.gbr \
+             letter or a colon), a\\..\\..\\back.gbr (its name holds a backslash), and secret.gbr \
              (encrypted)"
         );
         assert_eq!(zipped, folder);
