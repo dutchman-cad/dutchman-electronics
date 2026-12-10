@@ -45,7 +45,7 @@ fn designs() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir())
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| p.is_dir())
+        .filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n != "lib"))
         .collect();
     v.sort();
     v
@@ -739,6 +739,13 @@ fn every_design_has_its_files_and_the_cc0_line() {
             "README.txt".to_string(),
         ] {
             assert!(d.join(&file).is_file(), "{name} lacks {file}");
+        }
+        // The scripts that call ../lib/fixtures.scr need the library folder beside them.
+        let script = std::fs::read_to_string(d.join(format!("{name}.scr"))).unwrap();
+        if script.contains("../lib/fixtures.scr") {
+            for file in ["fixtures.lbr", "fixtures.scr"] {
+                assert!(dir().join("lib").join(file).is_file(), "lib lacks {file}");
+            }
         }
         let readme = std::fs::read_to_string(d.join("README.txt")).unwrap();
         assert!(
