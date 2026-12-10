@@ -72,7 +72,7 @@ We isolated placement from cap and union geometry by measuring
 `GetEffectiveTextShape()` directly on our CC0 `text-strings`, `text-justify`,
 `text-justify-probe`, `k10-text-upright`, and `k10-text-vars` boards. We also
 varied H, HH, and 0.1uF at 1 and 1.5 mm, left/center/right and top/center/bottom,
-0/30/90/150 degrees, mirrored, and ordinary, and italic and ordinary.
+0/30/90/150 degrees, mirrored and ordinary, and italic and ordinary.
 The reproducible controlled sweep contains 1,728 texts, including bold with
 explicit thickness. Its endpoints agree
 with the following rule in an independent arithmetic reconstruction.

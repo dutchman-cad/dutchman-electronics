@@ -28,7 +28,7 @@ number of files, their sizes, line lengths, and every count; refuse paths that l
    A hit gives the through pads at its position their hole and plating, a via takes its ring from
    the via pads there, and a hole with no pad is a round pad of its own size, as in IPC-2581.
 5. **Parts (done).** Components at their placements with pad ownership and BOM values (F5, F6, F11).
-6. **Silkscreen and text (done).** The `SILK_SCREEN` layers, top, and bottom: lines, arcs, ring
+6. **Silkscreen and text (done).** The `SILK_SCREEN` layers, top and bottom: lines, arcs, ring
    pads (circles), other pads and surfaces as silkscreen graphics, and text as the strokes the
    export already holds (F9). A stroke of text is counted in a note; its string, font, and anchor
    are not read.

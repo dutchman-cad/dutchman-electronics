@@ -254,8 +254,8 @@ python3 tools/layer-compare/validity.py output/one-track --json validity.json
 python3 tools/layer-compare/validity_campaign.py target/release/dutchman-electronics --output output/step-validity
 ```
 
-The audit needs only OCP. It checks BRepCheck validity, shell closure, free, and
-nonmanifold edges, BOPAlgo_ArgumentAnalyzer self-intersections, tiny edges, and
+The audit needs only OCP. It checks BRepCheck validity, shell closure, free and
+nonmanifold edges, BOPAlgo_ArgumentAnalyzer self-intersections, tiny edges and
 faces, positive signed solid volume, and the STEP reader's declared length
 units. We require every length context to declare millimeters, independently
 of the manifest's `units`. We analyze transferred geometry without additional
@@ -294,7 +294,7 @@ The campaign discovers all documented CC0 boards in the three readers' test
 board folders, rejects missing declarations, and builds standard/file bodies
 with conformal/flat mask. It uses saved Circuit JSON instead of compiling TSX,
 disables downloads, installed model libraries, and system fonts, and retains
-conversion errors with reader logs. Results include a module hash, expected,
+conversion errors with reader logs. Results include a module hash, expected
 and completed package counts, per-file diagnostics, and defect totals by kind.
 The OCP comparison CI job runs the campaign and publishes `validity.json`;
 `test_validity.py` exercises independent boxes, cylinders, open shells, crossed

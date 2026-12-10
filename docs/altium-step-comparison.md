@@ -159,7 +159,7 @@ conventions already established by the asymmetric and turned-body fixtures.
 Neither reader code nor package bytes change.
 
 We compare every test board with a same-name STEP export (currently 20 pairs).
-The artifact retains raw-coordinate measurements, reader replies, via, and
+The artifact retains raw-coordinate measurements, reader replies, via and
 square pad drill metadata, normalized results, and the module SHA-256.
 Geometry differences do not fail the job; tool errors do. Copper, solder mask, silkscreen, and plating
 are outside these exports' scope.

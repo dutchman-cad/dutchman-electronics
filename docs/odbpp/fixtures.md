@@ -15,7 +15,7 @@ sides, layer spans, designators, and text exactly.
 | F1 | `k10-empty-outline/` | outline only; step, matrix, units |
 | F2 | `k10-outline-shapes/` | outline arc and three cutouts |
 | F3 | `k10-one-track-arc-via/` | tracks, exact arc, through via, drill tools |
-| F4 | `k10-via-tenting-spans/` | four copper layers, blind, and buried spans, tenting |
+| F4 | `k10-via-tenting-spans/` | four copper layers, blind and buried spans, tenting |
 | F5 | `k10-one-resistor/` | top SMD part, pads, BOM value |
 | F6 | `k10-one-bottom-resistor/` | bottom rotated part |
 | F7 | `k10-one-thru-hole-pads/` | plated pads and an unplated hole |

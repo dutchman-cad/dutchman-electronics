@@ -75,7 +75,7 @@ The "neutral board model" is plain Rust types in `crates/board-model`: outline, 
 Each further format is one new crate that fills the same model.
 
 Reader notes describe design information that the neutral model cannot retain:
-unsupported geometry, electrical grouping, and rules, locked flags, and ignored
+unsupported geometry, electrical grouping and rules, locked flags, and ignored
 Circuit JSON elements. File identifiers and other bookkeeping do not create notes.
 See the [reader loss audit](docs/reader-loss-audit.md).
 
@@ -98,7 +98,7 @@ Round through drills crossing the board edge become exact circular notches.
 We clip their pad copper to the board outline and line the notch wall with
 0.025 mm of copper. The partial lining currently requires both bore circles
 to cross the same straight edge. We report corner linings, tangent contacts,
-shaped, or partial-depth edge drills, and interacting openings when we cannot
+shaped or partial-depth edge drills, and interacting openings when we cannot
 represent them exactly. The CC0 `k10-castellated` board records the half-hole areas.
 
 ### Filled graphics, pad sides, and mask openings
@@ -353,7 +353,7 @@ A part with no usable 3D model would be a flat box, or missing. `read --bodies f
 - A part whose file gives its height (a Gerber X3 component layer's `.CHgt`, the board model's `Placement.height`) gets a body that high: every body solid reaching the body's top ends at that height, so the outline, the underside, and the leads stay; an upright lead or termination taller than that height is cut to it. The body part's notes say so (`Info`: "height 0.800 mm, the part's height as the file gives it (.CHgt in a Gerber set), in place of the standard 0.450 mm"); a height not above the body's underside, or below the top of a gull-wing lead, is not used, with a `Degraded` note on the part. Without a height the standard numbers stay.
 - A package is recognized from the part's pads first (their number, pitch, size, and the distance between rows, in the part's own frame, so a turned or bottom-side part works), and the footprint name only breaks a tie or refuses a lookalike (a SOD-123 diode has chip pads). A part whose pads are no known package is left as before.
 - Each generated body carries an `Info` note on both parts naming the package, and the package has one `Info` note per package listing the parts.
-- A part in the manifest has one color, so a body is two parts in the same group: the part named by the designator (the molded body, ceramic, or plastic) and `<designator> leads` (tin gray terminations and leads, gold pins). Equal bodies share their model files.
+- A part in the manifest has one color, so a body is two parts in the same group: the part named by the designator (the molded body, ceramic or plastic) and `<designator> leads` (tin gray terminations and leads, gold pins). Equal bodies share their model files.
 
 | Package | Recognized from | Standard and nominal numbers |
 |---|---|---|

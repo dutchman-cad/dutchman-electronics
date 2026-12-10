@@ -273,7 +273,7 @@ model's region has no net, so none is kept.
 We read the units and version, the program names, the step name, every layer's row, context,
 type, name, and polarity (with dielectric type and drill span), the profile, the `EDGE.CUTS`
 layer, the thickness of each stack layer, every copper layer's features (tracks, arcs, pads of
-round, rectangle, and oval symbols, surfaces) the net names of tracks and arcs,, and the tools and hits of the drill layers, and the parts (see below). We list every matrix layer, with copper
+round, rectangle, and oval symbols, surfaces) the net names of tracks and arcs, and the tools and hits of the drill layers, and the parts (see below). We list every matrix layer, with copper
 layers (numbered from the top, outer ones given their side, with the counts of their records) and
 `EDGE.CUTS` as drawn, and the rest as left out. Everything else is a counted note: the declared
 feature records per kind of other layer (solder paste, documentation; silkscreen is read from step 6 on, below; the solder

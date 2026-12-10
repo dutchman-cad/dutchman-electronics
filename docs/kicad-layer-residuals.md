@@ -45,7 +45,7 @@ justification") fixed text-justify top. Before the embedded-font follow-up, this
 
 The remaining silkscreen text rows have these causes:
 
-- **KiCad's union vertices** (text-strings top, k10-text-vars top, and
+- **KiCad's union vertices** (text-strings top, k10-text-vars top and
   bottom). Started from KiCad's own polygon, the rules reproduce every STEP
   edge of the rings at these worst points, so the difference is in our united
   stroke outline. Each worst point is on the same small closed glyph, 0.34 mm

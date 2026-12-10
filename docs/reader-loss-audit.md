@@ -74,7 +74,7 @@ or deliberately ignored as bookkeeping.
 
 | Design information | Where | Status |
 |---|---|---|
-| Copper, legend, and mask images, the profile, holes, slots, plating, blind, and buried spans | Layer and drill files | Retained |
+| Copper, legend, and mask images, the profile, holes, slots, plating, blind and buried spans | Layer and drill files | Retained |
 | Parts (`ComponentMain`, `.C`, `.CRot`, `.CFtp`, `.CVal`, `.CHgt`) and their SMD pads | X3 component layers, copper `.P` | Retained; unread part attributes get one counted Info per name |
 | Embedded-component layers | X3 component layers | Existing Dropped note |
 | Thickness, stack-up thickness, solder mask, and legend colors, surface finish | Job file | Retained |

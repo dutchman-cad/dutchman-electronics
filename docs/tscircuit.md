@@ -57,7 +57,7 @@ Diffuse colors come from inline materials or referenced MTL files, downloaded un
 Opacity and unsupported records are reported when omitted. Geometry is limited to 100000 vertices,
 100000 faces, 256 corners per face, and 600000 corners in total.
 GLB and JSON glTF 2.0 support triangle primitives, float positions, unsigned 8/16/32-bit
-indices, non-indexed geometry, scene node matrices, and TRS, and baseColorFactor colors.
+indices, non-indexed geometry, scene node matrices and TRS, and baseColorFactor colors.
 Buffers may be embedded base64 data URIs or external resources (at most 16, 50 MB combined).
 External buffers use the same HTTPS/cache/offline rules as MTL files. Texture files use the same rules.
 Required extensions (including Draco and meshopt) and sparse accessors cause fallback with a note;
@@ -106,7 +106,7 @@ Alongside the shared mesh limits above, we bound WRL to 100000 nodes,
 100000 expanded scene visits, 100000 stored vertices, 100000 faces,
 600000 total face corners, 256 corners per face, 64 nesting levels,
 4096 definitions, 1000000 tokens, and 65536 bytes per token. We reject invalid
-indices, incomplete input, cyclic, or unknown USE references, and non-finite or
+indices, incomplete input, cyclic or unknown USE references, and non-finite or
 out-of-range positions. Unsupported features receive Dropped notes; geometry
 conversion failures receive a reason and use the existing fallback.
 
@@ -138,7 +138,7 @@ the workspace lockfile had no image decoder. Its decoders run in pure Rust.
 ## Generic bodies
 
 A part with no model of its own, or whose model could not be had, gets the body tscircuit itself draws for its
-footprint string (chips 01005 to 2512, SOIC, TSSOP, MSOP, SOT-23, SOT-23-5, SOT-223, SOD-123, and its flat variants, DIP,
+footprint string (chips 01005 to 2512, SOIC, TSSOP, MSOP, SOT-23, SOT-23-5, SOT-223, SOD-123 and its flat variants, DIP,
 QFN, QFP, TQFP, LQFP, pin headers, female headers, SMD LEDs), as exact STEP solids with tscircuit's colors. The string's
 options set the size (`soic8_w7.5mm`, `pinrow6_p2.54`, `pinrow4_rows2`, `pinrow2_female`) and the color
 (`led0603_color(red)`). A part tscircuit draws no body for falls back to a standard body recognized from its pads.

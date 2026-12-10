@@ -1,7 +1,7 @@
 # tscircuit feature gaps
 
 We added a CC0 feature probe to find geometry that ordinary component boards
-leave untested. We correct filled silkscreen rectangles, polygon plated pads,
+leave untested. We correct filled silkscreen rectangles, polygon plated pads
 and their offset drills, and the diameter of a via described only in a trace
 route. We retain the remaining differences below rather than claiming a full
 viewer match.

@@ -19,11 +19,11 @@ is `board-model`; it implements `InputFormat` and returns `ReadOutcome`,
 `ReadError`, and `Note`. It has no Dutchman or SolidCraft types. The command
 registers the reader and supplies bytes; the reader never opens files or uses
 the network. A streaming XML library, if needed, must be pure Rust with an
-MIT, Apache-2.0 or BSD license, with a recorded reason, and license review before
+MIT, Apache-2.0, or BSD license, with a recorded reason and license review before
 addition. No library is selected by this plan.
 
 We stream XML events rather than building an unbounded document tree. We reject
-DTDs and entity declarations, disable external entities, and all external resource
+DTDs and entity declarations, disable external entities and all external resource
 loading, and never retrieve schema locations, XInclude targets, or stylesheets.
 Only predefined XML escapes and bounded numeric character references are
 accepted; unknown entities are errors. We do not expand user-defined entities.

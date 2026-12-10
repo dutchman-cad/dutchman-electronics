@@ -114,9 +114,13 @@ def check(root, allowlist):
         text = path.read_text(encoding='utf-8')
         chunks = [(0, markdown(text))] if path.suffix == '.md' else rust_strings(text)
         for offset, content in chunks:
+            # Allowlist text may be wrapped across lines; compare with whitespace collapsed.
+            flat = ' '.join(content.split())
             for at, phrase in missing(content):
-                if any(entry['path'] == relative.as_posix() and entry['text'] in content
-                       and phrase in entry['text'] for entry in allowlist):
+                if any(entry['path'] == relative.as_posix()
+                       and ' '.join(entry['text'].split()) in flat
+                       and ' '.join(phrase.split()) in ' '.join(entry['text'].split())
+                       for entry in allowlist):
                     continue
                 line = text.count('\n', 0, offset + at) + 1
                 errors.append(f'{relative}:{line}: missing serial comma: {phrase}')

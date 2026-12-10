@@ -223,7 +223,7 @@ custom-pad refits, thermal curves, glyph curves, or absorbed union boundaries.
 
 The corrected copper diagnostic passes **111 / 116** rows, versus **85 / 116**
 with raw counts. Outer copper passes **91 / 96**; inner copper remains
-**20 / 20**. We retain five failures: all-features top and bottom, dimensions,
+**20 / 20**. We retain five failures: all-features top and bottom, dimensions
 and tables top and bottom, and text variables top. Only the all-features pair
 passes the independent outline test. We give the measured counts in
 [the result table](kicad-copper-rims.md#copper-comparison-results).

@@ -51,7 +51,7 @@ Drill rows count holes, including each slot as one hole, as pads; all other coun
 We recognize ZIP, `.tar`, `.tar.gz` and `.tgz` archives by content, regardless of
 extension. We select the one job file or one board's X2 layers; `--entry NAME`
 selects a file when there are several candidates. We read everything in memory
-and never extract files to disk. We bound archive size, file size, file count and
+and never extract files to disk. We bound archive size, file size, file count, and
 path length; reject unsafe paths and damaged archives, and note skipped links,
 special files, and unsupported metadata. We refuse concatenated gzip members and
 pax size overrides.
