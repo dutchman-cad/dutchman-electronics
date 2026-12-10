@@ -335,6 +335,7 @@ fn read_with_map(
                         "mtCopper"
                             | "mtIsolate"
                             | "layerSetup"
+                            | "psElongationLong"
                             | "rvViaOuter"
                             | "rlMinViaOuter"
                             | "rlMaxViaOuter"

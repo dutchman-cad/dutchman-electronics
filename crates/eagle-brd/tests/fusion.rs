@@ -13,7 +13,7 @@
     clippy::indexing_slicing
 )]
 
-use board_model::{Contour, CopperItem, Hole, InputFormat, ReadOutcome, Segment, Side};
+use board_model::{Contour, CopperItem, Hole, InputFormat, PadShape, ReadOutcome, Segment, Side};
 use eagle_brd::Eagle;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -59,17 +59,21 @@ struct Score {
 }
 
 #[derive(Default)]
-struct Scores(BTreeMap<&'static str, Score>);
+struct Scores {
+    table: BTreeMap<&'static str, Score>,
+    /// Sections the expected.json holds that the model has no place for.
+    not_measured: Vec<&'static str>,
+}
 
 impl Scores {
     fn add(&mut self, feature: &'static str, ok: bool) {
-        let s = self.0.entry(feature).or_default();
+        let s = self.table.entry(feature).or_default();
         s.of += 1;
         s.got += usize::from(ok);
     }
     /// Counts `ok` of `of` items at once.
     fn add_many(&mut self, feature: &'static str, ok: usize, of: usize) {
-        let s = self.0.entry(feature).or_default();
+        let s = self.table.entry(feature).or_default();
         s.of += of;
         s.got += ok.min(of);
     }
@@ -176,7 +180,209 @@ fn net_of(item: &CopperItem) -> Option<&String> {
     }
 }
 
-fn measure(r: &ReadOutcome, e: &Value) -> Scores {
+/// A saved tag's attribute, read from the one line the export writes the tag on.
+fn attr<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!(" {key}=\"");
+    let start = line.find(&needle)? + needle.len();
+    let rest = line.get(start..)?;
+    rest.get(..rest.find('"')?)
+}
+
+fn num_attr(line: &str, key: &str) -> Option<f64> {
+    attr(line, key)?.parse().ok()
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Round,
+    Long,
+    Rect,
+}
+
+/// A pad as the exported library saves it, in package coordinates.
+struct LibPad {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    drill: Option<f64>,
+    kind: Kind,
+    smd: bool,
+}
+
+/// The pads of every package in the exported file. A long pad is twice as long as its
+/// diameter (the design rule psElongationLong is 100; Fusion's 3D export draws it so).
+fn library_pads(brd: &str) -> BTreeMap<String, Vec<LibPad>> {
+    let mut out: BTreeMap<String, Vec<LibPad>> = BTreeMap::new();
+    let mut current: Option<String> = None;
+    for line in brd.lines().map(str::trim) {
+        if line.starts_with("<package ") {
+            current = attr(line, "name").map(str::to_string);
+            if let Some(name) = &current {
+                out.entry(name.clone()).or_default();
+            }
+            continue;
+        }
+        if line.starts_with("</package>") {
+            current = None;
+            continue;
+        }
+        let Some(name) = &current else { continue };
+        let (x, y) = (
+            num_attr(line, "x").unwrap_or(f64::NAN),
+            num_attr(line, "y").unwrap_or(f64::NAN),
+        );
+        let pad = if line.starts_with("<smd ") {
+            LibPad {
+                x,
+                y,
+                w: num_attr(line, "dx").unwrap_or(f64::NAN),
+                h: num_attr(line, "dy").unwrap_or(f64::NAN),
+                drill: None,
+                kind: Kind::Rect,
+                smd: true,
+            }
+        } else if line.starts_with("<pad ") {
+            let d = num_attr(line, "diameter").unwrap_or(f64::NAN);
+            let long = attr(line, "shape") == Some("long");
+            LibPad {
+                x,
+                y,
+                w: if long { 2.0 * d } else { d },
+                h: d,
+                drill: num_attr(line, "drill"),
+                kind: if long { Kind::Long } else { Kind::Round },
+                smd: false,
+            }
+        } else {
+            continue;
+        };
+        out.entry(name.clone()).or_default().push(pad);
+    }
+    out
+}
+
+/// A placed part as the exported file saves it.
+struct Element {
+    name: String,
+    package: String,
+    x: f64,
+    y: f64,
+    mirror: bool,
+    angle: f64,
+}
+
+fn elements(brd: &str) -> Vec<Element> {
+    brd.lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("<element "))
+        .filter_map(|l| {
+            let rot = attr(l, "rot").unwrap_or("R0");
+            let (mirror, rot) = match rot.strip_prefix('M') {
+                Some(r) => (true, r),
+                None => (false, rot),
+            };
+            Some(Element {
+                name: attr(l, "name")?.to_string(),
+                package: attr(l, "package")?.to_string(),
+                x: num_attr(l, "x")?,
+                y: num_attr(l, "y")?,
+                mirror,
+                angle: rot.strip_prefix('R')?.parse().ok()?,
+            })
+        })
+        .collect()
+}
+
+/// Layer number to name, from the exported layer table.
+fn layer_names(brd: &str) -> BTreeMap<String, String> {
+    brd.lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("<layer "))
+        .filter_map(|l| Some((attr(l, "number")?.to_string(), attr(l, "name")?.to_string())))
+        .collect()
+}
+
+/// A package-local point on the board: turned by the part's angle, then mirrored left to right
+/// for a bottom-side part, then moved to the part's origin.
+fn place(el: &Element, x: f64, y: f64) -> (f64, f64) {
+    let (s, c) = el.angle.to_radians().sin_cos();
+    let (px, py) = (c * x - s * y, s * x + c * y);
+    (el.x + if el.mirror { -px } else { px }, el.y + py)
+}
+
+/// Width and height of a w x h box turned by `deg`.
+fn turned(w: f64, h: f64, deg: f64) -> (f64, f64) {
+    let (s, c) = deg.to_radians().sin_cos();
+    (c.abs() * w + s.abs() * h, s.abs() * w + c.abs() * h)
+}
+
+/// A pad the reader drew for a part.
+struct PadView {
+    at: (f64, f64),
+    shape: PadShape,
+    extent: (f64, f64),
+    hole: Option<f64>,
+    layer: String,
+}
+
+fn pads_of(r: &ReadOutcome, owner: &str) -> Vec<PadView> {
+    r.board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Pad {
+                layer,
+                at,
+                shape,
+                size_x,
+                size_y,
+                rotation_deg,
+                hole,
+                owner: Some(o),
+                ..
+            } if o == owner => Some(PadView {
+                at: (at.x, at.y),
+                shape: *shape,
+                extent: turned(*size_x, *size_y, *rotation_deg),
+                hole: match hole {
+                    Some(Hole::Round { diameter }) => Some(*diameter),
+                    _ => None,
+                },
+                layer: layer_name(r, *layer),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Pad values come from the same numbers the file saves, so they must agree much more
+/// tightly than the board-scale tolerance.
+fn same(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-6
+}
+
+/// Pour counts the reader reports in its notes, by layer number.
+fn noted_pours(r: &ReadOutcome) -> BTreeMap<String, usize> {
+    const MARK: &str = " unresolved polygon pours on layer ";
+    let mut out = BTreeMap::new();
+    for n in &r.notes {
+        let Some(at) = n.message.find(MARK) else {
+            continue;
+        };
+        let count = n.message.get(..at).and_then(|c| c.parse::<usize>().ok());
+        let layer = n
+            .message
+            .get(at + MARK.len()..)
+            .and_then(|l| l.split(':').next());
+        if let (Some(count), Some(layer)) = (count, layer) {
+            *out.entry(layer.to_string()).or_default() += count;
+        }
+    }
+    out
+}
+
+fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
     let mut s = Scores::default();
     let board = &r.board;
     let b = e.get("board").unwrap_or(&Value::Null);
@@ -246,24 +452,90 @@ fn measure(r: &ReadOutcome, e: &Value) -> Scores {
         }
     }
 
-    // Parts.
+    // Parts: each field apart, then all of them together.
     let parts = list(e, &["parts", "list"]);
+    if let Some(all) = e.get("parts") {
+        s.add("part count", f(all, "count") == board.components.len() as f64);
+    }
     for p in parts {
         let name = p.get("ref").and_then(Value::as_str).unwrap_or("");
-        let hit = board.components.iter().any(|c| {
-            let side = match c.side {
-                Side::Top => "top",
-                _ => "bottom",
-            };
-            c.designator == name
-                && close(c.at.x, f(p, "x"))
-                && close(c.at.y, f(p, "y"))
-                && close_deg(c.rotation_deg, f(p, "rot"))
-                && p.get("side").and_then(Value::as_str) == Some(side)
-                && p.get("package").and_then(Value::as_str) == Some(c.footprint.as_str())
-                && p.get("value").and_then(Value::as_str) == Some(c.comment.as_str())
-        });
-        s.add("parts", hit);
+        let found = board.components.iter().find(|c| c.designator == name);
+        let side = |c: &board_model::Placement| match c.side {
+            Side::Top => "top",
+            _ => "bottom",
+        };
+        let fields = [
+            (
+                "part positions",
+                found.is_some_and(|c| close(c.at.x, f(p, "x")) && close(c.at.y, f(p, "y"))),
+            ),
+            (
+                "part rotations",
+                found.is_some_and(|c| close_deg(c.rotation_deg, f(p, "rot"))),
+            ),
+            (
+                "part sides",
+                found.is_some_and(|c| p.get("side").and_then(Value::as_str) == Some(side(c))),
+            ),
+            (
+                "part packages",
+                found.is_some_and(|c| {
+                    p.get("package").and_then(Value::as_str) == Some(c.footprint.as_str())
+                }),
+            ),
+            (
+                "part values",
+                found.is_some_and(|c| {
+                    p.get("value").and_then(Value::as_str) == Some(c.comment.as_str())
+                }),
+            ),
+        ];
+        let mut all = found.is_some();
+        for (feature, ok) in fields {
+            s.add(feature, ok);
+            all &= ok;
+        }
+        s.add("parts", all);
+    }
+
+    // Pads of every part, against the package the file saves.
+    let library = library_pads(brd);
+    for el in elements(brd) {
+        let Some(want) = library.get(&el.package) else {
+            continue;
+        };
+        let got = pads_of(r, &el.name);
+        s.add("pads per part", got.len() == want.len());
+        let side = if el.mirror { "Bottom" } else { "Top" };
+        for pad in want {
+            let (x, y) = place(&el, pad.x, pad.y);
+            let found = got.iter().find(|g| same(g.at.0, x) && same(g.at.1, y));
+            s.add("pad positions", found.is_some());
+            let (w, h) = turned(pad.w, pad.h, el.angle);
+            s.add(
+                "pad sizes and shapes",
+                found.is_some_and(|g| {
+                    same(g.extent.0, w)
+                        && same(g.extent.1, h)
+                        && match pad.kind {
+                            Kind::Round => g.shape == PadShape::Round,
+                            Kind::Long => g.shape == PadShape::Oval,
+                            Kind::Rect => matches!(
+                                g.shape,
+                                PadShape::Rectangle | PadShape::RoundedRectangle { .. }
+                            ),
+                        }
+                        && match (pad.drill, g.hole) {
+                            (Some(a), Some(b)) => same(a, b),
+                            (None, None) => true,
+                            _ => false,
+                        }
+                }),
+            );
+            if pad.smd {
+                s.add("pad sides", found.is_some_and(|g| g.layer == side));
+            }
+        }
     }
 
     // Nets (named by the copper that carries them).
@@ -406,6 +678,22 @@ fn measure(r: &ReadOutcome, e: &Value) -> Scores {
         }
     }
 
+    // Polygon pours: the reader counts each one it leaves out in a note, since the saved
+    // boundary is not the computed fill.
+    let names = layer_names(brd);
+    let noted = noted_pours(r);
+    if let Some(Value::Object(map)) = e.get("polygons").and_then(|p| p.get("count_by_layer")) {
+        for (layer, n) in map {
+            let want = n.as_u64().unwrap_or(0) as usize;
+            let got = names
+                .iter()
+                .filter(|(_, name)| *name == layer)
+                .filter_map(|(id, _)| noted.get(id))
+                .sum::<usize>();
+            s.add_many("polygon pours noted", got.min(want), want);
+        }
+    }
+
     // Texts.
     for t in list(e, &["texts"]) {
         let string = t.get("string").and_then(Value::as_str).unwrap_or("");
@@ -421,12 +709,12 @@ fn measure(r: &ReadOutcome, e: &Value) -> Scores {
         s.add("texts", hit);
     }
 
-    // Schematic and rules are not in a .brd and not read.
+    // The model has no place for a schematic or for design rules: not measured, not failed.
     if e.get("schematic").is_some_and(|v| !v.is_null()) {
-        s.add("schematic", false);
+        s.not_measured.push("schematic");
     }
     if e.get("rules").is_some_and(|v| !v.is_null()) {
-        s.add("design rules", false);
+        s.not_measured.push("design rules");
     }
     s
 }
@@ -477,9 +765,10 @@ fn fusion_boards_against_expected_json() {
         let r = Eagle
             .read(&bytes)
             .unwrap_or_else(|e| panic!("{name}: the reader refused the board: {e:?}"));
-        let scores = measure(&r, &expected);
+        let text = String::from_utf8_lossy(&bytes);
+        let scores = measure(&r, &expected, &text);
         let mut row = Vec::new();
-        for (feature, sc) in &scores.0 {
+        for (feature, sc) in &scores.table {
             row.push(format!("{feature} {} of {}", sc.got, sc.of));
             let total = table.entry(feature).or_default();
             total.got += sc.got;
@@ -489,6 +778,9 @@ fn fusion_boards_against_expected_json() {
             }
         }
         lines.push(format!("{name}: {}", row.join(", ")));
+        if !scores.not_measured.is_empty() {
+            lines.push(format!("  not measured: {}", scores.not_measured.join(", ")));
+        }
         for n in &r.notes {
             lines.push(format!("  note: {}", n.message));
         }

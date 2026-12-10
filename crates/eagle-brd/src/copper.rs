@@ -449,6 +449,13 @@ impl Saved {
                 bad_holes += 1;
             }
         }
+        let long_factor = 1.0
+            + rules
+                .get("psElongationLong")
+                .and_then(|v| num(v).ok())
+                .filter(|v| (0.0..=1000.0).contains(v))
+                .unwrap_or(100.0)
+                / 100.0;
         let mut names = BTreeMap::<String, usize>::new();
         // Counted per kind and reason, one note each after the loop.
         let mut dropped = BTreeMap::<String, usize>::new();
@@ -586,6 +593,10 @@ impl Saved {
                         "round" => (PadShape::Round, d, d, false),
                         "square" => (PadShape::Rectangle, d, d, false),
                         "octagon" => (PadShape::Rectangle, d, d, true),
+                        // A long pad is a stadium as high as its diameter and longer along
+                        // its own x axis by the psElongationLong rule (100% when the rule is
+                        // missing): Fusion's own 3D export of f04-tht draws 2 x diameter.
+                        "long" => (PadShape::Oval, d * long_factor, d, false),
                         other => {
                             note(
                                 &mut out.notes,
