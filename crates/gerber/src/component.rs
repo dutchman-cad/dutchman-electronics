@@ -469,7 +469,7 @@ mod tests {
         pad_notes(&taken.refused, &[], &mut notes);
         assert!(notes.list().iter().any(|n| n.severity == Severity::Info
             && n.message.contains("all their pads stay plain copper")
-            && n.message.ends_with(": R2, R3, R4")));
+            && n.message.ends_with(": R2, R3, and R4")));
     }
 
     #[test]
