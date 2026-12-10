@@ -1,4 +1,4 @@
-use board_model::{Graphic, InputFormat, Segment, Side};
+use board_model::{CopperItem, Graphic, Hole, InputFormat, PadShape, Segment, Side};
 use eagle_brd::Eagle;
 
 #[test]
@@ -191,5 +191,60 @@ fn public_parts_and_package_copper() {
             })
             .count();
         assert_eq!(copper, expected, "{name}");
+    }
+}
+
+/// A long pad is as high as its diameter and longer along its own x axis by the
+/// psElongationLong rule, 100% when the rule is missing or unreadable (Fusion's 3D export of
+/// f04-tht draws a long pad 2 x its diameter).
+#[test]
+fn long_pads_are_ovals_elongated_by_the_rule() {
+    let read = |rule: &str| {
+        let xml = format!(
+            r#"<eagle version="9"><drawing><layers/><board><designrules>{rule}</designrules><libraries><library name="L"><packages><package name="P"><pad name="1" x="1" y="0" drill="0.5" diameter="1" shape="long"/></package></packages></library></libraries><elements><element name="J1" library="L" package="P" x="10" y="20" rot="R90"/></elements></board></drawing></eagle>"#
+        );
+        Eagle.read(xml.as_bytes()).unwrap()
+    };
+    for (rule, length) in [
+        ("", 2.0),
+        (r#"<param name="psElongationLong" value="100"/>"#, 2.0),
+        (r#"<param name="psElongationLong" value="50"/>"#, 1.5),
+        (r#"<param name="psElongationLong" value="oops"/>"#, 2.0),
+    ] {
+        let r = read(rule);
+        let pads: Vec<_> = r
+            .board
+            .copper
+            .iter()
+            .filter_map(|c| match c {
+                CopperItem::Pad {
+                    at,
+                    shape,
+                    size_x,
+                    size_y,
+                    rotation_deg,
+                    hole,
+                    plated,
+                    ..
+                } => Some((*at, *shape, *size_x, *size_y, *rotation_deg, *hole, *plated)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pads.len(), 1, "{rule}");
+        let (at, shape, sx, sy, rot, hole, plated) = pads.first().copied().unwrap();
+        // R90 turns (1, 0) to (0, 1): the pad sits at (10, 21).
+        assert!((at.x - 10.0).abs() < 0.001 && (at.y - 21.0).abs() < 0.001);
+        assert_eq!(shape, PadShape::Oval);
+        assert!(
+            (sx - length).abs() < 1e-9 && (sy - 1.0).abs() < 1e-9,
+            "{rule}"
+        );
+        assert!((rot - 90.0).abs() < 1e-9);
+        assert_eq!(hole, Some(Hole::Round { diameter: 0.5 }));
+        assert!(plated);
+        assert!(!r
+            .notes
+            .iter()
+            .any(|n| n.message.contains("unsupported pad shape")));
     }
 }

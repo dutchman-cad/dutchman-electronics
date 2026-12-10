@@ -98,7 +98,9 @@ interpretation is an approximation without an independently measured corner.
 Round through pads occur in these three boards; Tiny AVR Programmer also has
 square and octagon pads, and RedBot has octagons. We use a regular octagon
 with the saved diameter across flats. No long or offset pad occurs in the ten
-boards; we omit unobserved shapes with a note rather than invent dimensions.
+boards; we omit unobserved shapes with a note rather than invent dimensions. The Fusion
+Electronics test boards add the long pad, which we read as an oval (see
+[Fusion Electronics](fusion.md)); an offset pad is still omitted with a note.
 
 Tiny AVR Programmer, Qwiic Joystick and MicroMod ESP32 contain pads without
 diameter. The bytes leave an automatic annulus to design rules; they do not

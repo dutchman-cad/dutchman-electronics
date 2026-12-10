@@ -13,8 +13,11 @@ test boards that a contributor made in Fusion Electronics from scripts, one
 feature apart, and released under CC0 1.0 (each README.txt starts with the CC0
 line). They live in `crates/eagle-brd/tests/boards/fusion/<name>/` with the
 exported `.brd`, Fusion's own 3D PCB export (`.step`), the script that built the
-design (`.scr`), the `README.txt` and an `expected.json` with the numbers the
-design was built to. `crates/eagle-brd/tests/fusion.rs` reads every folder there
+design (`.scr`), for a design with parts the schematic (`.sch`) and the script
+that built it (`.sch.scr`), the `README.txt` and an `expected.json` with the
+numbers the design was built to. The library the part scripts call
+(`../lib/fixtures.scr`, made into `fixtures.lbr`) is in
+`crates/eagle-brd/tests/boards/fusion/lib/`. `crates/eagle-brd/tests/fusion.rs` reads every folder there
 and measures the reader per feature; to add a design, copy its folder. Results
 and what the files carry are in [Fusion Electronics](fusion.md).
 
