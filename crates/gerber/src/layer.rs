@@ -51,6 +51,9 @@ pub(crate) struct Object {
     pub dark: bool,
     pub areas: Vec<Area>,
     pub path: Option<Path>,
+    /// The one net a region's `.N` (5.6.13) names; `None` for other objects and for a region
+    /// whose `.N` is missing, empty, `N/C` or lists several names.
+    pub net: Option<Arc<str>>,
 }
 
 impl Object {
@@ -72,6 +75,7 @@ impl Object {
                 Path::Stroke(s) => Path::Stroke(t.segment(s)),
                 Path::Region(c) => Path::Region(t.contour(c)),
             }),
+            net: self.net.clone(),
         }
     }
 }
@@ -1135,6 +1139,7 @@ impl Reader {
             dark: self.dark,
             areas,
             path,
+            net: None,
         })
     }
 
@@ -1197,6 +1202,7 @@ impl Reader {
             dark: self.dark,
             areas,
             path: None,
+            net: None,
         })?;
         if let Some(pad) = pad {
             self.out.pads.push(pad);
@@ -1231,6 +1237,14 @@ impl Reader {
         let name: Arc<str> = Arc::from(fields.first().filter(|n| !n.is_empty())?.as_str());
         self.pad_name = Some((fields.clone(), name.clone()));
         Some(name)
+    }
+
+    /// The net the `.N` in force names, when it names exactly one real net.
+    fn region_net(&self) -> Option<Arc<str>> {
+        match self.attributes.object.get(".N")?.as_slice() {
+            [net] if !net.is_empty() && net != "N/C" => Some(Arc::from(net.as_str())),
+            _ => None,
+        }
     }
 
     /// Lists `owner` in [`LayerFile::other_pads`], unless it was the last one listed.
@@ -1282,10 +1296,12 @@ impl Reader {
             if shape::contour_area(&c).abs() <= 1e-12 {
                 continue;
             }
+            let net = self.region_net();
             self.push(Object {
                 dark: self.dark,
                 areas: vec![Area::solid(c.clone())],
                 path: Some(Path::Region(c)),
+                net,
             })?;
             if let Some(owner) = self.pad_owner() {
                 self.other_pad(owner);

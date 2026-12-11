@@ -459,8 +459,8 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         notes.add(
             Severity::Info,
             format!(
-                "{} net name(s) on the copper layers (.N attributes) are not kept: the copper \
-                 is read as shapes, without which net each belongs to",
+                "{} net name(s) on the copper layers (.N attributes): only a region's net is kept \
+                 (on its copper area); tracks and pads are read as shapes, without their net",
                 nets.len()
             ),
         );
@@ -772,10 +772,12 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                     continue;
                 };
                 for a in areas {
+                    let net = region_net(&a, objects);
                     board.copper.push(CopperItem::Region {
                         layer,
                         contour: a.outer,
                         holes: a.holes,
+                        net,
                     });
                 }
                 board.copper.extend(pads.into_values());
@@ -854,6 +856,29 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
 
 fn stem(name: &str) -> String {
     name.rsplit_once('.').map_or(name, |(s, _)| s).to_string()
+}
+
+/// The net of a copper area: the one net named by the `.N` of the dark regions that have a
+/// corner on the area. `None` when none does, or when regions of several nets do.
+fn region_net(area: &Area, objects: &[Object]) -> Option<String> {
+    let area = shape::FlattenedArea::new(area);
+    let mut found: Option<&str> = None;
+    for o in objects.iter().filter(|o| o.dark) {
+        let (Some(net), Some(Path::Region(c))) = (&o.net, &o.path) else {
+            continue;
+        };
+        let Some(corner) = c.segments.first().map(|s| shape::ends(s).0) else {
+            continue;
+        };
+        if !area.touches(corner) {
+            continue;
+        }
+        match found {
+            Some(n) if n != &**net => return None,
+            _ => found = Some(&**net),
+        }
+    }
+    found.map(str::to_string)
 }
 
 /// The areas of a layer: its image (dark objects less the clear ones after them) when
@@ -1562,11 +1587,50 @@ mod crosscheck_tests {
     use super::*;
 
     #[test]
+    fn region_net_keeps_edge_corners_and_excludes_holes_and_distant_corners() {
+        // Original hand-written CC0 geometry: a 10 mm square centered at (0, 0),
+        // with a 2 mm square hole centered at (0, 0).
+        let area = Area {
+            outer: shape::rectangle(shape::pt(0.0, 0.0), 10.0, 10.0),
+            holes: vec![shape::rectangle(shape::pt(0.0, 0.0), 2.0, 2.0)],
+        };
+        let region = |corner: Point, net: &str| Object {
+            dark: true,
+            path: Some(Path::Region(Contour {
+                segments: vec![Segment::Line {
+                    from: corner,
+                    to: shape::pt(corner.x + 1.0, corner.y),
+                }],
+            })),
+            net: Some(net.into()),
+            areas: Vec::new(),
+        };
+        let excluded = [
+            region(shape::pt(0.0, 0.0), "HOLE"),
+            region(shape::pt(100.0, 0.0), "DISTANT"),
+            region(shape::pt(5.0 + 2e-6, 0.0), "OUTSIDE"),
+        ];
+        assert_eq!(region_net(&area, &excluded), None);
+        for corner in [
+            shape::pt(5.0, 0.0),
+            shape::pt(5.0 + 0.5e-6, 0.0),
+            shape::pt(1.0, 0.0),
+        ] {
+            let mut objects = excluded.to_vec();
+            objects.push(region(corner, "GND"));
+            assert_eq!(region_net(&area, &objects).as_deref(), Some("GND"));
+            objects.push(region(shape::pt(3.0, 0.0), "OTHER"));
+            assert_eq!(region_net(&area, &objects), None);
+        }
+    }
+
+    #[test]
     fn oversized_union_keeps_exact_areas_for_the_writer_budget() {
         let objects = vec![
             Object {
                 dark: true,
                 path: None,
+                net: None,
                 areas: vec![Area::solid(shape::circle(Point::default(), 1_000_000.0))],
             };
             1001
@@ -1584,6 +1648,7 @@ mod crosscheck_tests {
             .map(|i| Object {
                 dark: true,
                 path: None,
+                net: None,
                 areas: vec![Area::solid(shape::stadium(
                     Point {
                         x: f64::from(i) * 0.01,

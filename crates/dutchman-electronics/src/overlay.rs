@@ -1669,6 +1669,7 @@ fn overlays_with_system_fonts_and_budget(
                     layer,
                     contour: c,
                     holes: cuts,
+                    ..
                 } => {
                     if kicad {
                         arcs::filled_contour(c);

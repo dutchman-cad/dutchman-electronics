@@ -14,7 +14,7 @@ pub(super) struct Saved {
     wires: Vec<(String, Attrs)>,
     vias: Vec<Attrs>,
     holes: Vec<Attrs>,
-    pours: BTreeMap<String, usize>,
+    pours: BTreeMap<String, (usize, BTreeSet<String>)>,
     count: usize,
     plain: Vec<PackageShape>,
     attributes: BTreeMap<usize, Vec<Attrs>>,
@@ -163,7 +163,11 @@ impl Saved {
                 true
             }
             ("polygon", Some("signal")) => {
-                *self.pours.entry(get(a, "layer")?.into()).or_default() += 1;
+                let entry = self.pours.entry(get(a, "layer")?.into()).or_default();
+                entry.0 += 1;
+                if !self.net.is_empty() {
+                    entry.1.insert(self.net.clone());
+                }
                 true
             }
             _ => false,
@@ -250,12 +254,23 @@ impl Saved {
             legend_ids,
             out,
         )?;
-        for (layer, count) in self.pours {
+        for (layer, (count, nets)) in self.pours {
+            // The model's copper region could carry the net, but no region is drawn: the net
+            // is named here so it is not lost with the pour.
+            let nets = nets.into_iter().collect::<Vec<_>>();
+            let named = if nets.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " (net {})",
+                    board_model::english_list(&nets, board_model::Conjunction::And)
+                )
+            };
             note(
                 &mut out.notes,
                 Severity::Dropped,
                 format!(
-                    "{count} unresolved polygon pours on layer {layer}: saved boundaries are not computed fills"
+                    "{count} unresolved polygon pours on layer {layer}: saved boundaries are not computed fills{named}"
                 ),
             );
         }

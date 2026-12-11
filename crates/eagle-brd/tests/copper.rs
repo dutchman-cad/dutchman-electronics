@@ -275,3 +275,23 @@ fn a_zero_length_track_is_a_dot_and_a_zero_length_arc_is_noted() {
         .iter()
         .any(|n| n.message.contains("1 signal wires with no readable shape")));
 }
+
+#[test]
+fn the_pour_of_a_fusion_board_names_its_net() {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/boards/fusion/f06-polygon/f06-polygon.brd"
+    ))
+    .unwrap();
+    let r = Eagle.read(&bytes).unwrap();
+    // The saved boundary is not a computed fill, so no region is drawn; the note keeps the net.
+    assert!(!r
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Region { .. })));
+    assert!(r.notes.iter().any(
+        |n| n.message.contains("1 unresolved polygon pours on layer 1")
+            && n.message.ends_with("(net GND)")
+    ));
+}
