@@ -1,0 +1,212 @@
+{
+  "name": "f08-4layer",
+  "feature": "a 4-layer board with stated core and prepreg thicknesses",
+  "board": {
+    "width": 50.0,
+    "height": 30.0,
+    "area_mm2": 1489.497787,
+    "arcs": [
+      {
+        "cx": 46,
+        "cy": 26,
+        "r": 4,
+        "start_deg": 0,
+        "end_deg": 90
+      }
+    ],
+    "cutouts": [
+      {
+        "cx": 44,
+        "cy": 8,
+        "diameter": 3
+      }
+    ]
+  },
+  "stack": {
+    "copper_layers": 4,
+    "total_thickness_mm": 1.505,
+    "layer_thickness_set_by_rules": true,
+    "layers": [
+      {
+        "name": "Top",
+        "type": "copper",
+        "thickness": 0.035
+      },
+      {
+        "name": "prepreg1",
+        "type": "prepreg",
+        "thickness": 0.2
+      },
+      {
+        "name": "Route2",
+        "type": "copper",
+        "thickness": 0.0175
+      },
+      {
+        "name": "core",
+        "type": "core",
+        "thickness": 1.0
+      },
+      {
+        "name": "Route15",
+        "type": "copper",
+        "thickness": 0.0175
+      },
+      {
+        "name": "prepreg2",
+        "type": "prepreg",
+        "thickness": 0.2
+      },
+      {
+        "name": "Bottom",
+        "type": "copper",
+        "thickness": 0.035
+      }
+    ],
+    "layer_setup": "(1:2*15:16)"
+  },
+  "parts": {
+    "count": 6,
+    "list": [
+      {
+        "ref": "R1",
+        "value": "10k",
+        "package": "R0603",
+        "x": 20,
+        "y": 20,
+        "rot": 0,
+        "side": "top"
+      },
+      {
+        "ref": "J1",
+        "value": "HDR2",
+        "package": "TH2",
+        "x": 8,
+        "y": 22,
+        "rot": 0,
+        "side": "top"
+      },
+      {
+        "ref": "R2",
+        "value": "1k",
+        "package": "R0603",
+        "x": 30,
+        "y": 6,
+        "rot": 90,
+        "side": "top"
+      },
+      {
+        "ref": "R3",
+        "value": "2k2",
+        "package": "R0603",
+        "x": 36,
+        "y": 6,
+        "rot": 270,
+        "side": "top"
+      },
+      {
+        "ref": "R4",
+        "value": "4k7",
+        "package": "R0603",
+        "x": 12,
+        "y": 16,
+        "rot": 90,
+        "side": "bottom"
+      },
+      {
+        "ref": "R5",
+        "value": "100k",
+        "package": "R0603",
+        "x": 16,
+        "y": 16,
+        "rot": 270,
+        "side": "bottom"
+      }
+    ]
+  },
+  "nets": {
+    "count": 2,
+    "names": [
+      "GND",
+      "SIG"
+    ]
+  },
+  "tracks": {
+    "count": 3,
+    "length_by_layer": {
+      "Bottom": 12.0,
+      "Top": 18.283185
+    },
+    "width_classes": [
+      0.25,
+      0.4
+    ]
+  },
+  "vias": {
+    "count": 1,
+    "list": [
+      {
+        "net": "SIG",
+        "x": 24,
+        "y": 12,
+        "drill": 0.3,
+        "diameter": 0.6,
+        "kind": "through"
+      }
+    ]
+  },
+  "holes": {
+    "unplated": {
+      "count": 1,
+      "diameters": [
+        2.0
+      ]
+    },
+    "plated_pad_drills": {
+      "count": 2,
+      "diameters": [
+        0.9,
+        0.9
+      ]
+    }
+  },
+  "polygons": {
+    "count_by_layer": {
+      "Top": 1
+    },
+    "list": [
+      {
+        "layer": "Top",
+        "net": "GND",
+        "isolate": 0.5,
+        "width": 0.2,
+        "outline": [
+          [
+            28,
+            16
+          ],
+          [
+            40,
+            16
+          ],
+          [
+            40,
+            26
+          ],
+          [
+            28,
+            26
+          ]
+        ],
+        "outline_is": "the outer copper edge, as scripted; the saved .brd vertices may sit width/2 inside it"
+      }
+    ]
+  },
+  "texts": [],
+  "schematic": null,
+  "rules": null,
+  "xml_export_may_drop_unconfirmed": [
+    "layer thicknesses (the .brd may keep only the layer setup string)",
+    "Fusion-only data: cloud library links, manufacturing settings"
+  ]
+}

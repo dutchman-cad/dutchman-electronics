@@ -1,0 +1,279 @@
+{
+  "name": "f12-design-rules",
+  "feature": "a non-default rule set (mask expansion, restring, clearances)",
+  "board": {
+    "width": 50.0,
+    "height": 30.0,
+    "area_mm2": 1489.497787,
+    "arcs": [
+      {
+        "cx": 46,
+        "cy": 26,
+        "r": 4,
+        "start_deg": 0,
+        "end_deg": 90
+      }
+    ],
+    "cutouts": [
+      {
+        "cx": 44,
+        "cy": 8,
+        "diameter": 3
+      }
+    ]
+  },
+  "stack": {
+    "copper_layers": 4,
+    "total_thickness_mm": 1.505,
+    "layer_thickness_set_by_rules": true,
+    "layers": [
+      {
+        "name": "Top",
+        "type": "copper",
+        "thickness": 0.035
+      },
+      {
+        "name": "prepreg1",
+        "type": "prepreg",
+        "thickness": 0.2
+      },
+      {
+        "name": "Route2",
+        "type": "copper",
+        "thickness": 0.0175
+      },
+      {
+        "name": "core",
+        "type": "core",
+        "thickness": 1.0
+      },
+      {
+        "name": "Route15",
+        "type": "copper",
+        "thickness": 0.0175
+      },
+      {
+        "name": "prepreg2",
+        "type": "prepreg",
+        "thickness": 0.2
+      },
+      {
+        "name": "Bottom",
+        "type": "copper",
+        "thickness": 0.035
+      }
+    ],
+    "layer_setup": "([2:1+(2*15)+16])"
+  },
+  "parts": {
+    "count": 7,
+    "list": [
+      {
+        "ref": "R1",
+        "value": "10k",
+        "package": "R0603",
+        "x": 20,
+        "y": 20,
+        "rot": 0,
+        "side": "top"
+      },
+      {
+        "ref": "J1",
+        "value": "HDR2",
+        "package": "TH2",
+        "x": 8,
+        "y": 22,
+        "rot": 0,
+        "side": "top"
+      },
+      {
+        "ref": "R2",
+        "value": "1k",
+        "package": "R0603",
+        "x": 30,
+        "y": 6,
+        "rot": 90,
+        "side": "top"
+      },
+      {
+        "ref": "R3",
+        "value": "2k2",
+        "package": "R0603",
+        "x": 36,
+        "y": 6,
+        "rot": 270,
+        "side": "top"
+      },
+      {
+        "ref": "R4",
+        "value": "4k7",
+        "package": "R0603",
+        "x": 12,
+        "y": 16,
+        "rot": 90,
+        "side": "bottom"
+      },
+      {
+        "ref": "R5",
+        "value": "100k",
+        "package": "R0603",
+        "x": 16,
+        "y": 16,
+        "rot": 270,
+        "side": "bottom"
+      },
+      {
+        "ref": "U1",
+        "value": "FIXT3",
+        "package": "FIXT3",
+        "x": 38,
+        "y": 10,
+        "rot": 0,
+        "side": "top"
+      }
+    ]
+  },
+  "nets": {
+    "count": 3,
+    "names": [
+      "B1",
+      "GND",
+      "SIG"
+    ]
+  },
+  "tracks": {
+    "count": 3,
+    "length_by_layer": {
+      "Bottom": 12.0,
+      "Top": 18.283185
+    },
+    "width_classes": [
+      0.25,
+      0.4
+    ]
+  },
+  "vias": {
+    "count": 2,
+    "list": [
+      {
+        "net": "SIG",
+        "x": 24,
+        "y": 12,
+        "drill": 0.3,
+        "diameter": 0.6,
+        "kind": "through"
+      },
+      {
+        "net": "B1",
+        "x": 45,
+        "y": 14,
+        "drill": 0.2,
+        "diameter": 0.45,
+        "kind": "blind",
+        "span_ordinal": [
+          1,
+          2
+        ],
+        "span_eagle_layers": [
+          1,
+          2
+        ]
+      }
+    ]
+  },
+  "holes": {
+    "unplated": {
+      "count": 1,
+      "diameters": [
+        2.0
+      ]
+    },
+    "plated_pad_drills": {
+      "count": 2,
+      "diameters": [
+        0.9,
+        0.9
+      ]
+    }
+  },
+  "polygons": {
+    "count_by_layer": {
+      "Top": 1
+    },
+    "list": [
+      {
+        "layer": "Top",
+        "net": "GND",
+        "isolate": 0.5,
+        "width": 0.2,
+        "outline": [
+          [
+            28,
+            16
+          ],
+          [
+            40,
+            16
+          ],
+          [
+            40,
+            26
+          ],
+          [
+            28,
+            26
+          ]
+        ],
+        "outline_is": "the outer copper edge, as scripted; the saved .brd vertices may sit width/2 inside it"
+      }
+    ]
+  },
+  "texts": [],
+  "schematic": {
+    "sheets": 2,
+    "sheet_parts": {
+      "1": [
+        "R1",
+        "R2",
+        "R3",
+        "J1"
+      ],
+      "2": [
+        "R4",
+        "R5",
+        "U1"
+      ]
+    },
+    "bus": "D[0..1]",
+    "bus_count": 1,
+    "stub_nets": [
+      "D0",
+      "D1"
+    ]
+  },
+  "rules": {
+    "mlMinStopFrame": 0.1,
+    "mlMaxStopFrame": 0.1,
+    "rlMinPadTop": 0.2,
+    "rlMaxPadTop": 0.2,
+    "rlMinViaOuter": 0.15,
+    "rlMaxViaOuter": 0.15,
+    "mdWireWire": 0.2,
+    "mdWirePad": 0.2,
+    "mdWireVia": 0.2,
+    "mdPadPad": 0.2,
+    "mdPadVia": 0.2,
+    "mdViaVia": 0.2,
+    "mdSmdPad": 0.2,
+    "mdSmdVia": 0.2,
+    "mdSmdSmd": 0.2,
+    "mdCopperDimension": 0.5
+  },
+  "xml_export_may_drop_unconfirmed": [
+    "3D package link of FIXT3 (the 3D PCB STEP carries the model, the .brd only the package)",
+    "layer thicknesses (the .brd may keep only the layer setup string)",
+    "some design rules (check which keys survive in the <designrules> block)",
+    "sheet split, bus and net stubs (live only in the .sch)",
+    "Fusion-only data: cloud library links, manufacturing settings"
+  ]
+}

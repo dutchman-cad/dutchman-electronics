@@ -1,0 +1,4 @@
+description[en] = Fixture rule set for f09-blind-buried
+layerSetup = ([2:1+(2*15)+16])
+mtCopper = 0.035mm 0.0175mm 0.0175mm 0.035mm
+mtIsolate = 0.2mm 1mm 0.2mm
