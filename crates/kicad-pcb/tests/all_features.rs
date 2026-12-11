@@ -304,6 +304,7 @@ fn the_zone_fill_keeps_clear_of_the_via_and_relieves_the_pad() {
                 layer,
                 contour,
                 holes,
+                ..
             } => Some((*layer, contour, holes)),
             _ => None,
         })
@@ -614,6 +615,7 @@ fn region_near(o: &ReadOutcome, outer: f64, within: f64) -> (&Contour, &Vec<Cont
                 layer,
                 contour,
                 holes,
+                ..
             } if *layer == top && (area(contour) - outer).abs() < within => Some((contour, holes)),
             _ => None,
         })

@@ -266,6 +266,7 @@ fn teardrops_are_copper_regions() -> Result<(), Box<dyn std::error::Error>> {
                 layer,
                 contour,
                 holes,
+                ..
             } => {
                 let top = out.board.layers.get(*layer).map(|l| l.name.as_str());
                 assert_eq!(top, Some("Top Layer"));

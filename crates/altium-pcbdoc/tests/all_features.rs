@@ -889,7 +889,8 @@ fn the_teardrops_of_td13_are_copper() -> Result<(), Box<dyn std::error::Error>> 
             .copper
             .iter()
             .filter(|c| {
-                matches!(c, CopperItem::Region { layer, contour, holes }
+                matches!(c, CopperItem::Region { layer, contour, holes,
+ .. }
                     if *layer == top && holes.is_empty() && has_bounds(contour, want))
             })
             .count();

@@ -22,7 +22,7 @@ items over all six designs ("got of N").
 | Copper layer count | 6 of 6 |
 | Stack thickness | 6 of 6 |
 | Net names carried by tracks | 5 of 5 |
-| Net names carried only by a pour | 0 of 1 |
+| Net names carried only by a pour (in the pour's note) | 1 of 1 |
 | Tracks (straight and arc) | 15 of 15 |
 | Track length per layer | 10 of 10 |
 | Track width classes | 10 of 10 |
@@ -64,7 +64,7 @@ The gaps:
   pad sizes and drills match the `.brd` (the "pad sizes" row), and the expected
   0.9 is left as the design table gives it.
 - **Polygon pours drawn** (0 of 1) and **net names carried only by a pour**
-  (0 of 1). In `f06-polygon.brd` the GND pour is
+  (1 of 1, in the note). In `f06-polygon.brd` the GND pour is
   `<polygon width="0.2" layer="1" spacing="1.27" pour="solid" isolate="0.5"
   thermals="yes">` with four vertices (28.1, 16.1) to (39.9, 25.9). The
   script drew (28, 16) to (40, 26): Fusion saves the boundary inset by half the
@@ -72,8 +72,9 @@ The gaps:
   16.0 to 26.0 in y. The file holds no computed fill (no `<contour>` or
   cut-out copper around the track, via, or pads), and a boundary drawn as copper
   would short every net inside it, so we draw none and report the pour in a
-  note ("1 unresolved polygon pours on layer 1"). The model's region has no
-  net, so GND appears nowhere in the model.
+  note ("1 unresolved polygon pours on layer 1 ... (net GND)"). The model's
+  copper region has an optional net name, but with no region drawn the net
+  appears only in that note.
 
 What we fixed from these boards: a **long** through-hole pad (`shape="long"`)
 was left out with a note; it is now an oval whose length along the pad's own x

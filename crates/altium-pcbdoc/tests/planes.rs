@@ -79,6 +79,7 @@ fn cuts_of(out: &ReadOutcome, name: &str, inside: Point) -> Option<Vec<Cut>> {
             layer,
             contour,
             holes,
+            ..
         } if *layer == index => {
             let (x0, x1, y0, y1) = bounds(contour);
             (x0 < inside.x && inside.x < x1 && y0 < inside.y && inside.y < y1).then_some(holes)

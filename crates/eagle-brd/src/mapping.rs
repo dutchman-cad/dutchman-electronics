@@ -63,6 +63,7 @@ pub(super) fn apply(out: &mut ReadOutcome, original: &[Layer]) -> Result<(), Rea
                 layer,
                 contour,
                 holes,
+                ..
             } => Graphic::Area {
                 layer,
                 contour,

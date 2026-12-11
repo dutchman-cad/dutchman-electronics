@@ -468,6 +468,47 @@ fn signed_area(points: &[Point]) -> f64 {
     a / 2.0
 }
 
+/// Whether `p` lies in the area or on its outer edge (within 1e-6 mm), and not strictly inside
+/// one of its holes.
+pub(crate) fn touches(a: &Area, p: Point) -> bool {
+    let outer = flatten(&a.outer);
+    if !(inside(&outer, p) || near_edge(&outer, p)) {
+        return false;
+    }
+    !a.holes.iter().any(|h| {
+        let ring = flatten(h);
+        inside(&ring, p) && !near_edge(&ring, p)
+    })
+}
+
+/// The edges of a closed ring of points, the last point joined to the first.
+fn edges(ring: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
+    ring.iter().copied().zip(ring.iter().copied().cycle().skip(1))
+}
+
+fn inside(ring: &[Point], p: Point) -> bool {
+    edges(ring).fold(false, |odd, (a, b)| {
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            !odd
+        } else {
+            odd
+        }
+    })
+}
+
+fn near_edge(ring: &[Point], p: Point) -> bool {
+    edges(ring).any(|(a, b)| {
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let len2 = dx * dx + dy * dy;
+        let t = if len2 > 0.0 {
+            (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        dist(p, pt(a.x + t * dx, a.y + t * dy)) <= 1e-6
+    })
+}
+
 /// The signed area of a contour, positive when it runs counter-clockwise.
 pub(crate) fn contour_area(c: &Contour) -> f64 {
     signed_area(&flatten(c))

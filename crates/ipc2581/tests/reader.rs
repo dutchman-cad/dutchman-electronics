@@ -1172,3 +1172,20 @@ fn mask_expansion_is_measured_from_the_drawn_openings() {
     assert_eq!(b.mask_openings.len(), 2);
     assert_eq!(b.solder_mask_expansion, Some(0.0));
 }
+
+#[test]
+fn the_zone_region_carries_the_net_of_its_set() {
+    let b = Ipc2581
+        .read(include_bytes!("boards/k10-one-zone.xml"))
+        .unwrap()
+        .board;
+    let nets: Vec<_> = b
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Region { net, .. } => Some(net.as_deref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(nets, vec![Some("GND")]);
+}

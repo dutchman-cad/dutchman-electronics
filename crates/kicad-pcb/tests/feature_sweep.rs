@@ -135,6 +135,7 @@ fn hatched_fill_keeps_its_holes_and_rule_area_clearance() {
                 layer,
                 contour,
                 holes,
+                ..
             } if *layer == bottom => Some((contour, holes)),
             _ => None,
         })

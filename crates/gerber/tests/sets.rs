@@ -1463,3 +1463,25 @@ fn drill_bookkeeping_adds_no_note() {
     );
     assert_no_bookkeeping_note(&out);
 }
+
+#[test]
+fn a_copper_region_carries_the_net_its_object_attribute_names() {
+    // The F.Cu file draws its zone as a region marked `%TO.N,GND*%`.
+    let out = read("kicad-all-features", "k10-all-features-job.gbrjob");
+    let nets: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Region { layer, net, .. } => {
+                Some((out.board.layers[*layer].name.as_str(), net.as_deref()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(nets.iter().any(|(_, net)| *net == Some("GND")), "{nets:?}");
+    // The fills with no `.N` of their own stay without a net.
+    assert!(nets
+        .iter()
+        .all(|(_, net)| matches!(net, None | Some("GND") | Some("SIG"))));
+}

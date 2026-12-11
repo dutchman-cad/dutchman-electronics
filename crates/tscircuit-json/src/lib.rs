@@ -786,6 +786,7 @@ impl Reader {
                                 layer,
                                 contour,
                                 holes,
+                                net: None,
                             })
                         }
                         _ => self.bad(kind),

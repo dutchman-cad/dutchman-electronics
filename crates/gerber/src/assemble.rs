@@ -459,8 +459,8 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         notes.add(
             Severity::Info,
             format!(
-                "{} net name(s) on the copper layers (.N attributes) are not kept: the copper \
-                 is read as shapes, without which net each belongs to",
+                "{} net name(s) on the copper layers (.N attributes): only a region's net is kept \
+                 (on its copper area); tracks and pads are read as shapes, without their net",
                 nets.len()
             ),
         );
@@ -772,10 +772,12 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                     continue;
                 };
                 for a in areas {
+                    let net = region_net(&a, objects);
                     board.copper.push(CopperItem::Region {
                         layer,
                         contour: a.outer,
                         holes: a.holes,
+                        net,
                     });
                 }
                 board.copper.extend(pads.into_values());
@@ -859,6 +861,28 @@ fn stem(name: &str) -> String {
 /// The areas of a layer: its image (dark objects less the clear ones after them) when
 /// `want_image`, else the board's area less the image. `Ok(None)` when that needs the board's
 /// area and there is none.
+/// The net of a copper area: the one net named by the `.N` of the dark regions that have a
+/// corner on the area. `None` when none does, or when regions of several nets do.
+fn region_net(area: &Area, objects: &[Object]) -> Option<String> {
+    let mut found: Option<&str> = None;
+    for o in objects.iter().filter(|o| o.dark) {
+        let (Some(net), Some(Path::Region(c))) = (&o.net, &o.path) else {
+            continue;
+        };
+        let Some(corner) = c.segments.first().map(|s| shape::ends(s).0) else {
+            continue;
+        };
+        if !shape::touches(area, corner) {
+            continue;
+        }
+        match found {
+            Some(n) if n != &**net => return None,
+            _ => found = Some(&**net),
+        }
+    }
+    found.map(str::to_string)
+}
+
 fn areas_of(
     objects: &[Object],
     want_image: bool,
@@ -1567,6 +1591,7 @@ mod crosscheck_tests {
             Object {
                 dark: true,
                 path: None,
+                net: None,
                 areas: vec![Area::solid(shape::circle(Point::default(), 1_000_000.0))],
             };
             1001
@@ -1584,6 +1609,7 @@ mod crosscheck_tests {
             .map(|i| Object {
                 dark: true,
                 path: None,
+                net: None,
                 areas: vec![Area::solid(shape::stadium(
                     Point {
                         x: f64::from(i) * 0.01,

@@ -730,6 +730,7 @@ pub(super) fn read(
                     layer: index,
                     contour: contour(&outer),
                     holes: holes.iter().map(|h| contour(h)).collect(),
+                    net: nets.of(&folder, feature),
                 },
             });
         }
