@@ -1,7 +1,7 @@
 # Eagle test boards
 
 We test the Eagle XML reader on openly licensed open-hardware boards that their
-makers publish, not on boards we draw ourselves. Standalone Eagle is no longer
+makers publish and on original CC0 boards made in Fusion Electronics. Standalone Eagle is no longer
 available (see [sources](sources.md)), and published boards cover two- and
 four-layer stacks, blind vias, panels, and real-world quirks that a small
 synthetic set would miss.
@@ -18,7 +18,11 @@ that built it (`.sch.scr`), the `README.txt` and an `expected.json` with the
 numbers the design was built to. The library the part scripts call
 (`../lib/fixtures.scr`, made into `fixtures.lbr`) is in
 `crates/eagle-brd/tests/boards/fusion/lib/`. `crates/eagle-brd/tests/fusion.rs` reads every folder there
-and measures the reader per feature; to add a design, copy its folder. Results
+and measures the reader per feature; to add a design, copy its folder. The set now includes f01–f06 and f08–f12 (eleven boards). f08 adds the
+recorded four-layer stack, f09 a blind via, f10 the FIXT3 part, f11 a separate
+two-sheet schematic, and f12 non-default design rules. The supplied f09 has no
+buried via. Version/date placeholders in the five new README records remain
+unconfirmed. Results
 and what the files carry are in [Fusion Electronics](fusion.md).
 
 ## Rules
@@ -63,7 +67,7 @@ attribution is in [`fixtures/eagle/ATTRIBUTION.md`](../../fixtures/eagle/ATTRIBU
 
 ## Not covered
 
-- **Buried vias** (inner layer to inner layer): no board in the set has one, and
+- **Buried vias** (inner layer to inner layer): no board in either set has one, and
   we found none among the licensed public boards we checked. We list buried vias
   as untested; the reader reads their span as the file gives it and says so in a
   note until a public board with one is found.

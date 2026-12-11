@@ -11,46 +11,96 @@ recorded, not failed; the test lists the features that must be complete.
 ## What we read, per feature
 
 Designs present: f01-outline, f02-track-via, f03-smd, f04-tht,
-f05-bottom-rotated, and f06-polygon (Fusion Electronics 2707.1.23). Counts are
-items over all six designs ("got of N").
+f05-bottom-rotated, f06-polygon, f08-4layer, f09-blind-buried,
+f10-custom-part, f11-schematic, and f12-design-rules. The first six were saved
+with Fusion Electronics 2707.1.23. The new README records still have version
+and date placeholders; their XML declares Eagle 9.7.0. We do not invent the
+missing application version or export date.
+
+The counts below include all eleven designs. The new totals are projections
+from the saved XML and the measurement assertions, pending execution in CI;
+they are not a report of a successful test run.
 
 | Feature | Read |
 |---|---|
-| Outline size (width, height, area net of cut-outs) | 6 of 6 |
-| Outline arcs (center, radius, ends) | 6 of 6 |
-| Circular cut-outs (center, diameter) | 6 of 6 |
-| Copper layer count | 6 of 6 |
-| Stack thickness | 6 of 6 |
-| Net names carried by tracks | 5 of 5 |
-| Net names carried only by a pour | 0 of 1 |
-| Tracks (straight and arc) | 15 of 15 |
-| Track length per layer | 10 of 10 |
-| Track width classes | 10 of 10 |
-| Vias (position, drill, span) | 5 of 5 |
-| Via diameter | 0 of 5 |
-| Parts: designator, value, package, position, rotation, side (each, then all) | 15 of 15 |
-| Pads per part (count) | 15 of 15 |
-| Pad positions | 30 of 30 |
-| Pad sizes, shapes, and drills as saved | 30 of 30 |
-| Pad sides (SMD, top, or bottom) | 24 of 24 |
-| Unplated board holes | 3 of 3 |
-| Plated pad drills against expected.json | 0 of 6 |
-| Polygon pours reported (left out, with a note) | 1 of 1 |
-| Polygon pours drawn as copper | 0 of 1 |
+| Outline size (width, height, area net of cut-outs) | 11 of 11 |
+| Outline arcs (center, radius, ends) | 11 of 11 |
+| Circular cut-outs (center, diameter) | 11 of 11 |
+| Copper layer count | 10 of 11 |
+| Stack thickness | 6 of 11 |
+| Individual copper thickness | 14 of 20 |
+| Dielectric thickness from adjacent copper depths | 8 of 15 |
+| Net names carried by tracks | 10 of 10 |
+| Net names carried only by a pour | 0 of 6 |
+| Net names carried only by a via | 0 of 4 |
+| Distinct net count represented in copper | 5 of 11 |
+| Tracks (straight and arc) | 30 of 30 |
+| Track length per layer | 20 of 20 |
+| Track width classes | 20 of 20 |
+| Vias (position, drill, span) | 14 of 14 |
+| Via diameter | 1 of 14 |
+| Parts: designator, value, package, position, rotation, side (each, then all) | 48 of 48 |
+| Pads per part (count) | 48 of 48 |
+| Pad positions | 99 of 99 |
+| Pad sizes, shapes, and drills as saved | 99 of 99 |
+| Pad sides (SMD, top, or bottom) | 83 of 83 |
+| Unplated board holes | 8 of 8 |
+| Plated pad drills against expected.json | 0 of 16 |
+| Polygon pours reported (left out, with a note) | 6 of 6 |
+| Polygon pours drawn as copper | 0 of 6 |
+| f12 mask expansion (minimum and maximum) | 2 of 2 |
 
-Not measured, because the model has no place for them: the schematic (the
-`.sch` is not read) and the design rules beyond the stack and annulus rules we
-use. Not in these designs yet: copper text, four-layer stacks; blind and buried
-vias, a custom part with a 3D package.
+We also assert via counts and hole counts, including zero counts. Numeric-field
+coverage rejects new expected fields without an explicit measurement or gap
+policy. The report prints each unmeasured numeric schematic, pour, and rule
+value with its path and reason. General design rules have no neutral-model
+field; we read the stack, via annulus, and equal stop-frame clamp only.
+
+| New board | Measured | Matched against the saved XML (pending CI) | Known gaps |
+|---|---|---|---|
+| f08-4layer | Outline, stack, parts, pads, nets, tracks, via, holes, and pour count | Outline, parts, saved pads, tracks, via span, and hole counts | Two-layer setup, thickness arrays, via diameter, expected pad drills, pour fill, and pour net |
+| f09-blind-buried | Same, plus blind span | Blind span 1–2; no buried via exists in the file or expected.json | Stack arrays, via diameters, expected pad drills, pour fill, pour net, and via-only net |
+| f10-custom-part | Same, plus U1 and its three pads | FIXT3 placement, value, package, and saved pads | Same gaps as f09; no 3D link in XML |
+| f11-schematic | Same board measurements | Same as f10 | Same gaps as f10; sheet count, sheet split, bus count, and stub nets live in separate .sch |
+| f12-design-rules | Same, plus mask clamp and rule omission notes | Both mask bounds 0.1 mm; through-via diameter 0.6 mm | Same stack, pad, pour, net, and schematic gaps; blind-via diameter and general design rules |
+
+Additional gaps exposed by these boards:
+
+- **Stack export mismatch.** f08 expects four layers but saves `layerSetup=(1*16)`;
+  we read two layers and 0.27 mm total thickness. f09–f12 save
+  `([2:1+(2*15)+16])`, so we read four layers, but their `mtCopper` entry for
+  layer 15 is 0.035 mm rather than 0.0175 mm. Their `mtIsolate` entries after
+  layers 1, 2, and 15 are 0.2, 1, and 0.2 mm. The total is 1.5225 mm rather
+  than 1.505 mm. f08 has two matching copper thicknesses and no measurable
+  adjacent dielectric gaps; f09–f12 each have three matching foils and two
+  matching gaps. We retain the saved values. Core/prepreg names and material
+  distinctions have no model representation and are not established by these
+  numeric arrays. The tests lock these specific mismatches, without giving
+  future boards an exception.
+- **Via-only net.** B1 is carried only by the blind via in f09–f12. The
+  model's via has no net field. We now report discarded via net names in a
+  counted Note. We do not count B1 as a track net.
+- **General rules.** All sixteen f12 expected rule values survive in both
+  the board's `designrules/param` entries and its accompanying `.dru`. The
+  reader uses only the `.brd`; it does not load sidecar files. We measure the
+  equal 0.1 mm mask clamp; the 0.15 mm outer via annulus yields a 0.6 mm
+  through via and a 0.5 mm blind via (expected 0.45). Pad annulus values and
+  clearances remain unrepresented, with their exact parameter names in a Note.
+  We do not infer full design-rule evaluation from key names.
+- **Schematic and 3D.** f10–f12 have no `package3d` or model file link in XML.
+  FIXT3's footprint is readable, but a model cannot be recovered from its name.
+  f11–f12 schematic numbers belong to the separate `.sch`, outside this reader.
+- **Buried vias.** Despite f09's folder name, these five exports provide no
+  buried via. Buried spans remain untested.
 
 The gaps:
 
-- **Via diameter** (0 of 5). The via is saved with drill 0.3 and diameter 0.6.
+- **Via diameter** (1 of 14). The via is saved with drill 0.3 and diameter 0.6.
   We raise a saved diameter that is smaller than the ring the design rules ask
   for (`rvViaOuter`, `rlMinViaOuter`), so we read 0.706 mm. Fusion's own 3D
   export of this design draws the via ring at 0.60 mm, so we are checking this
   rule against more designs.
-- **Plated pad drills** (0 of 6) is not a reader gap. The expected 0.9 mm drill
+- **Plated pad drills** (0 of 16) is not a reader gap. The expected 0.9 mm drill
   is not what the file holds: `f04-tht.brd` saves the package TH2 as
   `<pad name="1" x="0" y="0" drill="0.022859375" diameter="0.040640625"/>`.
   Every length in the saved library is 0.0254 times the number in
@@ -63,8 +113,8 @@ The gaps:
   copper spans 8.06807 to 8.18999 mm in x. We read the file as saved, so the
   pad sizes and drills match the `.brd` (the "pad sizes" row), and the expected
   0.9 is left as the design table gives it.
-- **Polygon pours drawn** (0 of 1) and **net names carried only by a pour**
-  (0 of 1). In `f06-polygon.brd` the GND pour is
+- **Polygon pours drawn** (0 of 6) and **net names carried only by a pour**
+  (0 of 6). In `f06-polygon.brd` the GND pour is
   `<polygon width="0.2" layer="1" spacing="1.27" pour="solid" isolate="0.5"
   thermals="yes">` with four vertices (28.1, 16.1) to (39.9, 25.9). The
   script drew (28, 16) to (40, 26): Fusion saves the boundary inset by half the
@@ -84,7 +134,7 @@ long and 0.060959 mm high for the saved diameter 0.060959.
 
 ## What the XML export carries
 
-From the six exports:
+From the eleven exports:
 
 - The outline is Dimension (layer 20) wires, with a corner arc as a curved
   wire; a circular cut-out is a `<circle>` on layer 20 (see

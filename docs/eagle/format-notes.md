@@ -304,3 +304,38 @@ an exact circular cut-out, a whole circle in the outline's holes, when its cente
 extreme points lie inside the outer outline. Other Dimension circles (outside the outline,
 negative width, unreadable numbers) are counted in a Dropped note, as before. This rests on
 the two Fusion exports; we have not checked the public boards for Dimension circles.
+
+
+## Additional Fusion exports f08–f12
+
+Source: the contributor's original CC0 boards and numeric design records in
+`crates/eagle-brd/tests/boards/fusion/f08-4layer` through `f12-design-rules`.
+We inspected their XML directly, without reading installation files, importer
+code, or a vendor SDK. No DTD was needed or inspected for this change; these
+observations do not establish undocumented rule semantics.
+
+f08 saves `(1*16)` even though its design record expects `(1:2*15:16)`.
+f09–f12 save `([2:1+(2*15)+16])`, naming copper 1, 2, 15, and 16. Their
+sixteen-entry `mtCopper` arrays start with 0.035, 0.0175, 0.0175, and 0.035 mm;
+all remaining entries, including layer 15, are 0.035 mm. Their fifteen-entry
+`mtIsolate` arrays start with 0.2, 1, and 0.2 mm, with 0.2 mm at entry 15.
+These observations confirm the existing array indexing, not the intended
+stack: we do not move the third foil entry to layer 15 to make the test pass.
+
+f09–f12 add one signal B1 containing only a via at (45,14), extent 1-2,
+drill 0.2, and diameter 0.45 mm. No export contains a buried extent. The neutral
+via cannot retain a net name, so discarded via names now receive a counted
+Note. The existing outer-ring approximation remains explicitly noted.
+
+f10–f12 save a package FIXT3 with three SMDs, placed as U1 at (38,10), R0.
+They contain no package3d record or model link. Its saved pad dimensions have
+the same small scale as R0603 and TH2, already documented above; we retain them.
+
+f12 saves all sixteen rule keys from its expected.json in board designrules
+and in its `.dru`, including equal stop-frame limits 0.1mm, equal outer-via
+annulus limits 0.15mm, equal top-pad annulus limits 0.2mm, nine clearances
+0.2mm, and copper-to-Dimension 0.5mm. We measure the existing mask clamp and
+via-ring behavior. Other rules now receive a Note naming each unrepresented
+parameter, rather than a generic count. This does not add a sidecar reader,
+a clearance solver, or guessed pad-annulus behavior. The schematic remains
+a separate file. See [the measurement report](fusion.md) for numeric gaps.

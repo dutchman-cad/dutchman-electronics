@@ -258,6 +258,7 @@ fn read_with_map(
     // Circles on the Dimension layer: circular board cut-outs (Fusion Electronics exports).
     let mut circles: Vec<(Point, f64)> = Vec::new();
     let mut rules = BTreeMap::new();
+    let mut unused_rules = BTreeSet::new();
     let mut dropped: BTreeMap<String, usize> = BTreeMap::new();
     let mut saved_copper = copper::Saved::default();
     loop {
@@ -345,6 +346,9 @@ fn read_with_map(
                             | "mlViaStopLimit"
                     ) {
                         rules.insert(key.to_string(), get("value")?.to_string());
+                        used = true;
+                    } else {
+                        unused_rules.insert(key.to_string());
                         used = true;
                     }
                 }
@@ -465,6 +469,19 @@ fn read_with_map(
         return Err(invalid("missing board or incomplete XML"));
     }
     let mut out = ReadOutcome::default();
+    if !unused_rules.is_empty() {
+        note(
+            &mut out.notes,
+            Severity::Dropped,
+            format!(
+                "Design rules not represented: {}",
+                english_list(
+                    &unused_rules.into_iter().collect::<Vec<_>>(),
+                    Conjunction::And
+                )
+            ),
+        );
+    }
     if edges.is_empty() {
         note(
             &mut out.notes,
