@@ -483,7 +483,9 @@ pub(crate) fn touches(a: &Area, p: Point) -> bool {
 
 /// The edges of a closed ring of points, the last point joined to the first.
 fn edges(ring: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
-    ring.iter().copied().zip(ring.iter().copied().cycle().skip(1))
+    ring.iter()
+        .copied()
+        .zip(ring.iter().copied().cycle().skip(1))
 }
 
 fn inside(ring: &[Point], p: Point) -> bool {

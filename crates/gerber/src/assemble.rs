@@ -858,9 +858,6 @@ fn stem(name: &str) -> String {
     name.rsplit_once('.').map_or(name, |(s, _)| s).to_string()
 }
 
-/// The areas of a layer: its image (dark objects less the clear ones after them) when
-/// `want_image`, else the board's area less the image. `Ok(None)` when that needs the board's
-/// area and there is none.
 /// The net of a copper area: the one net named by the `.N` of the dark regions that have a
 /// corner on the area. `None` when none does, or when regions of several nets do.
 fn region_net(area: &Area, objects: &[Object]) -> Option<String> {
@@ -883,6 +880,9 @@ fn region_net(area: &Area, objects: &[Object]) -> Option<String> {
     found.map(str::to_string)
 }
 
+/// The areas of a layer: its image (dark objects less the clear ones after them) when
+/// `want_image`, else the board's area less the image. `Ok(None)` when that needs the board's
+/// area and there is none.
 fn areas_of(
     objects: &[Object],
     want_image: bool,
