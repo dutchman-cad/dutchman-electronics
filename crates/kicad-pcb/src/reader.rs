@@ -1581,6 +1581,7 @@ impl Reader {
             .or(self.default_tenting)
             .map_or([None, None], |[front, back]| [Some(front), Some(back)]);
         self.copper.push(CopperItem::Via {
+            net: self.net_name(n),
             at: Frame::IDENTITY.point(at.0, at.1),
             diameter: size,
             drill,
@@ -2448,6 +2449,7 @@ impl Reader {
                 // hole's own.
                 let hole = hole.map(|h| h.turned(rotation_deg));
                 self.copper.push(CopperItem::PolygonPad {
+                    net: self.net_name(pad),
                     inner: inner.clone(),
                     bottom: bottom.map(place),
                     layer,
@@ -2462,6 +2464,7 @@ impl Reader {
                 continue;
             }
             self.copper.push(CopperItem::Pad {
+                net: self.net_name(pad),
                 inner: inner.clone(),
                 bottom: bottom.map(|b| (b.shape, b.size_x, b.size_y)),
                 layer,

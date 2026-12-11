@@ -78,8 +78,9 @@ pub fn map_pad_roles(
     let mut result = Vec::new();
     let mut changed = 0usize;
     for item in std::mem::take(items) {
-        let (layer, at, front, back, inner, hole, plated, owner, tented, expansion) = match &item {
+        let (layer, at, front, back, inner, hole, plated, owner, tented, expansion, net) = match &item {
             CopperItem::Pad {
+                net,
                 layer,
                 at,
                 shape,
@@ -104,8 +105,10 @@ pub fn map_pad_roles(
                 owner,
                 *tented,
                 *mask_expansion,
+                net,
             ),
             CopperItem::PolygonPad {
+                net,
                 layer,
                 at,
                 shapes,
@@ -127,6 +130,7 @@ pub fn map_pad_roles(
                 owner,
                 *tented,
                 *mask_expansion,
+                net,
             ),
             _ => {
                 result.push(item);
@@ -193,6 +197,7 @@ pub fn map_pad_roles(
                             (*shape, *size_x, *size_y)
                         };
                         result.push(CopperItem::Pad {
+                            net: net.clone(),
                             layer: index,
                             at,
                             shape,
@@ -211,6 +216,7 @@ pub fn map_pad_roles(
                     }
                 }
                 result.push(CopperItem::PolygonPad {
+                    net: net.clone(),
                     layer: index,
                     at,
                     shapes: shapes.clone(),
@@ -241,6 +247,7 @@ pub fn map_pad_roles(
         }
         if let Some(hole) = hole {
             result.push(CopperItem::PolygonPad {
+                net: net.clone(),
                 layer,
                 at,
                 shapes: vec![],
@@ -281,6 +288,7 @@ mod tests {
         layers[0].kind = LayerKind::Other;
         layers[0].side = None;
         let mut items = vec![CopperItem::Pad {
+            net: Some("GND".into()),
             layer: 1,
             at: Point::default(),
             shape: PadShape::Rectangle,
@@ -298,6 +306,7 @@ mod tests {
         let mut graphics = vec![];
         let mut notes = vec![];
         map_pad_roles(&mut items, &mut graphics, &original, &layers, &mut notes).unwrap();
+        assert_eq!(items.first().and_then(CopperItem::net), Some("GND"));
         assert!(
             matches!(items.as_slice(),[CopperItem::PolygonPad { hole: Some(_), plated: true, shapes, .. }] if shapes.is_empty())
         );

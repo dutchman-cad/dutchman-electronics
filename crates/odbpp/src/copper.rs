@@ -122,7 +122,7 @@ pub(super) struct Layer {
     /// Pads not marked `.smd`.
     unmarked: usize,
     /// The round pads marked as a via's, with their diameters.
-    via_pads: Vec<(Point, f64)>,
+    via_pads: Vec<(usize, Point, f64)>,
 }
 
 /// The via pads of every copper layer, for the drill layers to match their hits to.
@@ -130,8 +130,8 @@ pub(super) struct Layer {
 pub(super) struct Vias {
     /// Every via pad the file holds, round or not.
     pub total: usize,
-    /// The round ones: layer index, center and diameter.
-    pub round: Vec<(usize, Point, f64)>,
+    /// The round ones: layer index, center, diameter, and net.
+    pub round: Vec<(usize, Point, f64, Option<String>)>,
 }
 
 impl Layer {
@@ -443,7 +443,7 @@ pub(super) fn parse_as(bytes: &[u8], rings: bool, mask: bool) -> Result<Layer, R
                 } else if usage == Some(USAGE_VIA) {
                     // The via comes with the drill layers; a round pad gives its ring.
                     if let (Some(at), Some(Some(Symbol::Round(d)))) = (at, named(2)) {
-                        out.via_pads.push((at, d));
+                        out.via_pads.push((index, at, d));
                     }
                 } else if usage.is_some_and(|u| u != USAGE_PART) {
                     out.lose(USAGE);
@@ -712,6 +712,7 @@ pub(super) fn read(
                     size_y,
                     rotation_deg,
                 } => CopperItem::Pad {
+                    net: nets.of(&folder, feature),
                     inner: Vec::new(),
                     layer: index,
                     at,
@@ -743,8 +744,8 @@ pub(super) fn read(
         }
         symbols.extend(layer.symbols);
         via_pads.total = via_pads.total.saturating_add(layer.counts.vias);
-        for (at, d) in layer.via_pads {
-            via_pads.round.push((index, at, d));
+        for (feature, at, d) in layer.via_pads {
+            via_pads.round.push((index, at, d, nets.of(&folder, feature)));
         }
         unmarked = unmarked.saturating_add(layer.unmarked);
     }

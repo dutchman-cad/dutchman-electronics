@@ -13,6 +13,7 @@ passing this comparison says nothing about those layers.
 
 | Feature | Status | What we read, and how close it is |
 |---|---|---|
+| Copper net names | Read | Tracks, arcs, pads, polygon pads, and vias keep already resolved net names. Unknown indices remain unspecified and receive a note. |
 | Board outline, arcs, thickness, and cutouts | Read exactly | We retain saved lines and arcs. [Outline tests][outline] check the known dimensions within 0.001 mm. In the [20-board STEP comparison][comparison], the largest worst measure on `all-features` is **0.000994 mm** (an opening's XY size); the largest in the baseline table is 0.000729 mm, on `outline-with-arcs`. This is not a maximum for arbitrary boards. |
 | Drilled holes, slots, and square pad holes | Read exactly | We retain each hole's shape, rotation, and plating flag. [Hole tests][holes] check the known values within 0.001 mm. The [STEP comparison][comparison] retains SQH on `all-features` despite its absence from Altium's export; we do not erase an input hole to match that export. |
 | Tracks, arcs, pads, fills, and copper regions | Read exactly | We read the saved geometry checked in the [copper tests][copper]. This describes the neutral board values, not exact overlay rendering. There is no copper comparison in the Altium STEP exports; see [comparison scope][comparison]. |

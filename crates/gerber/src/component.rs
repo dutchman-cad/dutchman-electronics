@@ -372,6 +372,7 @@ fn pad(
         return None;
     }
     Some(CopperItem::PolygonPad {
+        net: object.net.as_deref().map(str::to_string),
         inner: Vec::new(),
         layer,
         at: Point {

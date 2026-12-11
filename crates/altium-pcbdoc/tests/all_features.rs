@@ -399,6 +399,7 @@ fn four_vias_have_their_own_solder_mask() -> Result<(), Box<dyn std::error::Erro
     let mut own = 0;
     for c in &out.board.copper {
         let CopperItem::Via {
+            net: None,
             at,
             diameter,
             drill,

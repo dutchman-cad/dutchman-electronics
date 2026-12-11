@@ -720,6 +720,7 @@ impl Reader {
                     length(e, "hole_diameter"),
                 ) {
                     (Some(at), Some(diameter), Some(drill)) => copper.push(CopperItem::Via {
+                        net: None,
                         at,
                         diameter,
                         drill,
@@ -1695,6 +1696,7 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
             _ => return None,
         };
         return Some(CopperItem::PolygonPad {
+            net: None,
             layer: multi,
             at: Point {
                 x: at.x + offset.0,
@@ -1768,6 +1770,7 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
     };
     if offset.0.abs() < 1e-9 && offset.1.abs() < 1e-9 {
         return Some(CopperItem::Pad {
+            net: None,
             layer: multi,
             at,
             shape: pad_shape,
@@ -1788,6 +1791,7 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
         y: at.y + offset.1,
     };
     Some(CopperItem::PolygonPad {
+        net: None,
         layer: multi,
         at: drill_at,
         shapes: vec![contour],
@@ -1915,6 +1919,7 @@ fn smt_pad(e: &Value, layer: Option<usize>) -> Option<(CopperItem, Option<Contou
         let mask = pad_mask(e, at, (0.0, 0.0), 0.0, 0.0);
         return Some((
             CopperItem::PolygonPad {
+                net: None,
                 layer,
                 at,
                 shapes: vec![polygon(&p)],
@@ -1958,6 +1963,7 @@ fn smt_pad(e: &Value, layer: Option<usize>) -> Option<(CopperItem, Option<Contou
     let mask = pad_mask(e, at, (size_x, size_y), rotation, corner);
     Some((
         CopperItem::Pad {
+            net: None,
             layer,
             at,
             shape,
@@ -1993,6 +1999,7 @@ fn traces(e: &Value, layer_of: &dyn Fn(Option<&str>) -> Option<usize>) -> Option
         match text(p, "route_type") {
             Some("via") => {
                 vias.push(CopperItem::Via {
+                    net: None,
                     at,
                     diameter: length(p, "outer_diameter")
                         .or_else(|| length(p, "via_diameter"))

@@ -1237,6 +1237,8 @@ fn build_outcome_selected(
             "ok": true,
             "name": name,
             "units": "mm",
+            "nets": board.copper.iter().filter_map(board_model::CopperItem::net)
+                .collect::<std::collections::BTreeSet<_>>(),
             "variants": board.variants.iter().map(|v| &v.name).collect::<Vec<_>>(),
             "source": { "format": format.id(), "format_name": format.name() },
         });
@@ -4264,6 +4266,7 @@ mod tests {
             crate::overlay::Copper::Outer,
         )
         .unwrap();
+        assert!(package.manifest["nets"].is_array());
         let plating = &package
             .files
             .iter()
@@ -4445,6 +4448,7 @@ mod tests {
     fn overlapping_plated_holes_have_one_tube() {
         use board_model::{Board, CopperItem, Outline};
         let via = |x: f64| CopperItem::Via {
+            net: None,
             at: Point { x, y: 5.0 },
             diameter: 1.8,
             drill: 1.0,
@@ -4479,6 +4483,7 @@ mod tests {
     #[test]
     fn small_merged_drills_and_other_holes_keep_their_plating() {
         let via = |x, drill| CopperItem::Via {
+            net: None,
             at: Point { x, y: 5.0 },
             diameter: 1.8,
             drill,
@@ -4535,6 +4540,7 @@ mod tests {
     fn holes_too_small_to_line_are_a_note() {
         use board_model::{Board, CopperItem};
         let via = |drill| CopperItem::Via {
+            net: None,
             at: Point { x: 1.0, y: 1.0 },
             diameter: 1.0,
             drill,
@@ -4582,6 +4588,7 @@ mod tests {
     fn a_plated_hole_that_was_not_cut_gets_no_tube() {
         use board_model::{Board, CopperItem, Outline};
         let via = |x: f64, y: f64| CopperItem::Via {
+            net: None,
             at: Point { x, y },
             diameter: 1.0,
             drill: 0.5,
@@ -4893,6 +4900,7 @@ mod tests {
     /// A rectangular SMD pad owned by a part, at a board position.
     fn smd_pad(owner: &str, x: f64, y: f64) -> CopperItem {
         CopperItem::Pad {
+            net: None,
             inner: Vec::new(),
             bottom: None,
             layer: 0,

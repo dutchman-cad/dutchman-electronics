@@ -1189,3 +1189,27 @@ fn the_zone_region_carries_the_net_of_its_set() {
         .collect();
     assert_eq!(nets, vec![Some("GND")]);
 }
+
+#[test]
+fn tracks_pads_and_vias_keep_their_set_net() {
+    let b = Ipc2581
+        .read(include_bytes!("boards/k10-one-track-arc-via.xml"))
+        .unwrap()
+        .board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Track { net: Some(n), .. } if n == "SIG")));
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "GND")));
+    // The saved resistor has unassigned pads; add an explicit Set net in memory.
+    let xml = include_str!("boards/k10-one-resistor.xml")
+        .replace("<Set>", "<Set net=\"SIG\">");
+    let b = Ipc2581.read(xml.as_bytes()).unwrap().board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Pad { net: Some(n), .. } if n == "SIG")));
+}

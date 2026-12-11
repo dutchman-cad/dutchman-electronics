@@ -16,6 +16,7 @@ annotation work has no new measured count. Older totals in the
 
 | Feature | Status | What we read, and how close it is |
 |---|---|---|
+| Copper net names | Read | Tracks, arcs, pads, polygon pads, vias, and saved zone fills keep their explicit net names. Missing net links remain unspecified. |
 | Board outline and cutouts | Read exactly | We retain line and circular geometry. The [edge-opening derivation][edges] covers exact subtraction at the board edge, including slots. This does not establish a worst difference for every outline. |
 | Round holes and oval drills | Read exactly | We retain centers, widths, lengths, rotation, and plating flags. The [drill tests][drills] check the known board values within 0.001 mm; this is a test tolerance. |
 | Tracks, arcs, and ordinary pads | Approximated | Saved shapes become copper solids. Curves use a 0.0005 mm chord limit, which is an algorithm limit rather than a measured maximum. See [layer measurements][layers]. Custom-pad exceptions are below. |

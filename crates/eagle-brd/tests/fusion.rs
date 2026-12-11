@@ -189,8 +189,12 @@ fn layer_name(r: &ReadOutcome, i: usize) -> String {
 
 fn net_of(item: &CopperItem) -> Option<&String> {
     match item {
-        CopperItem::Track { net, .. } | CopperItem::TrackArc { net, .. } => net.as_ref(),
-        _ => None,
+        CopperItem::Track { net, .. }
+        | CopperItem::TrackArc { net, .. }
+        | CopperItem::Via { net, .. }
+        | CopperItem::Pad { net, .. }
+        | CopperItem::PolygonPad { net, .. }
+        | CopperItem::Region { net, .. } => net.as_ref(),
     }
 }
 
@@ -557,8 +561,7 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
 
     // Nets (named by the copper that carries them).
     let nets: Vec<&String> = board.copper.iter().filter_map(net_of).collect();
-    // A net that only a polygon pour carries has no copper item to name it: the model's
-    // Region holds no net.
+    // A saved polygon boundary has no computed fill, so it has no copper item.
     let pour_nets: Vec<&str> = list(e, &["polygons", "list"])
         .iter()
         .filter_map(|p| p.get("net").and_then(Value::as_str))
@@ -875,4 +878,30 @@ fn circular_cutouts_on_the_dimension_layer() {
         assert!(r.board.outline.cutouts.is_empty(), "{bad}");
         assert!(!r.notes.is_empty(), "{bad}");
     }
+}
+
+#[test]
+fn signal_geometry_and_contact_references_keep_their_net() {
+    let xml = include_str!("boards/fusion/f03-smd/f03-smd.brd");
+    let b = Eagle.read(xml.as_bytes()).unwrap().board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Track { net: Some(n), .. } if n == "SIG")));
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "SIG")));
+    // This saved fixture has no contactref; do not infer connectivity from proximity.
+    assert!(b.copper.iter().any(|c| matches!(c, CopperItem::Pad { net: None, .. })));
+    // Add one explicit contact to the same existing package, without changing geometry.
+    let xml = xml.replace(
+        "<signal name=\"SIG\">",
+        "<signal name=\"SIG\"><contactref element=\"R1\" pad=\"1\"/>",
+    );
+    let b = Eagle.read(xml.as_bytes()).unwrap().board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Pad { net: Some(n), owner: Some(o), .. } if n == "SIG" && o == "R1")));
 }

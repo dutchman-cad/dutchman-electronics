@@ -412,9 +412,9 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                 {
                     used = true;
                 }
-                if a.contains_key("net") {
+                if a.contains_key("net") && name != "Set" {
                     let n = dropped
-                        .entry("net assignments on pads/regions and electrical grouping".into())
+                        .entry("net assignments outside copper sets and electrical grouping".into())
                         .or_default();
                     *n = n.checked_add(1).ok_or_else(|| bad("count overflow"))?;
                 }

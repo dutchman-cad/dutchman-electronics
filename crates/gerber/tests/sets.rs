@@ -1485,3 +1485,23 @@ fn a_copper_region_carries_the_net_its_object_attribute_names() {
         .iter()
         .all(|(_, net)| matches!(net, None | Some("GND") | Some("SIG"))));
 }
+
+#[test]
+fn copper_draws_and_drills_keep_explicit_net_names() {
+    let out = read("kicad-all-features", "k10-all-features-job.gbrjob");
+    assert!(out
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::PolygonPad { net: Some(n), .. } if n == "GND")));
+    assert!(out
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Region { net: Some(n), .. } if n == "SIG")));
+    assert!(out
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "GND" || n == "SIG")));
+}

@@ -51,7 +51,7 @@ pub(crate) struct Object {
     pub dark: bool,
     pub areas: Vec<Area>,
     pub path: Option<Path>,
-    /// The one net a region's `.N` (5.6.13) names; `None` for other objects and for a region
+    /// The one net an object's `.N` (5.6.13) names; `None` for an object
     /// whose `.N` is missing, empty, `N/C` or lists several names.
     pub net: Option<Arc<str>>,
 }
@@ -1139,7 +1139,7 @@ impl Reader {
             dark: self.dark,
             areas,
             path,
-            net: None,
+            net: self.region_net(),
         })
     }
 
@@ -1202,7 +1202,7 @@ impl Reader {
             dark: self.dark,
             areas,
             path: None,
-            net: None,
+            net: self.region_net(),
         })?;
         if let Some(pad) = pad {
             self.out.pads.push(pad);
@@ -1780,5 +1780,23 @@ mod tests {
         // A 1 x 1 square dragged 2 along x covers 3 x 1.
         let a = shape::contour_area(&f.objects[0].areas[0].outer);
         assert!((a - 3.0).abs() < 1e-9, "{a}");
+    }
+
+    #[test]
+    fn draws_and_flashes_keep_only_one_real_net_name() {
+        for (attribute, expected) in [
+            ("GND", Some("GND")),
+            ("SIG", Some("SIG")),
+            ("N/C", None),
+            ("", None),
+            ("GND,SIG", None),
+        ] {
+            let f = read_text(&format!(
+                "{HEAD}%ADD10C,0.5*%\nD10*\n%TO.N,{attribute}*%\n\
+                 X0Y0D02*\nX2000000Y0D01*\nX4000000Y0D03*\nM02*\n"
+            ));
+            assert_eq!(f.objects.len(), 2);
+            assert!(f.objects.iter().all(|o| o.net.as_deref() == expected));
+        }
     }
 }

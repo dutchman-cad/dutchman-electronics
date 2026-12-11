@@ -229,3 +229,19 @@ fn a_track_without_a_net_has_none() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(*net, None);
     Ok(())
 }
+
+#[test]
+fn pads_and_vias_keep_their_resolved_nets() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read("small-board.PcbDoc")?;
+    assert!(out
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Pad { net: Some(n), .. } if n == "GND")));
+    assert!(out
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "GND")));
+    Ok(())
+}

@@ -61,6 +61,7 @@ fn board(outer: Contour, cutouts: Vec<Contour>, copper: Vec<CopperItem>) -> Boar
 
 fn drill(x: f64, y: f64, diameter: f64) -> CopperItem {
     CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -79,6 +80,7 @@ fn drill(x: f64, y: f64, diameter: f64) -> CopperItem {
 
 fn via(x: f64, y: f64, diameter: f64, drill: f64) -> CopperItem {
     CopperItem::Via {
+        net: None,
         at: p(x, y),
         diameter,
         drill,
@@ -589,6 +591,7 @@ fn many_touching_and_coincident_drills() {
 #[test]
 fn drills_of_odd_shapes_and_places() {
     let hole = |h: Hole| CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -646,6 +649,7 @@ fn drills_of_odd_shapes_and_places() {
     // Blind and buried vias with spans that name no layer.
     for span in [(0, 0), (5, 1), (usize::MAX, 0), (0, usize::MAX), (3, 3)] {
         let item = CopperItem::Via {
+            net: None,
             at: p(5.0, 5.0),
             diameter: 1.0,
             drill: 0.5,

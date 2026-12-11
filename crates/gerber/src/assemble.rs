@@ -449,7 +449,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         );
     }
 
-    // Net names the copper files carry: connectivity the board model has no place for.
+    // Report the explicit net names retained on copper geometry.
     let nets: BTreeSet<&str> = by_role
         .values()
         .filter(|(role, _, _)| matches!(role, Role::Copper { .. }))
@@ -459,8 +459,8 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         notes.add(
             Severity::Info,
             format!(
-                "{} net name(s) on the copper layers (.N attributes): only a region's net is kept \
-                 (on its copper area); tracks and pads are read as shapes, without their net",
+                "{} net name(s) on the copper layers (.N attributes): one net per copper area or component pad is kept \
+                 from draws, flashes, and regions; missing, N/C, or multiple names are unspecified",
                 nets.len()
             ),
         );
@@ -837,6 +837,63 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         &mut notes,
     );
 
+    let mut net_checks = 0usize;
+    let mut net_limit = false;
+    for item in &mut board.copper {
+        let (at, net) = match item {
+            CopperItem::Via { at, net, .. } => (at, net),
+            CopperItem::PolygonPad {
+                at,
+                net,
+                shapes,
+                hole: Some(_),
+                ..
+            } if shapes.is_empty() => (at, net),
+            _ => continue,
+        };
+        if net.is_some() {
+            continue;
+        }
+        let mut found = None;
+        let mut ambiguous = false;
+        for (role, _, file) in by_role.values() {
+            if !matches!(role, Role::Copper { .. }) {
+                continue;
+            }
+            for object in file.objects.iter().filter(|o| o.dark && o.path.is_none()) {
+                net_checks = net_checks.saturating_add(1);
+                if net_checks > MAX_OVERLAP_CHECKS {
+                    net_limit = true;
+                    ambiguous = true;
+                    break;
+                }
+                if object
+                    .areas
+                    .iter()
+                    .any(|a| shape::touches(&Area::solid(a.outer.clone()), *at))
+                {
+                    match (found, object.net.as_deref()) {
+                        (None, Some(n)) => found = Some(n),
+                        (Some(a), Some(b)) if a == b => (),
+                        _ => ambiguous = true,
+                    }
+                }
+            }
+            if net_limit {
+                break;
+            }
+        }
+        if !ambiguous {
+            *net = found.map(str::to_string);
+        }
+        if net_limit {
+            break;
+        }
+    }
+    if net_limit {
+        notes.add(Severity::Dropped, "drill net matching exceeded its comparison limit; remaining drill net names left unspecified".into());
+    }
+
     let read_names: Vec<String> = by_role
         .values()
         .map(|(_, n, _)| n.to_string())
@@ -858,23 +915,21 @@ fn stem(name: &str) -> String {
     name.rsplit_once('.').map_or(name, |(s, _)| s).to_string()
 }
 
-/// The net of a copper area: the one net named by the `.N` of the dark regions that have a
-/// corner on the area. `None` when none does, or when regions of several nets do.
+/// The one net named by dark objects contributing a corner to this copper area.
+/// Missing names or contributions from different nets leave it unspecified.
 fn region_net(area: &Area, objects: &[Object]) -> Option<String> {
     let mut found: Option<&str> = None;
     for o in objects.iter().filter(|o| o.dark) {
-        let (Some(net), Some(Path::Region(c))) = (&o.net, &o.path) else {
-            continue;
-        };
-        let Some(corner) = c.segments.first().map(|s| shape::ends(s).0) else {
-            continue;
-        };
-        if !shape::touches(area, corner) {
+        let touches = o.areas.iter().any(|a| {
+            a.outer.segments.iter().any(|s| shape::touches(area, shape::ends(s).0))
+        });
+        if !touches {
             continue;
         }
+        let net = o.net.as_deref()?;
         match found {
-            Some(n) if n != &**net => return None,
-            _ => found = Some(&**net),
+            Some(n) if n != net => return None,
+            _ => found = Some(net),
         }
     }
     found.map(str::to_string)
@@ -1364,6 +1419,7 @@ fn holes(
                 // layer files. Keep automatic openings off: a tented blind via must not
                 // acquire an opening that the mask image never drew.
                 board.copper.push(CopperItem::Via {
+                    net: None,
                     at,
                     diameter: h.diameter,
                     drill: h.diameter,
@@ -1373,6 +1429,7 @@ fn holes(
                 });
             } else {
                 board.copper.push(CopperItem::PolygonPad {
+                    net: None,
                     inner: Vec::new(),
                     layer: drills_layer,
                     at,
