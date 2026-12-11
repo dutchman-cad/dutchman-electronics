@@ -5,12 +5,13 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 max=${1:-200000}
+corpus=${FUZZ_CORPUS_DIR:-"$here/corpus"}
 
 put() { # target file
-    mkdir -p "$here/corpus/$1"
+    mkdir -p "$corpus/$1"
     size=$(wc -c < "$2")
     [ "$size" -le "$max" ] || return 0
-    cp "$2" "$here/corpus/$1/$(basename "$2")"
+    cp "$2" "$corpus/$1/$(basename "$2")"
 }
 
 for f in "$root"/crates/altium-pcbdoc/tests/boards/*.PcbDoc; do
@@ -32,15 +33,15 @@ for f in "$root"/crates/tscircuit-json/tests/boards/*.json; do
 done
 
 # Fonts: the TrueType files we ship for the social images (all open-licensed).
-mkdir -p "$here/corpus/truetype_text"
+mkdir -p "$corpus/truetype_text"
 for f in "$root"/assets/social/fonts/*.ttf; do
-    [ -f "$f" ] && cp "$f" "$here/corpus/truetype_text/"
+    [ -f "$f" ] && cp "$f" "$corpus/truetype_text/"
 done
 
 # Gerber sets have a framing header; copying raw files would consume their first
 # bytes as names and lengths. Keep each fixture intact as the last (only) file.
 # Use a relative-path seed name so equal basenames in different sets do not collide.
-mkdir -p "$here/corpus/gerber_set"
+mkdir -p "$corpus/gerber_set"
 seed_gerber() {
     [ -f "$1" ] || return 0
     case "$1" in
@@ -56,10 +57,13 @@ seed_gerber() {
         printf '%b' "\\$(printf '%03o' "${#name}")"
         printf '%s' "$name"
         cat "$1"
-    } > "$here/corpus/gerber_set/$key"
+    } > "$corpus/gerber_set/$key"
 }
 for f in "$root"/crates/gerber/tests/boards/* \
          "$root"/crates/gerber/tests/boards/*/* \
          "$root"/crates/gerber/tests/boards/*/*/*; do
     seed_gerber "$f"
 done
+
+# Recursive Eagle and IPC-2581 files, and complete ODB++ jobs and archives.
+python3 "$here/seed_readers.py" "$root" "$corpus" "$max"

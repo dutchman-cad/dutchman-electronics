@@ -326,6 +326,24 @@ fn with_tree<T>(
     .map(Some)
 }
 
+/// Reads an archived job without touching the file system.
+pub(crate) fn read_archive(bytes: &[u8]) -> Result<Option<board_model::ReadOutcome>, String> {
+    if bytes.len() > MAX_INPUT_BYTES {
+        return Err(format!("archive is larger than {MAX_INPUT_BYTES} bytes"));
+    }
+    let Some((archive, prefix)) = archive_job(bytes, odbpp::MAX_FEATURE_BYTES)? else {
+        return Ok(None);
+    };
+    let tree = ArchiveTree {
+        archive: &archive,
+        prefix,
+    };
+    read_job(&tree, Path::new("archive"))?
+        .read(&tree)
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+
 /// The board of the ODB++ job a path holds (a folder, a ZIP or a tar); `Ok(None)` when it holds none.
 pub(crate) fn read(path: &Path) -> Result<Option<board_model::ReadOutcome>, String> {
     with_tree(path, |tree| {
@@ -342,6 +360,30 @@ mod tests {
 
     const INFO: &[u8] = b"UNITS=MM\nODB_VERSION_MAJOR=8\nODB_VERSION_MINOR=1\n";
     const MATRIX: &[u8] = b"STEP {\nCOL=1\nNAME=PCB\n}\nLAYER {\nROW=1\nCONTEXT=BOARD\nTYPE=SIGNAL\nNAME=F.CU\nPOLARITY=POSITIVE\n}\n";
+
+    #[test]
+    fn public_archive_reader_reads_tar_and_gzip_without_files() -> Result<(), String> {
+        let profile =
+            include_bytes!("../../odbpp/tests/boards/k10-empty-outline/steps/pcb/profile");
+        for prefix in ["", "job/"] {
+            let tar = crate::tar::tests::tar(&[
+                (&format!("{prefix}misc/info"), INFO, b'0'),
+                (&format!("{prefix}matrix/matrix"), MATRIX, b'0'),
+                (&format!("{prefix}steps/pcb/profile"), profile, b'0'),
+            ]);
+            for bytes in [tar.clone(), crate::tar::tests::gzip(&tar)] {
+                let outcome = crate::read_odbpp_archive(&bytes)?.ok_or("no job")?;
+                assert!(
+                    (odbpp::signed_area(&outcome.board.outline.outer).abs() - 1500.0).abs() < 0.001
+                );
+            }
+        }
+        assert!(crate::read_odbpp_archive(b"not an archive")?.is_none());
+        let mut damaged = crate::tar::tests::gzip(&job_tar(""));
+        damaged.pop();
+        assert!(crate::read_odbpp_archive(&damaged).is_err());
+        Ok(())
+    }
 
     fn job_zip(prefix: &str) -> Vec<u8> {
         zip(&[
