@@ -468,17 +468,41 @@ fn signed_area(points: &[Point]) -> f64 {
     a / 2.0
 }
 
-/// Whether `p` lies in the area or on its outer edge (within 1e-6 mm), and not strictly inside
-/// one of its holes.
-pub(crate) fn touches(a: &Area, p: Point) -> bool {
-    let outer = flatten(&a.outer);
-    if !(inside(&outer, p) || near_edge(&outer, p)) {
-        return false;
+/// An area's rings flattened once for repeated point tests.
+pub(crate) struct FlattenedArea {
+    outer: Vec<Point>,
+    holes: Vec<Vec<Point>>,
+    bounds: Option<Bounds>,
+}
+
+impl FlattenedArea {
+    pub(crate) fn new(area: &Area) -> Self {
+        Self {
+            outer: flatten(&area.outer),
+            holes: area.holes.iter().map(flatten).collect(),
+            bounds: area.bounds(),
+        }
     }
-    !a.holes.iter().any(|h| {
-        let ring = flatten(h);
-        inside(&ring, p) && !near_edge(&ring, p)
-    })
+
+    /// Whether `p` lies in the area or on its outer edge (within 1e-6 mm), and not strictly
+    /// inside one of its holes.
+    pub(crate) fn touches(&self, p: Point) -> bool {
+        if self.bounds.is_some_and(|b| {
+            p.x < b.min.x - 1e-6
+                || p.x > b.max.x + 1e-6
+                || p.y < b.min.y - 1e-6
+                || p.y > b.max.y + 1e-6
+        }) {
+            return false;
+        }
+        if !(inside(&self.outer, p) || near_edge(&self.outer, p)) {
+            return false;
+        }
+        !self
+            .holes
+            .iter()
+            .any(|ring| inside(ring, p) && !near_edge(ring, p))
+    }
 }
 
 /// The edges of a closed ring of points, the last point joined to the first.
@@ -616,6 +640,40 @@ mod tests {
 
     fn near(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-6
+    }
+
+    #[test]
+    fn cached_point_tests_match_the_original_ring_tests() {
+        // Original hand-written CC0 geometry, in mm: a 10 mm square or a radius-5
+        // circle, each with a centered 2 mm square hole.
+        for outer in [rectangle(pt(0.0, 0.0), 10.0, 10.0), circle(pt(0.0, 0.0), 5.0)] {
+            let area = Area {
+                outer,
+                holes: vec![rectangle(pt(0.0, 0.0), 2.0, 2.0)],
+            };
+            let cached = FlattenedArea::new(&area);
+            for p in [
+                pt(5.0, 0.0),
+                pt(5.0 + 0.5e-6, 0.0),
+                pt(5.0 + 2e-6, 0.0),
+                pt(-5.0, 0.0),
+                pt(0.0, 5.0),
+                pt(0.0, -5.0),
+                pt(0.0, 0.0),
+                pt(1.0, 0.0),
+                pt(1.0 - 0.5e-6, 0.0),
+                pt(3.0, 0.0),
+                pt(100.0, 0.0),
+            ] {
+                let outer = flatten(&area.outer);
+                let original = (inside(&outer, p) || near_edge(&outer, p))
+                    && !area.holes.iter().any(|h| {
+                        let ring = flatten(h);
+                        inside(&ring, p) && !near_edge(&ring, p)
+                    });
+                assert_eq!(cached.touches(p), original, "{p:?}");
+            }
+        }
     }
 
     #[test]
