@@ -8,7 +8,7 @@ fn xml(body: &str) -> String {
 #[test]
 fn tracks_and_omissions() {
     let s = xml(
-        r#"<signals><signal name="GND"><wire x1="0" y1="0" x2="2" y2="0" width="0.2" layer="1"/><wire x1="0" y1="0" x2="2" y2="0" width="0.3" layer="16" curve="-180"/><wire layer="2"/><polygon layer="1"><vertex x="0" y="0"/></polygon></signal></signals>"#,
+        r#"<signals><signal name="GND"><wire x1="0" y1="0" x2="2" y2="0" width="0.2" layer="1"/><wire x1="0" y1="0" x2="2" y2="0" width="0.3" layer="16" curve="-180"/><wire layer="2"/></signal></signals>"#,
     );
     let r = Eagle.read(s.as_bytes()).unwrap();
     assert_eq!(r.board.copper.len(), 2);
@@ -20,10 +20,6 @@ fn tracks_and_omissions() {
         r.board.copper[1],
         CopperItem::TrackArc { radius: 1.0, .. }
     ));
-    assert!(r
-        .notes
-        .iter()
-        .any(|n| n.message.contains("unresolved polygon")));
     assert!(r
         .notes
         .iter()
@@ -284,14 +280,205 @@ fn the_pour_of_a_fusion_board_names_its_net() {
     ))
     .unwrap();
     let r = Eagle.read(&bytes).unwrap();
-    // The saved boundary is not a computed fill, so no region is drawn; the note keeps the net.
-    assert!(!r
+    let (contour, holes) = r
         .board
         .copper
         .iter()
-        .any(|c| matches!(c, CopperItem::Region { .. })));
-    assert!(r.notes.iter().any(
-        |n| n.message.contains("1 unresolved polygon pours on layer 1")
-            && n.message.ends_with("(net GND)")
-    ));
+        .find_map(|c| match c {
+            CopperItem::Region {
+                layer: 0,
+                contour,
+                holes,
+                net: Some(net),
+            } if net == "GND" => Some((contour, holes)),
+            _ => None,
+        })
+        .expect("computed GND pour");
+    let area = |c: &board_model::Contour| {
+        c.segments
+            .iter()
+            .map(|s| match s {
+                board_model::Segment::Line { from, to } => (from.x * to.y - to.x * from.y) / 2.0,
+                _ => panic!("computed rings are linear"),
+            })
+            .sum::<f64>()
+            .abs()
+    };
+    // f06 STEP solid #132, planar face #6445, edge loop #1091: centimeters
+    // converted to mm, then the shoelace area of its 20 straight edges.
+    let reference = 119.99061173813615;
+    let got = area(contour) - holes.iter().map(area).sum::<f64>();
+    assert!((got - reference).abs() / reference < 0.01, "area {got}");
+    let points: Vec<_> = contour
+        .segments
+        .iter()
+        .filter_map(|s| match s {
+            board_model::Segment::Line { from, .. } => Some(*from),
+            _ => None,
+        })
+        .collect();
+    for (got, want) in [
+        (
+            points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min),
+            28.0,
+        ),
+        (
+            points.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max),
+            40.0,
+        ),
+        (
+            points.iter().map(|p| p.y).fold(f64::INFINITY, f64::min),
+            16.0,
+        ),
+        (
+            points.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max),
+            26.0,
+        ),
+    ] {
+        assert!((got - want).abs() <= 0.001);
+    }
+    assert!(!r
+        .notes
+        .iter()
+        .any(|n| n.message.contains("unresolved polygon")));
+}
+
+// Inline boards are original synthetic XML; only the polygon's stated dimensions vary.
+fn pour_board(attributes: &str, extra: &str) -> String {
+    xml(&format!(
+        r#"<signals><signal name="GND"><polygon width="0.2" layer="1" {attributes}><vertex x="0" y="0"/><vertex x="10" y="0"/><vertex x="10" y="10"/><vertex x="0" y="10"/></polygon></signal>{extra}</signals>"#
+    ))
+}
+fn pour_area(r: &board_model::ReadOutcome) -> f64 {
+    let area = |c: &board_model::Contour| {
+        c.segments
+            .iter()
+            .map(|s| match s {
+                board_model::Segment::Line { from, to } => (from.x * to.y - to.x * from.y) / 2.0,
+                _ => panic!("linear result expected"),
+            })
+            .sum::<f64>()
+            .abs()
+    };
+    r.board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Region { contour, holes, .. } => {
+                Some(area(contour) - holes.iter().map(area).sum::<f64>())
+            }
+            _ => None,
+        })
+        .sum()
+}
+#[test]
+fn pours_clear_other_nets_and_keep_layers_separate() {
+    let clear = Eagle
+        .read(pour_board("thermals=\"no\"", "").as_bytes())
+        .unwrap();
+    assert!((pour_area(&clear) - 104.0314).abs() < 0.01);
+    let wire = |layer| {
+        format!(
+            r#"<signal name="SIG"><wire x1="5" y1="-1" x2="5" y2="11" width="1" layer="{layer}"/></signal>"#
+        )
+    };
+    let top = Eagle
+        .read(pour_board("isolate=\"0.5\"", &wire(1)).as_bytes())
+        .unwrap();
+    let bottom = Eagle
+        .read(pour_board("isolate=\"0.5\"", &wire(16)).as_bytes())
+        .unwrap();
+    assert!((pour_area(&clear) - pour_area(&top) - 20.4).abs() < 0.01);
+    assert!((pour_area(&clear) - pour_area(&bottom)).abs() < 0.001);
+}
+#[test]
+fn orphan_and_hatch_choices_are_reported() {
+    let empty = Eagle
+        .read(pour_board("orphans=\"no\"", "").as_bytes())
+        .unwrap();
+    assert_eq!(pour_area(&empty), 0.0);
+    assert!(empty
+        .notes
+        .iter()
+        .any(|n| n.message.contains("unconnected islands")));
+    let hatch = Eagle
+        .read(pour_board("pour=\"hatch\" spacing=\"1\" thermals=\"yes\"", "").as_bytes())
+        .unwrap();
+    assert!(pour_area(&hatch) > 100.0);
+    assert!(hatch
+        .notes
+        .iter()
+        .any(|n| n.message.contains("hatch rendered solid")));
+    assert!(hatch
+        .notes
+        .iter()
+        .any(|n| n.message.contains("thermal reliefs were not drawn")));
+}
+#[test]
+fn invalid_polygon_is_an_error() {
+    let s = pour_board("rank=\"255\"", "");
+    assert!(Eagle.read(s.as_bytes()).is_err());
+}
+
+#[test]
+fn ranked_polygons_and_same_net_pad_connections() {
+    let high = r#"<signal name="SIG"><polygon width="0" layer="1" rank="1" thermals="no"><vertex x="4" y="-1"/><vertex x="6" y="-1"/><vertex x="6" y="11"/><vertex x="4" y="11"/></polygon></signal>"#;
+    let r = Eagle
+        .read(pour_board("rank=\"2\" isolate=\"0.5\"", high).as_bytes())
+        .unwrap();
+    let ground: Vec<_> = r
+        .board
+        .copper
+        .iter()
+        .filter(|c| matches!(c,CopperItem::Region {net:Some(n),..} if n=="GND"))
+        .collect();
+    assert_eq!(ground.len(), 2);
+    let pad = r#"<libraries><library name="L"><packages><package name="P"><smd name="1" x="0" y="0" dx="1" dy="1" layer="1"/></package></packages></library></libraries><elements><element name="U1" library="L" package="P" x="5" y="5"/></elements>"#;
+    let s = pour_board("orphans=\"no\" thermals=\"no\"", "")
+        .replace("<signals>", &format!("{pad}<signals>"))
+        .replace(
+            "<signal name=\"GND\">",
+            "<signal name=\"GND\"><contactref element=\"U1\" pad=\"1\"/>",
+        );
+    let connected = Eagle.read(s.as_bytes()).unwrap();
+    assert!(pour_area(&connected) > 104.0);
+    assert!(!connected
+        .notes
+        .iter()
+        .any(|n| n.message.contains("thermal reliefs")));
+}
+#[test]
+fn curved_polygon_and_rule_clearance() {
+    let curved = xml(
+        r#"<signals><signal name="GND"><polygon width="0.2" layer="1"><vertex x="0" y="0" curve="90"/><vertex x="10" y="10"/><vertex x="0" y="10"/></polygon></signal></signals>"#,
+    );
+    let r = Eagle.read(curved.as_bytes()).unwrap();
+    assert!(pour_area(&r) > 20.0);
+    let wire =
+        r#"<signal name="SIG"><wire x1="5" y1="-1" x2="5" y2="11" width="1" layer="1"/></signal>"#;
+    let s = pour_board("isolate=\"0.1\"", wire);
+    let no_rule = Eagle.read(s.as_bytes()).unwrap();
+    let s = s.replace(
+        "<board>",
+        "<board><designrules><param name=\"mdWireWire\" value=\"1mm\"/></designrules>",
+    );
+    let with_rule = Eagle.read(s.as_bytes()).unwrap();
+    assert!((pour_area(&no_rule) - pour_area(&with_rule) - 18.36).abs() < 0.01);
+}
+
+#[test]
+fn same_net_via_keeps_an_island_but_other_net_via_clears_it() {
+    let via = r#"<via x="5" y="5" drill="0.3" diameter="1" extent="1-16"/>"#;
+    let same = pour_board("orphans=\"no\" thermals=\"no\"", "").replace(
+        "<signal name=\"GND\">",
+        &format!("<signal name=\"GND\">{via}"),
+    );
+    let r = Eagle.read(same.as_bytes()).unwrap();
+    assert!(pour_area(&r) > 104.0);
+    let other = pour_board(
+        "isolate=\"0.5\" thermals=\"no\"",
+        &format!("<signal name=\"SIG\">{via}</signal>"),
+    );
+    let r = Eagle.read(other.as_bytes()).unwrap();
+    assert!((pour_area(&r) - (104.0314 - std::f64::consts::PI)).abs() < 0.03);
 }
