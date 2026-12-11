@@ -625,7 +625,11 @@ impl CopperLayers {
     /// The net of a record whose body holds the net index at bytes 3..5: `Ok(None)` for no net,
     /// `Err(())` for a net index with no name in `/Nets6/Data`.
     fn net(&self, body: &[u8]) -> Result<Option<String>, ()> {
-        match read_u16(body, 3) {
+        self.net_index(read_u16(body, 3))
+    }
+
+    fn net_index(&self, index: Option<u16>) -> Result<Option<String>, ()> {
+        match index {
             None | Some(NO_NET) => Ok(None),
             Some(i) => self.nets.get(usize::from(i)).cloned().map(Some).ok_or(()),
         }
@@ -666,7 +670,7 @@ impl CopperLayers {
 struct Skipped {
     /// Items on layers that are neither copper nor overlay, by layer name.
     off_copper: std::collections::BTreeMap<String, usize>,
-    /// Items that belong to a net the board model has no place for (pads, vias, fills).
+    /// Items whose net cannot be kept (pads, vias, and fills read as artwork).
     with_net: usize,
     /// Items whose net index has no name in `/Nets6/Data`.
     unnamed_net: usize,
@@ -1465,9 +1469,10 @@ pub(crate) fn fills(
             skipped.bad_angle += 1;
             continue;
         };
-        if read_u16(body, 3) != Some(NO_NET) {
-            skipped.with_net += 1;
-        }
+        let net = layers.net(body).unwrap_or_else(|()| {
+            skipped.unnamed_net += 1;
+            None
+        });
         if skipped.keepout(layers, layer_number, body) || skipped.on_plane(layers, layer_number) {
             continue;
         }
@@ -1481,6 +1486,9 @@ pub(crate) fn fills(
             y: center.y + (p.x - center.x) * sin + (p.y - center.y) * cos,
         };
         let corners = [a, Point { x: b.x, y: a.y }, b, Point { x: a.x, y: b.y }].map(turn);
+        if layers.copper_index(layer_number).is_none() {
+            skipped.with_net += usize::from(net.is_some());
+        }
         if let Some(side) = layers.mask_side(layer_number) {
             mask_openings.push(board_model::MaskOpening {
                 side,
@@ -1510,7 +1518,7 @@ pub(crate) fn fills(
             layer,
             contour: closed(&corners),
             holes: Vec::new(),
-            net: None,
+            net,
         });
     }
     skipped.into_notes("fill(s)", notes);
@@ -1523,6 +1531,7 @@ pub(crate) fn fills(
 pub(crate) fn regions(
     others: &[OtherRegion],
     used_by_pads: &std::collections::BTreeSet<usize>,
+    polygons: &[crate::board::Properties],
     layers: &mut CopperLayers,
     graphics: &mut Vec<Graphic>,
     mask_openings: &mut Vec<board_model::MaskOpening>,
@@ -1530,6 +1539,7 @@ pub(crate) fn regions(
 ) -> Vec<CopperItem> {
     let mut items = Vec::new();
     let mut poured = 0usize;
+    let mut unresolved_nets = 0usize;
     let mut not_copper: std::collections::BTreeMap<String, usize> = Default::default();
     let mut on_paste = std::collections::BTreeMap::<String, usize>::new();
     let (mut keepout_layer, mut keepouts) = (0usize, std::collections::BTreeMap::new());
@@ -1552,11 +1562,25 @@ pub(crate) fn regions(
                 if region.poured {
                     poured += 1;
                 }
+                let net = if region.net_index.is_some() {
+                    layers.net_index(region.net_index)
+                } else if let Some(index) = region.polygon_index {
+                    polygons
+                        .get(usize::from(index))
+                        .ok_or(())
+                        .and_then(|record| polygon_net(record, layers))
+                } else {
+                    Ok(None)
+                }
+                .unwrap_or_else(|()| {
+                    unresolved_nets += 1;
+                    None
+                });
                 items.push(CopperItem::Region {
                     layer,
                     contour: region.contour.clone(),
                     holes: region.holes.clone(),
-                    net: None,
+                    net,
                 });
             }
             (None, Some("0"))
@@ -1610,6 +1634,15 @@ pub(crate) fn regions(
             message: format!("{count} {what} not read yet"),
         });
     }
+    if unresolved_nets > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{unresolved_nets} region(s) have a net or polygon reference that could not be \
+                 resolved; read without a net"
+            ),
+        });
+    }
     keepout_notes("region(s)", keepout_layer, keepouts, notes);
     // `paste`: a solid region on Top Paste is an opening in the paste stencil.
     for (layer, count) in on_paste {
@@ -1621,6 +1654,23 @@ pub(crate) fn regions(
         });
     }
     items
+}
+
+/// Resolves a polygon's documented `NET` index, distinguishing no net from a broken reference.
+pub(crate) fn polygon_net(
+    record: &Properties,
+    layers: &CopperLayers,
+) -> Result<Option<String>, ()> {
+    match record.get("NET") {
+        None => Ok(None),
+        Some(value) => value
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .and_then(|index| layers.net_name(index))
+            .map(|name| Some(name.to_string()))
+            .ok_or(()),
+    }
 }
 
 /// Whether a layer is one of the paste layers, by its name (`Top Paste`, `Bottom Paste`).

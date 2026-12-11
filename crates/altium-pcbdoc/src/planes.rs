@@ -367,15 +367,19 @@ pub(crate) fn read(
             unreadable += 1;
             continue;
         };
-        let net = record
-            .get("NET")
-            .and_then(|n| n.trim().parse::<usize>().ok())
-            .and_then(|n| layers.net_name(n));
+        let net = crate::copper::polygon_net(&record, layers).unwrap_or_else(|()| {
+            notes.push(Note {
+                severity: Severity::Dropped,
+                message: "a split-plane region names a net that /Nets6/Data does not have; read without a net"
+                    .into(),
+            });
+            None
+        });
         let edge = flatten(&contour);
         let mut holes = Vec::new();
         for drill in drills {
             let inside = contains(&edge, drill.at);
-            let own = inside && net.is_some() && drill.net.as_deref() == net;
+            let own = inside && net.is_some() && drill.net.as_deref() == net.as_deref();
             let connect = if own {
                 rules.connect_for(&drill.of)
             } else {
@@ -421,7 +425,7 @@ pub(crate) fn read(
             layer,
             contour,
             holes,
-            net: None,
+            net,
         });
     }
     if !rounded.is_empty() {

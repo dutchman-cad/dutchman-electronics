@@ -228,3 +228,20 @@ fn a_four_layer_board_without_planes_has_none() -> Result<(), Box<dyn std::error
     assert!(out.board.layers.iter().all(|l| l.kind != LayerKind::Plane));
     Ok(())
 }
+
+#[test]
+fn split_planes_keep_named_and_absent_nets() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read("four-layer-planes.PcbDoc")?;
+    let mut nets: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|item| match item {
+            CopperItem::Region { net, .. } => Some(net.as_deref()),
+            _ => None,
+        })
+        .collect();
+    nets.sort();
+    assert_eq!(nets, vec![None, Some("GND"), Some("VCC")]);
+    Ok(())
+}

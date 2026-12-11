@@ -669,3 +669,100 @@ fn pad_shapes_has_rounded_rectangles_and_octagons() -> Result<(), Box<dyn std::e
     assert!(warnings.is_empty(), "{warnings:?}");
     Ok(())
 }
+
+/// Expected nets come from tests/boards/README.txt, including the no-net second batch.
+#[test]
+fn regions_keep_direct_and_polygon_nets() -> Result<(), Box<dyn std::error::Error>> {
+    for (name, count, expected) in [
+        ("teardrops.PcbDoc", 7, Some("SIG")),
+        ("small-board.PcbDoc", 2, Some("GND")),
+        ("pour-modes.PcbDoc", 1, Some("GND")),
+        ("one-region.PcbDoc", 1, None),
+        ("one-fill.PcbDoc", 1, None),
+        ("one-pour.PcbDoc", 1, None),
+    ] {
+        let out = read(name)?;
+        let nets: Vec<_> = out
+            .board
+            .copper
+            .iter()
+            .filter_map(|item| match item {
+                CopperItem::Region { net, .. } => Some(net.as_deref()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(nets, vec![expected; count], "{name}");
+    }
+    Ok(())
+}
+
+/// Change only the documented reference bytes in memory; the original board stays untouched.
+#[test]
+fn regions_report_broken_net_and_polygon_references() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::{Cursor, Read, Write};
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/boards/one-region.PcbDoc");
+    let original = std::fs::read(path)?;
+    for offset in [3, 5] {
+        let mut file = cfb::CompoundFile::open(Cursor::new(original.clone()))?;
+        let mut data = Vec::new();
+        file.open_stream("/Regions6/Data")?.read_to_end(&mut data)?;
+        // The body follows a type byte and a four-byte length.
+        data[5 + offset..7 + offset].copy_from_slice(&42u16.to_le_bytes());
+        file.create_stream("/Regions6/Data")?.write_all(&data)?;
+        file.flush()?;
+        let out = Altium.read(&file.into_inner().into_inner())?;
+        assert!(matches!(
+            out.board.copper.as_slice(),
+            [CopperItem::Region { net: None, .. }]
+        ));
+        assert!(out.notes.iter().any(|note| {
+            note.severity == board_model::Severity::Dropped
+                && note.message.contains("read without a net")
+        }));
+    }
+    Ok(())
+}
+
+/// Fills use the already documented net field. Exercise a named net and a missing name.
+#[test]
+fn fills_keep_resolved_nets_and_report_missing_names() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::{Cursor, Read, Write};
+
+    let boards = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boards");
+    let original = std::fs::read(boards.join("one-fill.PcbDoc"))?;
+    let named_bytes = std::fs::read(boards.join("one-net.PcbDoc"))?;
+    let mut named = cfb::CompoundFile::open(Cursor::new(named_bytes))?;
+    let mut nets = Vec::new();
+    named.open_stream("/Nets6/Data")?.read_to_end(&mut nets)?;
+    for (index, expected) in [(0u16, Some("GND")), (42, None)] {
+        let mut file = cfb::CompoundFile::open(Cursor::new(original.clone()))?;
+        if !file.is_storage("/Nets6") {
+            file.create_storage("/Nets6")?;
+        }
+        file.create_stream("/Nets6/Data")?.write_all(&nets)?;
+        let mut fill = Vec::new();
+        file.open_stream("/Fills6/Data")?.read_to_end(&mut fill)?;
+        fill[8..10].copy_from_slice(&index.to_le_bytes());
+        file.create_stream("/Fills6/Data")?.write_all(&fill)?;
+        file.flush()?;
+        let out = Altium.read(&file.into_inner().into_inner())?;
+        let [CopperItem::Region { net, .. }] = out.board.copper.as_slice() else {
+            panic!("expected one fill");
+        };
+        assert_eq!(net.as_deref(), expected);
+        assert_eq!(
+            out.notes.iter().any(|note| {
+                note.severity == board_model::Severity::Dropped
+                    && note.message.contains("read without a net")
+            }),
+            expected.is_none()
+        );
+        assert!(!out
+            .notes
+            .iter()
+            .any(|note| note.message.contains("the board model keeps no net for them")));
+    }
+    Ok(())
+}
