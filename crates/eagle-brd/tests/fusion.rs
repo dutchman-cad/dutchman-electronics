@@ -893,7 +893,10 @@ fn signal_geometry_and_contact_references_keep_their_net() {
         .iter()
         .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "SIG")));
     // This saved fixture has no contactref; do not infer connectivity from proximity.
-    assert!(b.copper.iter().any(|c| matches!(c, CopperItem::Pad { net: None, .. })));
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Pad { net: None, .. })));
     // Add one explicit contact to the same existing package, without changing geometry.
     let xml = xml.replace(
         "<signal name=\"SIG\">",

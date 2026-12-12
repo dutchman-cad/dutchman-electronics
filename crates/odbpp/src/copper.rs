@@ -745,7 +745,9 @@ pub(super) fn read(
         symbols.extend(layer.symbols);
         via_pads.total = via_pads.total.saturating_add(layer.counts.vias);
         for (feature, at, d) in layer.via_pads {
-            via_pads.round.push((index, at, d, nets.of(&folder, feature)));
+            via_pads
+                .round
+                .push((index, at, d, nets.of(&folder, feature)));
         }
         unmarked = unmarked.saturating_add(layer.unmarked);
     }
