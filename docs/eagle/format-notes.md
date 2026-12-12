@@ -314,7 +314,7 @@ copper. Evidence for the edge rule is our original CC0
 solid #132 spans (28, 16) through (40, 26). Its planar face #6445, edge loop
 #1091, has 20 straight edges and area **119.99061173813615 mm²** after converting
 centimeters to millimeters. Neither README.txt nor expected.json supplies a
-pour area. The regression test uses this STEP area with a 1% tolerance and
+pour area. The regression test uses this STEP area with a 0.5% tolerance and
 also checks the bounding box within 0.001 mm.
 
 Attribute handling and the limits of this reconstruction:
@@ -337,12 +337,15 @@ Attribute handling and the limits of this reconstruction:
   is treated as an obstacle.
 - `pour` and `spacing`: f06 saves `pour="solid"` and `spacing="1.27"`.
   Solid is implemented; a requested hatch is rendered solid with a Warning
-  explaining that its spacing was not drawn. Other pour styles are omitted
+  identifying the missing grid orientation and origin evidence. The spacing
+  attribute alone does not settle those choices. Other pour styles are omitted
   with a Dropped note.
 - `thermals`: f06 saves `thermals="yes"` and `slThermalIsolate`, but does not
-  establish complete spoke geometry. We connect same-net pads and vias
-  solidly and warn that thermal reliefs were not drawn. `thermals="no"`
-  requests solid connections and needs no such warning.
+  establish any spoke geometry (see the fixture audit below). We connect
+  same-net pads and vias solidly and warn only when such a shape intersects
+  the final fill. Tracks alone, remote contacts, and contacts removed by
+  clipping or clearance subtraction do not trigger that warning.
+  `thermals="no"` requests solid connections and needs no such warning.
 - `rank` and `orphans` are absent in f06. The reconstruction policy requested
   for this reader uses smaller ranks first (1–6, absent rank treated as 1),
   subtracts only strictly higher-priority other-net polygons, and drops
@@ -362,3 +365,36 @@ Limits are 256 pours, 20,000 object visits across pours, 100,000 vertices per
 intermediate result, and 10,000 samples per arc, in addition to the XML limits.
 Exceeding a limit or a failed geometry operation returns ReadError. Computed
 regions retain the signal name and no longer receive the unresolved-pour note.
+
+### Thermal and hatch evidence audit
+
+We audited the saved XML in all six original CC0 Fusion boards and measured
+f06's STEP copper face. Only f06 contains a signal polygon; f01–f05
+contain none. All six save zero signal contactrefs. In f06 the GND signal
+contains only the solid polygon, from (28.1, 16.1) to (39.9, 25.9), with
+width 0.2, spacing 1.27, isolate 0.5, and thermals="yes". Its only via is
+on SIG at (24, 12); every placed pad is outside the polygon. Thus neither
+f06 nor the other five boards contains a pad/via relief in a pour.
+
+The STEP measurement is reproducible from f06 solid #132, shell #6645,
+face #6445: its only bound is #707, referencing loop #1091. That loop has
+20 oriented LINE edges (#5341–#5360); follow each EDGE_CURVE's endpoint
+VERTEX_POINT to its CARTESIAN_POINT, reversing for a false orientation.
+The shoelace sum, after multiplying centimeter coordinates by ten, gives
+119.99061173813615 mm². Bounds are X 28–40, Y 16–26, at Z 0.035 mm.
+There are no inner face bounds and no relief slots in the outer boundary.
+The 20 edges describe only the rectangle and its faceted rounded corners.
+The regression checks this area within 0.5%, bounds within 0.001 mm, no
+holes, and no thermal fallback warning for this unconnected pour.
+
+These boards cannot establish spoke count, width, orientation, thermal
+isolation behavior, or differences between pad and via reliefs. The saved
+slThermalIsolate value does not supply those missing observations. No board
+in this comparison requests hatch, so grid orientation, origin, and the
+relationship between spacing and line pitch also remain unmeasured. We keep
+the solid fallback for both features, as required when a fact is missing;
+we do not infer a grid or spokes from another program's convention.
+Synthetic XML tests check fallback disclosure and contact detection only;
+they are not independent evidence of Eagle's rendered geometry. A measured
+Fusion export with a connected pad/via and a hatch variant is needed before
+these fallbacks can be replaced.

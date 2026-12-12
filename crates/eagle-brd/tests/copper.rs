@@ -273,7 +273,7 @@ fn a_zero_length_track_is_a_dot_and_a_zero_length_arc_is_noted() {
 }
 
 #[test]
-fn the_pour_of_a_fusion_board_names_its_net() {
+fn fusion_pour_matches_step_area_and_bounds_without_thermal_contacts() {
     let bytes = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/boards/fusion/f06-polygon/f06-polygon.brd"
@@ -308,7 +308,7 @@ fn the_pour_of_a_fusion_board_names_its_net() {
     // converted to mm, then the shoelace area of its 20 straight edges.
     let reference = 119.99061173813615;
     let got = area(contour) - holes.iter().map(area).sum::<f64>();
-    assert!((got - reference).abs() / reference < 0.01, "area {got}");
+    assert!((got - reference).abs() / reference < 0.005, "area {got}");
     let points: Vec<_> = contour
         .segments
         .iter()
@@ -337,6 +337,11 @@ fn the_pour_of_a_fusion_board_names_its_net() {
     ] {
         assert!((got - want).abs() <= 0.001);
     }
+    assert!(holes.is_empty());
+    assert!(!r
+        .notes
+        .iter()
+        .any(|n| n.message.contains("thermal reliefs")));
     assert!(!r
         .notes
         .iter()
@@ -409,7 +414,11 @@ fn orphan_and_hatch_choices_are_reported() {
         .notes
         .iter()
         .any(|n| n.message.contains("hatch rendered solid")));
-    assert!(hatch
+    let solid = Eagle
+        .read(pour_board("thermals=\"yes\"", "").as_bytes())
+        .unwrap();
+    assert!((pour_area(&hatch) - pour_area(&solid)).abs() < 0.001);
+    assert!(!hatch
         .notes
         .iter()
         .any(|n| n.message.contains("thermal reliefs were not drawn")));
@@ -446,6 +455,14 @@ fn ranked_polygons_and_same_net_pad_connections() {
         .notes
         .iter()
         .any(|n| n.message.contains("thermal reliefs")));
+    let with_thermals = Eagle
+        .read(s.replace("thermals=\"no\"", "thermals=\"yes\"").as_bytes())
+        .unwrap();
+    assert!((pour_area(&connected) - pour_area(&with_thermals)).abs() < 0.001);
+    assert!(with_thermals
+        .notes
+        .iter()
+        .any(|n| n.message.contains("thermal reliefs were not drawn")));
 }
 #[test]
 fn curved_polygon_and_rule_clearance() {
@@ -481,4 +498,39 @@ fn same_net_via_keeps_an_island_but_other_net_via_clears_it() {
     );
     let r = Eagle.read(other.as_bytes()).unwrap();
     assert!((pour_area(&r) - (104.0314 - std::f64::consts::PI)).abs() < 0.03);
+}
+
+#[test]
+fn thermal_fallback_requires_a_same_net_contact_in_the_final_fill() {
+    let via = r#"<via x="5" y="5" drill="0.3" diameter="1" extent="1-16"/>"#;
+    let wire = r#"<wire x1="1" y1="5" x2="9" y2="5" width="0.2" layer="1"/>"#;
+    for (contact, expected) in [
+        (via.to_string(), true),
+        (via.replace("x=\"5\"", "x=\"20\""), false),
+        (wire.to_string(), false),
+    ] {
+        let s = pour_board("thermals=\"yes\"", "").replace(
+            "<signal name=\"GND\">",
+            &format!("<signal name=\"GND\">{contact}"),
+        );
+        let r = Eagle.read(s.as_bytes()).unwrap();
+        assert_eq!(
+            r.notes
+                .iter()
+                .any(|n| n.message.contains("thermal reliefs were not drawn")),
+            expected
+        );
+    }
+    // An other-net obstacle removes the entire pour, including its contact.
+    let obstacle = r#"<signal name="SIG"><wire x1="5" y1="-10" x2="5" y2="20" width="30" layer="1"/></signal>"#;
+    let s = pour_board("thermals=\"yes\"", obstacle).replace(
+        "<signal name=\"GND\">",
+        &format!("<signal name=\"GND\">{via}"),
+    );
+    let r = Eagle.read(s.as_bytes()).unwrap();
+    assert_eq!(pour_area(&r), 0.0);
+    assert!(!r
+        .notes
+        .iter()
+        .any(|n| n.message.contains("thermal reliefs")));
 }

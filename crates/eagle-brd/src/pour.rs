@@ -328,7 +328,7 @@ fn fill(
             "hatch" => note(
                 &mut out.notes,
                 Severity::Warning,
-                format!("Polygon net {net}: hatch rendered solid; spacing not drawn"),
+                format!("Polygon net {net}: hatch rendered solid; grid orientation and origin are not established by the test boards, so spacing is not drawn"),
             ),
             _ => {
                 note(
@@ -357,6 +357,7 @@ fn fill(
             result = checked(result.intersection(b))?;
         }
         let mut anchors = MultiPolygon(vec![]);
+        let mut thermal_contacts = Vec::new();
         for graphic in &out.board.graphics {
             work += 1;
             if work > OPERATIONS {
@@ -395,6 +396,16 @@ fn fill(
             };
             if named == Some(&net) {
                 anchors = checked(anchors.union(&shape))?;
+                if a.get("thermals").is_none_or(|v| v != "no")
+                    && matches!(
+                        item,
+                        CopperItem::Pad { .. }
+                            | CopperItem::PolygonPad { .. }
+                            | CopperItem::Via { .. }
+                    )
+                {
+                    thermal_contacts.push(shape);
+                }
             } else {
                 result = checked(result.difference(&checked(shape.buffer(isolate))?))?;
             }
@@ -421,7 +432,12 @@ fn fill(
                 );
             }
         }
-        if a.get("thermals").is_none_or(|v| v != "no") {
+        // Check the final fill: clipping, clearances, priorities, and orphan
+        // removal can eliminate a contact. Tracks do not request pad reliefs.
+        if thermal_contacts
+            .iter()
+            .any(|shape| result.intersects(shape))
+        {
             note(&mut out.notes,Severity::Warning,format!("Polygon net {net}: thermal reliefs were not drawn; complete spoke geometry is not established by saved rules, so connections are solid"));
         }
         previous.push((layer, net.clone(), rank, result.clone()));
