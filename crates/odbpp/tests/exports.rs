@@ -966,6 +966,9 @@ fn tracks_and_matched_vias_keep_their_feature_net() -> Result<(), Box<dyn std::e
         .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "GND")));
     // The through-hole fixture explicitly assigns no net to its component pads.
     let b = read("k10-one-thru-hole-pads")?.board;
-    assert!(b.copper.iter().any(|c| matches!(c, CopperItem::Pad { net: None, .. })));
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Pad { net: None, .. })));
     Ok(())
 }

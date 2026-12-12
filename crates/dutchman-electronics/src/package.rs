@@ -1071,6 +1071,8 @@ fn build_outcome_selected(
         without_bodies(&mut outcome);
     }
     crate::linked::embed_scales(&mut outcome);
+    let (connectivity, connectivity_notes) = board_model::connectivity::check(&outcome.board);
+    outcome.notes.extend(connectivity_notes);
     let board = outcome.board;
     // When there is no outline to make a board from, the reader's own words say why (an older
     // KiCad file, an outline that does not close), so the first Dropped note comes with the
@@ -1237,6 +1239,13 @@ fn build_outcome_selected(
             "ok": true,
             "name": name,
             "units": "mm",
+            "connectivity": {
+                "complete": connectivity.complete,
+                "nets": connectivity.nets.iter().map(|(net, islands)| {
+                    json!({"net": net, "islands": islands})
+                }).collect::<Vec<_>>(),
+                "shorts": connectivity.shorts,
+            },
             "nets": board.copper.iter().filter_map(board_model::CopperItem::net)
                 .collect::<std::collections::BTreeSet<_>>(),
             "variants": board.variants.iter().map(|v| &v.name).collect::<Vec<_>>(),
@@ -4432,6 +4441,9 @@ mod tests {
             crate::overlay::Copper::Outer,
         )
         .unwrap();
+        assert_eq!(package.manifest["connectivity"]["complete"], true);
+        assert_eq!(package.manifest["connectivity"]["nets"], json!([]));
+        assert_eq!(package.manifest["connectivity"]["shorts"], json!([]));
         let notes = package.manifest["notes"].as_array().unwrap();
         assert!(notes.iter().any(|n| {
             n["severity"] == "Info"

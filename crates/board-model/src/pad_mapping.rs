@@ -8,7 +8,7 @@ fn copper(layer: &Layer) -> bool {
     matches!(layer.kind, LayerKind::Copper | LayerKind::Plane)
 }
 
-fn outline(shape: PadShape, x: f64, y: f64, at: Point, turn: f64) -> Contour {
+pub(crate) fn outline(shape: PadShape, x: f64, y: f64, at: Point, turn: f64) -> Contour {
     let r = match shape {
         PadShape::Round | PadShape::Oval => x.min(y) / 2.0,
         PadShape::Rectangle => 0.0,
@@ -78,65 +78,66 @@ pub fn map_pad_roles(
     let mut result = Vec::new();
     let mut changed = 0usize;
     for item in std::mem::take(items) {
-        let (layer, at, front, back, inner, hole, plated, owner, tented, expansion, net) = match &item {
-            CopperItem::Pad {
-                net,
-                layer,
-                at,
-                shape,
-                size_x,
-                size_y,
-                rotation_deg,
-                bottom,
-                inner,
-                hole,
-                plated,
-                owner,
-                tented,
-                mask_expansion,
-            } => (
-                *layer,
-                *at,
-                vec![outline(*shape, *size_x, *size_y, *at, *rotation_deg)],
-                bottom.map(|(s, x, y)| vec![outline(s, x, y, *at, *rotation_deg)]),
-                inner,
-                hole.map(|h| h.turned(*rotation_deg)),
-                *plated,
-                owner,
-                *tented,
-                *mask_expansion,
-                net,
-            ),
-            CopperItem::PolygonPad {
-                net,
-                layer,
-                at,
-                shapes,
-                bottom,
-                inner,
-                hole,
-                plated,
-                owner,
-                tented,
-                mask_expansion,
-            } => (
-                *layer,
-                *at,
-                shapes.clone(),
-                bottom.clone(),
-                inner,
-                *hole,
-                *plated,
-                owner,
-                *tented,
-                *mask_expansion,
-                net,
-            ),
-            _ => {
-                result.push(item);
-                continue;
-            }
-        };
+        let (layer, at, front, back, inner, hole, plated, owner, tented, expansion, net) =
+            match &item {
+                CopperItem::Pad {
+                    net,
+                    layer,
+                    at,
+                    shape,
+                    size_x,
+                    size_y,
+                    rotation_deg,
+                    bottom,
+                    inner,
+                    hole,
+                    plated,
+                    owner,
+                    tented,
+                    mask_expansion,
+                } => (
+                    *layer,
+                    *at,
+                    vec![outline(*shape, *size_x, *size_y, *at, *rotation_deg)],
+                    bottom.map(|(s, x, y)| vec![outline(s, x, y, *at, *rotation_deg)]),
+                    inner,
+                    hole.map(|h| h.turned(*rotation_deg)),
+                    *plated,
+                    owner,
+                    *tented,
+                    *mask_expansion,
+                    net,
+                ),
+                CopperItem::PolygonPad {
+                    net,
+                    layer,
+                    at,
+                    shapes,
+                    bottom,
+                    inner,
+                    hole,
+                    plated,
+                    owner,
+                    tented,
+                    mask_expansion,
+                } => (
+                    *layer,
+                    *at,
+                    shapes.clone(),
+                    bottom.clone(),
+                    inner,
+                    *hole,
+                    *plated,
+                    owner,
+                    *tented,
+                    *mask_expansion,
+                    net,
+                ),
+                _ => {
+                    result.push(item);
+                    continue;
+                }
+            };
         let source = original.get(layer).or_else(|| layers.get(layer));
         let all = original
             .get(layer)

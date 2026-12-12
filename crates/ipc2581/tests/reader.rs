@@ -1205,8 +1205,7 @@ fn tracks_pads_and_vias_keep_their_set_net() {
         .iter()
         .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "GND")));
     // The saved resistor has unassigned pads; add an explicit Set net in memory.
-    let xml = include_str!("boards/k10-one-resistor.xml")
-        .replace("<Set>", "<Set net=\"SIG\">");
+    let xml = include_str!("boards/k10-one-resistor.xml").replace("<Set>", "<Set net=\"SIG\">");
     let b = Ipc2581.read(xml.as_bytes()).unwrap().board;
     assert!(b
         .copper

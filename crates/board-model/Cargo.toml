@@ -10,6 +10,10 @@ publish = false
 
 # Optional neutral geometry export for measurement tools; MIT OR Apache-2.0.
 [dependencies]
+# Existing workspace geometry crates: polygon contact and spatial candidate filtering.
+# Both are MIT OR Apache-2.0; no new dependency versions.
+geo = { version = "0.33", default-features = false }
+rstar = "0.12"
 serde = { version = "1", features = ["derive"], optional = true }
 
 [lints]

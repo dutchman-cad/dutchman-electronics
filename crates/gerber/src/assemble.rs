@@ -921,7 +921,10 @@ fn region_net(area: &Area, objects: &[Object]) -> Option<String> {
     let mut found: Option<&str> = None;
     for o in objects.iter().filter(|o| o.dark) {
         let touches = o.areas.iter().any(|a| {
-            a.outer.segments.iter().any(|s| shape::touches(area, shape::ends(s).0))
+            a.outer
+                .segments
+                .iter()
+                .any(|s| shape::touches(area, shape::ends(s).0))
         });
         if !touches {
             continue;
