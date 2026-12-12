@@ -646,7 +646,10 @@ mod tests {
     fn cached_point_tests_match_the_original_ring_tests() {
         // Original hand-written CC0 geometry, in mm: a 10 mm square or a radius-5
         // circle, each with a centered 2 mm square hole.
-        for outer in [rectangle(pt(0.0, 0.0), 10.0, 10.0), circle(pt(0.0, 0.0), 5.0)] {
+        for outer in [
+            rectangle(pt(0.0, 0.0), 10.0, 10.0),
+            circle(pt(0.0, 0.0), 5.0),
+        ] {
             let area = Area {
                 outer,
                 holes: vec![rectangle(pt(0.0, 0.0), 2.0, 2.0)],
