@@ -870,7 +870,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 if object
                     .areas
                     .iter()
-                    .any(|a| shape::touches(&Area::solid(a.outer.clone()), *at))
+                    .any(|a| shape::FlattenedArea::new(&Area::solid(a.outer.clone())).touches(*at))
                 {
                     match (found, object.net.as_deref()) {
                         (None, Some(n)) => found = Some(n),
