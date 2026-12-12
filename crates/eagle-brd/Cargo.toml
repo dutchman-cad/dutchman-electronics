@@ -12,6 +12,8 @@ board-model = { path = "../board-model" }
 # Generic streaming XML tokenizer, MIT (verified in 0.41.0 Cargo metadata).
 # Its only dependency with default features disabled is memchr (MIT option).
 quick-xml = { version = "=0.41.0", default-features = false }
+# Polygon booleans and round offsets; MIT/Apache-2.0, already used by Gerber.
+geo = { version = "0.33", default-features = false }
 [dev-dependencies]
 # Reads each Fusion test board's expected.json (MIT or Apache-2.0; already used by other crates here).
 serde_json = "1"

@@ -4,6 +4,7 @@ mod copper;
 mod layers;
 mod mapping;
 mod mask;
+mod pour;
 mod silk;
 use quick_xml::{events::Event, Reader};
 use std::collections::{BTreeMap, BTreeSet};
@@ -332,7 +333,14 @@ fn read_with_map(
                     let key = get("name")?;
                     if matches!(
                         key,
-                        "mtCopper"
+                        "mdWireWire"
+                            | "mdWirePad"
+                            | "mdWireVia"
+                            | "mdPadPad"
+                            | "mdPadVia"
+                            | "mdViaVia"
+                            | "mdCopperDimension"
+                            | "mtCopper"
                             | "mtIsolate"
                             | "layerSetup"
                             | "psElongationLong"

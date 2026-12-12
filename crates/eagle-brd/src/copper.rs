@@ -14,7 +14,8 @@ pub(super) struct Saved {
     wires: Vec<(String, Attrs)>,
     vias: Vec<Attrs>,
     holes: Vec<Attrs>,
-    pours: BTreeMap<String, (usize, BTreeSet<String>)>,
+    pours: Vec<(String, Attrs, Vec<Attrs>)>,
+    contacts: BTreeMap<(String, String), String>,
     count: usize,
     plain: Vec<PackageShape>,
     attributes: BTreeMap<usize, Vec<Attrs>>,
@@ -151,7 +152,9 @@ impl Saved {
                 true
             }
             ("via", Some("signal")) => {
-                self.vias.push(a.clone());
+                let mut via = a.clone();
+                via.insert("signal_net".into(), self.net.clone());
+                self.vias.push(via);
                 true
             }
             ("hole", Some("plain")) => {
@@ -163,11 +166,20 @@ impl Saved {
                 true
             }
             ("polygon", Some("signal")) => {
-                let entry = self.pours.entry(get(a, "layer")?.into()).or_default();
-                entry.0 += 1;
-                if !self.net.is_empty() {
-                    entry.1.insert(self.net.clone());
+                self.pours.push((self.net.clone(), a.clone(), Vec::new()));
+                true
+            }
+            ("vertex", Some("polygon")) if path.iter().any(|p| p == "signal") => {
+                if let Some((_, _, vertices)) = self.pours.last_mut() {
+                    vertices.push(a.clone());
                 }
+                true
+            }
+            ("contactref", Some("signal")) => {
+                self.contacts.insert(
+                    (get(a, "element")?.into(), get(a, "pad")?.into()),
+                    self.net.clone(),
+                );
                 true
             }
             _ => false,
@@ -254,26 +266,7 @@ impl Saved {
             legend_ids,
             out,
         )?;
-        for (layer, (count, nets)) in self.pours {
-            // The model's copper region could carry the net, but no region is drawn: the net
-            // is named here so it is not lost with the pour.
-            let nets = nets.into_iter().collect::<Vec<_>>();
-            let named = if nets.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    " (net {})",
-                    board_model::english_list(&nets, board_model::Conjunction::And)
-                )
-            };
-            note(
-                &mut out.notes,
-                Severity::Dropped,
-                format!(
-                    "{count} unresolved polygon pours on layer {layer}: saved boundaries are not computed fills{named}"
-                ),
-            );
-        }
+        let mut copper_nets = BTreeMap::new();
         let mut omitted = BTreeMap::<String, usize>::new();
         let mut unreadable = 0usize;
         for (net, a) in self.wires {
@@ -424,7 +417,12 @@ impl Saved {
                 })
             })();
             match via {
-                Ok(v) => out.board.copper.push(v),
+                Ok(v) => {
+                    if let Some(net) = a.get("signal_net") {
+                        copper_nets.insert(out.board.copper.len(), net.clone());
+                    }
+                    out.board.copper.push(v);
+                }
                 Err(_) => bad_vias += 1,
             }
         }
@@ -739,6 +737,12 @@ impl Saved {
                             mask_expansion: [None; 2],
                         }
                     };
+                    if let Some(net) = a
+                        .get("name")
+                        .and_then(|name| self.contacts.get(&(owner.clone(), name.clone())))
+                    {
+                        copper_nets.insert(out.board.copper.len(), net.clone());
+                    }
                     out.board.copper.push(item);
                 }
             }
@@ -779,6 +783,7 @@ impl Saved {
                 ),
             );
         }
+        super::pour::draw(self.pours, ids, rules, &copper_nets, out)?;
         Ok(())
     }
 }

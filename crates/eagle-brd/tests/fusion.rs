@@ -48,7 +48,8 @@ const MUST_PASS: &[&str] = &[
     "pad sizes and shapes",
     "pad sides",
     "unplated holes",
-    "polygon pours noted",
+    "polygons",
+    "pour net names",
 ];
 
 fn dir() -> PathBuf {
@@ -189,7 +190,9 @@ fn layer_name(r: &ReadOutcome, i: usize) -> String {
 
 fn net_of(item: &CopperItem) -> Option<&String> {
     match item {
-        CopperItem::Track { net, .. } | CopperItem::TrackArc { net, .. } => net.as_ref(),
+        CopperItem::Track { net, .. }
+        | CopperItem::TrackArc { net, .. }
+        | CopperItem::Region { net, .. } => net.as_ref(),
         _ => None,
     }
 }
@@ -308,15 +311,6 @@ fn elements(brd: &str) -> Vec<Element> {
         .collect()
 }
 
-/// Layer number to name, from the exported layer table.
-fn layer_names(brd: &str) -> BTreeMap<String, String> {
-    brd.lines()
-        .map(str::trim)
-        .filter(|l| l.starts_with("<layer "))
-        .filter_map(|l| Some((attr(l, "number")?.to_string(), attr(l, "name")?.to_string())))
-        .collect()
-}
-
 /// A package-local point on the board: turned by the part's angle, then mirrored left to right
 /// for a bottom-side part, then moved to the part's origin.
 fn place(el: &Element, x: f64, y: f64) -> (f64, f64) {
@@ -374,26 +368,6 @@ fn pads_of(r: &ReadOutcome, owner: &str) -> Vec<PadView> {
 /// tightly than the board-scale tolerance.
 fn same(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-6
-}
-
-/// Pour counts the reader reports in its notes, by layer number.
-fn noted_pours(r: &ReadOutcome) -> BTreeMap<String, usize> {
-    const MARK: &str = " unresolved polygon pours on layer ";
-    let mut out = BTreeMap::new();
-    for n in &r.notes {
-        let Some(at) = n.message.find(MARK) else {
-            continue;
-        };
-        let count = n.message.get(..at).and_then(|c| c.parse::<usize>().ok());
-        let layer = n
-            .message
-            .get(at + MARK.len()..)
-            .and_then(|l| l.split(':').next());
-        if let (Some(count), Some(layer)) = (count, layer) {
-            *out.entry(layer.to_string()).or_default() += count;
-        }
-    }
-    out
 }
 
 fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
@@ -557,8 +531,7 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
 
     // Nets (named by the copper that carries them).
     let nets: Vec<&String> = board.copper.iter().filter_map(net_of).collect();
-    // A net that only a polygon pour carries has no copper item to name it: the model's
-    // Region holds no net.
+    // Computed regions retain names of nets carried only by pours.
     let pour_nets: Vec<&str> = list(e, &["polygons", "list"])
         .iter()
         .filter_map(|p| p.get("net").and_then(Value::as_str))
@@ -566,7 +539,7 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
     for n in list(e, &["nets", "names"]) {
         let name = n.as_str().unwrap_or("");
         if pour_nets.contains(&name) {
-            s.add("pour net names", false);
+            s.add("pour net names", nets.iter().any(|x| x.as_str() == name));
         } else {
             s.add("nets", nets.iter().any(|x| x.as_str() == name));
         }
@@ -702,22 +675,6 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
                 .filter(|c| matches!(c, CopperItem::Region { layer: l, .. } if layer_name(r, *l) == *layer))
                 .count();
             s.add_many("polygons", want.saturating_sub(got.abs_diff(want)), want);
-        }
-    }
-
-    // Polygon pours: the reader counts each one it leaves out in a note, since the saved
-    // boundary is not the computed fill.
-    let names = layer_names(brd);
-    let noted = noted_pours(r);
-    if let Some(Value::Object(map)) = e.get("polygons").and_then(|p| p.get("count_by_layer")) {
-        for (layer, n) in map {
-            let want = n.as_u64().unwrap_or(0) as usize;
-            let got = names
-                .iter()
-                .filter(|(_, name)| *name == layer)
-                .filter_map(|(id, _)| noted.get(id))
-                .sum::<usize>();
-            s.add_many("polygon pours noted", got.min(want), want);
         }
     }
 
