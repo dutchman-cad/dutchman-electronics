@@ -58,9 +58,12 @@ fn source_trace_resolves_to_the_same_net_name_regardless_of_element_order() {
 fn absent_links_leave_nets_unset_without_a_loss_note() {
     let bytes = linked_board(json!({}), json!({"type": "source_trace"}));
     assert_eq!(region_nets(&bytes), vec![None; 2]);
-    assert!(!CircuitJson.read(&bytes).unwrap().notes.iter().any(|note| {
-        note.severity == Severity::Dropped && note.message.contains("net link")
-    }));
+    assert!(!CircuitJson
+        .read(&bytes)
+        .unwrap()
+        .notes
+        .iter()
+        .any(|note| { note.severity == Severity::Dropped && note.message.contains("net link") }));
 }
 
 #[test]
@@ -94,7 +97,11 @@ fn unresolved_or_ambiguous_links_are_noted() {
 
 #[test]
 fn trace_with_two_named_nets_is_ambiguous_and_an_unnamed_net_is_unresolved() {
-    for ids in [json!(["source_net_0", "power"]), json!(["unnamed"]), json!([])] {
+    for ids in [
+        json!(["source_net_0", "power"]),
+        json!(["unnamed"]),
+        json!([]),
+    ] {
         let bytes = linked_board(
             json!({"source_trace_id": "trace"}),
             json!({"type": "source_trace", "source_trace_id": "trace",
