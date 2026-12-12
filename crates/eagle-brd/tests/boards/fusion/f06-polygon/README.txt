@@ -23,6 +23,8 @@ Vias: 1
 Holes: unplated 1 [2.0]; plated pad drills 2 [0.9, 0.9]
 Polygons: {'Top': 1}
   GND on Top isolate 0.5 width 0.2
+  Scripted outer copper edge: (28, 16), (40, 16), (40, 26), (28, 26).
+  The saved vertices sit width/2 inward; expected.json records the outer edge.
 Texts: 0
 
 The XML export may drop (to confirm in Fusion):

@@ -63,7 +63,7 @@
         "thickness": 0.035
       }
     ],
-    "layer_setup": "(1:2*15:16)"
+    "layer_setup": "(1+2*15+16)"
   },
   "parts": {
     "count": 6,

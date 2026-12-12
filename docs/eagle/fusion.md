@@ -26,10 +26,10 @@ they are not a report of a successful test run.
 | Outline size (width, height, area net of cut-outs) | 11 of 11 |
 | Outline arcs (center, radius, ends) | 11 of 11 |
 | Circular cut-outs (center, diameter) | 11 of 11 |
-| Copper layer count | 10 of 11 |
+| Copper layer count | 11 of 11 |
 | Stack thickness | 6 of 11 |
-| Individual copper thickness | 14 of 20 |
-| Dielectric thickness from adjacent copper depths | 8 of 15 |
+| Individual copper thickness | 15 of 20 |
+| Dielectric thickness from adjacent copper depths | 15 of 15 |
 | Net names carried by tracks | 10 of 10 |
 | Net names carried only by a pour | 0 of 6 |
 | Net names carried only by a via | 0 of 4 |
@@ -46,6 +46,7 @@ they are not a report of a successful test run.
 | Pad sides (SMD, top, or bottom) | 83 of 83 |
 | Unplated board holes | 8 of 8 |
 | Plated pad drills against expected.json | 0 of 16 |
+| Saved polygon boundary plus half-width against scripted outer edge (XML evidence) | 6 of 6 |
 | Polygon pours reported (left out, with a note) | 6 of 6 |
 | Polygon pours drawn as copper | 0 of 6 |
 | f12 mask expansion (minimum and maximum) | 2 of 2 |
@@ -58,25 +59,27 @@ field; we read the stack, via annulus, and equal stop-frame clamp only.
 
 | New board | Measured | Matched against the saved XML (pending CI) | Known gaps |
 |---|---|---|---|
-| f08-4layer | Outline, stack, parts, pads, nets, tracks, via, holes, and pour count | Outline, parts, saved pads, tracks, via span, and hole counts | Two-layer setup, thickness arrays, via diameter, expected pad drills, pour fill, and pour net |
-| f09-blind-buried | Same, plus blind span | Blind span 1–2; no buried via exists in the file or expected.json | Stack arrays, via diameters, expected pad drills, pour fill, pour net, and via-only net |
+| f08-4layer | Outline, stack, parts, pads, nets, tracks, via, holes, and pour count | Four copper layers, three foils, three dielectric gaps, outline, parts, saved pads, tracks, via span, hole counts, and saved pour boundary | One foil thickness, total thickness, via diameter, expected pad drills, pour fill, and pour net |
+| f09-blind-buried | Same, plus blind span | Blind span 1–2; no buried via exists in the file or expected.json | One foil thickness, total thickness, via diameters, expected pad drills, pour fill, pour net, and via-only net |
 | f10-custom-part | Same, plus U1 and its three pads | FIXT3 placement, value, package, and saved pads | Same gaps as f09; no 3D link in XML |
 | f11-schematic | Same board measurements | Same as f10 | Same gaps as f10; sheet count, sheet split, bus count, and stub nets live in separate .sch |
 | f12-design-rules | Same, plus mask clamp and rule omission notes | Both mask bounds 0.1 mm; through-via diameter 0.6 mm | Same stack, pad, pour, net, and schematic gaps; blind-via diameter and general design rules |
 
 Additional gaps exposed by these boards:
 
-- **Stack export mismatch.** f08 expects four layers but saves `layerSetup=(1*16)`;
-  we read two layers and 0.27 mm total thickness. f09–f12 save
-  `([2:1+(2*15)+16])`, so we read four layers, but their `mtCopper` entry for
-  layer 15 is 0.035 mm rather than 0.0175 mm. Their `mtIsolate` entries after
-  layers 1, 2, and 15 are 0.2, 1, and 0.2 mm. The total is 1.5225 mm rather
-  than 1.505 mm. f08 has two matching copper thicknesses and no measurable
-  adjacent dielectric gaps; f09–f12 each have three matching foils and two
-  matching gaps. We retain the saved values. Core/prepreg names and material
-  distinctions have no model representation and are not established by these
-  numeric arrays. The tests lock these specific mismatches, without giving
-  future boards an exception.
+- **Stack export mismatch.** The refreshed f08 saves `layerSetup=(1+2*15+16)`,
+  so all eleven boards now have the expected copper layer count. Its arrays
+  still match f09–f12, whose setup is `([2:1+(2*15)+16])`. In all five,
+  `mtCopper` entry 15 is 0.035 mm rather than the expected 0.0175 mm;
+  entry 3 holds 0.0175 mm but layer 3 is not stacked. The reader uses the
+  documented layer-number indexing, preserving three matching foils out of
+  four and a total of 1.5225 mm rather than 1.505 mm. All three dielectric
+  gaps match: entries after layers 1, 2, and 15 are 0.2, 1, and 0.2 mm.
+  The previous two-of-three gap projection was incorrect; gap measurement
+  subtracts the actual preceding foil thickness, independently of its expected
+  thickness. Core/prepreg names and material distinctions have no model
+  representation. Regression assertions retain the saved depths and foil
+  values for both setup forms; no fixture array was rewritten to match intent.
 - **Via-only net.** B1 is carried only by the blind via in f09–f12. The
   model's via has no net field. We now report discarded via net names in a
   counted Note. We do not count B1 as a track net.
@@ -119,7 +122,11 @@ The gaps:
   thermals="yes">` with four vertices (28.1, 16.1) to (39.9, 25.9). The
   script drew (28, 16) to (40, 26): Fusion saves the boundary inset by half the
   pour width, and its 3D export of the copper layer spans 28.0 to 40.0 in x and
-  16.0 to 26.0 in y. The file holds no computed fill (no `<contour>` or
+  16.0 to 26.0 in y. A separate test checks each saved vertex offset outward
+  by width/2 against
+  `polygons.list[0].outline`, within 0.001 mm, following its `outline_is` field.
+  This is export evidence, independent of whether the reader draws a pour.
+  The file holds no computed fill (no `<contour>` or
   cut-out copper around the track, via, or pads), and a boundary drawn as copper
   would short every net inside it, so we draw none and report the pour in a
   note ("1 unresolved polygon pours on layer 1"). The model's region has no
@@ -153,6 +160,11 @@ From the eleven exports:
   keeps its 3D models outside the XML.
 - The `.brd` has no schematic. The matching `.sch` is a separate file that we
   keep with each design and do not read.
+
+The refreshed f03–f06 and f08–f12 STEP references were inspected again. The
+f04 hole radius (0.0011428125 cm), long-pad x bounds (0.80680719 to
+0.81899906 cm), and f06 rectangular pour bounds retain the values above.
+The replacement exports do not repair the small library geometry in the XML.
 
 ## What the 3D export carries
 

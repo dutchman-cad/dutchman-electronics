@@ -49,6 +49,7 @@ const MUST_PASS: &[&str] = &[
     "pad sides",
     "unplated holes",
     "polygon pours noted",
+    "polygon boundary export",
     "via count",
     "hole counts",
     "mask expansion",
@@ -399,6 +400,59 @@ fn noted_pours(r: &ReadOutcome) -> BTreeMap<String, usize> {
         }
     }
     out
+}
+
+/// Export evidence only: these fixtures script axis-aligned rectangles. The saved
+/// centerline is inset by half the stroke width from the intended outer copper edge.
+/// This checks no computed pour fill or reader geometry.
+fn polygon_boundary_matches(brd: &str, polygon: &Value) -> bool {
+    let outline = list(polygon, &["outline"]);
+    assert_eq!(outline.len(), 4);
+    assert_eq!(
+        polygon.get("outline_is").and_then(Value::as_str),
+        Some(
+            "the outer copper edge, as scripted; the saved .brd vertices may sit width/2 inside it"
+        )
+    );
+    let names = layer_names(brd);
+    let mut net = "";
+    let mut selected = false;
+    let mut vertices = Vec::new();
+    let mut matched = 0;
+    for line in brd.lines().map(str::trim) {
+        if line.starts_with("<signal ") {
+            net = attr(line, "name").unwrap();
+        } else if line.starts_with("<polygon ") {
+            selected = Some(net) == polygon.get("net").and_then(Value::as_str)
+                && names.get(attr(line, "layer").unwrap()).map(String::as_str)
+                    == polygon.get("layer").and_then(Value::as_str);
+            if selected {
+                matched += 1;
+                if !close(num_attr(line, "width").unwrap(), f(polygon, "width"))
+                    || !close(num_attr(line, "isolate").unwrap(), f(polygon, "isolate"))
+                {
+                    return false;
+                }
+            }
+        } else if line.starts_with("<vertex ") && selected {
+            if num_attr(line, "curve").is_some_and(|c| c != 0.0) {
+                return false;
+            }
+            vertices.push((num_attr(line, "x").unwrap(), num_attr(line, "y").unwrap()));
+        } else if line == "</polygon>" {
+            selected = false;
+        }
+    }
+    if matched != 1 || vertices.len() != outline.len() {
+        return false;
+    }
+    let cx = vertices.iter().map(|p| p.0).sum::<f64>() / 4.0;
+    let cy = vertices.iter().map(|p| p.1).sum::<f64>() / 4.0;
+    let half = f(polygon, "width") / 2.0;
+    vertices.iter().zip(outline).all(|((x, y), want)| {
+        close(x + (x - cx).signum() * half, want[0].as_f64().unwrap())
+            && close(y + (y - cy).signum() * half, want[1].as_f64().unwrap())
+    })
 }
 
 fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
@@ -807,6 +861,16 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
         }
     }
 
+    // Saved boundaries are measured separately from unresolved copper fill.
+    for polygon in list(e, &["polygons", "list"]) {
+        if polygon.get("outline").is_some() {
+            s.add(
+                "polygon boundary export",
+                polygon_boundary_matches(brd, polygon),
+            );
+        }
+    }
+
     // Texts.
     for t in list(e, &["texts"]) {
         let string = t.get("string").and_then(Value::as_str).unwrap_or("");
@@ -873,7 +937,11 @@ fn numeric_coverage(value: &Value, path: &str, gaps: &mut Vec<String>) {
         Value::Number(_) => {
             let gap = if path.starts_with("/schematic/") {
                 Some("separate schematic is outside the board reader")
-            } else if path.starts_with("/polygons/list/") {
+            } else if path.starts_with("/polygons/list/")
+                && !path.ends_with("/outline/*/*")
+                && !path.ends_with("/width")
+                && !path.ends_with("/isolate")
+            {
                 Some("unresolved pour intentions, not computed copper")
             } else if path.starts_with("/rules/")
                 && !matches!(path, "/rules/mlMinStopFrame" | "/rules/mlMaxStopFrame")
@@ -899,6 +967,7 @@ fn numeric_coverage(value: &Value, path: &str, gaps: &mut Vec<String>) {
 /holes/plated_pad_drills/count /holes/plated_pad_drills/diameters/*
 /texts/*/x /texts/*/y /texts/*/rot
 /rules/mlMinStopFrame /rules/mlMaxStopFrame
+/polygons/list/*/outline/*/* /polygons/list/*/width /polygons/list/*/isolate
 ";
                 assert!(
                     MEASURED.split_whitespace().any(|known| known == path)
@@ -1016,10 +1085,8 @@ fn fusion_boards_against_expected_json() {
             );
             let gap_score = if new_board {
                 match *feature {
-                    "copper layer count" if name == "f08-4layer" => Some((0, 1)),
                     "stack thickness" => Some((0, 1)),
-                    "copper thickness" => Some((if name == "f08-4layer" { 2 } else { 3 }, 4)),
-                    "dielectric thickness" => Some((if name == "f08-4layer" { 0 } else { 2 }, 3)),
+                    "copper thickness" => Some((3, 4)),
                     "via diameter" => Some((
                         usize::from(name == "f12-design-rules"),
                         if name == "f08-4layer" { 1 } else { 2 },
@@ -1117,4 +1184,55 @@ fn omitted_rules_have_named_notes_with_a_serial_comma() {
     let out = Eagle.read(xml.as_bytes()).unwrap();
     assert!(out.notes.iter().any(|note| note.message
         == "Design rules not represented: mdWireWire, rlMaxPadTop, and rlMinPadTop"));
+}
+
+#[test]
+fn f06_polygon_vertices_reach_the_scripted_edge_with_half_width() {
+    let d = dir().join("f06-polygon");
+    let expected: Value =
+        serde_json::from_slice(&std::fs::read(d.join("expected.json")).unwrap()).unwrap();
+    let polygon = &expected["polygons"]["list"][0];
+    let brd = std::fs::read_to_string(d.join("f06-polygon.brd")).unwrap();
+    assert!(polygon_boundary_matches(&brd, polygon));
+    // A boundary error larger than the tolerance must fail, even with the right count.
+    assert!(!polygon_boundary_matches(
+        &brd.replace("x=\"28.1\"", "x=\"28.102\""),
+        polygon
+    ));
+}
+
+#[test]
+fn refreshed_four_layer_exports_keep_saved_foil_and_dielectric_values() {
+    for name in [
+        "f08-4layer",
+        "f09-blind-buried",
+        "f10-custom-part",
+        "f11-schematic",
+        "f12-design-rules",
+    ] {
+        let bytes = std::fs::read(dir().join(name).join(format!("{name}.brd"))).unwrap();
+        let r = Eagle.read(&bytes).unwrap();
+        let stack = board_model::copper_stack(&r.board.layers);
+        assert_eq!(stack.len(), 4, "{name}");
+        let mut positions = Vec::new();
+        for (layer, (name, depth, thickness)) in stack.iter().zip([
+            ("Top", 0.0, 0.035),
+            ("Route2", 0.235, 0.0175),
+            ("Route15", 1.2525, 0.035),
+            ("Bottom", 1.4875, 0.035),
+        ]) {
+            assert_eq!(layer.name, name);
+            let position = layer.position.as_ref().unwrap();
+            assert!(close(position.depth, depth));
+            assert!(close(position.thickness, thickness));
+            positions.push(position);
+        }
+        for (pair, gap) in positions.windows(2).zip([0.2, 1.0, 0.2]) {
+            assert!(close(
+                pair[1].depth - pair[0].depth - pair[0].thickness,
+                gap
+            ));
+        }
+        assert!(close(r.board.thickness.unwrap(), 1.5225), "{name}");
+    }
 }

@@ -25,6 +25,21 @@ buried via. Version/date placeholders in the five new README records remain
 unconfirmed. Results
 and what the files carry are in [Fusion Electronics](fusion.md).
 
+Refreshed export measurements (file-inspection projections, pending CI):
+
+| Feature | Matched |
+|---|---|
+| Copper layer count | 11 of 11 |
+| Stack thickness | 6 of 11 |
+| Individual copper thickness | 15 of 20 |
+| Dielectric gaps | 15 of 15 |
+| Saved rectangular polygon boundary plus half-width (XML evidence) | 6 of 6 |
+
+The new f08 setup fixes its former two-layer count. Its unchanged array entry
+15 still records 0.035 mm copper, so its foil and total thickness differ from
+the design record, as in f09–f12. The refreshed STEP files remain references;
+the board reader does not consume them.
+
 ## Rules
 
 - Only boards under a license CONTRIBUTING.md accepts for others' open hardware:

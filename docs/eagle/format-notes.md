@@ -314,13 +314,29 @@ We inspected their XML directly, without reading installation files, importer
 code, or a vendor SDK. No DTD was needed or inspected for this change; these
 observations do not establish undocumented rule semantics.
 
-f08 saves `(1*16)` even though its design record expects `(1:2*15:16)`.
-f09–f12 save `([2:1+(2*15)+16])`, naming copper 1, 2, 15, and 16. Their
-sixteen-entry `mtCopper` arrays start with 0.035, 0.0175, 0.0175, and 0.035 mm;
-all remaining entries, including layer 15, are 0.035 mm. Their fifteen-entry
-`mtIsolate` arrays start with 0.2, 1, and 0.2 mm, with 0.2 mm at entry 15.
-These observations confirm the existing array indexing, not the intended
-stack: we do not move the third foil entry to layer 15 to make the test pass.
+The refreshed `f08-4layer/f08-4layer.brd` saves `(1+2*15+16)`;
+`f09-blind-buried/f09-blind-buried.brd` through f12 save
+`([2:1+(2*15)+16])`. Both name copper 1, 2, 15, and 16. The existing
+reader already handles these forms and the thickness arrays; no new DTD
+interpretation is required. The sources are these CC0 exports and the earlier
+pinned-board observations in this page's stack section, not an installation
+DTD or another reader.
+
+All five sixteen-entry `mtCopper` arrays start with 0.035, 0.0175, 0.0175,
+and 0.035 mm; all remaining entries, including layer 15, are 0.035 mm.
+Their fifteen-entry `mtIsolate` arrays start with 0.2, 1, and 0.2 mm, with
+0.2 mm at entry 15. With the documented layer-number indexing, the saved
+four-layer stack is 1.5225 mm, with all three expected dielectric gaps and
+three of four expected foils. We do not move the third foil entry to layer
+15 to match the design record. The bracket prefix does not add a fifth
+copper layer or establish unobserved buried-via behavior.
+
+The original CC0 `f06-polygon/f06-polygon.scr` scripts the rectangle
+(28,16), (40,16), (40,26), (28,26), with width 0.2 mm. Its unchanged
+`.brd` saves vertices (28.1,16.1), (39.9,16.1), (39.9,25.9), (28.1,25.9).
+The test offsets those vertices outward by width/2 and compares them with
+`expected.json`'s outer-edge outline within 0.001 mm. This verifies saved
+boundary semantics for these rectangular fixtures, not computed pour fill.
 
 f09–f12 add one signal B1 containing only a via at (45,14), extent 1-2,
 drill 0.2, and diameter 0.45 mm. No export contains a buried extent. The neutral
