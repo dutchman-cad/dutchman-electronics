@@ -23,6 +23,8 @@
 //!   `u32` text length, the text (with `ISBOARDCUTOUT=TRUE` for a board cutout), a `u32` vertex
 //!   count, and that many pairs of little-endian `f64` (x, y) in 1/10000 mil. The polygon does
 //!   not repeat its first vertex.
+//! - Region net and polygon indices are in body bytes 3..5 and 5..7, respectively, with
+//!   `ffff` for none. Evidence and polygon resolution: `docs/altium-region-nets.md`.
 //! - Of the 18 bytes, the `u32` at byte 14 is the number of holes, and that many holes follow
 //!   the outline, each again a `u32` vertex count and its `f64` pairs. On `small-board` each GND
 //!   pour has 7: the clearances around the copper of other nets and the gaps between its
@@ -421,6 +423,10 @@ pub(crate) fn thickness(
 pub(crate) struct OtherRegion {
     /// The layer byte (byte 0 of the record body; 1 is Top Layer on our boards).
     pub layer: u8,
+    /// Direct net index in body bytes 3..5; `ffff` means none.
+    pub net_index: Option<u16>,
+    /// Polygon record index in body bytes 5..7; `ffff` means none.
+    pub polygon_index: Option<u16>,
     /// The `KIND` value (`0` for a copper region and for poured copper on our boards).
     pub kind: Option<String>,
     /// True when the region belongs to a polygon pour (`SUBPOLYINDEX` is 0 or more).
@@ -524,6 +530,8 @@ pub(crate) fn regions(
                         .get("PADINDEX")
                         .and_then(|v| v.trim().parse::<usize>().ok()),
                     layer: body.first().copied().unwrap_or(0),
+                    net_index: crate::copper::read_u16(body, 3).filter(|&i| i != u16::MAX),
+                    polygon_index: crate::copper::read_u16(body, 5).filter(|&i| i != u16::MAX),
                     kind: props.get("KIND").map(str::to_string),
                     poured: props
                         .get("SUBPOLYINDEX")

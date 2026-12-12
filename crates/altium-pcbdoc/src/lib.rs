@@ -364,9 +364,17 @@ impl InputFormat for Altium {
                 .map_err(ReadError::Invalid)?,
             );
         }
+        let polygons6 = read_stream(&mut container, "/Polygons6/Data")?;
+        let polygons = polygons6
+            .as_deref()
+            .map(|data| components::text_records(data, "/Polygons6/Data"))
+            .transpose()
+            .map_err(ReadError::Invalid)?
+            .unwrap_or_default();
         copper.extend(copper::regions(
             &shape.other_regions,
             &pad_regions,
+            &polygons,
             &mut layers,
             &mut graphics,
             &mut mask_openings,
@@ -375,7 +383,6 @@ impl InputFormat for Altium {
         let rules6 = read_stream(&mut container, "/Rules6/Data")?;
         let solder_mask_expansion =
             mask::expansion(rules6.as_deref(), &mut notes).map_err(ReadError::Invalid)?;
-        let polygons6 = read_stream(&mut container, "/Polygons6/Data")?;
         let mut pours = 0usize;
         if let Some(data) = polygons6.as_deref().filter(|d| !d.is_empty()) {
             let mut rule_notes = Vec::new();
