@@ -701,8 +701,8 @@ fn regions_keep_direct_and_polygon_nets() -> Result<(), Box<dyn std::error::Erro
 fn regions_report_broken_net_and_polygon_references() -> Result<(), Box<dyn std::error::Error>> {
     use std::io::{Cursor, Read, Write};
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/boards/one-region.PcbDoc");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boards/one-region.PcbDoc");
     let original = std::fs::read(path)?;
     for offset in [3, 5] {
         let mut file = cfb::CompoundFile::open(Cursor::new(original.clone()))?;
@@ -759,10 +759,9 @@ fn fills_keep_resolved_nets_and_report_missing_names() -> Result<(), Box<dyn std
             }),
             expected.is_none()
         );
-        assert!(!out
-            .notes
-            .iter()
-            .any(|note| note.message.contains("the board model keeps no net for them")));
+        assert!(!out.notes.iter().any(|note| note
+            .message
+            .contains("the board model keeps no net for them")));
     }
     Ok(())
 }
