@@ -1,3 +1,5 @@
+//! Pour nets read from our tscircuit test boards and small edits of them.
+#![allow(clippy::unwrap_used)]
 use board_model::{CopperItem, InputFormat, LayerMap, Severity};
 use serde_json::{json, Value};
 use tscircuit_json::CircuitJson;
