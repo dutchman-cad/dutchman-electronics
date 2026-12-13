@@ -1183,7 +1183,7 @@ fn the_zone_region_carries_the_net_of_its_set() {
         .copper
         .iter()
         .filter_map(|c| match c {
-            CopperItem::Region { net, .. } => Some(net.as_deref()),
+            board_model::CopperItem::Region { net, .. } => Some(net.as_deref()),
             _ => None,
         })
         .collect();
