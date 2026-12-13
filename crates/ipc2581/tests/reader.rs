@@ -1,4 +1,4 @@
-use board_model::{Detection, InputFormat, LayerKind, Segment};
+use board_model::{CopperItem, Detection, InputFormat, LayerKind, Segment};
 use ipc2581::Ipc2581;
 #[test]
 fn exports() {
