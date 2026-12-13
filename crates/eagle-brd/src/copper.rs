@@ -340,6 +340,16 @@ impl Saved {
                 format!("{count} signal wires on unstacked/noncopper layer {id}"),
             );
         }
+        if !self.vias.is_empty() {
+            note(
+                &mut out.notes,
+                Severity::Dropped,
+                format!(
+                    "{} via net names not retained: the neutral via has no net field",
+                    self.vias.len()
+                ),
+            );
+        }
         let mut automatic = 0usize;
         let mut bad_vias = 0usize;
         let mut shapes = 0usize;
