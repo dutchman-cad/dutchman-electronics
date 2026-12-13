@@ -1,4 +1,4 @@
-use board_model::{Detection, InputFormat, LayerKind, Segment};
+use board_model::{CopperItem, Detection, InputFormat, LayerKind, Segment};
 use ipc2581::Ipc2581;
 #[test]
 fn exports() {
@@ -1183,7 +1183,7 @@ fn the_zone_region_carries_the_net_of_its_set() {
         .copper
         .iter()
         .filter_map(|c| match c {
-            CopperItem::Region { net, .. } => Some(net.as_deref()),
+            board_model::CopperItem::Region { net, .. } => Some(net.as_deref()),
             _ => None,
         })
         .collect();

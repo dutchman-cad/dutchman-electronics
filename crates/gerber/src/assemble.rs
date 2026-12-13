@@ -870,7 +870,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 if object
                     .areas
                     .iter()
-                    .any(|a| shape::touches(&Area::solid(a.outer.clone()), *at))
+                    .any(|a| shape::FlattenedArea::new(&Area::solid(a.outer.clone())).touches(*at))
                 {
                     match (found, object.net.as_deref()) {
                         (None, Some(n)) => found = Some(n),
@@ -918,13 +918,14 @@ fn stem(name: &str) -> String {
 /// The one net named by dark objects contributing a corner to this copper area.
 /// Missing names or contributions from different nets leave it unspecified.
 fn region_net(area: &Area, objects: &[Object]) -> Option<String> {
+    let area = shape::FlattenedArea::new(area);
     let mut found: Option<&str> = None;
     for o in objects.iter().filter(|o| o.dark) {
         let touches = o.areas.iter().any(|a| {
             a.outer
                 .segments
                 .iter()
-                .any(|s| shape::touches(area, shape::ends(s).0))
+                .any(|s| area.touches(shape::ends(s).0))
         });
         if !touches {
             continue;
@@ -1644,6 +1645,44 @@ pub(crate) fn filename_function(name: &str) -> Option<Vec<String>> {
 #[cfg(test)]
 mod crosscheck_tests {
     use super::*;
+
+    #[test]
+    fn region_net_keeps_edge_corners_and_excludes_holes_and_distant_corners() {
+        // Original hand-written CC0 geometry: a 10 mm square centered at (0, 0),
+        // with a 2 mm square hole centered at (0, 0).
+        let area = Area {
+            outer: shape::rectangle(shape::pt(0.0, 0.0), 10.0, 10.0),
+            holes: vec![shape::rectangle(shape::pt(0.0, 0.0), 2.0, 2.0)],
+        };
+        let region = |corner: Point, net: &str| Object {
+            dark: true,
+            path: Some(Path::Region(Contour {
+                segments: vec![Segment::Line {
+                    from: corner,
+                    to: shape::pt(corner.x + 1.0, corner.y),
+                }],
+            })),
+            net: Some(net.into()),
+            areas: Vec::new(),
+        };
+        let excluded = [
+            region(shape::pt(0.0, 0.0), "HOLE"),
+            region(shape::pt(100.0, 0.0), "DISTANT"),
+            region(shape::pt(5.0 + 2e-6, 0.0), "OUTSIDE"),
+        ];
+        assert_eq!(region_net(&area, &excluded), None);
+        for corner in [
+            shape::pt(5.0, 0.0),
+            shape::pt(5.0 + 0.5e-6, 0.0),
+            shape::pt(1.0, 0.0),
+        ] {
+            let mut objects = excluded.to_vec();
+            objects.push(region(corner, "GND"));
+            assert_eq!(region_net(&area, &objects).as_deref(), Some("GND"));
+            objects.push(region(shape::pt(3.0, 0.0), "OTHER"));
+            assert_eq!(region_net(&area, &objects), None);
+        }
+    }
 
     #[test]
     fn oversized_union_keeps_exact_areas_for_the_writer_budget() {
