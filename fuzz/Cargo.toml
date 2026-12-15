@@ -9,6 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 ipc2581 = { path = "../crates/ipc2581" }
+odbpp = { path = "../crates/odbpp" }
 libfuzzer-sys = "0.4"
 board-model = { path = "../crates/board-model" }
 altium-pcbdoc = { path = "../crates/altium-pcbdoc" }
@@ -83,6 +84,13 @@ bench = false
 [[bin]]
 name = "ipc2581"
 path = "fuzz_targets/ipc2581.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "odbpp"
+path = "fuzz_targets/odbpp.rs"
 test = false
 doc = false
 bench = false
