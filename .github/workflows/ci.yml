@@ -66,7 +66,7 @@ jobs:
           cat > kicad-results/bin/kicad-cli <<'SH'
           #!/usr/bin/env bash
           exec docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
-            -v "$PWD:$PWD" -w "$PWD" kicad/kicad:10.0 kicad-cli "$@"
+            -v "$PWD:$PWD" -w "$PWD" kicad/kicad:10.0.8 kicad-cli "$@"
           SH
           chmod +x kicad-results/bin/kicad-cli
       - name: Compare every CC0 KiCad fixture
