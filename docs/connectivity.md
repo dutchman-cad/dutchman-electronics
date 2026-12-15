@@ -50,9 +50,11 @@ An R-tree on each layer selects overlapping bounding boxes before polygon contac
 tests. Union/find collects islands, including connections through plated holes.
 There is no scan comparing every item with every other item. Limits are 200,000
 source items and expanded pieces, 256 layers, 1,000,000 sampled vertices, and
-20,000,000 work units. Each candidate costs a unit; each contact test also costs
-the product of its vertex counts. Drill attachment and containment tests are
-charged to the same budget. Original contour counts multiplied by layer
+20,000,000 work units. Each shape's edges have their own R-tree, so a contact
+test compares only edges whose bounding boxes overlap. Each compared pair costs a
+unit. When no edges meet, one point of each shape decides whether it lies inside
+the other, which costs the other shape's edge count. Drill tests are charged to
+the same budget. Original contour counts multiplied by layer
 count are conservatively bounded before copying geometry. An arc may use at most
 100,000 chords. Dense overlaps therefore stop at a bounded budget.
 
@@ -63,11 +65,9 @@ or `Copper connectivity was not checked: a contour has fewer than three points`.
 These are connectivity refusals, without a file-reading error prefix. No partial
 opens, shorts, or counts are returned.
 
-The CC0 Altium `dense-board` has 112 pads, 162 track segments, 40 vias, and two
-GND pours; `all-features` retains those and adds pads, vias, and two planes.
-Their pad and via dimensions are usable (the original vias are 0.600 mm across
-with 0.300 mm holes). Their many pour contacts exceed the contact-work budget,
-rather than making them unreadable boards. The budget remains in place.
+The CC0 Altium `dense-board` (112 pads, 162 track segments, 40 vias, and two GND
+pours) and `all-features`, which adds pads, vias, and two planes, are tested to
+stay within the budget.
 
 ## JSON
 

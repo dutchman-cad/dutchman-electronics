@@ -60,7 +60,7 @@ fn altium_plane_clearances_do_not_short_implied_lands() {
 
 #[test]
 #[cfg(feature = "altium")]
-fn dense_altium_pours_report_the_contact_budget() {
+fn dense_altium_pours_are_checked() {
     // README: 112 pads, 162 track segments, 40 vias, and two filled GND pours.
     // all-features retains them and adds pads, vias, and two planes.
     for bytes in [
@@ -69,13 +69,8 @@ fn dense_altium_pours_report_the_contact_budget() {
     ] {
         let board = altium_pcbdoc::Altium.read(bytes).unwrap().board;
         let (result, notes) = check(&board);
-        assert!(!result.complete);
-        assert!(result.nets.is_empty());
-        assert!(result.shorts.is_empty());
-        assert_eq!(notes.len(), 1);
-        assert_eq!(
-            notes[0].message,
-            "Copper connectivity was not checked: more than 20,000,000 contact work units"
-        );
+        assert!(result.complete, "{notes:?}");
+        assert!(result.nets.contains_key("GND"));
+        assert!(result.shorts.is_empty(), "{notes:?}");
     }
 }

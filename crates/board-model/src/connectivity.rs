@@ -1,7 +1,7 @@
 //! Bounded, format-neutral copper contact checks. See docs/connectivity.md.
 use std::collections::{BTreeMap, BTreeSet};
 
-use geo::{Contains, Coord, Intersects, LineString, Polygon};
+use geo::{Contains, Coord, Intersects, Line, LineString, Polygon};
 use rstar::{RTree, RTreeObject, AABB};
 
 use crate::{
@@ -126,11 +126,7 @@ impl Budget {
                 if self.vertices > MAX_VERTICES {
                     return Err("more than 1,000,000 curve points");
                 }
-                if !p.x.is_finite()
-                    || !p.y.is_finite()
-                    || p.x.abs() > 1e7
-                    || p.y.abs() > 1e7
-                {
+                if !p.x.is_finite() || !p.y.is_finite() || p.x.abs() > 1e7 || p.y.abs() > 1e7 {
                     return Err("a coordinate is not finite or exceeds 10,000,000 mm");
                 }
                 points.push(Coord { x: p.x, y: p.y });
@@ -162,14 +158,71 @@ impl Budget {
     }
 }
 
-struct Piece {
+struct Edge(Line<f64>);
+impl RTreeObject for Edge {
+    type Envelope = AABB<[f64; 2]>;
+    fn envelope(&self) -> Self::Envelope {
+        let Line { start, end } = self.0;
+        AABB::from_corners([start.x, start.y], [end.x, end.y])
+    }
+}
+
+/// A polygon with its edges indexed, so that contact tests compare only nearby edges.
+struct Shape {
     polygon: Polygon<f64>,
-    barrel: Option<Polygon<f64>>,
+    edges: RTree<Edge>,
+}
+impl Shape {
+    fn new(polygon: Polygon<f64>) -> Self {
+        let edges = std::iter::once(polygon.exterior())
+            .chain(polygon.interiors())
+            .flat_map(|ring| ring.lines())
+            .map(Edge)
+            .collect();
+        Self {
+            polygon,
+            edges: RTree::bulk_load(edges),
+        }
+    }
+    /// Whether the two boundaries touch or cross.
+    fn edges_meet(&self, other: &Self, budget: &mut Budget) -> Result<bool, &'static str> {
+        let (few, many) = if self.edges.size() <= other.edges.size() {
+            (self, other)
+        } else {
+            (other, self)
+        };
+        for edge in few.edges.iter() {
+            budget.work(1)?;
+            for near in many.edges.locate_in_envelope_intersecting(&edge.envelope()) {
+                budget.work(1)?;
+                if edge.0.intersects(&near.0) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+    /// Whether `other` lies in this area. Only for boundaries that do not meet: then one point
+    /// of `other` decides for all of it.
+    fn holds(&self, other: &Self, budget: &mut Budget) -> Result<bool, &'static str> {
+        budget.work(self.edges.size())?;
+        let point = other.polygon.exterior().0.first();
+        Ok(point.is_some_and(|c| self.polygon.intersects(c)))
+    }
+    fn touches(&self, other: &Self, budget: &mut Budget) -> Result<bool, &'static str> {
+        Ok(self.edges_meet(other, budget)?
+            || self.holds(other, budget)?
+            || other.holds(self, budget)?)
+    }
+}
+
+struct Piece {
+    shape: Shape,
+    barrel: Option<Shape>,
     implied: bool,
     net: Option<String>,
     item: usize,
     layer: usize,
-    vertices: usize,
     bounds: AABB<[f64; 2]>,
 }
 impl RTreeObject for Piece {
@@ -313,41 +366,53 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
                 return Err("an item refers to a nonphysical copper layer");
             }
             let mut polygon = budget.polygon(&contour, &holes)?;
-            let solid = Polygon::new(polygon.exterior().clone(), vec![]);
-            let drill = polygon
-                .interiors()
-                .first()
-                .cloned()
-                .map(|ring| Polygon::new(ring, vec![]));
-            let mut attached = false;
-            if let Some(drill) = &drill {
-                if matches!(
-                    item,
-                    CopperItem::Pad { .. } | CopperItem::PolygonPad { .. } | CopperItem::Via { .. }
-                ) {
+            let mut barrel = None;
+            let drilled = matches!(
+                item,
+                CopperItem::Pad { .. } | CopperItem::PolygonPad { .. } | CopperItem::Via { .. }
+            );
+            if let Some(ring) = polygon.interiors().first().filter(|_| drilled).cloned() {
+                let solid = Shape::new(Polygon::new(polygon.exterior().clone(), vec![]));
+                let drill = Shape::new(Polygon::new(ring, vec![]));
+                let equal = solid.polygon == drill.polygon;
+                let meets = !equal && solid.edges_meet(&drill, &mut budget)?;
+                let (in_land, over_land) = if equal {
+                    (true, true)
+                } else if meets {
+                    let pairs = solid.edges.size().checked_mul(drill.edges.size());
                     budget.work(
-                        solid
-                            .exterior()
-                            .0
-                            .len()
-                            .checked_mul(drill.exterior().0.len())
-                            .and_then(|n| n.checked_mul(4))
+                        pairs
+                            .and_then(|n| n.checked_mul(2))
                             .ok_or("contact work count overflow")?,
                     )?;
-                    attached = plated && solid.intersects(drill);
-                    if drill.contains(&solid) || drill == &solid {
-                        if !plated {
-                            continue;
-                        }
-                        polygon = drill.clone();
-                    } else if solid.intersects(drill) && !solid.contains(drill) {
+                    (
+                        solid.polygon.contains(&drill.polygon),
+                        drill.polygon.contains(&solid.polygon),
+                    )
+                } else {
+                    (
+                        solid.holds(&drill, &mut budget)?,
+                        drill.holds(&solid, &mut budget)?,
+                    )
+                };
+                if over_land {
+                    if !plated {
+                        continue;
+                    }
+                    polygon = drill.polygon.clone();
+                } else if !in_land {
+                    if meets {
                         return Err("a drill partly crosses its land boundary");
                     }
+                    // The hole is elsewhere, so it cuts nothing from this shape.
+                    polygon = solid.polygon;
+                }
+                // A detached custom-pad shape does not touch its pad's barrel.
+                if plated && (in_land || over_land) {
+                    barrel = Some(drill);
                 }
             }
-            let barrel = if attached { drill } else { None };
-            let vertices = polygon.exterior().0.len()
-                + polygon.interiors().iter().map(|r| r.0.len()).sum::<usize>();
+            let attached = barrel.is_some();
             let mut lo = [f64::INFINITY; 2];
             let mut hi = [f64::NEG_INFINITY; 2];
             for c in &polygon.exterior().0 {
@@ -363,13 +428,12 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
             labels.push(item.net());
             parents.insert(id, id);
             let piece = Piece {
-                polygon,
+                shape: Shape::new(polygon),
                 barrel,
                 implied,
                 net: item.net().filter(|n| !n.is_empty()).map(str::to_owned),
                 item: id,
                 layer,
-                vertices,
                 bounds: AABB::from_corners(lo, hi),
             };
             let tree = trees.entry(layer).or_default();
@@ -378,26 +442,23 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
                 if root(&mut parents, id) == root(&mut parents, other.item) {
                     continue;
                 }
-                budget.work(
-                    vertices
-                        .checked_mul(other.vertices)
-                        .ok_or("contact work count overflow")?,
-                )?;
                 // Only implied plane lands defer to the barrel for another named net.
                 let different =
                     piece.net.is_some() && other.net.is_some() && piece.net != other.net;
                 let a = if different && piece.implied {
                     piece.barrel.as_ref()
                 } else {
-                    Some(&piece.polygon)
+                    Some(&piece.shape)
                 };
                 let b = if different && other.implied {
                     other.barrel.as_ref()
                 } else {
-                    Some(&other.polygon)
+                    Some(&other.shape)
                 };
-                if piece.layer == other.layer && a.zip(b).is_some_and(|(a, b)| a.intersects(b)) {
-                    join(&mut parents, id, other.item);
+                if let Some((a, b)) = a.zip(b) {
+                    if a.touches(b, &mut budget)? {
+                        join(&mut parents, id, other.item);
+                    }
                 }
             }
             if attached {
@@ -520,7 +581,10 @@ fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geomet
                         .outline(*at, 0.0),
                         vec![Hole::Round { diameter: *drill }.outline(*at, 0.0)],
                         true,
-                        board.layers.get(l).is_some_and(|l| l.kind == LayerKind::Plane),
+                        board
+                            .layers
+                            .get(l)
+                            .is_some_and(|l| l.kind == LayerKind::Plane),
                     )
                 })
                 .collect());
@@ -548,7 +612,8 @@ fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geomet
             }
             (
                 *layer,
-                if *size_x == 0.0 || *size_y == 0.0
+                if *size_x == 0.0
+                    || *size_y == 0.0
                     || matches!(
                         (shape, hole),
                         (crate::PadShape::Round, Some(Hole::Round { diameter }))
@@ -1006,7 +1071,10 @@ mod contact_tests {
             vertices: MAX_VERTICES,
             work: MAX_WORK,
         };
-        assert_eq!(budget.work(1), Err("more than 20,000,000 contact work units"));
+        assert_eq!(
+            budget.work(1),
+            Err("more than 20,000,000 contact work units")
+        );
         assert_eq!(
             budget.ring(&circle(1.0)),
             Err("more than 1,000,000 curve points")
