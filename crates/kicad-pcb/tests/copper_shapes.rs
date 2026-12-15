@@ -66,6 +66,7 @@ fn regions<'a>(o: &'a ReadOutcome, name: &str) -> Vec<(&'a Contour, &'a Vec<Cont
                 layer,
                 contour,
                 holes,
+                ..
             } if *layer == l => Some((contour, holes)),
             _ => None,
         })

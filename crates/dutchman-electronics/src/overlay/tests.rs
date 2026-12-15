@@ -575,6 +575,7 @@ fn a_region_with_an_arc_is_drawn_within_the_chord() {
                 layer: 0,
                 contour: c,
                 holes: vec![],
+                net: None,
             }],
             vec![],
         ),
@@ -614,6 +615,7 @@ fn a_clockwise_pour_first_does_not_wipe_out_the_rest() {
                     layer: 0,
                     contour: square_cw(0.0, 0.0, 2.0),
                     holes: vec![],
+                    net: None,
                 },
                 track(0, p(10.0, 0.0), p(20.0, 0.0), 0.5),
             ],
@@ -637,6 +639,7 @@ fn a_clockwise_pour_after_a_track_is_kept() {
                     layer: 0,
                     contour: square_cw(0.0, 0.0, 2.0),
                     holes: vec![],
+                    net: None,
                 },
             ],
             vec![],
@@ -964,6 +967,7 @@ fn a_clockwise_arc_in_a_region_is_a_concave_corner() {
                 layer: 0,
                 contour: c,
                 holes: vec![],
+                net: None,
             }],
             vec![],
         ),
@@ -1119,6 +1123,7 @@ fn pour(holes: Vec<board_model::Contour>) -> Board {
             layer: 0,
             contour: square(0.0, 0.0, 10.0, 10.0),
             holes,
+            net: None,
         }],
         vec![],
     )
@@ -2316,6 +2321,7 @@ fn a_blind_via_drill_cuts_only_the_faces_and_inner_layers_its_span_reaches() {
         layer: 2,
         contour: square(0.0, 0.0, 10.0, 10.0),
         holes: vec![],
+        net: None,
     });
     for tented in [true, false] {
         if let CopperItem::Via {
@@ -2529,6 +2535,7 @@ fn filled_graphics_keep_holes_and_follow_the_conformal_split() {
             layer: 0,
             contour: square(1.0, 1.0, 5.0, 7.0),
             holes: vec![],
+            net: None,
         }],
         vec![Graphic::Area {
             layer: 3,
@@ -2576,6 +2583,7 @@ fn hand_drawn_openings_cut_both_coats_and_ink_on_only_their_side() {
             layer: 0,
             contour: square(0.0, 0.0, 5.0, 10.0),
             holes: vec![],
+            net: None,
         }],
         vec![Graphic::Area {
             layer: 3,
@@ -2692,6 +2700,7 @@ fn unknown_mask_opacity_uses_default_and_ink_stays_opaque() {
             layer: 0,
             contour: square(1.0, 1.0, 2.0, 3.0),
             holes: vec![],
+            net: None,
         }],
         vec![Graphic::Area {
             layer: 3,
@@ -3430,6 +3439,7 @@ fn mixed_regions_and_areas_name_both_in_hole_notes() {
                 layer: 0,
                 contour: square(0.0, 0.0, 4.0, 4.0),
                 holes,
+                net: None,
             }],
             vec![Graphic::Area {
                 layer: 3,
@@ -5155,6 +5165,7 @@ fn stroke_and_fill_openings_cut_mask_and_ink_and_finish_copper() {
                     layer,
                     contour: square(0.0, 0.0, 10.0, 5.0),
                     holes: vec![],
+                    net: None,
                 })
                 .collect(),
             vec![],
@@ -6405,6 +6416,7 @@ fn gerber_drilled(drills: Vec<CopperItem>) -> Vec<Value> {
         layer: 0,
         contour: square(8.0, 8.0, 12.0, 12.0),
         holes: vec![],
+        net: None,
     }];
     copper.extend(drills);
     let mut b = board(
@@ -6693,6 +6705,7 @@ fn a_small_piece_of_ink_split_off_at_the_coat_over_copper_is_kept() {
             layer: 0,
             contour: square(0.0, 3.0, 5.0, 7.0),
             holes: vec![],
+            net: None,
         }],
         vec![Graphic::Line {
             layer: 3,

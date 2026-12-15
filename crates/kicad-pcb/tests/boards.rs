@@ -541,6 +541,7 @@ fn a_filled_zone_comes_as_copper_with_its_gap_around_the_via() {
                 layer,
                 contour,
                 holes,
+                ..
             } => Some((*layer, contour, holes)),
             _ => None,
         })
@@ -1439,4 +1440,19 @@ fn a_pour_over_a_board_cutout_leaves_the_cutout_and_the_edge_clearance_out() {
         "{hole}"
     );
     assert!((area(contour) - hole - 761.458).abs() < 0.01);
+}
+
+#[test]
+fn a_zone_fill_carries_its_net() {
+    let o = board("k10-one-zone");
+    let nets: Vec<_> = o
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Region { net, .. } => Some(net.as_deref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(nets, vec![Some("GND")]);
 }

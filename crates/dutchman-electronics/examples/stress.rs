@@ -132,6 +132,7 @@ fn board(vias: usize) -> Board {
                 )
             })
             .collect(),
+        net: None,
     });
     for i in 0..2000 {
         b.texts.push(Text {

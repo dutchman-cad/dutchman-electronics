@@ -139,6 +139,7 @@ pub(super) fn apply(
                 layer,
                 contour,
                 holes,
+                net: None,
             } => Graphic::Area {
                 layer,
                 contour,

@@ -666,6 +666,7 @@ impl Reader {
                             segments: vec![circle_segment(center, radius)],
                         },
                         holes: Vec::new(),
+                        net: None,
                     });
                 }
                 if !filled || width > 0.0 {
@@ -689,6 +690,7 @@ impl Reader {
                         layer,
                         contour: c,
                         holes: Vec::new(),
+                        net: None,
                     });
                 }
             }
@@ -1594,6 +1596,7 @@ impl Reader {
                 .add(Severity::Dropped, "keep-out zone(s) (they hold no copper)");
             return;
         }
+        let net = self.net_name(n);
         let mut filled = 0usize;
         for fp in n.children("filled_polygon") {
             let Some(layer_name) = fp
@@ -1649,6 +1652,7 @@ impl Reader {
                     layer,
                     contour: piece.outer,
                     holes: piece.holes,
+                    net: net.clone(),
                 });
             }
         }
@@ -3151,6 +3155,7 @@ pub fn read(
                         layer,
                         contour,
                         holes,
+                        ..
                     } if r.layers.get(*layer).is_some_and(|l| {
                         !matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
                     }) =>

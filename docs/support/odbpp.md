@@ -29,7 +29,7 @@ cannot. A job whose stack cannot be read gets a default 1.6 mm stack and a warni
 
 `read` also reads the copper of each signal layer: tracks (width from the symbol), exact arcs,
 pads (round, rectangle, and oval symbols, turned by multiples of 90 degrees), the saved pour fill
-(surfaces, with holes), and the net names of tracks and arcs from `eda/data`. `layers` gives
+(surfaces, with holes), and the net names of tracks, arcs, and pours from `eda/data`. `layers` gives
 each copper layer's counts. A record we cannot place (an unknown symbol, a negative polarity, an
 arc that is not `Y`, a pad turned by an angle that is not a multiple of 90 degrees) is counted in
 a note.

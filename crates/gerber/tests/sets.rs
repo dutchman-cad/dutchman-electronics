@@ -877,7 +877,33 @@ fn plain_names_and_attribute_precedence() {
             .cloned()
             .collect::<Vec<_>>()
     };
-    assert_eq!(regions(&plain), regions(&x2));
+    // Plain files have no `.N` attribute, so only the X2 set can name a region's net.
+    let without_nets = |items: Vec<CopperItem>| {
+        items
+            .into_iter()
+            .map(|c| match c {
+                CopperItem::Region {
+                    layer,
+                    contour,
+                    holes,
+                    ..
+                } => CopperItem::Region {
+                    layer,
+                    contour,
+                    holes,
+                    net: None,
+                },
+                other => other,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(regions(&plain)
+        .iter()
+        .all(|c| matches!(c, CopperItem::Region { net: None, .. })));
+    assert!(regions(&x2)
+        .iter()
+        .any(|c| matches!(c, CopperItem::Region { net: Some(n), .. } if n == "GND")));
+    assert_eq!(regions(&plain), without_nets(regions(&x2)));
     assert_eq!(plain.board.graphics, x2.board.graphics);
     assert_eq!(plain.board.mask_openings, x2.board.mask_openings);
     let listings = gerber::set_layers(&files).expect("list");
@@ -1462,4 +1488,26 @@ fn drill_bookkeeping_adds_no_note() {
         out.notes
     );
     assert_no_bookkeeping_note(&out);
+}
+
+#[test]
+fn a_copper_region_carries_the_net_its_object_attribute_names() {
+    // The F.Cu file draws its zone as a region marked `%TO.N,GND*%`.
+    let out = read("kicad-all-features", "k10-all-features-job.gbrjob");
+    let nets: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Region { layer, net, .. } => {
+                Some((out.board.layers[*layer].name.as_str(), net.as_deref()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(nets.iter().any(|(_, net)| *net == Some("GND")), "{nets:?}");
+    // The fills with no `.N` of their own stay without a net.
+    assert!(nets
+        .iter()
+        .all(|(_, net)| matches!(net, None | Some("GND") | Some("SIG"))));
 }

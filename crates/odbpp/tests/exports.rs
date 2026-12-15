@@ -712,6 +712,7 @@ fn f8_saved_pour_fill_and_its_clearance() -> Result<(), Box<dyn std::error::Erro
         layer,
         contour,
         holes,
+        ..
     }) = b.copper.first()
     else {
         return Err("no region".into());
@@ -938,5 +939,16 @@ fn parts_own_through_pads_but_not_a_bare_hole() -> Result<(), Box<dyn std::error
         .notes
         .iter()
         .any(|n| n.message.contains("no established component ownership")));
+    Ok(())
+}
+
+#[test]
+fn the_saved_pour_carries_its_net() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read("k10-one-zone")?;
+    let net = out.board.copper.iter().find_map(|c| match c {
+        CopperItem::Region { net, .. } => Some(net.as_deref()),
+        _ => None,
+    });
+    assert_eq!(net, Some(Some("GND")));
     Ok(())
 }

@@ -390,6 +390,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                 layer: layer.ok_or_else(|| bad("region layer"))?,
                                 contour,
                                 holes: cs,
+                                net: net.clone(),
                             });
                         }
                         contours.clear();

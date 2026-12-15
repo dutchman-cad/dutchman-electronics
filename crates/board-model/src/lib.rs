@@ -625,11 +625,13 @@ pub enum CopperItem {
     },
     /// A filled copper area (a pour or polygon). Each hole is a closed contour inside `contour`,
     /// in any winding (clearances around other copper, thermal-relief gaps); the copper is the
-    /// outline minus the holes.
+    /// outline minus the holes. `net` is the name of the net the copper belongs to, when the file
+    /// says; `None` means the file does not say.
     Region {
         layer: usize,
         contour: Contour,
         holes: Vec<Contour>,
+        net: Option<String>,
     },
 }
 

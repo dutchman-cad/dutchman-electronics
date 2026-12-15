@@ -421,6 +421,7 @@ pub(crate) fn read(
             layer,
             contour,
             holes,
+            net: None,
         });
     }
     if !rounded.is_empty() {

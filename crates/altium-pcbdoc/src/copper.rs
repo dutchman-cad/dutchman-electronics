@@ -1510,6 +1510,7 @@ pub(crate) fn fills(
             layer,
             contour: closed(&corners),
             holes: Vec::new(),
+            net: None,
         });
     }
     skipped.into_notes("fill(s)", notes);
@@ -1555,6 +1556,7 @@ pub(crate) fn regions(
                     layer,
                     contour: region.contour.clone(),
                     holes: region.holes.clone(),
+                    net: None,
                 });
             }
             (None, Some("0"))
