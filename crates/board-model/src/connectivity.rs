@@ -222,7 +222,6 @@ struct Piece {
     implied: bool,
     net: Option<String>,
     item: usize,
-    layer: usize,
     bounds: AABB<[f64; 2]>,
 }
 impl RTreeObject for Piece {
@@ -433,7 +432,6 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
                 implied,
                 net: item.net().filter(|n| !n.is_empty()).map(str::to_owned),
                 item: id,
-                layer,
                 bounds: AABB::from_corners(lo, hi),
             };
             let tree = trees.entry(layer).or_default();
