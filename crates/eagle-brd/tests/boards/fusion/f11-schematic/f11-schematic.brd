@@ -1,0 +1,423 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE eagle SYSTEM "eagle.dtd">
+<eagle version="9.7.0">
+<drawing>
+<settings>
+<setting alwaysvectorfont="no"/>
+<setting verticaltext="up"/>
+<drillsymbolsettings symboldiameter="650240" symbolwidth="8128">
+<drill diameter="64000" />
+<drill diameter="80000" />
+<drill diameter="96000" />
+<drill diameter="112000" />
+<drill diameter="128000" />
+<drill diameter="144000" />
+<drill diameter="160000" />
+<drill diameter="176000" />
+<drill diameter="192000" />
+<drill diameter="208000" />
+<drill diameter="224000" />
+<drill diameter="240000" />
+<drill diameter="256000" />
+<drill diameter="272000" />
+<drill diameter="288000" />
+<drill diameter="320000" />
+<drill diameter="336000" />
+</drillsymbolsettings>
+</settings>
+<grid distance="0.01" unitdist="mm" unit="mm" style="lines" multiple="1" display="yes" altdistance="5" altunitdist="mil" altunit="mil"/>
+<layers>
+<layer number="1" name="Top" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="2" name="Route2" color="16" fill="1" visible="yes" active="yes"/>
+<layer number="15" name="Route15" color="23" fill="1" visible="no" active="yes"/>
+<layer number="16" name="Bottom" color="1" fill="1" visible="yes" active="yes"/>
+<layer number="17" name="Pads" color="2" fill="1" visible="yes" active="yes"/>
+<layer number="18" name="Vias" color="2" fill="1" visible="yes" active="yes"/>
+<layer number="19" name="Unrouted" color="6" fill="1" visible="yes" active="yes"/>
+<layer number="20" name="Dimension" color="24" fill="1" visible="yes" active="yes"/>
+<layer number="21" name="tPlace" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="22" name="bPlace" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="23" name="tOrigins" color="15" fill="1" visible="yes" active="yes"/>
+<layer number="24" name="bOrigins" color="15" fill="1" visible="yes" active="yes"/>
+<layer number="25" name="tNames" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="26" name="bNames" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="27" name="tValues" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="28" name="bValues" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="29" name="tStop" color="7" fill="3" visible="no" active="yes"/>
+<layer number="30" name="bStop" color="7" fill="6" visible="no" active="yes"/>
+<layer number="31" name="tCream" color="7" fill="4" visible="no" active="yes"/>
+<layer number="32" name="bCream" color="7" fill="5" visible="no" active="yes"/>
+<layer number="33" name="tFinish" color="6" fill="3" visible="no" active="yes"/>
+<layer number="34" name="bFinish" color="6" fill="6" visible="no" active="yes"/>
+<layer number="35" name="tGlue" color="7" fill="4" visible="no" active="yes"/>
+<layer number="36" name="bGlue" color="7" fill="5" visible="no" active="yes"/>
+<layer number="37" name="tTest" color="7" fill="1" visible="no" active="yes"/>
+<layer number="38" name="bTest" color="7" fill="1" visible="no" active="yes"/>
+<layer number="39" name="tKeepout" color="4" fill="11" visible="yes" active="yes"/>
+<layer number="40" name="bKeepout" color="1" fill="11" visible="yes" active="yes"/>
+<layer number="41" name="tRestrict" color="4" fill="10" visible="yes" active="yes"/>
+<layer number="42" name="bRestrict" color="1" fill="10" visible="yes" active="yes"/>
+<layer number="43" name="vRestrict" color="2" fill="10" visible="yes" active="yes"/>
+<layer number="44" name="Drills" color="7" fill="1" visible="no" active="yes"/>
+<layer number="45" name="Holes" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="46" name="Milling" color="3" fill="1" visible="no" active="yes"/>
+<layer number="47" name="Measures" color="7" fill="1" visible="no" active="yes"/>
+<layer number="48" name="Document" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="49" name="Reference" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="51" name="tDocu" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="52" name="bDocu" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="88" name="SimResults" color="9" fill="1" visible="no" active="no"/>
+<layer number="89" name="SimProbes" color="9" fill="1" visible="no" active="no"/>
+<layer number="90" name="Modules" color="5" fill="1" visible="no" active="no"/>
+<layer number="91" name="Nets" color="2" fill="1" visible="no" active="no"/>
+<layer number="92" name="Busses" color="1" fill="1" visible="no" active="no"/>
+<layer number="93" name="Pins" color="2" fill="1" visible="no" active="no"/>
+<layer number="94" name="Symbols" color="4" fill="1" visible="no" active="no"/>
+<layer number="95" name="Names" color="7" fill="1" visible="no" active="no"/>
+<layer number="96" name="Values" color="7" fill="1" visible="no" active="no"/>
+<layer number="97" name="Info" color="7" fill="1" visible="no" active="no"/>
+<layer number="98" name="Guide" color="6" fill="1" visible="no" active="no"/>
+<layer number="255" name="Undefined" color="7" fill="1" visible="yes" active="yes"/>
+</layers>
+<board>
+<plain>
+<wire x1="0" y1="0" x2="50" y2="0" width="0" layer="20"/>
+<wire x1="50" y1="0" x2="50" y2="26" width="0" layer="20"/>
+<wire x1="50" y1="26" x2="46" y2="30" width="0" layer="20" curve="90"/>
+<wire x1="46" y1="30" x2="0" y2="30" width="0" layer="20"/>
+<wire x1="0" y1="30" x2="0" y2="0" width="0" layer="20"/>
+<circle x="44" y="8" radius="1.5" width="0" layer="20"/>
+<hole x="4" y="14" drill="2"/>
+</plain>
+<libraries>
+<library name="fixtures">
+<packages>
+<package name="R0603">
+<smd name="1" x="-0.02095625" y="0" dx="0.02031875" dy="0.02413125" layer="1"/>
+<smd name="2" x="0.02095625" y="0" dx="0.02031875" dy="0.02413125" layer="1"/>
+<wire x1="-0.040640625" y1="-0.02031875" x2="0.040640625" y2="-0.02031875" width="0.003046875" layer="21"/>
+<wire x1="0.040640625" y1="-0.02031875" x2="0.040640625" y2="0.02031875" width="0.003046875" layer="21"/>
+<wire x1="0.040640625" y1="0.02031875" x2="-0.040640625" y2="0.02031875" width="0.003046875" layer="21"/>
+<wire x1="-0.040640625" y1="0.02031875" x2="-0.040640625" y2="-0.02031875" width="0.003046875" layer="21"/>
+<text x="-0.040640625" y="0.03301875" size="1.27" layer="25">&gt;NAME</text>
+<text x="-0.040640625" y="-0.05841875" size="1.27" layer="27">&gt;VALUE</text>
+</package>
+<package name="TH2">
+<pad name="1" x="0" y="0" drill="0.022859375" diameter="0.040640625"/>
+<pad name="2" x="0.12903125" y="0" drill="0.022859375" diameter="0.060959375" shape="long"/>
+<wire x1="-0.0381" y1="-0.0381" x2="0.16713125" y2="-0.0381" width="0.003046875" layer="21"/>
+<wire x1="0.16713125" y1="-0.0381" x2="0.16713125" y2="0.0381" width="0.003046875" layer="21"/>
+<wire x1="0.16713125" y1="0.0381" x2="-0.0381" y2="0.0381" width="0.003046875" layer="21"/>
+<wire x1="-0.0381" y1="0.0381" x2="-0.0381" y2="-0.0381" width="0.003046875" layer="21"/>
+<text x="-0.0381" y="0.0508" size="1.27" layer="25">&gt;NAME</text>
+<text x="-0.0381" y="-0.0762" size="1.27" layer="27">&gt;VALUE</text>
+</package>
+<package name="FIXT3">
+<smd name="1" x="-0.02413125" y="-0.0254" dx="0.015240625" dy="0.0254" layer="1"/>
+<smd name="2" x="0.02413125" y="-0.0254" dx="0.015240625" dy="0.0254" layer="1"/>
+<smd name="3" x="0" y="0.0254" dx="0.015240625" dy="0.0254" layer="1"/>
+<wire x1="-0.03683125" y1="-0.016509375" x2="0.03683125" y2="-0.016509375" width="0.003046875" layer="21"/>
+<wire x1="0.03683125" y1="-0.016509375" x2="0.03683125" y2="0.016509375" width="0.003046875" layer="21"/>
+<wire x1="0.03683125" y1="0.016509375" x2="-0.03683125" y2="0.016509375" width="0.003046875" layer="21"/>
+<wire x1="-0.03683125" y1="0.016509375" x2="-0.03683125" y2="-0.016509375" width="0.003046875" layer="21"/>
+<text x="-0.03683125" y="0.029209375" size="1.27" layer="25">&gt;NAME</text>
+<text x="-0.03683125" y="-0.054609375" size="1.27" layer="27">&gt;VALUE</text>
+</package>
+</packages>
+</library>
+</libraries>
+<attributes>
+</attributes>
+<variantdefs>
+</variantdefs>
+<classes>
+<class number="0" name="default" width="0" drill="0">
+</class>
+</classes>
+<designrules name="f11-schematic">
+<param name="mdWireWire" value="6mil"/>
+<param name="mdWirePad" value="6mil"/>
+<param name="mdWireVia" value="6mil"/>
+<param name="mdPadPad" value="6mil"/>
+<param name="mdPadVia" value="6mil"/>
+<param name="mdViaVia" value="6mil"/>
+<param name="mdSmdPad" value="6mil"/>
+<param name="mdSmdVia" value="6mil"/>
+<param name="mdSmdSmd" value="6mil"/>
+<param name="mdCopperDimension" value="40mil"/>
+<param name="mdDrill" value="6mil"/>
+<param name="msWidth" value="6mil"/>
+<param name="msDrill" value="0.35mm"/>
+<param name="dpMaxLengthDifference" value="10mm"/>
+<param name="dpGapFactor" value="2.5"/>
+<description language="en">Fixture rule set for f11-schematic</description>
+<param name="layerSetup" value="([2:1+(2*15)+16])"/>
+<param name="mtCopper" value="0.035mm 0.0175mm 0.0175mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm"/>
+<param name="mtIsolate" value="0.2mm 1mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm"/>
+<param name="mdViaViaSameLayer" value="6mil"/>
+<param name="mnLayersViaInSmd" value="2"/>
+<param name="mdSmdStop" value="0mil"/>
+<param name="msMicroVia" value="9.99mm"/>
+<param name="msBlindViaRatio" value="0.5"/>
+<param name="rvPadTop" value="0.25"/>
+<param name="rvPadInner" value="0.25"/>
+<param name="rvPadBottom" value="0.25"/>
+<param name="rvViaOuter" value="0.25"/>
+<param name="rvViaInner" value="0.25"/>
+<param name="rvMicroViaOuter" value="0.25"/>
+<param name="rvMicroViaInner" value="0.25"/>
+<param name="rlMinPadTop" value="10mil"/>
+<param name="rlMaxPadTop" value="20mil"/>
+<param name="rlMinPadInner" value="10mil"/>
+<param name="rlMaxPadInner" value="20mil"/>
+<param name="rlMinPadBottom" value="10mil"/>
+<param name="rlMaxPadBottom" value="20mil"/>
+<param name="rlMinViaOuter" value="8mil"/>
+<param name="rlMaxViaOuter" value="20mil"/>
+<param name="rlMinViaInner" value="8mil"/>
+<param name="rlMaxViaInner" value="20mil"/>
+<param name="rlMinMicroViaOuter" value="4mil"/>
+<param name="rlMaxMicroViaOuter" value="20mil"/>
+<param name="rlMinMicroViaInner" value="4mil"/>
+<param name="rlMaxMicroViaInner" value="20mil"/>
+<param name="psTop" value="-1"/>
+<param name="psBottom" value="-1"/>
+<param name="psFirst" value="-1"/>
+<param name="psElongationLong" value="100"/>
+<param name="psElongationOffset" value="100"/>
+<param name="mvStopFrame" value="1"/>
+<param name="mvCreamFrame" value="0"/>
+<param name="mlMinStopFrame" value="4mil"/>
+<param name="mlMaxStopFrame" value="4mil"/>
+<param name="mlMinCreamFrame" value="0mil"/>
+<param name="mlMaxCreamFrame" value="0mil"/>
+<param name="mlViaStopLimit" value="32mil"/>
+<param name="srRoundness" value="0"/>
+<param name="srMinRoundness" value="0mil"/>
+<param name="srMaxRoundness" value="0mil"/>
+<param name="slThermalIsolate" value="10mil"/>
+<param name="slThermalsForVias" value="0"/>
+<param name="checkAngle" value="0"/>
+<param name="checkRestrict" value="1"/>
+<param name="checkStop" value="0"/>
+<param name="checkValues" value="0"/>
+<param name="checkNames" value="1"/>
+<param name="checkWireStubs" value="1"/>
+<param name="checkPolygonWidth" value="0"/>
+<param name="useDiameter" value="13"/>
+<param name="flattenRefDes" value="0"/>
+<param name="maxErrors" value="50"/>
+</designrules>
+<autorouter>
+<pass name="Default">
+<param name="RoutingGrid" value="50mil"/>
+<param name="AutoGrid" value="1"/>
+<param name="Efforts" value="0"/>
+<param name="TopRouterVariant" value="1"/>
+<param name="tpViaShape" value="round"/>
+<param name="PrefDir.1" value="a"/>
+<param name="PrefDir.2" value="0"/>
+<param name="PrefDir.3" value="0"/>
+<param name="PrefDir.4" value="0"/>
+<param name="PrefDir.5" value="0"/>
+<param name="PrefDir.6" value="0"/>
+<param name="PrefDir.7" value="0"/>
+<param name="PrefDir.8" value="0"/>
+<param name="PrefDir.9" value="0"/>
+<param name="PrefDir.10" value="0"/>
+<param name="PrefDir.11" value="0"/>
+<param name="PrefDir.12" value="0"/>
+<param name="PrefDir.13" value="0"/>
+<param name="PrefDir.14" value="0"/>
+<param name="PrefDir.15" value="0"/>
+<param name="PrefDir.16" value="0"/>
+<param name="cfVia" value="8"/>
+<param name="cfNonPref" value="5"/>
+<param name="cfChangeDir" value="2"/>
+<param name="cfOrthStep" value="2"/>
+<param name="cfDiagStep" value="3"/>
+<param name="cfExtdStep" value="0"/>
+<param name="cfBonusStep" value="1"/>
+<param name="cfMalusStep" value="1"/>
+<param name="cfPadImpact" value="4"/>
+<param name="cfSmdImpact" value="4"/>
+<param name="cfBusImpact" value="0"/>
+<param name="cfHugging" value="3"/>
+<param name="cfAvoid" value="4"/>
+<param name="cfPolygon" value="10"/>
+<param name="cfBase.1" value="0"/>
+<param name="cfBase.2" value="1"/>
+<param name="cfBase.3" value="1"/>
+<param name="cfBase.4" value="1"/>
+<param name="cfBase.5" value="1"/>
+<param name="cfBase.6" value="1"/>
+<param name="cfBase.7" value="1"/>
+<param name="cfBase.8" value="1"/>
+<param name="cfBase.9" value="1"/>
+<param name="cfBase.10" value="1"/>
+<param name="cfBase.11" value="1"/>
+<param name="cfBase.12" value="1"/>
+<param name="cfBase.13" value="1"/>
+<param name="cfBase.14" value="1"/>
+<param name="cfBase.15" value="1"/>
+<param name="cfBase.16" value="1"/>
+<param name="mnVias" value="20"/>
+<param name="mnSegments" value="9999"/>
+<param name="mnExtdSteps" value="9999"/>
+<param name="mnRipupLevel" value="10"/>
+<param name="mnRipupSteps" value="100"/>
+<param name="mnRipupTotal" value="100"/>
+</pass>
+<pass name="Follow-me" refer="Default" active="yes">
+</pass>
+<pass name="Busses" refer="Default" active="yes">
+<param name="cfNonPref" value="4"/>
+<param name="cfBusImpact" value="4"/>
+<param name="cfHugging" value="0"/>
+<param name="mnVias" value="0"/>
+</pass>
+<pass name="Route" refer="Default" active="yes">
+</pass>
+<pass name="Optimize1" refer="Default" active="yes">
+<param name="cfVia" value="99"/>
+<param name="cfExtdStep" value="10"/>
+<param name="cfHugging" value="1"/>
+<param name="mnExtdSteps" value="1"/>
+<param name="mnRipupLevel" value="0"/>
+</pass>
+<pass name="Optimize2" refer="Optimize1" active="yes">
+<param name="cfNonPref" value="0"/>
+<param name="cfChangeDir" value="6"/>
+<param name="cfExtdStep" value="0"/>
+<param name="cfBonusStep" value="2"/>
+<param name="cfMalusStep" value="2"/>
+<param name="cfPadImpact" value="2"/>
+<param name="cfSmdImpact" value="2"/>
+<param name="cfHugging" value="0"/>
+</pass>
+<pass name="Optimize3" refer="Optimize2" active="yes">
+<param name="cfChangeDir" value="8"/>
+<param name="cfPadImpact" value="0"/>
+<param name="cfSmdImpact" value="0"/>
+</pass>
+<pass name="Optimize4" refer="Optimize3" active="yes">
+<param name="cfChangeDir" value="25"/>
+</pass>
+</autorouter>
+<elements>
+<element name="R1" library="fixtures" package="R0603" value="10k" base_value="10k" x="20" y="20" smashed="yes">
+<attribute name="CATEGORY_L1" value="" x="20" y="20" size="1.778" layer="27" display="off"/>
+<attribute name="CATEGORY_L2" value="" x="20" y="20" size="1.778" layer="27" display="off"/>
+<attribute name="DATASHEET" value="" x="20" y="20" size="1.778" layer="27" display="off"/>
+<attribute name="MANUFACTURER" value="" x="20" y="20" size="1.778" layer="27" display="off"/>
+<attribute name="MPN" value="" x="20" y="20" size="1.778" layer="27" display="off"/>
+<attribute name="NAME" x="19.959359375" y="20.03301875" size="1.27" layer="25"/>
+<attribute name="PACKAGE" value="" x="20" y="20" size="1.778" layer="27" display="off"/>
+<attribute name="VALUE" x="19.959359375" y="19.94158125" size="1.27" layer="27"/>
+<attribute name="VENDOR" value="" x="20" y="20" size="1.778" layer="27" display="off"/>
+<attribute name="VPN" value="" x="20" y="20" size="1.778" layer="27" display="off"/>
+</element>
+<element name="R2" library="fixtures" package="R0603" value="1k" base_value="1k" x="30" y="6" smashed="yes" rot="R90">
+<attribute name="CATEGORY_L1" value="" x="30" y="6" size="1.778" layer="27" rot="R90" display="off"/>
+<attribute name="CATEGORY_L2" value="" x="30" y="6" size="1.778" layer="27" rot="R90" display="off"/>
+<attribute name="DATASHEET" value="" x="30" y="6" size="1.778" layer="27" rot="R90" display="off"/>
+<attribute name="MANUFACTURER" value="" x="30" y="6" size="1.778" layer="27" rot="R90" display="off"/>
+<attribute name="MPN" value="" x="30" y="6" size="1.778" layer="27" rot="R90" display="off"/>
+<attribute name="NAME" x="29.96698125" y="5.959359375" size="1.27" layer="25" rot="R90"/>
+<attribute name="PACKAGE" value="" x="30" y="6" size="1.778" layer="27" rot="R90" display="off"/>
+<attribute name="VALUE" x="30.05841875" y="5.959359375" size="1.27" layer="27" rot="R90"/>
+<attribute name="VENDOR" value="" x="30" y="6" size="1.778" layer="27" rot="R90" display="off"/>
+<attribute name="VPN" value="" x="30" y="6" size="1.778" layer="27" rot="R90" display="off"/>
+</element>
+<element name="R3" library="fixtures" package="R0603" value="2k2" base_value="2k2" x="36" y="6" smashed="yes" rot="R270">
+<attribute name="CATEGORY_L1" value="" x="36" y="6" size="1.778" layer="27" rot="R270" display="off"/>
+<attribute name="CATEGORY_L2" value="" x="36" y="6" size="1.778" layer="27" rot="R270" display="off"/>
+<attribute name="DATASHEET" value="" x="36" y="6" size="1.778" layer="27" rot="R270" display="off"/>
+<attribute name="MANUFACTURER" value="" x="36" y="6" size="1.778" layer="27" rot="R270" display="off"/>
+<attribute name="MPN" value="" x="36" y="6" size="1.778" layer="27" rot="R270" display="off"/>
+<attribute name="NAME" x="36.03301875" y="6.040640625" size="1.27" layer="25" rot="R270"/>
+<attribute name="PACKAGE" value="" x="36" y="6" size="1.778" layer="27" rot="R270" display="off"/>
+<attribute name="VALUE" x="35.94158125" y="6.040640625" size="1.27" layer="27" rot="R270"/>
+<attribute name="VENDOR" value="" x="36" y="6" size="1.778" layer="27" rot="R270" display="off"/>
+<attribute name="VPN" value="" x="36" y="6" size="1.778" layer="27" rot="R270" display="off"/>
+</element>
+<element name="J1" library="fixtures" package="TH2" value="HDR2" base_value="HDR2" x="8" y="22" smashed="yes">
+<attribute name="CATEGORY_L1" value="" x="8" y="22" size="1.778" layer="27" display="off"/>
+<attribute name="CATEGORY_L2" value="" x="8" y="22" size="1.778" layer="27" display="off"/>
+<attribute name="DATASHEET" value="" x="8" y="22" size="1.778" layer="27" display="off"/>
+<attribute name="MANUFACTURER" value="" x="8" y="22" size="1.778" layer="27" display="off"/>
+<attribute name="MPN" value="" x="8" y="22" size="1.778" layer="27" display="off"/>
+<attribute name="NAME" x="7.9619" y="22.0508" size="1.27" layer="25"/>
+<attribute name="PACKAGE" value="" x="8" y="22" size="1.778" layer="27" display="off"/>
+<attribute name="VALUE" x="7.9619" y="21.9238" size="1.27" layer="27"/>
+<attribute name="VENDOR" value="" x="8" y="22" size="1.778" layer="27" display="off"/>
+<attribute name="VPN" value="" x="8" y="22" size="1.778" layer="27" display="off"/>
+</element>
+<element name="R4" library="fixtures" package="R0603" value="4k7" base_value="4k7" x="12" y="16" smashed="yes" rot="MR90">
+<attribute name="CATEGORY_L1" value="" x="12" y="16" size="1.778" layer="28" rot="MR90" display="off"/>
+<attribute name="CATEGORY_L2" value="" x="12" y="16" size="1.778" layer="28" rot="MR90" display="off"/>
+<attribute name="DATASHEET" value="" x="12" y="16" size="1.778" layer="28" rot="MR90" display="off"/>
+<attribute name="MANUFACTURER" value="" x="12" y="16" size="1.778" layer="28" rot="MR90" display="off"/>
+<attribute name="MPN" value="" x="12" y="16" size="1.778" layer="28" rot="MR90" display="off"/>
+<attribute name="NAME" x="12.03301875" y="15.959359375" size="1.27" layer="26" rot="MR90"/>
+<attribute name="PACKAGE" value="" x="12" y="16" size="1.778" layer="28" rot="MR90" display="off"/>
+<attribute name="VALUE" x="11.94158125" y="15.959359375" size="1.27" layer="28" rot="MR90"/>
+<attribute name="VENDOR" value="" x="12" y="16" size="1.778" layer="28" rot="MR90" display="off"/>
+<attribute name="VPN" value="" x="12" y="16" size="1.778" layer="28" rot="MR90" display="off"/>
+</element>
+<element name="R5" library="fixtures" package="R0603" value="100k" base_value="100k" x="16" y="16" smashed="yes" rot="MR270">
+<attribute name="CATEGORY_L1" value="" x="16" y="16" size="1.778" layer="28" rot="MR270" display="off"/>
+<attribute name="CATEGORY_L2" value="" x="16" y="16" size="1.778" layer="28" rot="MR270" display="off"/>
+<attribute name="DATASHEET" value="" x="16" y="16" size="1.778" layer="28" rot="MR270" display="off"/>
+<attribute name="MANUFACTURER" value="" x="16" y="16" size="1.778" layer="28" rot="MR270" display="off"/>
+<attribute name="MPN" value="" x="16" y="16" size="1.778" layer="28" rot="MR270" display="off"/>
+<attribute name="NAME" x="15.96698125" y="16.040640625" size="1.27" layer="26" rot="MR270"/>
+<attribute name="PACKAGE" value="" x="16" y="16" size="1.778" layer="28" rot="MR270" display="off"/>
+<attribute name="VALUE" x="16.05841875" y="16.040640625" size="1.27" layer="28" rot="MR270"/>
+<attribute name="VENDOR" value="" x="16" y="16" size="1.778" layer="28" rot="MR270" display="off"/>
+<attribute name="VPN" value="" x="16" y="16" size="1.778" layer="28" rot="MR270" display="off"/>
+</element>
+<element name="U1" library="fixtures" package="FIXT3" value="FIXT3" base_value="FIXT3" x="38" y="10" smashed="yes">
+<attribute name="CATEGORY_L1" value="" x="38" y="10" size="1.778" layer="27" display="off"/>
+<attribute name="CATEGORY_L2" value="" x="38" y="10" size="1.778" layer="27" display="off"/>
+<attribute name="DATASHEET" value="" x="38" y="10" size="1.778" layer="27" display="off"/>
+<attribute name="MANUFACTURER" value="" x="38" y="10" size="1.778" layer="27" display="off"/>
+<attribute name="MPN" value="" x="38" y="10" size="1.778" layer="27" display="off"/>
+<attribute name="NAME" x="37.96316875" y="10.029209375" size="1.27" layer="25"/>
+<attribute name="PACKAGE" value="" x="38" y="10" size="1.778" layer="27" display="off"/>
+<attribute name="VALUE" x="37.96316875" y="9.945390625" size="1.27" layer="27"/>
+<attribute name="VENDOR" value="" x="38" y="10" size="1.778" layer="27" display="off"/>
+<attribute name="VPN" value="" x="38" y="10" size="1.778" layer="27" display="off"/>
+</element>
+</elements>
+<signals>
+<signal name="SIG">
+<wire x1="8" y1="8" x2="20" y2="8" width="0.25" layer="1"/>
+<wire x1="20" y1="8" x2="24" y2="12" width="0.25" layer="1" curve="90"/>
+<wire x1="24" y1="12" x2="24" y2="24" width="0.4" layer="16"/>
+<via x="24" y="12" extent="1-16" drill="0.3" diameter="0.6" alwaysstop="yes">
+</via>
+</signal>
+<signal name="B1">
+<via x="45" y="14" extent="1-2" drill="0.2" diameter="0.45" alwaysstop="yes">
+</via>
+</signal>
+<signal name="GND">
+<polygon width="0.2" layer="1" spacing="1.27" pour="solid" isolate="0.5" thermals="yes">
+<vertex x="28.1" y="16.1"/>
+<vertex x="39.9" y="16.1"/>
+<vertex x="39.9" y="25.9"/>
+<vertex x="28.1" y="25.9"/>
+</polygon>
+</signal>
+</signals>
+<mfgpreviewcolors>
+<mfgpreviewcolor name="soldermaskcolor" color="0xC8008000"/>
+<mfgpreviewcolor name="silkscreencolor" color="0xFFFFFFFF"/>
+<mfgpreviewcolor name="backgroundcolor" color="0xFF282828"/>
+<mfgpreviewcolor name="coppercolor" color="0xFFFFBF00"/>
+<mfgpreviewcolor name="substratecolor" color="0xFF786E46"/>
+</mfgpreviewcolors>
+</board>
+</drawing>
+</eagle>

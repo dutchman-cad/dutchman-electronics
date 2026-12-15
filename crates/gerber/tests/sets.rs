@@ -877,7 +877,33 @@ fn plain_names_and_attribute_precedence() {
             .cloned()
             .collect::<Vec<_>>()
     };
-    assert_eq!(regions(&plain), regions(&x2));
+    // Plain files have no `.N` attribute, so only the X2 set can name a region's net.
+    let without_nets = |items: Vec<CopperItem>| {
+        items
+            .into_iter()
+            .map(|c| match c {
+                CopperItem::Region {
+                    layer,
+                    contour,
+                    holes,
+                    ..
+                } => CopperItem::Region {
+                    layer,
+                    contour,
+                    holes,
+                    net: None,
+                },
+                other => other,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(regions(&plain)
+        .iter()
+        .all(|c| matches!(c, CopperItem::Region { net: None, .. })));
+    assert!(regions(&x2)
+        .iter()
+        .any(|c| matches!(c, CopperItem::Region { net: Some(n), .. } if n == "GND")));
+    assert_eq!(regions(&plain), without_nets(regions(&x2)));
     assert_eq!(plain.board.graphics, x2.board.graphics);
     assert_eq!(plain.board.mask_openings, x2.board.mask_openings);
     let listings = gerber::set_layers(&files).expect("list");

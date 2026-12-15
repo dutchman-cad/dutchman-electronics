@@ -191,7 +191,7 @@ cd fuzz
 cargo +nightly fuzz run kicad_pcb -- -max_total_time=600 -timeout=10
 ```
 
-The targets are `altium_pcbdoc`, `altium_project`, `kicad_pcb`, `package_build` (read through STEP and every overlay), `truetype_text` and `gerber_set` (Gerber, drill, and job file sets, including explicit roles). A crash lands in `fuzz/artifacts/<target>/`. Fix it, and add the (shrunk) input as a test fixture with a test that reads it: `cargo fuzz tmin <target> <file>` shrinks it.
+The targets are `altium_pcbdoc`, `altium_project`, `kicad_pcb`, `package_build` (read through STEP and every overlay), `truetype_text`, `eagle_brd` (including Fusion exports), `tscircuit_json`, `ipc2581`, `odbpp` (complete in-memory jobs, tar, and gzip-compressed tar), and `gerber_set` (Gerber, drill, and job file sets, including explicit roles). Seeds include complete ODB++ trees in a bounded file-map framing: a little-endian u16 file count, then a u16 UTF-8 path length, a u32 content length, the path, and the content for each file (at most 1024 files). Raw archive seeds have no framing. The seed size cap includes framing; jobs that do not fit are skipped whole. To check seed generation, run `python3 -m unittest discover -s scripts/tests -p test_fuzz_seeds.py`. A crash lands in `fuzz/artifacts/<target>/`. Fix it, and add the (shrunk) input as a test fixture with a test that reads it: `cargo fuzz tmin <target> <file>` shrinks it.
 
 ## Make a change, step by step
 
