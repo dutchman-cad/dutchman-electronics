@@ -459,7 +459,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         notes.add(
             Severity::Info,
             format!(
-                "{} net name(s) on the copper layers (.N attributes): one net per copper area or component pad is kept \
+                "{} net name(s) on the copper layers (.N attributes): one net per copper area or pad is kept \
                  from draws, flashes, and regions; missing, N/C, or multiple names are unspecified",
                 nets.len()
             ),
