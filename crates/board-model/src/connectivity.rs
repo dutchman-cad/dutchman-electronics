@@ -1,12 +1,12 @@
 //! Bounded, format-neutral copper contact checks. See docs/connectivity.md.
 use std::collections::{BTreeMap, BTreeSet};
 
-use geo::{Coord, Intersects, LineString, Polygon};
+use geo::{Contains, Coord, Intersects, LineString, Polygon};
 use rstar::{RTree, RTreeObject, AABB};
 
 use crate::{
     english_list, Board, Conjunction, Contour, CopperItem, Hole, LayerKind, MaskOpening, Note,
-    Point, ReadError, Segment, Severity, Side,
+    Point, Segment, Severity, Side,
 };
 
 const MAX_ITEMS: usize = 200_000;
@@ -59,25 +59,24 @@ pub fn check(board: &Board) -> (Connectivity, Vec<Note>) {
     }
 }
 
-fn invalid() -> ReadError {
-    ReadError::Invalid("unusable copper geometry or connectivity work limit exceeded".into())
-}
-
 struct Budget {
     vertices: usize,
     work: usize,
 }
 impl Budget {
-    fn work(&mut self, amount: usize) -> Result<(), ReadError> {
-        self.work = self.work.checked_add(amount).ok_or_else(invalid)?;
+    fn work(&mut self, amount: usize) -> Result<(), &'static str> {
+        self.work = self
+            .work
+            .checked_add(amount)
+            .ok_or("more than 20,000,000 contact work units")?;
         if self.work > MAX_WORK {
-            return Err(invalid());
+            return Err("more than 20,000,000 contact work units");
         }
         Ok(())
     }
-    fn ring(&mut self, contour: &Contour) -> Result<LineString<f64>, ReadError> {
+    fn ring(&mut self, contour: &Contour) -> Result<LineString<f64>, &'static str> {
         if contour.segments.len() > MAX_VERTICES {
-            return Err(invalid());
+            return Err("more than 1,000,000 contour segments");
         }
         let mut points = Vec::new();
         for segment in &contour.segments {
@@ -95,13 +94,16 @@ impl Budget {
                         || !start_deg.is_finite()
                         || !end_deg.is_finite()
                     {
-                        return Err(invalid());
+                        return Err("an arc has an invalid radius or angle");
                     }
-                    let sweep = segment.sweep_deg().ok_or_else(invalid)?.to_radians();
+                    let sweep = segment
+                        .sweep_deg()
+                        .ok_or("an arc has an invalid sweep")?
+                        .to_radians();
                     let step = (2.0 * (1.0 - (CHORD_ERROR / radius).min(1.0)).acos()).min(0.1);
                     let count = (sweep.abs() / step).ceil();
                     if !count.is_finite() || count > 100_000.0 {
-                        return Err(invalid());
+                        return Err("more than 100,000 chords in one arc");
                     }
                     let count = (count as u32).max(1);
                     (0..=count)
@@ -117,30 +119,39 @@ impl Budget {
                 }
             };
             for p in samples {
-                self.vertices = self.vertices.checked_add(1).ok_or_else(invalid)?;
-                if self.vertices > MAX_VERTICES
-                    || !p.x.is_finite()
+                self.vertices = self
+                    .vertices
+                    .checked_add(1)
+                    .ok_or("more than 1,000,000 curve points")?;
+                if self.vertices > MAX_VERTICES {
+                    return Err("more than 1,000,000 curve points");
+                }
+                if !p.x.is_finite()
                     || !p.y.is_finite()
                     || p.x.abs() > 1e7
                     || p.y.abs() > 1e7
                 {
-                    return Err(invalid());
+                    return Err("a coordinate is not finite or exceeds 10,000,000 mm");
                 }
                 points.push(Coord { x: p.x, y: p.y });
             }
         }
         if points.len() < 3 {
-            return Err(invalid());
+            return Err("a contour has fewer than three points");
         }
-        let first = points.first().copied().ok_or_else(invalid)?;
+        let first = points.first().copied().ok_or("a contour has no points")?;
         if points.last() != Some(&first) {
             points.push(first);
         }
         Ok(LineString::new(points))
     }
-    fn polygon(&mut self, contour: &Contour, holes: &[Contour]) -> Result<Polygon<f64>, ReadError> {
+    fn polygon(
+        &mut self,
+        contour: &Contour,
+        holes: &[Contour],
+    ) -> Result<Polygon<f64>, &'static str> {
         if holes.len() > MAX_VERTICES {
-            return Err(invalid());
+            return Err("more than 1,000,000 holes");
         }
         let outer = self.ring(contour)?;
         let inner = holes
@@ -153,6 +164,9 @@ impl Budget {
 
 struct Piece {
     polygon: Polygon<f64>,
+    barrel: Option<Polygon<f64>>,
+    implied: bool,
+    net: Option<String>,
     item: usize,
     layer: usize,
     vertices: usize,
@@ -190,26 +204,29 @@ fn join(parents: &mut BTreeMap<usize, usize>, a: usize, b: usize) {
     parents.insert(a.max(b), a.min(b));
 }
 
-fn analyze(board: &Board) -> Result<Connectivity, ReadError> {
-    if board.copper.len() > MAX_ITEMS || board.layers.len() > 256 {
-        return Err(invalid());
+fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
+    if board.copper.len() > MAX_ITEMS {
+        return Err("more than 200,000 source items");
+    }
+    if board.layers.len() > 256 {
+        return Err("more than 256 layers");
     }
     // Bound the original contours before any shape is cloned or expanded by layer.
     let mut source_vertices = 0usize;
     for item in &board.copper {
-        let mut count = |c: &Contour| -> Result<(), ReadError> {
+        let mut count = |c: &Contour| -> Result<(), &'static str> {
             source_vertices = source_vertices
                 .checked_add(c.segments.len().max(1))
-                .ok_or_else(invalid)?;
+                .ok_or("more than 1,000,000 source segments")?;
             if source_vertices > MAX_VERTICES {
-                return Err(invalid());
+                return Err("more than 1,000,000 source segments");
             }
             Ok(())
         };
         match item {
             CopperItem::Region { contour, holes, .. } => {
                 if holes.len() > MAX_VERTICES {
-                    return Err(invalid());
+                    return Err("more than 1,000,000 holes");
                 }
                 count(contour)?;
                 for c in holes {
@@ -222,15 +239,18 @@ fn analyze(board: &Board) -> Result<Connectivity, ReadError> {
                 inner,
                 ..
             } => {
-                if shapes.len() > MAX_ITEMS
-                    || bottom.as_ref().is_some_and(|s| s.len() > MAX_ITEMS)
-                    || inner.len() > 256
-                {
-                    return Err(invalid());
+                if shapes.len() > MAX_ITEMS {
+                    return Err("more than 200,000 front pad shapes");
+                }
+                if bottom.as_ref().is_some_and(|s| s.len() > MAX_ITEMS) {
+                    return Err("more than 200,000 bottom pad shapes");
+                }
+                if inner.len() > 256 {
+                    return Err("more than 256 inner pad layers");
                 }
                 for (_, shapes) in inner {
                     if shapes.len() > MAX_ITEMS {
-                        return Err(invalid());
+                        return Err("more than 200,000 inner pad shapes");
                     }
                 }
                 for c in shapes
@@ -243,11 +263,11 @@ fn analyze(board: &Board) -> Result<Connectivity, ReadError> {
             }
             CopperItem::Pad { inner, .. } => {
                 if inner.len() > 256 {
-                    return Err(invalid());
+                    return Err("more than 256 inner pad layers");
                 }
                 for (_, shapes) in inner {
                     if shapes.len() > MAX_ITEMS {
-                        return Err(invalid());
+                        return Err("more than 200,000 inner pad shapes");
                     }
                     for c in shapes {
                         count(c)?;
@@ -261,7 +281,7 @@ fn analyze(board: &Board) -> Result<Connectivity, ReadError> {
         .checked_mul(board.layers.len().max(1))
         .is_none_or(|n| n > MAX_VERTICES)
     {
-        return Err(invalid());
+        return Err("more than 1,000,000 source segments expanded by layer");
     }
     let layers: Vec<_> = board
         .layers
@@ -283,14 +303,49 @@ fn analyze(board: &Board) -> Result<Connectivity, ReadError> {
     let mut barrels = BTreeMap::new();
     for (item_id, item) in board.copper.iter().enumerate() {
         let shapes = geometry(board, item, &layers)?;
-        if shapes.is_empty() {
-            return Err(invalid());
+        if shapes.is_empty()
+            && !matches!(item, CopperItem::Pad { .. } | CopperItem::PolygonPad { .. })
+        {
+            return Err("an item has no copper shape");
         }
-        for (layer, contour, holes, plated) in shapes {
+        for (layer, contour, holes, plated, implied) in shapes {
             if !layers.contains(&layer) {
-                return Err(invalid());
+                return Err("an item refers to a nonphysical copper layer");
             }
-            let polygon = budget.polygon(&contour, &holes)?;
+            let mut polygon = budget.polygon(&contour, &holes)?;
+            let solid = Polygon::new(polygon.exterior().clone(), vec![]);
+            let drill = polygon
+                .interiors()
+                .first()
+                .cloned()
+                .map(|ring| Polygon::new(ring, vec![]));
+            let mut attached = false;
+            if let Some(drill) = &drill {
+                if matches!(
+                    item,
+                    CopperItem::Pad { .. } | CopperItem::PolygonPad { .. } | CopperItem::Via { .. }
+                ) {
+                    budget.work(
+                        solid
+                            .exterior()
+                            .0
+                            .len()
+                            .checked_mul(drill.exterior().0.len())
+                            .and_then(|n| n.checked_mul(4))
+                            .ok_or("contact work count overflow")?,
+                    )?;
+                    attached = plated && solid.intersects(drill);
+                    if drill.contains(&solid) || drill == &solid {
+                        if !plated {
+                            continue;
+                        }
+                        polygon = drill.clone();
+                    } else if solid.intersects(drill) && !solid.contains(drill) {
+                        return Err("a drill partly crosses its land boundary");
+                    }
+                }
+            }
+            let barrel = if attached { drill } else { None };
             let vertices = polygon.exterior().0.len()
                 + polygon.interiors().iter().map(|r| r.0.len()).sum::<usize>();
             let mut lo = [f64::INFINITY; 2];
@@ -303,12 +358,15 @@ fn analyze(board: &Board) -> Result<Connectivity, ReadError> {
             }
             let id = labels.len();
             if id >= MAX_ITEMS {
-                return Err(invalid());
+                return Err("more than 200,000 expanded copper pieces");
             }
             labels.push(item.net());
             parents.insert(id, id);
             let piece = Piece {
                 polygon,
+                barrel,
+                implied,
+                net: item.net().filter(|n| !n.is_empty()).map(str::to_owned),
                 item: id,
                 layer,
                 vertices,
@@ -320,20 +378,31 @@ fn analyze(board: &Board) -> Result<Connectivity, ReadError> {
                 if root(&mut parents, id) == root(&mut parents, other.item) {
                     continue;
                 }
-                budget.work(vertices.checked_mul(other.vertices).ok_or_else(invalid)?)?;
-                if piece.layer == other.layer && piece.polygon.intersects(&other.polygon) {
+                budget.work(
+                    vertices
+                        .checked_mul(other.vertices)
+                        .ok_or("contact work count overflow")?,
+                )?;
+                // Only implied plane lands defer to the barrel for another named net.
+                let different =
+                    piece.net.is_some() && other.net.is_some() && piece.net != other.net;
+                let a = if different && piece.implied {
+                    piece.barrel.as_ref()
+                } else {
+                    Some(&piece.polygon)
+                };
+                let b = if different && other.implied {
+                    other.barrel.as_ref()
+                } else {
+                    Some(&other.polygon)
+                };
+                if piece.layer == other.layer && a.zip(b).is_some_and(|(a, b)| a.intersects(b)) {
                     join(&mut parents, id, other.item);
                 }
             }
-            if plated {
-                // A detached custom-pad shape does not touch its pad's barrel.
-                let drill = piece.polygon.interiors().first().ok_or_else(invalid)?;
-                budget.work(vertices.checked_mul(drill.0.len()).ok_or_else(invalid)?)?;
-                let solid = Polygon::new(piece.polygon.exterior().clone(), vec![]);
-                if solid.intersects(drill) {
-                    if let Some(previous) = barrels.insert(item_id, id) {
-                        join(&mut parents, id, previous);
-                    }
+            if attached {
+                if let Some(previous) = barrels.insert(item_id, id) {
+                    join(&mut parents, id, previous);
                 }
             }
             tree.insert(piece);
@@ -364,13 +433,14 @@ fn analyze(board: &Board) -> Result<Connectivity, ReadError> {
     Ok(result)
 }
 
-type Geometry = Vec<(usize, Contour, Vec<Contour>, bool)>;
-fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geometry, ReadError> {
-    let single = |layer, contour, holes| Ok(vec![(layer, contour, holes, false)]);
-    let stroke = |layer, segment, width| -> Result<Geometry, ReadError> {
-        Ok(MaskOpening::stroke(Side::Top, segment, width)?
+type Geometry = Vec<(usize, Contour, Vec<Contour>, bool, bool)>;
+fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geometry, &'static str> {
+    let single = |layer, contour, holes| Ok(vec![(layer, contour, holes, false, false)]);
+    let stroke = |layer, segment, width| -> Result<Geometry, &'static str> {
+        Ok(MaskOpening::stroke(Side::Top, segment, width)
+            .map_err(|_| "a track has an invalid width, coordinate, or arc")?
             .into_iter()
-            .map(|s| (layer, s.contour, s.holes, false))
+            .map(|s| (layer, s.contour, s.holes, false, false))
             .collect())
     };
     let (layer, front, bottom, inner, hole, plated) = match item {
@@ -418,7 +488,7 @@ fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geomet
             ..
         } => {
             if holes.len() > MAX_VERTICES || contour.segments.len() > MAX_VERTICES {
-                return Err(invalid());
+                return Err("more than 1,000,000 region segments or holes");
             }
             return single(*layer, contour.clone(), holes.clone());
         }
@@ -429,11 +499,14 @@ fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geomet
             layers: span,
             ..
         } => {
-            if !diameter.is_finite() || !drill.is_finite() || *drill <= 0.0 || diameter <= drill {
-                return Err(invalid());
+            if !diameter.is_finite() || *diameter <= 0.0 {
+                return Err("a via has an invalid diameter");
+            }
+            if !drill.is_finite() || *drill <= 0.0 {
+                return Err("a via has an invalid hole");
             }
             if span.is_some_and(|(a, b)| !layers.contains(&a) || !layers.contains(&b)) {
-                return Err(invalid());
+                return Err("a via span refers to a nonphysical copper layer");
             }
             return Ok(layers
                 .iter()
@@ -442,11 +515,12 @@ fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geomet
                     (
                         l,
                         Hole::Round {
-                            diameter: *diameter,
+                            diameter: diameter.max(*drill),
                         }
                         .outline(*at, 0.0),
                         vec![Hole::Round { diameter: *drill }.outline(*at, 0.0)],
                         true,
+                        board.layers.get(l).is_some_and(|l| l.kind == LayerKind::Plane),
                     )
                 })
                 .collect());
@@ -466,23 +540,37 @@ fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geomet
         } => {
             if !size_x.is_finite()
                 || !size_y.is_finite()
-                || *size_x <= 0.0
-                || *size_y <= 0.0
+                || *size_x < 0.0
+                || *size_y < 0.0
                 || !rotation_deg.is_finite()
             {
-                return Err(invalid());
+                return Err("a pad has invalid dimensions or rotation");
             }
             (
                 *layer,
-                vec![crate::pad_mapping::outline(
-                    *shape,
-                    *size_x,
-                    *size_y,
-                    *at,
-                    *rotation_deg,
-                )],
+                if *size_x == 0.0 || *size_y == 0.0
+                    || matches!(
+                        (shape, hole),
+                        (crate::PadShape::Round, Some(Hole::Round { diameter }))
+                            if diameter >= size_x && diameter >= size_y
+                    )
+                {
+                    vec![]
+                } else {
+                    vec![crate::pad_mapping::outline(
+                        *shape,
+                        *size_x,
+                        *size_y,
+                        *at,
+                        *rotation_deg,
+                    )]
+                },
                 bottom.map(|(s, x, y)| {
-                    vec![crate::pad_mapping::outline(s, x, y, *at, *rotation_deg)]
+                    if x == 0.0 || y == 0.0 {
+                        vec![]
+                    } else {
+                        vec![crate::pad_mapping::outline(s, x, y, *at, *rotation_deg)]
+                    }
                 }),
                 inner,
                 hole.map(|h| h.outline(*at, *rotation_deg)),
@@ -507,7 +595,19 @@ fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geomet
             *plated,
         ),
     };
-    let source = board.layers.get(layer).ok_or_else(invalid)?;
+    if let CopperItem::Pad {
+        bottom: Some((_, x, y)),
+        ..
+    } = item
+    {
+        if !x.is_finite() || !y.is_finite() || *x < 0.0 || *y < 0.0 {
+            return Err("a pad has invalid bottom dimensions");
+        }
+    }
+    let source = board
+        .layers
+        .get(layer)
+        .ok_or("a pad refers to a missing layer")?;
     let all = source.side.is_none() && source.position.is_none();
     let targets = if all { layers.to_vec() } else { vec![layer] };
     let mut result = Vec::new();
@@ -525,14 +625,26 @@ fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geomet
                 }
             });
         if shapes.len() > MAX_ITEMS {
-            return Err(invalid());
+            return Err("more than 200,000 pad shapes");
         }
+        let barrel_only;
+        let shapes = if shapes.is_empty() && plated && hole.is_some() {
+            barrel_only = hole.iter().cloned().collect::<Vec<_>>();
+            &barrel_only
+        } else {
+            shapes
+        };
         for contour in shapes {
             result.push((
                 target,
                 contour.clone(),
                 hole.iter().cloned().collect(),
                 plated && hole.is_some(),
+                board
+                    .layers
+                    .get(target)
+                    .is_some_and(|l| l.kind == LayerKind::Plane)
+                    && !inner.iter().any(|(l, _)| *l == target),
             ));
         }
     }
@@ -632,6 +744,7 @@ mod tests {
 }
 
 #[cfg(test)]
+#[allow(clippy::indexing_slicing)]
 mod contact_tests {
     use super::*;
     use crate::Layer;
@@ -736,5 +849,237 @@ mod contact_tests {
         let (result, notes) = check(&board);
         assert!(result.complete, "{notes:?}");
         assert!(notes.is_empty());
+    }
+
+    fn via(diameter: f64, drill: f64) -> CopperItem {
+        CopperItem::Via {
+            at: Point { x: 0.0, y: 0.0 },
+            diameter,
+            drill,
+            layers: None,
+            net: Some("A".into()),
+            tented: [None; 2],
+            mask_expansion: [None; 2],
+        }
+    }
+
+    fn pad(shapes: Vec<Contour>, hole: Option<Hole>, plated: bool) -> CopperItem {
+        CopperItem::PolygonPad {
+            layer: 2,
+            at: Point { x: 0.0, y: 0.0 },
+            shapes,
+            bottom: None,
+            inner: vec![],
+            hole,
+            plated,
+            net: Some("A".into()),
+            owner: None,
+            tented: [None; 2],
+            mask_expansion: [None; 2],
+        }
+    }
+
+    fn through_board() -> Board {
+        let mut layers = layers();
+        let mut all = layers[0].clone();
+        all.side = None;
+        layers.push(all);
+        Board {
+            layers,
+            ..Board::default()
+        }
+    }
+
+    fn circle(diameter: f64) -> Contour {
+        Hole::Round { diameter }.outline(Point { x: 0.0, y: 0.0 }, 0.0)
+    }
+
+    #[test]
+    fn implied_plane_lands_use_barrels_only_for_other_named_nets() {
+        for use_pad in [false, true] {
+            for reverse in [false, true] {
+                for (kind, explicit, net, clearance, short) in [
+                    (LayerKind::Plane, false, Some("B"), 1.4, false),
+                    (LayerKind::Plane, false, Some("B"), 0.6, true),
+                    (LayerKind::Plane, false, Some("A"), 1.4, false),
+                    (LayerKind::Plane, false, None, 1.4, false),
+                    (LayerKind::Copper, false, Some("B"), 1.4, true),
+                    (LayerKind::Plane, true, Some("B"), 1.4, true),
+                ] {
+                    if explicit && !use_pad {
+                        continue;
+                    }
+                    let mut board = through_board();
+                    board.layers[0].kind = kind;
+                    let mut item = if use_pad {
+                        pad(vec![circle(1.6)], Some(Hole::Round { diameter: 0.8 }), true)
+                    } else {
+                        via(1.6, 0.8)
+                    };
+                    if explicit {
+                        if let CopperItem::PolygonPad { inner, .. } = &mut item {
+                            inner.push((0, vec![circle(1.6)]));
+                        }
+                    }
+                    board.copper = vec![
+                        item,
+                        CopperItem::Region {
+                            layer: 0,
+                            contour: circle(6.0),
+                            holes: vec![circle(clearance)],
+                            net: net.map(str::to_owned),
+                        },
+                    ];
+                    if reverse {
+                        board.copper.reverse();
+                    }
+                    let (result, notes) = check(&board);
+                    assert!(result.complete, "{notes:?}");
+                    assert_eq!(!result.shorts.is_empty(), short, "{notes:?}");
+                    assert_eq!(result.nets.get("A"), Some(&1), "{notes:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn empty_pad_layers_and_ringless_holes_are_known_geometry() {
+        for plated in [false, true] {
+            for shapes in [vec![], vec![circle(0.8)], vec![circle(0.6)]] {
+                let mut board = through_board();
+                board
+                    .copper
+                    .push(pad(shapes, Some(Hole::Round { diameter: 0.8 }), plated));
+                let (result, notes) = check(&board);
+                assert!(result.complete, "{notes:?}");
+                assert_eq!(result.nets.get("A"), if plated { Some(&1) } else { None });
+            }
+        }
+        let mut board = through_board();
+        board.copper.push(pad(vec![], None, false));
+        let (result, notes) = check(&board);
+        assert!(result.complete);
+        assert!(result.nets.is_empty());
+        assert!(notes.is_empty());
+        for diameter in [0.8, 0.6] {
+            board.copper = vec![via(diameter, 0.8)];
+            for layer in 0..2 {
+                board.copper.push(CopperItem::Track {
+                    layer,
+                    from: Point { x: 0.0, y: 0.0 },
+                    to: Point { x: 2.0, y: 0.0 },
+                    width: 0.2,
+                    net: Some("A".into()),
+                });
+            }
+            let (result, notes) = check(&board);
+            assert!(result.complete, "{notes:?}");
+            assert_eq!(result.nets.get("A"), Some(&1));
+        }
+    }
+
+    #[test]
+    fn refusals_name_the_cause_without_file_read_errors() {
+        let mut board = through_board();
+        for (item, reason) in [
+            (via(0.8, 0.0), "a via has an invalid hole"),
+            (
+                CopperItem::Region {
+                    layer: 0,
+                    contour: Contour { segments: vec![] },
+                    holes: vec![],
+                    net: Some("A".into()),
+                },
+                "a contour has fewer than three points",
+            ),
+        ] {
+            board.copper = vec![item];
+            let (result, notes) = check(&board);
+            assert_eq!(result, Connectivity::default());
+            assert_eq!(notes.len(), 1);
+            assert_eq!(
+                notes[0].message,
+                format!("Copper connectivity was not checked: {reason}")
+            );
+        }
+        let mut budget = Budget {
+            vertices: MAX_VERTICES,
+            work: MAX_WORK,
+        };
+        assert_eq!(budget.work(1), Err("more than 20,000,000 contact work units"));
+        assert_eq!(
+            budget.ring(&circle(1.0)),
+            Err("more than 1,000,000 curve points")
+        );
+    }
+
+    #[test]
+    fn same_net_thermal_spoke_reaches_only_the_implied_land() {
+        let mut board = through_board();
+        board.layers[0].kind = LayerKind::Plane;
+        board.copper = vec![
+            via(1.6, 0.8),
+            CopperItem::Region {
+                layer: 0,
+                contour: circle(6.0),
+                holes: vec![circle(2.0)],
+                net: Some("A".into()),
+            },
+            CopperItem::Track {
+                layer: 0,
+                from: Point { x: 0.65, y: 0.0 },
+                to: Point { x: 1.2, y: 0.0 },
+                width: 0.1,
+                net: Some("A".into()),
+            },
+        ];
+        let (result, notes) = check(&board);
+        assert!(result.complete, "{notes:?}");
+        assert_eq!(result.nets.get("A"), Some(&1));
+        assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn plain_pads_can_have_zero_size_or_only_a_barrel() {
+        for plated in [false, true] {
+            for size in [0.0, 0.6, 0.8] {
+                let mut board = through_board();
+                board.copper.push(CopperItem::Pad {
+                    layer: 2,
+                    at: Point { x: 0.0, y: 0.0 },
+                    shape: crate::PadShape::Round,
+                    size_x: size,
+                    size_y: size,
+                    rotation_deg: 0.0,
+                    bottom: None,
+                    inner: vec![(1, vec![])],
+                    hole: Some(Hole::Round { diameter: 0.8 }),
+                    plated,
+                    net: Some("A".into()),
+                    owner: None,
+                    tented: [None; 2],
+                    mask_expansion: [None; 2],
+                });
+                let (result, notes) = check(&board);
+                assert!(result.complete, "{notes:?}");
+                assert_eq!(result.nets.get("A"), if plated { Some(&1) } else { None });
+            }
+        }
+    }
+
+    #[test]
+    fn a_partial_drill_withholds_findings_instead_of_using_an_invalid_ring() {
+        let mut board = through_board();
+        board.copper.push(pad(
+            vec![Hole::Round { diameter: 0.8 }.outline(Point { x: 0.3, y: 0.0 }, 0.0)],
+            Some(Hole::Round { diameter: 0.8 }),
+            true,
+        ));
+        let (result, notes) = check(&board);
+        assert_eq!(result, Connectivity::default());
+        assert_eq!(
+            notes[0].message,
+            "Copper connectivity was not checked: a drill partly crosses its land boundary"
+        );
     }
 }

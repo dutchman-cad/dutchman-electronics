@@ -25,6 +25,22 @@ not connect copper. Separate contours of an unplated polygon pad remain separate
 unless their copper touches. The check uses the model's existing representation
 of all-layer pads and physical copper layers, without interpreting format names.
 
+On a `Plane` layer, a pad land without an `inner` entry for that layer, and
+every via land, is implied rather than stated. Against copper of another named
+net, only the plated barrel decides contact: its drill outline is treated as a
+filled area. This avoids a false short when a plane clears the barrel but its
+clearance is smaller than the reused outer land. Same-net relief spokes and
+unnamed copper can still touch the implied land. Stated inner shapes and all
+`Copper` layers keep the usual land contact behavior.
+
+A pad with an empty shape list or zero dimensions contributes no land on that
+layer. A hole covering its entire land leaves no ring. Plated holes still connect
+through their barrels, including a via whose hole is as large as its diameter;
+unplated holes with no remaining ring contribute no copper. A drill partly
+crossing a land boundary
+withholds the check because the ring would not be a valid polygon. Empty shape
+lists describe known empty copper; an invalid or empty contour does not.
+
 Circular boundaries use chords with at most 0.0001 mm radial error. Contacts
 within that distance can be sensitive to the approximation. Coordinates must be
 finite and within 10 million millimeters of the origin. Contours are expected to
@@ -35,13 +51,23 @@ tests. Union/find collects islands, including connections through plated holes.
 There is no scan comparing every item with every other item. Limits are 200,000
 source items and expanded pieces, 256 layers, 1,000,000 sampled vertices, and
 20,000,000 work units. Each candidate costs a unit; each contact test also costs
-the product of its vertex counts. Original contour counts multiplied by layer
+the product of its vertex counts. Drill attachment and containment tests are
+charged to the same budget. Original contour counts multiplied by layer
 count are conservatively bounded before copying geometry. An arc may use at most
 100,000 chords. Dense overlaps therefore stop at a bounded budget.
 
 If geometry is unusable or any limit is exceeded, the entire check is withheld.
-A Dropped note explains that connectivity was not checked. No partial opens,
-shorts, or counts are returned.
+A Dropped note gives the specific reason, for example
+`Copper connectivity was not checked: more than 20,000,000 contact work units`
+or `Copper connectivity was not checked: a contour has fewer than three points`.
+These are connectivity refusals, without a file-reading error prefix. No partial
+opens, shorts, or counts are returned.
+
+The CC0 Altium `dense-board` has 112 pads, 162 track segments, 40 vias, and two
+GND pours; `all-features` retains those and adds pads, vias, and two planes.
+Their pad and via dimensions are usable (the original vias are 0.600 mm across
+with 0.300 mm holes). Their many pour contacts exceed the contact-work budget,
+rather than making them unreadable boards. The budget remains in place.
 
 ## JSON
 
@@ -64,4 +90,7 @@ check only; reader notes may separately describe omitted source data.
 
 Regression tests use synthetic copper, the existing KiCad `zone-thermal` CC0
 board (a GND thermal-relief connection and a cleared SIG via), and Fusion's CC0
-`f02-track-via` board (one SIG route through a via).
+`f02-track-via` board (one SIG route through a via). Altium's `plane-polygon-connect` checks
+that its GND pads do not short the VCC plane and that each net remains one island.
+Synthetic tests cover implied and stated plane lands, barrel contact, same-net
+relief spokes, empty pad layers, ringless holes, and specific refusal reasons.

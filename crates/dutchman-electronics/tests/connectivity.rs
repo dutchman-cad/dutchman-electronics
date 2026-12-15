@@ -1,5 +1,5 @@
 //! Connectivity checks use existing, original CC0 boards and synthetic geometry.
-#![cfg(any(feature = "kicad", feature = "eagle"))]
+#![cfg(any(feature = "altium", feature = "kicad", feature = "eagle"))]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use board_model::{connectivity::check, InputFormat};
@@ -38,4 +38,44 @@ fn fusion_tracks_arc_and_through_via_are_one_island() {
     assert_eq!(result.nets.get("SIG"), Some(&1));
     assert!(result.shorts.is_empty(), "{notes:?}");
     assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+#[cfg(feature = "altium")]
+fn altium_plane_clearances_do_not_short_implied_lands() {
+    // README: GND pads have 1.6 mm lands and 0.8 mm holes. The other
+    // plane clears the holes, rather than stating 1.6 mm lands there.
+    let board = altium_pcbdoc::Altium
+        .read(include_bytes!(
+            "../../altium-pcbdoc/tests/boards/plane-polygon-connect.PcbDoc"
+        ))
+        .unwrap()
+        .board;
+    let (result, notes) = check(&board);
+    assert!(result.complete, "{notes:?}");
+    assert!(result.shorts.is_empty(), "{notes:?}");
+    assert_eq!(result.nets.get("GND"), Some(&1));
+    assert_eq!(result.nets.get("VCC"), Some(&1));
+}
+
+#[test]
+#[cfg(feature = "altium")]
+fn dense_altium_pours_report_the_contact_budget() {
+    // README: 112 pads, 162 track segments, 40 vias, and two filled GND pours.
+    // all-features retains them and adds pads, vias, and two planes.
+    for bytes in [
+        include_bytes!("../../altium-pcbdoc/tests/boards/dense-board.PcbDoc").as_slice(),
+        include_bytes!("../../altium-pcbdoc/tests/boards/all-features.PcbDoc").as_slice(),
+    ] {
+        let board = altium_pcbdoc::Altium.read(bytes).unwrap().board;
+        let (result, notes) = check(&board);
+        assert!(!result.complete);
+        assert!(result.nets.is_empty());
+        assert!(result.shorts.is_empty());
+        assert_eq!(notes.len(), 1);
+        assert_eq!(
+            notes[0].message,
+            "Copper connectivity was not checked: more than 20,000,000 contact work units"
+        );
+    }
 }
