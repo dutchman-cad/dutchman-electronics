@@ -28,6 +28,7 @@ mod alphabet;
 mod layer_list;
 mod loss;
 mod mapping;
+mod nets;
 
 /// The most elements one file may hold before it is refused as hostile.
 const MAX_ELEMENTS: usize = 2_000_000;
@@ -677,6 +678,7 @@ impl Reader {
             })
             .filter_map(|e| xy(e).map(key))
             .collect();
+        let pour_nets = nets::PourNets::new(elements);
         let mut reused_vias = 0usize;
         for e in elements {
             let Some(kind) = text(e, "type") else {
@@ -786,7 +788,7 @@ impl Reader {
                                 layer,
                                 contour,
                                 holes,
-                                net: None,
+                                net: pour_nets.resolve(e, &mut self.notes),
                             })
                         }
                         _ => self.bad(kind),
