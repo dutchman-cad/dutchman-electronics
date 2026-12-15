@@ -376,6 +376,15 @@ fn same(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-6
 }
 
+/// The saved layer names, by layer number.
+fn layer_names(brd: &str) -> BTreeMap<String, String> {
+    brd.lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("<layer "))
+        .filter_map(|l| Some((attr(l, "number")?.to_string(), attr(l, "name")?.to_string())))
+        .collect()
+}
+
 /// Export evidence only: these fixtures script axis-aligned rectangles. The saved
 /// centerline is inset by half the stroke width from the intended outer copper edge.
 /// This checks no computed pour fill or reader geometry.

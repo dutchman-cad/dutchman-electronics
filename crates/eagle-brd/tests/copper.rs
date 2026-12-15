@@ -355,7 +355,8 @@ fn pour_area(r: &board_model::ReadOutcome) -> f64 {
             .iter()
             .map(|s| match s {
                 board_model::Segment::Line { from, to } => (from.x * to.y - to.x * from.y) / 2.0,
-                _ => panic!("linear result expected"),
+                // No arc is expected: NaN fails every area check below.
+                _ => f64::NAN,
             })
             .sum::<f64>()
             .abs()
