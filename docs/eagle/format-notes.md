@@ -368,24 +368,61 @@ regions retain the signal name and no longer receive the unresolved-pour note.
 
 ### Thermal and hatch evidence audit
 
-We audited the saved XML in all six original CC0 Fusion boards and measured
-f06's STEP copper face. Only f06 contains a signal polygon; f01–f05
-contain none. All six save zero signal contactrefs. In f06 the GND signal
-contains only the solid polygon, from (28.1, 16.1) to (39.9, 25.9), with
-width 0.2, spacing 1.27, isolate 0.5, and thermals="yes". Its only via is
-on SIG at (24, 12); every placed pad is outside the polygon. Thus neither
-f06 nor the other five boards contains a pad/via relief in a pour.
+We audited the saved XML in all eleven CC0 Fusion boards (f01–f06 and
+f08–f12) and measured both STEP pour caps in each of the six pour boards.
+The following inventory comes from the saved files, not the scripts' intended
+connectivity. All eleven save zero signal `contactref` elements.
 
-The STEP measurement is reproducible from f06 solid #132, shell #6645,
-face #6445: its only bound is #707, referencing loop #1091. That loop has
-20 oriented LINE edges (#5341–#5360); follow each EDGE_CURVE's endpoint
-VERTEX_POINT to its CARTESIAN_POINT, reversing for a false orientation.
-The shoelace sum, after multiplying centimeter coordinates by ten, gives
-119.99061173813615 mm². Bounds are X 28–40, Y 16–26, at Z 0.035 mm.
-There are no inner face bounds and no relief slots in the outer boundary.
-The 20 edges describe only the rectangle and its faceted rounded corners.
-The regression checks this area within 0.5%, bounds within 0.001 mm, no
-holes, and no thermal fallback warning for this unconnected pour.
+| Board | Signal polygons | Same-net pads/vias inside a pour | Hatch requested |
+|---|---|---|---|
+| f01-outline | None | No pour | No |
+| f02-track-via | None | No pour | No |
+| f03-smd | None | No pour | No |
+| f04-tht | None | No pour | No |
+| f05-bottom-rotated | None | No pour | No |
+| f06-polygon | One GND, Top | None | No |
+| f08-4layer | One GND, Top | None | No |
+| f09-blind-buried | One GND, Top | None | No |
+| f10-custom-part | One GND, Top | None | No |
+| f11-schematic | One GND, Top | None | No |
+| f12-design-rules | One GND, Top | None | No |
+
+Every polygon saves layer="1", width="0.2", spacing="1.27", pour="solid",
+isolate="0.5", and thermals="yes". Each has the same four vertices:
+(28.1, 16.1), (39.9, 16.1), (39.9, 25.9), and (28.1, 25.9) mm.
+In all six pour boards, SIG's through via is at (24, 12) mm; f09–f12 also
+have B1's blind via at (45, 14) mm. Neither belongs to GND, and both are
+outside the pour. GND contains only the polygon, with no contactrefs or vias.
+Every placed pad is also outside the pour, including U1's three small saved
+pads near (38, 10) mm in f10–f12. Thus none of the eleven boards provides a
+pad or via thermal relief case, even though all six polygons enable thermals.
+
+The STEP measurements follow each solid's shell to its planar cap faces,
+each face's sole bound to its EDGE_LOOP, and each ORIENTED_EDGE through its
+EDGE_CURVE endpoints (VERTEX_POINT to CARTESIAN_POINT). Reverse endpoints
+for a false orientation. All cap edges are LINE curves. Multiply centimeter
+coordinates by ten before taking the shoelace sum.
+
+| Board | Solid / shell | Cap faces | Face bounds | Cap loops | Edges per loop |
+|---|---|---|---|---|---|
+| f06-polygon | #132 / #6645 | #6445, #6446 | #707, #708 | #1091, #1092 | 20 |
+| f08-4layer | #132 / #6645 | #6445, #6446 | #707, #708 | #1091, #1092 | 20 |
+| f09-blind-buried | #134 / #6715 | #6514, #6515 | #717, #718 | #1106, #1107 | 20 |
+| f10-custom-part | #150 / #7382 | #7154, #7155 | #797, #798 | #1228, #1229 | 20 |
+| f11-schematic | #150 / #7382 | #7154, #7155 | #797, #798 | #1228, #1229 | 20 |
+| f12-design-rules | #150 / #7382 | #7154, #7155 | #797, #798 | #1228, #1229 | 20 |
+
+Every cap measures 119.99061173813615 mm², with bounds X 28–40 and Y 16–26 mm;
+the first cap in each row is at Z 0.035 mm and the second at Z 0 mm.
+There are no inner face bounds, relief slots, or hatch openings. The 20 edges
+describe only the rectangle and its faceted rounded corners. For example,
+f06's first loop uses oriented edges #5341–#5360.
+The all-board regression checks each computed pour's area within 0.5%, bounds
+within 0.001 mm, no holes, and no thermal or hatch fallback warning. It also
+checks the saved polygon attributes, absent pad associations, via net names,
+via positions, and pads outside the pours. Changing only `pour="solid"` to
+`pour="hatch"` in each of the six saved boards checks the disclosed solid
+fallback; these modified inputs do not measure Fusion's hatch geometry.
 
 These boards cannot establish spoke count, width, orientation, thermal
 isolation behavior, or differences between pad and via reliefs. The saved
