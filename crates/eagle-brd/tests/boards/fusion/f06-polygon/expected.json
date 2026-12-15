@@ -143,7 +143,26 @@
         "layer": "Top",
         "net": "GND",
         "isolate": 0.5,
-        "width": 0.2
+        "width": 0.2,
+        "outline": [
+          [
+            28,
+            16
+          ],
+          [
+            40,
+            16
+          ],
+          [
+            40,
+            26
+          ],
+          [
+            28,
+            26
+          ]
+        ],
+        "outline_is": "the outer copper edge, as scripted; the saved .brd vertices may sit width/2 inside it"
       }
     ]
   },
