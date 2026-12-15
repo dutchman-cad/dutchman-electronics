@@ -1654,16 +1654,20 @@ mod crosscheck_tests {
             outer: shape::rectangle(shape::pt(0.0, 0.0), 10.0, 10.0),
             holes: vec![shape::rectangle(shape::pt(0.0, 0.0), 2.0, 2.0)],
         };
-        let region = |corner: Point, net: &str| Object {
-            dark: true,
-            path: Some(Path::Region(Contour {
+        // As the reader stores a region: the same contour as its path and its area.
+        let region = |corner: Point, net: &str| {
+            let contour = Contour {
                 segments: vec![Segment::Line {
                     from: corner,
                     to: shape::pt(corner.x + 1.0, corner.y),
                 }],
-            })),
-            net: Some(net.into()),
-            areas: Vec::new(),
+            };
+            Object {
+                dark: true,
+                areas: vec![Area::solid(contour.clone())],
+                path: Some(Path::Region(contour)),
+                net: Some(net.into()),
+            }
         };
         let excluded = [
             region(shape::pt(0.0, 0.0), "HOLE"),
