@@ -754,7 +754,7 @@ fn fills_keep_resolved_nets_and_report_missing_names() -> Result<(), Box<dyn std
         assert_eq!(net.as_deref(), expected);
         assert_eq!(
             out.notes.iter().any(|note| {
-                note.severity == board_model::Severity::Dropped
+                note.severity == board_model::Severity::Warning
                     && note.message.contains("read without a net")
             }),
             expected.is_none()
