@@ -13,6 +13,31 @@
     "name": {
       "type": "string"
     },
+    "connectivity": {
+      "description": "Copper connectivity check. nets: each named net with copper and its count of separate copper islands; shorts: one sorted list of net names per island that joins several nets; complete: false when the check could not finish and reported nothing.",
+      "type": "object",
+      "properties": {
+        "complete": { "type": "boolean" },
+        "nets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "net": { "type": "string" },
+              "islands": { "type": "integer", "minimum": 0 }
+            },
+            "required": ["net", "islands"],
+            "additionalProperties": false
+          }
+        },
+        "shorts": {
+          "type": "array",
+          "items": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "required": ["complete", "nets", "shorts"],
+      "additionalProperties": false
+    },
     "nets": {
       "type": "array",
       "items": { "type": "string" },
