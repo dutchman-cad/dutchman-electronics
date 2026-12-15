@@ -440,15 +440,15 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
                 if root(&mut parents, id) == root(&mut parents, other.item) {
                     continue;
                 }
-                // Only implied plane lands defer to the barrel for another named net.
-                let different =
-                    piece.net.is_some() && other.net.is_some() && piece.net != other.net;
-                let a = if different && piece.implied {
+                // An implied plane land is not stated copper. It may reach a relief of its own
+                // named net; against any other copper, unnamed included, only the barrel counts.
+                let same = piece.net.is_some() && piece.net == other.net;
+                let a = if piece.implied && !same {
                     piece.barrel.as_ref()
                 } else {
                     Some(&piece.shape)
                 };
-                let b = if different && other.implied {
+                let b = if other.implied && !same {
                     other.barrel.as_ref()
                 } else {
                     Some(&other.shape)
@@ -958,7 +958,7 @@ mod contact_tests {
     }
 
     #[test]
-    fn implied_plane_lands_use_barrels_only_for_other_named_nets() {
+    fn implied_plane_lands_touch_only_their_own_named_net() {
         for use_pad in [false, true] {
             for reverse in [false, true] {
                 for (kind, explicit, net, clearance, short) in [
@@ -1003,6 +1003,33 @@ mod contact_tests {
                 }
             }
         }
+    }
+
+    /// A plane read without its net: it clears A's barrel, and B's barrel runs into it.
+    #[test]
+    fn an_unnamed_plane_does_not_join_the_nets_it_clears() {
+        let mut board = through_board();
+        board.layers[0].kind = LayerKind::Plane;
+        let mut other = via(1.6, 0.8);
+        if let CopperItem::Via { at, net, .. } = &mut other {
+            *at = Point { x: 2.0, y: 0.0 };
+            *net = Some("B".into());
+        }
+        board.copper = vec![
+            via(1.6, 0.8),
+            other,
+            CopperItem::Region {
+                layer: 0,
+                contour: circle(10.0),
+                holes: vec![circle(1.4)],
+                net: None,
+            },
+        ];
+        let (result, notes) = check(&board);
+        assert!(result.complete, "{notes:?}");
+        assert!(result.shorts.is_empty(), "{notes:?}");
+        assert_eq!(result.nets.get("A"), Some(&1));
+        assert_eq!(result.nets.get("B"), Some(&1));
     }
 
     #[test]

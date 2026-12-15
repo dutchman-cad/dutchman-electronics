@@ -26,11 +26,11 @@ unless their copper touches. The check uses the model's existing representation
 of all-layer pads and physical copper layers, without interpreting format names.
 
 On a `Plane` layer, a pad land without an `inner` entry for that layer, and
-every via land, is implied rather than stated. Against copper of another named
-net, only the plated barrel decides contact: its drill outline is treated as a
-filled area. This avoids a false short when a plane clears the barrel but its
-clearance is smaller than the reused outer land. Same-net relief spokes and
-unnamed copper can still touch the implied land. Stated inner shapes and all
+every via land, is implied rather than stated. Only copper of the same named net
+can touch it, as a thermal relief's spokes do. Against all other copper, copper
+without a net name included, only the plated barrel decides contact: its drill
+outline is treated as a filled area. This avoids a false short when a plane
+clears the barrel but its clearance is smaller than the reused outer land. Stated inner shapes and all
 `Copper` layers keep the usual land contact behavior.
 
 A pad with an empty shape list or zero dimensions contributes no land on that
