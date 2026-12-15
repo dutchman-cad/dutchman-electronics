@@ -1206,6 +1206,35 @@ fn signal_geometry_and_contact_references_keep_their_net() {
         .any(|c| matches!(c, CopperItem::Pad { net: Some(n), owner: Some(o), .. } if n == "SIG" && o == "R1")));
 }
 
+/// The public RedBot board lists one pad of its GND signal twice.
+#[test]
+fn a_repeated_contact_keeps_its_net_and_a_contested_one_has_none() {
+    let saved = include_str!("boards/fusion/f03-smd/f03-smd.brd");
+    let contact = r#"<contactref element="R1" pad="1"/>"#;
+    let named = |xml: &str| {
+        let out = Eagle.read(xml.as_bytes()).unwrap();
+        let pads = out
+            .board
+            .copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::Pad { net: Some(_), .. }))
+            .count();
+        let warned = out
+            .notes
+            .iter()
+            .any(|n| n.message == "1 pads are listed in more than one signal; read without a net");
+        (pads, warned)
+    };
+    let sig = "<signal name=\"SIG\">";
+    let twice = saved.replace(sig, &format!("{sig}{contact}{contact}"));
+    assert_eq!(named(&twice), (1, false));
+    let contested = saved.replace(
+        sig,
+        &format!("<signal name=\"GND\">{contact}</signal>{sig}{contact}{contact}"),
+    );
+    assert_eq!(named(&contested), (0, true));
+}
+
 #[test]
 fn omitted_rules_have_named_notes_with_a_serial_comma() {
     let xml = r#"<eagle version="9"><drawing><board><plain/>

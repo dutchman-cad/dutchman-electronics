@@ -13,7 +13,9 @@ pub(super) struct Saved {
     elements: Vec<Attrs>,
     wires: Vec<(String, Attrs)>,
     vias: Vec<(String, Attrs)>,
+    /// Each pad's signal, empty when the board names more than one for it.
     contacts: BTreeMap<(String, String), String>,
+    contested_contacts: usize,
     holes: Vec<Attrs>,
     pours: BTreeMap<String, (usize, BTreeSet<String>)>,
     count: usize,
@@ -153,8 +155,12 @@ impl Saved {
             }
             ("contactref", Some("signal")) => {
                 let key = (get(a, "element")?.into(), get(a, "pad")?.into());
-                if self.contacts.insert(key, self.net.clone()).is_some() {
-                    return Err(invalid("duplicate signal contact reference"));
+                // RedBot names one pad of its GND signal twice; that says nothing new.
+                let net = self.net.clone();
+                let known = self.contacts.entry(key).or_insert_with(|| net.clone());
+                if *known != net && !known.is_empty() {
+                    known.clear();
+                    self.contested_contacts += 1;
                 }
                 true
             }
@@ -795,6 +801,16 @@ impl Saved {
                     format!("{count} invalid {place} holes omitted"),
                 );
             }
+        }
+        if self.contested_contacts > 0 {
+            note(
+                &mut out.notes,
+                Severity::Warning,
+                format!(
+                    "{} pads are listed in more than one signal; read without a net",
+                    self.contested_contacts
+                ),
+            );
         }
         if assumed > 0 {
             note(
