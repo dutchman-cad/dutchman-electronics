@@ -34,6 +34,56 @@ fn read_files(name: &str, entry: &str, files: Vec<SetFile>) -> ReadOutcome {
     read_set(entry, &files).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
+#[test]
+fn cc0_sets_pin_copper_connectivity() {
+    let mut findings = Vec::new();
+    for (name, entry, drills) in [
+        (
+            "altium-all-features",
+            "all-features_Copper_Signal_Top.gbr",
+            None,
+        ),
+        ("kicad-all-features", "k10-all-features-job.gbrjob", None),
+        (
+            "kicad-all-features-plain",
+            "k10-all-features-F_Cu.gtl",
+            None,
+        ),
+        (
+            "kicad-all-features-plain",
+            "k10-all-features-F_Cu.gtl",
+            Some("kicad-all-features-separate-drills"),
+        ),
+        ("kicad-oval-drills", "k10-oval-drills-job.gbrjob", None),
+        (
+            "kicad-oval-drills",
+            "k10-oval-drills-job.gbrjob",
+            Some("kicad-oval-drills/route"),
+        ),
+    ] {
+        let mut files = folder(name);
+        if let Some(drills) = drills {
+            files.retain(|f| !f.name.ends_with(".drl"));
+            files.extend(
+                folder(drills)
+                    .into_iter()
+                    .filter(|f| f.name.ends_with(".drl")),
+            );
+        }
+        let out = read_files(name, entry, files);
+        let (result, notes) = board_model::connectivity::check(&out.board);
+        // Zero is the regression target, pending verification against these exports.
+        // Missing net attributes (the plain export and N/C pads) cannot prove isolation.
+        if !result.complete || !result.shorts.is_empty() || !result.isolated.is_empty() {
+            findings.push(format!(
+                "{name} ({drills:?}): complete={}, shorts={:?}, isolated={:?}, notes={notes:?}",
+                result.complete, result.shorts, result.isolated,
+            ));
+        }
+    }
+    assert!(findings.is_empty(), "{}", findings.join("\n"));
+}
+
 /// Round plated drills of a set, counted by (drill, span).
 fn vias(out: &ReadOutcome) -> BTreeMap<(String, Option<(usize, usize)>), usize> {
     let mut found = BTreeMap::new();
