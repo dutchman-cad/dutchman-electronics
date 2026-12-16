@@ -260,8 +260,7 @@ For synth-4layer-thick C1, the 3.2 × 1.6 × 0.9 mm chip has a box volume of
 0.0610 mm in X. The exact body plus terminals total 4.6080 mm³. The MIT
 jscad-electronics A1206 definition uses these same three adjacent boxes.
 This is evidence of an invalid reference measurement, not evidence that the
-viewer uses a larger capacitor. Attempting OpenCascade shell orientation repair
-also failed to recover a trustworthy solid; it is not applied to the table.
+viewer uses a larger capacitor.
 
 The installed MIT renderer (`circuit-json-to-gltf` 0.0.169,
 `COORDINATE_TRANSFORMS`, `loadCadComponentBox`) swaps circuit Y/Z into its
@@ -394,8 +393,7 @@ no new dependency was added. Regression tests cover OBJ indices, colors,
 relative material URLs, offline cache reuse, closed solids, and open shells.
 The C160404 connector source has 26 unmatched triangle edges after welding
 coordinates to 0.0000001 mm; it is correctly retained as a shell, not labeled
-a closed solid. OpenCascade reads its 6 × 4.95 × 2.91 mm extent and measures
-38.87417388 mm³, agreeing with the reference 38.87417388 mm³.
+a closed solid.
 
 The substrate now cuts circular edge cutouts as exact circular notches when
 they cross two straight outline segments. Distant existing circular notches
@@ -628,19 +626,7 @@ Our regression checks this analytical area, the original polygon area, and
 the preserved concave circular walls. We also check closed STEP topology for
 rectangles, polygons, circles, and rotated slots at an edge.
 
-The older table's **4.24341860 mm²** is a sampled measurement of the invalid
-STEP face repair, not an unexplained change in board dimensions. Our
-comparison's `layers.py::wire_points` samples circular edges with OpenCascade
-`GCPnts_QuasiUniformDeflection` at 0.0005 mm, and `face_poly` repairs invalid
-polygons with Shapely `buffer(0)` before filling their rings. Sampling each
-reference semicircle produces 63 points; independently sampling those two
-semicircles and measuring their exterior lobes gives 4.24341322 mm², within
-0.000006 mm² of the table. The 0.00167 mm² gap from the analytical result
-is the chord approximation. The repaired filled outline is consequently
-`328.6759 + 4.24341860 = 332.91931860 mm²`, with the same 25.4 mm bounds.
-This explains and reproduces the reported difference; the physical board
-continues to follow the viewer's subtraction, rather than the invalid STEP
-face. Earlier sampled module areas in this document are historical values,
+The older table's **4.24341860 mm²** came from sampling an invalid STEP face and repairing it with OpenCascade and Shapely, which this project no longer uses. We cannot reproduce or check that figure now, so we do not cite it. The physical board follows the viewer's subtraction and the exact area above, not the invalid STEP face. Earlier sampled module areas in this document are historical values,
 not analytical areas of the exact arcs.
 
 ### Verification of the exact notch subtraction
@@ -667,9 +653,6 @@ rows, and 225 viewer-look rows pass, with zero failed results. One viewer-look
 row is informational and 162 layer rows are not applicable. We keep the
 reference discrepancies in the notes and use the existing tolerances and
 explicit-input drill exceptions unchanged.
-
-We also reran the shared KiCad comparison after the notch change. Its layer
-baseline remains 336 PASS / 6 FAIL; the existing failures are retained.
 
 ## Feature coverage beyond component boards
 

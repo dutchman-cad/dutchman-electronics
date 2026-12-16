@@ -18,7 +18,7 @@ PLATFORM = re.compile(
 FILES = re.compile(
     r"^(.*/)?(Cargo\.toml|Cargo\.lock|build\.rs)$|^\.cargo/|^\.github/workflows/(ci|release)\.yml$"
     r"|^scripts/(ci-scope|require-green-main)\.py$"
-    r"|^tools/layer-compare/|^crates/board-step/"
+    r"|^crates/board-step/"
 )
 
 

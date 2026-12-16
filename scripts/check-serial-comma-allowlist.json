@@ -83,20 +83,5 @@
     "path": "docs/tscircuit.md",
     "text": "SOT-223, SOD-123 and its",
     "reason": "Not a list of three: \"SOD-123 and its flat variants\" is one item of the list."
-  },
-  {
-    "path": "tools/layer-compare/README.md",
-    "text": "closure, free and nonmanifold",
-    "reason": "Not a list of three: \"free and nonmanifold edges\" is one item of the list."
-  },
-  {
-    "path": "tools/layer-compare/README.md",
-    "text": "self-intersections, tiny edges and faces",
-    "reason": "Not a list of three: \"tiny edges and faces\" is one item of the list."
-  },
-  {
-    "path": "tools/layer-compare/README.md",
-    "text": "hash, expected and completed",
-    "reason": "Not a list of three: \"expected and completed package counts\" is one item of the list."
   }
 ]
