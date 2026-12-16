@@ -12,6 +12,8 @@ const OPERATIONS: usize = 40_000;
 /// The obstacle and anchor vertices all pours of a board may use together.
 const TOTAL_VERTICES: usize = 10 * VERTICES;
 const TOLERANCE: f64 = 0.001;
+/// Points closer than this are one point: an arc's computed end and the saved vertex there.
+const SAME_POINT: f64 = 1e-6;
 type Area = MultiPolygon<f64>;
 
 fn check(area: &Area) -> Result<(), ReadError> {
@@ -94,13 +96,32 @@ fn points(c: &Contour) -> Result<LineString<f64>, ReadError> {
             return Err(invalid("pour sampling limit exceeded"));
         }
     }
-    out.dedup();
+    out.dedup_by(|b, a| same_point(*a, *b));
     Ok(LineString::new(out))
+}
+fn same_point(a: Coord<f64>, b: Coord<f64>) -> bool {
+    (a.x - b.x).hypot(a.y - b.y) <= SAME_POINT
+}
+/// A closed contour's points. The last point is left out when it repeats the first: a
+/// rounding-error gap there can make the geometry engine read the ring backward, and a
+/// backward exterior grows to nothing.
+fn ring(c: &Contour) -> Result<LineString<f64>, ReadError> {
+    let mut line = points(c)?;
+    while line.0.len() > 1
+        && line
+            .0
+            .first()
+            .zip(line.0.last())
+            .is_some_and(|(a, b)| same_point(*a, *b))
+    {
+        line.0.pop();
+    }
+    Ok(line)
 }
 fn area(c: &Contour, holes: &[Contour]) -> Result<Area, ReadError> {
     Ok(MultiPolygon(vec![Polygon::new(
-        points(c)?,
-        holes.iter().map(points).collect::<Result<_, _>>()?,
+        ring(c)?,
+        holes.iter().map(ring).collect::<Result<_, _>>()?,
     )]))
 }
 fn contour(r: &LineString<f64>) -> Contour {

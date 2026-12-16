@@ -34,6 +34,15 @@ fn eagle_package() {
         );
         let reply: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
         assert!(reply.to_string().contains("missing_models"), "{reply}");
+        // A pour left out over a limit or a geometry failure has a note with its reason.
+        let lost: Vec<_> = reply["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|n| n["message"].as_str())
+            .filter(|m| m.starts_with("Polygon net ") && m.contains(" omitted: "))
+            .collect();
+        assert!(lost.is_empty(), "{name}: {lost:?}");
         assert!(std::fs::read_dir(&out).unwrap().next().is_some());
         std::fs::remove_dir_all(&out).unwrap();
     }
