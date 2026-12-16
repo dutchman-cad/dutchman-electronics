@@ -1291,7 +1291,8 @@ fn computed_pours_match_each_fusion_step_reference() {
             // Each STEP cap and its entity IDs are measured in docs/eagle/fusion.md.
             let reference = 119.99061173813615;
             let got = area(contour) - holes.iter().map(area).sum::<f64>();
-            assert!((got - reference).abs() / reference < 0.01, "{name}: {got}");
+            assert!((got - reference).abs() / reference < 0.005, "{name}: {got}");
+            assert!(holes.is_empty(), "{name}: unbroken STEP pour has no holes");
             let points = flatten(contour);
             let extent = [
                 points.iter().map(|p| p.0).fold(f64::INFINITY, f64::min),
@@ -1303,9 +1304,131 @@ fn computed_pours_match_each_fusion_step_reference() {
                 assert!(close(got, want), "{name}: bound {got}, expected {want}");
             }
         }
-        assert!(r
-            .notes
-            .iter()
-            .all(|n| !n.message.contains("unresolved polygon")));
+        assert!(r.notes.iter().all(|n| {
+            !n.message.contains("unresolved polygon")
+                && !n.message.contains("thermal reliefs")
+                && !n.message.contains("hatch rendered solid")
+        }));
     }
+}
+
+/// These saved exports measure solid, unconnected pours, not thermal spokes or grids.
+#[test]
+fn all_eleven_fusion_boards_have_no_thermal_or_hatch_reference() {
+    let all = designs();
+    assert_eq!(all.len(), 11);
+    let mut pour_boards = 0;
+    for d in all {
+        let name = d.file_name().unwrap().to_str().unwrap();
+        let brd = std::fs::read_to_string(d.join(format!("{name}.brd"))).unwrap();
+        let mut signal = None;
+        let mut polygons = 0;
+        let mut vias = 0;
+        // The saved XML writes each tag on one line, as in library_pads().
+        for line in brd.lines().map(str::trim) {
+            if line.starts_with("<signal ") {
+                signal = attr(line, "name");
+            } else if line.starts_with("</signal>") {
+                signal = None;
+            } else if line.starts_with("<contactref ") {
+                panic!("{name}: new pad association needs a thermal evidence audit");
+            } else if line.starts_with("<via ") {
+                vias += 1;
+                let (net, x, y) = if vias == 1 {
+                    ("SIG", 24.0, 12.0)
+                } else {
+                    ("B1", 45.0, 14.0)
+                };
+                assert_eq!(signal, Some(net), "{name}: via net");
+                assert!(close(num_attr(line, "x").unwrap(), x), "{name}");
+                assert!(close(num_attr(line, "y").unwrap(), y), "{name}");
+            } else if line.starts_with("<polygon ") {
+                polygons += 1;
+                assert_eq!(signal, Some("GND"), "{name}");
+                for (key, want) in [("layer", "1"), ("pour", "solid"), ("thermals", "yes")] {
+                    assert_eq!(attr(line, key), Some(want), "{name}: {key}");
+                }
+                for (key, want) in [("width", 0.2), ("isolate", 0.5), ("spacing", 1.27)] {
+                    assert!(close(num_attr(line, key).unwrap(), want), "{name}: {key}");
+                }
+            }
+        }
+        let has_pour = matches!(
+            name,
+            "f06-polygon"
+                | "f08-4layer"
+                | "f09-blind-buried"
+                | "f10-custom-part"
+                | "f11-schematic"
+                | "f12-design-rules"
+        );
+        assert_eq!(polygons, usize::from(has_pour), "{name}: saved pours");
+        if !has_pour {
+            continue;
+        }
+        pour_boards += 1;
+        assert_eq!(
+            vias,
+            if matches!(name, "f06-polygon" | "f08-4layer") {
+                1
+            } else {
+                2
+            },
+            "{name}: via count"
+        );
+        let r = Eagle.read(brd.as_bytes()).unwrap();
+        // Even without net associations, every pad is physically outside the pour.
+        // A circumscribed circle bounds each rotated pad conservatively.
+        for item in &r.board.copper {
+            if let CopperItem::Pad {
+                at, size_x, size_y, ..
+            } = item
+            {
+                let radius = size_x.hypot(*size_y) / 2.0;
+                assert!(
+                    at.x + radius < 28.0
+                        || at.x - radius > 40.0
+                        || at.y + radius < 16.0
+                        || at.y - radius > 26.0,
+                    "{name}: pad overlaps pour; audit thermal evidence again"
+                );
+            } else {
+                assert!(
+                    !matches!(item, CopperItem::PolygonPad { .. }),
+                    "{name}: new pad shape"
+                );
+            }
+        }
+        // Changing only pour style exercises disclosure, not measured hatch geometry.
+        let hatch_xml = brd.replace("pour=\"solid\"", "pour=\"hatch\"");
+        let hatch = Eagle.read(hatch_xml.as_bytes()).unwrap();
+        assert!(
+            hatch
+                .notes
+                .iter()
+                .any(|n| n.message.contains("hatch rendered solid")),
+            "{name}"
+        );
+        assert!(
+            !hatch
+                .notes
+                .iter()
+                .any(|n| n.message.contains("thermal reliefs")),
+            "{name}"
+        );
+        let regions = |r: &ReadOutcome| {
+            r.board
+                .copper
+                .iter()
+                .filter_map(|item| match item {
+                    CopperItem::Region { contour, holes, .. } => {
+                        Some(area(contour) - holes.iter().map(area).sum::<f64>())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(regions(&hatch), regions(&r), "{name}: solid fallback");
+    }
+    assert_eq!(pour_boards, 6);
 }

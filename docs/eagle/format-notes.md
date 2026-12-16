@@ -314,7 +314,7 @@ copper. Evidence for the edge rule is our original CC0
 solid #132 spans (28, 16) through (40, 26). Its planar face #6445, edge loop
 #1091, has 20 straight edges and area **119.99061173813615 mm²** after converting
 centimeters to millimeters. Neither README.txt nor expected.json supplies a
-pour area. The regression test uses this STEP area with a 1% tolerance and
+pour area. The regression test uses this STEP area with a 0.5% tolerance and
 also checks the bounding box within 0.001 mm.
 
 Attribute handling and the limits of this reconstruction:
@@ -337,12 +337,15 @@ Attribute handling and the limits of this reconstruction:
   is treated as an obstacle.
 - `pour` and `spacing`: f06 saves `pour="solid"` and `spacing="1.27"`.
   Solid is implemented; a requested hatch is rendered solid with a Warning
-  explaining that its spacing was not drawn. Other pour styles are omitted
+  identifying the missing grid orientation and origin evidence. The spacing
+  attribute alone does not settle those choices. Other pour styles are omitted
   with a Dropped note.
 - `thermals`: f06 saves `thermals="yes"` and `slThermalIsolate`, but does not
-  establish complete spoke geometry. We connect same-net pads and vias
-  solidly and warn that thermal reliefs were not drawn. `thermals="no"`
-  requests solid connections and needs no such warning.
+  establish any spoke geometry (see the fixture audit below). We connect
+  same-net pads and vias solidly and warn only when such a shape intersects
+  the final fill. Tracks alone, remote contacts, and contacts removed by
+  clipping or clearance subtraction do not trigger that warning.
+  `thermals="no"` requests solid connections and needs no such warning.
 - `rank` and `orphans` are absent in f06. The reconstruction policy requested
   for this reader uses smaller ranks first (1–6, absent rank treated as 1),
   subtracts only strictly higher-priority other-net polygons, and drops
@@ -384,6 +387,76 @@ rest of the board remain readable. Pours beyond the count budget are also
 individually noted. Malformed attributes and invalid saved design rules may
 still return ReadError. Computed regions retain the signal name and no
 longer receive the unresolved-pour note.
+
+### Thermal and hatch evidence audit
+
+We audited the saved XML in all eleven CC0 Fusion boards (f01–f06 and
+f08–f12) and measured both STEP pour caps in each of the six pour boards.
+The following inventory comes from the saved files, not the scripts' intended
+connectivity. All eleven save zero signal `contactref` elements.
+
+| Board | Signal polygons | Same-net pads/vias inside a pour | Hatch requested |
+|---|---|---|---|
+| f01-outline | None | No pour | No |
+| f02-track-via | None | No pour | No |
+| f03-smd | None | No pour | No |
+| f04-tht | None | No pour | No |
+| f05-bottom-rotated | None | No pour | No |
+| f06-polygon | One GND, Top | None | No |
+| f08-4layer | One GND, Top | None | No |
+| f09-blind-buried | One GND, Top | None | No |
+| f10-custom-part | One GND, Top | None | No |
+| f11-schematic | One GND, Top | None | No |
+| f12-design-rules | One GND, Top | None | No |
+
+Every polygon saves layer="1", width="0.2", spacing="1.27", pour="solid",
+isolate="0.5", and thermals="yes". Each has the same four vertices:
+(28.1, 16.1), (39.9, 16.1), (39.9, 25.9), and (28.1, 25.9) mm.
+In all six pour boards, SIG's through via is at (24, 12) mm; f09–f12 also
+have B1's blind via at (45, 14) mm. Neither belongs to GND, and both are
+outside the pour. GND contains only the polygon, with no contactrefs or vias.
+Every placed pad is also outside the pour, including U1's three small saved
+pads near (38, 10) mm in f10–f12. Thus none of the eleven boards provides a
+pad or via thermal relief case, even though all six polygons enable thermals.
+
+The STEP measurements follow each solid's shell to its planar cap faces,
+each face's sole bound to its EDGE_LOOP, and each ORIENTED_EDGE through its
+EDGE_CURVE endpoints (VERTEX_POINT to CARTESIAN_POINT). Reverse endpoints
+for a false orientation. All cap edges are LINE curves. Multiply centimeter
+coordinates by ten before taking the shoelace sum.
+
+| Board | Solid / shell | Cap faces | Face bounds | Cap loops | Edges per loop |
+|---|---|---|---|---|---|
+| f06-polygon | #132 / #6645 | #6445, #6446 | #707, #708 | #1091, #1092 | 20 |
+| f08-4layer | #132 / #6645 | #6445, #6446 | #707, #708 | #1091, #1092 | 20 |
+| f09-blind-buried | #134 / #6715 | #6514, #6515 | #717, #718 | #1106, #1107 | 20 |
+| f10-custom-part | #150 / #7382 | #7154, #7155 | #797, #798 | #1228, #1229 | 20 |
+| f11-schematic | #150 / #7382 | #7154, #7155 | #797, #798 | #1228, #1229 | 20 |
+| f12-design-rules | #150 / #7382 | #7154, #7155 | #797, #798 | #1228, #1229 | 20 |
+
+Every cap measures 119.99061173813615 mm², with bounds X 28–40 and Y 16–26 mm;
+the first cap in each row is at Z 0.035 mm and the second at Z 0 mm.
+There are no inner face bounds, relief slots, or hatch openings. The 20 edges
+describe only the rectangle and its faceted rounded corners. For example,
+f06's first loop uses oriented edges #5341–#5360.
+The all-board regression checks each computed pour's area within 0.5%, bounds
+within 0.001 mm, no holes, and no thermal or hatch fallback warning. It also
+checks the saved polygon attributes, absent pad associations, via net names,
+via positions, and pads outside the pours. Changing only `pour="solid"` to
+`pour="hatch"` in each of the six saved boards checks the disclosed solid
+fallback; these modified inputs do not measure Fusion's hatch geometry.
+
+These boards cannot establish spoke count, width, orientation, thermal
+isolation behavior, or differences between pad and via reliefs. The saved
+slThermalIsolate value does not supply those missing observations. No board
+in this comparison requests hatch, so grid orientation, origin, and the
+relationship between spacing and line pitch also remain unmeasured. We keep
+the solid fallback for both features, as required when a fact is missing;
+we do not infer a grid or spokes from another program's convention.
+Synthetic XML tests check fallback disclosure and contact detection only;
+they are not independent evidence of Eagle's rendered geometry. A measured
+Fusion export with a connected pad/via and a hatch variant is needed before
+these fallbacks can be replaced.
 
 ## Additional Fusion exports f08–f12
 
