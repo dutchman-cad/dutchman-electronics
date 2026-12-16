@@ -1582,15 +1582,15 @@
   },
   "pour-modes.PcbDoc/default": {
     "board.step": "3981a2167971a1b577680b8eb8bdedfc879b873899ac96919431c34b44c0d6e1",
-    "manifest.json": "ed8d2f384f60a667bae72f11a9ef2d4f849db32e3cbc8548b59eb5c774edc267"
+    "manifest.json": "9d8353fc4c41ad7f0ec9659d2c872e465e70861ae4f772b9df9d43f734d07abb"
   },
   "pour-modes.PcbDoc/laminate-all-conformal": {
     "board.step": "3981a2167971a1b577680b8eb8bdedfc879b873899ac96919431c34b44c0d6e1",
-    "manifest.json": "55f5926f5fa90f50532de2a7fe47ba92ff6b871bf8cc1dc784ce865ccba2e992"
+    "manifest.json": "77834fd50b078a38ff94140d2b3783d09d06d519919635e6bbd6f8067bb190b1"
   },
   "pour-modes.PcbDoc/laminate-all-flat": {
     "board.step": "3981a2167971a1b577680b8eb8bdedfc879b873899ac96919431c34b44c0d6e1",
-    "manifest.json": "8615d28445a96919a183c417728f49a39368a8d0fe7a95089f55cf530d5c2b12"
+    "manifest.json": "13738f763526326c342d390dffa1fc3e51156ff4ac104f3693c75db784fbe71f"
   },
   "quoted-component-strings.PcbDoc/default": {
     "board.step": "ee2ef97a472eaa3d48aa8bfe32473dd346af919678c4674af6f5c76b32967a92",
