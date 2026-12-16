@@ -16,7 +16,7 @@ jobs:
         run: |
           git worktree add ../base ${{ github.event.pull_request.base.sha }}
           cd ../base
-          ALTIUM_DUMP_DIR="$GITHUB_WORKSPACE/output/altium-old" CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" \
+          ALTIUM_DUMP_DIR="$GITHUB_WORKSPACE/output/altium-old" CARGO_TARGET_DIR="$RUNNER_TEMP/base-target" \
             cargo test -p dutchman-electronics --test altium_identity print_altium_fixture_package_hashes -- --ignored --exact --nocapture > /dev/null
       - name: Dump this revision and print its hashes
         run: |
