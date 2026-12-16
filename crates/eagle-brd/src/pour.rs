@@ -612,7 +612,7 @@ fn fill(
             "hatch" => note(
                 &mut out.notes,
                 Severity::Warning,
-                format!("Polygon net {net}: hatch rendered solid; spacing not drawn"),
+                format!("Polygon net {net}: hatch rendered solid; grid orientation and origin are not established by the test boards, so spacing is not drawn"),
             ),
             _ => {
                 note(
@@ -652,6 +652,7 @@ fn fill(
             let mut work = 0usize;
             let mut obstacles = Vec::new();
             let mut anchors = Vec::new();
+            let mut thermal_contacts = Vec::new();
             let mut obstacle_vertices = 0usize;
             let mut anchor_vertices = 0usize;
             let mut count = || -> Result<(), ReadError> {
@@ -704,6 +705,16 @@ fn fill(
                 count()?;
                 if let Some(shape) = geometry(item, layer, &out.board, grow, !same)? {
                     if same {
+                        if a.get("thermals").is_none_or(|v| v != "no")
+                            && matches!(
+                                item,
+                                CopperItem::Pad { .. }
+                                    | CopperItem::PolygonPad { .. }
+                                    | CopperItem::Via { .. }
+                            )
+                        {
+                            thermal_contacts.push(shape.clone());
+                        }
                         append(&mut anchors, &mut anchor_vertices, shape)?;
                     } else {
                         append(&mut obstacles, &mut obstacle_vertices, shape)?;
@@ -754,7 +765,12 @@ fn fill(
                     );
                 }
             }
-            if a.get("thermals").is_none_or(|v| v != "no") {
+            // Check the final fill: clipping, clearances, priorities, and orphan
+            // removal can eliminate a contact. Tracks do not request pad reliefs.
+            if thermal_contacts
+                .iter()
+                .any(|shape| result.intersects(shape))
+            {
                 note(&mut out.notes,Severity::Warning,format!("Polygon net {net}: thermal reliefs were not drawn; complete spoke geometry is not established by saved rules, so connections are solid"));
             }
             Ok(result)

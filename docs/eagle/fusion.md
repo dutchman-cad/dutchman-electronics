@@ -48,6 +48,10 @@ the measurement assertions. The assertions define the expected reader output.
 | Saved polygon boundary plus half-width against scripted outer edge (XML evidence) | 6 of 6 |
 | Polygon pours drawn as copper | 6 of 6 |
 | f12 mask expansion (minimum and maximum) | 2 of 2 |
+| Thermal/hatch evidence inventory (saved XML, including boards without pours; f13 has no pour) | 11 of 11 |
+| Unconnected solid pours (STEP area, bounds, no holes, and no fallback warning) | 6 of 6 |
+| Thermal relief geometry independently measured | No connected pad/via case |
+| Hatch geometry independently measured | No hatch export |
 
 We also assert via counts and hole counts, including zero counts. Numeric-field
 coverage rejects new expected fields without an explicit measurement or gap
@@ -117,8 +121,10 @@ The gaps:
 - **Polygon pours** are computed top-layer regions carrying GND. We expand
   the boundary by half its width and subtract other-net copper clearances.
   The saved XML boundary still receives its independent outer-edge check.
-  Thermal connections fall back to solid with a Warning because complete
-  spoke geometry is not established. See the
+  Thermal connections fall back to solid with a Warning when a same-net pad
+  or via intersects the final fill, because complete spoke geometry is not
+  established. None of these boards has such a contact. No board
+  requests hatch; hatch still falls back to solid with a Warning. See the
   [reconstruction policy](format-notes.md#computed-signal-polygon-copper).
 
 ## Pour reference measurements
@@ -127,19 +133,28 @@ Each of the six exports below contains one GND pour on Top. Direct inspection
 of each STEP reference found two planar cap faces on the listed solid, each
 with one 20-edge straight loop. Converting centimeters to millimeters and
 applying the shoelace formula gives **119.99061173813615 mm²** for every cap;
-each cap spans **(28, 16) through (40, 26) mm**. STEP geometry has no net label;
+each cap spans **(28, 16) through (40, 26) mm**. Each first cap below is at
+Z 0.035 mm and each second cap at Z 0 mm. No cap has an inner bound, relief
+slot, or hatch opening. All six polygons save `thermals="yes"`, `pour="solid"`,
+`isolate="0.5"`, and `spacing="1.27"`, but have no same-net pad/via contacts.
+The [eleven-board thermal and hatch audit](format-notes.md#thermal-and-hatch-evidence-audit)
+lists the XML inventory, shell IDs, and face-bound IDs. STEP geometry has no net label;
 GND comes from the enclosing signal in each matching `.brd`.
 
 | Board | Solid | Cap faces | Cap loops | Reader regression |
 |---|---|---|---|---|
-| f06-polygon | #132 | #6445, #6446 | #1091, #1092 | One Top region, GND, bounds, and area |
-| f08-4layer | #132 | #6445, #6446 | #1091, #1092 | One Top region, GND, bounds, and area |
-| f09-blind-buried | #134 | #6514, #6515 | #1106, #1107 | One Top region, GND, bounds, and area |
-| f10-custom-part | #150 | #7154, #7155 | #1228, #1229 | One Top region, GND, bounds, and area |
-| f11-schematic | #150 | #7154, #7155 | #1228, #1229 | One Top region, GND, bounds, and area |
-| f12-design-rules | #150 | #7154, #7155 | #1228, #1229 | One Top region, GND, bounds, and area |
+| f06-polygon | #132 | #6445, #6446 | #1091, #1092 | One Top region, GND, bounds, area, no holes, and no fallback warning |
+| f08-4layer | #132 | #6445, #6446 | #1091, #1092 | One Top region, GND, bounds, area, no holes, and no fallback warning |
+| f09-blind-buried | #134 | #6514, #6515 | #1106, #1107 | One Top region, GND, bounds, area, no holes, and no fallback warning |
+| f10-custom-part | #150 | #7154, #7155 | #1228, #1229 | One Top region, GND, bounds, area, no holes, and no fallback warning |
+| f11-schematic | #150 | #7154, #7155 | #1228, #1229 | One Top region, GND, bounds, area, no holes, and no fallback warning |
+| f12-design-rules | #150 | #7154, #7155 | #1228, #1229 | One Top region, GND, bounds, area, no holes, and no fallback warning |
 
-The regressions require bounds within 0.001 mm and area within 1% of STEP.
+The regressions require bounds within 0.001 mm and area within 0.5% of STEP.
+Each of the six pour boards also gets a synthetic hatch mutation check: it
+must retain the solid region and warn that hatch was rendered solid. This is
+fallback coverage, not a measured Fusion grid. Thermal spokes, isolation
+behavior, and hatch orientation, origin, and pitch remain unmeasured.
 The six-of-six reader totals above are the regression expectations. The other five
 boards have no saved signal polygon and must produce zero regions. Pour notes
 now describe reconstruction limits, rather than omitted pours. General rule
