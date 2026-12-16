@@ -18,6 +18,9 @@ fn paste(out: &board_model::ReadOutcome) -> Vec<(&board_model::Contour, Side)> {
         .collect()
 }
 
+/// The board's two saved SMD pads, read from its XML: local (-0.02095625, 0) and (0.02095625, 0),
+/// each 0.02031875 x 0.02413125 on top; R1 places pad 1 at (19.97904375, 20). Paste openings
+/// are pad-sized, with no CAM expansion.
 #[test]
 fn fusion_pad_paste_count_size_and_place() {
     let out = Eagle.read(BOARD.as_bytes()).unwrap();
@@ -46,9 +49,7 @@ fn fusion_pad_paste_count_size_and_place() {
     let disabled = BOARD.replacen("<smd name=\"1\"", "<smd cream=\"no\" name=\"1\"", 1);
     let out = Eagle.read(disabled.as_bytes()).unwrap();
     assert_eq!(paste(&out).len(), 1);
-    assert!(
-        matches!(paste(&out)[0].0.segments[0], Segment::Line { from, .. } if from.x > 20.0)
-    );
+    assert!(matches!(paste(&out)[0].0.segments[0], Segment::Line { from, .. } if from.x > 20.0));
 }
 
 #[test]
@@ -65,8 +66,11 @@ fn cream_artwork_keeps_its_face_and_stays_out_of_mask() {
         1
     );
     assert_eq!(out.board.mask_openings.len(), 0);
-    assert!(!out.notes.iter().any(|n| n.message.contains("rectangle on layer 31")
-        || n.message.contains("polygon on layer 32")));
+    assert!(!out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("rectangle on layer 31")
+            || n.message.contains("polygon on layer 32")));
 }
 
 #[test]
