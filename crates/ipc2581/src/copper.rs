@@ -10,6 +10,7 @@ fn size(a: &Attrs, key: &str) -> Result<f64, ReadError> {
 }
 #[derive(Default)]
 struct Pad {
+    net: Option<String>,
     stack: String,
     shape: String,
     at: Point,
@@ -264,6 +265,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     "Pad" if layer.is_some() => {
                         pad = Some(Pad {
+                            net: net.clone(),
                             stack: get(&a, "padstackDefRef")?.into(),
                             ..Pad::default()
                         });
@@ -467,6 +469,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 continue;
             }
             out.board.copper.push(CopperItem::PolygonPad {
+                net: p.net.clone(),
                 inner: Vec::new(),
                 layer,
                 at: p.at,
@@ -525,6 +528,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 return Err(bad(format!("reversed drill span {span}")));
             }
             out.board.copper.push(CopperItem::Via {
+                net: p.net.clone(),
                 at: p.at,
                 diameter: x,
                 drill: *drill,
@@ -537,6 +541,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 emitted.insert(key);
             }
             out.board.copper.push(CopperItem::Pad {
+                net: p.net.clone(),
                 inner: Vec::new(),
                 layer,
                 at: p.at,
@@ -562,6 +567,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 .position(|l| l.kind == LayerKind::Copper)
                 .ok_or_else(|| bad("hole without copper layer"))?;
             out.board.copper.push(CopperItem::Pad {
+                net: None,
                 inner: Vec::new(),
                 layer,
                 at: Point {

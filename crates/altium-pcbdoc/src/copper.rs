@@ -666,7 +666,7 @@ impl CopperLayers {
 struct Skipped {
     /// Items on layers that are neither copper nor overlay, by layer name.
     off_copper: std::collections::BTreeMap<String, usize>,
-    /// Items that belong to a net the board model has no place for (pads, vias, fills).
+    /// Items mapped to artwork or fills whose net is not retained.
     with_net: usize,
     /// Items whose net index has no name in `/Nets6/Data`.
     unnamed_net: usize,
@@ -916,9 +916,10 @@ pub(crate) fn pads(
         let g = geometry.ok_or("pad record has no geometry block")?;
 
         let layer_number = *g.first().ok_or("pad geometry block is empty")?;
-        if read_u16(g, 3) != Some(NO_NET) {
-            skipped.with_net += 1;
-        }
+        let net = layers.net(g).unwrap_or_else(|()| {
+            skipped.unnamed_net += 1;
+            None
+        });
         let Some(layer) = layers
             .mapped
             .get(&layer_number)
@@ -1001,6 +1002,7 @@ pub(crate) fn pads(
         if !own_regions.is_empty() {
             used_regions.extend(own_regions.iter().map(|(i, _)| *i));
             items.push(CopperItem::PolygonPad {
+                net: net.clone(),
                 inner: Vec::new(),
                 bottom: None,
                 layer,
@@ -1045,6 +1047,7 @@ pub(crate) fn pads(
             Some(2) => PadShape::Rectangle,
             Some(3) => {
                 items.push(CopperItem::PolygonPad {
+                    net: net.clone(),
                     inner: Vec::new(),
                     bottom: match (bottom_differs, bottom_code) {
                         (false, _) => None,
@@ -1080,6 +1083,7 @@ pub(crate) fn pads(
             }
         };
         items.push(CopperItem::Pad {
+            net: net.clone(),
             inner: Vec::new(),
             bottom: bottom_shape.map(|s| (s, bottom_x, bottom_y)),
             layer,
@@ -1404,9 +1408,10 @@ pub(crate) fn vias(
         } else {
             None
         };
-        if read_u16(body, 3) != Some(NO_NET) {
-            skipped.with_net += 1;
-        }
+        let net = layers.net(body).unwrap_or_else(|()| {
+            skipped.unnamed_net += 1;
+            None
+        });
         drills.push(Drill {
             at,
             hole: Hole::Round { diameter: drill },
@@ -1414,6 +1419,7 @@ pub(crate) fn vias(
             of: DrillOf::Via,
         });
         items.push(CopperItem::Via {
+            net,
             at,
             diameter,
             drill,

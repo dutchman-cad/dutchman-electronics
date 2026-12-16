@@ -17,9 +17,8 @@ with Fusion Electronics 2707.1.23. The new README records still have version
 and date placeholders; their XML declares Eagle 9.7.0. We do not invent the
 missing application version or export date.
 
-The counts below include all eleven designs. The new totals are projections
-from the saved XML and the measurement assertions, pending execution in CI;
-they are not a report of a successful test run.
+The counts below include all eleven designs and describe the saved XML and
+the measurement assertions. The assertions define the expected reader output.
 
 | Feature | Read |
 |---|---|
@@ -32,8 +31,8 @@ they are not a report of a successful test run.
 | Dielectric thickness from adjacent copper depths | 15 of 15 |
 | Net names carried by tracks | 10 of 10 |
 | Net names carried by computed pours | 6 of 6 |
-| Net names carried only by a via | 0 of 4 |
-| Distinct net count represented in copper | 7 of 11 |
+| Net names carried only by a via | 4 of 4 |
+| Distinct net count represented in copper | 11 of 11 |
 | Tracks (straight and arc) | 30 of 30 |
 | Track length per layer | 20 of 20 |
 | Track width classes | 20 of 20 |
@@ -61,13 +60,13 @@ value with its path and reason. General design rules have no neutral-model
 field; we use the stack, via annulus, equal stop-frame clamp, and conservative
 pour clearance policy.
 
-| New board | Measured | Matched against the saved XML (pending CI) | Known gaps |
+| New board | Measured | Matched against the saved XML | Known gaps |
 |---|---|---|---|
 | f08-4layer | Outline, stack, parts, pads, nets, tracks, via, holes, and pour count | Four copper layers, three foils, three dielectric gaps, outline, parts, saved pads, tracks, via span, hole counts, and saved pour boundary | One foil thickness, total thickness, via diameter, and expected pad drills |
-| f09-blind-buried | Same, plus blind span | Blind span 1–2; no buried via exists in the file or expected.json | One foil thickness, total thickness, via diameters, expected pad drills, and via-only net |
+| f09-blind-buried | Same, plus blind span | Blind span 1–2; no buried via exists in the file or expected.json | One foil thickness, total thickness, via diameters, and expected pad drills |
 | f10-custom-part | Same, plus U1 and its three pads | FIXT3 placement, value, package, and saved pads | Same gaps as f09; no 3D link in XML |
 | f11-schematic | Same board measurements | Same as f10 | Same gaps as f10; sheet count, sheet split, bus count, and stub nets live in separate .sch |
-| f12-design-rules | Same, plus mask clamp and rule omission notes | Both mask bounds 0.1 mm; through-via diameter 0.6 mm | Same stack, pad, via-only net, and schematic gaps; blind-via diameter and general design rules |
+| f12-design-rules | Same, plus mask clamp and rule omission notes | Both mask bounds 0.1 mm; through-via diameter 0.6 mm | Same stack, pad, and schematic gaps; blind-via diameter and general design rules |
 
 Additional gaps exposed by these boards:
 
@@ -84,9 +83,8 @@ Additional gaps exposed by these boards:
   thickness. Core/prepreg names and material distinctions have no model
   representation. Regression assertions retain the saved depths and foil
   values for both setup forms; no fixture array was rewritten to match intent.
-- **Via-only net.** B1 is carried only by the blind via in f09–f12. The
-  model's via has no net field. We now report discarded via net names in a
-  counted Note. We do not count B1 as a track net.
+- **Via-only net.** B1 is carried only by the blind via in f09–f12, and the via
+  keeps that name.
 - **General rules.** All sixteen f12 expected rule values survive in both
   the board's `designrules/param` entries and its accompanying `.dru`. The
   reader uses only the `.brd`; it does not load sidecar files. We measure the
@@ -157,8 +155,7 @@ Each of the six pour boards also gets a synthetic hatch mutation check: it
 must retain the solid region and warn that hatch was rendered solid. This is
 fallback coverage, not a measured Fusion grid. Thermal spokes, isolation
 behavior, and hatch orientation, origin, and pitch remain unmeasured.
-Their execution remains pending CI; the six-of-six reader totals above are
-asserted expectations, not measured successful executions. The other five
+The six-of-six reader totals above are the regression expectations. The other five
 boards have no saved signal polygon and must produce zero regions. Pour notes
 now describe reconstruction limits, rather than omitted pours. General rule
 omission notes exclude the clearance keys consumed by this branch's solver.

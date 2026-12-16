@@ -535,3 +535,92 @@ fn thermal_fallback_requires_a_same_net_contact_in_the_final_fill() {
         .iter()
         .any(|n| n.message.contains("thermal reliefs")));
 }
+
+#[test]
+fn two_thousand_clearance_disks_fit_in_one_pour() {
+    // Original synthetic board: 100 x 80 mm, 0.2 mm edge width, and a
+    // 50 x 40 grid at 2 mm pitch. Each clearance radius is 0.2 + 0.1 mm.
+    let mut vias = String::from("<signal name=\"SIG\">");
+    for x in 0..50 {
+        for y in 0..40 {
+            vias.push_str(&format!(
+                r#"<via x="{}" y="{}" drill="0.2" diameter="0.4" extent="1-16"/>"#,
+                1 + 2 * x,
+                1 + 2 * y
+            ));
+        }
+    }
+    vias.push_str("</signal>");
+    let s = pour_board("isolate=\"0.1\" thermals=\"no\"", &vias)
+        .replace("x=\"10\"", "x=\"100\"")
+        .replace("y=\"10\"", "y=\"80\"");
+    let r = Eagle.read(s.as_bytes()).unwrap();
+    let expected = 8000.0 + 360.0 * 0.1 + std::f64::consts::PI * 0.01
+        - 2000.0 * std::f64::consts::PI * 0.3_f64.powi(2);
+    assert!((pour_area(&r) - expected).abs() < expected * 0.005);
+    assert!(!r.notes.iter().any(|n| n.message.contains("limit exceeded")));
+}
+
+#[test]
+fn a_failed_pour_preserves_other_pours_and_tracks() {
+    // A 90,000 mm semicircle exceeds the 10,000-sample arc budget before
+    // any Boolean work. The ordinary GND rectangle must still be drawn.
+    let bad = r#"<signal name="BAD"><polygon width="0" layer="1" thermals="no"><vertex x="-90000" y="0" curve="180"/><vertex x="90000" y="0"/><vertex x="0" y="1"/></polygon><wire x1="20" y1="20" x2="21" y2="20" width="0.2" layer="1"/></signal>"#;
+    for attributes in ["thermals=\"no\"", "rank=\"2\" thermals=\"no\""] {
+        let s = pour_board(attributes, bad);
+        let r = Eagle.read(s.as_bytes()).unwrap();
+        assert!((pour_area(&r) - 104.0314).abs() < 0.01);
+        assert!(r
+            .board
+            .copper
+            .iter()
+            .any(|c| matches!(c, CopperItem::Track { .. })));
+        let dropped: Vec<_> = r
+            .notes
+            .iter()
+            .filter(|n| {
+                n.severity == board_model::Severity::Dropped
+                    && n.message.contains("Polygon net BAD on layer 1 omitted")
+            })
+            .collect();
+        assert_eq!(dropped.len(), 1);
+        assert!(dropped[0]
+            .message
+            .contains("pour arc sampling limit exceeded"));
+    }
+}
+
+#[test]
+fn outside_tracks_leave_the_pour_unchanged() {
+    let clear = Eagle
+        .read(pour_board("thermals=\"no\"", "").as_bytes())
+        .unwrap();
+    let outside = r#"<signal name="SIG"><wire x1="20" y1="20" x2="30" y2="20" width="1" layer="1"/></signal>"#;
+    let r = Eagle
+        .read(pour_board("isolate=\"0.5\" thermals=\"no\"", outside).as_bytes())
+        .unwrap();
+    assert!((pour_area(&r) - pour_area(&clear)).abs() < 0.001);
+}
+
+#[test]
+fn overlapping_clearances_are_subtracted_once() {
+    let one =
+        r#"<signal name="SIG"><via x="5" y="5" drill="0.3" diameter="1" extent="1-16"/></signal>"#;
+    let two = r#"<signal name="SIG"><via x="5" y="5" drill="0.3" diameter="1" extent="1-16"/><via x="5" y="5" drill="0.3" diameter="1" extent="1-16"/></signal>"#;
+    let single = Eagle
+        .read(pour_board("isolate=\"0.5\" thermals=\"no\"", one).as_bytes())
+        .unwrap();
+    let overlap = Eagle
+        .read(pour_board("isolate=\"0.5\" thermals=\"no\"", two).as_bytes())
+        .unwrap();
+    assert!((pour_area(&single) - pour_area(&overlap)).abs() < 0.001);
+    assert!((pour_area(&overlap) - (104.0314 - std::f64::consts::PI)).abs() < 0.03);
+    let partial = two.replacen("x=\"5\"", "x=\"5.5\"", 1);
+    let partial = Eagle
+        .read(pour_board("isolate=\"0.5\" thermals=\"no\"", &partial).as_bytes())
+        .unwrap();
+    // Intersection of two unit disks whose centers are 0.5 mm apart.
+    let intersection = 2.0 * 0.25_f64.acos() - 0.25 * 3.75_f64.sqrt();
+    let removed = 2.0 * std::f64::consts::PI - intersection;
+    assert!((pour_area(&partial) - (104.0314 - removed)).abs() < 0.03);
+}

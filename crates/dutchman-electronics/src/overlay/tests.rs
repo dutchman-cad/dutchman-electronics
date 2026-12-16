@@ -163,6 +163,7 @@ fn the_mask_is_the_outline_less_cutouts_openings_and_drills() {
     let mut b = board(
         vec![
             CopperItem::Pad {
+                net: None,
                 inner: Vec::new(),
                 bottom: None,
                 layer: 0,
@@ -178,6 +179,7 @@ fn the_mask_is_the_outline_less_cutouts_openings_and_drills() {
                 mask_expansion: [None, None],
             },
             CopperItem::Via {
+                net: None,
                 at: p(15.0, 5.0),
                 diameter: 1.0,
                 drill: 0.5,
@@ -240,6 +242,7 @@ fn pads_on_the_bottom_only_open_the_bottom_mask() {
     // 0.1 mm a side: 1.2^2 = 1.44 mm2, so 200 - 1.44 = 198.56.
     let mut b = board(
         vec![CopperItem::Pad {
+            net: None,
             inner: Vec::new(),
             bottom: None,
             layer: 1,
@@ -342,6 +345,7 @@ fn a_via_is_a_tented_disc_on_both_faces() {
     // one-via's numbers: diameter 1, hole 0.5. Vias are drawn tented: the copper is the whole
     // disc, with no hole, and the mask lies over it.
     let via = CopperItem::Via {
+        net: None,
         at: p(25.0, 15.0),
         diameter: 1.0,
         drill: 0.5,
@@ -368,6 +372,7 @@ fn a_via_is_a_tented_disc_on_both_faces() {
 fn a_plated_pad_is_bare_copper_on_both_faces_with_its_hole() {
     // one-plated-pad's numbers: round 2 x 2, hole 1, on Multi-Layer.
     let pad = CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 2,
@@ -397,6 +402,7 @@ fn a_plated_pad_is_bare_copper_on_both_faces_with_its_hole() {
 fn copper_is_one_unit_and_the_finish_follows_the_opening() {
     // A track running into the middle of a 2 x 2 square pad: its last 1 mm is under the pad.
     let pad = CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -430,6 +436,7 @@ fn copper_is_one_unit_and_the_finish_follows_the_opening() {
 #[test]
 fn a_rotated_rectangle_pad_keeps_its_area() {
     let pad = CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -723,6 +730,7 @@ fn a_whole_circle_arc_is_a_ring_with_its_hole_open() {
 fn a_tall_slot_turned_a_quarter_lies_along_x() {
     // An oval 1 wide and 3 tall, turned 90 degrees, reaches x = +-1.5 and y = +-0.5.
     let pad = CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -755,6 +763,7 @@ fn silkscreen_is_cut_only_over_open_vias() {
             owner: None,
         };
         let via = CopperItem::Via {
+            net: None,
             at: p(5.0, 0.0),
             diameter: 1.0,
             drill: 0.5,
@@ -776,6 +785,7 @@ fn silkscreen_is_cut_only_over_open_vias() {
 /// A bare 1 x 1 SMD pad at (5, 0) on `layer`.
 fn square_pad(layer: usize) -> CopperItem {
     CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer,
@@ -799,6 +809,7 @@ fn the_mask_opening_is_the_pad_grown_by_the_boards_expansion() {
     // 196.25. With an expansion of 0 it is the pad itself: 200 - 2 = 198.
     let mut b = board(
         vec![CopperItem::Pad {
+            net: None,
             inner: Vec::new(),
             bottom: None,
             layer: 0,
@@ -835,6 +846,7 @@ fn a_tented_via_gets_no_mask_expansion() {
     // the mask has no opening and lies over the via's copper whole: 200.
     let mut b = board(
         vec![CopperItem::Via {
+            net: None,
             at: p(5.0, 5.0),
             diameter: 1.0,
             drill: 0.5,
@@ -1242,6 +1254,7 @@ fn holes_past_the_cap_are_noted_not_cut() {
 /// y = 2.
 fn stacked_board(copper: usize, silk: usize) -> Board {
     let pad = CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: copper,
@@ -2015,6 +2028,7 @@ fn the_mask_face_holds_the_true_outline_and_its_holes_stay_open() {
 fn a_rounded_rectangle_pad_has_its_corners_cut_round() {
     // 3 x 2 with a radius of a quarter of the short side: 0.5 mm.
     let pad = CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -2056,6 +2070,7 @@ fn a_polygon_pad_is_the_union_of_its_pieces_with_its_hole_and_a_grown_opening() 
             .collect(),
     };
     let pad = CopperItem::PolygonPad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -2100,6 +2115,7 @@ fn a_rounded_rectangle_opening_is_the_true_offset_of_the_pad() {
     // pi/4) = 5.7854 and P = 2 * (3 + 2) - 8 * 0.5 + 2 * pi * 0.5 = 9.1416, so 8.2671; the 20 x 10
     // board's mask is 200 less that.
     let pad = CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -2129,6 +2145,7 @@ fn via_at(
 ) -> Board {
     let mut b = board(
         vec![CopperItem::Via {
+            net: None,
             at: p(5.0, 5.0),
             diameter: 1.0,
             drill: 0.5,
@@ -2394,6 +2411,7 @@ fn mask_pad(
 ) -> Board {
     let mut b = board(
         vec![CopperItem::Pad {
+            net: None,
             inner: Vec::new(),
             bottom: None,
             layer: 0,
@@ -2654,6 +2672,7 @@ fn bottom_pad_geometry_controls_copper_finish_and_openings() {
     for polygon in [false, true] {
         if polygon {
             b.copper = vec![CopperItem::PolygonPad {
+                net: None,
                 inner: Vec::new(),
                 layer: 2,
                 at: p(5.0, 5.0),
@@ -2744,6 +2763,7 @@ fn filled_ink_is_cut_by_pad_openings_and_drills() {
         *at = p(2.0, 2.0);
     }
     let drill = CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         layer: 2,
         at: p(7.0, 7.0),
@@ -2904,6 +2924,7 @@ fn single_face_pads_ignore_bottom_overrides_and_keep_position_and_rotation() {
             }
             if polygon {
                 item = CopperItem::PolygonPad {
+                    net: None,
                     inner: Vec::new(),
                     layer,
                     at: p(5.0, 4.0),
@@ -3327,6 +3348,7 @@ fn undrilled_pads_report_unused_bottom_geometry_on_every_layer() {
             }
             if polygon {
                 item = CopperItem::PolygonPad {
+                    net: None,
                     inner: Vec::new(),
                     layer,
                     at: p(5.0, 5.0),
@@ -3621,6 +3643,7 @@ fn flat_mask_covers_copper_with_one_coat_and_one_ink_height() {
 #[test]
 fn slot_and_square_holes_are_cut_from_the_copper_by_their_outline() {
     let pad = |x: f64, w: f64, h: f64, turn: f64, hole: board_model::Hole| CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 2,
@@ -3674,6 +3697,7 @@ fn slot_and_square_holes_are_cut_from_the_copper_by_their_outline() {
 fn a_shrunk_opening_covers_a_slot_hole() {
     let mut b = board(
         vec![CopperItem::Pad {
+            net: None,
             inner: Vec::new(),
             bottom: None,
             layer: 2,
@@ -3810,6 +3834,7 @@ fn pad_area(
     hole: Option<board_model::Hole>,
 ) -> f64 {
     let pad = CopperItem::Pad {
+        net: None,
         bottom: None,
         inner: Vec::new(),
         layer: 0,
@@ -3897,6 +3922,7 @@ fn a_rect_pad_with_a_round_or_slot_hole_and_a_castellated_pad_draw_their_copper(
     use board_model::Hole;
     // On the all-copper layer, as tscircuit's plated holes are: the pad shows on both faces.
     let on_all = |shape, size_x, size_y, rotation_deg, hole, at: Point| CopperItem::Pad {
+        net: None,
         bottom: None,
         inner: Vec::new(),
         layer: 2,
@@ -4297,6 +4323,7 @@ fn exporting_winding_without_cloning_preserves_legacy_coordinates() {
 fn parallel_export_preserves_serial_values_and_order_including_arcs() {
     let board = board(
         vec![CopperItem::Via {
+            net: None,
             at: p(10.0, 10.0),
             diameter: 0.7,
             drill: 0.3,
@@ -5051,6 +5078,7 @@ fn kicad_export_cuts_silk_at_both_open_and_tented_vias() {
 #[test]
 fn overlapping_slot_drills_leave_one_opening_with_exact_end_arcs() {
     let pad = |x| CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 2,
@@ -5097,6 +5125,7 @@ fn overlapping_slot_drills_leave_one_opening_with_exact_end_arcs() {
 fn every_overlay_stays_out_of_touching_slot_drills() {
     for (dx, dy) in [(1.0, 0.0), (0.0, 1.0), (3.0, 0.0)] {
         let pad = |x, y| CopperItem::Pad {
+            net: None,
             inner: vec![],
             bottom: None,
             layer: 2,
@@ -5356,6 +5385,7 @@ fn curved_drilled_copper_keeps_two_band_circles() {
 fn neutral_castellated_pad_copper_ends_at_the_outline() {
     let mut b = board(
         vec![CopperItem::Pad {
+            net: None,
             layer: 2,
             at: p(10.0, 0.0),
             shape: PadShape::Round,
@@ -5391,6 +5421,7 @@ fn neutral_castellated_pad_copper_ends_at_the_outline() {
 fn castellated_pad_overrides_use_the_translated_board_outline() {
     let mut b = board(
         vec![CopperItem::Pad {
+            net: None,
             layer: 2,
             at: p(10.0, 7.0),
             shape: PadShape::Rectangle,
@@ -6397,6 +6428,7 @@ fn gerber_mask_circle_keeps_fabrication_precision() {
 /// Original hand-written CC0 geometry: a hole-only drill pad, as a Gerber set gives it.
 fn drill_pad(at: Point, hole: board_model::Hole, plated: bool) -> CopperItem {
     CopperItem::PolygonPad {
+        net: None,
         layer: 2,
         at,
         shapes: vec![],
@@ -6479,6 +6511,7 @@ fn gerber_plated_slots_keep_their_lining_and_lose_all_ink() {
 #[test]
 fn gerber_tented_vias_have_the_via_bore_and_no_ink() {
     let list = gerber_drilled(vec![CopperItem::Via {
+        net: None,
         at: p(10.0, 10.0),
         diameter: 0.4,
         drill: 0.4,
@@ -6511,6 +6544,7 @@ fn gerber_ink_left_beside_a_drill_stays_however_small() {
 #[test]
 fn gerber_vias_add_no_copper_the_layer_files_do_not_draw() {
     let list = gerber_drilled(vec![CopperItem::Via {
+        net: None,
         at: p(15.0, 15.0),
         diameter: 0.4,
         drill: 0.4,
@@ -6580,6 +6614,7 @@ fn rounded_board_corners_keep_their_straight_edges_on_the_board_edge() {
 fn large_altium_circles_stay_within_five_microns_of_the_true_circle() {
     // A 5 mm round pad (mask opening 5.2 mm) and a round cutout of radius 2.
     let pad = CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -6667,6 +6702,7 @@ fn octagon(at: Point, size_x: f64, size_y: f64, deg: f64) -> Contour {
 fn an_octagon_pad_opens_the_mask_as_an_octagon_of_the_grown_size() {
     for deg in [0.0, 30.0, 90.0, 217.0] {
         let pad = CopperItem::PolygonPad {
+            net: None,
             inner: Vec::new(),
             layer: 0,
             at: p(10.0, 5.0),

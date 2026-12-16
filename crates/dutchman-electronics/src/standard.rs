@@ -2190,6 +2190,7 @@ mod tests {
             }],
             copper: (0..20_000)
                 .map(|i| CopperItem::Pad {
+                    net: None,
                     inner: Vec::new(),
                     bottom: None,
                     layer: 0,

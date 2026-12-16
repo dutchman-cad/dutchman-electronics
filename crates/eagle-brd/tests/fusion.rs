@@ -198,8 +198,10 @@ fn net_of(item: &CopperItem) -> Option<&String> {
     match item {
         CopperItem::Track { net, .. }
         | CopperItem::TrackArc { net, .. }
+        | CopperItem::Via { net, .. }
+        | CopperItem::Pad { net, .. }
+        | CopperItem::PolygonPad { net, .. }
         | CopperItem::Region { net, .. } => net.as_ref(),
-        _ => None,
     }
 }
 
@@ -641,16 +643,6 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
         let name = n.as_str().unwrap_or("");
         if pour_nets.contains(&name) {
             s.add("pour net names", nets.iter().any(|x| x.as_str() == name));
-        } else if list(e, &["vias", "list"])
-            .iter()
-            .any(|v| v.get("net").and_then(Value::as_str) == Some(name))
-            && !nets.iter().any(|x| x.as_str() == name)
-        {
-            s.add("via-only net names", false);
-            assert!(r
-                .notes
-                .iter()
-                .any(|n| n.message.contains("via net names not retained")));
         } else {
             s.add("nets", nets.iter().any(|x| x.as_str() == name));
         }
@@ -1068,7 +1060,6 @@ fn fusion_boards_against_expected_json() {
                         if name == "f08-4layer" { 1 } else { 2 },
                     )),
                     "plated pad drills" => Some((0, 2)),
-                    "via-only net names" | "net count" if name != "f08-4layer" => Some((0, 1)),
                     _ => None,
                 }
             } else {
@@ -1146,6 +1137,64 @@ fn circular_cutouts_on_the_dimension_layer() {
         assert!(r.board.outline.cutouts.is_empty(), "{bad}");
         assert!(!r.notes.is_empty(), "{bad}");
     }
+}
+
+#[test]
+fn signal_geometry_and_contact_references_keep_their_net() {
+    let xml = include_str!("boards/fusion/f03-smd/f03-smd.brd");
+    let b = Eagle.read(xml.as_bytes()).unwrap().board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Track { net: Some(n), .. } if n == "SIG")));
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "SIG")));
+    // This saved fixture has no contactref; do not infer connectivity from proximity.
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Pad { net: None, .. })));
+    // Add one explicit contact to the same existing package, without changing geometry.
+    let xml = xml.replace(
+        "<signal name=\"SIG\">",
+        "<signal name=\"SIG\"><contactref element=\"R1\" pad=\"1\"/>",
+    );
+    let b = Eagle.read(xml.as_bytes()).unwrap().board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Pad { net: Some(n), owner: Some(o), .. } if n == "SIG" && o == "R1")));
+}
+
+/// The public RedBot board lists one pad of its GND signal twice.
+#[test]
+fn a_repeated_contact_keeps_its_net_and_a_contested_one_has_none() {
+    let saved = include_str!("boards/fusion/f03-smd/f03-smd.brd");
+    let contact = r#"<contactref element="R1" pad="1"/>"#;
+    let named = |xml: &str| {
+        let out = Eagle.read(xml.as_bytes()).unwrap();
+        let pads = out
+            .board
+            .copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::Pad { net: Some(_), .. }))
+            .count();
+        let warned = out
+            .notes
+            .iter()
+            .any(|n| n.message == "1 pads are listed in more than one signal; read without a net");
+        (pads, warned)
+    };
+    let sig = "<signal name=\"SIG\">";
+    let twice = saved.replace(sig, &format!("{sig}{contact}{contact}"));
+    assert_eq!(named(&twice), (1, false));
+    let contested = saved.replace(
+        sig,
+        &format!("<signal name=\"GND\">{contact}</signal>{sig}{contact}{contact}"),
+    );
+    assert_eq!(named(&contested), (0, true));
 }
 
 #[test]

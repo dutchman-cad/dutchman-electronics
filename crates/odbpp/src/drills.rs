@@ -302,7 +302,7 @@ pub(super) fn read(
     }
     // Vias: the ring comes from the round via pads at the hit.
     let mut pads = Grid::default();
-    for (id, (_, at, _)) in vias.round.iter().enumerate() {
+    for (id, (_, at, _, _)) in vias.round.iter().enumerate() {
         pads.add(*at, id);
     }
     let mut used = vec![false; vias.round.len()];
@@ -314,15 +314,15 @@ pub(super) fn read(
             .filter(|i| {
                 vias.round
                     .get(*i)
-                    .is_some_and(|(_, at, _)| close(*at, hit.at))
+                    .is_some_and(|(_, at, _, _)| close(*at, hit.at))
             })
             .collect();
         // The ring of the outermost layer's pad, as the IPC-2581 reader takes the first one.
         let ring = found
             .iter()
             .filter_map(|i| vias.round.get(*i))
-            .min_by_key(|(layer, _, _)| *layer)
-            .map(|(_, _, d)| *d);
+            .min_by_key(|(layer, _, _, _)| *layer)
+            .map(|(_, _, d, net)| (*d, net.clone()));
         for i in found {
             if let Some(u) = used.get_mut(i) {
                 *u = true;
@@ -332,8 +332,9 @@ pub(super) fn read(
             bare_vias = bare_vias.saturating_add(1);
         }
         board.copper.push(CopperItem::Via {
+            net: ring.as_ref().and_then(|(_, net)| net.clone()),
             at: hit.at,
-            diameter: ring.unwrap_or(hit.drill),
+            diameter: ring.map_or(hit.drill, |(d, _)| d),
             drill: hit.drill,
             layers: Some(hit.span),
             tented: [None; 2],
@@ -387,6 +388,7 @@ pub(super) fn read(
         }
         // A hole with no copper pad is a round pad of its own size, as in our IPC-2581 reader.
         board.copper.push(CopperItem::Pad {
+            net: None,
             inner: Vec::new(),
             layer: hit.layer,
             at: hit.at,
