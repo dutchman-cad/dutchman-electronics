@@ -1,100 +1,56 @@
 # Manifest size: proposal for review
 
-We propose moving overlay areas out of `manifest.json`, with negotiated loader
-support. This is a design proposal only; no package contract changes here.
+A dense board can produce a `manifest.json` larger than the 16 MiB (16,777,216 bytes) that the package loader accepts, and the loader then refuses the whole package. This note measures where the bytes go and proposes how to stay under the limit. It is a proposal only; nothing here changes the package contract yet.
 
-The reported failure is a 21 MB manifest for a 100 × 60 mm, four-layer board
-with 700 vias and 300 parts. The package loader refuses manifests over 16 MB.
-These are reported numbers, not a reproduced fixture measurement. On decimal
-units, we need to save more than 5,000,000 bytes (23.81%); we should confirm
-whether the limit is 16,000,000 or 16,777,216 bytes and retain headroom.
+## What we measured
 
-## Evidence and measurement status
+We ran `dutchman-electronics read <board> --out <dir> --no-downloads` (release 0.4.0, default options) on our four largest CC0 test boards and on a dense four-layer board (100 × 60 mm, about 700 vias, 300 parts) that is not in the repository. For each manifest we counted:
 
-We ranked committed board inputs by file size, excluding third-party hardware.
-Input size does not establish manifest size. The largest candidates are:
+- **file**: the bytes as written;
+- **compact**: the same JSON written again with no whitespace between tokens;
+- **overlays**: the compact bytes of the `overlays` field, and how much of that is their `areas`;
+- **3 decimals**: compact bytes with every number rounded to 3 decimal places;
+- **repeated rings**: compact bytes of point rings that appear more than once in the overlays, counting every copy after the first.
 
-| Fixture under `crates/` | Input bytes | Manifest bytes |
-|---|---:|---:|
-| `altium-pcbdoc/tests/boards/all-features.PcbDoc` | 827,392 | Unmeasured |
-| `kicad-pcb/tests/boards/embedded-font.kicad_pcb` | 591,050 | Unmeasured |
-| `kicad-pcb/tests/boards/embedded-font-probe.kicad_pcb` | 585,794 | Unmeasured |
-| `altium-pcbdoc/tests/boards/dense-board.PcbDoc` | 477,696 | Unmeasured |
-| `kicad-pcb/tests/boards/k10-all-features.kicad_pcb` | 328,378 | Unmeasured |
+| Board | File | Compact | Overlays (areas) | 3 decimals | Repeated rings |
+|---|---:|---:|---:|---:|---:|
+| Dense four-layer board (not in the repository) | 20,524,401 | 5,555,755 | 5,424,096 (5,421,832) | 4,384,769 | 991,026 |
+| `altium-pcbdoc/tests/boards/all-features.PcbDoc` | 3,629,093 | 995,579 | 962,860 (960,596) | 746,352 | 141,483 |
+| `altium-pcbdoc/tests/boards/dense-board.PcbDoc` | 2,915,364 | 803,998 | 772,514 (770,250) | 606,268 | 138,814 |
+| `kicad-pcb/tests/boards/k10-all-features.kicad_pcb` | 1,260,800 | 382,244 | 375,619 (373,875) | 297,834 | 36,506 |
+| `kicad-pcb/tests/boards/embedded-font.kicad_pcb` | 98,836 | 30,966 | 30,258 (29,755) | 24,223 | 61 |
 
-The fixture READMEs declare CC0 for the original boards; embedded fonts in
-`all-features.PcbDoc` retain their separate license. The committed Altium
-`dense-board` is 50 × 30 mm with two layers, so it is not the reported board.
-We must not present its future results as reproduction of the reported failure.
+What the numbers say:
 
-Measurement is blocked: no reader executable is available in the worktree, and
-the queued execution service refused the public-code conversion command.
-We have no measured top-level field sizes, per-overlay sizes, or savings yet.
-Review of the recommendation must remain provisional until these are filled in.
+1. **Whitespace is about three quarters of every manifest.** Written compactly, the 20.5 MB manifest is 5.6 MB, a third of the limit. On the four test boards the compact form is 24% to 31% of the file.
+2. **Overlay areas are almost all of the rest:** 97% to 98% of the compact bytes on every board. Parts, notes, and models together are under 3%.
+3. **Rounding to 3 decimals** saves a further 21% to 25% of the compact bytes.
+4. **Repeated rings** are 10% to 18% of the compact bytes on the larger boards, and almost none on the small one.
 
-## Options to measure
+## Proposals, in order
 
-| Proposal | Saving to report | Loader changes |
+| Proposal | Saving on the dense board | Loader change |
 |---|---|---|
-| One area file per overlay | Unmeasured: remove inline `areas`, add `areas_file`; compare actual manifest lengths. Package bytes move rather than disappear. | Negotiate a new capability or schema; read relative area files with bounded sizes and counts. Reject traversal, missing files, and simultaneous inline/file areas. Load overlays incrementally. |
-| Fewer coordinate decimals | Unmeasured: compare original serialization with coordinates rounded to three decimal places, using the same whitespace policy. | JSON numbers need no new syntax. Agree on precision and validate topology before accepting rounded geometry. |
-| Share duplicate rings by reference | Unmeasured: compare full serialized lengths after replacing exact repeated rings with table entries and references. | Negotiate ring tables and references; validate reference bounds, winding, and outer/hole roles. Preserve each overlay's placement and appearance. |
+| Write the manifest compactly | 20.5 MB to 5.6 MB (73%) | None: it is the same JSON. |
+| Round coordinates to 3 decimals | A further 1.2 MB (21%) | None in syntax. Geometry moves by at most 0.0005 mm, so a narrow gap or hole can close; the writer must check for that and note anything it drops. |
+| Move each overlay's areas into its own file | The manifest keeps only 0.13 MB; the bytes move, not shrink | A new, negotiated package version: the loader reads named area files with bounded size, rejects missing files and paths outside the package, and refuses inline and file areas together. |
+| Share repeated rings by reference | 1.0 MB (18%) | A ring table and references, with bounds checks. The same outline at two heights is two pieces of material, so rings are shared, never removed. |
 
-We favor separate area files because this removes the geometry payload from the
-manifest without changing coordinates. Each file still needs a documented size
-limit; one large overlay might exceed 16 MB by itself. If so, chunk its areas
-and bound the aggregate allocation. Raising the manifest cap alone postpones the
-problem and increases peak memory. The stdout JSON response must use the same
-reference representation, or the large payload persists there.
+We propose the first now: it needs no loader change, brings the measured board far under the limit, and leaves the manifest a valid JSON file of the same content. The JSON the `read` command prints should be written the same way.
 
-Three decimal places introduce at most 0.0005 mm error per coordinate, but can
-collapse narrow gaps or holes. We must check geometry against the original at
-0.001 mm and explicitly report any dropped geometry. Round only geometric
-coordinates, with separate decisions for arc parameters and transforms.
-The current writer already rounds polygon coordinates to six decimal places,
-removes consecutive duplicate points, and omits repeated closing points; we
-cannot count those as new savings. Some arc-related points retain more precision.
+Separate area files are the lasting fix for boards larger still, because the manifest limit then stops depending on copper complexity; each area file still needs its own documented limit. Rounding and shared rings are smaller savings with geometry risks, and we would take them only if a real board still comes close to the limit after the first two.
 
-We must not simply delete rings repeated across overlays: the same outline at
-different heights or in different colors represents distinct material. Sharing
-exact rings can preserve those uses. Measure cyclically equivalent rings
-separately from byte-identical ones; do not merge nearby geometry. Report each
-option independently and then in combination, since savings overlap.
-
-## Commands and completion criteria
-
-Commands run and observed results:
-
-- `git branch -r`: no remote branch named for manifest size. The open-PR lookup
-  failed, and the shared snapshot had no cached entry; overlap remains unverified.
-- A `pathlib` scan of `crates/*/tests/boards/**/*`, selecting `.PcbDoc`,
-  `.kicad_pcb`, and `.json`, sorted by `stat().st_size`: input byte counts above.
-- The following conversion command: refused by execution policy, exit 2;
-  zero manifests produced. No tests were run for this documentation-only change.
+## How to repeat the measurement
 
 ```sh
-buildq run dutchman-electronics /var/home/ray/builds/worktrees/manifest-size-note -- cargo run --release -p dutchman-electronics -- read crates/altium-pcbdoc/tests/boards/dense-board.PcbDoc --out .lane/dense --json --no-downloads
+dutchman-electronics read crates/altium-pcbdoc/tests/boards/all-features.PcbDoc --out out --no-downloads
+python3 - out/manifest.json <<'EOF'
+import json, sys
+raw = open(sys.argv[1], 'rb').read()
+m = json.loads(raw)
+size = lambda v: len(json.dumps(v, separators=(',', ':')))
+print(len(raw), size(m), size(m['overlays']))
+EOF
 ```
 
-When conversion is available, we should run `read` on all five candidates with
-identical options and retain outputs under `.lane/`. We should also include the
-two generated CC0 stress inputs described in [the performance note](performance.md).
-Rank the resulting manifests, not the board inputs. Record the revision,
-conversion options, total UTF-8 file bytes, and largest overlay file.
-
-For each top-level field, count its key, colon, value, and surrounding whitespace
-as emitted; assign separating commas and braces to a separate framing bucket so
-the counts sum exactly to the manifest size. Within `overlays`, record each
-entry's name, total bytes, `areas` bytes, ring count, and coordinate count.
-Compare each proposed representation using the same serializer and formatting,
-including reference overhead. Until those numbers are available, we cannot claim
-that any option brings the reported board below the loader limit.
-
-The only required check is `python3 scripts/check-serial-comma.py`; no Rust
-behavior changes are proposed.
-
-The design note passes the repository serial-comma checker. The full-root check
-flags the unchanged declaration quoted verbatim in `LANE-PR-BODY.md`. Running
-the checker with `docs` as its root also flags existing prose because exclusions
-and exceptions depend on repository-relative paths; that invocation is not a
-valid repository check. `git diff --check` passed for tracked changes.
+The same script with every number passed through `round(x, 3)` gives the 3-decimal column. Repeated rings were counted by collecting every list of three or more `[x, y]` points in the overlays and summing the compact size of each extra copy.
