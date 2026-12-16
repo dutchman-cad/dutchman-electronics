@@ -35,7 +35,7 @@ pub(super) fn keeps_saved_rings(version: &str) -> bool {
     let mut parts = version.split('.').map(|v| v.parse::<u32>().ok());
     let major = parts.next().flatten();
     let minor = parts.next().flatten().unwrap_or(0);
-    major == Some(9) && minor >= 7
+    major.is_some_and(|major| major > 9 || (major == 9 && minor >= 7))
 }
 /// A via ring from one ratio, minimum, and maximum annulus rule.
 fn ring_rule(drill: f64, rules: &Attrs, keys: [&str; 3]) -> Result<f64, ReadError> {
@@ -1055,4 +1055,19 @@ pub(super) fn shape(
         },
     );
     Ok(out)
+}
+
+#[cfg(test)]
+mod ring_version_tests {
+    use super::keeps_saved_rings;
+
+    #[test]
+    fn saved_rings_are_kept_from_version_9_7_on() {
+        for kept in ["9.7", "9.7.0", "9.10.1", "10.0", "11"] {
+            assert!(keeps_saved_rings(kept), "{kept}");
+        }
+        for raised in ["9.6.2", "9.2.2", "9", "7.7.0", "", "x.7"] {
+            assert!(!keeps_saved_rings(raised), "{raised}");
+        }
+    }
 }
