@@ -467,11 +467,22 @@ fn ranked_polygons_and_same_net_pad_connections() {
 }
 #[test]
 fn curved_polygon_and_rule_clearance() {
-    let curved = xml(
-        r#"<signals><signal name="GND"><polygon width="0.2" layer="1"><vertex x="0" y="0" curve="90"/><vertex x="10" y="10"/><vertex x="0" y="10"/></polygon></signal></signals>"#,
-    );
-    let r = Eagle.read(curved.as_bytes()).unwrap();
-    assert!(pour_area(&r) > 20.0);
+    // A quarter disk of radius 10 mm, grown by half the 0.2 mm edge width, in each of its
+    // four turns: the arc's computed ends differ from the saved vertices by rounding only.
+    let pi = std::f64::consts::PI;
+    let expected = 25.0 * pi + (20.0 + 5.0 * pi) * 0.1 + pi * 0.01;
+    let mut corners = [(0, 0), (10, 10), (0, 10)];
+    for _ in 0..4 {
+        let [a, b, c] = corners;
+        let curved = xml(&format!(
+            r#"<signals><signal name="GND"><polygon width="0.2" layer="1"><vertex x="{}" y="{}" curve="90"/><vertex x="{}" y="{}"/><vertex x="{}" y="{}"/></polygon></signal></signals>"#,
+            a.0, a.1, b.0, b.1, c.0, c.1
+        ));
+        let r = Eagle.read(curved.as_bytes()).unwrap();
+        let got = pour_area(&r);
+        assert!((got - expected).abs() < 0.05, "{corners:?}: {got}");
+        corners = corners.map(|(x, y)| (-y, x));
+    }
     let wire =
         r#"<signal name="SIG"><wire x1="5" y1="-1" x2="5" y2="11" width="1" layer="1"/></signal>"#;
     let s = pour_board("isolate=\"0.1\"", wire);
