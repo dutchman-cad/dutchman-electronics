@@ -220,7 +220,6 @@ struct Piece {
     shape: Shape,
     barrel: Option<Shape>,
     implied: bool,
-    net: Option<String>,
     item: usize,
     bounds: AABB<[f64; 2]>,
 }
@@ -430,7 +429,6 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
                 shape: Shape::new(polygon),
                 barrel,
                 implied,
-                net: item.net().filter(|n| !n.is_empty()).map(str::to_owned),
                 item: id,
                 bounds: AABB::from_corners(lo, hi),
             };
@@ -440,15 +438,15 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
                 if root(&mut parents, id) == root(&mut parents, other.item) {
                     continue;
                 }
-                // An implied plane land is not stated copper. It may reach a relief of its own
-                // named net; against any other copper, unnamed included, only the barrel counts.
-                let same = piece.net.is_some() && piece.net == other.net;
-                let a = if piece.implied && !same {
+                // An implied plane land is not copper: a plane's own holes say how it meets a
+                // hole (copper up to the barrel when connected, a clearance when not), so only the
+                // barrel counts, against copper of any net.
+                let a = if piece.implied {
                     piece.barrel.as_ref()
                 } else {
                     Some(&piece.shape)
                 };
-                let b = if other.implied && !same {
+                let b = if other.implied {
                     other.barrel.as_ref()
                 } else {
                     Some(&other.shape)
@@ -958,16 +956,19 @@ mod contact_tests {
     }
 
     #[test]
-    fn implied_plane_lands_touch_only_their_own_named_net() {
+    fn implied_plane_lands_touch_nothing_but_their_barrel() {
         for use_pad in [false, true] {
             for reverse in [false, true] {
-                for (kind, explicit, net, clearance, short) in [
-                    (LayerKind::Plane, false, Some("B"), 1.4, false),
-                    (LayerKind::Plane, false, Some("B"), 0.6, true),
-                    (LayerKind::Plane, false, Some("A"), 1.4, false),
-                    (LayerKind::Plane, false, None, 1.4, false),
-                    (LayerKind::Copper, false, Some("B"), 1.4, true),
-                    (LayerKind::Plane, true, Some("B"), 1.4, true),
+                // A's islands: the plane of net A joins the hole only when it reaches the barrel.
+                for (kind, explicit, net, clearance, short, a_islands) in [
+                    (LayerKind::Plane, false, Some("B"), 1.4, false, 1),
+                    (LayerKind::Plane, false, Some("B"), 0.6, true, 1),
+                    (LayerKind::Plane, false, Some("A"), 1.4, false, 2),
+                    (LayerKind::Plane, false, Some("A"), 0.6, false, 1),
+                    (LayerKind::Plane, false, None, 1.4, false, 1),
+                    (LayerKind::Copper, false, Some("B"), 1.4, true, 1),
+                    (LayerKind::Plane, true, Some("B"), 1.4, true, 1),
+                    (LayerKind::Plane, true, Some("A"), 1.4, false, 1),
                 ] {
                     if explicit && !use_pad {
                         continue;
@@ -999,7 +1000,7 @@ mod contact_tests {
                     let (result, notes) = check(&board);
                     assert!(result.complete, "{notes:?}");
                     assert_eq!(!result.shorts.is_empty(), short, "{notes:?}");
-                    assert_eq!(result.nets.get("A"), Some(&1), "{notes:?}");
+                    assert_eq!(result.nets.get("A"), Some(&a_islands), "{notes:?}");
                 }
             }
         }
@@ -1107,29 +1108,33 @@ mod contact_tests {
     }
 
     #[test]
-    fn same_net_thermal_spoke_reaches_only_the_implied_land() {
-        let mut board = through_board();
-        board.layers[0].kind = LayerKind::Plane;
-        board.copper = vec![
-            via(1.6, 0.8),
-            CopperItem::Region {
-                layer: 0,
-                contour: circle(6.0),
-                holes: vec![circle(2.0)],
-                net: Some("A".into()),
-            },
-            CopperItem::Track {
-                layer: 0,
-                from: Point { x: 0.65, y: 0.0 },
-                to: Point { x: 1.2, y: 0.0 },
-                width: 0.1,
-                net: Some("A".into()),
-            },
-        ];
-        let (result, notes) = check(&board);
-        assert!(result.complete, "{notes:?}");
-        assert_eq!(result.nets.get("A"), Some(&1));
-        assert!(notes.is_empty());
+    fn a_same_net_spoke_joins_a_plane_hole_only_at_its_barrel() {
+        // The barrel is 0.8 across and the implied land 1.6: a spoke from 0.65 reaches only the
+        // land, which is not copper; one from 0.35 reaches the barrel.
+        for (start, a_islands) in [(0.65, 2), (0.35, 1)] {
+            let mut board = through_board();
+            board.layers[0].kind = LayerKind::Plane;
+            board.copper = vec![
+                via(1.6, 0.8),
+                CopperItem::Region {
+                    layer: 0,
+                    contour: circle(6.0),
+                    holes: vec![circle(2.0)],
+                    net: Some("A".into()),
+                },
+                CopperItem::Track {
+                    layer: 0,
+                    from: Point { x: start, y: 0.0 },
+                    to: Point { x: 1.2, y: 0.0 },
+                    width: 0.1,
+                    net: Some("A".into()),
+                },
+            ];
+            let (result, notes) = check(&board);
+            assert!(result.complete, "{notes:?}");
+            assert_eq!(result.nets.get("A"), Some(&a_islands), "{start}");
+            assert!(result.shorts.is_empty(), "{notes:?}");
+        }
     }
 
     #[test]
