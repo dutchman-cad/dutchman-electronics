@@ -110,8 +110,8 @@ stands for all copper, as in the other readers, with a round plated drill.
 
 OpenLog, Qwiic Joystick, and LiPo Fuel Gauge signal polygons contain only vertex
 children, with width/isolate settings, not clearance-resolved fill contours.
-We draw none of these boundaries as copper and count omitted pours per saved
-layer. We do not synthesize thermals or clearances. Package graphics,
+We reconstruct these boundaries as described in Computed signal polygon copper
+below, including clearance subtraction and disclosed thermal approximations. Package graphics,
 text, masks, and unsupported data continue to receive counted notes.
 Copper input objects and expanded pad shapes are each limited to 200,000;
 the existing XML element and input limits also apply to saved libraries.
@@ -305,6 +305,85 @@ extreme points lie inside the outer outline. Other Dimension circles (outside th
 negative width, unreadable numbers) are counted in a Dropped note, as before. This rests on
 the two Fusion exports; we have not checked the public boards for Dimension circles.
 
+## Computed signal polygon copper
+
+The reader now computes a polygon fill rather than drawing a saved boundary as
+copper. Evidence for the edge rule is our original CC0
+`tests/boards/fusion/f06-polygon` in `crates/eagle-brd`: its saved width is
+0.2 mm, with vertices at (28.1, 16.1) through (39.9, 25.9). Fusion's STEP
+solid #132 spans (28, 16) through (40, 26). Its planar face #6445, edge loop
+#1091, has 20 straight edges and area **119.99061173813615 mm²** after converting
+centimeters to millimeters. Neither README.txt nor expected.json supplies a
+pour area. The regression test uses this STEP area with a 1% tolerance and
+also checks the bounding box within 0.001 mm.
+
+Attribute handling and the limits of this reconstruction:
+
+- `width`: expand the closed boundary outward by half the saved width, as the
+  f06 comparison above establishes. Vertex `curve` uses the signed arc rule
+  established by the boards in the outline observations above. Arcs are
+  sampled to 0.0001 mm chord error, subject to the sampling limit.
+- `isolate`: f06's README.txt identifies the saved 0.5 as the isolation
+  distance. Other-net tracks, pads, vias, and higher-priority polygon fills
+  are expanded by at least that distance before subtraction. Same-net pad
+  associations come from saved signal `contactref` element/pad names; vias
+  inherit the enclosing signal, like wires.
+- Clearance parameters `mdWireWire`, `mdWirePad`, `mdWireVia`, `mdPadPad`,
+  `mdPadVia`, `mdViaVia`, and `mdCopperDimension` are present in f06's saved
+  designrules (mil-valued lengths). We conservatively use the largest saved
+  copper clearance for every obstacle, and inset the board, including its
+  cut-outs, by `mdCopperDimension` when present. This can remove more copper
+  than a pair-specific rule would. Package copper without a signal association
+  is treated as an obstacle.
+- `pour` and `spacing`: f06 saves `pour="solid"` and `spacing="1.27"`.
+  Solid is implemented; a requested hatch is rendered solid with a Warning
+  explaining that its spacing was not drawn. Other pour styles are omitted
+  with a Dropped note.
+- `thermals`: f06 saves `thermals="yes"` and `slThermalIsolate`, but does not
+  establish complete spoke geometry. We connect same-net pads and vias
+  solidly and warn that thermal reliefs were not drawn. `thermals="no"`
+  requests solid connections and needs no such warning.
+- `rank` and `orphans` are absent in f06. The reconstruction policy requested
+  for this reader uses smaller ranks first (1–6, absent rank treated as 1),
+  subtracts only strictly higher-priority other-net polygons, and drops
+  islands without a same-net copper intersection only for explicit
+  `orphans="no"`. These policies are covered by synthetic XML tests; the
+  existing Fusion boards do not independently measure either attribute.
+  Equal ranks retain their boundaries; no tie-breaking clearance is invented.
+
+These are reconstruction policies with the observations identified above,
+not a claim of complete Eagle rule-engine equivalence. No installation DTD,
+importer source, or new external format source was consulted. In particular,
+we do not claim a published DTD establishes defaults absent from the fixtures.
+The polygon Boolean and offset operations use the existing `geo` 0.33 library
+(MIT or Apache-2.0), as Gerber already does; no new package is introduced.
+
+The reader attempts up to 256 pours (over five times Edge's 45). Each pour
+has its own budget of 40,000 items reaching geometry construction. We first
+filter by layer and conservative bounding boxes. Bounds are reused across pours.
+Edge has 7,695 wires and vias and 2,700 contacts (10,395 combined), giving
+almost four times that measured item count per pour; MicroMod has 4 pours
+and 784 wires and vias, and RedBot has 10 pours and 784 wires and vias.
+The vertex budget is 3,000,000 per accumulated batch or intermediate result:
+about three times Edge's combined item count at 100 vertices per obstacle.
+All pours of a board together may use 30,000,000 obstacle and anchor vertices.
+Curves use 0.001 mm chord tolerance, with at most 10,000 samples per arc.
+Obstacle disks and straight-track stadiums are constructed at their grown
+radius and sampled outward, so their clearance never falls below the request.
+Other sampled boundaries are expanded conservatively to cover their chord
+error. Obstacles and same-net anchors are each united in a batch using
+`geo::unary_union`; the obstacle union is subtracted once. Overlapping
+clearances therefore remove copper only once. Explicit `orphans="no"` still
+keeps exactly the islands intersecting same-net copper or earlier same-net
+pours; neither clearance growth nor rank changes the anchor net association.
+
+A limit, failed geometry operation, or geometry-engine panic omits only the
+affected pour, with one Dropped note naming its net, Eagle layer number, and
+specific reason. Each pour has its own panic boundary; later pours and the
+rest of the board remain readable. Pours beyond the count budget are also
+individually noted. Malformed attributes and invalid saved design rules may
+still return ReadError. Computed regions retain the signal name and no
+longer receive the unresolved-pour note.
 
 ## Additional Fusion exports f08–f12
 
@@ -352,6 +431,6 @@ and in its `.dru`, including equal stop-frame limits 0.1mm, equal outer-via
 annulus limits 0.15mm, equal top-pad annulus limits 0.2mm, nine clearances
 0.2mm, and copper-to-Dimension 0.5mm. We measure the existing mask clamp and
 via-ring behavior. Other rules now receive a Note naming each unrepresented
-parameter, rather than a generic count. This does not add a sidecar reader,
-a clearance solver, or guessed pad-annulus behavior. The schematic remains
+parameter, rather than a generic count. The pour solver uses the conservative clearance policy above; this adds no
+sidecar reader or guessed pad-annulus behavior. The schematic remains
 a separate file. See [the measurement report](fusion.md) for numeric gaps.

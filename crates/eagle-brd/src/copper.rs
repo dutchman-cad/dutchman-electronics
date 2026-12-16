@@ -17,7 +17,7 @@ pub(super) struct Saved {
     contacts: BTreeMap<(String, String), String>,
     contested_contacts: usize,
     holes: Vec<Attrs>,
-    pours: BTreeMap<String, (usize, BTreeSet<String>)>,
+    pours: Vec<(String, Attrs, Vec<Attrs>)>,
     count: usize,
     plain: Vec<PackageShape>,
     attributes: BTreeMap<usize, Vec<Attrs>>,
@@ -177,10 +177,12 @@ impl Saved {
                 true
             }
             ("polygon", Some("signal")) => {
-                let entry = self.pours.entry(get(a, "layer")?.into()).or_default();
-                entry.0 += 1;
-                if !self.net.is_empty() {
-                    entry.1.insert(self.net.clone());
+                self.pours.push((self.net.clone(), a.clone(), Vec::new()));
+                true
+            }
+            ("vertex", Some("polygon")) if path.iter().any(|p| p == "signal") => {
+                if let Some((_, _, vertices)) = self.pours.last_mut() {
+                    vertices.push(a.clone());
                 }
                 true
             }
@@ -268,26 +270,6 @@ impl Saved {
             legend_ids,
             out,
         )?;
-        for (layer, (count, nets)) in self.pours {
-            // The model's copper region could carry the net, but no region is drawn: the net
-            // is named here so it is not lost with the pour.
-            let nets = nets.into_iter().collect::<Vec<_>>();
-            let named = if nets.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    " (net {})",
-                    board_model::english_list(&nets, board_model::Conjunction::And)
-                )
-            };
-            note(
-                &mut out.notes,
-                Severity::Dropped,
-                format!(
-                    "{count} unresolved polygon pours on layer {layer}: saved boundaries are not computed fills{named}"
-                ),
-            );
-        }
         let mut omitted = BTreeMap::<String, usize>::new();
         let mut unreadable = 0usize;
         for (net, a) in self.wires {
@@ -369,16 +351,6 @@ impl Saved {
                 format!("{count} signal wires on unstacked/noncopper layer {id}"),
             );
         }
-        if !self.vias.is_empty() {
-            note(
-                &mut out.notes,
-                Severity::Dropped,
-                format!(
-                    "{} via net names not retained: the neutral via has no net field",
-                    self.vias.len()
-                ),
-            );
-        }
         let mut automatic = 0usize;
         let mut bad_vias = 0usize;
         let mut shapes = 0usize;
@@ -449,7 +421,9 @@ impl Saved {
                 })
             })();
             match via {
-                Ok(v) => out.board.copper.push(v),
+                Ok(v) => {
+                    out.board.copper.push(v);
+                }
                 Err(_) => bad_vias += 1,
             }
         }
@@ -821,6 +795,7 @@ impl Saved {
                 ),
             );
         }
+        super::pour::draw(self.pours, ids, rules, out)?;
         Ok(())
     }
 }
