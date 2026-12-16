@@ -119,17 +119,21 @@ No installed font is required for these embedded-family requests.
 We found that the package bypassed the STEP chord/circle writer for all
 TrueType outlines. Sending KiCad silkscreen outlines through that existing
 writer reduces the 20 upright STEP misses to four (small bold o cases),
-maximum 0.002863161 mm, before the midpoint follow-up. The full harness run
-`efont3-fit-1637` retains 337 PASS / 5 FAIL and 45 circular-rim failures.
+maximum 0.002863161 mm, before the midpoint follow-up.
 Altium does not enter this KiCad-only branch.
 
 We retain all 105 sampled reference STEP rings in
 `crates/dutchman-electronics/tests/data/fonts/embedded-font-probe-step.json`.
 The ordinary Rust probe regression compares both effective and STEP
-boundaries; `fixtures/kicad/compare_font_step.py` independently compares a
-written package to the saved STEP rings using Shapely. The harness samples
-reference circles to a 0.0005 mm chord tolerance. We retain the 0.001 mm
-probe limit and the original layer-comparison limits.
+boundaries. The saved reference circles are sampled to a 0.0005 mm chord
+tolerance. We retain the 0.001 mm probe limit.
+
+Not measured now: the independent comparison of a written package against the
+saved STEP rings (`compare_font_step.py`), the full layer-comparison harness
+runs, and the Altium audit counts that went with it were removed, because they
+depended on Shapely and OpenCascade, which this project no longer uses. We
+withdrew the results that came from them. The saved STEP rings and the Rust
+regressions stay.
 
 ### Results before the closed-curve follow-up
 
@@ -153,9 +157,8 @@ unresolved. It separately bounded their error at 0.0034 mm (the
 rounded upward); that bound was not a new probe pass limit. The closed-curve follow-up removes
 those exceptions and requires every case to meet the original 0.001 mm limit.
 
-The before/after Altium audit matches every file byte for byte in all 321
-fixture/mode cases. No Altium reader, unhinted outline path, reference hash,
-or comparison pass limit changes. Strict Clippy and the Rust tests run in CI.
+No Altium reader, unhinted outline path, reference hash, or comparison pass
+limit changes. Strict Clippy and the Rust tests run in CI.
 
 ## Closed-curve circle stops
 

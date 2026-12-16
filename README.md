@@ -44,10 +44,10 @@ Open an Altium board in SolidCraft and see what SolidCraft already shows for a K
 | Silkscreen | Text and lines as outlines, in white (TrueType text with its real letter outlines, followed to a four-hundredth of its height; Altium stroke text in the Hershey font nearest the one it names: Sans Serif in Roman Simplex, Serif in Times Roman, and Default in Roman Simplex letters on Default's own grid, as Altium's Gerber export of our `all-features` board draws it: each character's ink starts at its cell and is at most two thirds of the height wide, and the next one follows one height on, five sixths after a narrow character; the spacing of Sans Serif and Serif is fitted to the line widths of our own `stroke-fonts` test board, per kind of character (capitals, lower case, and digits with punctuation, which Altium sets tighter than Hershey does), with each line's ink starting at the text's position, so a line's width and placement match Altium's to within about 1% at the heights we measured; Default's letter shapes are Hershey's, not Altium's; an Altium inverted text with a margin is drawn as its box with the letters cut out, the box reaching the margin past the letters), clipped away from the mask openings (pads and their ring of laminate) and open drills, as a fab does; it lies on the mask coat under it, 0.015 mm thick from face + 0.015 over bare laminate and from face + 0.045 over copper (two overlays: `Silkscreen top` and `Silkscreen top over copper`) |
 | Components | Each one placed on the board with its 3D model (STEP, or a negotiated embedded format) |
 
-We record Altium STEP export observations and the comparison status in
+We record Altium STEP export observations in
 [the STEP body comparison](docs/altium-step-comparison.md). Altium's STEP has no
-board layers, so we compare those with its
-[Gerber X2 export](docs/altium-gerber-layers.md).
+board layers; [its Gerber X2 export](docs/altium-gerber-layers.md) is our layer
+reference.
 
 It reads `.PcbDoc` files on Windows, macOS, and Linux. Altium itself is only needed to make test boards. Pull requests are tested on Linux; every change on `main` is also tested on Windows and macOS.
 
@@ -147,8 +147,6 @@ KiCad overlays follow KiCad's STEP layer planes: mask and silk are flat sheets,
 and pad copper stands 0.005 mm above tracks. KiCad's exported silk is cut at
 pad and via drills, including tented vias; Altium keeps silk over tented vias. The `--mask` shape choice applies
 to the default drawing policy; KiCad keeps its STEP sheets with either option.
-See [the measured layer comparison](docs/kicad-layer-comparison.md) for remaining
-text and custom-pad differences.
 
 For tscircuit OBJ, GLB/glTF and WRL parts, we approximate PNG/JPEG textures with
 one averaged color per UV triangle and at most 64 shared texture colors per
@@ -295,8 +293,7 @@ output. Hosts requesting paste mappings must support the `paste` overlay kind.
 Dutchman runs this program as `dutchman electronics ...` and reads one JSON object from stdout per call.
 The geometry, stacking, and text details in the table describe the default
 Altium drawing policy. KiCad uses the STEP sheets, raised pad caps, and measured
-font rules described in [its reader overview](crates/kicad-pcb/README.md) and
-[layer measurements](docs/kicad-layer-comparison.md). The manifest schema is shared:
+font rules described in [its reader overview](crates/kicad-pcb/README.md). The manifest schema is shared:
 
 | Command | Reply |
 |---|---|

@@ -46,7 +46,7 @@ class Scope(unittest.TestCase):
             self.assertTrue(self.full(diff=line), line)
 
     def test_build_and_ci_files_run_everything(self):
-        for name in ("Cargo.lock", "crates/a/Cargo.toml", ".github/workflows/ci.yml", "tools/layer-compare/kicad_layers.py", "crates/board-step/src/lib.rs"):
+        for name in ("Cargo.lock", "crates/a/Cargo.toml", ".github/workflows/ci.yml", "crates/board-step/src/lib.rs"):
             self.assertTrue(self.full(files=name), name)
 
     def test_an_unreadable_change_runs_everything(self):
