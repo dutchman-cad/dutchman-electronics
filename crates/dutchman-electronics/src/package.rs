@@ -2593,7 +2593,7 @@ pub fn write(dir: &Path, package: &Package) -> Result<(), String> {
     let cannot = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", target.display());
     let file = std::fs::File::create(&partial).map_err(|e| cannot(&e))?;
     let mut writer = std::io::BufWriter::with_capacity(64 * 1024, file);
-    serde_json::to_writer_pretty(&mut writer, &package.manifest).map_err(|e| cannot(&e))?;
+    serde_json::to_writer(&mut writer, &package.manifest).map_err(|e| cannot(&e))?;
     writer.flush().map_err(|e| cannot(&e))?;
     drop(writer);
     std::fs::rename(&partial, &target).map_err(|e| cannot(&e))
@@ -6671,14 +6671,14 @@ mod streaming_tests {
     use super::*;
 
     #[test]
-    fn streamed_manifest_keeps_pretty_bytes_and_publishes_last(
+    fn streamed_manifest_keeps_compact_bytes_and_publishes_last(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let dir = std::env::temp_dir().join(format!("de-streaming-{}", std::process::id()));
         let package = Package {
             manifest: json!({"text": "line\n\"escaped\" μ", "coordinates": (0..8192).map(|i| [f64::from(i) / 3.0, -f64::from(i)]).collect::<Vec<_>>(), "empty": [], "optional": null}),
             files: vec![("board.step".into(), b"test solid".to_vec())],
         };
-        let expected = serde_json::to_vec_pretty(&package.manifest)?;
+        let expected = serde_json::to_vec(&package.manifest)?;
         let result = write(&dir, &package).and_then(|()| {
             let bytes = std::fs::read(dir.join(MANIFEST_FILE)).map_err(|e| e.to_string())?;
             assert_eq!(bytes, expected);
