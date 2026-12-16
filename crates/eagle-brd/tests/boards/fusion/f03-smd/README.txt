@@ -21,3 +21,8 @@ Texts: 0
 
 The XML export may drop (to confirm in Fusion):
   - Fusion-only data: cloud library links, manufacturing settings
+
+Saved XML SMD geometry (pad-sized paste reference, without CAM expansion):
+  Pad 1: local (-0.02095625, 0), size 0.02031875 x 0.02413125, top.
+  Pad 2: local (0.02095625, 0), same size and side.
+  R1 places pad 1 at (19.97904375, 20), with two paste openings in total.
