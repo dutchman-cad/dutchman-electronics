@@ -36,6 +36,7 @@ const MUST_PASS: &[&str] = &[
     "track lengths",
     "track widths",
     "vias",
+    "via diameter",
     "part count",
     "parts",
     "part values",
@@ -745,11 +746,18 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
             _ => false,
         });
         s.add("vias", hit);
+        // A via without a saved diameter expects the ring that Fusion's Gerbers hold.
+        let want = v
+            .get("diameter")
+            .and_then(Value::as_f64)
+            .unwrap_or_else(|| {
+                v.pointer("/ring_diameter_in_fusion_gerbers/Top")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(f64::NAN)
+            });
         let ring = board.copper.iter().any(|c| match c {
             CopperItem::Via { at, diameter, .. } => {
-                close(at.x, f(v, "x"))
-                    && close(at.y, f(v, "y"))
-                    && close(*diameter, f(v, "diameter"))
+                close(at.x, f(v, "x")) && close(at.y, f(v, "y")) && close(*diameter, want)
             }
             _ => false,
         });
@@ -939,6 +947,7 @@ fn numeric_coverage(value: &Value, path: &str, gaps: &mut Vec<String>) {
 ";
                 assert!(
                     MEASURED.split_whitespace().any(|known| known == path)
+                        || path.starts_with("/vias/list/*/ring_diameter_in_fusion_gerbers/")
                         || path.starts_with("/tracks/length_by_layer/")
                         || path.starts_with("/polygons/count_by_layer/"),
                     "unaccounted numeric field {path}"
@@ -1055,11 +1064,15 @@ fn fusion_boards_against_expected_json() {
                 match *feature {
                     "stack thickness" => Some((0, 1)),
                     "copper thickness" => Some((3, 4)),
-                    "via diameter" => Some((
-                        usize::from(name == "f12-design-rules"),
-                        if name == "f08-4layer" { 1 } else { 2 },
-                    )),
                     "plated pad drills" => Some((0, 2)),
+                    _ => None,
+                }
+            } else if name == "f13-via-rings" {
+                match *feature {
+                    "stack thickness" => Some((0, 1)),
+                    "copper thickness" => Some((3, 4)),
+                    // Via B is saved with a ring smaller than its hole.
+                    "via diameter" => Some((5, 6)),
                     _ => None,
                 }
             } else {
@@ -1312,10 +1325,65 @@ fn computed_pours_match_each_fusion_step_reference() {
     }
 }
 
+/// The rings in f13's expected.json were read from the Gerbers that Fusion made.
+#[test]
+fn fusion_keeps_saved_via_rings_on_outer_layers() {
+    let xml = include_str!("boards/fusion/f13-via-rings/f13-via-rings.brd");
+    let rings = |xml: &str| {
+        let r = Eagle.read(xml.as_bytes()).unwrap();
+        let mut rings: Vec<_> = r
+            .board
+            .copper
+            .iter()
+            .filter_map(|c| match c {
+                CopperItem::Via { at, diameter, .. } => Some((at.x, *diameter)),
+                _ => None,
+            })
+            .collect();
+        rings.sort_by(|a, b| a.0.total_cmp(&b.0));
+        (rings.into_iter().map(|r| r.1).collect::<Vec<_>>(), r.notes)
+    };
+    let check = |got: Vec<f64>, want: [f64; 6]| {
+        assert_eq!(got.len(), want.len());
+        assert!(
+            got.iter().zip(want).all(|(g, w)| close(*g, w)),
+            "{got:?}, expected {want:?}"
+        );
+    };
+    let (got, notes) = rings(xml);
+    // The second ring, saved at 0.254, is smaller than its 0.508 hole: no copper is left.
+    check(got, [0.254, 0.508, 0.7064, 0.4, 0.6, 0.8]);
+    for message in [
+        "1 via diameters taken from annulus rules",
+        "5 vias drawn with their outer ring on inner layers too",
+        "1 vias saved with a ring smaller than their hole",
+    ] {
+        assert!(
+            notes.iter().any(|n| n.message.starts_with(message)),
+            "missing note: {message}"
+        );
+    }
+    // Eagle 9.2.2 raised a smaller saved ring to the outer rule.
+    let older = xml.replacen("<eagle version=\"9.7.0\">", "<eagle version=\"9.2.2\">", 1);
+    assert_ne!(older, xml);
+    check(
+        rings(&older).0,
+        [0.6064, 0.9144, 0.7064, 0.7064, 0.7064, 0.8],
+    );
+    // A via that reaches neither outer layer takes the inner rule.
+    let buried = xml.replacen("extent=\"1-16\"", "extent=\"2-15\"", 1);
+    assert_ne!(buried, xml);
+    check(rings(&buried).0, [0.6064, 0.508, 0.7064, 0.4, 0.6, 0.8]);
+}
+
 /// These saved exports measure solid, unconnected pours, not thermal spokes or grids.
 #[test]
 fn all_eleven_fusion_boards_have_no_thermal_or_hatch_reference() {
-    let all = designs();
+    // f13 has no pour; its vias are measured in fusion_keeps_saved_via_rings_on_outer_layers.
+    let all: Vec<_> = designs()
+        .into_iter()
+        .filter(|d| !d.ends_with("f13-via-rings"))
+        .collect();
     assert_eq!(all.len(), 11);
     let mut pour_boards = 0;
     for d in all {

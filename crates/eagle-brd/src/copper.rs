@@ -13,6 +13,8 @@ pub(super) struct Saved {
     elements: Vec<Attrs>,
     wires: Vec<(String, Attrs)>,
     vias: Vec<(String, Attrs)>,
+    /// The program that saved the board makes outer via rings at their saved diameter.
+    pub(super) keeps_saved_rings: bool,
     /// Each pad's signal, empty when the board names more than one for it.
     contacts: BTreeMap<(String, String), String>,
     contested_contacts: usize,
@@ -26,6 +28,25 @@ fn get<'a>(a: &'a Attrs, k: &str) -> Result<&'a str, ReadError> {
     a.get(k)
         .map(String::as_str)
         .ok_or_else(|| invalid(format!("missing {k}")))
+}
+/// Fusion (Eagle 9.7) keeps saved via rings; Eagle 9.2.2 raised them to the rule. We have
+/// measured no version in between, so those follow the older behavior.
+pub(super) fn keeps_saved_rings(version: &str) -> bool {
+    let mut parts = version.split('.').map(|v| v.parse::<u32>().ok());
+    let major = parts.next().flatten();
+    let minor = parts.next().flatten().unwrap_or(0);
+    major.is_some_and(|major| major > 9 || (major == 9 && minor >= 7))
+}
+/// A via ring from one ratio, minimum, and maximum annulus rule.
+fn ring_rule(drill: f64, rules: &Attrs, keys: [&str; 3]) -> Result<f64, ReadError> {
+    let [ratio, lo, hi] = keys;
+    let ratio = num(get(rules, ratio)?)?;
+    let lo = rule_length(get(rules, lo)?)?;
+    let hi = rule_length(get(rules, hi)?)?;
+    if !ratio.is_finite() || ratio < 0.0 || lo <= 0.0 || hi < lo {
+        return Err(invalid("invalid annulus rules"));
+    }
+    Ok(drill + 2.0 * (drill * ratio).clamp(lo, hi))
 }
 fn n(a: &Attrs, k: &str) -> Result<f64, ReadError> {
     num(get(a, k)?)
@@ -352,6 +373,8 @@ impl Saved {
             );
         }
         let mut automatic = 0usize;
+        let mut other_inner = 0usize;
+        let mut no_ring = 0usize;
         let mut bad_vias = 0usize;
         let mut shapes = 0usize;
         for (net, a) in self.vias {
@@ -371,33 +394,65 @@ impl Saved {
                     return Err(invalid("reversed extent"));
                 }
                 let drill = positive(&a, "drill")?;
-                // A saved diameter is a lower bound: Edge saves 0.254 on 0.508 drills, smaller
-                // than the hole. The ring from the outer-annulus rules applies when larger.
                 let saved = if a.contains_key("diameter") {
                     Some(positive(&a, "diameter")?)
                 } else {
                     None
                 };
-                let ruled = (|| -> Result<f64, ReadError> {
-                    let ratio = num(get(rules, "rvViaOuter")?)?;
-                    let lo = rule_length(get(rules, "rlMinViaOuter")?)?;
-                    let hi = rule_length(get(rules, "rlMaxViaOuter")?)?;
-                    if !ratio.is_finite() || ratio < 0.0 || lo <= 0.0 || hi < lo {
-                        return Err(invalid("invalid annulus rules"));
+                let outer = ring_rule(
+                    drill,
+                    rules,
+                    ["rvViaOuter", "rlMinViaOuter", "rlMaxViaOuter"],
+                );
+                let inner = ring_rule(
+                    drill,
+                    rules,
+                    ["rvViaInner", "rlMinViaInner", "rlMaxViaInner"],
+                );
+                let inner_ring = inner.as_ref().ok().copied();
+                let buried = first > 0 && last.checked_add(1).is_some_and(|n| n < ids.len());
+                let diameter = if self.keeps_saved_rings {
+                    // See "Via rings" in docs/eagle/format-notes.md: outer layers keep the
+                    // saved diameter, and inner layers always follow the inner rule.
+                    let ring = match (saved, buried) {
+                        (_, true) => {
+                            let ring = inner?;
+                            automatic += 1;
+                            ring
+                        }
+                        (Some(d), false) => d,
+                        (None, false) => {
+                            let ring = outer?;
+                            automatic += 1;
+                            ring
+                        }
+                    };
+                    // With more than two layers, every via but a buried one joins both kinds.
+                    if ids.len() > 2
+                        && !buried
+                        && inner_ring.is_none_or(|r| (r - ring).abs() >= 0.001)
+                    {
+                        other_inner += 1;
                     }
-                    Ok(drill + 2.0 * (drill * ratio).clamp(lo, hi))
-                })();
-                let diameter = match (saved, ruled) {
-                    (Some(d), Ok(r)) if r > d => {
-                        automatic += 1;
-                        r
+                    if ring < drill {
+                        no_ring += 1;
                     }
-                    (Some(d), _) => d,
-                    (None, Ok(r)) => {
-                        automatic += 1;
-                        r
+                    ring.max(drill)
+                } else {
+                    // Before 9.7 a saved diameter is a lower bound: Edge saves 0.254 on
+                    // 0.2 and 0.508 drills, and its Gerbers hold the larger rule rings.
+                    match (saved, outer) {
+                        (Some(d), Ok(r)) if r > d => {
+                            automatic += 1;
+                            r
+                        }
+                        (Some(d), _) => d,
+                        (None, Ok(r)) => {
+                            automatic += 1;
+                            r
+                        }
+                        (None, Err(e)) => return Err(e),
                     }
-                    (None, Err(e)) => return Err(e),
                 };
                 if diameter < drill || diameter > 100_000.0 {
                     return Err(invalid("invalid via diameter"));
@@ -431,7 +486,21 @@ impl Saved {
             (
                 automatic,
                 Severity::Info,
-                "via diameters taken from outer annulus rules (missing or smaller saved diameter); inner/microvia rules not evaluated",
+                if self.keeps_saved_rings {
+                    "via diameters taken from annulus rules (no saved diameter, or a buried via); microvia rules not evaluated"
+                } else {
+                    "via diameters taken from outer annulus rules (missing or smaller saved diameter); inner/microvia rules not evaluated"
+                },
+            ),
+            (
+                other_inner,
+                Severity::Warning,
+                "vias drawn with their outer ring on inner layers too; the design rules set another size there",
+            ),
+            (
+                no_ring,
+                Severity::Warning,
+                "vias saved with a ring smaller than their hole, drawn without a ring",
             ),
             (
                 bad_vias,
@@ -986,4 +1055,19 @@ pub(super) fn shape(
         },
     );
     Ok(out)
+}
+
+#[cfg(test)]
+mod ring_version_tests {
+    use super::keeps_saved_rings;
+
+    #[test]
+    fn saved_rings_are_kept_from_version_9_7_on() {
+        for kept in ["9.7", "9.7.0", "9.10.1", "10.0", "11"] {
+            assert!(keeps_saved_rings(kept), "{kept}");
+        }
+        for raised in ["9.6.2", "9.2.2", "9", "7.7.0", "", "x.7"] {
+            assert!(!keeps_saved_rings(raised), "{raised}");
+        }
+    }
 }

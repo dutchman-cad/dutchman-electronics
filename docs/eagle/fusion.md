@@ -12,32 +12,32 @@ recorded, not failed; the test lists the features that must be complete.
 
 Designs present: f01-outline, f02-track-via, f03-smd, f04-tht,
 f05-bottom-rotated, f06-polygon, f08-4layer, f09-blind-buried,
-f10-custom-part, f11-schematic, and f12-design-rules. The first six were saved
-with Fusion Electronics 2707.1.23. The new README records still have version
+f10-custom-part, f11-schematic, f12-design-rules, and f13-via-rings. The first
+six and f13 were saved with Fusion Electronics 2707.1.23. The other README records still have version
 and date placeholders; their XML declares Eagle 9.7.0. We do not invent the
 missing application version or export date.
 
-The counts below include all eleven designs and describe the saved XML and
+The counts below include all twelve designs and describe the saved XML and
 the measurement assertions. The assertions define the expected reader output.
 
 | Feature | Read |
 |---|---|
-| Outline size (width, height, area net of cut-outs) | 11 of 11 |
-| Outline arcs (center, radius, ends) | 11 of 11 |
-| Circular cut-outs (center, diameter) | 11 of 11 |
-| Copper layer count | 11 of 11 |
-| Stack thickness | 6 of 11 |
-| Individual copper thickness | 15 of 20 |
-| Dielectric thickness from adjacent copper depths | 15 of 15 |
+| Outline size (width, height, area net of cut-outs) | 12 of 12 |
+| Outline arcs (center, radius, ends) | 12 of 12 |
+| Circular cut-outs (center, diameter) | 12 of 12 |
+| Copper layer count | 12 of 12 |
+| Stack thickness | 6 of 12 |
+| Individual copper thickness | 18 of 24 |
+| Dielectric thickness from adjacent copper depths | 18 of 18 |
 | Net names carried by tracks | 10 of 10 |
 | Net names carried by computed pours | 6 of 6 |
-| Net names carried only by a via | 4 of 4 |
-| Distinct net count represented in copper | 11 of 11 |
+| Net names carried only by a via | 5 of 5 |
+| Distinct net count represented in copper | 12 of 12 |
 | Tracks (straight and arc) | 30 of 30 |
 | Track length per layer | 20 of 20 |
 | Track width classes | 20 of 20 |
-| Vias (position, drill, span) | 14 of 14 |
-| Via diameter | 1 of 14 |
+| Vias (position, drill, span) | 20 of 20 |
+| Via diameter | 19 of 20 |
 | Parts: designator, value, package, position, rotation, side (each, then all) | 48 of 48 |
 | Pads per part (count) | 48 of 48 |
 | Pad positions | 99 of 99 |
@@ -48,7 +48,7 @@ the measurement assertions. The assertions define the expected reader output.
 | Saved polygon boundary plus half-width against scripted outer edge (XML evidence) | 6 of 6 |
 | Polygon pours drawn as copper | 6 of 6 |
 | f12 mask expansion (minimum and maximum) | 2 of 2 |
-| Thermal/hatch evidence inventory (saved XML, including boards without pours) | 11 of 11 |
+| Thermal/hatch evidence inventory (saved XML, including boards without pours; f13 has no pour) | 11 of 11 |
 | Unconnected solid pours (STEP area, bounds, no holes, and no fallback warning) | 6 of 6 |
 | Thermal relief geometry independently measured | No connected pad/via case |
 | Hatch geometry independently measured | No hatch export |
@@ -62,8 +62,8 @@ pour clearance policy.
 
 | New board | Measured | Matched against the saved XML | Known gaps |
 |---|---|---|---|
-| f08-4layer | Outline, stack, parts, pads, nets, tracks, via, holes, and pour count | Four copper layers, three foils, three dielectric gaps, outline, parts, saved pads, tracks, via span, hole counts, and saved pour boundary | One foil thickness, total thickness, via diameter, and expected pad drills |
-| f09-blind-buried | Same, plus blind span | Blind span 1–2; no buried via exists in the file or expected.json | One foil thickness, total thickness, via diameters, and expected pad drills |
+| f08-4layer | Outline, stack, parts, pads, nets, tracks, via, holes, and pour count | Four copper layers, three foils, three dielectric gaps, outline, parts, saved pads, tracks, via span, hole counts, and saved pour boundary | One foil thickness, total thickness, and expected pad drills |
+| f09-blind-buried | Same, plus blind span | Blind span 1–2; no buried via exists in the file or expected.json | One foil thickness, total thickness, and expected pad drills |
 | f10-custom-part | Same, plus U1 and its three pads | FIXT3 placement, value, package, and saved pads | Same gaps as f09; no 3D link in XML |
 | f11-schematic | Same board measurements | Same as f10 | Same gaps as f10; sheet count, sheet split, bus count, and stub nets live in separate .sch |
 | f12-design-rules | Same, plus mask clamp and rule omission notes | Both mask bounds 0.1 mm; through-via diameter 0.6 mm | Same stack, pad, and schematic gaps; blind-via diameter and general design rules |
@@ -88,8 +88,8 @@ Additional gaps exposed by these boards:
 - **General rules.** All sixteen f12 expected rule values survive in both
   the board's `designrules/param` entries and its accompanying `.dru`. The
   reader uses only the `.brd`; it does not load sidecar files. We measure the
-  equal 0.1 mm mask clamp; the 0.15 mm outer via annulus yields a 0.6 mm
-  through via and a 0.5 mm blind via (expected 0.45). Pad annulus values and
+  equal 0.1 mm mask clamp; the vias keep their
+  saved diameters, 0.6 mm and 0.45 mm. Pad annulus values and
   clearances remain unrepresented, with their exact parameter names in a Note.
   We do not infer full design-rule evaluation from key names.
 - **Schematic and 3D.** f10–f12 have no `package3d` or model file link in XML.
@@ -100,11 +100,11 @@ Additional gaps exposed by these boards:
 
 The gaps:
 
-- **Via diameter** (1 of 14). The via is saved with drill 0.3 and diameter 0.6.
-  We raise a saved diameter that is smaller than the ring the design rules ask
-  for (`rvViaOuter`, `rlMinViaOuter`), so we read 0.706 mm. Fusion's own 3D
-  export of this design draws the via ring at 0.60 mm, so we are checking this
-  rule against more designs.
+- **Via diameter** (19 of 20). Fusion makes the outer rings at the saved diameter,
+  measured in its own Gerbers of f13 (see [via rings](format-notes.md#via-rings)).
+  One f13 via is saved with a 0.254 mm ring on a 0.508 mm hole. The hole removes
+  that ring, so we draw the hole without one and say so in a note. Our model has
+  one diameter per via, so a different ring on the inner layers is a note too.
 - **Plated pad drills** (0 of 16) is not a reader gap. The expected 0.9 mm drill
   is not what the file holds: `f04-tht.brd` saves the package TH2 as
   `<pad name="1" x="0" y="0" drill="0.022859375" diameter="0.040640625"/>`.
@@ -123,7 +123,7 @@ The gaps:
   The saved XML boundary still receives its independent outer-edge check.
   Thermal connections fall back to solid with a Warning when a same-net pad
   or via intersects the final fill, because complete spoke geometry is not
-  established. None of these eleven boards has such a contact. No board
+  established. None of these boards has such a contact. No board
   requests hatch; hatch still falls back to solid with a Warning. See the
   [reconstruction policy](format-notes.md#computed-signal-polygon-copper).
 

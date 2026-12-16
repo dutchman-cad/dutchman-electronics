@@ -18,9 +18,11 @@ that built it (`.sch.scr`), the `README.txt` and an `expected.json` with the
 numbers the design was built to. The library the part scripts call
 (`../lib/fixtures.scr`, made into `fixtures.lbr`) is in
 `crates/eagle-brd/tests/boards/fusion/lib/`. `crates/eagle-brd/tests/fusion.rs` reads every folder there
-and measures the reader per feature; to add a design, copy its folder. The set now includes f01–f06 and f08–f12 (eleven boards). f08 adds the
+and measures the reader per feature; to add a design, copy its folder. The set now includes
+f01–f06 and f08–f13 (twelve boards). f08 adds the
 recorded four-layer stack, f09 a blind via, f10 the FIXT3 part, f11 a separate
-two-sheet schematic, and f12 non-default design rules. The supplied f09 has no
+two-sheet schematic, f12 non-default design rules, and f13 six via sizes with the
+fabrication files Fusion made from them (`cam/`). The supplied f09 has no
 buried via. Version/date placeholders in the five new README records remain
 unconfirmed. Results
 and what the files carry are in [Fusion Electronics](fusion.md).

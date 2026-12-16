@@ -132,12 +132,8 @@ sizes on some vias. All ten save rvViaOuter=0.25 and rlMinViaOuter /
 rlMaxViaOuter with mil suffixes. We approximate missing diameter as drill plus
 twice clamp(drill * rvViaOuter, rlMinViaOuter, rlMaxViaOuter), converting mil
 by 0.0254 mm. For example WS2812 drill 0.508 and minimum 10mil give 1.016 mm;
-Artemis drill 0.15 and minimum 3mil give 0.3024 mm. A saved diameter is a
-lower bound: Edge saves diameter 0.254 on nine 0.508 mm drills, a ring
-smaller than its own hole, so we use the larger of the saved diameter and the
-rule ring (0.762 mm there). This is a counted assumption, not a measured
-resolved annulus. Inner and microvia rules remain
-unevaluated. Missing/invalid rules omit only affected vias. No via in the set
+Artemis drill 0.15 and minimum 3mil give 0.3024 mm. See "Via rings" for saved
+diameters. Missing/invalid rules omit only affected vias. No via in the set
 has shape or alwaysstop attributes; tenting and expansion stay unspecified.
 Nonround shapes, if encountered, receive a counted approximation note.
 
@@ -507,3 +503,25 @@ via-ring behavior. Other rules now receive a Note naming each unrepresented
 parameter, rather than a generic count. The pour solver uses the conservative clearance policy above; this adds no
 sidecar reader or guessed pad-annulus behavior. The schematic remains
 a separate file. See [the measurement report](fusion.md) for numeric gaps.
+
+## Via rings
+
+We compared saved via diameters with the rings in fabrication files.
+
+| Saved by | Outer layers | Inner layers |
+|---|---|---|
+| Fusion, Eagle 9.7.0 (f02 and f13) | The saved diameter, even below the rule's minimum or smaller than the hole. The outer rule only when no diameter is saved | Always the inner rule, whatever is saved |
+| Eagle 9.2.2 (Edge's published Gerbers) | Raised to the rule: 0.254 saved on 0.2 mm and 0.508 mm holes is made 0.352 mm and 0.762 mm | The same rings as outside; Edge has the same rules for both |
+
+A rule ring is drill + 2 x clamp(drill x ratio, minimum, maximum), with
+`rvViaOuter`, `rlMinViaOuter`, and `rlMaxViaOuter` outside and `rvViaInner`,
+`rlMinViaInner`, and `rlMaxViaInner` inside. On f13 (0.25, 8mil, 20mil), vias with a
+0.3 mm hole saved at 0.4, 0.6, and 0.8 mm have those rings outside and 0.7064 mm inside.
+
+We choose by the version in the file. From 9.7 on, we keep saved diameters. Before
+9.7, we raise them, as 9.2.2 does. We have not measured a version in between, so the
+exact change is unknown. We also have no fabrication files of a buried via; from 9.7
+on we give it the inner rule, because both of its ends are on inner layers.
+
+The model holds one diameter per via. We store the outer ring and add a counted
+warning when the inner ring differs.
