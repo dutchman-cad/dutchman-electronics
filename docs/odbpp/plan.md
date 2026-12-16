@@ -35,7 +35,7 @@ number of files, their sizes, line lengths, and every count; refuse paths that l
 7. **Mask and tenting (done).** The pads of the solder mask layers are the openings, kept as
    explicit contours as in IPC-2581 (F4, F5, F7); a via is tented on a side where no opening lies
    at its center. Each opening is measured against the copper under it (0.000 mm in all three).
-   Paste is counted, not read: the model has no place for it.
+   Paste openings are read since, and the package does not draw them.
 8. **Layers listing (done).** `layers` lists every matrix layer in matrix order with its type,
    row, context, and polarity, and what the reader does with it: drawn (copper, drill, mask,
    silkscreen, outline) or counted (paste, documents, others), with the feature counts.
