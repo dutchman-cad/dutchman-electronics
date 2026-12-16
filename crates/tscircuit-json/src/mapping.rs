@@ -139,13 +139,21 @@ pub(super) fn apply(
                 layer,
                 contour,
                 holes,
-                net: None,
-            } => Graphic::Area {
-                layer,
-                contour,
-                holes,
-                owner: None,
-            },
+                net,
+            } => {
+                if net.is_some() {
+                    out.notes.push(Note {
+                        severity: Severity::Dropped,
+                        message: "A copper pour's net was omitted when its layer was mapped away from copper.".into(),
+                    });
+                }
+                Graphic::Area {
+                    layer,
+                    contour,
+                    holes,
+                    owner: None,
+                }
+            }
             _ => continue,
         };
         board.graphics.push(graphic);

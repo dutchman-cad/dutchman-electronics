@@ -2,7 +2,7 @@
 name: altium-rederive
 on:
   pull_request:
-    branches: [item-nets]
+    branches: [main]
 jobs:
   rederive:
     runs-on: ubuntu-latest
