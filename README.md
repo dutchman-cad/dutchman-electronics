@@ -543,3 +543,12 @@ no unique names. We keep the chosen board's panel position and omit the
 panel substrate and unassigned PCB/CAD geometry with notes. Unknown indices
 return an error listing the choices. `layers panel.circuit.json --board 2`
 lists the layers of the same board.
+
+Via protection: we read per-via filling, capping, and plugging from KiCad boards
+and our ODB++ exports. Filled barrels become solid cylinders in the Plating part,
+limited to their drilled spans. We retain caps and plugs as metadata and report
+that their geometry is not modeled. Covering remains unknown. IPC-2581 and
+Gerber exports do not supply protection in our reference board.
+
+We assume 0.025 mm plating for open barrels. KiCad 10 uses a fixed 0.020 mm
+plating thickness that it never saves; we keep our 0.025 mm assumption.

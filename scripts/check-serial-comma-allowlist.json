@@ -15,6 +15,11 @@
     "reason": "Required verbatim provenance declaration from LEGAL.md."
   },
   {
+    "path": "LANE-PR-BODY.md",
+    "text": "I derived this contribution solely by analyzing files I am legally entitled to possess and from publicly available information. I did not use vendor SDKs, decompiled binaries, confidential or NDA-covered material, or any source listed as forbidden in LEGAL.md.",
+    "reason": "Required verbatim provenance declaration from LEGAL.md."
+  },
+  {
     "path": "README.md",
     "text": "geometry, electrical grouping and rules",
     "reason": "Not a list of three: \"electrical grouping and rules\" is one item of the list."

@@ -487,3 +487,14 @@ Nothing carries one.
 So, as for IPC-2581, the reader gives each part no model and no height, and one note per package
 says "No 3D body available for package <name>" (`k10-model-placements/`: one note, `test_Part`).
 The command supplies bodies for it as for other formats without them.
+
+## Via protection in our original export
+
+We observed `FILLING_F.CU-B.CU`, `FILLING_F.CU-IN1.CU`,
+`CAPPING_F.CU-B.CU`, `PLUGGING_FRONT`, and `PLUGGING_BACK` in
+`crates/odbpp/tests/boards/k10-via-fill.tgz`, exported from our original CC0
+KiCad 10.0.8 board. These positive DOCUMENT layers carry round `P` features
+at protected via centers. Filling and capping layers name their copper span
+in `START_NAME` and `END_NAME`. We match centers within 0.001 mm and require
+the filling or capping span to match the drill span. A feature asserts the
+corresponding property; absence leaves it unknown. Covering remains unknown.

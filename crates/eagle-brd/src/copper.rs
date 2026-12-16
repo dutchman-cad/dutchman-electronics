@@ -406,6 +406,7 @@ impl Saved {
                     shapes += 1;
                 }
                 Ok(CopperItem::Via {
+                    protection: Default::default(),
                     at,
                     diameter,
                     drill,

@@ -524,6 +524,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 return Err(bad(format!("reversed drill span {span}")));
             }
             out.board.copper.push(CopperItem::Via {
+                protection: Default::default(),
                 at: p.at,
                 diameter: x,
                 drill: *drill,

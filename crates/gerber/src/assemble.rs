@@ -1340,6 +1340,7 @@ fn holes(
                 // layer files. Keep automatic openings off: a tented blind via must not
                 // acquire an opening that the mask image never drew.
                 board.copper.push(CopperItem::Via {
+                    protection: Default::default(),
                     at,
                     diameter: h.diameter,
                     drill: h.diameter,

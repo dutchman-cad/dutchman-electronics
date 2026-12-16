@@ -522,6 +522,28 @@ impl Hole {
     }
 }
 
+/// Manufacturing protection of a via, independently of its solder mask tenting.
+/// `None` means the file does not state the property. Side arrays use top, then bottom.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ViaProtection {
+    /// Whether material fills the barrel over its entire span.
+    pub filled: Option<bool>,
+    /// Whether metal caps close the barrel ends.
+    pub capped: Option<bool>,
+    /// Whether plugs close the top and bottom ends.
+    pub plugged: [Option<bool>; 2],
+    /// Whether a protective covering covers the top and bottom ends.
+    pub covered: [Option<bool>; 2],
+}
+
+impl ViaProtection {
+    /// Whether every property is unknown.
+    pub fn is_unknown(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// A piece of copper. `layer` is an index into [`Board::layers`].
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
@@ -544,6 +566,9 @@ pub enum CopperItem {
     },
     /// A via: a plated hole joining copper layers, with a ring of `diameter` around it.
     Via {
+        /// Protection stated for this via; unknown properties remain `None`.
+        #[cfg_attr(feature = "serde", serde(skip_serializing_if = "ViaProtection::is_unknown"))]
+        protection: ViaProtection,
         at: Point,
         diameter: f64,
         drill: f64,

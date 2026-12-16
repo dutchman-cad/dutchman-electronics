@@ -1,0 +1,117 @@
+//! Via protection observed in our k10-via-fill export, matched by center and copper span.
+use super::*;
+use board_model::{CopperItem, Point};
+
+fn note(severity: Severity, message: impl Into<String>) -> Note {
+    Note {
+        severity,
+        message: message.into(),
+    }
+}
+
+pub(super) fn recognized(layer: &MatrixLayer) -> bool {
+    layer.kind == "DOCUMENT"
+        && (layer.name.starts_with("FILLING_")
+            || layer.name.starts_with("CAPPING_")
+            || matches!(layer.name.as_str(), "PLUGGING_FRONT" | "PLUGGING_BACK"))
+}
+
+fn cell(p: Point) -> (i64, i64) {
+    ((p.x / 0.002).floor() as i64, (p.y / 0.002).floor() as i64)
+}
+
+pub(super) fn read(
+    job: &Job,
+    tree: &dyn Tree,
+    step: &str,
+    board: &mut Board,
+    notes: &mut Vec<Note>,
+) -> Result<(), ReadError> {
+    let mut grid: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+    for (id, item) in board.copper.iter().enumerate() {
+        if let CopperItem::Via { at, .. } = item {
+            grid.entry(cell(*at)).or_default().push(id);
+        }
+    }
+    let signals = job.signals();
+    for layer in job.matrix.layers.iter().filter(|l| recognized(l)) {
+        let Some(path) = layer_path(step, &layer.name, "features") else {
+            continue;
+        };
+        let Some(bytes) = tree.file(&path, MAX_FEATURE_BYTES)? else {
+            continue;
+        };
+        if layer.polarity != "POSITIVE" {
+            notes.push(note(
+                Severity::Dropped,
+                "via protection with negative polarity is not read",
+            ));
+            continue;
+        }
+        let parsed = copper::parse(&bytes)?;
+        let span = layer.span.as_ref().and_then(|(first, last)| {
+            Some((
+                signals.iter().position(|l| l.name == *first)?,
+                signals.iter().position(|l| l.name == *last)?,
+            ))
+        });
+        let mut lost = parsed.lost.values().copied().sum::<usize>();
+        for (_, shape) in parsed.found {
+            let copper::Shape::Pad { at, .. } = shape else {
+                lost = lost.saturating_add(1);
+                continue;
+            };
+            let (x, y) = cell(at);
+            let mut matched = false;
+            for dx in [-1i64, 0, 1] {
+                for dy in [-1i64, 0, 1] {
+                    let Some(ids) = grid.get(&(x.saturating_add(dx), y.saturating_add(dy))) else {
+                        continue;
+                    };
+                    for id in ids {
+                        let Some(CopperItem::Via {
+                            at: center,
+                            layers,
+                            protection,
+                            ..
+                        }) = board.copper.get_mut(*id)
+                        else {
+                            continue;
+                        };
+                        if (center.x - at.x).hypot(center.y - at.y) >= 0.001 {
+                            continue;
+                        }
+                        if layer.name.starts_with("FILLING_") || layer.name.starts_with("CAPPING_") {
+                            let actual = layers.or_else(|| {
+                                signals.len().checked_sub(1).map(|last| (0, last))
+                            });
+                            if span.is_none() || actual != span {
+                                continue;
+                            }
+                            if layer.name.starts_with("FILLING_") {
+                                protection.filled = Some(true);
+                            } else {
+                                protection.capped = Some(true);
+                            }
+                        } else if layer.name == "PLUGGING_FRONT" {
+                            protection.plugged[0] = Some(true);
+                        } else {
+                            protection.plugged[1] = Some(true);
+                        }
+                        matched = true;
+                    }
+                }
+            }
+            if !matched {
+                lost = lost.saturating_add(1);
+            }
+        }
+        if lost > 0 {
+            notes.push(note(
+                Severity::Dropped,
+                format!("{lost} via protection feature(s) could not be matched or read"),
+            ));
+        }
+    }
+    Ok(())
+}

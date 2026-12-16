@@ -417,6 +417,7 @@ LAYER {\nROW=4\nCONTEXT=BOARD\nTYPE=SOLDER_MASK\nNAME=B.MASK\nPOLARITY=POSITIVE\
 
     fn via(x: f64) -> CopperItem {
         CopperItem::Via {
+            protection: Default::default(),
             at: Point { x, y: 5.0 },
             diameter: 0.8,
             drill: 0.4,

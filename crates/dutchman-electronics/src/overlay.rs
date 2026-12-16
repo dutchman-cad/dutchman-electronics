@@ -1699,6 +1699,7 @@ fn overlays_with_system_fonts_and_budget(
                     )
                 }
                 CopperItem::Via {
+                    protection: _,
                     at,
                     diameter,
                     drill,

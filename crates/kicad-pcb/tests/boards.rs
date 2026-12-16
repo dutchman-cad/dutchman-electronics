@@ -1440,3 +1440,66 @@ fn a_pour_over_a_board_cutout_leaves_the_cutout_and_the_edge_clearance_out() {
     );
     assert!((area(contour) - hole - 761.458).abs() < 0.01);
 }
+
+#[test]
+fn via_protection_known_numbers() {
+    let board = board("k10-via-fill").board;
+
+    let vias: Vec<_> = board
+        .copper
+        .iter()
+        .filter_map(|item| {
+            if let board_model::CopperItem::Via {
+                at,
+                diameter,
+                drill,
+                protection,
+                layers,
+                ..
+            } = item
+            {
+                Some((at, diameter, drill, protection, layers))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(vias.len(), 5);
+    for (x, y, filled, capped, plugged, blind) in [
+        (110.0, -110.0, false, false, false, false),
+        (120.0, -110.0, true, false, false, false),
+        (130.0, -110.0, true, true, false, false),
+        (110.0, -120.0, false, false, true, false),
+        (120.0, -120.0, true, false, false, true),
+    ] {
+        let (_, diameter, drill, protection, layers) = vias
+            .iter()
+            .find(|(at, ..)| (at.x - x).abs() < 0.001 && (at.y - y).abs() < 0.001)
+            .unwrap();
+        assert!((**diameter - 0.6).abs() < 0.001);
+        assert!((**drill - 0.3).abs() < 0.001);
+        assert_eq!(protection.filled, Some(filled));
+        assert_eq!(protection.capped, Some(capped));
+        assert_eq!(protection.plugged, [Some(plugged); 2]);
+        assert_eq!(protection.covered, [None; 2]);
+        if blind {
+            assert_eq!(**layers, Some((0, 1)));
+        }
+    }
+}
+
+#[test]
+fn covering_is_reported_and_remains_unknown() {
+    let source = include_str!("boards/k10-via-fill.kicad_pcb");
+    let changed = source.replace(
+        "(covering\n\t\t\t(front no)",
+        "(covering\n\t\t\t(front yes)",
+    );
+    let out = KiCad.read(changed.as_bytes()).unwrap();
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("via covering is not read")));
+    assert!(out.board.copper.iter().all(|item| !matches!(item,
+        CopperItem::Via { protection, .. } if protection.covered != [None; 2])));
+}

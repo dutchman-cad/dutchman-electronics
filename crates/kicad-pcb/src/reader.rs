@@ -1578,7 +1578,28 @@ impl Reader {
             })
             .or(self.default_tenting)
             .map_or([None, None], |[front, back]| [Some(front), Some(back)]);
+        let flag = |node: Option<&Node>| match node.and_then(|n| n.str_at(0)) {
+            Some("yes") => Some(true),
+            Some("no") => Some(false),
+            _ => None,
+        };
+        let plugged = ["front", "back"]
+            .map(|side| flag(n.child("plugging").and_then(|p| p.child(side))));
+        if n.child("covering").is_some_and(|p| {
+            ["front", "back"]
+                .iter()
+                .any(|side| flag(p.child(side)) == Some(true))
+        }) {
+            self.tally.add(Severity::Info, "via covering is not read");
+        }
+        let protection = board_model::ViaProtection {
+            filled: flag(n.child("filling")),
+            capped: flag(n.child("capping")),
+            plugged,
+            covered: [None, None],
+        };
         self.copper.push(CopperItem::Via {
+            protection,
             at: Frame::IDENTITY.point(at.0, at.1),
             diameter: size,
             drill,

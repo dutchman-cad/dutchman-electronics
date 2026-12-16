@@ -1414,6 +1414,7 @@ pub(crate) fn vias(
             of: DrillOf::Via,
         });
         items.push(CopperItem::Via {
+            protection: Default::default(),
             at,
             diameter,
             drill,

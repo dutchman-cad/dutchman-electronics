@@ -178,6 +178,7 @@ fn the_mask_is_the_outline_less_cutouts_openings_and_drills() {
                 mask_expansion: [None, None],
             },
             CopperItem::Via {
+                protection: Default::default(),
                 at: p(15.0, 5.0),
                 diameter: 1.0,
                 drill: 0.5,
@@ -342,6 +343,7 @@ fn a_via_is_a_tented_disc_on_both_faces() {
     // one-via's numbers: diameter 1, hole 0.5. Vias are drawn tented: the copper is the whole
     // disc, with no hole, and the mask lies over it.
     let via = CopperItem::Via {
+        protection: Default::default(),
         at: p(25.0, 15.0),
         diameter: 1.0,
         drill: 0.5,
@@ -752,6 +754,7 @@ fn silkscreen_is_cut_only_over_open_vias() {
             owner: None,
         };
         let via = CopperItem::Via {
+            protection: Default::default(),
             at: p(5.0, 0.0),
             diameter: 1.0,
             drill: 0.5,
@@ -832,6 +835,7 @@ fn a_tented_via_gets_no_mask_expansion() {
     // the mask has no opening and lies over the via's copper whole: 200.
     let mut b = board(
         vec![CopperItem::Via {
+            protection: Default::default(),
             at: p(5.0, 5.0),
             diameter: 1.0,
             drill: 0.5,
@@ -2124,6 +2128,7 @@ fn via_at(
 ) -> Board {
     let mut b = board(
         vec![CopperItem::Via {
+            protection: Default::default(),
             at: p(5.0, 5.0),
             diameter: 1.0,
             drill: 0.5,
@@ -4287,6 +4292,7 @@ fn exporting_winding_without_cloning_preserves_legacy_coordinates() {
 fn parallel_export_preserves_serial_values_and_order_including_arcs() {
     let board = board(
         vec![CopperItem::Via {
+            protection: Default::default(),
             at: p(10.0, 10.0),
             diameter: 0.7,
             drill: 0.3,
@@ -6467,6 +6473,7 @@ fn gerber_plated_slots_keep_their_lining_and_lose_all_ink() {
 #[test]
 fn gerber_tented_vias_have_the_via_bore_and_no_ink() {
     let list = gerber_drilled(vec![CopperItem::Via {
+        protection: Default::default(),
         at: p(10.0, 10.0),
         diameter: 0.4,
         drill: 0.4,
@@ -6499,6 +6506,7 @@ fn gerber_ink_left_beside_a_drill_stays_however_small() {
 #[test]
 fn gerber_vias_add_no_copper_the_layer_files_do_not_draw() {
     let list = gerber_drilled(vec![CopperItem::Via {
+        protection: Default::default(),
         at: p(15.0, 15.0),
         diameter: 0.4,
         drill: 0.4,
