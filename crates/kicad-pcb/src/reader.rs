@@ -666,6 +666,7 @@ impl Reader {
                             segments: vec![circle_segment(center, radius)],
                         },
                         holes: Vec::new(),
+                        net: None,
                     });
                 }
                 if !filled || width > 0.0 {
@@ -689,6 +690,7 @@ impl Reader {
                         layer,
                         contour: c,
                         holes: Vec::new(),
+                        net: None,
                     });
                 }
             }
@@ -1583,8 +1585,8 @@ impl Reader {
             Some("no") => Some(false),
             _ => None,
         };
-        let plugged = ["front", "back"]
-            .map(|side| flag(n.child("plugging").and_then(|p| p.child(side))));
+        let plugged =
+            ["front", "back"].map(|side| flag(n.child("plugging").and_then(|p| p.child(side))));
         if n.child("covering").is_some_and(|p| {
             ["front", "back"]
                 .iter()
@@ -1600,6 +1602,7 @@ impl Reader {
         };
         self.copper.push(CopperItem::Via {
             protection,
+            net: self.net_name(n),
             at: Frame::IDENTITY.point(at.0, at.1),
             diameter: size,
             drill,
@@ -1615,6 +1618,7 @@ impl Reader {
                 .add(Severity::Dropped, "keep-out zone(s) (they hold no copper)");
             return;
         }
+        let net = self.net_name(n);
         let mut filled = 0usize;
         for fp in n.children("filled_polygon") {
             let Some(layer_name) = fp
@@ -1670,6 +1674,7 @@ impl Reader {
                     layer,
                     contour: piece.outer,
                     holes: piece.holes,
+                    net: net.clone(),
                 });
             }
         }
@@ -2465,6 +2470,7 @@ impl Reader {
                 // hole's own.
                 let hole = hole.map(|h| h.turned(rotation_deg));
                 self.copper.push(CopperItem::PolygonPad {
+                    net: self.net_name(pad),
                     inner: inner.clone(),
                     bottom: bottom.map(place),
                     layer,
@@ -2479,6 +2485,7 @@ impl Reader {
                 continue;
             }
             self.copper.push(CopperItem::Pad {
+                net: self.net_name(pad),
                 inner: inner.clone(),
                 bottom: bottom.map(|b| (b.shape, b.size_x, b.size_y)),
                 layer,
@@ -3172,6 +3179,7 @@ pub fn read(
                         layer,
                         contour,
                         holes,
+                        ..
                     } if r.layers.get(*layer).is_some_and(|l| {
                         !matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
                     }) =>

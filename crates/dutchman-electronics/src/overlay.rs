@@ -1669,6 +1669,7 @@ fn overlays_with_system_fonts_and_budget(
                     layer,
                     contour: c,
                     holes: cuts,
+                    ..
                 } => {
                     if kicad {
                         arcs::filled_contour(c);
@@ -1700,6 +1701,7 @@ fn overlays_with_system_fonts_and_budget(
                 }
                 CopperItem::Via {
                     protection: _,
+                    net: _,
                     at,
                     diameter,
                     drill,

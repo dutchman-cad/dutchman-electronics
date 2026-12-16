@@ -57,6 +57,8 @@ dependencies = [
 name = "board-model"
 version = "0.4.0"
 dependencies = [
+ "geo",
+ "rstar",
  "serde",
 ]
 
@@ -210,6 +212,7 @@ name = "eagle-brd"
 version = "0.4.0"
 dependencies = [
  "board-model",
+ "geo",
  "quick-xml",
  "serde_json",
 ]

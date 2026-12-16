@@ -11,6 +11,8 @@
 //!
 //! All lengths are millimeters, all angles degrees, counter-clockwise, Y up.
 
+pub mod connectivity;
+
 mod english_list;
 pub use english_list::{english_list, Conjunction};
 
@@ -545,6 +547,7 @@ impl ViaProtection {
 }
 
 /// A piece of copper. `layer` is an index into [`Board::layers`].
+/// Every item keeps its net name when the file says; `None` means it does not.
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum CopperItem {
@@ -567,8 +570,12 @@ pub enum CopperItem {
     /// A via: a plated hole joining copper layers, with a ring of `diameter` around it.
     Via {
         /// Protection stated for this via; unknown properties remain `None`.
-        #[cfg_attr(feature = "serde", serde(skip_serializing_if = "ViaProtection::is_unknown"))]
+        #[cfg_attr(
+            feature = "serde",
+            serde(skip_serializing_if = "ViaProtection::is_unknown")
+        )]
         protection: ViaProtection,
+        net: Option<String>,
         at: Point,
         diameter: f64,
         drill: f64,
@@ -586,6 +593,7 @@ pub enum CopperItem {
         layers: Option<(usize, usize)>,
     },
     Pad {
+        net: Option<String>,
         /// Inner copper geometry by layer index, in board coordinates.
         /// An absent layer uses the front shape; drills remain attached to this pad.
         inner: Vec<(usize, Vec<Contour>)>,
@@ -621,6 +629,7 @@ pub enum CopperItem {
     /// coordinates that may overlap (an anchor plus drawn pieces). `at` is the pad's center: the
     /// hole, when there is one, is drilled there.
     PolygonPad {
+        net: Option<String>,
         /// Inner copper geometry by layer index, in board coordinates.
         /// An absent layer uses the front shape; drills remain attached to this pad.
         inner: Vec<(usize, Vec<Contour>)>,
@@ -650,12 +659,28 @@ pub enum CopperItem {
     },
     /// A filled copper area (a pour or polygon). Each hole is a closed contour inside `contour`,
     /// in any winding (clearances around other copper, thermal-relief gaps); the copper is the
-    /// outline minus the holes.
+    /// outline minus the holes. `net` is the name of the net the copper belongs to, when the file
+    /// says; `None` means the file does not say.
     Region {
         layer: usize,
         contour: Contour,
         holes: Vec<Contour>,
+        net: Option<String>,
     },
+}
+
+impl CopperItem {
+    /// The net named by the source file, when supplied.
+    pub fn net(&self) -> Option<&str> {
+        match self {
+            Self::Track { net, .. }
+            | Self::TrackArc { net, .. }
+            | Self::Via { net, .. }
+            | Self::Pad { net, .. }
+            | Self::PolygonPad { net, .. }
+            | Self::Region { net, .. } => net.as_deref(),
+        }
+    }
 }
 
 /// A line, arc or filled area drawn on a layer (copper or silkscreen), in board

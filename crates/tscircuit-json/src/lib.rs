@@ -28,6 +28,7 @@ mod alphabet;
 mod layer_list;
 mod loss;
 mod mapping;
+mod nets;
 
 /// The most elements one file may hold before it is refused as hostile.
 const MAX_ELEMENTS: usize = 2_000_000;
@@ -677,6 +678,7 @@ impl Reader {
             })
             .filter_map(|e| xy(e).map(key))
             .collect();
+        let pour_nets = nets::PourNets::new(elements);
         let mut reused_vias = 0usize;
         for e in elements {
             let Some(kind) = text(e, "type") else {
@@ -721,6 +723,7 @@ impl Reader {
                 ) {
                     (Some(at), Some(diameter), Some(drill)) => copper.push(CopperItem::Via {
                         protection: Default::default(),
+                        net: None,
                         at,
                         diameter,
                         drill,
@@ -787,6 +790,7 @@ impl Reader {
                                 layer,
                                 contour,
                                 holes,
+                                net: pour_nets.resolve(e, &mut self.notes),
                             })
                         }
                         _ => self.bad(kind),
@@ -1695,6 +1699,7 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
             _ => return None,
         };
         return Some(CopperItem::PolygonPad {
+            net: None,
             layer: multi,
             at: Point {
                 x: at.x + offset.0,
@@ -1768,6 +1773,7 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
     };
     if offset.0.abs() < 1e-9 && offset.1.abs() < 1e-9 {
         return Some(CopperItem::Pad {
+            net: None,
             layer: multi,
             at,
             shape: pad_shape,
@@ -1788,6 +1794,7 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
         y: at.y + offset.1,
     };
     Some(CopperItem::PolygonPad {
+        net: None,
         layer: multi,
         at: drill_at,
         shapes: vec![contour],
@@ -1915,6 +1922,7 @@ fn smt_pad(e: &Value, layer: Option<usize>) -> Option<(CopperItem, Option<Contou
         let mask = pad_mask(e, at, (0.0, 0.0), 0.0, 0.0);
         return Some((
             CopperItem::PolygonPad {
+                net: None,
                 layer,
                 at,
                 shapes: vec![polygon(&p)],
@@ -1958,6 +1966,7 @@ fn smt_pad(e: &Value, layer: Option<usize>) -> Option<(CopperItem, Option<Contou
     let mask = pad_mask(e, at, (size_x, size_y), rotation, corner);
     Some((
         CopperItem::Pad {
+            net: None,
             layer,
             at,
             shape,
@@ -1994,6 +2003,7 @@ fn traces(e: &Value, layer_of: &dyn Fn(Option<&str>) -> Option<usize>) -> Option
             Some("via") => {
                 vias.push(CopperItem::Via {
                     protection: Default::default(),
+                    net: None,
                     at,
                     diameter: length(p, "outer_diameter")
                         .or_else(|| length(p, "via_diameter"))

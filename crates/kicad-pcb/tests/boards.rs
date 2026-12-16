@@ -541,6 +541,7 @@ fn a_filled_zone_comes_as_copper_with_its_gap_around_the_via() {
                 layer,
                 contour,
                 holes,
+                ..
             } => Some((*layer, contour, holes)),
             _ => None,
         })
@@ -1502,4 +1503,41 @@ fn covering_is_reported_and_remains_unknown() {
         .any(|n| n.message.contains("via covering is not read")));
     assert!(out.board.copper.iter().all(|item| !matches!(item,
         CopperItem::Via { protection, .. } if protection.covered != [None; 2])));
+}
+
+#[test]
+fn a_zone_fill_carries_its_net() {
+    let o = board("k10-one-zone");
+    let nets: Vec<_> = o
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Region { net, .. } => Some(net.as_deref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(nets, vec![Some("GND")]);
+}
+
+#[test]
+fn tracks_arcs_pads_and_vias_keep_their_nets() {
+    let b = board("k10-one-track-arc-via").board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Track { net: Some(n), .. } if n == "SIG")));
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::TrackArc { net: Some(n), .. } if n == "SIG")));
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "GND")));
+    let b = board("k10-all-features").board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Pad { net: Some(n), .. } if n == "GND")));
 }

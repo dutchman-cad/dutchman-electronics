@@ -106,21 +106,12 @@ filtering or model substitution, coordinate origin, Altium version, and the exac
 option labels/values (or a screenshot) beside the export. Dialog labels can vary
 by version; we have not established an exhaustive option list from a recorded
 26.12.2 dialog. Keep drilled holes, slots, square holes, and cutouts; keep the same
-origin as the package and use the board's own bodies (`--bodies file`) when
-making the package. A standard replacement body is not an exporter reference.
+origin as the package and use the board's own bodies when making the package. A standard replacement body is not an exporter reference.
 Save the STEP under `crates/altium-pcbdoc/tests/boards/altium-step/` and document
 all expected numbers in its README.txt. Only export boards we made and released
 under CC0; never use customer or vendor samples.
 
-```sh
-python3 tools/layer-compare/layers.py crates/altium-pcbdoc/tests/boards/one-resistor.PcbDoc --mode body --ref-step crates/altium-pcbdoc/tests/boards/altium-step/one-resistor.step --package output/one-resistor
-```
-
-This checks both board faces' outline and opening boundaries, thickness, opening
-counts and centers/sizes, and component placements, rotations, and bounding boxes.
-It does not validate layers or certify the original board reader. See
-[the comparison tool](tools/layer-compare/README.md) for package-to-package checks,
-limits, named STEP assemblies, and `--dump-tree` inspection.
+We do not have a tool in this repository that compares the export with a package now. The earlier comparison tool was removed because it depended on OpenCascade and Shapely, which this project no longer uses. Independent STEP checks will return later using SolidCraft's own tools. The export and its README.txt numbers are still the reference to keep.
 
 ### Test boards for each reader
 

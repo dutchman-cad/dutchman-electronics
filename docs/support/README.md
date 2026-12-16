@@ -20,11 +20,12 @@ We use four labels in the tables:
 | Noted and left out | We leave this out and report it in the conversion notes. |
 | Not read | We do not retain this information. A separate note is not established for every field. |
 
+Our comparisons with vendor exports (KiCad, Altium, Gerber, Eagle, and tscircuit) were withdrawn, because the tool that ran them depended on OpenCascade and Shapely, which this project no longer uses. Independent checks will return later using SolidCraft's own tools. Rows that need them say "No measured bound now".
+
 We link each claim to its evidence. A test tolerance is a limit checked by a
 test, not a measured worst difference. “No measured worst difference” means we
 have no published maximum for that feature. We do not turn a drawing tolerance
-into a manufacturing accuracy claim. “As last measured” keeps a result tied to
-its recorded comparison; later work may not yet have a full comparison.
+into a manufacturing accuracy claim. “No measured bound now” means a comparison was withdrawn, or never made.
 
 For package options and conversion notes, see the
 [package description](../../README.md#module-interface). We show outer copper by

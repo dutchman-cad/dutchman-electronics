@@ -8,7 +8,7 @@ fn copper(layer: &Layer) -> bool {
     matches!(layer.kind, LayerKind::Copper | LayerKind::Plane)
 }
 
-fn outline(shape: PadShape, x: f64, y: f64, at: Point, turn: f64) -> Contour {
+pub(crate) fn outline(shape: PadShape, x: f64, y: f64, at: Point, turn: f64) -> Contour {
     let r = match shape {
         PadShape::Round | PadShape::Oval => x.min(y) / 2.0,
         PadShape::Rectangle => 0.0,
@@ -78,61 +78,66 @@ pub fn map_pad_roles(
     let mut result = Vec::new();
     let mut changed = 0usize;
     for item in std::mem::take(items) {
-        let (layer, at, front, back, inner, hole, plated, owner, tented, expansion) = match &item {
-            CopperItem::Pad {
-                layer,
-                at,
-                shape,
-                size_x,
-                size_y,
-                rotation_deg,
-                bottom,
-                inner,
-                hole,
-                plated,
-                owner,
-                tented,
-                mask_expansion,
-            } => (
-                *layer,
-                *at,
-                vec![outline(*shape, *size_x, *size_y, *at, *rotation_deg)],
-                bottom.map(|(s, x, y)| vec![outline(s, x, y, *at, *rotation_deg)]),
-                inner,
-                hole.map(|h| h.turned(*rotation_deg)),
-                *plated,
-                owner,
-                *tented,
-                *mask_expansion,
-            ),
-            CopperItem::PolygonPad {
-                layer,
-                at,
-                shapes,
-                bottom,
-                inner,
-                hole,
-                plated,
-                owner,
-                tented,
-                mask_expansion,
-            } => (
-                *layer,
-                *at,
-                shapes.clone(),
-                bottom.clone(),
-                inner,
-                *hole,
-                *plated,
-                owner,
-                *tented,
-                *mask_expansion,
-            ),
-            _ => {
-                result.push(item);
-                continue;
-            }
-        };
+        let (layer, at, front, back, inner, hole, plated, owner, tented, expansion, net) =
+            match &item {
+                CopperItem::Pad {
+                    net,
+                    layer,
+                    at,
+                    shape,
+                    size_x,
+                    size_y,
+                    rotation_deg,
+                    bottom,
+                    inner,
+                    hole,
+                    plated,
+                    owner,
+                    tented,
+                    mask_expansion,
+                } => (
+                    *layer,
+                    *at,
+                    vec![outline(*shape, *size_x, *size_y, *at, *rotation_deg)],
+                    bottom.map(|(s, x, y)| vec![outline(s, x, y, *at, *rotation_deg)]),
+                    inner,
+                    hole.map(|h| h.turned(*rotation_deg)),
+                    *plated,
+                    owner,
+                    *tented,
+                    *mask_expansion,
+                    net,
+                ),
+                CopperItem::PolygonPad {
+                    net,
+                    layer,
+                    at,
+                    shapes,
+                    bottom,
+                    inner,
+                    hole,
+                    plated,
+                    owner,
+                    tented,
+                    mask_expansion,
+                } => (
+                    *layer,
+                    *at,
+                    shapes.clone(),
+                    bottom.clone(),
+                    inner,
+                    *hole,
+                    *plated,
+                    owner,
+                    *tented,
+                    *mask_expansion,
+                    net,
+                ),
+                _ => {
+                    result.push(item);
+                    continue;
+                }
+            };
         let source = original.get(layer).or_else(|| layers.get(layer));
         let all = original
             .get(layer)
@@ -193,6 +198,7 @@ pub fn map_pad_roles(
                             (*shape, *size_x, *size_y)
                         };
                         result.push(CopperItem::Pad {
+                            net: net.clone(),
                             layer: index,
                             at,
                             shape,
@@ -211,6 +217,7 @@ pub fn map_pad_roles(
                     }
                 }
                 result.push(CopperItem::PolygonPad {
+                    net: net.clone(),
                     layer: index,
                     at,
                     shapes: shapes.clone(),
@@ -241,6 +248,7 @@ pub fn map_pad_roles(
         }
         if let Some(hole) = hole {
             result.push(CopperItem::PolygonPad {
+                net: net.clone(),
                 layer,
                 at,
                 shapes: vec![],
@@ -281,6 +289,7 @@ mod tests {
         layers[0].kind = LayerKind::Other;
         layers[0].side = None;
         let mut items = vec![CopperItem::Pad {
+            net: Some("GND".into()),
             layer: 1,
             at: Point::default(),
             shape: PadShape::Rectangle,
@@ -298,6 +307,7 @@ mod tests {
         let mut graphics = vec![];
         let mut notes = vec![];
         map_pad_roles(&mut items, &mut graphics, &original, &layers, &mut notes).unwrap();
+        assert_eq!(items.first().and_then(CopperItem::net), Some("GND"));
         assert!(
             matches!(items.as_slice(),[CopperItem::PolygonPad { hole: Some(_), plated: true, shapes, .. }] if shapes.is_empty())
         );

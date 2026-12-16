@@ -1,6 +1,7 @@
 # Eagle / Fusion Electronics support
 
 We read UTF-8 Eagle XML boards (versions 6–9), not binary pre-6 boards.
+Our CAM cross-check of the reader against published Gerbers was withdrawn, because the tool that ran it depended on OpenCascade and Shapely, which this project no longer uses. Independent checks will return later using SolidCraft's own tools. We have no measured bound for any Eagle feature now.
 We retain straight and circular Dimension wires as closed outlines, enclosed
 cutouts, copper layer names, and order from the layer setup, and design-rule stack thickness.
 Missing thickness uses 1.6 mm with an Info note.
@@ -23,8 +24,9 @@ signal polygons because the files save boundaries rather than computed pours.
 We count omitted pours by layer and wires or SMDs outside the active stack.
 We cut plated through-pad drills and round vias at their saved layer spans,
 including blind spans. We cut unplated board and placed-package holes. Missing
-via diameters, and saved diameters smaller than the rule ring, use a counted
-approximation from saved outer-annulus rules;
+via diameters use a counted approximation from saved annulus rules. Saved
+diameters are kept for boards from Fusion (Eagle 9.7 on); older boards raise
+them to the rule ring, as Eagle does;
 unavailable rules or invalid spans cause a counted omission. Part bodies, unsupported noncopper library
 graphics, and other unsupported content receive Dropped notes. Open or degenerate outline chains are also noted.
 Separate panel contours are noted; we currently keep the largest contour.
@@ -78,6 +80,7 @@ unresolved copper pours or turn documentation holes into physical drills.
 
 | Saved content | Support |
 |---|---|
+| Copper net names | Read | Signal wires and vias keep their signal name; element pads take their net from contact references. Pads without a contact reference remain unspecified. |
 | 3D package links | We match element package3d_urn to saved records by urn and count cloud-only links, missing records, and unused records. No model is fetched or resolved. |
 
 We completed steps 1–9 for the tested XML boards, with the limitations on this
@@ -87,6 +90,4 @@ recognized placed pads/package under the command's default `--bodies standard`.
 Cloud bodies, binary boards, and Fusion-specific exports remain unsupported or
 untested; completing the plan does not establish their support.
 
-The [CAM cross-check status](../eagle/crosscheck.md) records the blocked reference
-inventory and incomplete comparison work. We have no new measured bounds from
-those references; the unmeasured qualifications above still apply.
+The [CAM cross-check status](../eagle/crosscheck.md) says what the withdrawn comparison covered and what we know from reading the files. The unmeasured qualifications above still apply.

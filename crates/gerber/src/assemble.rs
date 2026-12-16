@@ -449,7 +449,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         );
     }
 
-    // Net names the copper files carry: connectivity the board model has no place for.
+    // Report the explicit net names retained on copper geometry.
     let nets: BTreeSet<&str> = by_role
         .values()
         .filter(|(role, _, _)| matches!(role, Role::Copper { .. }))
@@ -459,8 +459,8 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         notes.add(
             Severity::Info,
             format!(
-                "{} net name(s) on the copper layers (.N attributes) are not kept: the copper \
-                 is read as shapes, without which net each belongs to",
+                "{} net name(s) on the copper layers (.N attributes): one net per copper area or pad is kept \
+                 from draws, flashes, and regions; missing, N/C, or multiple names are unspecified",
                 nets.len()
             ),
         );
@@ -772,10 +772,12 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                     continue;
                 };
                 for a in areas {
+                    let net = region_net(&a, objects);
                     board.copper.push(CopperItem::Region {
                         layer,
                         contour: a.outer,
                         holes: a.holes,
+                        net,
                     });
                 }
                 board.copper.extend(pads.into_values());
@@ -835,6 +837,63 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         &mut notes,
     );
 
+    let mut net_checks = 0usize;
+    let mut net_limit = false;
+    for item in &mut board.copper {
+        let (at, net) = match item {
+            CopperItem::Via { at, net, .. } => (at, net),
+            CopperItem::PolygonPad {
+                at,
+                net,
+                shapes,
+                hole: Some(_),
+                ..
+            } if shapes.is_empty() => (at, net),
+            _ => continue,
+        };
+        if net.is_some() {
+            continue;
+        }
+        let mut found = None;
+        let mut ambiguous = false;
+        for (role, _, file) in by_role.values() {
+            if !matches!(role, Role::Copper { .. }) {
+                continue;
+            }
+            for object in file.objects.iter().filter(|o| o.dark && o.path.is_none()) {
+                net_checks = net_checks.saturating_add(1);
+                if net_checks > MAX_OVERLAP_CHECKS {
+                    net_limit = true;
+                    ambiguous = true;
+                    break;
+                }
+                if object
+                    .areas
+                    .iter()
+                    .any(|a| shape::FlattenedArea::new(&Area::solid(a.outer.clone())).touches(*at))
+                {
+                    match (found, object.net.as_deref()) {
+                        (None, Some(n)) => found = Some(n),
+                        (Some(a), Some(b)) if a == b => (),
+                        _ => ambiguous = true,
+                    }
+                }
+            }
+            if net_limit {
+                break;
+            }
+        }
+        if !ambiguous {
+            *net = found.map(str::to_string);
+        }
+        if net_limit {
+            break;
+        }
+    }
+    if net_limit {
+        notes.add(Severity::Dropped, "drill net matching exceeded its comparison limit; remaining drill net names left unspecified".into());
+    }
+
     let read_names: Vec<String> = by_role
         .values()
         .map(|(_, n, _)| n.to_string())
@@ -854,6 +913,30 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
 
 fn stem(name: &str) -> String {
     name.rsplit_once('.').map_or(name, |(s, _)| s).to_string()
+}
+
+/// The one net named by dark objects contributing a corner to this copper area.
+/// Missing names or contributions from different nets leave it unspecified.
+fn region_net(area: &Area, objects: &[Object]) -> Option<String> {
+    let area = shape::FlattenedArea::new(area);
+    let mut found: Option<&str> = None;
+    for o in objects.iter().filter(|o| o.dark) {
+        let touches = o.areas.iter().any(|a| {
+            a.outer
+                .segments
+                .iter()
+                .any(|s| area.touches(shape::ends(s).0))
+        });
+        if !touches {
+            continue;
+        }
+        let net = o.net.as_deref()?;
+        match found {
+            Some(n) if n != net => return None,
+            _ => found = Some(net),
+        }
+    }
+    found.map(str::to_string)
 }
 
 /// The areas of a layer: its image (dark objects less the clear ones after them) when
@@ -1341,6 +1424,7 @@ fn holes(
                 // acquire an opening that the mask image never drew.
                 board.copper.push(CopperItem::Via {
                     protection: Default::default(),
+                    net: None,
                     at,
                     diameter: h.diameter,
                     drill: h.diameter,
@@ -1350,6 +1434,7 @@ fn holes(
                 });
             } else {
                 board.copper.push(CopperItem::PolygonPad {
+                    net: None,
                     inner: Vec::new(),
                     layer: drills_layer,
                     at,
@@ -1563,11 +1648,54 @@ mod crosscheck_tests {
     use super::*;
 
     #[test]
+    fn region_net_keeps_edge_corners_and_excludes_holes_and_distant_corners() {
+        // Original hand-written CC0 geometry: a 10 mm square centered at (0, 0),
+        // with a 2 mm square hole centered at (0, 0).
+        let area = Area {
+            outer: shape::rectangle(shape::pt(0.0, 0.0), 10.0, 10.0),
+            holes: vec![shape::rectangle(shape::pt(0.0, 0.0), 2.0, 2.0)],
+        };
+        // As the reader stores a region: the same contour as its path and its area.
+        let region = |corner: Point, net: &str| {
+            let contour = Contour {
+                segments: vec![Segment::Line {
+                    from: corner,
+                    to: shape::pt(corner.x + 1.0, corner.y),
+                }],
+            };
+            Object {
+                dark: true,
+                areas: vec![Area::solid(contour.clone())],
+                path: Some(Path::Region(contour)),
+                net: Some(net.into()),
+            }
+        };
+        let excluded = [
+            region(shape::pt(0.0, 0.0), "HOLE"),
+            region(shape::pt(100.0, 0.0), "DISTANT"),
+            region(shape::pt(5.0 + 2e-6, 0.0), "OUTSIDE"),
+        ];
+        assert_eq!(region_net(&area, &excluded), None);
+        for corner in [
+            shape::pt(5.0, 0.0),
+            shape::pt(5.0 + 0.5e-6, 0.0),
+            shape::pt(1.0, 0.0),
+        ] {
+            let mut objects = excluded.to_vec();
+            objects.push(region(corner, "GND"));
+            assert_eq!(region_net(&area, &objects).as_deref(), Some("GND"));
+            objects.push(region(shape::pt(3.0, 0.0), "OTHER"));
+            assert_eq!(region_net(&area, &objects), None);
+        }
+    }
+
+    #[test]
     fn oversized_union_keeps_exact_areas_for_the_writer_budget() {
         let objects = vec![
             Object {
                 dark: true,
                 path: None,
+                net: None,
                 areas: vec![Area::solid(shape::circle(Point::default(), 1_000_000.0))],
             };
             1001
@@ -1585,6 +1713,7 @@ mod crosscheck_tests {
             .map(|i| Object {
                 dark: true,
                 path: None,
+                net: None,
                 areas: vec![Area::solid(shape::stadium(
                     Point {
                         x: f64::from(i) * 0.01,

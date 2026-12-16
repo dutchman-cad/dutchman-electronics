@@ -4,6 +4,7 @@ mod copper;
 mod layers;
 mod mapping;
 mod mask;
+mod pour;
 mod silk;
 use quick_xml::{events::Event, Reader};
 use std::collections::{BTreeMap, BTreeSet};
@@ -310,6 +311,7 @@ fn read_with_map(
                     if !matches!(v.split('.').next(), Some("6" | "7" | "8" | "9")) {
                         return Err(ReadError::NotYet(format!("Eagle version {v}")));
                     }
+                    saved_copper.keeps_saved_rings = copper::keeps_saved_rings(v);
                 }
                 let parent = path.last().map(String::as_str);
                 if name == "board" && path == ["eagle", "drawing"] {
@@ -333,13 +335,23 @@ fn read_with_map(
                     let key = get("name")?;
                     if matches!(
                         key,
-                        "mtCopper"
+                        "mdWireWire"
+                            | "mdWirePad"
+                            | "mdWireVia"
+                            | "mdPadPad"
+                            | "mdPadVia"
+                            | "mdViaVia"
+                            | "mdCopperDimension"
+                            | "mtCopper"
                             | "mtIsolate"
                             | "layerSetup"
                             | "psElongationLong"
                             | "rvViaOuter"
                             | "rlMinViaOuter"
                             | "rlMaxViaOuter"
+                            | "rvViaInner"
+                            | "rlMinViaInner"
+                            | "rlMaxViaInner"
                             | "mvStopFrame"
                             | "mlMinStopFrame"
                             | "mlMaxStopFrame"

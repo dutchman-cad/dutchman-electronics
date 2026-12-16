@@ -42,6 +42,7 @@ fn vias(out: &ReadOutcome) -> Vec<Via> {
         .filter_map(|c| match c {
             CopperItem::Via {
                 protection: _,
+                net: _,
                 at,
                 diameter,
                 drill,

@@ -66,7 +66,7 @@ We observed these colors from kicad-cli 10.0.8 STEP exports of our own 50 x 40 m
 - Pads (`--include-pads`): the STEP carries NO color for the pads or for any copper finish; ENIG, HAL, OSP, and the rest all give the same uncolored shape. A reader must pick the copper/finish color itself.
 - Board body: with `--include-soldermask --include-silkscreen --include-pads` the body is the substrate color #adb393 (0.680, 0.701, 0.575) whatever the mask is. Without those flags the body itself takes the mask color (Green -> #476f5e; unset -> #507c69).
 - Mask and silk layers are surfaces (faces), not solids, named `<board>_soldermask` (two: front and back), `<board>_silkscreen` (two) and `<board>_pad`; front and back carry the same color.
-- Raw numbers: the hex above are the file's `COLOUR_RGB` values times 255 (the values read through OpenCascade's sRGB accessor equal the numbers in the file text; e.g. the board body 0.679975718802, 0.701410709185, 0.574871009914).
+- Raw numbers: the hex above are the file's `COLOUR_RGB` values times 255 (for example the board body 0.679975718802, 0.701410709185, 0.574871009914).
 
 ## Our rendering choices
 

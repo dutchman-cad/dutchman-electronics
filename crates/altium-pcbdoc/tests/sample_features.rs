@@ -386,6 +386,7 @@ fn a_region_keeps_its_half_circles() -> Result<(), Box<dyn std::error::Error>> {
                 layer,
                 contour,
                 holes,
+                ..
             } => Some((layer, contour, holes)),
             _ => None,
         })

@@ -1,4 +1,4 @@
-use board_model::{Detection, InputFormat, LayerKind, Segment};
+use board_model::{CopperItem, Detection, InputFormat, LayerKind, Segment};
 use ipc2581::Ipc2581;
 #[test]
 fn exports() {
@@ -1211,4 +1211,44 @@ fn via_protection_is_unknown_in_export() {
         assert!((**drill - 0.3).abs() < 0.001);
         assert_eq!(**protection, board_model::ViaProtection::default());
     }
+}
+
+#[test]
+fn the_zone_region_carries_the_net_of_its_set() {
+    let b = Ipc2581
+        .read(include_bytes!("boards/k10-one-zone.xml"))
+        .unwrap()
+        .board;
+    let nets: Vec<_> = b
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            board_model::CopperItem::Region { net, .. } => Some(net.as_deref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(nets, vec![Some("GND")]);
+}
+
+#[test]
+fn tracks_pads_and_vias_keep_their_set_net() {
+    let b = Ipc2581
+        .read(include_bytes!("boards/k10-one-track-arc-via.xml"))
+        .unwrap()
+        .board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Track { net: Some(n), .. } if n == "SIG")));
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "GND")));
+    // The saved resistor has unassigned pads; add an explicit Set net in memory.
+    let xml = include_str!("boards/k10-one-resistor.xml").replace("<Set>", "<Set net=\"SIG\">");
+    let b = Ipc2581.read(xml.as_bytes()).unwrap().board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Pad { net: Some(n), .. } if n == "SIG")));
 }

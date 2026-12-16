@@ -6,7 +6,32 @@ on:
   # Runs the Windows and macOS jobs on a branch before it merges.
   workflow_dispatch:
 
+concurrency:
+  # Every commit on main finishes its run, so each has its own group (a shared one keeps only one
+  # waiting run). Elsewhere a newer push cancels the older run.
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
+  # Pull requests run the Linux checks. Everything runs on main, and on a pull request that
+  # touches platform code or carries the full-ci label. If this job fails, everything runs.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -m unittest discover -s scripts/tests -p test_ci_scope.py
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: python3 scripts/ci-scope.py | tee -a "$GITHUB_OUTPUT"
+
   test:
     runs-on: ${{ (vars.FLYER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","flyer-de"]') || 'ubuntu-24.04' }}
     steps:
@@ -29,7 +54,7 @@ jobs:
       - run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: fixtures/eagle/fetch.sh "$RUNNER_TEMP/eagle-boards"
-      - run: cargo test --workspace
+      - run: cargo test --workspace --no-fail-fast
         env:
           DUTCHMAN_EAGLE_BOARDS: ${{ runner.temp }}/eagle-boards
 
@@ -46,86 +71,12 @@ jobs:
       - run: python3 -m unittest discover -s tools/manifest-schema -p 'test_*.py' -v
       - run: cargo build -p dutchman-electronics
       - run: python3 tools/manifest-schema/check.py target/debug/dutchman-electronics
-      - run: python3 -m unittest discover -s tools/layer-compare -p 'test_*.py' -v
 
-  kicad-layers:
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: cargo build --release -p dutchman-electronics
-      - run: python3 -m pip install cadquery-ocp==8.0.1.1.0 'shapely>=2,<3' numpy
-      - name: Prepare KiCad command-line exporter
-        run: |
-          mkdir -p kicad-results/bin
-          cat > kicad-results/bin/kicad-cli <<'SH'
-          #!/usr/bin/env bash
-          exec docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
-            -v "$PWD:$PWD" -w "$PWD" kicad/kicad:10.0.8 kicad-cli "$@"
-          SH
-          chmod +x kicad-results/bin/kicad-cli
-      - name: Compare every CC0 KiCad fixture
-        run: python3 tools/layer-compare/kicad_layers.py target/release/dutchman-electronics --kicad-cli "$PWD/kicad-results/bin/kicad-cli" --output kicad-results
-      - name: Publish comparison table
-        if: always()
-        run: |
-          if [ -f kicad-results/results.md ]; then
-            cat kicad-results/results.md >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: kicad-layers
-          path: kicad-results
-          if-no-files-found: warn
-
-  altium-bodies:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: cargo build --release -p dutchman-electronics
-      - run: python3 -m pip install cadquery-ocp==8.0.1.1.0 'shapely>=2,<3' numpy
-      - run: python3 -m unittest discover -s tools/layer-compare -p 'test_*.py' -v
-      - run: cargo test -p dutchman-electronics --example altium-via-drills
-      - run: cargo build --release -p dutchman-electronics --example altium-via-drills
-      - name: Measure Altium board and component bodies
-        run: python3 tools/layer-compare/altium_bodies.py target/release/dutchman-electronics --output altium-body-results --via-metadata target/release/examples/altium-via-drills
-      - name: Check STEP validity across all CC0 fixtures and body/mask modes
-        run: python3 tools/layer-compare/validity_campaign.py target/release/dutchman-electronics --output step-validity
-      - name: Publish comparison table
-        if: always()
-        run: |
-          if [ -f altium-body-results/results.md ]; then
-            cat altium-body-results/results.md >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: altium-bodies
-          path: altium-body-results
-          if-no-files-found: warn
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: step-validity
-          path: step-validity/validity.json
-          if-no-files-found: warn
 
   # Altium runs on Windows, so the reader must work there too.
   test-windows:
-    # On main (or run by hand): hosted Windows and macOS runners are slow, so pull requests test on Linux.
-    if: github.event_name != 'pull_request'
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.full != 'false' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -134,12 +85,12 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo test --workspace --no-fail-fast
 
   # Board files live anywhere, so the reader must work on macOS too.
   test-macos:
-    # On main (or run by hand): hosted Windows and macOS runners are slow, so pull requests test on Linux.
-    if: github.event_name != 'pull_request'
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.full != 'false' }}
     runs-on: macos-latest
     env:
       ALTIUM_DUMP_DIR: ${{ github.workspace }}/altium-manifests
@@ -150,7 +101,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo test --workspace --no-fail-fast
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
@@ -162,6 +113,8 @@ jobs:
   # most people have, and the newest one) and cadmpeg. Every test board is opened: the Altium
   # ones, the KiCad CC0 ones and the open-hardware KiCad boards by others.
   board-step-readers:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.full != 'false' }}
     runs-on: ${{ (vars.FLYER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","flyer-de"]') || 'ubuntu-24.04' }}
     env:
       SOLIDCRAFT_VERSIONS: "0.46.2 0.47.0"

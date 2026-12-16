@@ -640,12 +640,12 @@ fn via_pads_are_counted_not_drawn_without_drills() {
 #[test]
 fn net_names_follow_the_feature_position() {
     let (job, mut t) = copper_job(&format!(
-        "{SYMBOLS}P 1 1 3 P 0 8 0.0 ;0=1\nL 1 2 3 4 0 P 0\nL 1 2 3 4 0 P 0\n"
+        "{SYMBOLS}P 1 1 3 P 0 8 0.0 ;0=0\nL 1 2 3 4 0 P 0\nL 1 2 3 4 0 P 0\n"
     ));
     t.0.insert(
         "steps/pcb/eda/data".into(),
         b"HDR x\nUNITS=MM\nLYR b.cu drill f.cu\n#NET 0\nNET $NONE$ \nSNT TRC\nFID C 2 2\n\
-#NET 1\nNET SIG \nSNT TRC\nFID C 2 1\nFID C 0 1\nFID H 1 0\nNET GND \nSNT TRC\nFID C 0 0\n"
+#NET 1\nNET SIG \nSNT TRC\nFID C 2 0\nFID C 2 1\nFID C 0 1\nFID H 1 0\nNET GND \nSNT TRC\nFID C 0 0\n"
             .to_vec(),
     );
     let out = job.read(&t).expect("reads");
@@ -659,6 +659,11 @@ fn net_names_follow_the_feature_position() {
         })
         .collect();
     assert_eq!(nets, [Some("SIG".to_string()), None]);
+    assert!(out
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Pad { net: Some(n), .. } if n == "SIG")));
     // Part ownership now uses eda/data too; malformed text is refused.
     t.0.insert("steps/pcb/eda/data".into(), vec![b'x'; 5000]);
     assert!(job.read(&t).is_err());

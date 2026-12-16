@@ -17,8 +17,8 @@
 crates/gerber/tests/boards/** -text
 # Fusion Electronics test boards: exports kept byte for byte.
 crates/eagle-brd/tests/boards/fusion/** -text
-
-# Original manufacturing exports kept byte for byte.
-crates/ipc2581/tests/boards/*.xml -text
+# IPC-2581 test boards: tests edit their text, so keep the exporter's line endings.
+crates/ipc2581/tests/boards/** -text
+# ODB++ test exports: kept byte for byte.
 crates/odbpp/tests/boards/** -text
 *.tgz binary

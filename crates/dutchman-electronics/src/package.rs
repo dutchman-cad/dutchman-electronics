@@ -1071,6 +1071,8 @@ fn build_outcome_selected(
         without_bodies(&mut outcome);
     }
     crate::linked::embed_scales(&mut outcome);
+    let (connectivity, connectivity_notes) = board_model::connectivity::check(&outcome.board);
+    outcome.notes.extend(connectivity_notes);
     let board = outcome.board;
     // When there is no outline to make a board from, the reader's own words say why (an older
     // KiCad file, an outline that does not close), so the first Dropped note comes with the
@@ -1237,6 +1239,18 @@ fn build_outcome_selected(
             "ok": true,
             "name": name,
             "units": "mm",
+            "connectivity": {
+                "complete": connectivity.complete,
+                "nets": connectivity.nets.iter().map(|(net, islands)| {
+                    json!({"net": net, "islands": islands})
+                }).collect::<Vec<_>>(),
+                "isolated": connectivity.isolated.iter().map(|(net, areas)| {
+                    json!({"net": net, "areas": areas})
+                }).collect::<Vec<_>>(),
+                "shorts": connectivity.shorts,
+            },
+            "nets": board.copper.iter().filter_map(board_model::CopperItem::net)
+                .collect::<std::collections::BTreeSet<_>>(),
             "variants": board.variants.iter().map(|v| &v.name).collect::<Vec<_>>(),
             "source": { "format": format.id(), "format_name": format.name() },
         });
@@ -1448,8 +1462,7 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
     if board.copper.iter().any(|item| {
         matches!(item, CopperItem::Via { protection, .. }
             if protection.capped == Some(true) || protection.plugged.contains(&Some(true)))
-    })
-    {
+    }) {
         notes.push(json!({
             "severity": "Info",
             "message": "via caps and plugs are not modeled in the Plating part"
@@ -4319,6 +4332,7 @@ mod tests {
             crate::overlay::Copper::Outer,
         )
         .unwrap();
+        assert!(package.manifest["nets"].is_array());
         let plating = &package
             .files
             .iter()
@@ -4484,6 +4498,10 @@ mod tests {
             crate::overlay::Copper::Outer,
         )
         .unwrap();
+        assert_eq!(package.manifest["connectivity"]["complete"], true);
+        assert_eq!(package.manifest["connectivity"]["nets"], json!([]));
+        assert_eq!(package.manifest["connectivity"]["isolated"], json!([]));
+        assert_eq!(package.manifest["connectivity"]["shorts"], json!([]));
         let notes = package.manifest["notes"].as_array().unwrap();
         assert!(notes.iter().any(|n| {
             n["severity"] == "Info"
@@ -4501,6 +4519,7 @@ mod tests {
         use board_model::{Board, CopperItem, Outline};
         let via = |x: f64| CopperItem::Via {
             protection: Default::default(),
+            net: None,
             at: Point { x, y: 5.0 },
             diameter: 1.8,
             drill: 1.0,
@@ -4536,6 +4555,7 @@ mod tests {
     fn small_merged_drills_and_other_holes_keep_their_plating() {
         let via = |x, drill| CopperItem::Via {
             protection: Default::default(),
+            net: None,
             at: Point { x, y: 5.0 },
             diameter: 1.8,
             drill,
@@ -4593,6 +4613,7 @@ mod tests {
         use board_model::{Board, CopperItem};
         let via = |drill| CopperItem::Via {
             protection: Default::default(),
+            net: None,
             at: Point { x: 1.0, y: 1.0 },
             diameter: 1.0,
             drill,
@@ -4641,6 +4662,7 @@ mod tests {
         use board_model::{Board, CopperItem, Outline};
         let via = |x: f64, y: f64| CopperItem::Via {
             protection: Default::default(),
+            net: None,
             at: Point { x, y },
             diameter: 1.0,
             drill: 0.5,
@@ -4952,6 +4974,7 @@ mod tests {
     /// A rectangular SMD pad owned by a part, at a board position.
     fn smd_pad(owner: &str, x: f64, y: f64) -> CopperItem {
         CopperItem::Pad {
+            net: None,
             inner: Vec::new(),
             bottom: None,
             layer: 0,

@@ -36,6 +36,7 @@ const MUST_PASS: &[&str] = &[
     "track lengths",
     "track widths",
     "vias",
+    "via diameter",
     "part count",
     "parts",
     "part values",
@@ -48,7 +49,8 @@ const MUST_PASS: &[&str] = &[
     "pad sizes and shapes",
     "pad sides",
     "unplated holes",
-    "polygon pours noted",
+    "polygons",
+    "pour net names",
     "polygon boundary export",
     "via count",
     "hole counts",
@@ -195,8 +197,12 @@ fn layer_name(r: &ReadOutcome, i: usize) -> String {
 
 fn net_of(item: &CopperItem) -> Option<&String> {
     match item {
-        CopperItem::Track { net, .. } | CopperItem::TrackArc { net, .. } => net.as_ref(),
-        _ => None,
+        CopperItem::Track { net, .. }
+        | CopperItem::TrackArc { net, .. }
+        | CopperItem::Via { net, .. }
+        | CopperItem::Pad { net, .. }
+        | CopperItem::PolygonPad { net, .. }
+        | CopperItem::Region { net, .. } => net.as_ref(),
     }
 }
 
@@ -314,15 +320,6 @@ fn elements(brd: &str) -> Vec<Element> {
         .collect()
 }
 
-/// Layer number to name, from the exported layer table.
-fn layer_names(brd: &str) -> BTreeMap<String, String> {
-    brd.lines()
-        .map(str::trim)
-        .filter(|l| l.starts_with("<layer "))
-        .filter_map(|l| Some((attr(l, "number")?.to_string(), attr(l, "name")?.to_string())))
-        .collect()
-}
-
 /// A package-local point on the board: turned by the part's angle, then mirrored left to right
 /// for a bottom-side part, then moved to the part's origin.
 fn place(el: &Element, x: f64, y: f64) -> (f64, f64) {
@@ -382,24 +379,13 @@ fn same(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-6
 }
 
-/// Pour counts the reader reports in its notes, by layer number.
-fn noted_pours(r: &ReadOutcome) -> BTreeMap<String, usize> {
-    const MARK: &str = " unresolved polygon pours on layer ";
-    let mut out = BTreeMap::new();
-    for n in &r.notes {
-        let Some(at) = n.message.find(MARK) else {
-            continue;
-        };
-        let count = n.message.get(..at).and_then(|c| c.parse::<usize>().ok());
-        let layer = n
-            .message
-            .get(at + MARK.len()..)
-            .and_then(|l| l.split(':').next());
-        if let (Some(count), Some(layer)) = (count, layer) {
-            *out.entry(layer.to_string()).or_default() += count;
-        }
-    }
-    out
+/// The saved layer names, by layer number.
+fn layer_names(brd: &str) -> BTreeMap<String, String> {
+    brd.lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("<layer "))
+        .filter_map(|l| Some((attr(l, "number")?.to_string(), attr(l, "name")?.to_string())))
+        .collect()
 }
 
 /// Export evidence only: these fixtures script axis-aligned rectangles. The saved
@@ -649,8 +635,7 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
 
     // Nets (named by the copper that carries them).
     let nets: Vec<&String> = board.copper.iter().filter_map(net_of).collect();
-    // A net that only a polygon pour carries has no copper item to name it: the model's
-    // Region holds no net.
+    // Computed regions retain names of nets carried only by pours.
     let pour_nets: Vec<&str> = list(e, &["polygons", "list"])
         .iter()
         .filter_map(|p| p.get("net").and_then(Value::as_str))
@@ -658,17 +643,7 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
     for n in list(e, &["nets", "names"]) {
         let name = n.as_str().unwrap_or("");
         if pour_nets.contains(&name) {
-            s.add("pour net names", false);
-        } else if list(e, &["vias", "list"])
-            .iter()
-            .any(|v| v.get("net").and_then(Value::as_str) == Some(name))
-            && !nets.iter().any(|x| x.as_str() == name)
-        {
-            s.add("via-only net names", false);
-            assert!(r
-                .notes
-                .iter()
-                .any(|n| n.message.contains("via net names not retained")));
+            s.add("pour net names", nets.iter().any(|x| x.as_str() == name));
         } else {
             s.add("nets", nets.iter().any(|x| x.as_str() == name));
         }
@@ -771,11 +746,18 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
             _ => false,
         });
         s.add("vias", hit);
+        // A via without a saved diameter expects the ring that Fusion's Gerbers hold.
+        let want = v
+            .get("diameter")
+            .and_then(Value::as_f64)
+            .unwrap_or_else(|| {
+                v.pointer("/ring_diameter_in_fusion_gerbers/Top")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(f64::NAN)
+            });
         let ring = board.copper.iter().any(|c| match c {
             CopperItem::Via { at, diameter, .. } => {
-                close(at.x, f(v, "x"))
-                    && close(at.y, f(v, "y"))
-                    && close(*diameter, f(v, "diameter"))
+                close(at.x, f(v, "x")) && close(at.y, f(v, "y")) && close(*diameter, want)
             }
             _ => false,
         });
@@ -845,23 +827,7 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
         }
     }
 
-    // Polygon pours: the reader counts each one it leaves out in a note, since the saved
-    // boundary is not the computed fill.
-    let names = layer_names(brd);
-    let noted = noted_pours(r);
-    if let Some(Value::Object(map)) = e.get("polygons").and_then(|p| p.get("count_by_layer")) {
-        for (layer, n) in map {
-            let want = n.as_u64().unwrap_or(0) as usize;
-            let got = names
-                .iter()
-                .filter(|(_, name)| *name == layer)
-                .filter_map(|(id, _)| noted.get(id))
-                .sum::<usize>();
-            s.add_many("polygon pours noted", got.min(want), want);
-        }
-    }
-
-    // Saved boundaries are measured separately from unresolved copper fill.
+    // Saved boundaries remain an independent check of the export edge rule.
     for polygon in list(e, &["polygons", "list"]) {
         if polygon.get("outline").is_some() {
             s.add(
@@ -900,7 +866,17 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
         for key in rules.keys().filter(|k| {
             !matches!(
                 k.as_str(),
-                "mlMinStopFrame" | "mlMaxStopFrame" | "rlMinViaOuter" | "rlMaxViaOuter"
+                "mlMinStopFrame"
+                    | "mlMaxStopFrame"
+                    | "rlMinViaOuter"
+                    | "rlMaxViaOuter"
+                    | "mdWireWire"
+                    | "mdWirePad"
+                    | "mdWireVia"
+                    | "mdPadPad"
+                    | "mdPadVia"
+                    | "mdViaVia"
+                    | "mdCopperDimension"
             )
         }) {
             assert!(
@@ -942,7 +918,7 @@ fn numeric_coverage(value: &Value, path: &str, gaps: &mut Vec<String>) {
                 && !path.ends_with("/width")
                 && !path.ends_with("/isolate")
             {
-                Some("unresolved pour intentions, not computed copper")
+                Some("pour intent has no separate neutral-model field")
             } else if path.starts_with("/rules/")
                 && !matches!(path, "/rules/mlMinStopFrame" | "/rules/mlMaxStopFrame")
             {
@@ -971,6 +947,7 @@ fn numeric_coverage(value: &Value, path: &str, gaps: &mut Vec<String>) {
 ";
                 assert!(
                     MEASURED.split_whitespace().any(|known| known == path)
+                        || path.starts_with("/vias/list/*/ring_diameter_in_fusion_gerbers/")
                         || path.starts_with("/tracks/length_by_layer/")
                         || path.starts_with("/polygons/count_by_layer/"),
                     "unaccounted numeric field {path}"
@@ -1087,14 +1064,15 @@ fn fusion_boards_against_expected_json() {
                 match *feature {
                     "stack thickness" => Some((0, 1)),
                     "copper thickness" => Some((3, 4)),
-                    "via diameter" => Some((
-                        usize::from(name == "f12-design-rules"),
-                        if name == "f08-4layer" { 1 } else { 2 },
-                    )),
                     "plated pad drills" => Some((0, 2)),
-                    "polygons" | "pour net names" | "via-only net names" | "net count" => {
-                        Some((0, 1))
-                    }
+                    _ => None,
+                }
+            } else if name == "f13-via-rings" {
+                match *feature {
+                    "stack thickness" => Some((0, 1)),
+                    "copper thickness" => Some((3, 4)),
+                    // Via B is saved with a ring smaller than its hole.
+                    "via diameter" => Some((5, 6)),
                     _ => None,
                 }
             } else {
@@ -1175,15 +1153,74 @@ fn circular_cutouts_on_the_dimension_layer() {
 }
 
 #[test]
+fn signal_geometry_and_contact_references_keep_their_net() {
+    let xml = include_str!("boards/fusion/f03-smd/f03-smd.brd");
+    let b = Eagle.read(xml.as_bytes()).unwrap().board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Track { net: Some(n), .. } if n == "SIG")));
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "SIG")));
+    // This saved fixture has no contactref; do not infer connectivity from proximity.
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Pad { net: None, .. })));
+    // Add one explicit contact to the same existing package, without changing geometry.
+    let xml = xml.replace(
+        "<signal name=\"SIG\">",
+        "<signal name=\"SIG\"><contactref element=\"R1\" pad=\"1\"/>",
+    );
+    let b = Eagle.read(xml.as_bytes()).unwrap().board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Pad { net: Some(n), owner: Some(o), .. } if n == "SIG" && o == "R1")));
+}
+
+/// The public RedBot board lists one pad of its GND signal twice.
+#[test]
+fn a_repeated_contact_keeps_its_net_and_a_contested_one_has_none() {
+    let saved = include_str!("boards/fusion/f03-smd/f03-smd.brd");
+    let contact = r#"<contactref element="R1" pad="1"/>"#;
+    let named = |xml: &str| {
+        let out = Eagle.read(xml.as_bytes()).unwrap();
+        let pads = out
+            .board
+            .copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::Pad { net: Some(_), .. }))
+            .count();
+        let warned = out
+            .notes
+            .iter()
+            .any(|n| n.message == "1 pads are listed in more than one signal; read without a net");
+        (pads, warned)
+    };
+    let sig = "<signal name=\"SIG\">";
+    let twice = saved.replace(sig, &format!("{sig}{contact}{contact}"));
+    assert_eq!(named(&twice), (1, false));
+    let contested = saved.replace(
+        sig,
+        &format!("<signal name=\"GND\">{contact}</signal>{sig}{contact}{contact}"),
+    );
+    assert_eq!(named(&contested), (0, true));
+}
+
+#[test]
 fn omitted_rules_have_named_notes_with_a_serial_comma() {
     let xml = r#"<eagle version="9"><drawing><board><plain/>
 <designrules><param name="mdWireWire" value="0.2mm"/>
+<param name="mdSmdPad" value="0.2mm"/>
 <param name="rlMinPadTop" value="0.2mm"/>
 <param name="rlMaxPadTop" value="0.2mm"/></designrules>
 </board></drawing></eagle>"#;
     let out = Eagle.read(xml.as_bytes()).unwrap();
     assert!(out.notes.iter().any(|note| note.message
-        == "Design rules not represented: mdWireWire, rlMaxPadTop, and rlMinPadTop"));
+        == "Design rules not represented: mdSmdPad, rlMaxPadTop, and rlMinPadTop"));
 }
 
 #[test]
@@ -1235,4 +1272,231 @@ fn refreshed_four_layer_exports_keep_saved_foil_and_dielectric_values() {
         }
         assert!(close(r.board.thickness.unwrap(), 1.5225), "{name}");
     }
+}
+
+#[test]
+fn computed_pours_match_each_fusion_step_reference() {
+    for d in designs() {
+        let name = d.file_name().unwrap().to_str().unwrap();
+        let expected: Value =
+            serde_json::from_slice(&std::fs::read(d.join("expected.json")).unwrap()).unwrap();
+        let bytes = std::fs::read(d.join(format!("{name}.brd"))).unwrap();
+        let r = Eagle.read(&bytes).unwrap();
+        let regions: Vec<_> = r
+            .board
+            .copper
+            .iter()
+            .filter_map(|c| match c {
+                CopperItem::Region {
+                    layer,
+                    contour,
+                    holes,
+                    net,
+                } => Some((layer, contour, holes, net)),
+                _ => None,
+            })
+            .collect();
+        let pours = list(&expected, &["polygons", "list"]);
+        assert_eq!(regions.len(), pours.len(), "{name}: region count");
+        for (layer, contour, holes, net) in regions {
+            assert_eq!(layer_name(&r, *layer), "Top", "{name}: pour layer");
+            assert_eq!(net.as_deref(), Some("GND"), "{name}: pour net");
+            // Each STEP cap and its entity IDs are measured in docs/eagle/fusion.md.
+            let reference = 119.99061173813615;
+            let got = area(contour) - holes.iter().map(area).sum::<f64>();
+            assert!((got - reference).abs() / reference < 0.005, "{name}: {got}");
+            assert!(holes.is_empty(), "{name}: unbroken STEP pour has no holes");
+            let points = flatten(contour);
+            let extent = [
+                points.iter().map(|p| p.0).fold(f64::INFINITY, f64::min),
+                points.iter().map(|p| p.1).fold(f64::INFINITY, f64::min),
+                points.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max),
+                points.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max),
+            ];
+            for (got, want) in extent.into_iter().zip([28.0, 16.0, 40.0, 26.0]) {
+                assert!(close(got, want), "{name}: bound {got}, expected {want}");
+            }
+        }
+        assert!(r.notes.iter().all(|n| {
+            !n.message.contains("unresolved polygon")
+                && !n.message.contains("thermal reliefs")
+                && !n.message.contains("hatch rendered solid")
+        }));
+    }
+}
+
+/// The rings in f13's expected.json were read from the Gerbers that Fusion made.
+#[test]
+fn fusion_keeps_saved_via_rings_on_outer_layers() {
+    let xml = include_str!("boards/fusion/f13-via-rings/f13-via-rings.brd");
+    let rings = |xml: &str| {
+        let r = Eagle.read(xml.as_bytes()).unwrap();
+        let mut rings: Vec<_> = r
+            .board
+            .copper
+            .iter()
+            .filter_map(|c| match c {
+                CopperItem::Via { at, diameter, .. } => Some((at.x, *diameter)),
+                _ => None,
+            })
+            .collect();
+        rings.sort_by(|a, b| a.0.total_cmp(&b.0));
+        (rings.into_iter().map(|r| r.1).collect::<Vec<_>>(), r.notes)
+    };
+    let check = |got: Vec<f64>, want: [f64; 6]| {
+        assert_eq!(got.len(), want.len());
+        assert!(
+            got.iter().zip(want).all(|(g, w)| close(*g, w)),
+            "{got:?}, expected {want:?}"
+        );
+    };
+    let (got, notes) = rings(xml);
+    // The second ring, saved at 0.254, is smaller than its 0.508 hole: no copper is left.
+    check(got, [0.254, 0.508, 0.7064, 0.4, 0.6, 0.8]);
+    for message in [
+        "1 via diameters taken from annulus rules",
+        "5 vias drawn with their outer ring on inner layers too",
+        "1 vias saved with a ring smaller than their hole",
+    ] {
+        assert!(
+            notes.iter().any(|n| n.message.starts_with(message)),
+            "missing note: {message}"
+        );
+    }
+    // Eagle 9.2.2 raised a smaller saved ring to the outer rule.
+    let older = xml.replacen("<eagle version=\"9.7.0\">", "<eagle version=\"9.2.2\">", 1);
+    assert_ne!(older, xml);
+    check(
+        rings(&older).0,
+        [0.6064, 0.9144, 0.7064, 0.7064, 0.7064, 0.8],
+    );
+    // A via that reaches neither outer layer takes the inner rule.
+    let buried = xml.replacen("extent=\"1-16\"", "extent=\"2-15\"", 1);
+    assert_ne!(buried, xml);
+    check(rings(&buried).0, [0.6064, 0.508, 0.7064, 0.4, 0.6, 0.8]);
+}
+
+/// These saved exports measure solid, unconnected pours, not thermal spokes or grids.
+#[test]
+fn all_eleven_fusion_boards_have_no_thermal_or_hatch_reference() {
+    // f13 has no pour; its vias are measured in fusion_keeps_saved_via_rings_on_outer_layers.
+    let all: Vec<_> = designs()
+        .into_iter()
+        .filter(|d| !d.ends_with("f13-via-rings"))
+        .collect();
+    assert_eq!(all.len(), 11);
+    let mut pour_boards = 0;
+    for d in all {
+        let name = d.file_name().unwrap().to_str().unwrap();
+        let brd = std::fs::read_to_string(d.join(format!("{name}.brd"))).unwrap();
+        let mut signal = None;
+        let mut polygons = 0;
+        let mut vias = 0;
+        // The saved XML writes each tag on one line, as in library_pads().
+        for line in brd.lines().map(str::trim) {
+            if line.starts_with("<signal ") {
+                signal = attr(line, "name");
+            } else if line.starts_with("</signal>") {
+                signal = None;
+            } else if line.starts_with("<contactref ") {
+                panic!("{name}: new pad association needs a thermal evidence audit");
+            } else if line.starts_with("<via ") {
+                vias += 1;
+                let (net, x, y) = if vias == 1 {
+                    ("SIG", 24.0, 12.0)
+                } else {
+                    ("B1", 45.0, 14.0)
+                };
+                assert_eq!(signal, Some(net), "{name}: via net");
+                assert!(close(num_attr(line, "x").unwrap(), x), "{name}");
+                assert!(close(num_attr(line, "y").unwrap(), y), "{name}");
+            } else if line.starts_with("<polygon ") {
+                polygons += 1;
+                assert_eq!(signal, Some("GND"), "{name}");
+                for (key, want) in [("layer", "1"), ("pour", "solid"), ("thermals", "yes")] {
+                    assert_eq!(attr(line, key), Some(want), "{name}: {key}");
+                }
+                for (key, want) in [("width", 0.2), ("isolate", 0.5), ("spacing", 1.27)] {
+                    assert!(close(num_attr(line, key).unwrap(), want), "{name}: {key}");
+                }
+            }
+        }
+        let has_pour = matches!(
+            name,
+            "f06-polygon"
+                | "f08-4layer"
+                | "f09-blind-buried"
+                | "f10-custom-part"
+                | "f11-schematic"
+                | "f12-design-rules"
+        );
+        assert_eq!(polygons, usize::from(has_pour), "{name}: saved pours");
+        if !has_pour {
+            continue;
+        }
+        pour_boards += 1;
+        assert_eq!(
+            vias,
+            if matches!(name, "f06-polygon" | "f08-4layer") {
+                1
+            } else {
+                2
+            },
+            "{name}: via count"
+        );
+        let r = Eagle.read(brd.as_bytes()).unwrap();
+        // Even without net associations, every pad is physically outside the pour.
+        // A circumscribed circle bounds each rotated pad conservatively.
+        for item in &r.board.copper {
+            if let CopperItem::Pad {
+                at, size_x, size_y, ..
+            } = item
+            {
+                let radius = size_x.hypot(*size_y) / 2.0;
+                assert!(
+                    at.x + radius < 28.0
+                        || at.x - radius > 40.0
+                        || at.y + radius < 16.0
+                        || at.y - radius > 26.0,
+                    "{name}: pad overlaps pour; audit thermal evidence again"
+                );
+            } else {
+                assert!(
+                    !matches!(item, CopperItem::PolygonPad { .. }),
+                    "{name}: new pad shape"
+                );
+            }
+        }
+        // Changing only pour style exercises disclosure, not measured hatch geometry.
+        let hatch_xml = brd.replace("pour=\"solid\"", "pour=\"hatch\"");
+        let hatch = Eagle.read(hatch_xml.as_bytes()).unwrap();
+        assert!(
+            hatch
+                .notes
+                .iter()
+                .any(|n| n.message.contains("hatch rendered solid")),
+            "{name}"
+        );
+        assert!(
+            !hatch
+                .notes
+                .iter()
+                .any(|n| n.message.contains("thermal reliefs")),
+            "{name}"
+        );
+        let regions = |r: &ReadOutcome| {
+            r.board
+                .copper
+                .iter()
+                .filter_map(|item| match item {
+                    CopperItem::Region { contour, holes, .. } => {
+                        Some(area(contour) - holes.iter().map(area).sum::<f64>())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(regions(&hatch), regions(&r), "{name}: solid fallback");
+    }
+    assert_eq!(pour_boards, 6);
 }

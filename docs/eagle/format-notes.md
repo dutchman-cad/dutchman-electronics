@@ -110,8 +110,8 @@ stands for all copper, as in the other readers, with a round plated drill.
 
 OpenLog, Qwiic Joystick, and LiPo Fuel Gauge signal polygons contain only vertex
 children, with width/isolate settings, not clearance-resolved fill contours.
-We draw none of these boundaries as copper and count omitted pours per saved
-layer. We do not synthesize thermals or clearances. Package graphics,
+We reconstruct these boundaries as described in Computed signal polygon copper
+below, including clearance subtraction and disclosed thermal approximations. Package graphics,
 text, masks, and unsupported data continue to receive counted notes.
 Copper input objects and expanded pad shapes are each limited to 200,000;
 the existing XML element and input limits also apply to saved libraries.
@@ -132,12 +132,8 @@ sizes on some vias. All ten save rvViaOuter=0.25 and rlMinViaOuter /
 rlMaxViaOuter with mil suffixes. We approximate missing diameter as drill plus
 twice clamp(drill * rvViaOuter, rlMinViaOuter, rlMaxViaOuter), converting mil
 by 0.0254 mm. For example WS2812 drill 0.508 and minimum 10mil give 1.016 mm;
-Artemis drill 0.15 and minimum 3mil give 0.3024 mm. A saved diameter is a
-lower bound: Edge saves diameter 0.254 on nine 0.508 mm drills, a ring
-smaller than its own hole, so we use the larger of the saved diameter and the
-rule ring (0.762 mm there). This is a counted assumption, not a measured
-resolved annulus. Inner and microvia rules remain
-unevaluated. Missing/invalid rules omit only affected vias. No via in the set
+Artemis drill 0.15 and minimum 3mil give 0.3024 mm. See "Via rings" for saved
+diameters. Missing/invalid rules omit only affected vias. No via in the set
 has shape or alwaysstop attributes; tenting and expansion stay unspecified.
 Nonround shapes, if encountered, receive a counted approximation note.
 
@@ -305,6 +301,158 @@ extreme points lie inside the outer outline. Other Dimension circles (outside th
 negative width, unreadable numbers) are counted in a Dropped note, as before. This rests on
 the two Fusion exports; we have not checked the public boards for Dimension circles.
 
+## Computed signal polygon copper
+
+The reader now computes a polygon fill rather than drawing a saved boundary as
+copper. Evidence for the edge rule is our original CC0
+`tests/boards/fusion/f06-polygon` in `crates/eagle-brd`: its saved width is
+0.2 mm, with vertices at (28.1, 16.1) through (39.9, 25.9). Fusion's STEP
+solid #132 spans (28, 16) through (40, 26). Its planar face #6445, edge loop
+#1091, has 20 straight edges and area **119.99061173813615 mm²** after converting
+centimeters to millimeters. Neither README.txt nor expected.json supplies a
+pour area. The regression test uses this STEP area with a 0.5% tolerance and
+also checks the bounding box within 0.001 mm.
+
+Attribute handling and the limits of this reconstruction:
+
+- `width`: expand the closed boundary outward by half the saved width, as the
+  f06 comparison above establishes. Vertex `curve` uses the signed arc rule
+  established by the boards in the outline observations above. Arcs are
+  sampled to 0.0001 mm chord error, subject to the sampling limit.
+- `isolate`: f06's README.txt identifies the saved 0.5 as the isolation
+  distance. Other-net tracks, pads, vias, and higher-priority polygon fills
+  are expanded by at least that distance before subtraction. Same-net pad
+  associations come from saved signal `contactref` element/pad names; vias
+  inherit the enclosing signal, like wires.
+- Clearance parameters `mdWireWire`, `mdWirePad`, `mdWireVia`, `mdPadPad`,
+  `mdPadVia`, `mdViaVia`, and `mdCopperDimension` are present in f06's saved
+  designrules (mil-valued lengths). We conservatively use the largest saved
+  copper clearance for every obstacle, and inset the board, including its
+  cut-outs, by `mdCopperDimension` when present. This can remove more copper
+  than a pair-specific rule would. Package copper without a signal association
+  is treated as an obstacle.
+- `pour` and `spacing`: f06 saves `pour="solid"` and `spacing="1.27"`.
+  Solid is implemented; a requested hatch is rendered solid with a Warning
+  identifying the missing grid orientation and origin evidence. The spacing
+  attribute alone does not settle those choices. Other pour styles are omitted
+  with a Dropped note.
+- `thermals`: f06 saves `thermals="yes"` and `slThermalIsolate`, but does not
+  establish any spoke geometry (see the fixture audit below). We connect
+  same-net pads and vias solidly and warn only when such a shape intersects
+  the final fill. Tracks alone, remote contacts, and contacts removed by
+  clipping or clearance subtraction do not trigger that warning.
+  `thermals="no"` requests solid connections and needs no such warning.
+- `rank` and `orphans` are absent in f06. The reconstruction policy requested
+  for this reader uses smaller ranks first (1–6, absent rank treated as 1),
+  subtracts only strictly higher-priority other-net polygons, and drops
+  islands without a same-net copper intersection only for explicit
+  `orphans="no"`. These policies are covered by synthetic XML tests; the
+  existing Fusion boards do not independently measure either attribute.
+  Equal ranks retain their boundaries; no tie-breaking clearance is invented.
+
+These are reconstruction policies with the observations identified above,
+not a claim of complete Eagle rule-engine equivalence. No installation DTD,
+importer source, or new external format source was consulted. In particular,
+we do not claim a published DTD establishes defaults absent from the fixtures.
+The polygon Boolean and offset operations use the existing `geo` 0.33 library
+(MIT or Apache-2.0), as Gerber already does; no new package is introduced.
+
+The reader attempts up to 256 pours (over five times Edge's 45). Each pour
+has its own budget of 40,000 items reaching geometry construction. We first
+filter by layer and conservative bounding boxes. Bounds are reused across pours.
+Edge has 7,695 wires and vias and 2,700 contacts (10,395 combined), giving
+almost four times that measured item count per pour; MicroMod has 4 pours
+and 784 wires and vias, and RedBot has 10 pours and 784 wires and vias.
+The vertex budget is 3,000,000 per accumulated batch or intermediate result:
+about three times Edge's combined item count at 100 vertices per obstacle.
+All pours of a board together may use 30,000,000 obstacle and anchor vertices.
+Curves use 0.001 mm chord tolerance, with at most 10,000 samples per arc.
+Obstacle disks and straight-track stadiums are constructed at their grown
+radius and sampled outward, so their clearance never falls below the request.
+Other sampled boundaries are expanded conservatively to cover their chord
+error. Obstacles and same-net anchors are each united in a batch using
+`geo::unary_union`; the obstacle union is subtracted once. Overlapping
+clearances therefore remove copper only once. Explicit `orphans="no"` still
+keeps exactly the islands intersecting same-net copper or earlier same-net
+pours; neither clearance growth nor rank changes the anchor net association.
+
+A limit, failed geometry operation, or geometry-engine panic omits only the
+affected pour, with one Dropped note naming its net, Eagle layer number, and
+specific reason. Each pour has its own panic boundary; later pours and the
+rest of the board remain readable. Pours beyond the count budget are also
+individually noted. Malformed attributes and invalid saved design rules may
+still return ReadError. Computed regions retain the signal name and no
+longer receive the unresolved-pour note.
+
+### Thermal and hatch evidence audit
+
+We audited the saved XML in all eleven CC0 Fusion boards (f01–f06 and
+f08–f12) and measured both STEP pour caps in each of the six pour boards.
+The following inventory comes from the saved files, not the scripts' intended
+connectivity. All eleven save zero signal `contactref` elements.
+
+| Board | Signal polygons | Same-net pads/vias inside a pour | Hatch requested |
+|---|---|---|---|
+| f01-outline | None | No pour | No |
+| f02-track-via | None | No pour | No |
+| f03-smd | None | No pour | No |
+| f04-tht | None | No pour | No |
+| f05-bottom-rotated | None | No pour | No |
+| f06-polygon | One GND, Top | None | No |
+| f08-4layer | One GND, Top | None | No |
+| f09-blind-buried | One GND, Top | None | No |
+| f10-custom-part | One GND, Top | None | No |
+| f11-schematic | One GND, Top | None | No |
+| f12-design-rules | One GND, Top | None | No |
+
+Every polygon saves layer="1", width="0.2", spacing="1.27", pour="solid",
+isolate="0.5", and thermals="yes". Each has the same four vertices:
+(28.1, 16.1), (39.9, 16.1), (39.9, 25.9), and (28.1, 25.9) mm.
+In all six pour boards, SIG's through via is at (24, 12) mm; f09–f12 also
+have B1's blind via at (45, 14) mm. Neither belongs to GND, and both are
+outside the pour. GND contains only the polygon, with no contactrefs or vias.
+Every placed pad is also outside the pour, including U1's three small saved
+pads near (38, 10) mm in f10–f12. Thus none of the eleven boards provides a
+pad or via thermal relief case, even though all six polygons enable thermals.
+
+The STEP measurements follow each solid's shell to its planar cap faces,
+each face's sole bound to its EDGE_LOOP, and each ORIENTED_EDGE through its
+EDGE_CURVE endpoints (VERTEX_POINT to CARTESIAN_POINT). Reverse endpoints
+for a false orientation. All cap edges are LINE curves. Multiply centimeter
+coordinates by ten before taking the shoelace sum.
+
+| Board | Solid / shell | Cap faces | Face bounds | Cap loops | Edges per loop |
+|---|---|---|---|---|---|
+| f06-polygon | #132 / #6645 | #6445, #6446 | #707, #708 | #1091, #1092 | 20 |
+| f08-4layer | #132 / #6645 | #6445, #6446 | #707, #708 | #1091, #1092 | 20 |
+| f09-blind-buried | #134 / #6715 | #6514, #6515 | #717, #718 | #1106, #1107 | 20 |
+| f10-custom-part | #150 / #7382 | #7154, #7155 | #797, #798 | #1228, #1229 | 20 |
+| f11-schematic | #150 / #7382 | #7154, #7155 | #797, #798 | #1228, #1229 | 20 |
+| f12-design-rules | #150 / #7382 | #7154, #7155 | #797, #798 | #1228, #1229 | 20 |
+
+Every cap measures 119.99061173813615 mm², with bounds X 28–40 and Y 16–26 mm;
+the first cap in each row is at Z 0.035 mm and the second at Z 0 mm.
+There are no inner face bounds, relief slots, or hatch openings. The 20 edges
+describe only the rectangle and its faceted rounded corners. For example,
+f06's first loop uses oriented edges #5341–#5360.
+The all-board regression checks each computed pour's area within 0.5%, bounds
+within 0.001 mm, no holes, and no thermal or hatch fallback warning. It also
+checks the saved polygon attributes, absent pad associations, via net names,
+via positions, and pads outside the pours. Changing only `pour="solid"` to
+`pour="hatch"` in each of the six saved boards checks the disclosed solid
+fallback; these modified inputs do not measure Fusion's hatch geometry.
+
+These boards cannot establish spoke count, width, orientation, thermal
+isolation behavior, or differences between pad and via reliefs. The saved
+slThermalIsolate value does not supply those missing observations. No board
+in this comparison requests hatch, so grid orientation, origin, and the
+relationship between spacing and line pitch also remain unmeasured. We keep
+the solid fallback for both features, as required when a fact is missing;
+we do not infer a grid or spokes from another program's convention.
+Synthetic XML tests check fallback disclosure and contact detection only;
+they are not independent evidence of Eagle's rendered geometry. A measured
+Fusion export with a connected pad/via and a hatch variant is needed before
+these fallbacks can be replaced.
 
 ## Additional Fusion exports f08–f12
 
@@ -352,6 +500,28 @@ and in its `.dru`, including equal stop-frame limits 0.1mm, equal outer-via
 annulus limits 0.15mm, equal top-pad annulus limits 0.2mm, nine clearances
 0.2mm, and copper-to-Dimension 0.5mm. We measure the existing mask clamp and
 via-ring behavior. Other rules now receive a Note naming each unrepresented
-parameter, rather than a generic count. This does not add a sidecar reader,
-a clearance solver, or guessed pad-annulus behavior. The schematic remains
+parameter, rather than a generic count. The pour solver uses the conservative clearance policy above; this adds no
+sidecar reader or guessed pad-annulus behavior. The schematic remains
 a separate file. See [the measurement report](fusion.md) for numeric gaps.
+
+## Via rings
+
+We compared saved via diameters with the rings in fabrication files.
+
+| Saved by | Outer layers | Inner layers |
+|---|---|---|
+| Fusion, Eagle 9.7.0 (f02 and f13) | The saved diameter, even below the rule's minimum or smaller than the hole. The outer rule only when no diameter is saved | Always the inner rule, whatever is saved |
+| Eagle 9.2.2 (Edge's published Gerbers) | Raised to the rule: 0.254 saved on 0.2 mm and 0.508 mm holes is made 0.352 mm and 0.762 mm | The same rings as outside; Edge has the same rules for both |
+
+A rule ring is drill + 2 x clamp(drill x ratio, minimum, maximum), with
+`rvViaOuter`, `rlMinViaOuter`, and `rlMaxViaOuter` outside and `rvViaInner`,
+`rlMinViaInner`, and `rlMaxViaInner` inside. On f13 (0.25, 8mil, 20mil), vias with a
+0.3 mm hole saved at 0.4, 0.6, and 0.8 mm have those rings outside and 0.7064 mm inside.
+
+We choose by the version in the file. From 9.7 on, we keep saved diameters. Before
+9.7, we raise them, as 9.2.2 does. We have not measured a version in between, so the
+exact change is unknown. We also have no fabrication files of a buried via; from 9.7
+on we give it the inner rule, because both of its ends are on inner layers.
+
+The model holds one diameter per via. We store the outer ring and add a counted
+warning when the inner ring differs.

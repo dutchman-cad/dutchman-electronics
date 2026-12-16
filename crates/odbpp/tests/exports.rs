@@ -712,6 +712,7 @@ fn f8_saved_pour_fill_and_its_clearance() -> Result<(), Box<dyn std::error::Erro
         layer,
         contour,
         holes,
+        ..
     }) = b.copper.first()
     else {
         return Err("no region".into());
@@ -986,4 +987,35 @@ fn via_protection_known_numbers() {
             assert_eq!(**layers, Some((0, 1)));
         }
     }
+}
+
+#[test]
+fn the_saved_pour_carries_its_net() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read("k10-one-zone")?;
+    let net = out.board.copper.iter().find_map(|c| match c {
+        CopperItem::Region { net, .. } => Some(net.as_deref()),
+        _ => None,
+    });
+    assert_eq!(net, Some(Some("GND")));
+    Ok(())
+}
+
+#[test]
+fn tracks_and_matched_vias_keep_their_feature_net() -> Result<(), Box<dyn std::error::Error>> {
+    let b = read("k10-one-track-arc-via")?.board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Track { net: Some(n), .. } if n == "SIG")));
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "GND")));
+    // The through-hole fixture explicitly assigns no net to its component pads.
+    let b = read("k10-one-thru-hole-pads")?.board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Pad { net: None, .. })));
+    Ok(())
 }

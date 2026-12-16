@@ -400,6 +400,7 @@ fn four_vias_have_their_own_solder_mask() -> Result<(), Box<dyn std::error::Erro
     for c in &out.board.copper {
         let CopperItem::Via {
             protection: _,
+            net: None,
             at,
             diameter,
             drill,
@@ -890,7 +891,8 @@ fn the_teardrops_of_td13_are_copper() -> Result<(), Box<dyn std::error::Error>> 
             .copper
             .iter()
             .filter(|c| {
-                matches!(c, CopperItem::Region { layer, contour, holes }
+                matches!(c, CopperItem::Region { layer, contour, holes,
+ .. }
                     if *layer == top && holes.is_empty() && has_bounds(contour, want))
             })
             .count();

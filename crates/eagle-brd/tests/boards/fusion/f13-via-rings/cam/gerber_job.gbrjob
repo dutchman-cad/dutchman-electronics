@@ -1,0 +1,23 @@
+{
+    "Header": {
+        "Comment": "All values are metric (mm)",
+        "CreationDate": "2026-12-16T01:27:02Z",
+        "GenerationSoftware": {
+            "Application": "Fusion Electronics",
+            "Vendor": "Autodesk",
+            "Version": "9.7.0"
+        },
+        "Part": "Single"
+    },
+    "Overall": {
+        "BoardThickness": 1.5225,
+        "LayerNumber": 4,
+        "Name": {
+            "ProjectId": "f13-via-rings"
+        },
+        "Size": {
+            "X": 50,
+            "Y": 30
+        }
+    }
+}
