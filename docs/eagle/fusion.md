@@ -17,9 +17,8 @@ with Fusion Electronics 2707.1.23. The new README records still have version
 and date placeholders; their XML declares Eagle 9.7.0. We do not invent the
 missing application version or export date.
 
-The counts below include all eleven designs. The new totals are projections
-from the saved XML and the measurement assertions, pending execution in CI;
-they are not a report of a successful test run.
+The counts below include all eleven designs and describe the saved XML and
+the measurement assertions. The assertions define the expected reader output.
 
 | Feature | Read |
 |---|---|
@@ -57,7 +56,7 @@ value with its path and reason. General design rules have no neutral-model
 field; we use the stack, via annulus, equal stop-frame clamp, and conservative
 pour clearance policy.
 
-| New board | Measured | Matched against the saved XML (pending CI) | Known gaps |
+| New board | Measured | Matched against the saved XML | Known gaps |
 |---|---|---|---|
 | f08-4layer | Outline, stack, parts, pads, nets, tracks, via, holes, and pour count | Four copper layers, three foils, three dielectric gaps, outline, parts, saved pads, tracks, via span, hole counts, and saved pour boundary | One foil thickness, total thickness, via diameter, and expected pad drills |
 | f09-blind-buried | Same, plus blind span | Blind span 1–2; no buried via exists in the file or expected.json | One foil thickness, total thickness, via diameters, and expected pad drills |
@@ -141,8 +140,7 @@ GND comes from the enclosing signal in each matching `.brd`.
 | f12-design-rules | #150 | #7154, #7155 | #1228, #1229 | One Top region, GND, bounds, and area |
 
 The regressions require bounds within 0.001 mm and area within 1% of STEP.
-Their execution remains pending CI; the six-of-six reader totals above are
-asserted expectations, not measured successful executions. The other five
+The six-of-six reader totals above are the regression expectations. The other five
 boards have no saved signal polygon and must produce zero regions. Pour notes
 now describe reconstruction limits, rather than omitted pours. General rule
 omission notes exclude the clearance keys consumed by this branch's solver.

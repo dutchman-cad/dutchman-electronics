@@ -358,10 +358,31 @@ we do not claim a published DTD establishes defaults absent from the fixtures.
 The polygon Boolean and offset operations use the existing `geo` 0.33 library
 (MIT or Apache-2.0), as Gerber already does; no new package is introduced.
 
-Limits are 256 pours, 20,000 object visits across pours, 100,000 vertices per
-intermediate result, and 10,000 samples per arc, in addition to the XML limits.
-Exceeding a limit or a failed geometry operation returns ReadError. Computed
-regions retain the signal name and no longer receive the unresolved-pour note.
+The reader attempts up to 256 pours (over five times Edge's 45). Each pour
+has its own budget of 40,000 items reaching geometry construction. We first
+filter by layer and conservative bounding boxes. Bounds are reused across pours.
+Edge has 7,695 wires and vias and 2,700 contacts (10,395 combined), giving
+almost four times that measured item count per pour; MicroMod has 4 pours
+and 784 wires and vias, and RedBot has 10 pours and 784 wires and vias.
+The vertex budget is 3,000,000 per accumulated batch or intermediate result:
+about three times Edge's combined item count at 100 vertices per obstacle.
+Curves use 0.001 mm chord tolerance, with at most 10,000 samples per arc.
+Obstacle disks and straight-track stadiums are constructed at their grown
+radius and sampled outward, so their clearance never falls below the request.
+Other sampled boundaries are expanded conservatively to cover their chord
+error. Obstacles and same-net anchors are each united in a batch using
+`geo::unary_union`; the obstacle union is subtracted once. Overlapping
+clearances therefore remove copper only once. Explicit `orphans="no"` still
+keeps exactly the islands intersecting same-net copper or earlier same-net
+pours; neither clearance growth nor rank changes the anchor net association.
+
+A limit, failed geometry operation, or geometry-engine panic omits only the
+affected pour, with one Dropped note naming its net, Eagle layer number, and
+specific reason. Each pour has its own panic boundary; later pours and the
+rest of the board remain readable. Pours beyond the count budget are also
+individually noted. Malformed attributes and invalid saved design rules may
+still return ReadError. Computed regions retain the signal name and no
+longer receive the unresolved-pour note.
 
 ## Additional Fusion exports f08–f12
 
