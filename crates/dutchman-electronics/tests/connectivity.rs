@@ -78,3 +78,99 @@ fn dense_altium_pours_are_checked() {
         assert!(result.shorts.is_empty(), "{notes:?}");
     }
 }
+
+/// Temporary: which GND copper stays apart from the GND pours, as read and grown by 1 µm.
+#[test]
+#[ignore]
+#[cfg(feature = "altium")]
+fn print_gnd_islands_of_dense_boards() {
+    use board_model::CopperItem;
+    let gnd = |c: &CopperItem| match c {
+        CopperItem::Track { net, .. }
+        | CopperItem::TrackArc { net, .. }
+        | CopperItem::Via { net, .. }
+        | CopperItem::Pad { net, .. }
+        | CopperItem::PolygonPad { net, .. }
+        | CopperItem::Region { net, .. } => net.as_deref() == Some("GND"),
+        _ => false,
+    };
+    let grow = |c: &CopperItem| {
+        let mut c = c.clone();
+        match &mut c {
+            CopperItem::Track { width, .. } | CopperItem::TrackArc { width, .. } => *width += 0.002,
+            CopperItem::Via { diameter, .. } => *diameter += 0.002,
+            CopperItem::Pad { size_x, size_y, .. } => {
+                *size_x += 0.002;
+                *size_y += 0.002;
+            }
+            _ => {}
+        }
+        c
+    };
+    for (name, bytes) in [
+        (
+            "dense-board",
+            include_bytes!("../../altium-pcbdoc/tests/boards/dense-board.PcbDoc").as_slice(),
+        ),
+        (
+            "all-features",
+            include_bytes!("../../altium-pcbdoc/tests/boards/all-features.PcbDoc").as_slice(),
+        ),
+    ] {
+        let board = altium_pcbdoc::Altium.read(bytes).unwrap().board;
+        let mut only = board.clone();
+        only.copper.retain(|c| gnd(c));
+        println!(
+            "{name}: GND items {}, islands as read {:?}, GND alone {:?}",
+            only.copper.len(),
+            check(&board).0.nets.get("GND"),
+            check(&only).0.nets.get("GND")
+        );
+        let mut grown = only.clone();
+        grown.copper = only.copper.iter().map(grow).collect();
+        println!(
+            "{name}: GND alone, grown 1 um: {:?}",
+            check(&grown).0.nets.get("GND")
+        );
+        for c in &only.copper {
+            if let CopperItem::Region {
+                layer,
+                contour,
+                holes,
+                ..
+            } = c
+            {
+                println!(
+                    "  region layer {layer} segments {} holes {}",
+                    contour.segments.len(),
+                    holes.len()
+                );
+            }
+        }
+        let regions: Vec<_> = only
+            .copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::Region { .. }))
+            .cloned()
+            .collect();
+        let mut apart = 0;
+        for c in only
+            .copper
+            .iter()
+            .filter(|c| !matches!(c, CopperItem::Region { .. }))
+        {
+            let mut one = only.clone();
+            one.copper = regions.clone();
+            one.copper.push(c.clone());
+            let n = check(&one).0.nets.get("GND").copied();
+            let mut g = one.clone();
+            g.copper = regions.clone();
+            g.copper.push(grow(c));
+            let m = check(&g).0.nets.get("GND").copied();
+            if n != Some(1) && apart < 40 {
+                apart += 1;
+                println!("  apart {n:?}, grown {m:?}: {c:?}");
+            }
+        }
+    }
+}
