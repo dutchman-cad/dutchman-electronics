@@ -17,9 +17,8 @@ with Fusion Electronics 2707.1.23. The new README records still have version
 and date placeholders; their XML declares Eagle 9.7.0. We do not invent the
 missing application version or export date.
 
-The counts below include all eleven designs. The new totals are projections
-from the saved XML and the measurement assertions, pending execution in CI;
-they are not a report of a successful test run.
+The counts below include all eleven designs and describe the saved XML and
+the measurement assertions. The assertions define the expected reader output.
 
 | Feature | Read |
 |---|---|
@@ -31,9 +30,9 @@ they are not a report of a successful test run.
 | Individual copper thickness | 15 of 20 |
 | Dielectric thickness from adjacent copper depths | 15 of 15 |
 | Net names carried by tracks | 10 of 10 |
-| Net names carried only by a pour (in the pour's note) | 6 of 6 |
-| Net names carried only by a via | 0 of 4 |
-| Distinct net count represented in copper | 5 of 11 |
+| Net names carried by computed pours | 6 of 6 |
+| Net names carried only by a via | 4 of 4 |
+| Distinct net count represented in copper | 11 of 11 |
 | Tracks (straight and arc) | 30 of 30 |
 | Track length per layer | 20 of 20 |
 | Track width classes | 20 of 20 |
@@ -47,23 +46,23 @@ they are not a report of a successful test run.
 | Unplated board holes | 8 of 8 |
 | Plated pad drills against expected.json | 0 of 16 |
 | Saved polygon boundary plus half-width against scripted outer edge (XML evidence) | 6 of 6 |
-| Polygon pours reported (left out, with a note) | 6 of 6 |
-| Polygon pours drawn as copper | 0 of 6 |
+| Polygon pours drawn as copper | 6 of 6 |
 | f12 mask expansion (minimum and maximum) | 2 of 2 |
 
 We also assert via counts and hole counts, including zero counts. Numeric-field
 coverage rejects new expected fields without an explicit measurement or gap
 policy. The report prints each unmeasured numeric schematic, pour, and rule
 value with its path and reason. General design rules have no neutral-model
-field; we read the stack, via annulus, and equal stop-frame clamp only.
+field; we use the stack, via annulus, equal stop-frame clamp, and conservative
+pour clearance policy.
 
-| New board | Measured | Matched against the saved XML (pending CI) | Known gaps |
+| New board | Measured | Matched against the saved XML | Known gaps |
 |---|---|---|---|
-| f08-4layer | Outline, stack, parts, pads, nets, tracks, via, holes, and pour count | Four copper layers, three foils, three dielectric gaps, outline, parts, saved pads, tracks, via span, hole counts, and saved pour boundary | One foil thickness, total thickness, via diameter, expected pad drills, pour fill, and pour net |
-| f09-blind-buried | Same, plus blind span | Blind span 1–2; no buried via exists in the file or expected.json | One foil thickness, total thickness, via diameters, expected pad drills, pour fill, pour net, and via-only net |
+| f08-4layer | Outline, stack, parts, pads, nets, tracks, via, holes, and pour count | Four copper layers, three foils, three dielectric gaps, outline, parts, saved pads, tracks, via span, hole counts, and saved pour boundary | One foil thickness, total thickness, via diameter, and expected pad drills |
+| f09-blind-buried | Same, plus blind span | Blind span 1–2; no buried via exists in the file or expected.json | One foil thickness, total thickness, via diameters, and expected pad drills |
 | f10-custom-part | Same, plus U1 and its three pads | FIXT3 placement, value, package, and saved pads | Same gaps as f09; no 3D link in XML |
 | f11-schematic | Same board measurements | Same as f10 | Same gaps as f10; sheet count, sheet split, bus count, and stub nets live in separate .sch |
-| f12-design-rules | Same, plus mask clamp and rule omission notes | Both mask bounds 0.1 mm; through-via diameter 0.6 mm | Same stack, pad, pour, net, and schematic gaps; blind-via diameter and general design rules |
+| f12-design-rules | Same, plus mask clamp and rule omission notes | Both mask bounds 0.1 mm; through-via diameter 0.6 mm | Same stack, pad, and schematic gaps; blind-via diameter and general design rules |
 
 Additional gaps exposed by these boards:
 
@@ -80,9 +79,8 @@ Additional gaps exposed by these boards:
   thickness. Core/prepreg names and material distinctions have no model
   representation. Regression assertions retain the saved depths and foil
   values for both setup forms; no fixture array was rewritten to match intent.
-- **Via-only net.** B1 is carried only by the blind via in f09–f12. The
-  model's via has no net field. We now report discarded via net names in a
-  counted Note. We do not count B1 as a track net.
+- **Via-only net.** B1 is carried only by the blind via in f09–f12, and the via
+  keeps that name.
 - **General rules.** All sixteen f12 expected rule values survive in both
   the board's `designrules/param` entries and its accompanying `.dru`. The
   reader uses only the `.brd`; it does not load sidecar files. We measure the
@@ -116,22 +114,36 @@ The gaps:
   copper spans 8.06807 to 8.18999 mm in x. We read the file as saved, so the
   pad sizes and drills match the `.brd` (the "pad sizes" row), and the expected
   0.9 is left as the design table gives it.
-- **Polygon pours drawn** (0 of 6) and **net names carried only by a pour**
-  (6 of 6, in the note). In `f06-polygon.brd` the GND pour is
-  `<polygon width="0.2" layer="1" spacing="1.27" pour="solid" isolate="0.5"
-  thermals="yes">` with four vertices (28.1, 16.1) to (39.9, 25.9). The
-  script drew (28, 16) to (40, 26): Fusion saves the boundary inset by half the
-  pour width, and its 3D export of the copper layer spans 28.0 to 40.0 in x and
-  16.0 to 26.0 in y. A separate test checks each saved vertex offset outward
-  by width/2 against
-  `polygons.list[0].outline`, within 0.001 mm, following its `outline_is` field.
-  This is export evidence, independent of whether the reader draws a pour.
-  The file holds no computed fill (no `<contour>` or
-  cut-out copper around the track, via, or pads), and a boundary drawn as copper
-  would short every net inside it, so we draw none and report the pour in a
-  note ("1 unresolved polygon pours on layer 1 ... (net GND)"). The model's
-  copper region has an optional net name, but with no region drawn the net
-  appears only in that note.
+- **Polygon pours** are computed top-layer regions carrying GND. We expand
+  the boundary by half its width and subtract other-net copper clearances.
+  The saved XML boundary still receives its independent outer-edge check.
+  Thermal connections fall back to solid with a Warning because complete
+  spoke geometry is not established. See the
+  [reconstruction policy](format-notes.md#computed-signal-polygon-copper).
+
+## Pour reference measurements
+
+Each of the six exports below contains one GND pour on Top. Direct inspection
+of each STEP reference found two planar cap faces on the listed solid, each
+with one 20-edge straight loop. Converting centimeters to millimeters and
+applying the shoelace formula gives **119.99061173813615 mm²** for every cap;
+each cap spans **(28, 16) through (40, 26) mm**. STEP geometry has no net label;
+GND comes from the enclosing signal in each matching `.brd`.
+
+| Board | Solid | Cap faces | Cap loops | Reader regression |
+|---|---|---|---|---|
+| f06-polygon | #132 | #6445, #6446 | #1091, #1092 | One Top region, GND, bounds, and area |
+| f08-4layer | #132 | #6445, #6446 | #1091, #1092 | One Top region, GND, bounds, and area |
+| f09-blind-buried | #134 | #6514, #6515 | #1106, #1107 | One Top region, GND, bounds, and area |
+| f10-custom-part | #150 | #7154, #7155 | #1228, #1229 | One Top region, GND, bounds, and area |
+| f11-schematic | #150 | #7154, #7155 | #1228, #1229 | One Top region, GND, bounds, and area |
+| f12-design-rules | #150 | #7154, #7155 | #1228, #1229 | One Top region, GND, bounds, and area |
+
+The regressions require bounds within 0.001 mm and area within 1% of STEP.
+The six-of-six reader totals above are the regression expectations. The other five
+boards have no saved signal polygon and must produce zero regions. Pour notes
+now describe reconstruction limits, rather than omitted pours. General rule
+omission notes exclude the clearance keys consumed by this branch's solver.
 
 What we fixed from these boards: a **long** through-hole pad (`shape="long"`)
 was left out with a note; it is now an oval whose length along the pad's own x

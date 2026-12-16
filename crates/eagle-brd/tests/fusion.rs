@@ -48,7 +48,8 @@ const MUST_PASS: &[&str] = &[
     "pad sizes and shapes",
     "pad sides",
     "unplated holes",
-    "polygon pours noted",
+    "polygons",
+    "pour net names",
     "polygon boundary export",
     "via count",
     "hole counts",
@@ -318,15 +319,6 @@ fn elements(brd: &str) -> Vec<Element> {
         .collect()
 }
 
-/// Layer number to name, from the exported layer table.
-fn layer_names(brd: &str) -> BTreeMap<String, String> {
-    brd.lines()
-        .map(str::trim)
-        .filter(|l| l.starts_with("<layer "))
-        .filter_map(|l| Some((attr(l, "number")?.to_string(), attr(l, "name")?.to_string())))
-        .collect()
-}
-
 /// A package-local point on the board: turned by the part's angle, then mirrored left to right
 /// for a bottom-side part, then moved to the part's origin.
 fn place(el: &Element, x: f64, y: f64) -> (f64, f64) {
@@ -386,24 +378,13 @@ fn same(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-6
 }
 
-/// Pour counts the reader reports in its notes, by layer number.
-fn noted_pours(r: &ReadOutcome) -> BTreeMap<String, usize> {
-    const MARK: &str = " unresolved polygon pours on layer ";
-    let mut out = BTreeMap::new();
-    for n in &r.notes {
-        let Some(at) = n.message.find(MARK) else {
-            continue;
-        };
-        let count = n.message.get(..at).and_then(|c| c.parse::<usize>().ok());
-        let layer = n
-            .message
-            .get(at + MARK.len()..)
-            .and_then(|l| l.split(':').next());
-        if let (Some(count), Some(layer)) = (count, layer) {
-            *out.entry(layer.to_string()).or_default() += count;
-        }
-    }
-    out
+/// The saved layer names, by layer number.
+fn layer_names(brd: &str) -> BTreeMap<String, String> {
+    brd.lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("<layer "))
+        .filter_map(|l| Some((attr(l, "number")?.to_string(), attr(l, "name")?.to_string())))
+        .collect()
 }
 
 /// Export evidence only: these fixtures script axis-aligned rectangles. The saved
@@ -653,7 +634,7 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
 
     // Nets (named by the copper that carries them).
     let nets: Vec<&String> = board.copper.iter().filter_map(net_of).collect();
-    // A saved polygon boundary has no computed fill, so it has no copper item.
+    // Computed regions retain names of nets carried only by pours.
     let pour_nets: Vec<&str> = list(e, &["polygons", "list"])
         .iter()
         .filter_map(|p| p.get("net").and_then(Value::as_str))
@@ -661,17 +642,7 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
     for n in list(e, &["nets", "names"]) {
         let name = n.as_str().unwrap_or("");
         if pour_nets.contains(&name) {
-            s.add("pour net names", false);
-        } else if list(e, &["vias", "list"])
-            .iter()
-            .any(|v| v.get("net").and_then(Value::as_str) == Some(name))
-            && !nets.iter().any(|x| x.as_str() == name)
-        {
-            s.add("via-only net names", false);
-            assert!(r
-                .notes
-                .iter()
-                .any(|n| n.message.contains("via net names not retained")));
+            s.add("pour net names", nets.iter().any(|x| x.as_str() == name));
         } else {
             s.add("nets", nets.iter().any(|x| x.as_str() == name));
         }
@@ -848,23 +819,7 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
         }
     }
 
-    // Polygon pours: the reader counts each one it leaves out in a note, since the saved
-    // boundary is not the computed fill.
-    let names = layer_names(brd);
-    let noted = noted_pours(r);
-    if let Some(Value::Object(map)) = e.get("polygons").and_then(|p| p.get("count_by_layer")) {
-        for (layer, n) in map {
-            let want = n.as_u64().unwrap_or(0) as usize;
-            let got = names
-                .iter()
-                .filter(|(_, name)| *name == layer)
-                .filter_map(|(id, _)| noted.get(id))
-                .sum::<usize>();
-            s.add_many("polygon pours noted", got.min(want), want);
-        }
-    }
-
-    // Saved boundaries are measured separately from unresolved copper fill.
+    // Saved boundaries remain an independent check of the export edge rule.
     for polygon in list(e, &["polygons", "list"]) {
         if polygon.get("outline").is_some() {
             s.add(
@@ -903,7 +858,17 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
         for key in rules.keys().filter(|k| {
             !matches!(
                 k.as_str(),
-                "mlMinStopFrame" | "mlMaxStopFrame" | "rlMinViaOuter" | "rlMaxViaOuter"
+                "mlMinStopFrame"
+                    | "mlMaxStopFrame"
+                    | "rlMinViaOuter"
+                    | "rlMaxViaOuter"
+                    | "mdWireWire"
+                    | "mdWirePad"
+                    | "mdWireVia"
+                    | "mdPadPad"
+                    | "mdPadVia"
+                    | "mdViaVia"
+                    | "mdCopperDimension"
             )
         }) {
             assert!(
@@ -945,7 +910,7 @@ fn numeric_coverage(value: &Value, path: &str, gaps: &mut Vec<String>) {
                 && !path.ends_with("/width")
                 && !path.ends_with("/isolate")
             {
-                Some("unresolved pour intentions, not computed copper")
+                Some("pour intent has no separate neutral-model field")
             } else if path.starts_with("/rules/")
                 && !matches!(path, "/rules/mlMinStopFrame" | "/rules/mlMaxStopFrame")
             {
@@ -1095,9 +1060,6 @@ fn fusion_boards_against_expected_json() {
                         if name == "f08-4layer" { 1 } else { 2 },
                     )),
                     "plated pad drills" => Some((0, 2)),
-                    "polygons" | "pour net names" | "via-only net names" | "net count" => {
-                        Some((0, 1))
-                    }
                     _ => None,
                 }
             } else {
@@ -1239,12 +1201,13 @@ fn a_repeated_contact_keeps_its_net_and_a_contested_one_has_none() {
 fn omitted_rules_have_named_notes_with_a_serial_comma() {
     let xml = r#"<eagle version="9"><drawing><board><plain/>
 <designrules><param name="mdWireWire" value="0.2mm"/>
+<param name="mdSmdPad" value="0.2mm"/>
 <param name="rlMinPadTop" value="0.2mm"/>
 <param name="rlMaxPadTop" value="0.2mm"/></designrules>
 </board></drawing></eagle>"#;
     let out = Eagle.read(xml.as_bytes()).unwrap();
     assert!(out.notes.iter().any(|note| note.message
-        == "Design rules not represented: mdWireWire, rlMaxPadTop, and rlMinPadTop"));
+        == "Design rules not represented: mdSmdPad, rlMaxPadTop, and rlMinPadTop"));
 }
 
 #[test]
@@ -1295,5 +1258,54 @@ fn refreshed_four_layer_exports_keep_saved_foil_and_dielectric_values() {
             ));
         }
         assert!(close(r.board.thickness.unwrap(), 1.5225), "{name}");
+    }
+}
+
+#[test]
+fn computed_pours_match_each_fusion_step_reference() {
+    for d in designs() {
+        let name = d.file_name().unwrap().to_str().unwrap();
+        let expected: Value =
+            serde_json::from_slice(&std::fs::read(d.join("expected.json")).unwrap()).unwrap();
+        let bytes = std::fs::read(d.join(format!("{name}.brd"))).unwrap();
+        let r = Eagle.read(&bytes).unwrap();
+        let regions: Vec<_> = r
+            .board
+            .copper
+            .iter()
+            .filter_map(|c| match c {
+                CopperItem::Region {
+                    layer,
+                    contour,
+                    holes,
+                    net,
+                } => Some((layer, contour, holes, net)),
+                _ => None,
+            })
+            .collect();
+        let pours = list(&expected, &["polygons", "list"]);
+        assert_eq!(regions.len(), pours.len(), "{name}: region count");
+        for (layer, contour, holes, net) in regions {
+            assert_eq!(layer_name(&r, *layer), "Top", "{name}: pour layer");
+            assert_eq!(net.as_deref(), Some("GND"), "{name}: pour net");
+            // Each STEP cap and its entity IDs are measured in docs/eagle/fusion.md.
+            let reference = 119.99061173813615;
+            let got = area(contour) - holes.iter().map(area).sum::<f64>();
+            assert!((got - reference).abs() / reference < 0.01, "{name}: {got}");
+            let points = flatten(contour);
+            let extent = [
+                points.iter().map(|p| p.0).fold(f64::INFINITY, f64::min),
+                points.iter().map(|p| p.1).fold(f64::INFINITY, f64::min),
+                points.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max),
+                points.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max),
+            ];
+            for (got, want) in extent.into_iter().zip([28.0, 16.0, 40.0, 26.0]) {
+                assert!(close(got, want), "{name}: bound {got}, expected {want}");
+            }
+        }
+        assert!(r
+            .notes
+            .iter()
+            .all(|n| !n.message.contains("unresolved polygon")));
     }
 }
