@@ -13,6 +13,11 @@
     "name": {
       "type": "string"
     },
+    "nets": {
+      "type": "array",
+      "items": { "type": "string" },
+      "uniqueItems": true
+    },
     "units": {
       "const": "mm"
     },
