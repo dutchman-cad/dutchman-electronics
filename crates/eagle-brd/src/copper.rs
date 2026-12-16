@@ -12,10 +12,12 @@ pub(super) struct Saved {
     packages: BTreeMap<(String, String), Vec<PackageShape>>,
     elements: Vec<Attrs>,
     wires: Vec<(String, Attrs)>,
-    vias: Vec<Attrs>,
+    vias: Vec<(String, Attrs)>,
+    /// Each pad's signal, empty when the board names more than one for it.
+    contacts: BTreeMap<(String, String), String>,
+    contested_contacts: usize,
     holes: Vec<Attrs>,
     pours: Vec<(String, Attrs, Vec<Attrs>)>,
-    contacts: BTreeMap<(String, String), String>,
     count: usize,
     plain: Vec<PackageShape>,
     attributes: BTreeMap<usize, Vec<Attrs>>,
@@ -151,10 +153,19 @@ impl Saved {
                 self.elements.push(a.clone());
                 true
             }
+            ("contactref", Some("signal")) => {
+                let key = (get(a, "element")?.into(), get(a, "pad")?.into());
+                // RedBot names one pad of its GND signal twice; that says nothing new.
+                let net = self.net.clone();
+                let known = self.contacts.entry(key).or_insert_with(|| net.clone());
+                if *known != net && !known.is_empty() {
+                    known.clear();
+                    self.contested_contacts += 1;
+                }
+                true
+            }
             ("via", Some("signal")) => {
-                let mut via = a.clone();
-                via.insert("signal_net".into(), self.net.clone());
-                self.vias.push(via);
+                self.vias.push((self.net.clone(), a.clone()));
                 true
             }
             ("hole", Some("plain")) => {
@@ -173,13 +184,6 @@ impl Saved {
                 if let Some((_, _, vertices)) = self.pours.last_mut() {
                     vertices.push(a.clone());
                 }
-                true
-            }
-            ("contactref", Some("signal")) => {
-                self.contacts.insert(
-                    (get(a, "element")?.into(), get(a, "pad")?.into()),
-                    self.net.clone(),
-                );
                 true
             }
             _ => false,
@@ -266,7 +270,6 @@ impl Saved {
             legend_ids,
             out,
         )?;
-        let mut copper_nets = BTreeMap::new();
         let mut omitted = BTreeMap::<String, usize>::new();
         let mut unreadable = 0usize;
         for (net, a) in self.wires {
@@ -348,20 +351,10 @@ impl Saved {
                 format!("{count} signal wires on unstacked/noncopper layer {id}"),
             );
         }
-        if !self.vias.is_empty() {
-            note(
-                &mut out.notes,
-                Severity::Dropped,
-                format!(
-                    "{} via net names not retained: the neutral via has no net field",
-                    self.vias.len()
-                ),
-            );
-        }
         let mut automatic = 0usize;
         let mut bad_vias = 0usize;
         let mut shapes = 0usize;
-        for a in self.vias {
+        for (net, a) in self.vias {
             let via = (|| -> Result<CopperItem, ReadError> {
                 let (first, last) = get(&a, "extent")?
                     .split_once('-')
@@ -414,6 +407,7 @@ impl Saved {
                     shapes += 1;
                 }
                 Ok(CopperItem::Via {
+                    net: (!net.is_empty()).then_some(net),
                     at,
                     diameter,
                     drill,
@@ -428,9 +422,6 @@ impl Saved {
             })();
             match via {
                 Ok(v) => {
-                    if let Some(net) = a.get("signal_net") {
-                        copper_nets.insert(out.board.copper.len(), net.clone());
-                    }
                     out.board.copper.push(v);
                 }
                 Err(_) => bad_vias += 1,
@@ -592,6 +583,11 @@ impl Saved {
                 if a.contains_key("cream") {
                     cream += 1;
                 }
+                let net = a
+                    .get("name")
+                    .and_then(|name| self.contacts.get(&(owner.clone(), name.clone())))
+                    .filter(|name| !name.is_empty())
+                    .cloned();
                 let at = transform(point(a)?, origin, angle, mirror);
                 let (pm, pa) = rot(a)?;
                 if pm {
@@ -707,6 +703,7 @@ impl Saved {
                             });
                         }
                         CopperItem::PolygonPad {
+                            net: net.clone(),
                             layer,
                             at,
                             shapes: vec![Contour { segments }],
@@ -726,6 +723,7 @@ impl Saved {
                         }
                     } else {
                         CopperItem::Pad {
+                            net: net.clone(),
                             layer,
                             at,
                             shape,
@@ -747,12 +745,6 @@ impl Saved {
                             mask_expansion: [None; 2],
                         }
                     };
-                    if let Some(net) = a
-                        .get("name")
-                        .and_then(|name| self.contacts.get(&(owner.clone(), name.clone())))
-                    {
-                        copper_nets.insert(out.board.copper.len(), net.clone());
-                    }
                     out.board.copper.push(item);
                 }
             }
@@ -784,6 +776,16 @@ impl Saved {
                 );
             }
         }
+        if self.contested_contacts > 0 {
+            note(
+                &mut out.notes,
+                Severity::Warning,
+                format!(
+                    "{} pads are listed in more than one signal; read without a net",
+                    self.contested_contacts
+                ),
+            );
+        }
         if assumed > 0 {
             note(
                 &mut out.notes,
@@ -793,7 +795,7 @@ impl Saved {
                 ),
             );
         }
-        super::pour::draw(self.pours, ids, rules, &copper_nets, out)?;
+        super::pour::draw(self.pours, ids, rules, out)?;
         Ok(())
     }
 }
@@ -828,6 +830,7 @@ fn free_hole(
         out.board.layers.len() - 1
     });
     out.board.copper.push(CopperItem::Pad {
+        net: None,
         layer,
         at,
         shape: PadShape::Round,

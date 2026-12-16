@@ -224,21 +224,19 @@ pub(super) fn draw(
     saved: Vec<(String, Attrs, Vec<Attrs>)>,
     ids: &[u8],
     rules: &Attrs,
-    nets: &BTreeMap<usize, String>,
     out: &mut ReadOutcome,
 ) -> Result<(), ReadError> {
     if saved.is_empty() {
         return Ok(());
     }
     // Like Gerber, contain failures in the third-party boolean engine at the reader boundary.
-    catch_unwind(AssertUnwindSafe(|| fill(saved, ids, rules, nets, out)))
+    catch_unwind(AssertUnwindSafe(|| fill(saved, ids, rules, out)))
         .map_err(|_| invalid("polygon geometry operation failed"))?
 }
 fn fill(
     mut saved: Vec<(String, Attrs, Vec<Attrs>)>,
     ids: &[u8],
     rules: &Attrs,
-    nets: &BTreeMap<usize, String>,
     out: &mut ReadOutcome,
 ) -> Result<(), ReadError> {
     if saved.len() > 256 {
@@ -381,7 +379,7 @@ fn fill(
                 result = checked(result.difference(&checked(shape.buffer(isolate))?))?;
             }
         }
-        for (index, item) in out.board.copper.iter().enumerate() {
+        for item in &out.board.copper {
             work += 1;
             if work > OPERATIONS {
                 return Err(invalid("pour operation limit exceeded"));
@@ -389,11 +387,7 @@ fn fill(
             let Some(shape) = geometry(item, layer, &out.board)? else {
                 continue;
             };
-            let named = match item {
-                CopperItem::Track { net, .. } | CopperItem::TrackArc { net, .. } => net.as_ref(),
-                _ => nets.get(&index),
-            };
-            if named == Some(&net) {
+            if item.net() == Some(net.as_str()) {
                 anchors = checked(anchors.union(&shape))?;
             } else {
                 result = checked(result.difference(&checked(shape.buffer(isolate))?))?;

@@ -1456,3 +1456,25 @@ fn a_zone_fill_carries_its_net() {
         .collect();
     assert_eq!(nets, vec![Some("GND")]);
 }
+
+#[test]
+fn tracks_arcs_pads_and_vias_keep_their_nets() {
+    let b = board("k10-one-track-arc-via").board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Track { net: Some(n), .. } if n == "SIG")));
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::TrackArc { net: Some(n), .. } if n == "SIG")));
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "GND")));
+    let b = board("k10-all-features").board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Pad { net: Some(n), .. } if n == "GND")));
+}
