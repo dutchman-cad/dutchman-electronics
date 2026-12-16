@@ -26,11 +26,3 @@ Texts: 0
 
 The XML export may drop (to confirm in Fusion):
   - Fusion-only data: cloud library links, manufacturing settings
-
-Saved smashed text attributes observed in the XML export (board coordinates):
-  R2 NAME: (29.96698125, 5.959359375), size 1.27, layer 25, R90
-  R2 VALUE 1k: (30.05841875, 5.959359375), size 1.27, layer 27, R90
-  R4 NAME: (12.03301875, 15.959359375), size 1.27, layer 26, MR90
-  R4 VALUE 4k7: (11.94158125, 15.959359375), size 1.27, layer 28, MR90
-We use these saved positions instead of the package NAME and VALUE defaults.
-MR90 becomes mirrored text with a 270-degree turn in the neutral model.

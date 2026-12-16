@@ -296,7 +296,8 @@ fn public_legend_counts_and_board_text_positions() {
 fn fusion_smashed_texts_use_saved_board_positions() {
     let bytes = include_bytes!("boards/fusion/f05-bottom-rotated/f05-bottom-rotated.brd");
     let out = Eagle.read(bytes).unwrap();
-    // Saved attributes, recorded in the fixture README; positions are already on the board.
+    // The board's saved <attribute> elements for R2 and R4 (smashed="yes"), read from the XML:
+    // their x, y, size, and rot are board coordinates, and MR90 is mirrored text turned 270 degrees.
     for (content, x, y, rotation, mirrored, side) in [
         ("R2", 29.96698125, 5.959359375, 90.0, false, Side::Top),
         ("1k", 30.05841875, 5.959359375, 90.0, false, Side::Top),
