@@ -923,7 +923,13 @@ mod contact_tests {
         assert!(result.complete, "{notes:?}");
         assert_eq!(result.nets.get("SIG"), Some(&1));
         assert!(result.shorts.is_empty(), "{notes:?}");
-        assert!(notes.is_empty());
+        // The GND pour touches no pad, via, or track, so it is counted apart.
+        assert_eq!(result.isolated.get("GND"), Some(&1));
+        let messages: Vec<&str> = notes.iter().map(|n| n.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            ["net GND has 1 copper area(s) joined to no pad, via, or track"]
+        );
     }
 
     #[test]
