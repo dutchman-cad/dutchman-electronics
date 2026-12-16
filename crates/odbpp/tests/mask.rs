@@ -175,12 +175,8 @@ fn f5_openings_are_the_two_top_pads() -> Result<(), Box<dyn std::error::Error>> 
             && n.contains("by 0.000 mm on every side")),
         "{text:?}"
     );
-    // Paste has the same two records but the model has no place for paste: counted.
-    assert!(
-        text.iter()
-            .any(|n| n == "ODB++: 2 solder paste feature(s) on 1 layer(s) are not read yet"),
-        "{text:?}"
-    );
+    // Paste has the same two records and is read too (tests/paste.rs).
+    assert!(!text.iter().any(|n| n.contains("solder paste")), "{text:?}");
     Ok(())
 }
 
