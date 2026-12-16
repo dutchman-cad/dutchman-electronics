@@ -70,7 +70,8 @@ job yet, and a note counts them.
 
 A note counts what each other kind of
 layer declares (for example "28 documentation feature(s) on 1 layer(s) are not read yet"), and says when
-the job's separate cadnet netlist is left out. A ZIP or tar reads like its folder. An archive that names a path that leaves the tree, an
+the job's separate cadnet netlist is left out. The [copper connectivity check](../connectivity.md) finds no short between nets on any of
+our eleven exports. A ZIP or tar reads like its folder. An archive that names a path that leaves the tree, an
 absolute path, a file twice, or more than 100,000 entries is refused, as is one larger than
 256 MiB once inflated or with a damaged gzip or tar frame. The files are read
 with bounded sizes, line lengths, and counts, and a name that could not be a folder name is
