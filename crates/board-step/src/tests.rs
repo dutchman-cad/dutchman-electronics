@@ -1804,9 +1804,7 @@ fn bounded_hole_filter_preserves_step_bytes_and_notes() {
 }
 
 #[test]
-fn spatial_filter_keeps_the_original_crowded_column_limit() {
-    // We accept 65 disjoint holes: the 65th sees 64 earlier X-neighbors.
-    // Each remaining hole sees 65, exceeding the limit even though Y is disjoint.
+fn spatial_filter_keeps_disjoint_columns() {
     let b = board(
         rect(0.0, 0.0, 10.0, 202.0),
         vec![],
@@ -1815,13 +1813,44 @@ fn spatial_filter_keeps_the_original_crowded_column_limit() {
             .collect(),
     );
     let step = write(&b, "column").unwrap();
-    assert_eq!(step.holes.len(), MAX_MERGED_HOLES + 1);
-    assert_eq!(step.notes.len(), 1);
-    assert_eq!(step.notes[0].severity, Severity::Dropped);
-    assert_eq!(
-        step.notes[0].message,
-        "35 drilled hole(s) exceed the bounded neighboring-hole comparison limit and were not cut"
-    );
+    assert_eq!(step.holes.len(), 100);
+    assert!(step.notes.is_empty());
+}
+
+#[test]
+fn spatial_merge_finds_overlap_beyond_64_disjoint_neighbors() {
+    let mut copper: Vec<_> = (0..100)
+        .map(|i| hole(5.0, 1.0 + f64::from(i), 0.3))
+        .collect();
+    copper.push(hole(5.0, 1.1, 0.3));
+    let b = board(rect(0.0, 0.0, 10.0, 102.0), vec![], copper);
+    let step = write(&b, "overlap").unwrap();
+    assert_eq!(step.holes.len(), 99);
+    assert_eq!(step.merged.len(), 1);
+    assert!(step.notes.iter().all(|note| note.severity == Severity::Info));
+}
+
+#[test]
+fn dense_grid_cuts_all_3000_vias() {
+    // Original synthetic geometry, released under CC0 1.0.
+    // We use 60 by 50 through vias, 1 mm pitch, and 0.3 mm drills.
+    let copper = (0..3000)
+        .map(|i| CopperItem::Via {
+            net: None,
+            at: p(1.0 + f64::from(i % 60), 1.0 + f64::from(i / 60)),
+            diameter: 0.6,
+            drill: 0.3,
+            tented: [None, None],
+            mask_expansion: [None, None],
+            layers: None,
+        })
+        .collect();
+    let b = board(rect(0.0, 0.0, 61.0, 51.0), vec![], copper);
+    let step = write(&b, "grid").unwrap();
+    assert_eq!(step.holes.len(), 3000);
+    assert_eq!(step.plated_holes_cut(), 3000);
+    assert_eq!(step.text.matches("CYLINDRICAL_SURFACE(").count(), 3000);
+    assert!(step.notes.is_empty());
 }
 
 // ---------------------------------------------------------------------------------------------
