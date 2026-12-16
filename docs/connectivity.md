@@ -6,6 +6,12 @@ copper before choosing which layers to draw. The check adds Warning notes:
 - `OPEN: net SIG has 2 copper islands` means the named net has disconnected copper.
 - `SHORT: copper island joins nets GND and SIG` means different named nets touch.
 
+An island counts toward an open only when it holds a pad, via, track, or arc. An
+island of region copper alone, such as the dead copper a pour keeps when "remove
+dead copper" is off, connects nothing and needs no connection, so it is not an
+open. It is counted per net in `isolated` with an Info note:
+`net GND has 3 copper area(s) joined to no pad, via, or track`.
+
 Unnamed copper participates in connections but does not appear in findings. A net
 with only one item has one island. Nets with no copper in the model are absent.
 This checks the copper that readers retained, including saved region fills; it
@@ -81,6 +87,7 @@ The package manifest includes this field, even if copper overlays are hidden:
   "connectivity": {
     "complete": true,
     "nets": [{"net": "GND", "islands": 1}, {"net": "SIG", "islands": 2}],
+    "isolated": [{"net": "GND", "areas": 3}],
     "shorts": [["GND", "SIG"]]
   }
 }
@@ -88,7 +95,7 @@ The package manifest includes this field, even if copper overlays are hidden:
 
 Net entries and names within each short are sorted. Each short entry describes
 one island; multiple islands may short the same pair of nets. When `complete` is
-false, both lists are empty, and the notes explain why. This status covers this
+false, all lists are empty, and the notes explain why. This status covers this
 check only; reader notes may separately describe omitted source data.
 
 Regression tests use synthetic copper, the existing KiCad `zone-thermal` CC0

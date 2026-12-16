@@ -118,6 +118,10 @@ fn print_gnd_islands_of_dense_boards() {
         ),
     ] {
         let board = altium_pcbdoc::Altium.read(bytes).unwrap().board;
+        println!(
+            "{name}: GND isolated {:?}",
+            check(&board).0.isolated.get("GND")
+        );
         let mut only = board.clone();
         only.copper.retain(|c| gnd(c));
         println!(

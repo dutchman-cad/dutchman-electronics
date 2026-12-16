@@ -17,7 +17,11 @@ const CHORD_ERROR: f64 = 0.0001;
 /// Counts include only named nets with copper in the model, in name order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Connectivity {
+    /// Each net's islands that hold a pad, via, track, or arc.
     pub nets: BTreeMap<String, usize>,
+    /// Each net's islands of region copper alone (pour copper joined to no pad, via, track, or
+    /// arc, such as a pour's dead copper): not an open, since nothing there needs a connection.
+    pub isolated: BTreeMap<String, usize>,
     /// One sorted list of net names per shorted island.
     pub shorts: Vec<Vec<String>>,
     /// False means no findings were emitted because the check could not finish.
@@ -37,6 +41,14 @@ pub fn check(board: &Board) -> (Connectivity, Vec<Note>) {
                         message: format!("OPEN: net {net} has {count} copper islands"),
                     });
                 }
+            }
+            for (net, count) in &result.isolated {
+                notes.push(Note {
+                    severity: Severity::Info,
+                    message: format!(
+                        "net {net} has {count} copper area(s) joined to no pad, via, or track"
+                    ),
+                });
             }
             for nets in &result.shorts {
                 notes.push(Note {
@@ -423,7 +435,7 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
             if id >= MAX_ITEMS {
                 return Err("more than 200,000 expanded copper pieces");
             }
-            labels.push(item.net());
+            labels.push((item.net(), !matches!(item, CopperItem::Region { .. })));
             parents.insert(id, id);
             let piece = Piece {
                 shape: Shape::new(polygon),
@@ -465,22 +477,27 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
             tree.insert(piece);
         }
     }
-    let mut islands: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
-    for (id, net) in labels.into_iter().enumerate() {
+    // Per island: its named nets, and whether it holds anything but region copper.
+    let mut islands: BTreeMap<usize, (BTreeSet<String>, bool)> = BTreeMap::new();
+    for (id, (net, joins)) in labels.into_iter().enumerate() {
+        let island = islands.entry(root(&mut parents, id)).or_default();
+        island.1 |= joins;
         if let Some(net) = net.filter(|s| !s.is_empty()) {
-            islands
-                .entry(root(&mut parents, id))
-                .or_default()
-                .insert(net.into());
+            island.0.insert(net.into());
         }
     }
     let mut result = Connectivity {
         complete: true,
         ..Connectivity::default()
     };
-    for nets in islands.values() {
+    for (nets, joins) in islands.values() {
+        let counts = if *joins {
+            &mut result.nets
+        } else {
+            &mut result.isolated
+        };
         for net in nets {
-            *result.nets.entry(net.clone()).or_default() += 1;
+            *counts.entry(net.clone()).or_default() += 1;
         }
         if nets.len() > 1 {
             result.shorts.push(nets.iter().cloned().collect());
@@ -764,6 +781,29 @@ mod tests {
         );
     }
 
+    /// Pour copper that reaches no pad, via, or track (a pour's dead copper) is no open.
+    #[test]
+    fn region_copper_alone_is_counted_apart_from_opens() {
+        let mut board = board();
+        let region = |x: f64| CopperItem::Region {
+            layer: 0,
+            contour: Hole::Round { diameter: 1.0 }.outline(Point { x, y: 10.0 }, 0.0),
+            holes: vec![],
+            net: Some("A".into()),
+        };
+        board.copper = vec![track(Some("A"), 0.0, 0.0), region(0.0), region(5.0)];
+        let (result, notes) = check(&board);
+        assert!(result.complete, "{notes:?}");
+        assert_eq!(result.nets.get("A"), Some(&1));
+        assert_eq!(result.isolated.get("A"), Some(&2));
+        let messages: Vec<&str> = notes.iter().map(|n| n.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            ["net A has 2 copper area(s) joined to no pad, via, or track"]
+        );
+        assert!(notes.iter().all(|n| n.severity == Severity::Info));
+    }
+
     #[test]
     fn unnamed_bridge_and_layer_separation() {
         let mut board = board();
@@ -959,11 +999,12 @@ mod contact_tests {
     fn implied_plane_lands_touch_nothing_but_their_barrel() {
         for use_pad in [false, true] {
             for reverse in [false, true] {
-                // A's islands: the plane of net A joins the hole only when it reaches the barrel.
+                // A's islands: the plane of net A joins the hole only when it reaches the barrel;
+                // a plane it does not reach is region copper alone, counted apart.
                 for (kind, explicit, net, clearance, short, a_islands) in [
                     (LayerKind::Plane, false, Some("B"), 1.4, false, 1),
                     (LayerKind::Plane, false, Some("B"), 0.6, true, 1),
-                    (LayerKind::Plane, false, Some("A"), 1.4, false, 2),
+                    (LayerKind::Plane, false, Some("A"), 1.4, false, 1),
                     (LayerKind::Plane, false, Some("A"), 0.6, false, 1),
                     (LayerKind::Plane, false, None, 1.4, false, 1),
                     (LayerKind::Copper, false, Some("B"), 1.4, true, 1),
@@ -1001,6 +1042,11 @@ mod contact_tests {
                     assert!(result.complete, "{notes:?}");
                     assert_eq!(!result.shorts.is_empty(), short, "{notes:?}");
                     assert_eq!(result.nets.get("A"), Some(&a_islands), "{notes:?}");
+                    let apart = kind == LayerKind::Plane
+                        && !explicit
+                        && net == Some("A")
+                        && clearance > 0.8;
+                    assert_eq!(result.isolated.get("A"), apart.then_some(&1), "{notes:?}");
                 }
             }
         }

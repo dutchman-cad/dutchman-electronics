@@ -14,7 +14,7 @@
       "type": "string"
     },
     "connectivity": {
-      "description": "Copper connectivity check. nets: each named net with copper and its count of separate copper islands; shorts: one sorted list of net names per island that joins several nets; complete: false when the check could not finish and reported nothing.",
+      "description": "Copper connectivity check. nets: each named net and its count of separate copper islands that hold a pad, via, track or arc; isolated: each named net and its count of islands of region copper alone (pour copper joined to nothing, such as dead copper), which are not opens; shorts: one sorted list of net names per island that joins several nets; complete: false when the check could not finish and reported nothing.",
       "type": "object",
       "properties": {
         "complete": { "type": "boolean" },
@@ -30,12 +30,24 @@
             "additionalProperties": false
           }
         },
+        "isolated": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "net": { "type": "string" },
+              "areas": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["net", "areas"],
+            "additionalProperties": false
+          }
+        },
         "shorts": {
           "type": "array",
           "items": { "type": "array", "items": { "type": "string" } }
         }
       },
-      "required": ["complete", "nets", "shorts"],
+      "required": ["complete", "nets", "isolated", "shorts"],
       "additionalProperties": false
     },
     "nets": {

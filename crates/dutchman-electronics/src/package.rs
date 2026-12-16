@@ -1244,6 +1244,9 @@ fn build_outcome_selected(
                 "nets": connectivity.nets.iter().map(|(net, islands)| {
                     json!({"net": net, "islands": islands})
                 }).collect::<Vec<_>>(),
+                "isolated": connectivity.isolated.iter().map(|(net, areas)| {
+                    json!({"net": net, "areas": areas})
+                }).collect::<Vec<_>>(),
                 "shorts": connectivity.shorts,
             },
             "nets": board.copper.iter().filter_map(board_model::CopperItem::net)
@@ -4443,6 +4446,7 @@ mod tests {
         .unwrap();
         assert_eq!(package.manifest["connectivity"]["complete"], true);
         assert_eq!(package.manifest["connectivity"]["nets"], json!([]));
+        assert_eq!(package.manifest["connectivity"]["isolated"], json!([]));
         assert_eq!(package.manifest["connectivity"]["shorts"], json!([]));
         let notes = package.manifest["notes"].as_array().unwrap();
         assert!(notes.iter().any(|n| {
