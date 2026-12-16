@@ -191,7 +191,14 @@ fn part_references_are_strokes_on_the_side_of_their_part() -> Result<(), Failure
             .filter(|g| on(g) == layer)
             .collect();
         assert_eq!(on_layer.len(), count, "{board}");
-        assert_eq!(out.board.graphics.len(), count, "{board}");
+        // The only other graphics are the paste openings.
+        let elsewhere = out.board.graphics.iter().filter(|g| {
+            out.board
+                .layers
+                .get(on(g))
+                .is_none_or(|l| l.kind != LayerKind::Paste)
+        });
+        assert_eq!(elsewhere.count(), count, "{board}");
         assert!(
             on_layer.iter().all(
                 |g| matches!(g, Graphic::Line { width, .. } if (*width - 0.15875).abs() < 0.0001)
@@ -205,10 +212,12 @@ fn part_references_are_strokes_on_the_side_of_their_part() -> Result<(), Failure
     }
     // The strokes of R1 belong to the part R1 (the text spells its designator).
     let out = read("k10-one-resistor")?;
+    let layer = layer_of(&out, Side::Top)?;
     assert!(out
         .board
         .graphics
         .iter()
+        .filter(|g| on(g) == layer)
         .all(|g| matches!(g, Graphic::Line { owner: Some(o), .. } if o == "R1")));
     // R1 of the top resistor starts at (124.788333, -115.579271), as the IPC-2581 reader has it.
     let out = read("k10-one-resistor")?;

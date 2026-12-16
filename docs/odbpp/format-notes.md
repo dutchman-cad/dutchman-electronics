@@ -276,7 +276,8 @@ layer, the thickness of each stack layer, every copper layer's features (tracks,
 round, rectangle, and oval symbols, surfaces) the net names of tracks and arcs, and the tools and hits of the drill layers, and the parts (see below). We list every matrix layer, with copper
 layers (numbered from the top, outer ones given their side, with the counts of their records) and
 `EDGE.CUTS` as drawn, and the rest as left out. Everything else is a counted note: the declared
-feature records per kind of other layer (solder paste, documentation; silkscreen is read from step 6 on, below; the solder
+feature records per kind of other layer (documentation; solder paste is read, see the last
+section; silkscreen is read from step 6 on, below; the solder
 mask is read from step 7 on, see the last section), the cadnet netlist records, the unused stack attributes, and the
 unused keys and blocks of `misc/info` and `matrix/matrix`, and the copper records not read: via pads that no drill hit matches, unknown symbols, negative polarity, arcs not `Y`, pad turns that are not a multiple of 90
 degrees, surfaces with an arc or open contour. A matrix with a layer of non-positive polarity gets a warning.
@@ -383,7 +384,7 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
 - Solder paste layers (`F.PASTE`, `B.PASTE`) hold, in the exports with SMD parts, the same pad
   records as the mask on the same side (`k10-one-resistor/` `f.paste` and `f.mask`;
   `k10-one-bottom-resistor/` `b.paste` and `b.mask`; four each side in `k10-model-placements/`)
-  and nothing in the other exports. The model has no place for paste, so it stays a counted note.
+  and nothing in the other exports. See "Solder paste" below for how they are read.
 
 ## Silkscreen and text (step 6)
 
@@ -487,3 +488,42 @@ Nothing carries one.
 So, as for IPC-2581, the reader gives each part no model and no height, and one note per package
 says "No 3D body available for package <name>" (`k10-model-placements/`: one note, `test_Part`).
 The command supplies bodies for it as for other formats without them.
+
+## Solder paste, and what is still not read
+
+- A paste layer is a matrix row with `TYPE=SOLDER_PASTE` and `CONTEXT=BOARD`. Its side is by its
+  place among the copper rows, as for the solder mask.
+- Its `features` records are positive pads with the symbols and orientation words of copper
+  (`k10-one-resistor/` `f.paste`, `k10-one-bottom-resistor/` `b.paste`, `k10-model-placements/`
+  both). Each is an opening of the stencil. Against the source boards' `.kicad_pcb` pads on
+  `F.Paste` and `B.Paste`, each center and size agrees within 0.001 mm. A line, arc, or surface there
+  is in no export, so it is counted, not read.
+- The reader puts each opening on a paste layer of the board as a filled area. The command leaves
+  these out of the package, which draws paste only when a layer mapping asks for it, and a note
+  counts them.
+
+The notes "feature(s) on ... layer(s) are not read yet" and "copper record(s) are not read" in
+each of our eleven exports. "Lines" and "pads" are record letters `L` and `P`.
+
+| Export | Documentation layers not read | Copper records not read |
+|---|---|---|
+| `k10-empty-outline` | none | none |
+| `k10-four-layer-stackup` | none | none |
+| `k10-model-placements` | none | none |
+| `k10-one-bottom-resistor` | `B.FAB`: 28 lines | none |
+| `k10-one-resistor` | `F.FAB`: 28 lines | none |
+| `k10-one-thru-hole-pads` | none | none |
+| `k10-one-track-arc-via` | none | none |
+| `k10-one-zone` | none | none |
+| `k10-outline-shapes` | none | none |
+| `k10-silkscreen` | none | none |
+| `k10-via-tenting-spans` | `TENTING_FRONT`: 2 pads, `TENTING_BACK`: 2 pads | none |
+
+Paste was the other unread kind: `F.PASTE` 2 pads in `k10-one-resistor`, `B.PASTE` 2 pads in
+`k10-one-bottom-resistor`, and 4 pads on each side in `k10-model-placements`.
+
+The fab layers' lines are the most numerous kind left. In these exports each one is a stroke of
+the part value's text (attribute `.string`, `10K`). The source `.kicad_pcb` holds that text's
+string, height, and position, but no strokes, and we have no Gerber export of these boards, so we
+cannot check the strokes within 0.001 mm, and they stay noted.
+
