@@ -412,6 +412,12 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
                 {
                     used = true;
                 }
+                if feature_kind == "SOLDERPASTE"
+                    && path.iter().any(|p| p == "LayerFeature")
+                    && name == "Pad"
+                {
+                    used = true;
+                }
                 if a.contains_key("net") && name != "Set" {
                     let n = dropped
                         .entry("net assignments outside copper sets and electrical grouping".into())
