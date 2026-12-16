@@ -209,6 +209,7 @@ const MAX_PADS: usize = 512;
 /// Finds each part's pads on the board, by the designator they are owned by.
 pub struct Recognizer<'a> {
     /// The board is a tscircuit board: only its renderer's generic bodies are used.
+    board: &'a Board,
     tscircuit: bool,
     kicad: bool,
     pads: BTreeMap<&'a str, Vec<&'a CopperItem>>,
@@ -237,11 +238,181 @@ impl<'a> Recognizer<'a> {
             }
         }
         Self {
+            board,
             pads,
             shared,
             tscircuit: false,
             kicad: false,
         }
+    }
+
+    /// A conservative footprint box in the component frame, without package assumptions.
+    pub(crate) fn footprint_box(&self, part: &Placement) -> Option<Solid> {
+        use board_model::{Graphic, LayerKind, LayerPurpose};
+        if self.shared.contains(part.designator.as_str()) {
+            return None;
+        }
+        let (sin, cos) = part.rotation_deg.to_radians().sin_cos();
+        let flip = if part.side == Side::Bottom { -1.0 } else { 1.0 };
+        let local = |p: Point| Point {
+            x: (p.x - part.at.x) * cos + (p.y - part.at.y) * sin,
+            y: flip * (-(p.x - part.at.x) * sin + (p.y - part.at.y) * cos),
+        };
+        let mut lo = Point {
+            x: f64::INFINITY,
+            y: f64::INFINITY,
+        };
+        let mut hi = Point {
+            x: f64::NEG_INFINITY,
+            y: f64::NEG_INFINITY,
+        };
+        let mut valid = true;
+        let mut take = |p: Point| {
+            valid &= p.x.is_finite() && p.y.is_finite();
+            lo.x = lo.x.min(p.x);
+            lo.y = lo.y.min(p.y);
+            hi.x = hi.x.max(p.x);
+            hi.y = hi.y.max(p.y);
+        };
+        let take_segment = |segment: Segment, take: &mut dyn FnMut(Point)| match segment {
+            Segment::Line { from, to } => {
+                take(local(from));
+                take(local(to));
+            }
+            Segment::Arc {
+                center,
+                radius,
+                start_deg,
+                end_deg,
+                clockwise,
+            } => {
+                let sweep = if clockwise {
+                    start_deg - end_deg
+                } else {
+                    end_deg - start_deg
+                }
+                .rem_euclid(360.0);
+                for angle in [
+                    start_deg,
+                    end_deg,
+                    part.rotation_deg,
+                    part.rotation_deg + 90.0,
+                    part.rotation_deg + 180.0,
+                    part.rotation_deg + 270.0,
+                ] {
+                    if angle == start_deg
+                        || angle == end_deg
+                        || sweep == 0.0
+                        || (if clockwise {
+                            start_deg - angle
+                        } else {
+                            angle - start_deg
+                        })
+                        .rem_euclid(360.0)
+                            <= sweep
+                    {
+                        let (s, c) = angle.to_radians().sin_cos();
+                        take(local(Point {
+                            x: center.x + radius * c,
+                            y: center.y + radius * s,
+                        }));
+                    }
+                }
+            }
+        };
+        let mut through = false;
+        if let Some(pads) = self.pads.get(part.designator.as_str()) {
+            for item in pads {
+                if let CopperItem::PolygonPad { shapes, hole, .. } = item {
+                    through |= hole.is_some();
+                    for contour in shapes {
+                        for segment in &contour.segments {
+                            take_segment(segment.clone(), &mut take);
+                        }
+                    }
+                    continue;
+                }
+                let pad = in_part_frame_exact(item, part);
+                through |= pad.through;
+                take(Point {
+                    x: pad.x - pad.w / 2.0,
+                    y: pad.y - pad.h / 2.0,
+                });
+                take(Point {
+                    x: pad.x + pad.w / 2.0,
+                    y: pad.y + pad.h / 2.0,
+                });
+            }
+        }
+        let owned = |g: &&Graphic| match g {
+            Graphic::Line { owner, .. }
+            | Graphic::Arc { owner, .. }
+            | Graphic::Path { owner, .. }
+            | Graphic::Area { owner, .. } => owner.as_deref() == Some(part.designator.as_str()),
+        };
+        let layer_index = |g: &Graphic| match g {
+            Graphic::Line { layer, .. }
+            | Graphic::Arc { layer, .. }
+            | Graphic::Path { layer, .. }
+            | Graphic::Area { layer, .. } => *layer,
+        };
+        let courtyard = self.board.graphics.iter().filter(owned).any(|g| {
+            self.board
+                .layers
+                .get(layer_index(g))
+                .is_some_and(|l| l.purpose == Some(LayerPurpose::Courtyard))
+        });
+        for g in self.board.graphics.iter().filter(owned) {
+            let Some(layer) = self.board.layers.get(layer_index(g)) else {
+                continue;
+            };
+            let include = if courtyard {
+                layer.purpose == Some(LayerPurpose::Courtyard)
+            } else {
+                layer.kind == LayerKind::Silkscreen
+                    || matches!(
+                        layer.purpose,
+                        Some(LayerPurpose::Assembly | LayerPurpose::ComponentOutline)
+                    )
+            };
+            if !include {
+                continue;
+            }
+            let segments = match g {
+                Graphic::Line { from, to, .. } => vec![Segment::Line {
+                    from: *from,
+                    to: *to,
+                }],
+                Graphic::Arc {
+                    center,
+                    radius,
+                    start_deg,
+                    end_deg,
+                    ..
+                } => vec![Segment::Arc {
+                    center: *center,
+                    radius: *radius,
+                    start_deg: *start_deg,
+                    end_deg: *end_deg,
+                    clockwise: false,
+                }],
+                Graphic::Path { contour, .. } | Graphic::Area { contour, .. } => {
+                    contour.segments.clone()
+                }
+            };
+            for segment in segments {
+                take_segment(segment, &mut take);
+            }
+        }
+
+        if !valid || hi.x <= lo.x || hi.y <= lo.y {
+            return None;
+        }
+        Some(boxed(
+            (lo.x, hi.x),
+            (lo.y, hi.y),
+            (0.0, if through { 3.0 } else { 1.0 }),
+        ))
     }
 
     /// Sets whether the board is a tscircuit board, whose parts use its supported generic
@@ -1556,7 +1727,7 @@ fn header(designator: &str, name: &str, pads: &[StdPad]) -> Option<Standard> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A pad of a size, centered, SMD.
@@ -1661,7 +1832,7 @@ mod tests {
     }
 
     /// The extent of every point in a STEP file: (min, max) per axis, over the vertices only.
-    pub(super) fn extent(text: &str) -> ([f64; 3], [f64; 3]) {
+    pub(crate) fn extent(text: &str) -> ([f64; 3], [f64; 3]) {
         let mut vertex_points = std::collections::HashSet::new();
         let mut points = std::collections::HashMap::new();
         for line in text.lines() {
