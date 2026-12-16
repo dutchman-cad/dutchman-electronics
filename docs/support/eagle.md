@@ -1,6 +1,7 @@
 # Eagle / Fusion Electronics support
 
 We read UTF-8 Eagle XML boards (versions 6–9), not binary pre-6 boards.
+Our CAM cross-check of the reader against published Gerbers was withdrawn, because the tool that ran it depended on OpenCascade and Shapely, which this project no longer uses. Independent checks will return later using SolidCraft's own tools. We have no measured bound for any Eagle feature now.
 We retain straight and circular Dimension wires as closed outlines, enclosed
 cutouts, copper layer names, and order from the layer setup, and design-rule stack thickness.
 Missing thickness uses 1.6 mm with an Info note.
@@ -89,6 +90,4 @@ recognized placed pads/package under the command's default `--bodies standard`.
 Cloud bodies, binary boards, and Fusion-specific exports remain unsupported or
 untested; completing the plan does not establish their support.
 
-The [CAM cross-check status](../eagle/crosscheck.md) records the blocked reference
-inventory and incomplete comparison work. We have no new measured bounds from
-those references; the unmeasured qualifications above still apply.
+The [CAM cross-check status](../eagle/crosscheck.md) says what the withdrawn comparison covered and what we know from reading the files. The unmeasured qualifications above still apply.
