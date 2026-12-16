@@ -23,8 +23,9 @@ signal polygons because the files save boundaries rather than computed pours.
 We count omitted pours by layer and wires or SMDs outside the active stack.
 We cut plated through-pad drills and round vias at their saved layer spans,
 including blind spans. We cut unplated board and placed-package holes. Missing
-via diameters, and saved diameters smaller than the rule ring, use a counted
-approximation from saved outer-annulus rules;
+via diameters use a counted approximation from saved annulus rules. Saved
+diameters are kept for boards from Fusion (Eagle 9.7 on); older boards raise
+them to the rule ring, as Eagle does;
 unavailable rules or invalid spans cause a counted omission. Part bodies, unsupported noncopper library
 graphics, and other unsupported content receive Dropped notes. Open or degenerate outline chains are also noted.
 Separate panel contours are noted; we currently keep the largest contour.
