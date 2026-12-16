@@ -1,12 +1,16 @@
 //! Bounded polygon filling from saved Eagle geometry; see docs/eagle/format-notes.md.
 use super::{copper::Attrs, *};
-use geo::{BooleanOps, BoundingRect, Buffer, Coord, Intersects, LineString, MultiPolygon, Polygon, Rect};
+use geo::{
+    BooleanOps, BoundingRect, Buffer, Coord, Intersects, LineString, MultiPolygon, Polygon, Rect,
+};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 // Edge has 10,395 wires, vias, and contacts: nearly 4x item headroom per pour.
 // The vertex budget fits nearly 3x that item count at 100 vertices each.
 const VERTICES: usize = 3_000_000;
 const OPERATIONS: usize = 40_000;
+/// The obstacle and anchor vertices all pours of a board may use together.
+const TOTAL_VERTICES: usize = 10 * VERTICES;
 const TOLERANCE: f64 = 0.001;
 type Area = MultiPolygon<f64>;
 
@@ -67,9 +71,12 @@ fn points(c: &Contour) -> Result<LineString<f64>, ReadError> {
                 } else {
                     sweep
                 };
-                let step = (2.0 * (1.0 - TOLERANCE / radius.max(TOLERANCE)).clamp(-1.0, 1.0).acos())
-                    .to_degrees()
-                    .max(0.01);
+                let step = (2.0
+                    * (1.0 - TOLERANCE / radius.max(TOLERANCE))
+                        .clamp(-1.0, 1.0)
+                        .acos())
+                .to_degrees()
+                .max(0.01);
                 let count = (sweep.abs() / step).ceil() as usize;
                 if count > 10_000 {
                     return Err(invalid("pour arc sampling limit exceeded"));
@@ -199,7 +206,10 @@ fn item_bounds(item: &CopperItem) -> Option<Rect<f64>> {
         } => {
             return Some(grown(
                 Rect::new(
-                    Coord { x: from.x, y: from.y },
+                    Coord {
+                        x: from.x,
+                        y: from.y,
+                    },
                     Coord { x: to.x, y: to.y },
                 ),
                 *width / 2.0,
@@ -213,10 +223,7 @@ fn item_bounds(item: &CopperItem) -> Option<Rect<f64>> {
         } => (*center, radius + width / 2.0),
         CopperItem::Via { at, diameter, .. } => (*at, diameter / 2.0),
         CopperItem::Pad {
-            at,
-            size_x,
-            size_y,
-            ..
+            at, size_x, size_y, ..
         } => (*at, size_x.hypot(*size_y) / 2.0),
         CopperItem::PolygonPad { shapes, .. } => {
             let coords: Vec<_> = shapes
@@ -547,6 +554,7 @@ fn fill(
         note(&mut out.notes, Severity::Info, "Polygon clearance conservatively uses the largest saved copper rule for every obstacle");
     }
     let mut previous: Vec<(usize, String, u8, Area)> = Vec::new();
+    let mut spent = 0usize;
     for (pour_index, (net, a, vertices)) in saved.into_iter().enumerate() {
         let get = |k: &str| {
             a.get(k)
@@ -700,6 +708,12 @@ fn fill(
                         expanded(shape.clone(), isolate)?,
                     )?;
                 }
+            }
+            spent = spent
+                .saturating_add(obstacle_vertices)
+                .saturating_add(anchor_vertices);
+            if spent > TOTAL_VERTICES {
+                return Err(invalid("vertex limit of all pours together exceeded"));
             }
             if !obstacles.is_empty() {
                 result = checked(result.difference(&batch(obstacles)?))?;

@@ -366,6 +366,7 @@ almost four times that measured item count per pour; MicroMod has 4 pours
 and 784 wires and vias, and RedBot has 10 pours and 784 wires and vias.
 The vertex budget is 3,000,000 per accumulated batch or intermediate result:
 about three times Edge's combined item count at 100 vertices per obstacle.
+All pours of a board together may use 30,000,000 obstacle and anchor vertices.
 Curves use 0.001 mm chord tolerance, with at most 10,000 samples per arc.
 Obstacle disks and straight-track stadiums are constructed at their grown
 radius and sampled outward, so their clearance never falls below the request.

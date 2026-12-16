@@ -532,7 +532,9 @@ fn a_failed_pour_preserves_other_pours_and_tracks() {
             })
             .collect();
         assert_eq!(dropped.len(), 1);
-        assert!(dropped[0].message.contains("pour arc sampling limit exceeded"));
+        assert!(dropped[0]
+            .message
+            .contains("pour arc sampling limit exceeded"));
     }
 }
 
@@ -550,7 +552,8 @@ fn outside_tracks_leave_the_pour_unchanged() {
 
 #[test]
 fn overlapping_clearances_are_subtracted_once() {
-    let one = r#"<signal name="SIG"><via x="5" y="5" drill="0.3" diameter="1" extent="1-16"/></signal>"#;
+    let one =
+        r#"<signal name="SIG"><via x="5" y="5" drill="0.3" diameter="1" extent="1-16"/></signal>"#;
     let two = r#"<signal name="SIG"><via x="5" y="5" drill="0.3" diameter="1" extent="1-16"/><via x="5" y="5" drill="0.3" diameter="1" extent="1-16"/></signal>"#;
     let single = Eagle
         .read(pour_board("isolate=\"0.5\" thermals=\"no\"", one).as_bytes())
