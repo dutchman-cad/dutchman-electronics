@@ -91,6 +91,7 @@ check only; reader notes may separately describe omitted source data.
 Regression tests use synthetic copper, the existing KiCad `zone-thermal` CC0
 board (a GND thermal-relief connection and a cleared SIG via), and Fusion's CC0
 `f02-track-via` board (one SIG route through a via). Altium's `plane-polygon-connect` checks
-that its GND pads do not short the VCC plane and that each net remains one island.
+that its GND pads do not short the VCC plane, and that the one GND pad its rules leave
+unconnected is reported as a second island.
 Synthetic tests cover implied and stated plane lands, barrel contact, same-net
 relief spokes, empty pad layers, ringless holes, and specific refusal reasons.

@@ -54,8 +54,12 @@ fn altium_plane_clearances_do_not_short_implied_lands() {
     let (result, notes) = check(&board);
     assert!(result.complete, "{notes:?}");
     assert!(result.shorts.is_empty(), "{notes:?}");
-    assert_eq!(result.nets.get("GND"), Some(&1));
+    // README: the rules connect pad N to neither the GND plane nor the GND pour, so it is an
+    // island of its own. Everything else on GND is one island.
+    assert_eq!(result.nets.get("GND"), Some(&2));
     assert_eq!(result.nets.get("VCC"), Some(&1));
+    let messages: Vec<&str> = notes.iter().map(|n| n.message.as_str()).collect();
+    assert_eq!(messages, ["OPEN: net GND has 2 copper islands"]);
 }
 
 #[test]
