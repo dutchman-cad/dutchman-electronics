@@ -291,3 +291,36 @@ fn public_legend_counts_and_board_text_positions() {
         );
     }
 }
+
+#[test]
+fn fusion_smashed_texts_use_saved_board_positions() {
+    let bytes = include_bytes!("boards/fusion/f05-bottom-rotated/f05-bottom-rotated.brd");
+    let out = Eagle.read(bytes).unwrap();
+    // Saved attributes, recorded in the fixture README; positions are already on the board.
+    for (content, x, y, rotation, mirrored, side) in [
+        ("R2", 29.96698125, 5.959359375, 90.0, false, Side::Top),
+        ("1k", 30.05841875, 5.959359375, 90.0, false, Side::Top),
+        ("R4", 12.03301875, 15.959359375, 270.0, true, Side::Bottom),
+        ("4k7", 11.94158125, 15.959359375, 270.0, true, Side::Bottom),
+    ] {
+        let texts: Vec<_> = out
+            .board
+            .texts
+            .iter()
+            .filter(|t| t.content == content)
+            .collect();
+        // No duplicate at the package default position.
+        assert_eq!(texts.len(), 1);
+        let text = texts[0];
+        assert!((text.at.x - x).abs() < 0.001);
+        assert!((text.at.y - y).abs() < 0.001);
+        assert!((text.rotation_deg - rotation).abs() < 0.001);
+        assert!((text.height - 1.27).abs() < 0.001);
+        assert_eq!(text.mirrored, mirrored);
+        assert_eq!(out.board.layers[text.layer].side, Some(side));
+    }
+    assert!(!out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("element smashed attributes not interpreted")));
+}

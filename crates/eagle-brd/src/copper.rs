@@ -562,6 +562,11 @@ impl Saved {
             };
             *names.entry(owner.clone()).or_default() += 1;
             for field in el.keys().filter(|k| {
+                if k.as_str() == "smashed"
+                    && el.get(*k).is_some_and(|v| matches!(v.as_str(), "yes" | "no"))
+                {
+                    return false;
+                }
                 !matches!(
                     k.as_str(),
                     "name" | "library" | "package" | "value" | "x" | "y" | "rot" | "package3d_urn"
