@@ -290,6 +290,9 @@ advertises `read_options.layer` (repeatable, `layer=role`) and
 and manifest schema versions remain 1; reads without mappings keep their existing
 output. Hosts requesting paste mappings must support the `paste` overlay kind.
 
+Every read checks copper for [opens and shorts](docs/connectivity.md). The manifest
+includes per-net island counts and shorted net groups; findings appear in notes.
+
 ## Module interface
 
 Dutchman runs this program as `dutchman electronics ...` and reads one JSON object from stdout per call.
