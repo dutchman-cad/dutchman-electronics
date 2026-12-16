@@ -12,7 +12,10 @@ pub(super) struct Saved {
     packages: BTreeMap<(String, String), Vec<PackageShape>>,
     elements: Vec<Attrs>,
     wires: Vec<(String, Attrs)>,
-    vias: Vec<Attrs>,
+    vias: Vec<(String, Attrs)>,
+    /// Each pad's signal, empty when the board names more than one for it.
+    contacts: BTreeMap<(String, String), String>,
+    contested_contacts: usize,
     holes: Vec<Attrs>,
     pours: BTreeMap<String, (usize, BTreeSet<String>)>,
     count: usize,
@@ -150,8 +153,19 @@ impl Saved {
                 self.elements.push(a.clone());
                 true
             }
+            ("contactref", Some("signal")) => {
+                let key = (get(a, "element")?.into(), get(a, "pad")?.into());
+                // RedBot names one pad of its GND signal twice; that says nothing new.
+                let net = self.net.clone();
+                let known = self.contacts.entry(key).or_insert_with(|| net.clone());
+                if *known != net && !known.is_empty() {
+                    known.clear();
+                    self.contested_contacts += 1;
+                }
+                true
+            }
             ("via", Some("signal")) => {
-                self.vias.push(a.clone());
+                self.vias.push((self.net.clone(), a.clone()));
                 true
             }
             ("hole", Some("plain")) => {
@@ -368,7 +382,7 @@ impl Saved {
         let mut automatic = 0usize;
         let mut bad_vias = 0usize;
         let mut shapes = 0usize;
-        for a in self.vias {
+        for (net, a) in self.vias {
             let via = (|| -> Result<CopperItem, ReadError> {
                 let (first, last) = get(&a, "extent")?
                     .split_once('-')
@@ -421,6 +435,7 @@ impl Saved {
                     shapes += 1;
                 }
                 Ok(CopperItem::Via {
+                    net: (!net.is_empty()).then_some(net),
                     at,
                     diameter,
                     drill,
@@ -594,6 +609,11 @@ impl Saved {
                 if a.contains_key("cream") {
                     cream += 1;
                 }
+                let net = a
+                    .get("name")
+                    .and_then(|name| self.contacts.get(&(owner.clone(), name.clone())))
+                    .filter(|name| !name.is_empty())
+                    .cloned();
                 let at = transform(point(a)?, origin, angle, mirror);
                 let (pm, pa) = rot(a)?;
                 if pm {
@@ -709,6 +729,7 @@ impl Saved {
                             });
                         }
                         CopperItem::PolygonPad {
+                            net: net.clone(),
                             layer,
                             at,
                             shapes: vec![Contour { segments }],
@@ -728,6 +749,7 @@ impl Saved {
                         }
                     } else {
                         CopperItem::Pad {
+                            net: net.clone(),
                             layer,
                             at,
                             shape,
@@ -780,6 +802,16 @@ impl Saved {
                 );
             }
         }
+        if self.contested_contacts > 0 {
+            note(
+                &mut out.notes,
+                Severity::Warning,
+                format!(
+                    "{} pads are listed in more than one signal; read without a net",
+                    self.contested_contacts
+                ),
+            );
+        }
         if assumed > 0 {
             note(
                 &mut out.notes,
@@ -823,6 +855,7 @@ fn free_hole(
         out.board.layers.len() - 1
     });
     out.board.copper.push(CopperItem::Pad {
+        net: None,
         layer,
         at,
         shape: PadShape::Round,

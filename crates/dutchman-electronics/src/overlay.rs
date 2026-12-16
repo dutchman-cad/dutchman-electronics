@@ -1700,6 +1700,7 @@ fn overlays_with_system_fonts_and_budget(
                     )
                 }
                 CopperItem::Via {
+                    net: _,
                     at,
                     diameter,
                     drill,

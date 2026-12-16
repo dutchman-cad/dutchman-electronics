@@ -14,6 +14,7 @@ layer or every Circuit JSON element has been checked.
 
 | Feature | Status | What we read, and how close it is |
 |---|---|---|
+| Copper net names | Read | Copper items have an optional net name; this reader leaves it unspecified because it does not resolve item net links. |
 | Rectangular and polygonal outlines | Read exactly | We retain the supplied outline and thickness. The [CC0 board dimensions][boards] and [reader tests][tests] cover the centered rectangle and L shape. Curved opening subtraction is covered below. |
 | Holes, slots, and cutouts at an edge | Read exactly | We subtract supported openings with line and circular walls. The [exact-opening derivation][edges] gives the multiport outline area as **318.327813177903 mm²**. This supersedes earlier statements that edge cuts were omitted. |
 | Board appearance against the viewer | Approximated | Circular walls remain exact while the viewer uses polygonal walls. As last measured on multiport, sampled outline symmetric difference is **0.037098863%**, volume difference **−0.206207944%**, and bounds difference zero. These are that board's results, not a global maximum; see [verification][verification]. |

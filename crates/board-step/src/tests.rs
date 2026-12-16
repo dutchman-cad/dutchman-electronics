@@ -48,6 +48,7 @@ fn board(outer: Contour, cutouts: Vec<Contour>, copper: Vec<CopperItem>) -> Boar
 
 fn hole(x: f64, y: f64, drill: f64) -> CopperItem {
     CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -316,6 +317,7 @@ fn holes_that_cannot_be_cut_are_reported() {
 #[test]
 fn vias_are_drilled_too() {
     let via = CopperItem::Via {
+        net: None,
         at: p(5.0, 5.0),
         diameter: 0.6,
         drill: 0.3,
@@ -723,6 +725,7 @@ fn the_board_says_which_holes_it_cut() {
         vec![],
         vec![
             CopperItem::Via {
+                net: None,
                 at: p(5.0, 5.0),
                 diameter: 1.0,
                 drill: 0.5,
@@ -732,6 +735,7 @@ fn the_board_says_which_holes_it_cut() {
             },
             hole(10.0, 5.0, 1.0),
             CopperItem::Via {
+                net: None,
                 at: p(0.1, 5.0),
                 diameter: 1.0,
                 drill: 0.5,
@@ -882,6 +886,7 @@ fn four_layer(copper: Vec<CopperItem>) -> Board {
 
 fn via_on(x: f64, layers: Option<(usize, usize)>) -> CopperItem {
     CopperItem::Via {
+        net: None,
         at: p(x, 5.0),
         diameter: 0.8,
         drill: 0.4,
@@ -1188,6 +1193,7 @@ fn plated_hole(x: f64, y: f64, drill: f64) -> CopperItem {
             mask_expansion,
             ..
         } => CopperItem::Pad {
+            net: None,
             inner: Vec::new(),
             bottom: None,
             layer,
@@ -1825,6 +1831,7 @@ fn spatial_filter_keeps_the_original_crowded_column_limit() {
 /// A plated pad at (x, y) turned `turn`, with the given hole.
 fn shaped(x: f64, y: f64, turn: f64, hole: board_model::Hole) -> CopperItem {
     CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -1929,6 +1936,7 @@ fn a_slot_and_a_square_hole_are_cut_with_their_own_outline() {
     check_topology(&out.text);
     // A polygon pad's hole turns by its own turn only.
     let polygon = CopperItem::PolygonPad {
+        net: None,
         inner: Vec::new(),
         layer: 0,
         at: p(10.0, 15.0),

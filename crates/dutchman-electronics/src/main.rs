@@ -449,6 +449,20 @@ fn read(args: &ReadArgs) -> ExitCode {
         (Ok(p), true) => print_json(&p.manifest),
         (Ok(p), false) => {
             println!("wrote {} file(s) into {out}", p.files.len());
+            let nets: Vec<&str> = p
+                .manifest
+                .get("nets")
+                .and_then(|n| n.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n.as_str())
+                .collect();
+            if !nets.is_empty() {
+                println!(
+                    "nets: {}",
+                    board_model::english_list(&nets, board_model::Conjunction::And)
+                );
+            }
             let notes = p.manifest.get("notes").and_then(|n| n.as_array());
             for n in notes.into_iter().flatten() {
                 println!("  {}: {}", text(n, "severity", ""), text(n, "message", ""));

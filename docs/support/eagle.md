@@ -78,6 +78,7 @@ unresolved copper pours or turn documentation holes into physical drills.
 
 | Saved content | Support |
 |---|---|
+| Copper net names | Read | Signal wires and vias keep their signal name; element pads take their net from contact references. Pads without a contact reference remain unspecified. |
 | 3D package links | We match element package3d_urn to saved records by urn and count cloud-only links, missing records, and unused records. No model is fetched or resolved. |
 
 We completed steps 1–9 for the tested XML boards, with the limitations on this
