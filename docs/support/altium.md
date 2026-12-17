@@ -13,7 +13,7 @@ We have Altium Designer 26.12.2 STEP exports of 20 original CC0 boards (see the 
 | Drilled holes, slots, and square pad holes | Read exactly | We retain each hole's shape, rotation, and plating flag. [Hole tests][holes] check the known values within 0.001 mm. We keep the square pad hole on `all-features` even though Altium's export omits it; we do not erase an input hole to match that export. |
 | Tracks, arcs, pads, fills, and copper regions | Read exactly | We read the saved geometry checked in the [copper tests][copper]. This describes the neutral board values, not exact overlay rendering. The Altium STEP exports hold no copper. |
 | Copper overlay curves | Approximated | Overlay rings use sampled geometry, with circular annotations when recovered. The [package description](../../README.md#module-interface) gives the matching and snapping limits, including 0.02 mm endpoint snapping. These are algorithm limits, not a measured worst difference against Altium layers. No such maximum is documented. |
-| Polygon pours | Read exactly | We read the saved pour geometry covered by [copper tests][copper]. Copper regions, fills, and polygon pours retain their net names ([format evidence](../altium-region-nets.md)). We do not establish a new fill or electrical-rule solution from that test. |
+| Polygon pours | Read exactly | We read the saved pour geometry covered by [copper tests][copper]. Copper regions, fills, and polygon pours retain their net names ([format evidence](../altium-region-nets.md)). We retain solid pours as regions with holes, hatched pours as saved tracks, and the None fill mode as saved outline tracks ([pour-mode tests][pourmodes]). We do not establish a new fill or electrical-rule solution from those tests. Shelved polygons have no dedicated fixture, so their saved-state behavior is not verified. |
 | Internal planes and thermal reliefs | Approximated | We build clearances, reliefs, and cutout pull-back from the supported rules. [Plane tests][planes] check fixture dimensions within 0.001 mm; a measured worst rendered difference is not documented. The [package description](../../README.md#module-interface) lists supported scopes and notes for other scopes. |
 | Vias, spans, and tenting | Read exactly | We read the saved dimensions and tenting flags in the [via tests][vias]. Keep the distinction between these input values and plating appearance. |
 | Plated hole lining | Approximated | We draw thin copper tubes as described in the [package contract](../../README.md#module-interface). No measured worst difference from Altium lining is established. |
@@ -39,6 +39,7 @@ We have Altium Designer 26.12.2 STEP exports of 20 original CC0 boards (see the 
 [layerlist]: ../../crates/altium-pcbdoc/tests/layer_list.rs
 [holes]: ../../crates/altium-pcbdoc/tests/gap_features.rs
 [copper]: ../../crates/altium-pcbdoc/tests/copper.rs
+[pourmodes]: ../../crates/altium-pcbdoc/tests/polygon_pours.rs
 [planes]: ../../crates/altium-pcbdoc/tests/planes.rs
 [vias]: ../../crates/altium-pcbdoc/tests/vias.rs
 [mask]: ../../crates/altium-pcbdoc/tests/mask_expansion.rs
