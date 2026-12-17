@@ -6084,6 +6084,7 @@ mod model_resolution_tests {
         let solid = r.footprint_box(j).unwrap();
         let step = board_step::solids(&[solid], "box", "box").unwrap();
         let (lo, hi) = crate::standard::tests::extent(&step.text);
+        let close = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.001);
         assert!(close(lo, [-2.0, -2.0, 0.0]));
         assert!(close(hi, [2.0, 2.0, 3.0]));
 
