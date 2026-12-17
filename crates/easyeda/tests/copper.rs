@@ -157,7 +157,9 @@ fn scsi_tracks_are_the_gerber_draws() {
             && *net == Some("ISO_GND")));
     }
     // A bent track keeps its piece order: (43.307, 3.81), (43.307, 5.207), (44.577, 6.477).
-    assert!(t.iter().any(|(_, a, b, ..)| at(a, 43.307, 5.207) && at(b, 44.577, 6.477)));
+    assert!(t
+        .iter()
+        .any(|(_, a, b, ..)| at(a, 43.307, 5.207) && at(b, 44.577, 6.477)));
 }
 
 #[test]
@@ -168,7 +170,9 @@ fn scsi_pads_are_the_gerber_flashes_and_drill_holes() {
     // has 72 flashes (3 square 1.6 mm, 21 round 1.6 mm, 48 round 1.651 mm) and 2 more pads
     // drawn another way (one oval, one square of 1.651 mm).
     assert_eq!(p.len(), 74);
-    assert!(p.iter().all(|x| x.plated && x.hole.is_some() && x.layer == 0));
+    assert!(p
+        .iter()
+        .all(|x| x.plated && x.hole.is_some() && x.layer == 0));
     let small = p
         .iter()
         .filter(|x| near(hole_diameter(x.hole), 0.8))
@@ -179,7 +183,10 @@ fn scsi_pads_are_the_gerber_flashes_and_drill_holes() {
         .count();
     assert_eq!((small, large), (24, 50));
     // Square 1.6 mm flash at (45.847, 3.81), (68.707, 3.81), and (22.987, 3.81).
-    let squares: Vec<_> = p.iter().filter(|x| x.shape == PadShape::Rectangle).collect();
+    let squares: Vec<_> = p
+        .iter()
+        .filter(|x| x.shape == PadShape::Rectangle)
+        .collect();
     assert_eq!(squares.len(), 4);
     for (x, y) in [(45.847, 3.81), (68.707, 3.81), (22.987, 3.81)] {
         let s = squares
@@ -239,7 +246,10 @@ fn bourns_vias_are_the_gerber_flashes_and_drill_holes() {
     let small = v.iter().filter(|x| near(x.1, 0.5999)).count();
     let large = v.iter().filter(|x| near(x.1, 1.0)).count();
     assert_eq!((small, large), (32, 4));
-    assert!(v.iter().filter(|x| near(x.1, 0.5999)).all(|x| near(x.2, 0.3)));
+    assert!(v
+        .iter()
+        .filter(|x| near(x.1, 0.5999))
+        .all(|x| near(x.2, 0.3)));
     assert!(v.iter().filter(|x| near(x.1, 1.0)).all(|x| near(x.2, 1.0)));
     // A 0.5999 mm flash at (4.50113, -3.54355) on net GND, a 1.0 mm one at (2.54, -23.114).
     assert!(v
@@ -277,8 +287,12 @@ fn bourns_pads_are_the_gerber_regions_and_drill_holes() {
     let surface: Vec<_> = p.iter().filter(|x| x.hole.is_none()).collect();
     let through: Vec<_> = p.iter().filter(|x| x.hole.is_some()).collect();
     assert_eq!((surface.len(), through.len()), (48, 20));
-    assert!(surface.iter().all(|x| x.layer == 0 && x.shape == PadShape::Rectangle));
-    assert!(through.iter().all(|x| x.plated && near(hole_diameter(x.hole), 0.8)));
+    assert!(surface
+        .iter()
+        .all(|x| x.layer == 0 && x.shape == PadShape::Rectangle));
+    assert!(through
+        .iter()
+        .all(|x| x.plated && near(hole_diameter(x.hole), 0.8)));
     // Gerber regions on the top layer: 0.8 x 0.90002 mm around (4.50263, -2.52755) and
     // (3.10263, -2.52755); 0.54 x 0.56564 mm (turned a quarter) around (1.77063, -2.09472),
     // (1.77063, -4.63472), (5.83463, -2.96037), and (5.83463, -5.50038).
@@ -306,7 +320,12 @@ fn hitbox_reads_both_faces_and_counts_what_it_drops() {
     let out = read("hitbox-controller");
     let p = pads(&out);
     assert_eq!(p.iter().filter(|x| x.layer == 1).count(), 75);
-    assert_eq!(p.iter().filter(|x| x.layer == 0 && x.hole.is_some()).count(), 16);
+    assert_eq!(
+        p.iter()
+            .filter(|x| x.layer == 0 && x.hole.is_some())
+            .count(),
+        16
+    );
     assert_eq!(vias(&out).len(), 20);
     let t = tracks(&out);
     assert!(t.iter().any(|x| x.0 == 1));
