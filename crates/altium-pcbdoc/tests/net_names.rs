@@ -29,7 +29,11 @@ fn check(name: &str) -> Result<(), Box<dyn std::error::Error>> {
     if name == "teardrops.PcbDoc" {
         for (kind_name, count) in [("pad", 2), ("via", 2), ("track", 4), ("region", 7)] {
             assert_eq!(
-                out.board.copper.iter().filter(|i| kind(i) == kind_name).count(),
+                out.board
+                    .copper
+                    .iter()
+                    .filter(|i| kind(i) == kind_name)
+                    .count(),
                 count,
                 "{name}: {kind_name} count"
             );
@@ -66,9 +70,9 @@ fn check(name: &str) -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         // variants-project/README.txt, step 5: R1 and R2 have four SMD pads.
-        "variants-project/variants-board.PcbDoc" => &[
-            ("pad", &[Some("IN"), Some("NetR1_2"), Some("OUT")]),
-        ],
+        "variants-project/variants-board.PcbDoc" => {
+            &[("pad", &[Some("IN"), Some("NetR1_2"), Some("OUT")])]
+        }
         _ => {
             for (kind, nets) in actual {
                 assert_eq!(nets, BTreeSet::from([None]), "{name}: {kind}");
@@ -125,12 +129,10 @@ fn check_dense(items: &[CopperItem], all_features: bool) {
         let net = item.net();
         match item {
             CopperItem::Pad {
-                owner: Some(owner),
-                ..
+                owner: Some(owner), ..
             }
             | CopperItem::PolygonPad {
-                owner: Some(owner),
-                ..
+                owner: Some(owner), ..
             } => {
                 if let Some(net) = net {
                     *actual.entry((owner.as_str(), net)).or_insert(0usize) += 1;
@@ -148,9 +150,7 @@ fn check_dense(items: &[CopperItem], all_features: bool) {
             CopperItem::Pad { .. } | CopperItem::PolygonPad { .. } => {
                 // Dense mounting pads are unconnected. Steps 13 and 15 add
                 // free pads, including DIR (GND) and TDP (TD13).
-                assert!(
-                    net.is_none() || (all_features && matches!(net, Some("GND" | "TD13")))
-                );
+                assert!(net.is_none() || (all_features && matches!(net, Some("GND" | "TD13"))));
             }
             CopperItem::Track { .. } | CopperItem::Via { .. } => {
                 assert!(
