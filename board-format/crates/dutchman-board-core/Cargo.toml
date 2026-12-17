@@ -1,0 +1,21 @@
+[package]
+name = "dutchman-board-core"
+description = "Reports, notes, the stable code registry, findings, refusals, and resource budgets shared by the neutral board format crates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# Derives (de)serialization of notes, findings, and reports; MIT or Apache-2.0.
+serde = { version = "1", features = ["derive"] }
+# Generates the JSON Schema from the same public types; MIT or Apache-2.0.
+schemars = { version = "1", default-features = false, features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true
