@@ -29,13 +29,19 @@ fn cc0_exports_have_no_shorts_and_known_isolated_areas() {
         .collect();
     assert_eq!(
         actual,
-        expected.iter().map(|(name, _, _)| (*name).to_owned()).collect(),
+        expected
+            .iter()
+            .map(|(name, _, _)| (*name).to_owned())
+            .collect(),
         "Every XML export needs pinned connectivity counts"
     );
     let mut findings = Vec::new();
     for (name, shorts, isolated) in expected {
-        let provenance = std::fs::read_to_string(folder.join(format!("{name}.README.txt"))).unwrap();
-        assert!(provenance.starts_with("Original test board made for Dutchman Electronics. Released under CC0 1.0"));
+        let provenance =
+            std::fs::read_to_string(folder.join(format!("{name}.README.txt"))).unwrap();
+        assert!(provenance.starts_with(
+            "Original test board made for Dutchman Electronics. Released under CC0 1.0"
+        ));
         let bytes = std::fs::read(folder.join(format!("{name}.xml"))).unwrap();
         let read = Ipc2581.read(&bytes).unwrap();
         let (result, notes) = connectivity::check(&read.board);
