@@ -746,11 +746,11 @@ fn unsupported_shape_is_counted() {
     assert!(out
         .notes
         .iter()
-        .any(|n| n.message == "2 unsupported pad shape (RECT_1) not read"));
+        .any(|n| n.message == "2 unsupported pad shape (RECT_1) omitted"));
     assert!(out
         .notes
         .iter()
-        .any(|n| n.message == "2 unsupported mask opening shape (RECT_1) not read"));
+        .any(|n| n.message == "2 unsupported mask opening shape (RECT_1) omitted"));
 }
 
 #[test]

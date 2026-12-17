@@ -806,7 +806,7 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     for (kind, count) in dropped {
         out.notes.push(Note {
             severity: Severity::Dropped,
-            message: format!("{count} {kind} not read"),
+            message: format!("{count} {kind} omitted"),
         });
     }
     parts::read(bytes, &mut out)?;
