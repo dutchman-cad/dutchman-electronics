@@ -18,6 +18,8 @@ fn cc0_exports_have_no_shorts_and_known_isolated_areas() {
         ("k10-one-zone", 0, 1),
         ("k10-outline-shapes", 0, 0),
         ("k10-silkscreen", 0, 0),
+        // GND planes on all four layers, every via on GND: the barrels join every plane.
+        ("k10-via-fill", 0, 0),
         ("k10-via-tenting-spans", 0, 0),
     ];
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boards");
