@@ -6,7 +6,7 @@ We have KiCad 10.0.8 exports of our test boards. Our comparisons with those expo
 
 | Feature | Status | What we read, and how close it is |
 |---|---|---|
-| Copper net names | Read | Tracks, arcs, pads, polygon pads, vias, and saved zone fills keep their explicit net names. Missing net links remain unspecified. |
+| Copper net names | Read exactly | Tracks, arcs, pads, polygon pads, vias, and saved zone fills keep their explicit net names. Missing net links remain unspecified. See the [net regressions](../../crates/kicad-pcb/tests/boards.rs). |
 | Board outline and cutouts | Read exactly | We retain line and circular geometry. The [edge-opening derivation][edges] covers exact subtraction at the board edge, including slots. This does not establish a worst difference for every outline. |
 | Round holes and oval drills | Read exactly | We retain centers, widths, lengths, rotation, and plating flags. The [drill tests][drills] check the known board values within 0.001 mm; this is a test tolerance. |
 | Tracks, arcs, and ordinary pads | Approximated | Saved shapes become copper solids. Curves use a 0.0005 mm chord limit, which is an algorithm limit. No measured bound now. Custom-pad exceptions are below. |
@@ -27,7 +27,7 @@ We have KiCad 10.0.8 exports of our test boards. Our comparisons with those expo
 | Layer purposes and pairs in the board model | Approximated | Every layer of the table is in `Board.layers` with the counts `layers` gives. The `purpose` comes from the standard layer name, not from the file: `F.CrtYd`/`B.CrtYd` courtyard, `F.Fab`/`B.Fab` assembly, `F.Adhes`/`B.Adhes` glue points; `Dwgs.User`, `Cmts.User`, `Eco1.User`, `Eco2.User` and `Margin` are `Other` in words; `User.N` layers have none, whatever their user name. These three front layers are paired with their back layers. The [layer list tests][layerlist] check them on `k10-one-resistor`. |
 | Layer mapping by purpose (`--layer "purpose:AssemblyTop=..."`) | Approximated | A `purpose:` entry maps every layer with that purpose (and side) as above, so only the courtyard, fabrication, and adhesive layers; a name entry wins over it. A `User.N` layer used as an assembly drawing is mapped by name. The [layer list tests][layerlist] check on `k10-one-resistor` that `purpose:AssemblyTop` draws exactly what `F.Fab` does. |
 | Keepouts, fabrication/courtyard graphics, paste-only pads | Noted and left out | These do not become physical copper or bodies. Counted omission cases are in the [feature inventory][gaps]. |
-| Net-tie groups and lock metadata | Noted and left out | Their physical shapes remain. We count net-tie groups and locked objects in Info notes; the neutral model keeps no connectivity or lock semantics. The [feature inventory][gaps] checks one net-tie group and four locked objects. |
+| Net-tie groups and lock metadata | Noted and left out | Their physical shapes remain. We count net-tie groups and locked objects in Info notes; the neutral model keeps copper net names but no net-tie or lock semantics. The [feature inventory][gaps] checks one net-tie group and four locked objects. |
 
 ## Component bodies
 

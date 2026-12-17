@@ -11,9 +11,9 @@ Our comparisons with those references were withdrawn, because the tool that ran 
 
 | Feature | Status | What we read, and how close it is |
 |---|---|---|
-| Copper net names | Read | Copper items have an optional net name; this reader leaves it unspecified because it does not resolve item net links. |
+| Copper net names | Read exactly | Saved pours resolve source net links as described below; other copper items remain unspecified. |
 | Rectangular and polygonal outlines | Read exactly | We retain the supplied outline and thickness. The [CC0 board dimensions][boards] and [reader tests][tests] cover the centered rectangle and L shape. Curved opening subtraction is covered below. |
-| Holes, slots, and cutouts at an edge | Read exactly | We subtract supported openings with line and circular walls. The [exact-opening derivation][edges] gives the multiport outline area as **318.327813177903 mm²**. This supersedes earlier statements that edge cuts were omitted. |
+| Holes, slots, and cutouts at an edge | Read exactly | We subtract supported openings with line and circular walls. The [exact-opening derivation][edges] calculates the multiport outline area as **318.327813177903 mm²** from the saved geometry; this is a derived value, not an independent measurement. This supersedes earlier statements that edge cuts were omitted. |
 | Board appearance against the viewer | Approximated | Circular walls remain exact while the viewer uses polygonal walls. No measured bound now. |
 | Unrepresentable edge openings | Noted and left out | A cut that splits the board into pieces, a nonmanifold point junction, or subtraction beyond the edge budget is omitted with a note. See [opening limits][edges]. |
 | Traces, SMT pads, and plated holes | Read exactly | We retain the tested saved dimensions and layer assignments. The [reader tests][tests] check the trace width and via/pad dimensions within 0.001 mm against the [fixture numbers][boards]. This is not a rendered-layer maximum. |
