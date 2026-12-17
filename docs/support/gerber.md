@@ -55,3 +55,5 @@ and never extract files to disk. We bound archive size, file size, file count, a
 path length; reject unsafe paths and damaged archives, and note skipped links,
 special files, and unsupported metadata. We refuse concatenated gzip members and
 pax size overrides.
+
+We check shorts and isolated named copper areas in our CC0 fab sets, including alternate drill exports, in `crates/gerber/tests/sets.rs` (`cc0_sets_pin_copper_connectivity`).
