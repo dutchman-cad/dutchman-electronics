@@ -1858,7 +1858,8 @@ fn dense_grid_cuts_all_3000_vias() {
     let step = write(&b, "grid").unwrap();
     assert_eq!(step.holes.len(), 3000);
     assert_eq!(step.plated_holes_cut(), 3000);
-    assert_eq!(step.text.matches("CYLINDRICAL_SURFACE(").count(), 3000);
+    // Each round hole is two half cylinders.
+    assert_eq!(step.text.matches("CYLINDRICAL_SURFACE(").count(), 6000);
     assert!(step.notes.is_empty());
 }
 
