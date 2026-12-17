@@ -11,6 +11,28 @@ We make a mechanical view of your board. Choose your file format:
 - [Eagle / Fusion Electronics](eagle.md): Eagle 6–9 XML `.brd`: outline; copper stack; copper; drills; vias; placed parts; silkscreen; layer listing and explicit layer mapping; rule-derived and explicit solder mask openings; approximate stroke text and counted cloud-only 3D links (no model assets).
 
 These are the formats listed in [our main README](../../README.md#formats).
+## File-kind inventory counts
+
+We count the file-kind inventories merged into `main`, rather than the feature
+summaries below. Each inventory row counts once, including a row that groups
+several names; rows in different contexts count separately. These are kinds of
+content, not numbers of objects or a percentage of the format specification.
+We do not borrow counts from inventories that have not merged yet.
+
+| Format table | Kinds on test boards | Read | Read in part | Noted as dropped | Skipped |
+|---|---|---|---|---|---|
+| [Altium](altium.md) | Inventory not on main yet | | | | |
+| [KiCad](kicad.md) | Inventory not on main yet | | | | |
+| [Gerber](gerber.md) | Inventory not on main yet | | | | |
+| [tscircuit](tscircuit.md) | Inventory not on main yet | | | | |
+| [Eagle / Fusion Electronics](eagle.md) | Inventory not on main yet | | | | |
+| [IPC-2581](ipc2581.md) | Inventory not on main yet | | | | |
+| [ODB++](odbpp.md) | Inventory not on main yet | | | | |
+
+We update each pending row when its file-kind inventory merges. The
+`support_index` test recounts inventory rows and checks these totals. It treats
+“Noted” as “Noted as dropped.” Feature-summary labels are separate:
+
 We use four labels in the tables:
 
 | Label | What we mean |
