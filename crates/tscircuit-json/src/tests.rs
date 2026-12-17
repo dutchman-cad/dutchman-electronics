@@ -1058,8 +1058,14 @@ fn bottom_silkscreen_text_is_mirrored_about_its_anchor_and_turned_with_it() {
     assert!(!top.is_empty() && top.len() == bottom.len() && top.len() == turned.len());
     for (((tf, tt), (bf, bt)), (rf, rt)) in top.iter().zip(&bottom).zip(&turned) {
         // Mirrored about the vertical line through the anchor (x = 2), Y unchanged.
-        assert!(close(bf.x, 4.0 - tf.x) && close(bf.y, tf.y), "{bf:?} {tf:?}");
-        assert!(close(bt.x, 4.0 - tt.x) && close(bt.y, tt.y), "{bt:?} {tt:?}");
+        assert!(
+            close(bf.x, 4.0 - tf.x) && close(bf.y, tf.y),
+            "{bf:?} {tf:?}"
+        );
+        assert!(
+            close(bt.x, 4.0 - tt.x) && close(bt.y, tt.y),
+            "{bt:?} {tt:?}"
+        );
         // A quarter turn counter-clockwise about the anchor (2, 3): (dx, dy) becomes (-dy, dx).
         assert!(
             close(rf.x, 2.0 - (bf.y - 3.0)) && close(rf.y, 3.0 + (bf.x - 2.0)),
