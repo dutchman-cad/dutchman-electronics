@@ -5206,11 +5206,8 @@ mod tests {
         assert!(r1_note.contains("no usable 3D model"), "{r1_note}");
         assert_ne!(model("R1"), model("C1"), "a capacitor is thicker");
         assert_ne!(model("R1 leads"), model("C1 leads"));
-        assert_eq!(
-            placed.models.len(),
-            4,
-            "a body and its leads for each of two heights"
-        );
+        // A body and its leads for each of two heights, and U1's footprint box.
+        assert_eq!(placed.models.len(), 5);
         for (_, file, bytes) in &placed.models {
             assert!(file.ends_with(".step"));
             assert!(bytes.starts_with(b"ISO-10303-21"));
