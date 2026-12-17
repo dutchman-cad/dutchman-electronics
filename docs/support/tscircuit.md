@@ -31,6 +31,50 @@ Our comparisons with those references were withdrawn, because the tool that ran 
 | Assembly variants | Not read | We make no claim of reading selectable assembly variants from Circuit JSON. The documented [input modes][linking] select one compiled board; the [fixture inventory][boards] establishes no variant measurement. Export the intended assembly as its own board for comparison. |
 | Unsupported model features | Noted and left out | We report unsupported nodes, mesh features, opacity, and texture options as described in the [model limits][modelrules]. Some unsupported models use the documented body fallback instead. |
 
+## Element types on our test boards
+
+These are all the `type` values in the Circuit JSON boards under
+[`crates/tscircuit-json/tests/boards`][testboards]. “Read” keeps what the board
+model uses, “Read in part” keeps some of the element, and “Noted as dropped”
+keeps none of it in a plain read and says so in a note. The [element audit][audit] checks that the table and saved boards name exactly the
+same types. Paths are in the
+reader's [`lib.rs`][libsource] unless another file is named.
+
+| Element type | Status | Reader code path |
+|---|---|---|
+| `pcb_board` | Read in part | `Reader::read` (outline, or center, width, and height; thickness; layer count) and `view_look` (colors). The material and copper weight are only noted. |
+| `pcb_hole` | Read | `hole_contour`, into the outline's cutouts. |
+| `pcb_cutout` | Read | `cutout_contour` (rectangle, circle, and polygon), into the outline's cutouts. |
+| `pcb_plated_hole` | Read | `plated_hole`, into pads and their holes. |
+| `pcb_smtpad` | Read | `smt_pad` and `pad_mask`, into pads and mask openings. |
+| `pcb_trace` | Read | `traces`, into tracks and vias. |
+| `pcb_via` | Read | The `pcb_via` arm of `Reader::read`, with `via_tenting`. |
+| `pcb_copper_pour` | Read | `pour_contour`, with its net from [`nets.rs`][netsource]. |
+| `pcb_silkscreen_circle`, `pcb_silkscreen_line`, `pcb_silkscreen_path`, `pcb_silkscreen_rect` | Read | `silk_graphics`. |
+| `pcb_silkscreen_text` | Read | `silk_text`, as pen strokes. |
+| `pcb_component` | Read in part | Placements in `Reader::read`. A part without a named source component is noted. |
+| `pcb_port` | Read in part | Only links a pad to its part. |
+| `pcb_courtyard_circle`, `pcb_courtyard_outline`, `pcb_courtyard_rect` | Noted as dropped | The courtyard arms of `Reader::read` count them as omitted from the board model. |
+| `pcb_fabrication_note_path`, `pcb_fabrication_note_rect`, `pcb_fabrication_note_text` | Noted as dropped | The `pcb_fabrication_note` arm of `Reader::read`. |
+| `pcb_solder_paste` | Noted as dropped | The `pcb_solder_paste` arm of `Reader::read`. |
+| `pcb_panel` | Noted as dropped | `board_elements`; a file with one board uses the note for unread `pcb_` elements. |
+| `cad_component` | Read in part | Model links and the footprint string, in `Reader::read`. |
+| `source_component` | Read in part | Designator and part kind, in `Reader::read`. |
+| `source_net`, `source_trace` | Read in part | Pour net names, in [`nets.rs`][netsource]. Also counted as source data in [`loss.rs`][losssource]. |
+| `source_group` | Read in part | Board membership on panels, in `board_elements`. Also counted in [`loss.rs`][losssource]. |
+| `source_board`, `source_manually_placed_via`, `source_port`, `source_project_metadata` | Noted as dropped | [`loss.rs`][losssource]. |
+| `source_component_pins_underspecified_warning`, `source_missing_manufacturer_part_number_warning`, `source_no_ground_pin_defined_warning`, `source_no_power_pin_defined_warning`, `source_pin_missing_trace_warning`, `source_unnamed_trace_warning` | Noted as dropped | [`loss.rs`][losssource]. |
+| `schematic_component`, `schematic_group`, `schematic_missing_sheet_warning`, `schematic_port`, `schematic_text`, `schematic_trace` | Noted as dropped | [`loss.rs`][losssource]. |
+
+Our boards have no `pcb_keepout`, `pcb_silkscreen_oval`, or
+`pcb_silkscreen_pill` elements, so this table makes no claim from a board about
+them.
+
+[audit]: ../../crates/tscircuit-json/tests/token_audit.rs
+[testboards]: ../../crates/tscircuit-json/tests/boards
+[libsource]: ../../crates/tscircuit-json/src/lib.rs
+[netsource]: ../../crates/tscircuit-json/src/nets.rs
+[losssource]: ../../crates/tscircuit-json/src/loss.rs
 [linking]: ../tscircuit.md
 [boards]: ../../crates/tscircuit-json/tests/boards/README.txt
 [tests]: ../../crates/tscircuit-json/src/tests.rs
