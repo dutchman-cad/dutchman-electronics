@@ -21,7 +21,9 @@ fn fixtures(crate_name: &str) -> PathBuf {
 
 fn source(name: &str) -> Result<Board> {
     Ok(kicad_pcb::KiCad
-        .read(&std::fs::read(fixtures("kicad-pcb").join(format!("{name}.kicad_pcb")))?)?
+        .read(&std::fs::read(
+            fixtures("kicad-pcb").join(format!("{name}.kicad_pcb")),
+        )?)?
         .board)
 }
 
@@ -71,8 +73,7 @@ fn compare(reference: &Board, export: &Board, format: &str, name: &str) {
             distance <= 0.001,
             "{format} {name} {id}: center differs by {distance} mm"
         );
-        let angle =
-            (actual.rotation_deg - expected.rotation_deg + 180.0).rem_euclid(360.0) - 180.0;
+        let angle = (actual.rotation_deg - expected.rotation_deg + 180.0).rem_euclid(360.0) - 180.0;
         assert!(
             angle.abs() <= 0.001,
             "{format} {name} {id}: rotation differs by {angle} degrees"
