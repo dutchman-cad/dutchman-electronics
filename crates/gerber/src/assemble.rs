@@ -849,6 +849,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                     .flat_map(|o| o.areas.iter().map(move |a| (a, o.net.as_ref())))
             }),
     );
+    let mut net_checks_left = MAX_OVERLAP_CHECKS;
     for item in &mut board.copper {
         let (at, net) = match item {
             CopperItem::Via { at, net, .. } => (at, net),
@@ -864,10 +865,16 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         if net.is_some() {
             continue;
         }
-        let hit = net_index.at(*at);
+        let hit = net_index.at(*at, &mut net_checks_left);
         if !hit.ambiguous {
             *net = hit.net.map(str::to_string);
         }
+        if net_checks_left == 0 {
+            break;
+        }
+    }
+    if net_checks_left == 0 {
+        notes.add(Severity::Dropped, "drill net matching exceeded its comparison limit; remaining drill net names left unspecified".into());
     }
 
     let read_names: Vec<String> = by_role

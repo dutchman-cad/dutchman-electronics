@@ -206,8 +206,16 @@ fn kicad_board_of_20000_items_reads_in_under_two_seconds() -> Result<(), Box<dyn
     for i in 0..ITEMS {
         let (x, y) = (2.0 + (i % 140) as f64 * 2.5, 2.0 + (i / 140) as f64 * 2.5);
         writeln!(s, "(footprint \"t\" (layer \"F.Cu\") (at {x} {y}) (pad \"1\" smd rect (at 0 0) (size 0.8 0.6) (layers \"F.Cu\" \"F.Mask\")) (pad \"2\" thru_hole circle (at 1 0) (size 1 1) (drill 0.5) (layers \"*.Cu\" \"*.Mask\")))")?;
-        writeln!(s, "(via (at {x} {}) (size 0.7) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net 0))", y + 1.0)?;
-        writeln!(s, "(segment (start {x} {y}) (end {} {y}) (width 0.12) (layer \"F.Cu\") (net 0))", x + 0.6)?;
+        writeln!(
+            s,
+            "(via (at {x} {}) (size 0.7) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net 0))",
+            y + 1.0
+        )?;
+        writeln!(
+            s,
+            "(segment (start {x} {y}) (end {} {y}) (width 0.12) (layer \"F.Cu\") (net 0))",
+            x + 0.6
+        )?;
     }
     s.push_str("(zone (net 0) (net_name \"\") (layer \"B.Cu\") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.1) (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3)) (polygon (pts (xy 1 1) (xy 399 1) (xy 399 399) (xy 1 399))) (filled_polygon (layer \"B.Cu\") (pts (xy 1 1) (xy 399 1) (xy 399 399) (xy 1 399))))\n)");
     assert_fast(&kicad_pcb::KiCad, s.as_bytes(), ITEMS)
@@ -252,10 +260,7 @@ fn eagle_board_of_20000_items_reads_in_under_two_seconds() -> Result<(), Box<dyn
     s.push_str("<elements>\n");
     let mut signal = String::from("<signals>\n<signal name=\"N$1\">\n<polygon width=\"0.2\" layer=\"16\"><vertex x=\"-5\" y=\"-5\"/><vertex x=\"500\" y=\"-5\"/><vertex x=\"500\" y=\"500\"/><vertex x=\"-5\" y=\"500\"/></polygon>\n");
     for i in 0..ITEMS {
-        let (x, y) = (
-            2.0 + (i % 140) as f64 * 2.5,
-            40.0 + (i / 140) as f64 * 2.5,
-        );
+        let (x, y) = (2.0 + (i % 140) as f64 * 2.5, 40.0 + (i / 140) as f64 * 2.5);
         writeln!(s, "<element name=\"R{i}\" library=\"fixtures\" package=\"R0603\" value=\"\" x=\"{x}\" y=\"{y}\"/>")?;
         writeln!(
             signal,

@@ -13,6 +13,9 @@ const CELLS: f64 = 128.0;
 const MAX_SPAN: usize = 4096;
 /// The slack of [`FlattenedArea::touches`], in mm.
 const SLACK: f64 = 1e-6;
+/// The most object references all cells hold together; an object past it goes in the list every
+/// query checks, so a hostile set costs time, bounded by the caller's check budget, not memory.
+const MAX_CELL_ENTRIES: usize = 4_000_000;
 
 struct Entry {
     area: FlattenedArea,
@@ -24,7 +27,8 @@ struct Entry {
 pub(crate) struct Hit<'a> {
     /// The one net every touching object names, when there is one.
     pub net: Option<&'a str>,
-    /// True when a touching object names no net, or two name different nets.
+    /// True when a touching object names no net, or two name different nets, or the check
+    /// budget ran out before every candidate was tested.
     pub ambiguous: bool,
 }
 
@@ -78,17 +82,23 @@ impl NetIndex {
             large: Vec::new(),
             entries,
         };
+        let mut placed = 0usize;
         for (id, b) in boxes.iter().enumerate() {
             let (c0, c1) = (index.col(b.min.x - SLACK), index.col(b.max.x + SLACK));
             let (r0, r1) = (index.row(b.min.y - SLACK), index.row(b.max.y + SLACK));
-            let span = (c1 - c0 + 1).saturating_mul(r1 - r0 + 1);
-            if span > MAX_SPAN {
+            let span = c1
+                .saturating_sub(c0)
+                .saturating_add(1)
+                .saturating_mul(r1.saturating_sub(r0).saturating_add(1));
+            if span > MAX_SPAN || placed.saturating_add(span) > MAX_CELL_ENTRIES {
                 index.large.push(id);
                 continue;
             }
+            placed = placed.saturating_add(span);
             for r in r0..=r1 {
                 for c in c0..=c1 {
-                    if let Some(list) = index.cells.get_mut(r * cols + c) {
+                    let at = r.saturating_mul(cols).saturating_add(c);
+                    if let Some(list) = index.cells.get_mut(at) {
                         list.push(id);
                     }
                 }
@@ -100,7 +110,7 @@ impl NetIndex {
     fn count(length: f64, cell: f64) -> usize {
         let n = (length / cell).ceil();
         if n.is_finite() && n >= 0.0 && n < CELLS * 2.0 {
-            n as usize + 1
+            (n as usize).saturating_add(1)
         } else {
             1
         }
@@ -123,8 +133,9 @@ impl NetIndex {
         }
     }
 
-    /// The net the objects touching `p` agree on, and whether they disagree.
-    pub(crate) fn at(&self, p: Point) -> Hit<'_> {
+    /// The net the objects touching `p` agree on, and whether they disagree. Each candidate
+    /// tested spends one of `checks_left`; when none are left the hit is ambiguous.
+    pub(crate) fn at(&self, p: Point, checks_left: &mut usize) -> Hit<'_> {
         let mut hit = Hit {
             net: None,
             ambiguous: false,
@@ -136,12 +147,21 @@ impl NetIndex {
             && p.y.is_finite();
         let cell = if inside {
             self.cells
-                .get(self.row(p.y) * self.cols + self.col(p.x))
+                .get(
+                    self.row(p.y)
+                        .saturating_mul(self.cols)
+                        .saturating_add(self.col(p.x)),
+                )
                 .map(Vec::as_slice)
         } else {
             None
         };
         for &id in cell.unwrap_or_default().iter().chain(&self.large) {
+            if *checks_left == 0 {
+                hit.ambiguous = true;
+                break;
+            }
+            *checks_left -= 1;
             let Some(entry) = self.entries.get(id) else {
                 continue;
             };
@@ -190,7 +210,7 @@ mod tests {
         let two = square(5.0, 5.0, 1.0);
         let big = square(-10.0, -10.0, 100.0);
         let index = NetIndex::new([(&one, Some(&a)), (&two, Some(&b))]);
-        let at = |x, y| index.at(Point { x, y });
+        let at = |x, y| index.at(Point { x, y }, &mut usize::MAX.clone());
         assert_eq!(
             at(0.5, 0.5),
             Hit {
@@ -198,17 +218,52 @@ mod tests {
                 ambiguous: false
             }
         );
-        assert_eq!(at(5.5, 5.5), Hit { net: Some("B"), ambiguous: false });
-        assert_eq!(at(3.0, 3.0), Hit { net: None, ambiguous: false });
-        assert_eq!(at(-50.0, 70.0), Hit { net: None, ambiguous: false });
+        assert_eq!(
+            at(5.5, 5.5),
+            Hit {
+                net: Some("B"),
+                ambiguous: false
+            }
+        );
+        assert_eq!(
+            at(3.0, 3.0),
+            Hit {
+                net: None,
+                ambiguous: false
+            }
+        );
+        assert_eq!(
+            at(-50.0, 70.0),
+            Hit {
+                net: None,
+                ambiguous: false
+            }
+        );
         // Objects that agree, disagree, or name no net.
         let index = NetIndex::new([(&one, Some(&a)), (&big, Some(&a))]);
-        assert_eq!(index.at(Point { x: 0.5, y: 0.5 }).net, Some("A"));
-        assert!(!index.at(Point { x: 0.5, y: 0.5 }).ambiguous);
+        assert_eq!(
+            index
+                .at(Point { x: 0.5, y: 0.5 }, &mut usize::MAX.clone())
+                .net,
+            Some("A")
+        );
+        assert!(
+            !index
+                .at(Point { x: 0.5, y: 0.5 }, &mut usize::MAX.clone())
+                .ambiguous
+        );
         let index = NetIndex::new([(&one, Some(&a)), (&big, Some(&b))]);
-        assert!(index.at(Point { x: 0.5, y: 0.5 }).ambiguous);
+        assert!(
+            index
+                .at(Point { x: 0.5, y: 0.5 }, &mut usize::MAX.clone())
+                .ambiguous
+        );
         let index = NetIndex::new([(&one, None)]);
-        assert!(index.at(Point { x: 0.5, y: 0.5 }).ambiguous);
+        assert!(
+            index
+                .at(Point { x: 0.5, y: 0.5 }, &mut usize::MAX.clone())
+                .ambiguous
+        );
     }
 
     #[test]
@@ -221,10 +276,13 @@ mod tests {
         let index = NetIndex::new(squares.iter().zip(nets.iter().map(Some)));
         let mut matched = 0usize;
         for i in 0..20_000 {
-            let hit = index.at(Point {
-                x: (i % 150) as f64 * 2.0 + 0.5,
-                y: (i / 150) as f64 * 2.0 + 0.5,
-            });
+            let hit = index.at(
+                Point {
+                    x: (i % 150) as f64 * 2.0 + 0.5,
+                    y: (i / 150) as f64 * 2.0 + 0.5,
+                },
+                &mut usize::MAX.clone(),
+            );
             if hit.net == Some(format!("N{i}").as_str()) && !hit.ambiguous {
                 matched += 1;
             }
@@ -232,5 +290,24 @@ mod tests {
         assert_eq!(matched, 20_000);
         let limit = if cfg!(debug_assertions) { 20 } else { 2 };
         assert!(start.elapsed() < std::time::Duration::from_secs(limit));
+    }
+
+    #[test]
+    fn a_spent_check_budget_leaves_the_net_unspecified() {
+        let a: Arc<str> = "A".into();
+        let one = square(0.0, 0.0, 1.0);
+        let index = NetIndex::new([(&one, Some(&a))]);
+        let mut left = 1;
+        let first = index.at(Point { x: 0.5, y: 0.5 }, &mut left);
+        assert_eq!(
+            first,
+            Hit {
+                net: Some("A"),
+                ambiguous: false
+            }
+        );
+        assert_eq!(left, 0);
+        let second = index.at(Point { x: 0.5, y: 0.5 }, &mut left);
+        assert!(second.ambiguous);
     }
 }
