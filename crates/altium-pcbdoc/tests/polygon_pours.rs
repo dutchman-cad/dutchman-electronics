@@ -6,8 +6,8 @@ use board_model::{CopperItem, InputFormat, ReadOutcome, Segment};
 const TOLERANCE: f64 = 0.001;
 
 fn read_modes() -> Result<ReadOutcome, Box<dyn std::error::Error>> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/boards/pour-modes.PcbDoc");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boards/pour-modes.PcbDoc");
     Ok(Altium.read(&std::fs::read(path)?)?)
 }
 
@@ -60,9 +60,7 @@ fn check_tracks(left: f64, count: usize) -> Result<(), Box<dyn std::error::Error
                 width,
                 net,
                 layer,
-            }
-                if from.x >= left - TOLERANCE && from.x <= left + 10.0 + TOLERANCE =>
-            {
+            } if from.x >= left - TOLERANCE && from.x <= left + 10.0 + TOLERANCE => {
                 Some((from, to, width, net, layer))
             }
             _ => None,
@@ -103,8 +101,8 @@ fn polygon_settings_without_saved_copper_do_not_create_a_fill(
 ) -> Result<(), Box<dyn std::error::Error>> {
     use std::io::Cursor;
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/boards/one-pour.PcbDoc");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boards/one-pour.PcbDoc");
     let mut file = cfb::CompoundFile::open(Cursor::new(std::fs::read(path)?))?;
     // Synthetic absence of saved copper, not evidence of a shelved polygon's encoding.
     // Keep Polygons6 intact: its outline must never substitute for saved copper.
