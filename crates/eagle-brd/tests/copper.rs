@@ -52,9 +52,15 @@ fn placed_pads_and_missing_package() {
     // Through pads are one pad each, on the layer that stands for all copper. The SMD pads on
     // both sides (U2 is mirrored) add a paste layer per side.
     assert_eq!(r.board.layers.len(), 5);
+    let all = r
+        .board
+        .layers
+        .iter()
+        .position(|l| l.name == "all copper layers")
+        .unwrap();
     assert!(matches!(
         r.board.copper[1],
-        CopperItem::Pad { layer: 2, .. }
+        CopperItem::Pad { layer, .. } if layer == all
     ));
     assert!(r
         .notes
