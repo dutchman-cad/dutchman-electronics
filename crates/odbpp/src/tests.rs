@@ -481,7 +481,7 @@ LAYER {{\nROW=8\nCONTEXT=BOARD\nTYPE=DOCUMENT\nNAME=F.DOC\nPOLARITY=POSITIVE\n}}
     let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
     t.0.insert(
         "steps/pcb/layers/f.paste/features".into(),
-        b"UNITS=MM\n#\nF 2\n#\n".to_vec(),
+        b"UNITS=MM\n#\nF 2\n$0 r500.0\nP 1 1 0 P 0 8 0.0\nL 0 0 1 1 0 P 0\n".to_vec(),
     );
     t.0.insert(
         "steps/pcb/layers/f.mask/features".into(),
@@ -500,12 +500,14 @@ LAYER {{\nROW=8\nCONTEXT=BOARD\nTYPE=DOCUMENT\nNAME=F.DOC\nPOLARITY=POSITIVE\n}}
             .any(|n| n.starts_with("Dropped: ODB++: 1 solder mask record(s) are not read")),
         "{notes:?}"
     );
+    // Paste is read: only the line, which is not an opening, is left out.
     assert!(
-        notes.iter().any(
-            |n| n == "Dropped: ODB++: 2 solder paste feature(s) on 1 layer(s) are not read yet"
-        ),
+        notes
+            .iter()
+            .any(|n| n.starts_with("Dropped: ODB++: 1 solder paste record(s) are not read")),
         "{notes:?}"
     );
+    assert!(!notes.iter().any(|n| n.contains("solder paste feature(s)")));
     assert!(!notes
         .iter()
         .any(|n| n.contains("components are not read yet")));

@@ -98,6 +98,18 @@ fn length(s: &str) -> Result<f64, ReadError> {
 }
 /// A Dimension-layer `<circle>`: center and radius, when its radius is positive and its
 /// width is zero or more.
+/// The name a library goes by: its `name`, and its `urn` when it has one. One board can hold
+/// two libraries of the same name told apart only by their URN (one from a managed library,
+/// one from a local copy); an element names its library by `library` and `library_urn` the
+/// same way.
+pub(crate) fn library_key(a: &BTreeMap<String, String>, name: &str, urn: &str) -> String {
+    let name = a.get(name).map(String::as_str).unwrap_or_default();
+    match a.get(urn).filter(|u| !u.is_empty()) {
+        Some(urn) => format!("{name}\u{1f}{urn}"),
+        None => name.to_string(),
+    }
+}
+
 pub(crate) fn dimension_circle(a: &BTreeMap<String, String>) -> Result<(Point, f64), ReadError> {
     let get = |k: &str| {
         a.get(k)

@@ -14,7 +14,7 @@ context, and polarity, what the reader does with it, and its feature counts. Dra
 (numbered from the top, the outer ones with their side), solder mask (`mask-top`, `mask-bottom`),
 silkscreen, drill layers (`plated-holes`, or `unplated-holes` when every tool is unplated, with the
 hits counted as pads) and the `EDGE.CUTS` outline. Counted but not drawn (`left-out`, with their
-counts): solder paste, documents (`F.FAB`, `USER.1` and the like) and other layers; component
+counts): solder paste (read as openings, not drawn), documents (`F.FAB`, `USER.1` and the like) and other layers; component
 layers are read as parts and dielectrics into the stack. `--json` gives the same fields as for the
 other formats, with `role_source` carrying the matrix row, context, polarity, and what the reader
 does. We read millimeter exports only; other units are refused as not yet supported.
@@ -62,11 +62,14 @@ We read the solder mask layers' pads as the mask's openings, kept as drawn (the 
 added otherwise), and tent a via on each side where no opening lies at its center. A note gives the
 number of openings per side and how much larger each is than the copper pad or via under it (our
 exports: exactly as large). A mask line, arc, or surface, a mask layer between copper layers, and
-a side with no mask layer (its vias' tenting is unknown) are counted in notes. Solder paste is
-counted, not read: the model has no place for it.
+a side with no mask layer (its vias' tenting is unknown) are counted in notes.
+
+The reader reads the pads of the solder paste layers as the stencil's openings, on a paste layer of
+the board for each side. The package does not draw them, because a layer mapping does not apply to a
+job yet, and a note counts them.
 
 A note counts what each other kind of
-layer declares (for example "2 solder paste feature(s) on 1 layer(s) are not read yet"), and says when
+layer declares (for example "28 documentation feature(s) on 1 layer(s) are not read yet"), and says when
 the job's separate cadnet netlist is left out. A ZIP or tar reads like its folder. An archive that names a path that leaves the tree, an
 absolute path, a file twice, or more than 100,000 entries is refused, as is one larger than
 256 MiB once inflated or with a damaged gzip or tar frame. The files are read

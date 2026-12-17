@@ -142,7 +142,7 @@ fn every_export_reads() -> Result<(), Box<dyn std::error::Error>> {
             count += 1;
         }
     }
-    assert_eq!(count, 11);
+    assert_eq!(count, 12);
     Ok(())
 }
 
@@ -323,7 +323,10 @@ fn every_export_reads_a_1_6_mm_board_and_says_what_is_left(
             .unwrap_or("")
             .to_string();
         let out = read(&name)?;
-        close(out.board.thickness.ok_or("no thickness")?, 1.6);
+        // k10-via-fill's export rounds each stack layer to 0.01 mm (copper 0.03, dielectrics
+        // 0.48, masks 0.01), so its layers add up to 1.58 mm for the 1.6 mm board.
+        let expected = if name == "k10-via-fill" { 1.58 } else { 1.6 };
+        close(out.board.thickness.ok_or("no thickness")?, expected);
         assert_eq!(
             out.board.outline.outer.segments.len(),
             4 + usize::from(name == "k10-outline-shapes"),
@@ -940,6 +943,53 @@ fn parts_own_through_pads_but_not_a_bare_hole() -> Result<(), Box<dyn std::error
         .iter()
         .any(|n| n.message.contains("no established component ownership")));
     Ok(())
+}
+
+#[test]
+fn via_protection_known_numbers() {
+    let board = read("k10-via-fill").unwrap().board;
+
+    let vias: Vec<_> = board
+        .copper
+        .iter()
+        .filter_map(|item| {
+            if let board_model::CopperItem::Via {
+                at,
+                diameter,
+                drill,
+                protection,
+                layers,
+                ..
+            } = item
+            {
+                Some((at, diameter, drill, protection, layers))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(vias.len(), 5);
+    for (x, y, filled, capped, plugged, blind) in [
+        (110.0, -110.0, false, false, false, false),
+        (120.0, -110.0, true, false, false, false),
+        (130.0, -110.0, true, true, false, false),
+        (110.0, -120.0, false, false, true, false),
+        (120.0, -120.0, true, false, false, true),
+    ] {
+        let (_, diameter, drill, protection, layers) = vias
+            .iter()
+            .find(|(at, ..)| (at.x - x).abs() < 0.001 && (at.y - y).abs() < 0.001)
+            .unwrap();
+        assert!((**diameter - 0.6).abs() < 0.001);
+        assert!((**drill - 0.3).abs() < 0.001);
+        assert_eq!(protection.filled, filled.then_some(true));
+        assert_eq!(protection.capped, capped.then_some(true));
+        assert_eq!(protection.plugged, [plugged.then_some(true); 2]);
+        assert_eq!(protection.covered, [None; 2]);
+        if blind {
+            assert_eq!(**layers, Some((0, 1)));
+        }
+    }
 }
 
 #[test]

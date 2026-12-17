@@ -92,7 +92,7 @@ impl Grid {
 
 /// The outline of a pad shape of the given size at `at`, turned counter-clockwise by `turn`
 /// degrees: the same contour our IPC-2581 reader draws for a mask pad.
-fn pad_outline(shape: PadShape, x: f64, y: f64, at: Point, turn: f64) -> Contour {
+pub(super) fn pad_outline(shape: PadShape, x: f64, y: f64, at: Point, turn: f64) -> Contour {
     let r = match shape {
         PadShape::Round | PadShape::Oval => x.min(y) / 2.0,
         PadShape::Rectangle => 0.0,
@@ -417,6 +417,7 @@ LAYER {\nROW=4\nCONTEXT=BOARD\nTYPE=SOLDER_MASK\nNAME=B.MASK\nPOLARITY=POSITIVE\
 
     fn via(x: f64) -> CopperItem {
         CopperItem::Via {
+            protection: Default::default(),
             net: None,
             at: Point { x, y: 5.0 },
             diameter: 0.8,

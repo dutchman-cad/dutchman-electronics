@@ -20,7 +20,7 @@ impl Inventory {
             }
         }
         if tag == "library" {
-            self.library = a.get("name").cloned().unwrap_or_default();
+            self.library = crate::library_key(a, "name", "urn");
         }
         if tag == "package" {
             self.package = a.get("name").cloned().unwrap_or_default();
@@ -92,7 +92,7 @@ impl Inventory {
         let mut placements = BTreeMap::<(String, String), Vec<bool>>::new();
         for e in &self.elements {
             let key = (
-                e.get("library").cloned().unwrap_or_default(),
+                crate::library_key(e, "library", "library_urn"),
                 e.get("package").cloned().unwrap_or_default(),
             );
             placements

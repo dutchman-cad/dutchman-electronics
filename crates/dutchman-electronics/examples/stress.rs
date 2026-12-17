@@ -88,6 +88,7 @@ fn board(vias: usize) -> Board {
     b.outline.outer = rect(0.0, 0.0, 802.0, 802.0);
     for i in 0..vias {
         b.copper.push(CopperItem::Via {
+            protection: Default::default(),
             net: None,
             at: Point {
                 x: 2.0 + (i % 400) as f64 * 2.0,
