@@ -16,7 +16,9 @@ fn collect_elements(directory: &Path, names: &mut BTreeSet<String>) -> usize {
         } else if path.extension().is_some_and(|extension| extension == "brd") {
             let readme = std::fs::read_to_string(path.with_file_name("README.txt")).unwrap();
             assert!(
-                readme.starts_with("Original test board made for Dutchman Electronics. Released under CC0 1.0"),
+                readme.starts_with(
+                    "Original test board made for Dutchman Electronics. Released under CC0 1.0"
+                ),
                 "missing CC0 declaration: {}",
                 path.display()
             );

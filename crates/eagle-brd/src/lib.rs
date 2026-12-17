@@ -420,8 +420,7 @@ fn read_with_map(
                 if name == "dimension" && path == ["eagle", "drawing", "board", "plain"] {
                     // Reference points observed in the pinned Artemis board. Keep them in
                     // a loss note without inventing dimension glyphs or measured values.
-                    let points = ["x1", "y1", "x2", "y2", "x3", "y3"]
-                        .map(|key| num(get(key)?));
+                    let points = ["x1", "y1", "x2", "y2", "x3", "y3"].map(|key| num(get(key)?));
                     let mut values = Vec::new();
                     for point in points {
                         values.push(point?);
@@ -541,7 +540,7 @@ fn read_with_map(
             &mut out.notes,
             Severity::Dropped,
             format!(
-                "{} Dimension circles without an outline left out",
+                "{} Dimension circles without an outline omitted",
                 circles.len()
             ),
         );
@@ -554,7 +553,7 @@ fn read_with_map(
         );
     }
     for (name, n) in dropped {
-        note(&mut out.notes,Severity::Dropped,format!("{n} {name} elements not read (unsupported graphics, holes, text, or other design data)"));
+        note(&mut out.notes,Severity::Dropped,format!("{n} {name} elements omitted (unsupported graphics, holes, text, or other design data)"));
     }
     let mut contours: Vec<Vec<Edge>> = Vec::new();
     while let Some(first) = edges.pop() {
@@ -627,14 +626,14 @@ fn read_with_map(
             note(
                 &mut out.notes,
                 Severity::Dropped,
-                format!("{outside} Dimension circles not inside the board outline left out"),
+                format!("{outside} Dimension circles not inside the board outline omitted"),
             );
         }
         if panels > 0 {
             note(
                 &mut out.notes,
                 Severity::Dropped,
-                format!("{panels} separate panel contours ({pieces} pieces) left out; we keep the largest contour"),
+                format!("{panels} separate panel contours ({pieces} pieces) omitted; we keep the largest contour"),
             );
         }
     }
