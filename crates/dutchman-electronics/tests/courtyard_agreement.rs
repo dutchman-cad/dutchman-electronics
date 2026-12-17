@@ -94,17 +94,17 @@ fn courtyards(board: &Board) -> Vec<Outline> {
             ),
             Graphic::Arc { .. } => continue,
         };
-        let is_courtyard = board
-            .layers
-            .get(layer)
-            .is_some_and(|l| {
-                let name = l.name.to_ascii_lowercase();
-                name.contains("courtyard") || name.contains("crtyd")
-            });
+        let is_courtyard = board.layers.get(layer).is_some_and(|l| {
+            let name = l.name.to_ascii_lowercase();
+            name.contains("courtyard") || name.contains("crtyd")
+        });
         if !is_courtyard {
             continue;
         }
-        match groups.iter_mut().find(|(l, o, _)| *l == layer && *o == owner) {
+        match groups
+            .iter_mut()
+            .find(|(l, o, _)| *l == layer && *o == owner)
+        {
             Some((_, _, all)) => all.append(&mut segments),
             None => groups.push((layer, owner, segments)),
         }
