@@ -40,8 +40,14 @@ fn the_audit_names_exactly_the_elements_on_our_boards() {
         let mut cells = row.split('|').skip(1).map(str::trim);
         let elements = cells.next().unwrap();
         let status = cells.next().unwrap();
-        assert!(matches!(status, "Read" | "Read in part" | "Noted as dropped"));
-        assert!(!cells.next().unwrap().is_empty(), "missing code path: {row}");
+        assert!(matches!(
+            status,
+            "Read" | "Read in part" | "Noted as dropped"
+        ));
+        assert!(
+            !cells.next().unwrap().is_empty(),
+            "missing code path: {row}"
+        );
         for name in elements.split('`').skip(1).step_by(2) {
             assert!(documented.insert(name.to_owned()), "duplicate row: {name}");
         }
