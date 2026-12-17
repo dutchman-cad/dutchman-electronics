@@ -463,6 +463,7 @@ impl Saved {
                     shapes += 1;
                 }
                 Ok(CopperItem::Via {
+                    protection: Default::default(),
                     net: (!net.is_empty()).then_some(net),
                     at,
                     diameter,

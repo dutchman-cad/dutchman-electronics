@@ -2160,7 +2160,8 @@ pub struct Tube {
     pub at: Point,
     /// The drill radius, in mm: the tube's outside, where the copper meets the substrate.
     pub outer_radius: f64,
-    /// The radius left open in the middle, in mm; above 0 and below `outer_radius`.
+    /// The radius left open in the middle, in mm, below `outer_radius`.
+    /// Zero makes a solid cylinder; otherwise it must exceed the geometry tolerance.
     pub inner_radius: f64,
     /// The heights `(low, high)` the tube covers, for a blind or buried hole; `None` for the
     /// whole `z0` to `z1` range given to [`tubes`].
@@ -2190,6 +2191,9 @@ pub struct UnionTube {
 /// A tube's outside and inside walls, both counter-clockwise: two circles for a round hole, the
 /// outline of a square or slot and the same moved in by the lining's thickness for one of those.
 fn tube_walls(t: &Tube) -> Result<(Vec<Edge2>, Vec<Edge2>), StepError> {
+    if t.inner_radius == 0.0 {
+        return Ok((circle_edges(t.at, t.outer_radius), Vec::new()));
+    }
     let Some(shape) = t.shape else {
         return Ok((
             circle_edges(t.at, t.outer_radius),
@@ -2280,8 +2284,9 @@ pub fn tubes_unions_and_edges(
     for t in list {
         let usable = finite(t.at)
             && t.outer_radius.is_finite()
+            && (t.inner_radius != 0.0 || t.shape.is_none())
             && t.inner_radius.is_finite()
-            && t.inner_radius > TOLERANCE
+            && (t.inner_radius == 0.0 || t.inner_radius > TOLERANCE)
             && t.inner_radius < t.outer_radius - TOLERANCE
             && (t.at.x + t.outer_radius).is_finite()
             && (t.at.x - t.outer_radius).is_finite()
@@ -2289,7 +2294,7 @@ pub fn tubes_unions_and_edges(
             && (t.at.y - t.outer_radius).is_finite();
         if !usable {
             return Err(StepError::Size(format!(
-                "a tube at ({}, {}) has radii {} and {}; the inner radius must be above 0 and \
+                "a tube at ({}, {}) has radii {} and {}; the inner radius must be zero or above the tolerance and \
                  below the outer radius",
                 t.at.x, t.at.y, t.inner_radius, t.outer_radius
             )));
@@ -2308,7 +2313,11 @@ pub fn tubes_unions_and_edges(
         breps.push(body(
             &mut w,
             outer,
-            vec![inner],
+            if t.inner_radius == 0.0 {
+                Vec::new()
+            } else {
+                vec![inner]
+            },
             Vec::new(),
             z,
             name,
