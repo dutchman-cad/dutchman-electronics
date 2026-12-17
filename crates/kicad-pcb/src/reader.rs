@@ -1796,6 +1796,12 @@ impl Reader {
                 | "locked"
                 | "uuid"
                 | "tstamp"
+                // KiCad 6 and 7 footprint bookkeeping: an edit time, a placed flag, and
+                // auto-placer weights. None of them changes what the footprint is.
+                | "tedit"
+                | "placed"
+                | "autoplace_cost90"
+                | "autoplace_cost180"
                 | "path"
                 | "sheetname"
                 | "sheetfile"
