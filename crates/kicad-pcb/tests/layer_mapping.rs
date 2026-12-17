@@ -188,12 +188,14 @@ fn courtyard_mapping_retains_both_sides_and_part_ownership() {
         ("F.CrtYd", Side::Top, 115.0, 119.0),
         ("B.CrtYd", Side::Bottom, 121.0, 125.0),
     ] {
-        assert!(plain.notes.iter().any(|n| {
-            n.severity == board_model::Severity::Dropped && n.message.contains(name)
-        }));
-        assert!(!mapped.notes.iter().any(|n| {
-            n.severity == board_model::Severity::Dropped && n.message.contains(name)
-        }));
+        assert!(plain
+            .notes
+            .iter()
+            .any(|n| { n.severity == board_model::Severity::Dropped && n.message.contains(name) }));
+        assert!(!mapped
+            .notes
+            .iter()
+            .any(|n| { n.severity == board_model::Severity::Dropped && n.message.contains(name) }));
         let layer = mapped
             .board
             .layers
