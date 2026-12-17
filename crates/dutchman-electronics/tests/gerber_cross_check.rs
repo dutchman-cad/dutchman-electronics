@@ -395,3 +395,158 @@ fn bodies_none_places_no_body_for_a_gerber_set() {
     let with = package_of_edited_set("standard", |t| t, Bodies::Standard);
     assert!(part(&with, "R1").is_some());
 }
+
+/// We measure the saved copper, since the neutral model and Gerber exports do not
+/// retain editable thermal rules. Restricting the comparison to the pad's
+/// neighborhood prevents unrelated copper from hiding a missing spoke.
+#[cfg(feature = "kicad")]
+fn thermal_measurements(shape: &MultiPolygon, center: Coord) -> (usize, f64, f64) {
+    use geo::{Contains, Point};
+    let copper = |x: f64, y: f64| shape.contains(&Point::new(center.x + x, center.y + y));
+    let radius = 1.05;
+    let samples: Vec<bool> = (0..1440)
+        .map(|i| {
+            let angle = f64::from(i) * std::f64::consts::TAU / 1440.0;
+            copper(radius * angle.cos(), radius * angle.sin())
+        })
+        .collect();
+    let count = samples
+        .iter()
+        .zip(samples.iter().cycle().skip(1))
+        .filter(|(a, b)| !**a && **b)
+        .count();
+    let boundary = |inside: f64, outside: f64, at: &dyn Fn(f64) -> bool| {
+        let (mut a, mut b) = (inside, outside);
+        assert!(at(a));
+        assert!(!at(b));
+        for _ in 0..32 {
+            let mid = (a + b) / 2.0;
+            if at(mid) {
+                a = mid;
+            } else {
+                b = mid;
+            }
+        }
+        (a + b) / 2.0
+    };
+    let diagonal = std::f64::consts::FRAC_1_SQRT_2;
+    // Cross each spoke perpendicular to its 45-degree centerline, outside
+    // the 0.8 mm pad radius and inside the 1.3 mm clearance radius.
+    let mut widths = Vec::new();
+    for (sx, sy) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
+        let at = |t| {
+            copper(
+                sx * radius * diagonal - sy * t * diagonal,
+                sy * radius * diagonal + sx * t * diagonal,
+            )
+        };
+        let width = boundary(0.0, 0.45, &at) - boundary(0.0, -0.45, &at);
+        widths.push(width);
+    }
+    for width in &widths {
+        assert!(
+            (width - widths[0]).abs() <= 0.001,
+            "unequal spokes: {widths:?}"
+        );
+    }
+    // On the horizontal axis there is no spoke. Measure the two copper
+    // boundaries directly rather than interpreting a saved rule as geometry.
+    let pad_edge = boundary(0.7, 1.0, &|x| copper(x, 0.0));
+    let pour_edge = boundary(1.5, 1.0, &|x| copper(x, 0.0));
+    (count, widths[0], pour_edge - pad_edge)
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn thermal_spokes_and_local_filled_area_agree_with_kicad() {
+    use geo::polygon;
+    // k10-all-features.README.txt: J1 is at page (115,128), with four
+    // 0.5 mm spokes and a 0.5 mm gap. Model coordinates have Y up.
+    let center = Coord {
+        x: 115.0,
+        y: -128.0,
+    };
+    let reference = drawings(
+        &root().join("kicad-pcb/tests/boards/k10-all-features.kicad_pcb"),
+        &[("PCB_NUMBER".to_string(), "DN-0100".to_string())],
+    );
+    let reference = reference.get("copper top").unwrap();
+    let expected = thermal_measurements(reference, center);
+    assert_eq!(expected.0, 4);
+    assert!((expected.1 - 0.5).abs() <= 0.001, "{expected:?}");
+    assert!((expected.2 - 0.5).abs() <= 0.001, "{expected:?}");
+    // The gap's faceted outer boundary is compared with the source below;
+    // its nominal rule is not substituted for the saved filled geometry.
+    let window = MultiPolygon::new(vec![polygon![
+        (x: 113.0, y: -130.0), (x: 117.0, y: -130.0),
+        (x: 117.0, y: -126.0), (x: 113.0, y: -126.0),
+    ]]);
+    // Exclude the bore: the two readers intentionally use different plated
+    // drill diameters for overlays (see KICAD_TOLERANCE above).
+    let bore = MultiPolygon::new(vec![polygon![
+        (x: 114.5, y: -128.5), (x: 115.5, y: -128.5),
+        (x: 115.5, y: -127.5), (x: 114.5, y: -127.5),
+    ]]);
+    let window = window.difference(&bore);
+    let reference_area = reference.intersection(&window);
+    for folder in ["kicad-all-features", "kicad-all-features-plain"] {
+        // These exports keep filled copper rather than editable thermal
+        // parameters, so we compare the filled area and its measured spokes.
+        let entry = if folder == "kicad-all-features" {
+            "k10-all-features-job.gbrjob"
+        } else {
+            "k10-all-features-F_Cu.gtl"
+        };
+        let path = root().join(format!("gerber/tests/boards/{folder}/{entry}"));
+        let got = drawings(&path, &[]);
+        let got = got.get("copper top").unwrap();
+        let measured = thermal_measurements(got, center);
+        assert_eq!(measured.0, expected.0, "{folder}");
+        assert!(
+            (measured.1 - expected.1).abs() <= 0.001,
+            "{folder}: {measured:?} vs {expected:?}"
+        );
+        assert!(
+            (measured.2 - expected.2).abs() <= 0.001,
+            "{folder}: {measured:?} vs {expected:?}"
+        );
+        let area = got.intersection(&window);
+        let difference = reference_area.xor(&area).unsigned_area();
+        println!(
+            "{folder}: spokes/width/gap {measured:?}, reference {expected:?}; local area {} vs {} mm2, difference {difference} mm2",
+            area.unsigned_area(),
+            reference_area.unsigned_area()
+        );
+        assert!(
+            difference <= 0.01,
+            "{folder}: local copper differs by {difference} mm2"
+        );
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn saved_thermal_geometry_agrees_between_kicad_versions() {
+    // Both README files specify the same board, with the pad at (115,-115).
+    let center = Coord {
+        x: 115.0,
+        y: -115.0,
+    };
+    let older = drawings(
+        &root().join("kicad-pcb/tests/boards/zone-thermal.kicad_pcb"),
+        &[],
+    );
+    let newer = drawings(
+        &root().join("kicad-pcb/tests/boards/k10-zone-thermal.kicad_pcb"),
+        &[],
+    );
+    let older = older.get("copper top").unwrap();
+    let newer = newer.get("copper top").unwrap();
+    let expected = thermal_measurements(older, center);
+    let got = thermal_measurements(newer, center);
+    assert_eq!(expected.0, 4);
+    assert_eq!(got.0, expected.0);
+    assert!((got.1 - expected.1).abs() <= 0.001, "{got:?} vs {expected:?}");
+    assert!((got.2 - expected.2).abs() <= 0.001, "{got:?} vs {expected:?}");
+    assert!(older.xor(newer).unsigned_area() <= 0.01);
+}
