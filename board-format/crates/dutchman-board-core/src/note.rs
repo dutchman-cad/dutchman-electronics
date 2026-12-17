@@ -1,0 +1,189 @@
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::registry::{Registry, NOTE_CODES};
+
+/// How much a note says was lost. Ordered: a loss must never be reported below its default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+pub enum Severity {
+    /// No known semantic loss, or opaque data safely retained with meaning unknown.
+    Info,
+    /// Content changed, approximated, substituted, unresolved, or possibly incorrect.
+    Degraded,
+    /// Named content absent from the result.
+    Dropped,
+}
+
+/// The operation that produced a note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    Decode,
+    Migrate,
+    Check,
+    Encode,
+    Resolve,
+    Render,
+}
+
+/// What happened to the content a note names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Disposition {
+    Preserved,
+    RetainedOpaque,
+    Approximated,
+    Substituted,
+    Unresolved,
+    Dropped,
+}
+
+/// One accounted-for fact about a transfer. The `code` identifies the fact; the `message` is
+/// English for people and is never compared.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Note {
+    /// Stable registered code, such as `layer.unmapped`.
+    pub code: String,
+    pub severity: Severity,
+    pub stage: Stage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_release: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_release: Option<String>,
+    /// Object IDs (or source locations) the note is about. A bounded list of examples.
+    #[serde(default)]
+    pub objects: Vec<String>,
+    /// JSON-pointer field paths the note is about.
+    #[serde(default)]
+    pub field_paths: Vec<String>,
+    /// Exact number of occurrences, which may exceed `objects.len()`.
+    pub count: u64,
+    pub message: String,
+    pub disposition: Disposition,
+    /// Occurrences whose object IDs were left out of `objects` to bound the list.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub omitted_examples: u64,
+    /// For an approximation: the method used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    /// For an approximation: the tolerance that was requested, in the unit of the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_tolerance: Option<f64>,
+    /// For an approximation: the measured or proven error bound, in the unit of the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_bound: Option<f64>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+impl Note {
+    /// A note with the registered default severity and disposition for `code`. An unregistered
+    /// code gets `Degraded`/`Unresolved`, which `Registry::check_note` then refuses.
+    pub fn new(code: &str, stage: Stage, message: impl Into<String>) -> Note {
+        let info = NOTE_CODES.iter().find(|c| c.code == code);
+        Note {
+            code: code.to_string(),
+            severity: info.map_or(Severity::Degraded, |c| c.severity),
+            stage,
+            source_format: None,
+            source_release: None,
+            target_format: None,
+            target_release: None,
+            objects: Vec::new(),
+            field_paths: Vec::new(),
+            count: 1,
+            message: message.into(),
+            disposition: info
+                .and_then(|c| c.dispositions.first().copied())
+                .unwrap_or(Disposition::Unresolved),
+            omitted_examples: 0,
+            method: None,
+            requested_tolerance: None,
+            error_bound: None,
+        }
+    }
+
+    pub fn with_object(mut self, id: impl Into<String>) -> Note {
+        self.objects.push(id.into());
+        self
+    }
+
+    pub fn with_path(mut self, path: impl Into<String>) -> Note {
+        self.field_paths.push(path.into());
+        self
+    }
+
+    pub fn with_disposition(mut self, disposition: Disposition) -> Note {
+        self.disposition = disposition;
+        self
+    }
+
+    /// The part of a note that comparisons use: everything except wording and examples.
+    pub fn key(&self) -> (String, Severity, Stage, Disposition, u64) {
+        (self.code.clone(), self.severity, self.stage, self.disposition, self.count)
+    }
+}
+
+/// Merges notes with the same code, severity, stage, and disposition. Counts stay exact; the
+/// list of example objects is bounded, and the notes say how many examples were left out.
+#[derive(Debug)]
+pub struct NoteAggregator {
+    max_examples: usize,
+    merged: BTreeMap<(String, Severity, Stage, Disposition), Note>,
+}
+
+impl NoteAggregator {
+    pub fn new(max_examples: usize) -> NoteAggregator {
+        NoteAggregator { max_examples, merged: BTreeMap::new() }
+    }
+
+    pub fn add(&mut self, note: Note) {
+        let key = (note.code.clone(), note.severity, note.stage, note.disposition);
+        let max = self.max_examples;
+        match self.merged.get_mut(&key) {
+            None => {
+                let mut first = note;
+                let extra = first.objects.len().saturating_sub(max);
+                first.objects.truncate(max);
+                first.omitted_examples = first.omitted_examples.saturating_add(extra as u64);
+                self.merged.insert(key, first);
+            }
+            Some(into) => {
+                into.count = into.count.saturating_add(note.count);
+                into.omitted_examples = into.omitted_examples.saturating_add(note.omitted_examples);
+                for object in note.objects {
+                    if into.objects.len() < max {
+                        into.objects.push(object);
+                    } else {
+                        into.omitted_examples = into.omitted_examples.saturating_add(1);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn finish(self) -> Vec<Note> {
+        self.merged.into_values().collect()
+    }
+}
+
+impl Registry {
+    /// Aggregates `notes` after checking that each is registered, not demoted, and allowed.
+    pub fn aggregate(&self, notes: Vec<Note>, max_examples: usize) -> Result<Vec<Note>, crate::RegistryError> {
+        let mut agg = NoteAggregator::new(max_examples);
+        for note in notes {
+            self.check_note(&note)?;
+            agg.add(note);
+        }
+        Ok(agg.finish())
+    }
+}

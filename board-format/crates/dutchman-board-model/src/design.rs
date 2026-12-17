@@ -1,0 +1,301 @@
+//! Nets, rules, footprints, components, variants, groups, bodies, and resources.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::annotations::{Graphic, Text};
+use crate::common::{object, Id, ObjectRef, Placement, Transform3};
+use crate::geometry::{Point, Region};
+use crate::pads::Pad;
+use crate::routing::Keepout;
+use crate::common::Color;
+
+/// A pad of a component, named by component and pad ID.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PinRef {
+    pub component: Id,
+    pub pad: Id,
+}
+
+object! {
+    /// A net. Pad and via nets are first-class; they are not inferred from touching copper.
+    pub struct Net {
+        /// The net's name; names may change and are not identity.
+        pub net_name: String,
+        #[serde(default)]
+        pub aliases: BTreeSet<String>,
+        /// Pin membership, a sorted unique set.
+        #[serde(default)]
+        pub pins: BTreeSet<PinRef>,
+        /// Nets this net is tied to (net ties), a sorted unique set of net IDs.
+        #[serde(default)]
+        pub ties: BTreeSet<Id>,
+        /// Netclass IDs, a sorted unique set.
+        #[serde(default)]
+        pub classes: BTreeSet<Id>,
+    }
+}
+
+object! {
+    /// A netclass: defaults for its member nets. Millimeters.
+    pub struct NetClass {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub clearance: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub track_width: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub via_diameter: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub via_drill: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub diff_pair_gap: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub diff_pair_width: Option<f64>,
+    }
+}
+
+/// What a rule applies to. An empty selector list is invalid.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Selector {
+    All,
+    Net { id: Id },
+    NetClass { id: Id },
+    Layer { id: Id },
+    Component { id: Id },
+}
+
+/// A typed constraint. Lengths are millimeters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Constraint {
+    Clearance { min: f64 },
+    TrackWidth {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preferred: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<f64>,
+    },
+    Via {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diameter: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        drill: Option<f64>,
+    },
+    DifferentialPair {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gap: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_length: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_skew: Option<f64>,
+    },
+    Length {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<f64>,
+    },
+    /// A rule expression retained as named source data without executable neutral semantics.
+    Opaque { language: String, expression: String },
+}
+
+object! {
+    /// A design rule. Storing a rule does not run a design-rule checker.
+    pub struct Rule {
+        pub scope: Vec<Selector>,
+        /// Higher wins; absent means unknown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub priority: Option<i32>,
+        pub constraint: Constraint,
+    }
+}
+
+/// An anchor point of a footprint.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FootprintAnchor {
+    pub name: String,
+    pub position: Point,
+}
+
+object! {
+    /// A footprint definition. All geometry is local: origin at (0, 0), +X reference direction.
+    pub struct Footprint {
+        pub pads: BTreeMap<Id, Pad>,
+        #[serde(default)]
+        pub graphics: BTreeMap<Id, Graphic>,
+        #[serde(default)]
+        pub texts: BTreeMap<Id, Text>,
+        #[serde(default)]
+        pub rule_areas: BTreeMap<Id, Keepout>,
+        #[serde(default)]
+        pub anchors: Vec<FootprintAnchor>,
+    }
+}
+
+/// Whether a component's 3D body is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BodyMode {
+    /// The instances are listed.
+    Shown,
+    /// The source deliberately shows no body; a writer must not substitute one.
+    Hidden,
+    /// No model is known. An empty instance list alone does not say which.
+    #[default]
+    Unknown,
+}
+
+/// A 3D model placed on a component or the board.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ModelInstance {
+    /// Resource ID of the model file. A STEP file is a resource, not the electrical design.
+    pub resource: Id,
+    /// Model-local to parent transform, applied first.
+    pub transform: Transform3,
+    /// Unit of the model file's lengths in millimeters per unit (for example 25.4 for inches).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<Color>,
+}
+
+/// A link to the schematic.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SchematicIdentity {
+    /// The stable symbol identity in the schematic; reference designators are only labels.
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<String>,
+}
+
+object! {
+    /// A component occurrence.
+    pub struct Component {
+        /// Footprint definition ID.
+        pub footprint: Id,
+        /// The reference designator: a human label, never identity.
+        pub designator: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub value: Option<String>,
+        #[serde(default)]
+        pub properties: BTreeMap<String, String>,
+        pub placement: Placement,
+        /// Whether the part is fitted. Absent means unknown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub fitted: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub schematic: Option<SchematicIdentity>,
+        /// Net of each pad, by footprint pad ID. A missing pad is unknown.
+        #[serde(default)]
+        pub pad_nets: BTreeMap<Id, crate::common::NetRef>,
+        pub body_mode: BodyMode,
+        #[serde(default)]
+        pub models: Vec<ModelInstance>,
+    }
+}
+
+/// What a variant changes about one component.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VariantOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fitted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// A replacement footprint ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footprint: Option<Id>,
+    /// A replacement model assignment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models: Option<Vec<ModelInstance>>,
+}
+
+object! {
+    /// An assembly variant. It overrides components without deleting the base design.
+    pub struct Variant {
+        /// Overrides by component ID.
+        pub overrides: BTreeMap<Id, VariantOverride>,
+    }
+}
+
+object! {
+    /// A group of objects. Groups nest without cycles and keep their own name and lock.
+    pub struct Group {
+        /// Members, a sorted unique set.
+        pub members: BTreeSet<ObjectRef>,
+    }
+}
+
+/// A free-standing 3D body in the board frame, with no invented component owner.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BodyShape {
+    /// A model file placed in the board frame.
+    Model(ModelInstance),
+    /// An analytic sphere.
+    Sphere { center: [f64; 3], radius: f64 },
+    /// An analytic extrusion of an exact profile along +Z from `z`.
+    Extrusion { profile: Region, z: f64, height: f64 },
+    /// A mesh resource; it keeps its mesh character.
+    Mesh { resource: Id },
+}
+
+object! {
+    pub struct Body {
+        pub shape: BodyShape,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub visible: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub appearance: Option<Color>,
+    }
+}
+
+/// Where a resource's bytes are.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "storage", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ResourceData {
+    /// RFC 4648 base64 with padding and no line breaks.
+    Embedded { base64: String },
+    /// An unresolved link; nothing is fetched.
+    Linked { uri: String },
+}
+
+/// A checksum in the source's own algorithm.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NativeChecksum {
+    pub algorithm: String,
+    pub value: String,
+}
+
+/// A resource: a model, font, or image.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Resource {
+    pub media_type: String,
+    /// Length of the raw bytes.
+    pub byte_length: u64,
+    /// SHA-256 of the raw bytes (not of the base64), lowercase hexadecimal.
+    pub sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_name: Option<String>,
+    pub data: ResourceData,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_checksum: Option<NativeChecksum>,
+    /// License notice for embedded fonts and models, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+}
