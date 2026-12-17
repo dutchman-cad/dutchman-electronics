@@ -156,9 +156,7 @@ fn signed_curves_keep_saved_endpoints_including_the_closing_edge() {
             let mut vertices = String::new();
             for (i, (x, y)) in [(0, 0), (10, 0), (10, 10)].into_iter().enumerate() {
                 let sweep = if i == vertex { curve } else { 0 };
-                vertices.push_str(&format!(
-                    r#"<vertex x="{x}" y="{y}" curve="{sweep}"/>"#
-                ));
+                vertices.push_str(&format!(r#"<vertex x="{x}" y="{y}" curve="{sweep}"/>"#));
             }
             let xml = format!(
                 r#"<signals><signal name="GND"><polygon width="0.2" layer="1">{vertices}</polygon></signal></signals>"#
