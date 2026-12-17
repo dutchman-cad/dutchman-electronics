@@ -77,7 +77,7 @@ fn paste_matches_paired_kicad_pads() {
         assert!(!result
             .notes
             .iter()
-            .any(|n| n.message.ends_with("paste features not read")));
+            .any(|n| n.message.ends_with("paste features omitted")));
     }
 }
 
@@ -120,7 +120,7 @@ fn unread_table_matches_every_export() {
         let result = Ipc2581.read(&std::fs::read(path).unwrap()).unwrap();
         let mut actual = std::collections::BTreeMap::new();
         for note in &result.notes {
-            if let Some(message) = note.message.strip_suffix(" not read") {
+            if let Some(message) = note.message.strip_suffix(" omitted") {
                 let (count, kind) = message.split_once(' ').unwrap();
                 actual.insert(kind, count.parse::<usize>().unwrap());
             }
