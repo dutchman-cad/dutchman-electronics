@@ -1401,12 +1401,21 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
     let mut unions = Vec::new();
     let mut left_out = 0usize;
     for hole in step.holes.iter().filter(|h| h.plated) {
-        let inner_radius = hole.radius - PLATING_THICKNESS;
+        let filled = board.copper.iter().any(|item| {
+            matches!(item, CopperItem::Via { at, protection, .. }
+                if protection.filled == Some(true)
+                    && (at.x - hole.at.x).hypot(at.y - hole.at.y) < 0.001)
+        });
+        let inner_radius = if filled {
+            0.0
+        } else {
+            hole.radius - PLATING_THICKNESS
+        };
         // A square or slot is lined when its narrowest size leaves room inside the plating.
         let room = hole.shape.map_or(inner_radius, |s| {
             s.inset(PLATING_THICKNESS).map_or(0.0, |b| b.width() / 2.0)
         });
-        if room <= board_step::TOLERANCE || list.len() >= board_step::MAX_TUBES {
+        if (!filled && room <= board_step::TOLERANCE) || list.len() >= board_step::MAX_TUBES {
             left_out = left_out.saturating_add(hole.plated_count);
             continue;
         }
@@ -1450,6 +1459,15 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
         unions.push(tube);
     }
     let mut notes = Vec::new();
+    if board.copper.iter().any(|item| {
+        matches!(item, CopperItem::Via { protection, .. }
+            if protection.capped == Some(true) || protection.plugged.contains(&Some(true)))
+    }) {
+        notes.push(json!({
+            "severity": "Info",
+            "message": "via caps and plugs are not modeled in the Plating part"
+        }));
+    }
     if not_cut > 0 {
         notes.push(json!({
             "severity": "Dropped",
@@ -2616,7 +2634,7 @@ pub fn write(dir: &Path, package: &Package) -> Result<(), String> {
     let cannot = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", target.display());
     let file = std::fs::File::create(&partial).map_err(|e| cannot(&e))?;
     let mut writer = std::io::BufWriter::with_capacity(64 * 1024, file);
-    serde_json::to_writer_pretty(&mut writer, &package.manifest).map_err(|e| cannot(&e))?;
+    serde_json::to_writer(&mut writer, &package.manifest).map_err(|e| cannot(&e))?;
     writer.flush().map_err(|e| cannot(&e))?;
     drop(writer);
     std::fs::rename(&partial, &target).map_err(|e| cannot(&e))
@@ -4277,6 +4295,42 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "kicad")]
+    #[test]
+    fn filled_vias_are_solid_over_their_drilled_spans() {
+        let bytes = include_bytes!("../../kicad-pcb/tests/boards/k10-via-fill.kicad_pcb");
+        let package = build(
+            Path::new("k10-via-fill.kicad_pcb"),
+            bytes,
+            &[],
+            &[],
+            crate::overlay::Copper::Outer,
+        )
+        .unwrap();
+        let bytes = &package
+            .files
+            .iter()
+            .find(|(name, _)| name == "plating.step")
+            .unwrap()
+            .1;
+        let text = std::str::from_utf8(bytes).unwrap();
+        assert_eq!(text.matches("MANIFOLD_SOLID_BREP(").count(), 5);
+        let radii = cylinder_radii(text);
+        // V1 and V4 stay hollow; V2, V3, and V5 have only the 0.15 mm outer wall.
+        assert_eq!(
+            radii.iter().filter(|r| (**r - 0.125).abs() < 0.001).count(),
+            4
+        );
+        assert_eq!(
+            radii.iter().filter(|r| (**r - 0.15).abs() < 0.001).count(),
+            10
+        );
+        assert!(package
+            .manifest
+            .to_string()
+            .contains("via caps and plugs are not modeled"));
+    }
+
     fn cut(x: f64, radius: f64, plated: bool) -> board_step::CutHole {
         board_step::CutHole {
             at: Point { x, y: 1.0 },
@@ -4487,6 +4541,7 @@ mod tests {
     fn overlapping_plated_holes_have_one_tube() {
         use board_model::{Board, CopperItem, Outline};
         let via = |x: f64| CopperItem::Via {
+            protection: Default::default(),
             net: None,
             at: Point { x, y: 5.0 },
             diameter: 1.8,
@@ -4522,6 +4577,7 @@ mod tests {
     #[test]
     fn small_merged_drills_and_other_holes_keep_their_plating() {
         let via = |x, drill| CopperItem::Via {
+            protection: Default::default(),
             net: None,
             at: Point { x, y: 5.0 },
             diameter: 1.8,
@@ -4579,6 +4635,7 @@ mod tests {
     fn holes_too_small_to_line_are_a_note() {
         use board_model::{Board, CopperItem};
         let via = |drill| CopperItem::Via {
+            protection: Default::default(),
             net: None,
             at: Point { x: 1.0, y: 1.0 },
             diameter: 1.0,
@@ -4627,6 +4684,7 @@ mod tests {
     fn a_plated_hole_that_was_not_cut_gets_no_tube() {
         use board_model::{Board, CopperItem, Outline};
         let via = |x: f64, y: f64| CopperItem::Via {
+            protection: Default::default(),
             net: None,
             at: Point { x, y },
             diameter: 1.0,
@@ -6844,14 +6902,14 @@ mod streaming_tests {
     use super::*;
 
     #[test]
-    fn streamed_manifest_keeps_pretty_bytes_and_publishes_last(
+    fn streamed_manifest_keeps_compact_bytes_and_publishes_last(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let dir = std::env::temp_dir().join(format!("de-streaming-{}", std::process::id()));
         let package = Package {
             manifest: json!({"text": "line\n\"escaped\" μ", "coordinates": (0..8192).map(|i| [f64::from(i) / 3.0, -f64::from(i)]).collect::<Vec<_>>(), "empty": [], "optional": null}),
             files: vec![("board.step".into(), b"test solid".to_vec())],
         };
-        let expected = serde_json::to_vec_pretty(&package.manifest)?;
+        let expected = serde_json::to_vec(&package.manifest)?;
         let result = write(&dir, &package).and_then(|()| {
             let bytes = std::fs::read(dir.join(MANIFEST_FILE)).map_err(|e| e.to_string())?;
             assert_eq!(bytes, expected);

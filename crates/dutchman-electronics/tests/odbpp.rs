@@ -147,7 +147,7 @@ fn the_listing_says_what_is_drawn_and_what_is_counted() -> Result<()> {
     assert_eq!(paste["drawn_as"], "left-out");
     let source = paste["role_source"].as_str().ok_or("no role_source")?;
     assert!(source.starts_with("matrix row 3, context BOARD, polarity POSITIVE;"));
-    assert!(source.contains("counted, not read"));
+    assert!(source.contains("read as paste openings; the package does not draw them"));
     // The people-readable form says the same on one line per layer.
     let human = text(&command(&["layers", &folder.to_string_lossy()])?);
     let line = human
@@ -851,5 +851,23 @@ fn hostile_tar_archives_of_a_job_are_refused() -> Result<()> {
     let out = command(&["detect", &dir.join("cut.tgz").to_string_lossy()])?;
     assert_eq!(text(&out).lines().next(), Some("no (none)"));
     let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// The reader reads the paste openings; the package does not draw them, and says so.
+#[test]
+fn paste_is_noted_and_not_drawn_in_the_package() -> Result<()> {
+    let (ok, v, stderr) = read_json(&board("k10-one-resistor"), &scratch("paste-out")?)?;
+    assert!(ok, "{stderr}\n{v}");
+    let notes = notes_of(&v);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("2 solder paste opening(s) are not drawn")),
+        "{notes:?}"
+    );
+    let overlays = v["overlays"].as_array().ok_or("no overlays")?;
+    assert!(!overlays.is_empty());
+    assert!(overlays.iter().all(|o| o["kind"] != "paste"));
     Ok(())
 }

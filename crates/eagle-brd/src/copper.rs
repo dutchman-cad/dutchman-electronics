@@ -104,7 +104,8 @@ impl Saved {
             return Ok(false);
         }
         if tag == "library" && parent == Some("libraries") {
-            self.library = get(a, "name")?.into();
+            get(a, "name")?;
+            self.library = crate::library_key(a, "name", "urn");
         }
         if tag == "package" && parent == Some("packages") {
             self.package = get(a, "name")?.into();
@@ -462,6 +463,7 @@ impl Saved {
                     shapes += 1;
                 }
                 Ok(CopperItem::Via {
+                    protection: Default::default(),
                     net: (!net.is_empty()).then_some(net),
                     at,
                     diameter,
@@ -549,7 +551,10 @@ impl Saved {
                     point(&el)?,
                     rot(&el)?,
                     (
-                        get(&el, "library")?.to_string(),
+                        {
+                            get(&el, "library")?;
+                            crate::library_key(&el, "library", "library_urn")
+                        },
                         get(&el, "package")?.to_string(),
                     ),
                 ))
@@ -564,7 +569,15 @@ impl Saved {
             for field in el.keys().filter(|k| {
                 !matches!(
                     k.as_str(),
-                    "name" | "library" | "package" | "value" | "x" | "y" | "rot" | "package3d_urn"
+                    "name"
+                        | "library"
+                        | "library_urn"
+                        | "package"
+                        | "value"
+                        | "x"
+                        | "y"
+                        | "rot"
+                        | "package3d_urn"
                 )
             }) {
                 *dropped
@@ -597,7 +610,8 @@ impl Saved {
                     Severity::Dropped,
                     format!(
                         "{owner}: missing saved package {}/{}; pads omitted",
-                        key.0, key.1
+                        key.0.split('\u{1f}').next().unwrap_or_default(),
+                        key.1
                     ),
                 );
                 continue;

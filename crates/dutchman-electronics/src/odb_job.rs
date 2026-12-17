@@ -340,6 +340,7 @@ pub(crate) fn read_archive(bytes: &[u8]) -> Result<Option<board_model::ReadOutco
     };
     read_job(&tree, Path::new("archive"))?
         .read(&tree)
+        .map(without_paste)
         .map(Some)
         .map_err(|e| e.to_string())
 }
@@ -349,8 +350,42 @@ pub(crate) fn read(path: &Path) -> Result<Option<board_model::ReadOutcome>, Stri
     with_tree(path, |tree| {
         read_job(tree, path)?
             .read(tree)
+            .map(without_paste)
             .map_err(|e| format!("{}: {e}", path.display()))
     })
+}
+
+/// Takes the solder paste out of a job's board: a package draws paste only when a layer mapping
+/// asks for it, and a mapping does not apply to a job. The reader adds its paste layers last, so
+/// no other layer index changes. A note counts the openings left out.
+fn without_paste(mut outcome: board_model::ReadOutcome) -> board_model::ReadOutcome {
+    use board_model::{Graphic, LayerKind};
+    let board = &mut outcome.board;
+    let mut first = board.layers.len();
+    while board
+        .layers
+        .get(first.wrapping_sub(1))
+        .is_some_and(|l| l.kind == LayerKind::Paste)
+    {
+        first = first.saturating_sub(1);
+    }
+    board.layers.truncate(first);
+    let before = board.graphics.len();
+    board.graphics.retain(|g| {
+        let (Graphic::Path { layer, .. }
+        | Graphic::Area { layer, .. }
+        | Graphic::Line { layer, .. }
+        | Graphic::Arc { layer, .. }) = g;
+        *layer < first
+    });
+    let dropped = before.saturating_sub(board.graphics.len());
+    if dropped > 0 {
+        outcome.notes.push(board_model::Note {
+            severity: board_model::Severity::Dropped,
+            message: format!("ODB++: {dropped} solder paste opening(s) are not drawn"),
+        });
+    }
+    outcome
 }
 
 #[cfg(test)]

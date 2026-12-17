@@ -905,6 +905,7 @@ mod contact_tests {
         }
         assert_eq!(check(&board).0.nets.get("SIG"), Some(&2));
         board.copper.push(CopperItem::Via {
+            protection: Default::default(),
             at: Point { x: 1.0, y: 0.0 },
             diameter: 0.8,
             drill: 0.4,
@@ -960,6 +961,7 @@ mod contact_tests {
 
     fn via(diameter: f64, drill: f64) -> CopperItem {
         CopperItem::Via {
+            protection: Default::default(),
             at: Point { x: 0.0, y: 0.0 },
             diameter,
             drill,
