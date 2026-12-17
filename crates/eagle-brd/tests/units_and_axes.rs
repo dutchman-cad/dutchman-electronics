@@ -4,7 +4,9 @@ use board_model::InputFormat;
 fn file_units_arrive_as_millimeters_and_ccw_degrees() {
     // f05-bottom-rotated/README.txt: millimeters; R4 (12, 16), 90 degrees, bottom.
     let board = eagle_brd::Eagle
-        .read(include_bytes!("boards/fusion/f05-bottom-rotated/f05-bottom-rotated.brd"))
+        .read(include_bytes!(
+            "boards/fusion/f05-bottom-rotated/f05-bottom-rotated.brd"
+        ))
         .unwrap()
         .board;
     let part = board
