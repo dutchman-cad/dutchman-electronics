@@ -91,3 +91,32 @@ Cloud bodies, binary boards, and Fusion-specific exports remain unsupported or
 untested; completing the plan does not establish their support.
 
 The [CAM cross-check status](../eagle/crosscheck.md) says what the withdrawn comparison covered and what we know from reading the files. The unmeasured qualifications above still apply.
+
+## Neutral-model coverage
+
+We use the [coverage labels](coverage.md) for this compact inventory.
+The descriptions above give the supported cases and limits.
+
+| Neutral-model item | Coverage |
+|---|---|
+| Outline | read |
+| Cutouts | read |
+| Thickness | read |
+| Stack | read |
+| Track | read |
+| TrackArc | read |
+| Via | read |
+| Pad | read |
+| PolygonPad | read |
+| Region | read |
+| Pours | noted |
+| Holes | read |
+| Slots | noted |
+| Mask | read |
+| Paste | noted |
+| Silkscreen | read |
+| Courtyards | noted |
+| Components | read |
+| Nets | read |
+| Text | read |
+| Dimensions | noted |

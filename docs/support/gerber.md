@@ -55,3 +55,32 @@ and never extract files to disk. We bound archive size, file size, file count, a
 path length; reject unsafe paths and damaged archives, and note skipped links,
 special files, and unsupported metadata. We refuse concatenated gzip members and
 pax size overrides.
+
+## Neutral-model coverage
+
+We use the [coverage labels](coverage.md) for this compact inventory.
+The descriptions above give the supported cases and limits.
+
+| Neutral-model item | Coverage |
+|---|---|
+| Outline | read |
+| Cutouts | read |
+| Thickness | read |
+| Stack | read |
+| Track | read |
+| TrackArc | read |
+| Via | read |
+| Pad | read |
+| PolygonPad | read |
+| Region | read |
+| Pours | read |
+| Holes | read |
+| Slots | read |
+| Mask | read |
+| Paste | noted |
+| Silkscreen | read |
+| Courtyards | not in the format |
+| Components | read |
+| Nets | read |
+| Text | not in the format |
+| Dimensions | not in the format |
