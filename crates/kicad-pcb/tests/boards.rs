@@ -1484,7 +1484,10 @@ fn via_protection_known_numbers() {
         assert_eq!(protection.plugged, [Some(plugged); 2]);
         assert_eq!(protection.covered, [None; 2]);
         if blind {
-            assert_eq!(**layers, Some((0, 1)));
+            // A span is a pair of indexes into the board's layer list: F.Cu to In1.Cu.
+            let (first, last) = (**layers).expect("a blind via has a span");
+            assert_eq!(board.layers[first].name, "F.Cu");
+            assert_eq!(board.layers[last].name, "In1.Cu");
         }
     }
 }

@@ -685,8 +685,9 @@ fn tubes_are_one_closed_solid_each_in_one_file() {
 fn tubes_refuse_unusable_sizes() {
     let ok = tube(0.0, 0.0, 0.5, 0.475);
     assert!(tubes(&[ok], 0.0, 1.6, "t").is_ok());
+    // A filled barrel is a round tube with no bore: a solid cylinder.
+    assert!(tubes(&[tube(0.0, 0.0, 0.5, 0.0)], 0.0, 1.6, "t").is_ok());
     for bad in [
-        tube(0.0, 0.0, 0.5, 0.0),
         tube(0.0, 0.0, 0.5, -0.1),
         tube(0.0, 0.0, 0.5, 0.5),
         tube(0.0, 0.0, 0.5, 0.7),

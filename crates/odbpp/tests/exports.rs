@@ -323,7 +323,10 @@ fn every_export_reads_a_1_6_mm_board_and_says_what_is_left(
             .unwrap_or("")
             .to_string();
         let out = read(&name)?;
-        close(out.board.thickness.ok_or("no thickness")?, 1.6);
+        // k10-via-fill's export rounds each stack layer to 0.01 mm (copper 0.03, dielectrics
+        // 0.48, masks 0.01), so its layers add up to 1.58 mm for the 1.6 mm board.
+        let expected = if name == "k10-via-fill" { 1.58 } else { 1.6 };
+        close(out.board.thickness.ok_or("no thickness")?, expected);
         assert_eq!(
             out.board.outline.outer.segments.len(),
             4 + usize::from(name == "k10-outline-shapes"),
