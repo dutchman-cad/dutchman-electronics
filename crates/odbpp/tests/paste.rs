@@ -141,7 +141,7 @@ fn f11_openings_of_both_sides() -> Result<(), Failure> {
 fn each_export_notes_only_its_documentation_layers() -> Result<(), Failure> {
     let documentation = |features: usize, layers: usize| {
         vec![format!(
-            "ODB++: {features} documentation feature(s) on {layers} layer(s) are not read yet"
+            "ODB++: {features} documentation feature(s) on {layers} layer(s) are omitted (not supported yet)"
         )]
     };
     for (board, expected) in [

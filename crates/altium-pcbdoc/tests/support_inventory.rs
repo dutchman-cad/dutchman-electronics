@@ -12,7 +12,12 @@ fn documented_families(support: &str) -> BTreeSet<String> {
         .flat_map(|(_, audit)| audit.lines())
         .filter(|line| line.starts_with("| "))
         .filter_map(|line| line.split('|').nth(1))
-        .filter(|cell| !matches!(cell.trim(), "Record kind or stream family" | "Stream family"))
+        .filter(|cell| {
+            !matches!(
+                cell.trim(),
+                "Record kind or stream family" | "Stream family"
+            )
+        })
         .flat_map(|cell| cell.split(';'))
         .map(|name| name.split_once(" (").map_or(name, |(family, _)| family))
         .map(|name| name.trim().to_string())

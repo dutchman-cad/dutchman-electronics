@@ -746,11 +746,11 @@ fn unsupported_shape_is_counted() {
     assert!(out
         .notes
         .iter()
-        .any(|n| n.message == "2 unsupported pad shape (RECT_1) not read"));
+        .any(|n| n.message == "2 unsupported pad shape (RECT_1) omitted"));
     assert!(out
         .notes
         .iter()
-        .any(|n| n.message == "2 unsupported mask opening shape (RECT_1) not read"));
+        .any(|n| n.message == "2 unsupported mask opening shape (RECT_1) omitted"));
 }
 
 #[test]
@@ -769,13 +769,24 @@ fn mask_and_paste_pads_count_with_their_layer() {
     let f5 = Ipc2581
         .read(include_bytes!("boards/k10-one-resistor.xml"))
         .unwrap();
+    // Paste pads are read as filled areas now, so they are no longer counted as unread.
     assert!(
-        f5.notes
+        !f5.notes
             .iter()
             .any(|n| n.message.starts_with("2 paste features")),
         "{:?}",
         f5.notes
     );
+    let paste = f5
+        .board
+        .graphics
+        .iter()
+        .filter(|g| {
+            matches!(g, board_model::Graphic::Area { layer, .. }
+                if f5.board.layers[*layer].kind == board_model::LayerKind::Paste)
+        })
+        .count();
+    assert_eq!(paste, 2);
 }
 
 #[test]
