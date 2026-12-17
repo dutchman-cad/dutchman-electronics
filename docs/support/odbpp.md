@@ -76,3 +76,11 @@ absolute path, a file twice, or more than 100,000 entries is refused, as is one 
 with bounded sizes, line lengths, and counts, and a name that could not be a folder name is
 never opened. This coverage is established from our eleven exports, not from general ODB++
 compliance. A layer mapping (`--layer`) does not apply to a job yet.
+
+We check geometry and stack values in the [export regressions](../../crates/odbpp/tests/exports.rs),
+mask behavior in the [mask regressions](../../crates/odbpp/tests/mask.rs),
+and paste openings on both sides in the [paste regressions](../../crates/odbpp/tests/paste.rs).
+We retain paste geometry even though the package does not draw it.
+These fixture checks do not establish a measured worst difference for arbitrary jobs.
+The default 1.6 mm stack and archive size limits above are implementation choices,
+not measured accuracy bounds.
