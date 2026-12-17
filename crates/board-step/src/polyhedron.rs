@@ -49,6 +49,8 @@ pub enum Shape {
 /// like [`solids`], with solids of planar faces too. An error when none is given, more than
 /// [`MAX_SHAPES`], or one cannot make a closed solid.
 pub fn shapes(list: &[Shape], name: &str, description: &str) -> Result<BoardStep, StepError> {
+    check_text(name)?;
+    check_text(description)?;
     if list.is_empty() {
         return Err(StepError::Size("no solids were given".into()));
     }

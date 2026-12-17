@@ -23,6 +23,12 @@ pub const DEFAULT_THICKNESS: f64 = 1.6;
 const MAX_COORDINATE: f64 = 1e12;
 /// The most segments one contour may have.
 const MAX_SEGMENTS: usize = 200_000;
+/// Most bytes in a STEP product name or description, before escaping.
+pub const MAX_STEP_TEXT_BYTES: usize = 4096;
+/// Most cutouts or islands accepted by an extrusion or board profile.
+const MAX_OPENINGS: usize = 4096;
+/// Most input copper and layer items scanned for one substrate, including unusable items.
+const MAX_BOARD_ITEMS: usize = 2_000_000;
 /// The most drilled holes a board may have.
 const MAX_HOLES: usize = 200_000;
 /// The most tubes [`tubes`] writes into one file.
@@ -1299,6 +1305,11 @@ fn profile_with_filter(
     notes: &mut Vec<Note>,
     mut meets_kept: impl FnMut(Drill, &[Drill]) -> (bool, bool),
 ) -> Result<Profile, StepError> {
+    if board.outline.cutouts.len() > MAX_OPENINGS {
+        return Err(StepError::TooLarge(format!(
+            "more than {MAX_OPENINGS} profile openings"
+        )));
+    }
     if board.outline.outer.segments.is_empty() {
         return Err(StepError::Outline("the board has no outline".into()));
     }
@@ -1631,6 +1642,15 @@ fn real(v: f64) -> String {
         s.pop();
     }
     s
+}
+
+fn check_text(value: &str) -> Result<(), StepError> {
+    if value.len() > MAX_STEP_TEXT_BYTES {
+        return Err(StepError::TooLarge(format!(
+            "STEP text exceeds {MAX_STEP_TEXT_BYTES} bytes"
+        )));
+    }
+    Ok(())
 }
 
 /// A STEP string: printable ASCII kept, quotes doubled, anything else replaced.
@@ -2034,6 +2054,16 @@ fn solid(
 
 /// Writes the board substrate as a STEP file. `name` becomes the product name.
 pub fn write(board: &Board, name: &str) -> Result<BoardStep, StepError> {
+    write_within(board, name, MAX_BOARD_ITEMS)
+}
+
+fn write_within(board: &Board, name: &str, item_limit: usize) -> Result<BoardStep, StepError> {
+    check_text(name)?;
+    if board.copper.len().saturating_add(board.layers.len()) > item_limit {
+        return Err(StepError::TooLarge(format!(
+            "more than {item_limit} input board items"
+        )));
+    }
     let mut notes = Vec::new();
     let thickness = match board.stack.as_ref().map(|s| s.body_top).or(board.thickness) {
         Some(t) if t.is_finite() && t > TOLERANCE && t <= MAX_COORDINATE => t,
@@ -2108,6 +2138,7 @@ pub fn write(board: &Board, name: &str) -> Result<BoardStep, StepError> {
 /// extruded from `z0` up to `z1`. Used for components' extruded 3D bodies. `name` becomes the
 /// product name.
 pub fn prism(outline: &Contour, z0: f64, z1: f64, name: &str) -> Result<BoardStep, StepError> {
+    check_text(name)?;
     if !(z0.abs() <= MAX_COORDINATE && z1.abs() <= MAX_COORDINATE && z1 - z0 > TOLERANCE) {
         return Err(StepError::Outline(format!(
             "a prism needs its top above its bottom (from {z0} to {z1})"
@@ -2252,6 +2283,7 @@ pub fn tubes_unions_and_edges(
     z1: f64,
     name: &str,
 ) -> Result<BoardStep, StepError> {
+    check_text(name)?;
     if !(z0.abs() <= MAX_COORDINATE && z1.abs() <= MAX_COORDINATE && z1 - z0 > TOLERANCE) {
         return Err(StepError::Size(format!(
             "tubes need their top above their bottom (from {z0} to {z1})"
@@ -2427,6 +2459,7 @@ pub const MAX_SPHERE_RADIUS: f64 = 1.0e6;
 /// the shared equator already closes the geometric shell: 2 vertices, 2 edges and 2 faces. `name` becomes the product name. An error when
 /// the radius is not a finite number above [`TOLERANCE`] and at most [`MAX_SPHERE_RADIUS`].
 pub fn sphere(radius: f64, name: &str) -> Result<BoardStep, StepError> {
+    check_text(name)?;
     if !(radius.is_finite() && radius > TOLERANCE && radius <= MAX_SPHERE_RADIUS) {
         return Err(StepError::Size(format!(
             "a sphere's radius must be above {TOLERANCE} mm and at most {MAX_SPHERE_RADIUS} mm \
@@ -2530,6 +2563,8 @@ fn sketch(contour: &Contour, ccw: bool, what: &str) -> Result<(Vec<Edge2>, Vec<P
 /// recognized packages. An error when none is given, more than [`MAX_SOLIDS`], or one cannot
 /// make a solid.
 pub fn solids(list: &[Solid], name: &str, description: &str) -> Result<BoardStep, StepError> {
+    check_text(name)?;
+    check_text(description)?;
     if list.is_empty() {
         return Err(StepError::Size("no solids were given".into()));
     }
@@ -2567,6 +2602,11 @@ fn extrusion(w: &mut Writer, s: &Solid, name: &str, stats: &mut Stats) -> Result
         return Err(StepError::Outline(format!(
             "a solid needs its end above its start (from {} to {})",
             s.from, s.to
+        )));
+    }
+    if s.openings.len() > MAX_OPENINGS {
+        return Err(StepError::TooLarge(format!(
+            "more than {MAX_OPENINGS} solid openings"
         )));
     }
     let (outer, outer_points) = sketch(&s.outline, true, "solid")?;

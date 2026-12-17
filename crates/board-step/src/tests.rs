@@ -2443,3 +2443,63 @@ fn filled_barrel_keeps_its_blind_span() {
     let through = tubes(&[Tube { span: None, ..tube }], 0.0, 1.6, "filled").unwrap();
     assert_ne!(solid.text, through.text);
 }
+
+#[test]
+fn oversized_step_names_and_descriptions_are_errors() {
+    let name = "'".repeat(MAX_STEP_TEXT_BYTES + 1);
+    assert!(matches!(sphere(1.0, &name), Err(StepError::TooLarge(_))));
+    let b = board(rect(0.0, 0.0, 10.0, 10.0), vec![], vec![]);
+    assert!(matches!(write(&b, &name), Err(StepError::TooLarge(_))));
+    assert!(matches!(
+        prism(&rect(0.0, 0.0, 1.0, 1.0), 0.0, 1.0, &name),
+        Err(StepError::TooLarge(_))
+    ));
+    assert!(matches!(
+        tubes(&[], 0.0, 1.0, &name),
+        Err(StepError::TooLarge(_))
+    ));
+    assert!(matches!(
+        solids(&[], "name", &name),
+        Err(StepError::TooLarge(_))
+    ));
+    assert!(matches!(
+        shapes(&[], "name", &name),
+        Err(StepError::TooLarge(_))
+    ));
+    assert!(matches!(mesh(&[], &name), Err(StepError::TooLarge(_))));
+    let at_limit = "'".repeat(MAX_STEP_TEXT_BYTES);
+    let step = sphere(1.0, &at_limit).unwrap();
+    assert!(step.text.contains(&text(&at_limit)));
+}
+
+#[test]
+fn excessive_profile_and_solid_openings_are_errors() {
+    let mut b = board(rect(0.0, 0.0, 10.0, 10.0), vec![], vec![]);
+    b.outline.cutouts = vec![Contour::default(); MAX_OPENINGS + 1];
+    assert!(matches!(write(&b, "board"), Err(StepError::TooLarge(_))));
+    let solid = Solid {
+        outline: rect(0.0, 0.0, 10.0, 10.0),
+        openings: vec![Contour::default(); MAX_OPENINGS + 1],
+        axis: Axis::Z,
+        from: 0.0,
+        to: 1.0,
+    };
+    assert!(matches!(
+        solids(&[solid], "solid", "test"),
+        Err(StepError::TooLarge(_))
+    ));
+}
+
+#[test]
+fn unusable_holes_still_count_toward_the_board_input_limit() {
+    let b = board(
+        rect(0.0, 0.0, 10.0, 10.0),
+        vec![],
+        vec![hole(1.0, 1.0, 0.0), hole(2.0, 2.0, 0.0)],
+    );
+    assert!(matches!(
+        write_within(&b, "board", 1),
+        Err(StepError::TooLarge(_))
+    ));
+    assert!(write_within(&b, "board", 2).is_ok());
+}
