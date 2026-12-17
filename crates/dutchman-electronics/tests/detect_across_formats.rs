@@ -79,7 +79,9 @@ fn every_fixture_selects_only_its_own_format() -> io::Result<()> {
         let selected = detect(&head, extension.as_deref());
         let actual = selected.as_ref().map(|reader| reader.id());
         if actual != enabled {
-            failures.push(format!("{label}: expected {enabled:?}, selected {actual:?}"));
+            failures.push(format!(
+                "{label}: expected {enabled:?}, selected {actual:?}"
+            ));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
