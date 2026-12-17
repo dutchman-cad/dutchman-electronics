@@ -81,10 +81,10 @@ pub(super) fn read(
                         if (center.x - at.x).hypot(center.y - at.y) >= 0.001 {
                             continue;
                         }
-                        if layer.name.starts_with("FILLING_") || layer.name.starts_with("CAPPING_") {
-                            let actual = layers.or_else(|| {
-                                signals.len().checked_sub(1).map(|last| (0, last))
-                            });
+                        if layer.name.starts_with("FILLING_") || layer.name.starts_with("CAPPING_")
+                        {
+                            let actual = layers
+                                .or_else(|| signals.len().checked_sub(1).map(|last| (0, last)));
                             if span.is_none() || actual != span {
                                 continue;
                             }
