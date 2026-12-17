@@ -1,13 +1,13 @@
-# NAME neutral PCB design format
+# Neutral PCB design format
 
-**Status: proposal for review. Nothing described here has been built by this
-change.** NAME and `name` are branding placeholders for the owner to replace.
-We propose a neutral PCB design format, a converter library, and a command-line
+**Status: approved specification (2026-12-17). Nothing described here has been built
+by this change;** milestone 1 of [the plan](plan.md) follows in its own pull request.
+We specify a neutral PCB design format, a converter library, and a command-line
 interface. We preserve editable design intent as well as physical geometry.
 We can use the same document for board editing, manufacturing exports, and 3D
 assembly output. Schematic design follows in a later phase.
 
-We use “must” for a proposed requirement and “may” for an optional capability.
+We use “must” for a requirement and “may” for an optional capability.
 Review approval does not claim that any existing reader meets these requirements.
 The first implementation follows only after review, one milestone at a time.
 
@@ -58,7 +58,7 @@ measurement documents. This proposal specifies our own format; it does not
 claim new knowledge of proprietary file layouts. Our [legal policy](../../LEGAL.md)
 and [test-board policy](../../CONTRIBUTING.md) continue to apply.
 
-## Decisions and open questions
+## Decisions
 
 Decided:
 
@@ -68,8 +68,8 @@ Decided:
 - First editable KiCad writer: the newest stable KiCad release whose file formats are published.
 - Next readers: Eagle / Fusion Electronics XML (learned from published boards only, as [the Eagle sources page](../eagle/sources.md) says), then EasyEDA and GenCAD, learned from openly licensed boards.
 
-Open for the owner:
+Decided by the owner on 2026-12-17:
 
-1. Do we approve the design-format scope and the milestone order in [the plan](plan.md)?
-2. Do we approve dual Apache-2.0 OR MIT licensing for new code and specification text, subject to rights review for existing contributions?
-3. What repository and public name should replace NAME and `name`?
+- Scope and order: the design-format scope and the milestone order in [the plan](plan.md) are approved as written. We start milestone 1.
+- License: Apache-2.0 for new code and specification text, the same as the repository.
+- Name: no new repository and no public name yet. The format lives in this repository as crates named `dutchman-board-*`; it gets its public name when we first publish it outside the repository.

@@ -26,18 +26,18 @@ Each adapter owns source-specific parsing and target-specific encoding decisions
 
 | Proposed crate | Responsibility and current starting point |
 |---|---|
-| `name-model` | Typed board/project document, units, geometry and invariants; `board-model` moves here and evolves after approval |
-| `name-core` | Codec traits, reports, conversion planning, budgets, resource interfaces; no application-specific types |
-| `name-format-neutral` | JSON/schema and later CBOR encoding/decoding |
-| `name-format-altium` | `altium-pcbdoc` moves here, including project input; depends only on model/core, never on the CLI |
-| `name-format-kicad` | `kicad-pcb` moves here; add project writer after documented target scope is proven |
-| `name-format-tscircuit` | `tscircuit-json` moves here; no implicit executable-source compilation |
-| `name-write-step` | `board-step` moves here and evolves; exact substrate/plating output |
-| `name-write-ipc2581`, `name-write-fabrication` | Later bounded manufacturing targets |
-| `name-write-parts` | Extract package/overlay projection from the current command crate; preserve its contract |
-| `name-registry` | Assemble optional codecs and their capability tables |
-| `name` | Public library facade with feature-selected codecs; ordinary application dependency |
-| `name-cli` | `name` executable, filesystem/resource policy, reports and command dispatch |
+| `dutchman-board-model` | Typed board/project document, units, geometry and invariants; `board-model` moves here and evolves after approval |
+| `dutchman-board-core` | Codec traits, reports, conversion planning, budgets, resource interfaces; no application-specific types |
+| `dutchman-board-format-neutral` | JSON/schema and later CBOR encoding/decoding |
+| `dutchman-board-format-altium` | `altium-pcbdoc` moves here, including project input; depends only on model/core, never on the CLI |
+| `dutchman-board-format-kicad` | `kicad-pcb` moves here; add project writer after documented target scope is proven |
+| `dutchman-board-format-tscircuit` | `tscircuit-json` moves here; no implicit executable-source compilation |
+| `dutchman-board-write-step` | `board-step` moves here and evolves; exact substrate/plating output |
+| `dutchman-board-write-ipc2581`, `dutchman-board-write-fabrication` | Later bounded manufacturing targets |
+| `dutchman-board-write-parts` | Extract package/overlay projection from the current command crate; preserve its contract |
+| `dutchman-board-registry` | Assemble optional codecs and their capability tables |
+| `dutchman-board` | Public library facade with feature-selected codecs; ordinary application dependency |
+| `dutchman-board-cli` | `dutchman-board` executable, filesystem/resource policy, reports and command dispatch |
 
 These are proposed responsibilities, not a demand to rename everything at once.
 We first add adapters while keeping current crates and entry points usable. We
@@ -48,28 +48,29 @@ integrations, not transitive requirements for reading a board.
 
 ## Repository and packaging
 
-We start NAME as self-contained crates inside this repository, under their own
-top-level folder, before it has a repository of its own:
+The format lives in this repository as self-contained crates named `dutchman-board-*`,
+under their own top-level folder (owner decision, 2026-12-17):
 
 - They depend on no Dutchman Electronics crate and no Dutchman code. The
-  reader, model and STEP crates above move into NAME rather than being wrapped:
+  reader, model and STEP crates above move into these crates rather than being wrapped:
   they already depend on nothing else in this repository. The dependency runs
-  one way: Dutchman Electronics (the command and package crate) uses NAME through
+  one way: Dutchman Electronics (the command and package crate) uses them through
   its public API only, as any other application would.
 - They carry their own license file, README, documentation and tests, and build
   and test on their own (`cargo test` in that folder alone passes).
-- Their names are neutral: no "Dutchman" in a crate, type, command or document
-  name. NAME and `name` remain placeholders until the name is chosen.
+- Types, commands and documents carry no "Dutchman" in their names; only the crate
+  prefix does. The format gets its public name when we first publish it outside
+  this repository.
 - What is specific to the Dutchman CAD host stays in Dutchman Electronics: the
   parts package and its manifest, the overlays for the CAD host, and the host
-  protocol. In the table above, `name-write-parts` is therefore a Dutchman
-  Electronics crate built on NAME, not part of NAME.
+  protocol. In the table above, `dutchman-board-write-parts` is therefore a Dutchman
+  Electronics crate built on the format crates, not part of them.
 
-At format 1.0, NAME moves to its own repository with its history, and Dutchman
-Electronics depends on a pinned released version, as Dutchman pins its mechanical
-CAD conversion library. Until then, a change to NAME and its use in Dutchman
-Electronics may land in one pull request, but NAME's tests must pass without
-Dutchman Electronics.
+There is no separate repository for now. If the format later moves out to be
+published on its own, it takes its history and its public name then, and Dutchman
+Electronics depends on a pinned released version. Until then, a change to the format
+crates and their use in Dutchman Electronics may land in one pull request, but the
+format crates' tests must pass without Dutchman Electronics.
 
 ## CLI contract
 
@@ -124,10 +125,10 @@ status is outside this portable exit-code contract.
 
 ## License and application use
 
-We propose **Apache-2.0 OR MIT** for new library code, CLI code, schema, and original
-specification text, subject to owner approval. This gives applications a choice:
-Apache-2.0 provides an explicit patent grant; MIT provides a short permissive option
-and a route compatible with GPL versions that cannot use Apache-2.0. GPL applications
+New library code, CLI code, schema, and original specification text are
+**Apache-2.0**, the same as the repository (owner decision, 2026-12-17). Apache-2.0
+provides an explicit patent grant. Offering MIT as well stays possible later;
+withdrawing it once offered would not be. GPL applications
 can use the library subject to their own combined-work obligations; that does not
 require us to read their source. Any application may implement the format.
 
