@@ -30,9 +30,7 @@ fn paste_matches_paired_kicad_pads() {
                     contour,
                     holes,
                     owner,
-                }
-                    if result.board.layers[*layer].kind == LayerKind::Paste =>
-                {
+                } if result.board.layers[*layer].kind == LayerKind::Paste => {
                     assert!(holes.is_empty());
                     Some((result.board.layers[*layer].side, contour, owner))
                 }
