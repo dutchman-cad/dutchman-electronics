@@ -40,11 +40,9 @@ pub(super) fn read(job: &Job, tree: &dyn Tree, step: &str) -> Result<Vec<Note>, 
                         && (matches!(
                             layer.kind.as_str(),
                             "SIGNAL" | "SOLDER_MASK" | "SOLDER_PASTE" | "SILK_SCREEN"
-                        )
-                            || protection::recognized(layer));
+                        ) || protection::recognized(layer));
                     let consumed = parsed
-                        && ((matches!(name, ".pad_usage" | ".smd")
-                            && record.starts_with("P "))
+                        && ((matches!(name, ".pad_usage" | ".smd") && record.starts_with("P "))
                             || (name == ".string" && layer.kind == "SILK_SCREEN"));
                     if !consumed {
                         let count = counts.entry(name.to_string()).or_default();

@@ -1068,5 +1068,7 @@ fn fabrication_text_attributes_are_counted_but_silkscreen_text_is_read() {
     // F.SILKSCREEN stroke records. Only silkscreen reconstructs text labels.
     assert!(out.notes.iter().any(|n| n.severity == Severity::Dropped
         && n.message == "ODB++: 28 occurrence(s) of feature attribute .string on F.FAB (features) are not read"));
-    assert!(!out.notes.iter().any(|n| n.message.contains("feature attribute .string on F.SILKSCREEN")));
+    assert!(!out.notes.iter().any(|n| n
+        .message
+        .contains("feature attribute .string on F.SILKSCREEN")));
 }
