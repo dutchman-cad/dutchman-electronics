@@ -66,7 +66,7 @@ Decided:
 - Frame: the proposed top-datum coordinate frame, with explicit migration of current 3D placements.
 - Compact form: deterministic CBOR, after JSON is stable.
 - First editable KiCad writer: the newest stable KiCad release whose file formats are published.
-- Next readers: Eagle / Fusion Electronics XML (published DTD), then EasyEDA, once their source terms are cleared.
+- Next readers: Eagle / Fusion Electronics XML (learned from published boards only, as [the Eagle sources page](../eagle/sources.md) says), then EasyEDA and GenCAD, learned from openly licensed boards.
 
 Open for the owner:
 
