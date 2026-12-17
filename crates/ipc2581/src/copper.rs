@@ -335,6 +335,9 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             c.push(point(&a, "x", "y")?);
                         }
                     }
+                    "PolyStepCurve" if layer.is_some() && !contours.is_empty() => {
+                        return Err(bad("unsupported curved pour contour"));
+                    }
                     "Hole" => {
                         if holes.len() >= 20_000 {
                             return Err(bad("drill matching limit"));
@@ -388,12 +391,42 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             .collect::<Result<Vec<_>, _>>()?;
                         if !cs.is_empty() {
                             let contour = cs.remove(0);
-                            out.board.copper.push(CopperItem::Region {
-                                layer: layer.ok_or_else(|| bad("region layer"))?,
-                                contour,
-                                holes: cs,
-                                net: net.clone(),
-                            });
+                            let mut pieces = split_pour(&contour)?;
+                            let mut cutout_tests = 0usize;
+                            for hole in cs {
+                                let sample = hole
+                                    .segments
+                                    .first()
+                                    .and_then(|s| match s {
+                                        Segment::Line { from, .. } => Some(*from),
+                                        _ => None,
+                                    })
+                                    .ok_or_else(|| bad("empty pour cutout"))?;
+                                let mut target = None;
+                                for (i, (outer, _)) in pieces.iter().enumerate() {
+                                    cutout_tests =
+                                        cutout_tests.saturating_add(outer.segments.len());
+                                    if cutout_tests > 40_000_000 {
+                                        return Err(bad("pour cutout containment limit"));
+                                    }
+                                    if contains(outer, sample) {
+                                        target = Some(i);
+                                        break;
+                                    }
+                                }
+                                let piece = target
+                                    .and_then(|i| pieces.get_mut(i))
+                                    .ok_or_else(|| bad("pour cutout outside copper"))?;
+                                piece.1.push(hole);
+                            }
+                            for (contour, holes) in pieces {
+                                out.board.copper.push(CopperItem::Region {
+                                    layer: layer.ok_or_else(|| bad("region layer"))?,
+                                    contour,
+                                    holes,
+                                    net: net.clone(),
+                                });
+                            }
                         }
                         contours.clear();
                     }
@@ -1002,5 +1035,142 @@ fn move_contour(contour: &mut Contour, at: Point, turn: f64) {
                 *end_deg += turn;
             }
         }
+    }
+}
+
+/// Split repeated-vertex bridges observed in k10-one-zone.xml into copper and holes.
+/// Export coordinates have six decimal places; use that grid without merging nearby corners.
+fn split_pour(contour: &Contour) -> Result<Vec<(Contour, Vec<Contour>)>, ReadError> {
+    let key = |p: Point| ((p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64);
+    let mut stack = Vec::<Point>::new();
+    let mut positions = BTreeMap::new();
+    let mut loops = Vec::new();
+    let first = contour
+        .segments
+        .first()
+        .and_then(|s| match s {
+            Segment::Line { from, .. } => Some(*from),
+            _ => None,
+        })
+        .ok_or_else(|| bad("unsupported pour contour"))?;
+    for p in contour
+        .segments
+        .iter()
+        .filter_map(|s| match s {
+            Segment::Line { from, .. } => Some(*from),
+            _ => None,
+        })
+        .chain(std::iter::once(first))
+    {
+        let k = key(p);
+        if let Some(pos) = positions.get(&k).copied() {
+            let tail: Vec<Point> = stack.drain(pos + 1..).collect();
+            for q in &tail {
+                positions.remove(&key(*q));
+            }
+            let mut ring: Vec<Point> = stack.get(pos).copied().into_iter().collect();
+            ring.extend(tail);
+            if ring.len() >= 3 {
+                ring.push(p);
+                let c = polygon(&ring)?;
+                let area = pour_area(&c);
+                if area.abs() > 1e-9 {
+                    loops.push((c, area));
+                }
+                if loops.len() > 4096 {
+                    return Err(bad("pour loop limit"));
+                }
+            }
+        } else {
+            positions.insert(k, stack.len());
+            stack.push(p);
+        }
+    }
+    let largest = loops
+        .iter()
+        .map(|(_, a)| *a)
+        .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+        .ok_or_else(|| bad("pour has no area"))?;
+    loops.sort_by(|a, b| a.1.abs().total_cmp(&b.1.abs()));
+    let (outer, holes): (Vec<_>, Vec<_>) = loops
+        .into_iter()
+        .partition(|(_, a)| (*a > 0.0) == (largest > 0.0));
+    let mut pieces: Vec<_> = outer.into_iter().map(|(c, _)| (c, Vec::new())).collect();
+    let mut tests = 0usize;
+    for (hole, _) in holes {
+        let p = hole
+            .segments
+            .first()
+            .and_then(|s| match s {
+                Segment::Line { from, .. } => Some(*from),
+                _ => None,
+            })
+            .ok_or_else(|| bad("empty pour hole"))?;
+        let mut target = None;
+        for (i, (outer, _)) in pieces.iter().enumerate() {
+            tests = tests.saturating_add(outer.segments.len());
+            if tests > 40_000_000 {
+                return Err(bad("pour containment limit"));
+            }
+            if contains(outer, p) {
+                target = Some(i);
+                break;
+            }
+        }
+        let piece = target
+            .and_then(|i| pieces.get_mut(i))
+            .ok_or_else(|| bad("pour hole outside copper"))?;
+        piece.1.push(hole);
+    }
+    Ok(pieces)
+}
+
+fn pour_area(c: &Contour) -> f64 {
+    c.segments
+        .iter()
+        .map(|s| match s {
+            Segment::Line { from, to } => (from.x * to.y - to.x * from.y) * 0.5,
+            _ => 0.0,
+        })
+        .sum()
+}
+
+#[cfg(test)]
+mod pour_tests {
+    use super::*;
+
+    #[test]
+    fn bridged_hole_and_second_island_keep_area() {
+        // Geometry-only probe: a 10 x 10 square, a 2 x 2 hole, and a 2 x 2 island.
+        let points: Vec<_> = [
+            (0., 0.),
+            (10., 0.),
+            (10., 10.),
+            (0., 10.),
+            (0., 0.),
+            (2., 2.),
+            (2., 4.),
+            (4., 4.),
+            (4., 2.),
+            (2., 2.),
+            (0., 0.),
+            (20., 0.),
+            (22., 0.),
+            (22., 2.),
+            (20., 2.),
+            (20., 0.),
+            (0., 0.),
+        ]
+        .into_iter()
+        .map(|(x, y)| Point { x, y })
+        .collect();
+        let pieces = split_pour(&polygon(&points).unwrap()).unwrap();
+        assert_eq!(pieces.len(), 2);
+        assert_eq!(pieces.iter().map(|(_, h)| h.len()).sum::<usize>(), 1);
+        let area: f64 = pieces
+            .iter()
+            .map(|(c, h)| pour_area(c).abs() - h.iter().map(|c| pour_area(c).abs()).sum::<f64>())
+            .sum();
+        assert!((area - 100.).abs() < 0.001);
     }
 }

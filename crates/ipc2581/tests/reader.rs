@@ -1252,3 +1252,11 @@ fn tracks_pads_and_vias_keep_their_set_net() {
         .iter()
         .any(|c| matches!(c, CopperItem::Pad { net: Some(n), .. } if n == "SIG")));
 }
+
+#[test]
+fn unobserved_curve_steps_are_rejected_instead_of_losing_copper() {
+    let xml = std::str::from_utf8(include_bytes!("boards/k10-one-zone.xml")).unwrap();
+    // Change only the element name; no curve layout is inferred from this probe.
+    let xml = xml.replacen("<PolyStepSegment", "<PolyStepCurve", 1);
+    assert!(Ipc2581.read(xml.as_bytes()).is_err());
+}
