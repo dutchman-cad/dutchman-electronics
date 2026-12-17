@@ -94,6 +94,10 @@ fn gerber(set: &str, route: bool) -> Board {
         .iter()
         .find(|f| f.name.ends_with(".gbrjob"))
         .unwrap()
+        .name
+        .clone();
+    gerber::read_set(&entry, &files).unwrap().board
+}
 
 /// What a STEP file says about its solids: the box of its vertices and the count of faces by
 /// surface type.
