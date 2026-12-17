@@ -316,7 +316,7 @@ fn the_parts_of_dense_board_are_all_there() -> Result<(), Box<dyn std::error::Er
 }
 
 /// J1 is the through-hole header of `one-step-header`: its body is the same embedded STEP model
-/// (housing and four pins reaching 3 mm below the top face), on J1's centre, not turned or raised.
+/// (housing and four pins reaching 3 mm below the top face), on J1's center, not turned or raised.
 #[test]
 fn j1_is_the_through_hole_header_step_model() -> Result<(), Box<dyn std::error::Error>> {
     let out = read()?;
@@ -399,6 +399,8 @@ fn four_vias_have_their_own_solder_mask() -> Result<(), Box<dyn std::error::Erro
     let mut own = 0;
     for c in &out.board.copper {
         let CopperItem::Via {
+            protection: _,
+            net: None,
             at,
             diameter,
             drill,
@@ -889,7 +891,8 @@ fn the_teardrops_of_td13_are_copper() -> Result<(), Box<dyn std::error::Error>> 
             .copper
             .iter()
             .filter(|c| {
-                matches!(c, CopperItem::Region { layer, contour, holes }
+                matches!(c, CopperItem::Region { layer, contour, holes,
+ .. }
                     if *layer == top && holes.is_empty() && has_bounds(contour, want))
             })
             .count();
@@ -1023,9 +1026,17 @@ fn plane_holes(out: &ReadOutcome, plane: &str) -> Result<(Vec<(Point, f64)>, Rel
                     Segment::Arc { .. } => None,
                 })
                 .collect();
+            // A slot's or square's clearance (no arc, or arcs about two centers) is checked in
+            // step 15's own test.
             let Some(&(center, radius)) = arcs.first() else {
-                return Err(format!("{plane}: a hole with no arc: {hole:?}"));
+                continue;
             };
+            if arcs
+                .iter()
+                .any(|(c, _)| !(near(c.x, center.x) && near(c.y, center.y)))
+            {
+                continue;
+            }
             if ends.is_empty() {
                 round.push((center, 2.0 * radius));
                 continue;
@@ -1144,7 +1155,7 @@ fn the_planes_match_altiums_gerbers() -> Result<(), Box<dyn std::error::Error>> 
 /// Step 13: two TrueType texts in DejaVu Sans Mono on Top Overlay. "INV" (height 0.7 at
 /// (22.6, 28.45)) is inverted with a 0.15 margin: a knockout text whose box reaches 0.15 past its
 /// letters (Altium's box: x 22.450 to 23.760, y 28.300 to 29.038). "FRM" (height 0.5) is set in a frame 3 x 0.8 from (26.6, 28.3),
-/// justified centre and middle, so it is anchored by its center at the frame's center
+/// justified center and middle, so it is anchored by its center at the frame's center
 /// (28.1, 28.7), the point Altium's panel shows.
 #[test]
 fn inverted_and_framed_texts() -> Result<(), Box<dyn std::error::Error>> {
@@ -1183,12 +1194,12 @@ fn inverted_and_framed_texts() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Step 15: the centres of the three free pads OCT, RND and SQH.
+/// Step 15: the centers of the three free pads OCT, RND and SQH.
 const STEP_15: [(f64, f64); 3] = [(28.3, 8.7), (34.1, 6.7), (39.6, 4.9)];
 
 /// Step 15: OCT (28.3, 8.7), an octagon 1.8 turned 30 with a slot 0.6 x 1.4 turned 15, and RND
 /// (34.1, 6.7), a round pad 1.8 turned 30 with the same slot, both plated. Altium turns the
-/// slot with the pad, so on the board both slots lie at 45 degrees: from the centre each reaches
+/// slot with the pad, so on the board both slots lie at 45 degrees: from the center each reaches
 /// (1.4 - 0.6) / 2 x cos 45 + 0.3 = 0.583 in x and in y (at 15 it would be 0.686 and 0.404). The
 /// octagon is a polygon pad whose hole turn is on the board (45); the round pad keeps its 30 and
 /// the slot its own 15. OCT's corners are the octagon's (0.9, 0.45), (0.45, 0.9) and so on
@@ -1307,11 +1318,12 @@ fn turned_slots_turn_with_their_pad() -> Result<(), Box<dyn std::error::Error>> 
 }
 
 /// Step 15: SQH (39.6, 4.9), a plated rectangle pad 1.4 x 1.4 with a square hole of side 0.7,
-/// neither turned. Neither plane is its net, so each plane clears it round (as the Info note
-/// says), as it clears OCT's and RND's slots: the square's diagonal 0.990 or the slot's length 1.4,
-/// plus 2 x 0.508.
+/// neither turned. Neither plane is its net, so each plane clears it, and OCT's and RND's slots,
+/// in the shape of the hole grown by 0.508, as Altium's Gerber X2 of the two planes flashes them
+/// (crates/gerber/tests/boards/altium-all-features): a square 1.716 across with sharp corners,
+/// and a slot 1.616 wide and 2.416 long at 45 degrees.
 #[test]
-fn the_square_hole_pad_and_the_planes_round_step_15() -> Result<(), Box<dyn std::error::Error>> {
+fn the_square_hole_pad_and_the_planes_step_15() -> Result<(), Box<dyn std::error::Error>> {
     let out = read()?;
     let sqh = out
         .board
@@ -1344,21 +1356,53 @@ fn the_square_hole_pad_and_the_planes_round_step_15() -> Result<(), Box<dyn std:
                 if near(side, 0.7) && near(rotation_deg, 0.0)),
         "{sqh:?}"
     );
-    let diagonal = 0.7 * 2f64.sqrt();
     for plane in ["Layer 1", "Layer 2"] {
-        let (round, _) = plane_holes(&out, plane)?;
-        for ((x, y), d) in STEP_15.iter().zip([1.4, 1.4, diagonal]) {
-            assert!(
-                round
+        let i = layer_index(&out, plane)?;
+        let holes: Vec<&Contour> = out
+            .board
+            .copper
+            .iter()
+            .filter_map(|c| match c {
+                CopperItem::Region { layer, holes, .. } if *layer == i => Some(holes),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        for (x, y) in STEP_15.iter().take(2) {
+            // The slot's two round ends, 0.4 from the center along 45 degrees.
+            let d = 0.4 / 2f64.sqrt();
+            let found = holes.iter().any(|h| {
+                let ends: Vec<_> = h
+                    .segments
                     .iter()
-                    .any(|(c, e)| near(c.x, *x) && near(c.y, *y) && near(*e, d + 2.0 * 0.508)),
-                "{plane}: no clearance of {} at ({x}, {y})",
-                d + 2.0 * 0.508
-            );
+                    .filter_map(|s| match *s {
+                        Segment::Arc { center, radius, .. } => Some((center, radius)),
+                        Segment::Line { .. } => None,
+                    })
+                    .collect();
+                ends.len() == 2
+                    && [d, -d].iter().all(|d| {
+                        ends.iter()
+                            .any(|(c, r)| near(c.x, x + d) && near(c.y, y + d) && near(*r, 0.808))
+                    })
+            });
+            assert!(found, "{plane}: no grown slot at ({x}, {y})");
         }
+        let (x, y) = STEP_15[2];
+        let found = holes.iter().any(|h| {
+            h.segments.len() == 4
+                && h.segments.iter().all(|s| match *s {
+                    Segment::Line { from, .. } => {
+                        near((from.x - x).abs(), 0.858) && near((from.y - y).abs(), 0.858)
+                    }
+                    Segment::Arc { .. } => false,
+                })
+        });
+        assert!(found, "{plane}: no grown square at ({x}, {y})");
     }
-    assert!(out.notes.iter().any(|n| n.severity == Severity::Info
-        && n.message
-            .starts_with("3 pad(s) with a slot or square hole are kept clear")));
+    assert!(!out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("slot or square hole")));
     Ok(())
 }

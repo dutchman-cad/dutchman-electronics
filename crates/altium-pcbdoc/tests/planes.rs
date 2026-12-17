@@ -79,6 +79,7 @@ fn cuts_of(out: &ReadOutcome, name: &str, inside: Point) -> Option<Vec<Cut>> {
             layer,
             contour,
             holes,
+            ..
         } if *layer == index => {
             let (x0, x1, y0, y1) = bounds(contour);
             (x0 < inside.x && inside.x < x1 && y0 < inside.y && inside.y < y1).then_some(holes)
@@ -225,5 +226,22 @@ fn four_layer_planes_reads_its_two_planes() -> Result<(), Box<dyn std::error::Er
 fn a_four_layer_board_without_planes_has_none() -> Result<(), Box<dyn std::error::Error>> {
     let out = read("four-layer.PcbDoc")?;
     assert!(out.board.layers.iter().all(|l| l.kind != LayerKind::Plane));
+    Ok(())
+}
+
+#[test]
+fn split_planes_keep_named_and_absent_nets() -> Result<(), Box<dyn std::error::Error>> {
+    let out = read("four-layer-planes.PcbDoc")?;
+    let mut nets: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|item| match item {
+            CopperItem::Region { net, .. } => Some(net.as_deref()),
+            _ => None,
+        })
+        .collect();
+    nets.sort();
+    assert_eq!(nets, vec![None, Some("GND"), Some("VCC")]);
     Ok(())
 }

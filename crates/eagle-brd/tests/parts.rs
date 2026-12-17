@@ -1,0 +1,282 @@
+use board_model::{CopperItem, Graphic, Hole, InputFormat, PadShape, Segment, Side};
+use eagle_brd::Eagle;
+
+#[test]
+fn placements_and_owned_copper() {
+    let xml = r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/></layers><board><libraries><library name="L"><packages><package name="P"><wire x1="1" y1="2" x2="3" y2="2" width="0.2" layer="1"/><rectangle x1="1" y1="2" x2="3" y2="4" layer="1"/><polygon layer="1"><vertex x="1" y="2"/><vertex x="3" y="2"/><vertex x="1" y="4"/></polygon></package></packages></library></libraries><elements><element name="U1" library="L" package="P" value="chip" x="10" y="20" rot="MR90"/><element name="U1" library="L" package="absent" value="other" x="2" y="3" rot="R90"/><element name="bad" x="oops"/></elements></board></drawing></eagle>"#;
+    let r = Eagle.read(xml.as_bytes()).unwrap();
+    assert_eq!(r.board.components.len(), 2);
+    let p = &r.board.components[0];
+    assert_eq!(
+        (&*p.designator, &*p.footprint, &*p.comment),
+        ("U1", "P", "chip")
+    );
+    assert_eq!(
+        (p.at.x, p.at.y, p.rotation_deg, p.side),
+        (10., 20., 90., Side::Bottom)
+    );
+    assert!(p.fitted && p.models.is_empty() && !p.models_hidden && p.height.is_none());
+    assert_eq!(r.board.components[1].side, Side::Top);
+    assert_eq!(r.board.graphics.len(), 3);
+    for g in &r.board.graphics {
+        let (layer, contour, owner) = match g {
+            Graphic::Path {
+                layer,
+                contour,
+                owner,
+                ..
+            }
+            | Graphic::Area {
+                layer,
+                contour,
+                owner,
+                ..
+            } => (layer, contour, owner),
+            _ => panic!("unexpected graphic"),
+        };
+        assert_eq!(*layer, 1);
+        assert_eq!(owner.as_deref(), Some("U1"));
+        // R90(1,2)=(-2,1); mirror X=(2,1); translate=(12,21).
+        match contour.segments[0] {
+            Segment::Line { from, to } => {
+                assert!((from.x - 12.).abs() < 0.001 && (from.y - 21.).abs() < 0.001);
+                // R90(3,2)=(-2,3), mirror and translate=(12,23).
+                assert!((to.x - 12.).abs() < 0.001 && (to.y - 23.).abs() < 0.001);
+            }
+            _ => panic!("expected line"),
+        }
+    }
+    for text in [
+        "missing saved package",
+        "1 repeated designators",
+        "invalid element",
+    ] {
+        assert!(r.notes.iter().any(|n| n.message.contains(text)));
+    }
+}
+
+#[test]
+fn public_parts_and_package_copper() {
+    use quick_xml::{events::Event, Reader};
+    use std::collections::BTreeMap;
+    let Ok(dir) = std::env::var("DUTCHMAN_EAGLE_BOARDS") else {
+        eprintln!("Skipping public parts: DUTCHMAN_EAGLE_BOARDS unset");
+        return;
+    };
+    for row in include_str!("../../../fixtures/eagle/boards.tsv")
+        .lines()
+        .skip(1)
+    {
+        let name = row.split('\t').next().unwrap();
+        let path = std::path::Path::new(&dir).join(format!("{name}.brd"));
+        let Ok(bytes) = std::fs::read(path) else {
+            eprintln!("Skipping missing {name}");
+            continue;
+        };
+        let mut reader = Reader::from_reader(bytes.as_slice());
+        let mut path = Vec::new();
+        let mut library = String::new();
+        let mut package = String::new();
+        let mut shapes = BTreeMap::<(String, String), Vec<u8>>::new();
+        let mut elements = Vec::new();
+        loop {
+            let event = reader.read_event().unwrap();
+            let empty = matches!(&event, Event::Empty(_));
+            match event {
+                Event::Start(e) | Event::Empty(e) => {
+                    let tag = String::from_utf8(e.name().as_ref().to_vec()).unwrap();
+                    let attrs: BTreeMap<String, String> = e
+                        .attributes()
+                        .map(|a| {
+                            let a = a.unwrap();
+                            (
+                                String::from_utf8(a.key.as_ref().to_vec()).unwrap(),
+                                a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                                    .unwrap()
+                                    .into_owned(),
+                            )
+                        })
+                        .collect();
+                    let parent = path.last().map(String::as_str);
+                    if tag == "library" {
+                        library = attrs["name"].clone();
+                    }
+                    if tag == "package" {
+                        package = attrs["name"].clone();
+                    }
+                    if parent == Some("package")
+                        && matches!(tag.as_str(), "wire" | "rectangle" | "polygon" | "circle")
+                    {
+                        let layer: u8 = attrs["layer"].parse().unwrap();
+                        if (1..=16).contains(&layer) {
+                            let entry = shapes
+                                .entry((library.clone(), package.clone()))
+                                .or_default();
+                            entry.push(layer);
+                            // A polygon with a width is a filled area plus its stroked edge.
+                            if tag == "polygon"
+                                && attrs
+                                    .get("width")
+                                    .is_some_and(|w| w.parse::<f64>().unwrap() > 0.0)
+                            {
+                                entry.push(layer);
+                            }
+                        }
+                    }
+                    if tag == "element" && parent == Some("elements") {
+                        elements.push(attrs);
+                    }
+                    // Empty events end at '/>'; Start events do not.
+                    if !empty {
+                        path.push(tag);
+                    }
+                }
+                Event::End(_) => {
+                    path.pop();
+                }
+                Event::Eof => break,
+                _ => {}
+            }
+        }
+        let r = Eagle.read(&bytes).unwrap();
+        assert_eq!(r.board.components.len(), elements.len(), "{name}");
+        // Omissions are counted, one note per kind: Edge alone has 1176 smashed elements.
+        let messages: std::collections::BTreeSet<_> = r.notes.iter().map(|n| &n.message).collect();
+        assert_eq!(messages.len(), r.notes.len(), "{name}: repeated notes");
+        // Check every part, including top and bottom, rather than only two samples.
+        for (p, a) in r.board.components.iter().zip(&elements) {
+            assert_eq!(p.designator, a["name"]);
+            assert_eq!(p.footprint, a["package"]);
+            assert_eq!(p.comment, a["value"]);
+            let rotation = a.get("rot").map(String::as_str).unwrap_or("R0");
+            let bottom = rotation.starts_with('M');
+            let angle: f64 = rotation
+                .trim_start_matches('M')
+                .trim_start_matches('R')
+                .parse()
+                .unwrap();
+            // Eagle turns, then mirrors X; the model turns a bottom part, then flips y:
+            // the same frame at 180 - angle.
+            let expected = if bottom {
+                (180.0 - angle).rem_euclid(360.0)
+            } else {
+                angle
+            };
+            assert!((p.rotation_deg - expected).abs() < 0.001);
+            assert_eq!(p.side, if bottom { Side::Bottom } else { Side::Top });
+            for (actual, key) in [(p.at.x, "x"), (p.at.y, "y")] {
+                assert!((actual - a[key].parse::<f64>().unwrap()).abs() < 0.001);
+            }
+        }
+        let expected: usize = elements
+            .iter()
+            .map(|a| {
+                shapes
+                    .get(&(a["library"].clone(), a["package"].clone()))
+                    .map_or(0, Vec::len)
+            })
+            .sum();
+        // Package copper only: silkscreen graphics are checked in tests/silk.rs.
+        let copper = r
+            .board
+            .graphics
+            .iter()
+            .filter(|g| match g {
+                Graphic::Path { layer, .. }
+                | Graphic::Area { layer, .. }
+                | Graphic::Line { layer, .. }
+                | Graphic::Arc { layer, .. } => {
+                    r.board.layers[*layer].kind == board_model::LayerKind::Copper
+                }
+            })
+            .count();
+        assert_eq!(copper, expected, "{name}");
+    }
+}
+
+/// A long pad is as high as its diameter and longer along its own x axis by the
+/// psElongationLong rule, 100% when the rule is missing or unreadable (Fusion's 3D export of
+/// f04-tht draws a long pad 2 x its diameter).
+#[test]
+fn long_pads_are_ovals_elongated_by_the_rule() {
+    let read = |rule: &str| {
+        let xml = format!(
+            r#"<eagle version="9"><drawing><layers/><board><designrules>{rule}</designrules><libraries><library name="L"><packages><package name="P"><pad name="1" x="1" y="0" drill="0.5" diameter="1" shape="long"/></package></packages></library></libraries><elements><element name="J1" library="L" package="P" x="10" y="20" rot="R90"/></elements></board></drawing></eagle>"#
+        );
+        Eagle.read(xml.as_bytes()).unwrap()
+    };
+    for (rule, length) in [
+        ("", 2.0),
+        (r#"<param name="psElongationLong" value="100"/>"#, 2.0),
+        (r#"<param name="psElongationLong" value="50"/>"#, 1.5),
+        (r#"<param name="psElongationLong" value="oops"/>"#, 2.0),
+    ] {
+        let r = read(rule);
+        let pads: Vec<_> = r
+            .board
+            .copper
+            .iter()
+            .filter_map(|c| match c {
+                CopperItem::Pad {
+                    at,
+                    shape,
+                    size_x,
+                    size_y,
+                    rotation_deg,
+                    hole,
+                    plated,
+                    ..
+                } => Some((*at, *shape, *size_x, *size_y, *rotation_deg, *hole, *plated)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pads.len(), 1, "{rule}");
+        let (at, shape, sx, sy, rot, hole, plated) = pads.first().copied().unwrap();
+        // R90 turns (1, 0) to (0, 1): the pad sits at (10, 21).
+        assert!((at.x - 10.0).abs() < 0.001 && (at.y - 21.0).abs() < 0.001);
+        assert_eq!(shape, PadShape::Oval);
+        assert!(
+            (sx - length).abs() < 1e-9 && (sy - 1.0).abs() < 1e-9,
+            "{rule}"
+        );
+        assert!((rot - 90.0).abs() < 1e-9);
+        assert_eq!(hole, Some(Hole::Round { diameter: 0.5 }));
+        assert!(plated);
+        assert!(!r
+            .notes
+            .iter()
+            .any(|n| n.message.contains("unsupported pad shape")));
+    }
+}
+
+#[test]
+fn libraries_of_one_name_are_told_apart_by_urn() {
+    // Two libraries named L, one local and one with a URN, each holding a package P whose one
+    // pad sits at a different x: 1 in the local copy, 2 in the managed one. U1 names the local
+    // library, U2 the managed one by its URN, both placed at (10, 20) unturned.
+    let xml = r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/></layers><board><libraries><library name="L"><packages><package name="P"><pad name="1" x="1" y="0" drill="0.5" diameter="1"/></package></packages></library><library name="L" urn="urn:adsk.eagle:library:2"><packages><package name="P"><pad name="1" x="2" y="0" drill="0.5" diameter="1"/></package></packages></library></libraries><elements><element name="U1" library="L" package="P" x="10" y="20"/><element name="U2" library="L" library_urn="urn:adsk.eagle:library:2" package="P" x="10" y="20"/></elements></board></drawing></eagle>"#;
+    let r = Eagle.read(xml.as_bytes()).unwrap();
+    let mut xs: Vec<f64> = r
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Pad { at, .. } => Some(at.x),
+            _ => None,
+        })
+        .collect();
+    // A through pad may be drawn once per copper layer; its place is what matters here.
+    xs.sort_by(f64::total_cmp);
+    xs.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+    assert_eq!(xs.len(), 2, "{:?}", r.notes);
+    assert!((xs[0] - 11.0).abs() < 0.001, "{xs:?}");
+    assert!((xs[1] - 12.0).abs() < 0.001, "{xs:?}");
+    assert!(
+        !r.notes
+            .iter()
+            .any(|n| n.message.contains("library_urn")
+                || n.message.contains("missing saved package")),
+        "{:?}",
+        r.notes
+    );
+}

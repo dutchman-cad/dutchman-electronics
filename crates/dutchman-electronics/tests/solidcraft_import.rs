@@ -178,6 +178,18 @@ fn diagnostics(value: &Value, path: &str, out: &mut Vec<Value>) {
     }
 }
 
+// STEP's geometric hemisphere boundary is its equator. SolidCraft can add UV seams
+// without changing that boundary, volume, or shell; retain the warning in diagnostics.
+fn accepted_sphere_seam(issue: &Value) -> bool {
+    issue["path"]
+        .as_str()
+        .is_some_and(|p| p.starts_with("/timeline/") && p.ends_with("/warning"))
+        && issue["value"].as_str().is_some_and(|s| {
+            s.starts_with("solid '")
+                && s.ends_with("': 2 seam edges added to faces that wind around their surface")
+        })
+}
+
 fn summarize(report: &Value) -> Value {
     let mut issues = Vec::new();
     diagnostics(report, "", &mut issues);
@@ -211,7 +223,7 @@ fn summarize(report: &Value) -> Value {
                 && b["valid"] != false
         })
         && faces.is_some_and(|f| f > 0)
-        && issues.is_empty()
+        && issues.iter().all(accepted_sphere_seam)
         && details
             .iter()
             .all(|b| b["volume_mm3"].as_f64().is_some_and(|v| v > 0.0));
@@ -287,8 +299,23 @@ fn summary_accepts_0541_without_valid_and_uses_kernel_faces() -> Result<()> {
 }
 
 #[test]
+fn summary_accepts_only_the_exact_sphere_seam_warning() -> Result<()> {
+    let report = report_excerpt("sphere-seams")?;
+    let summary = classify(&report, 1, 2, true, "", "");
+    assert_eq!(summary["clean"], true);
+    assert!(!summary["diagnostics"]
+        .as_array()
+        .ok_or("diagnostics missing")?
+        .is_empty());
+    let mut bad = report.clone();
+    bad["timeline"][0]["warning"] = json!("solid 'sphere': needs repair");
+    assert_eq!(summarize(&bad)["clean"], false);
+    Ok(())
+}
+
+#[test]
 fn summary_preserves_real_warnings_and_rejects_missing_geometry() -> Result<()> {
-    for name in ["sphere-seams", "touching-loops", "edge-gaps"] {
+    for name in ["touching-loops", "edge-gaps"] {
         let summary = summarize(&report_excerpt(name)?);
         assert_eq!(summary["clean"], false);
         assert!(!summary["diagnostics"]

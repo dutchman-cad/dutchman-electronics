@@ -9,6 +9,9 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+ipc2581 = { path = "../ipc2581", optional = true }
+odbpp = { path = "../odbpp", optional = true }
+eagle-brd = { path = "../eagle-brd", optional = true }
 # Pure-Rust bounded PNG/JPEG decoding for face texture colors; MIT OR Apache-2.0.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # Spatial candidate filtering for geometry checks; MIT or Apache-2.0.
@@ -55,10 +58,14 @@ default-features = false
 features = ["std"]
 
 [features]
-default = ["altium", "kicad", "tscircuit", "gerber"]
+default = ["altium", "kicad", "tscircuit", "gerber", "eagle", "ipc2581", "odbpp"]
 # One feature per input format, so a build can leave a format out.
 altium = ["dep:altium-pcbdoc"]
 kicad = ["dep:kicad-pcb"]
+ipc2581 = ["dep:ipc2581"]
+# Reads a job from a folder or a ZIP; the ZIP is read by our own code (src/zip.rs).
+odbpp = ["dep:odbpp", "dep:miniz_oxide"]
+eagle = ["dep:eagle-brd"]
 tscircuit = ["dep:tscircuit-json", "dep:ureq"]
 gerber = ["dep:gerber", "dep:miniz_oxide"]
 
@@ -66,6 +73,7 @@ gerber = ["dep:gerber", "dep:miniz_oxide"]
 workspace = true
 
 [dev-dependencies]
+board-model = { path = "../board-model", features = ["serde"] }
 # Freeze package bytes across stack changes; SHA-256, MIT or Apache-2.0.
 sha2 = "0.10"
 
@@ -82,3 +90,7 @@ test = true
 [[test]]
 name = "doc_links"
 path = "../../tools/check_doc_links.rs"
+
+[[example]]
+name = "eagle-read-geometry"
+required-features = ["eagle", "gerber"]

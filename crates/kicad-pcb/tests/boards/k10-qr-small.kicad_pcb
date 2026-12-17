@@ -1,0 +1,6 @@
+(kicad_pcb (version 20260206) (generator "pcbnew") (generator_version "10.0") (general (thickness 1.6)) (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user "f.silkscreen") (7 "B.SilkS" user "b.silkscreen") (1 "F.Mask" user) (25 "Edge.Cuts" user))
+(barcode (type qr) (at 9 8 0) (size 6 6) (text "0123456789") (layer "F.Mask") (ecc_level L) (text_height 1.27) (hide yes) (knockout no))
+(barcode (type qr) (at 27 8 90) (size 6 6) (text "ABCD 0123$%*+-./:ABCD ") (layer "F.SilkS") (ecc_level M) (text_height 1.27) (hide yes) (knockout no))
+(barcode (type qr) (at 9 22 0) (size 6 6) (text "abcdefghijabcdefghija") (layer "F.SilkS") (ecc_level Q) (text_height 1.27) (hide yes) (knockout yes))
+(barcode (type qr) (at 27 22 0) (size 6 6) (text "Original CC0 QR mask probe 0123456789") (layer "B.SilkS") (ecc_level H) (text_height 1.27) (hide yes) (knockout no))
+(gr_rect (start 0 0) (end 36 30) (stroke (width 0.05) (type solid)) (fill none) (layer "Edge.Cuts")))

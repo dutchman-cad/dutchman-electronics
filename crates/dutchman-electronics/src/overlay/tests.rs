@@ -41,6 +41,9 @@ fn layers() -> Vec<Layer> {
         kind,
         side,
         position: None,
+        purpose: None,
+        pair: None,
+        counts: None,
     };
     vec![
         l("Top Layer", LayerKind::Copper, Some(Side::Top)),
@@ -160,6 +163,7 @@ fn the_mask_is_the_outline_less_cutouts_openings_and_drills() {
     let mut b = board(
         vec![
             CopperItem::Pad {
+                net: None,
                 inner: Vec::new(),
                 bottom: None,
                 layer: 0,
@@ -175,6 +179,8 @@ fn the_mask_is_the_outline_less_cutouts_openings_and_drills() {
                 mask_expansion: [None, None],
             },
             CopperItem::Via {
+                protection: Default::default(),
+                net: None,
                 at: p(15.0, 5.0),
                 diameter: 1.0,
                 drill: 0.5,
@@ -237,6 +243,7 @@ fn pads_on_the_bottom_only_open_the_bottom_mask() {
     // 0.1 mm a side: 1.2^2 = 1.44 mm2, so 200 - 1.44 = 198.56.
     let mut b = board(
         vec![CopperItem::Pad {
+            net: None,
             inner: Vec::new(),
             bottom: None,
             layer: 1,
@@ -269,7 +276,7 @@ fn cutouts_past_the_cap_are_counted_not_united() {
     let mut b = board(vec![], vec![]);
     b.outline.outer = square(0.0, 0.0, 10.0, 10.0);
     b.outline.cutouts = vec![square(1.0, 1.0, 2.0, 2.0); MAX_ITEMS + 3];
-    let (outline, cuts, bad, over) = mask_outline(&b, false);
+    let (outline, cuts, bad, over) = mask_outline(&b, false, &Geometry::for_format(false, false));
     assert!(outline.is_some());
     assert_eq!((cuts.polygons.len(), bad, over), (MAX_ITEMS, 0, 3));
 }
@@ -339,6 +346,8 @@ fn a_via_is_a_tented_disc_on_both_faces() {
     // one-via's numbers: diameter 1, hole 0.5. Vias are drawn tented: the copper is the whole
     // disc, with no hole, and the mask lies over it.
     let via = CopperItem::Via {
+        protection: Default::default(),
+        net: None,
         at: p(25.0, 15.0),
         diameter: 1.0,
         drill: 0.5,
@@ -365,6 +374,7 @@ fn a_via_is_a_tented_disc_on_both_faces() {
 fn a_plated_pad_is_bare_copper_on_both_faces_with_its_hole() {
     // one-plated-pad's numbers: round 2 x 2, hole 1, on Multi-Layer.
     let pad = CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 2,
@@ -394,6 +404,7 @@ fn a_plated_pad_is_bare_copper_on_both_faces_with_its_hole() {
 fn copper_is_one_unit_and_the_finish_follows_the_opening() {
     // A track running into the middle of a 2 x 2 square pad: its last 1 mm is under the pad.
     let pad = CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -427,6 +438,7 @@ fn copper_is_one_unit_and_the_finish_follows_the_opening() {
 #[test]
 fn a_rotated_rectangle_pad_keeps_its_area() {
     let pad = CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -572,6 +584,7 @@ fn a_region_with_an_arc_is_drawn_within_the_chord() {
                 layer: 0,
                 contour: c,
                 holes: vec![],
+                net: None,
             }],
             vec![],
         ),
@@ -611,6 +624,7 @@ fn a_clockwise_pour_first_does_not_wipe_out_the_rest() {
                     layer: 0,
                     contour: square_cw(0.0, 0.0, 2.0),
                     holes: vec![],
+                    net: None,
                 },
                 track(0, p(10.0, 0.0), p(20.0, 0.0), 0.5),
             ],
@@ -634,6 +648,7 @@ fn a_clockwise_pour_after_a_track_is_kept() {
                     layer: 0,
                     contour: square_cw(0.0, 0.0, 2.0),
                     holes: vec![],
+                    net: None,
                 },
             ],
             vec![],
@@ -717,6 +732,7 @@ fn a_whole_circle_arc_is_a_ring_with_its_hole_open() {
 fn a_tall_slot_turned_a_quarter_lies_along_x() {
     // An oval 1 wide and 3 tall, turned 90 degrees, reaches x = +-1.5 and y = +-0.5.
     let pad = CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -749,6 +765,8 @@ fn silkscreen_is_cut_only_over_open_vias() {
             owner: None,
         };
         let via = CopperItem::Via {
+            protection: Default::default(),
+            net: None,
             at: p(5.0, 0.0),
             diameter: 1.0,
             drill: 0.5,
@@ -770,6 +788,7 @@ fn silkscreen_is_cut_only_over_open_vias() {
 /// A bare 1 x 1 SMD pad at (5, 0) on `layer`.
 fn square_pad(layer: usize) -> CopperItem {
     CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer,
@@ -793,6 +812,7 @@ fn the_mask_opening_is_the_pad_grown_by_the_boards_expansion() {
     // 196.25. With an expansion of 0 it is the pad itself: 200 - 2 = 198.
     let mut b = board(
         vec![CopperItem::Pad {
+            net: None,
             inner: Vec::new(),
             bottom: None,
             layer: 0,
@@ -829,6 +849,8 @@ fn a_tented_via_gets_no_mask_expansion() {
     // the mask has no opening and lies over the via's copper whole: 200.
     let mut b = board(
         vec![CopperItem::Via {
+            protection: Default::default(),
+            net: None,
             at: p(5.0, 5.0),
             diameter: 1.0,
             drill: 0.5,
@@ -894,6 +916,9 @@ fn the_bottom_side_is_expanded_and_clipped_the_same_way() {
         kind: LayerKind::Silkscreen,
         side: Some(Side::Bottom),
         position: None,
+        purpose: None,
+        pair: None,
+        counts: None,
     });
     b.outline.outer = square(0.0, -5.0, 20.0, 5.0);
     let (list, _) = overlays(&b, 1.6, "Board");
@@ -958,6 +983,7 @@ fn a_clockwise_arc_in_a_region_is_a_concave_corner() {
                 layer: 0,
                 contour: c,
                 holes: vec![],
+                net: None,
             }],
             vec![],
         ),
@@ -1113,6 +1139,7 @@ fn pour(holes: Vec<board_model::Contour>) -> Board {
             layer: 0,
             contour: square(0.0, 0.0, 10.0, 10.0),
             holes,
+            net: None,
         }],
         vec![],
     )
@@ -1231,6 +1258,7 @@ fn holes_past_the_cap_are_noted_not_cut() {
 /// y = 2.
 fn stacked_board(copper: usize, silk: usize) -> Board {
     let pad = CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: copper,
@@ -1261,6 +1289,9 @@ fn stacked_board(copper: usize, silk: usize) -> Board {
         kind: LayerKind::Silkscreen,
         side: Some(Side::Bottom),
         position: None,
+        purpose: None,
+        pair: None,
+        counts: None,
     });
     b.outline.outer = square(0.0, 0.0, 20.0, 10.0);
     b
@@ -1658,6 +1689,9 @@ fn a_mirrored_text_runs_left_and_a_turned_one_runs_up() {
         kind: LayerKind::Silkscreen,
         side: Some(Side::Bottom),
         position: None,
+        purpose: None,
+        pair: None,
+        counts: None,
     });
     b.texts[0].layer = b.layers.len() - 1;
     let (list, _) = super::overlays(&b, &fonts, 1.6, "Board", Copper::Outer);
@@ -1860,7 +1894,7 @@ fn the_covering_outline_holds_every_point_of_the_true_corner_arcs() {
     // CHORD, so the covering polygon must go outside them, and by at most the bound derived at
     // `contour_covering`: CHORD / cos(5.625 degrees).
     for c in [rounded_rect(), reversed(&rounded_rect())] {
-        let covering = contour_covering(&c).unwrap();
+        let covering = contour_covering(&c, &Geometry::for_format(false, true)).unwrap();
         for pt in arc_samples(&c, 1e-9) {
             assert!(
                 covering.intersects(&pt),
@@ -1930,7 +1964,7 @@ fn the_covering_outline_leaves_a_notch_arc_to_its_chords() {
             },
         ],
     };
-    let covering = contour_covering(&c).unwrap();
+    let covering = contour_covering(&c, &Geometry::for_format(false, true)).unwrap();
     // The true region lies on the far side of the notch arc from its center.
     for pt in arc_samples(&c, -1e-9) {
         assert!(covering.intersects(&pt), "{pt:?} is outside");
@@ -1952,7 +1986,7 @@ fn a_covering_cutout_holds_its_whole_true_hole() {
             clockwise: false,
         }],
     };
-    let covering = contour_covering(&hole).unwrap();
+    let covering = contour_covering(&hole, &Geometry::for_format(false, true)).unwrap();
     for pt in arc_samples(&hole, 1e-9) {
         assert!(covering.intersects(&pt), "{pt:?} is outside the cut");
     }
@@ -1998,6 +2032,7 @@ fn the_mask_face_holds_the_true_outline_and_its_holes_stay_open() {
 fn a_rounded_rectangle_pad_has_its_corners_cut_round() {
     // 3 x 2 with a radius of a quarter of the short side: 0.5 mm.
     let pad = CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -2039,6 +2074,7 @@ fn a_polygon_pad_is_the_union_of_its_pieces_with_its_hole_and_a_grown_opening() 
             .collect(),
     };
     let pad = CopperItem::PolygonPad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -2083,6 +2119,7 @@ fn a_rounded_rectangle_opening_is_the_true_offset_of_the_pad() {
     // pi/4) = 5.7854 and P = 2 * (3 + 2) - 8 * 0.5 + 2 * pi * 0.5 = 9.1416, so 8.2671; the 20 x 10
     // board's mask is 200 less that.
     let pad = CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -2112,6 +2149,8 @@ fn via_at(
 ) -> Board {
     let mut b = board(
         vec![CopperItem::Via {
+            protection: Default::default(),
+            net: None,
             at: p(5.0, 5.0),
             diameter: 1.0,
             drill: 0.5,
@@ -2236,6 +2275,9 @@ fn inner_rings_are_only_on_the_layers_in_the_span() {
             depth,
             thickness: 0.035,
         }),
+        purpose: None,
+        pair: None,
+        counts: None,
     };
     let mut b = via_at([Some(true), Some(true)], None, Some((0, 1)));
     b.layers = vec![
@@ -2276,6 +2318,9 @@ fn a_blind_via_drill_cuts_only_the_faces_and_inner_layers_its_span_reaches() {
             depth,
             thickness: 0.035,
         }),
+        purpose: None,
+        pair: None,
+        counts: None,
     };
     let mut b = via_at([Some(true), Some(true)], None, Some((0, 1)));
     b.layers = vec![
@@ -2298,6 +2343,7 @@ fn a_blind_via_drill_cuts_only_the_faces_and_inner_layers_its_span_reaches() {
         layer: 2,
         contour: square(0.0, 0.0, 10.0, 10.0),
         holes: vec![],
+        net: None,
     });
     for tented in [true, false] {
         if let CopperItem::Via {
@@ -2370,6 +2416,7 @@ fn mask_pad(
 ) -> Board {
     let mut b = board(
         vec![CopperItem::Pad {
+            net: None,
             inner: Vec::new(),
             bottom: None,
             layer: 0,
@@ -2511,6 +2558,7 @@ fn filled_graphics_keep_holes_and_follow_the_conformal_split() {
             layer: 0,
             contour: square(1.0, 1.0, 5.0, 7.0),
             holes: vec![],
+            net: None,
         }],
         vec![Graphic::Area {
             layer: 3,
@@ -2558,6 +2606,7 @@ fn hand_drawn_openings_cut_both_coats_and_ink_on_only_their_side() {
             layer: 0,
             contour: square(0.0, 0.0, 5.0, 10.0),
             holes: vec![],
+            net: None,
         }],
         vec![Graphic::Area {
             layer: 3,
@@ -2628,6 +2677,7 @@ fn bottom_pad_geometry_controls_copper_finish_and_openings() {
     for polygon in [false, true] {
         if polygon {
             b.copper = vec![CopperItem::PolygonPad {
+                net: None,
                 inner: Vec::new(),
                 layer: 2,
                 at: p(5.0, 5.0),
@@ -2674,6 +2724,7 @@ fn unknown_mask_opacity_uses_default_and_ink_stays_opaque() {
             layer: 0,
             contour: square(1.0, 1.0, 2.0, 3.0),
             holes: vec![],
+            net: None,
         }],
         vec![Graphic::Area {
             layer: 3,
@@ -2717,6 +2768,7 @@ fn filled_ink_is_cut_by_pad_openings_and_drills() {
         *at = p(2.0, 2.0);
     }
     let drill = CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         layer: 2,
         at: p(7.0, 7.0),
@@ -2768,7 +2820,7 @@ fn unusable_and_over_budget_areas_are_noted() {
     // needs zero points but has no polygon: one unusable item, counted separately.
     assert_eq!(messages(&notes), [
         "1 drawn area(s) left out: the drawing budget of 0 points is used up",
-        "1 copper, silkscreen, graphic or mask opening item(s) have unusable sizes or layers and were left out",
+        "1 copper, silkscreen, graphic, or mask opening item(s) have unusable sizes or layers and were left out",
     ]);
     assert!(notes.iter().all(|n| n["severity"] == "Dropped"));
 }
@@ -2832,6 +2884,9 @@ fn bottom_filled_graphic_keeps_board_coordinates_and_extrudes_down() {
         kind: LayerKind::Silkscreen,
         side: Some(Side::Bottom),
         position: None,
+        purpose: None,
+        pair: None,
+        counts: None,
     });
     b.graphics.push(Graphic::Area {
         layer: 6,
@@ -2874,6 +2929,7 @@ fn single_face_pads_ignore_bottom_overrides_and_keep_position_and_rotation() {
             }
             if polygon {
                 item = CopperItem::PolygonPad {
+                    net: None,
                     inner: Vec::new(),
                     layer,
                     at: p(5.0, 4.0),
@@ -2977,7 +3033,7 @@ fn area_presence_selects_the_expanded_note_vocabulary() {
             // The same zero-width track fails once in every case. Only the
             // presence of areas or manual openings changes the note vocabulary.
             let expected = if area_present || opening_present {
-                "1 copper, silkscreen, graphic or mask opening item(s) have unusable sizes or layers and were left out"
+                "1 copper, silkscreen, graphic, or mask opening item(s) have unusable sizes or layers and were left out"
             } else {
                 "1 copper or silkscreen item(s) have unusable sizes or layers and were left out"
             };
@@ -3279,6 +3335,7 @@ fn split_filter_counts_degenerate_rings_and_keeps_small_copper_pieces() {
     let (out, n) = split_pieces(
         geo::MultiPolygon::new(vec![small.clone(), empty, zero, crossing, bad_hole]),
         &geo::MultiPolygon::new(vec![small.clone()]),
+        false,
     );
     assert_eq!(n, 4);
     assert_eq!(out.0.len(), 2);
@@ -3296,6 +3353,7 @@ fn undrilled_pads_report_unused_bottom_geometry_on_every_layer() {
             }
             if polygon {
                 item = CopperItem::PolygonPad {
+                    net: None,
                     inner: Vec::new(),
                     layer,
                     at: p(5.0, 5.0),
@@ -3393,7 +3451,7 @@ fn openings_use_the_item_budget_left_after_copper_and_graphics() {
     assert!((area(named(&list, "Solder mask top")) - 96.0).abs() < 0.001);
     assert!((area(named(&list, "Solder mask bottom")) - 100.0).abs() < 0.001);
     assert!(notes.iter().any(|n| n["severity"] == "Dropped"
-        && n["message"] == "1 copper, graphic, mask opening or text item(s) past the first 200000 were not drawn"));
+        && n["message"] == "1 copper, graphic, mask opening, or text item(s) past the first 200000 were not drawn"));
 }
 
 #[test]
@@ -3408,6 +3466,7 @@ fn mixed_regions_and_areas_name_both_in_hole_notes() {
                 layer: 0,
                 contour: square(0.0, 0.0, 4.0, 4.0),
                 holes,
+                net: None,
             }],
             vec![Graphic::Area {
                 layer: 3,
@@ -3490,7 +3549,7 @@ fn repeated_rounded_mask_holes_keep_coordinates_and_report_invalid_rings() {
     ]));
     holes.push(rectangle(220.0, 2.0, 0.000_000_000_4));
     let shape = MultiPolygon::new(vec![Polygon::new(exterior.clone(), holes)]);
-    let (actual, dropped) = split_pieces(shape, &MultiPolygon::new(vec![]));
+    let (actual, dropped) = split_pieces(shape, &MultiPolygon::new(vec![]), false);
     assert_eq!(dropped, 2);
     assert_eq!(
         actual,
@@ -3589,6 +3648,7 @@ fn flat_mask_covers_copper_with_one_coat_and_one_ink_height() {
 #[test]
 fn slot_and_square_holes_are_cut_from_the_copper_by_their_outline() {
     let pad = |x: f64, w: f64, h: f64, turn: f64, hole: board_model::Hole| CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 2,
@@ -3642,6 +3702,7 @@ fn slot_and_square_holes_are_cut_from_the_copper_by_their_outline() {
 fn a_shrunk_opening_covers_a_slot_hole() {
     let mut b = board(
         vec![CopperItem::Pad {
+            net: None,
             inner: Vec::new(),
             bottom: None,
             layer: 2,
@@ -3778,6 +3839,7 @@ fn pad_area(
     hole: Option<board_model::Hole>,
 ) -> f64 {
     let pad = CopperItem::Pad {
+        net: None,
         bottom: None,
         inner: Vec::new(),
         layer: 0,
@@ -3804,6 +3866,7 @@ fn pad_area(
         MAX_SOLID_FACES,
         false,
         true,
+        false,
         &SystemFonts::default(),
     );
     area(named(&list, "Finish top"))
@@ -3864,6 +3927,7 @@ fn a_rect_pad_with_a_round_or_slot_hole_and_a_castellated_pad_draw_their_copper(
     use board_model::Hole;
     // On the all-copper layer, as tscircuit's plated holes are: the pad shows on both faces.
     let on_all = |shape, size_x, size_y, rotation_deg, hole, at: Point| CopperItem::Pad {
+        net: None,
         bottom: None,
         inner: Vec::new(),
         layer: 2,
@@ -4264,6 +4328,8 @@ fn exporting_winding_without_cloning_preserves_legacy_coordinates() {
 fn parallel_export_preserves_serial_values_and_order_including_arcs() {
     let board = board(
         vec![CopperItem::Via {
+            protection: Default::default(),
+            net: None,
             at: p(10.0, 10.0),
             diameter: 0.7,
             drill: 0.3,
@@ -4632,7 +4698,7 @@ fn kicad_mask_outline_keeps_curved_edges_within_one_micron() {
             clockwise: false,
         }],
     };
-    let (outline, _, bad, _) = mask_outline(&board, true);
+    let (outline, _, bad, _) = mask_outline(&board, true, &Geometry::for_format(true, false));
     assert_eq!(bad, 0);
     let outline = outline.unwrap();
     for polygon in &outline.0 {
@@ -4892,6 +4958,9 @@ fn silk_crosses_tented_vias_and_is_cut_only_on_open_sides() {
                     kind: LayerKind::Silkscreen,
                     side: Some(Side::Bottom),
                     position: None,
+                    purpose: None,
+                    pair: None,
+                    counts: None,
                 });
                 for layer in [3, 6] {
                     b.graphics.push(Graphic::Line {
@@ -4949,6 +5018,9 @@ fn altium_tenting_fixture_keeps_silk_over_covered_drills() {
             kind: LayerKind::Silkscreen,
             side: Some(side),
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
         b.graphics.push(Graphic::Area {
             layer,
@@ -5012,6 +5084,7 @@ fn kicad_export_cuts_silk_at_both_open_and_tented_vias() {
 #[test]
 fn overlapping_slot_drills_leave_one_opening_with_exact_end_arcs() {
     let pad = |x| CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 2,
@@ -5058,6 +5131,7 @@ fn overlapping_slot_drills_leave_one_opening_with_exact_end_arcs() {
 fn every_overlay_stays_out_of_touching_slot_drills() {
     for (dx, dy) in [(1.0, 0.0), (0.0, 1.0), (3.0, 0.0)] {
         let pad = |x, y| CopperItem::Pad {
+            net: None,
             inner: vec![],
             bottom: None,
             layer: 2,
@@ -5126,6 +5200,7 @@ fn stroke_and_fill_openings_cut_mask_and_ink_and_finish_copper() {
                     layer,
                     contour: square(0.0, 0.0, 10.0, 5.0),
                     holes: vec![],
+                    net: None,
                 })
                 .collect(),
             vec![],
@@ -5135,6 +5210,9 @@ fn stroke_and_fill_openings_cut_mask_and_ink_and_finish_copper() {
             kind: LayerKind::Silkscreen,
             side: Some(Side::Bottom),
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
         for layer in [3, 6] {
             b.graphics.push(Graphic::Area {
@@ -5313,6 +5391,7 @@ fn curved_drilled_copper_keeps_two_band_circles() {
 fn neutral_castellated_pad_copper_ends_at_the_outline() {
     let mut b = board(
         vec![CopperItem::Pad {
+            net: None,
             layer: 2,
             at: p(10.0, 0.0),
             shape: PadShape::Round,
@@ -5348,6 +5427,7 @@ fn neutral_castellated_pad_copper_ends_at_the_outline() {
 fn castellated_pad_overrides_use_the_translated_board_outline() {
     let mut b = board(
         vec![CopperItem::Pad {
+            net: None,
             layer: 2,
             at: p(10.0, 7.0),
             shape: PadShape::Rectangle,
@@ -5941,6 +6021,7 @@ fn kicad_table_text_on_mask_cuts_an_opening() {
             MAX_SOLID_FACES,
             kicad,
             false,
+            false,
             &SystemFonts::default(),
         )
         .0
@@ -6184,4 +6265,529 @@ fn kicad_mask_table_text_uses_the_measured_hole_boundary() {
             assert!(gap < 0.002, "{side}: {gap}");
         }
     }
+}
+
+#[test]
+fn kicad_silk_arc_probe_geometry_matches_exported_faces() {
+    use board_model::InputFormat;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../kicad-pcb/tests/boards");
+    // Areas measured from KiCad 10.0.8 STEP on our CC0 probes. The filled
+    // chains must reach the circle writer; the large stroked arc meets Edge.Cuts.
+    for (name, expected) in [
+        ("silk-arc-along", 16.709932),
+        ("silk-arc-chords", 27.250859),
+        ("silk-arc-turns", 17.175970),
+        ("silk-rule-radius-10", 3.000590),
+    ] {
+        let read = kicad_pcb::KiCad
+            .read(&std::fs::read(root.join(format!("{name}.kicad_pcb"))).unwrap())
+            .unwrap();
+        let (list, _) = super::kicad_overlays(
+            &read.board,
+            &read.fonts,
+            read.board.stack.as_ref().unwrap().body_top,
+            "Board",
+            Copper::All,
+            Mask::Conformal,
+        );
+        let silk = named(&list, "Silkscreen top");
+        assert!(
+            (area(silk) - expected).abs() / expected <= 0.005,
+            "{name}: {}",
+            area(silk)
+        );
+        assert!((silk["z"].as_f64().unwrap() - 1.605).abs() < 0.001);
+        assert!(silk.get("thickness").is_none());
+        let apex = match name {
+            "silk-arc-along" => Some((124.0, -110.0)),
+            "silk-arc-chords" => Some((144.0, -105.2805)),
+            "silk-arc-turns" => Some((119.0, -105.0)),
+            _ => None,
+        };
+        if let Some((x, y)) = apex {
+            // Measured circular apices, within the fixture's 0.001 mm budget.
+            // Distance to the segments avoids depending on tessellation phase.
+            let distance = silk["areas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|a| a["outer"].as_array().unwrap().windows(2))
+                .map(|pair| {
+                    let ax = pair[0][0].as_f64().unwrap();
+                    let ay = pair[0][1].as_f64().unwrap();
+                    let dx = pair[1][0].as_f64().unwrap() - ax;
+                    let dy = pair[1][1].as_f64().unwrap() - ay;
+                    let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                    (x - ax - t * dx).hypot(y - ay - t * dy)
+                })
+                .fold(f64::INFINITY, f64::min);
+            assert!(distance < 0.001, "{name}: apex distance {distance}");
+        }
+        if name == "silk-rule-radius-10" {
+            for point in silk["areas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|a| a["outer"].as_array().unwrap())
+            {
+                assert!(point[1].as_f64().unwrap() <= -100.0 + 0.001);
+            }
+        }
+    }
+}
+
+#[test]
+fn kicad_touching_slots_keep_the_two_notch_ink_pieces() {
+    use board_model::InputFormat;
+    let source = include_bytes!("../../../kicad-pcb/tests/boards/k10-holes-edge-touch.kicad_pcb");
+    let read = kicad_pcb::KiCad.read(source).unwrap();
+    let (list, _) = super::kicad_overlays(
+        &read.board,
+        &read.fonts,
+        read.board.stack.as_ref().unwrap().body_top,
+        "Board",
+        Copper::All,
+        Mask::Conformal,
+    );
+    let silk = named(&list, "Silkscreen top");
+    // The two ink pieces KiCad 10.0.8 keeps in the notches between the touching
+    // slot ends on the CC0 edge-touch board (areas and bounds from its STEP).
+    // The layer comparison holds every boundary point to 0.01 mm, so the bounds
+    // use that limit. Our pieces are smaller (0.000463 mm2 for the right notch)
+    // because the slot rims are tessellated differently; the test asks that
+    // each piece is there and holds at least half of KiCad's area.
+    for (expected_area, expected_bounds) in [
+        (0.000551571, [111.0, -110.510886, 111.089928, -110.491615]),
+        (0.000135523, [108.95453, -110.50298, 109.0, -110.497019]),
+    ] {
+        let pieces = silk["areas"].as_array().unwrap();
+        let piece = pieces
+            .iter()
+            .find(|a| {
+                let ring = a["outer"].as_array().unwrap();
+                ring.iter().all(|p| {
+                    let (x, y) = (p[0].as_f64().unwrap(), p[1].as_f64().unwrap());
+                    x >= expected_bounds[0] - 0.01
+                        && x <= expected_bounds[2] + 0.01
+                        && y >= expected_bounds[1] - 0.01
+                        && y <= expected_bounds[3] + 0.01
+                })
+            })
+            .unwrap_or_else(|| panic!("missing notch {expected_bounds:?}"));
+        let actual_area = ring_area(&piece["outer"]).abs();
+        assert!(
+            actual_area >= 0.5 * expected_area && actual_area <= expected_area * 1.005,
+            "notch {expected_bounds:?}: {actual_area}"
+        );
+        let mut bounds = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for p in piece["outer"].as_array().unwrap() {
+            let (x, y) = (p[0].as_f64().unwrap(), p[1].as_f64().unwrap());
+            bounds = [
+                bounds[0].min(x),
+                bounds[1].min(y),
+                bounds[2].max(x),
+                bounds[3].max(y),
+            ];
+        }
+        for (actual, expected) in bounds.into_iter().zip(expected_bounds) {
+            assert!((actual - expected).abs() <= 0.01, "{bounds:?}");
+        }
+    }
+}
+
+#[test]
+fn gerber_mask_circle_keeps_fabrication_precision() {
+    let mut b = board(vec![], vec![]);
+    b.outline.outer = square(0.0, 0.0, 20.0, 20.0);
+    b.mask_openings.push(board_model::MaskOpening {
+        side: Side::Top,
+        contour: Contour {
+            segments: vec![
+                Segment::Arc {
+                    center: p(10.0, 10.0),
+                    radius: 3.0,
+                    start_deg: 0.0,
+                    end_deg: 180.0,
+                    clockwise: false,
+                },
+                Segment::Arc {
+                    center: p(10.0, 10.0),
+                    radius: 3.0,
+                    start_deg: 180.0,
+                    end_deg: 0.0,
+                    clockwise: false,
+                },
+            ],
+        },
+        holes: vec![],
+    });
+    let (list, _) = gerber_overlays(&b, &[], 1.6, "Board", Copper::Outer, Mask::Flat);
+    let expected = 400.0 - 9.0 * std::f64::consts::PI;
+    assert!((area(named(&list, "Solder mask top")) - expected).abs() < 0.01);
+}
+
+/// Original hand-written CC0 geometry: a hole-only drill pad, as a Gerber set gives it.
+fn drill_pad(at: Point, hole: board_model::Hole, plated: bool) -> CopperItem {
+    CopperItem::PolygonPad {
+        net: None,
+        layer: 2,
+        at,
+        shapes: vec![],
+        bottom: None,
+        inner: vec![],
+        hole: Some(hole),
+        plated,
+        owner: None,
+        tented: [Some(true); 2],
+        mask_expansion: [None; 2],
+    }
+}
+
+/// Copper and legend ink as plotted over 8..12 mm, drilled by `drills`, on a 20 x 20 board.
+fn gerber_drilled(drills: Vec<CopperItem>) -> Vec<Value> {
+    let mut copper = vec![CopperItem::Region {
+        layer: 0,
+        contour: square(8.0, 8.0, 12.0, 12.0),
+        holes: vec![],
+        net: None,
+    }];
+    copper.extend(drills);
+    let mut b = board(
+        copper,
+        vec![Graphic::Area {
+            layer: 3,
+            contour: square(8.0, 8.0, 12.0, 12.0),
+            holes: vec![],
+            owner: None,
+        }],
+    );
+    b.outline.outer = square(0.0, 0.0, 20.0, 20.0);
+    gerber_overlays(&b, &[], 1.6, "Board", Copper::Outer, Mask::Flat).0
+}
+
+/// The areas of the top copper, silkscreen, laminate and mask, against what the drills take
+/// from the 16 mm2 of artwork, the 400 mm2 face and the closed mask.
+fn assert_gerber_drilled(list: &[Value], bore: f64, drill: f64) {
+    for (name, want) in [
+        ("Copper top", 16.0 - bore),
+        ("Silkscreen top", 16.0 - drill),
+        ("Laminate top", 400.0 - drill),
+        ("Solder mask top", 400.0),
+    ] {
+        let found = area(named(list, name));
+        assert!((found - want).abs() < 0.002, "{name}: {found}, want {want}");
+    }
+}
+
+fn disc(diameter: f64) -> f64 {
+    std::f64::consts::PI * diameter * diameter / 4.0
+}
+
+#[test]
+fn gerber_drills_cut_laminate_and_ink_at_the_drill_and_plated_copper_at_the_bore() {
+    let hole = board_model::Hole::Round { diameter: 0.8 };
+    let list = gerber_drilled(vec![drill_pad(p(10.0, 10.0), hole, true)]);
+    // 25 micrometers of lining on every side.
+    assert_gerber_drilled(&list, disc(0.75), disc(0.8));
+}
+
+#[test]
+fn gerber_unplated_drills_cut_copper_at_the_drill() {
+    let hole = board_model::Hole::Round { diameter: 1.0 };
+    let list = gerber_drilled(vec![drill_pad(p(10.0, 10.0), hole, false)]);
+    assert_gerber_drilled(&list, disc(1.0), disc(1.0));
+}
+
+#[test]
+fn gerber_plated_slots_keep_their_lining_and_lose_all_ink() {
+    let hole = board_model::Hole::Slot {
+        width: 0.8,
+        length: 1.84,
+        rotation_deg: 30.0,
+    };
+    let list = gerber_drilled(vec![drill_pad(p(10.0, 10.0), hole, true)]);
+    assert_gerber_drilled(&list, disc(0.75) + 0.75 * 1.04, disc(0.8) + 0.8 * 1.04);
+}
+
+#[test]
+fn gerber_tented_vias_have_the_via_bore_and_no_ink() {
+    let list = gerber_drilled(vec![CopperItem::Via {
+        protection: Default::default(),
+        net: None,
+        at: p(10.0, 10.0),
+        diameter: 0.4,
+        drill: 0.4,
+        tented: [Some(true); 2],
+        mask_expansion: [Some(0.0); 2],
+        layers: None,
+    }]);
+    assert_gerber_drilled(&list, disc(0.374508), disc(0.4));
+}
+
+#[test]
+fn gerber_ink_left_beside_a_drill_stays_however_small() {
+    // 0.02 x 0.03 mm of this ink lies outside the 0.8 mm drill's top.
+    let hole = board_model::Hole::Round { diameter: 0.8 };
+    let mut b = board(
+        vec![drill_pad(p(10.0, 10.0), hole, false)],
+        vec![Graphic::Area {
+            layer: 3,
+            contour: square(9.99, 10.2, 10.01, 10.43),
+            holes: vec![],
+            owner: None,
+        }],
+    );
+    b.outline.outer = square(0.0, 0.0, 20.0, 20.0);
+    let (list, _) = gerber_overlays(&b, &[], 1.6, "Board", Copper::Outer, Mask::Flat);
+    let left = area(named(&list, "Silkscreen top"));
+    assert!((left - 0.0006).abs() < 0.00002, "{left}");
+}
+
+#[test]
+fn gerber_vias_add_no_copper_the_layer_files_do_not_draw() {
+    let list = gerber_drilled(vec![CopperItem::Via {
+        protection: Default::default(),
+        net: None,
+        at: p(15.0, 15.0),
+        diameter: 0.4,
+        drill: 0.4,
+        tented: [Some(true); 2],
+        mask_expansion: [Some(0.0); 2],
+        layers: None,
+    }]);
+    assert!((area(named(&list, "Copper top")) - 16.0).abs() < 0.002);
+    assert!((area(named(&list, "Silkscreen top")) - 16.0).abs() < 0.002);
+}
+
+/// Every ring of an overlay, outer rings first within each area.
+fn all_rings(o: &Value) -> Vec<Vec<(f64, f64)>> {
+    let ring = |r: &Value| {
+        r.as_array()
+            .unwrap()
+            .iter()
+            .map(|q| (q[0].as_f64().unwrap(), q[1].as_f64().unwrap()))
+            .collect::<Vec<_>>()
+    };
+    o["areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|a| {
+            std::iter::once(ring(&a["outer"]))
+                .chain(a["holes"].as_array().unwrap().iter().map(ring))
+        })
+        .collect()
+}
+
+#[test]
+fn rounded_board_corners_keep_their_straight_edges_on_the_board_edge() {
+    // A 20 x 10 board with corners of radius 3: its straight edges are x = +-10 and y = +-5,
+    // running between the tangent points. Rim annotation once pulled them 0.0145 mm inward.
+    let mut b = board(vec![], vec![]);
+    b.outline.outer = rounded_rect();
+    let (list, _) = overlays(&b, 1.6, "Board");
+    for name in ["Solder mask top", "Solder mask bottom", "Laminate top"] {
+        let o = named(&list, name);
+        let outer = &all_rings(o)[0];
+        for t in [
+            (-7.0, -5.0),
+            (7.0, -5.0),
+            (10.0, -2.0),
+            (10.0, 2.0),
+            (7.0, 5.0),
+            (-7.0, 5.0),
+            (-10.0, 2.0),
+            (-10.0, -2.0),
+        ] {
+            assert!(
+                outer.iter().any(|q| (q.0 - t.0).hypot(q.1 - t.1) <= 2e-6),
+                "{name}: the tangent point {t:?} is missing from {outer:?}"
+            );
+        }
+        for x in [-6.9, -3.0, 0.0, 3.0, 6.9] {
+            assert!(covers(o, x, -4.9999) && covers(o, x, 4.9999), "{name} {x}");
+        }
+        for y in [-1.9, 0.0, 1.9] {
+            assert!(covers(o, -9.9999, y) && covers(o, 9.9999, y), "{name} {y}");
+        }
+    }
+}
+
+#[test]
+fn large_altium_circles_stay_within_five_microns_of_the_true_circle() {
+    // A 5 mm round pad (mask opening 5.2 mm) and a round cutout of radius 2.
+    let pad = CopperItem::Pad {
+        net: None,
+        inner: Vec::new(),
+        bottom: None,
+        layer: 0,
+        at: p(10.0, 10.0),
+        shape: PadShape::Round,
+        size_x: 5.0,
+        size_y: 5.0,
+        rotation_deg: 0.0,
+        hole: None,
+        plated: false,
+        owner: None,
+        tented: [None, None],
+        mask_expansion: [None, None],
+    };
+    let mut b = board(vec![pad], vec![]);
+    b.outline.outer = square(0.0, 0.0, 30.0, 20.0);
+    b.outline.cutouts = vec![Contour {
+        segments: vec![Segment::Arc {
+            center: p(22.0, 10.0),
+            radius: 2.0,
+            start_deg: 0.0,
+            end_deg: 0.0,
+            clockwise: false,
+        }],
+    }];
+    let (list, _) = overlays(&b, 1.6, "Board");
+    // Largest distance of a ring's vertices and chord midpoints from the circle.
+    let stray = |o: &Value, c: (f64, f64), r: f64| {
+        let rings: Vec<_> = all_rings(o)
+            .into_iter()
+            .filter(|ring| {
+                ring.iter()
+                    .all(|q| ((q.0 - c.0).hypot(q.1 - c.1) - r).abs() < 0.05)
+            })
+            .collect();
+        assert!(!rings.is_empty(), "no ring of radius {r}");
+        rings
+            .iter()
+            .flat_map(|ring| {
+                ring.iter()
+                    .zip(ring.iter().cycle().skip(1))
+                    .flat_map(|(a, b)| [*a, ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)])
+            })
+            .map(|q| ((q.0 - c.0).hypot(q.1 - c.1) - r).abs())
+            .fold(0.0f64, f64::max)
+    };
+    let finish = stray(named(&list, "Finish top"), (10.0, 10.0), 2.5);
+    assert!(finish <= 0.005, "{finish}");
+    let mask = whole(&list, "Solder mask top");
+    let opening = stray(&mask, (10.0, 10.0), 2.6);
+    assert!(opening <= 0.005, "{opening}");
+    let cutout = stray(&mask, (22.0, 10.0), 2.0);
+    assert!(cutout <= 0.005 + 2e-6, "{cutout}");
+    // Other formats keep the tolerances measured against their own exports.
+    assert_eq!(Geometry::for_format(true, false).chord, KICAD_CHORD);
+    assert_eq!(Geometry::for_format(false, true).chord, CHORD);
+}
+
+/// An octagon as the Altium reader gives it: corners cut at 45 degrees by a quarter of the
+/// shorter side, turned by `deg`.
+fn octagon(at: Point, size_x: f64, size_y: f64, deg: f64) -> Contour {
+    let (a, b) = (size_x / 2.0, size_y / 2.0);
+    let c = size_x.min(size_y) / 4.0;
+    let corners = [
+        (a, -b + c),
+        (a, b - c),
+        (a - c, b),
+        (-a + c, b),
+        (-a, b - c),
+        (-a, -b + c),
+        (-a + c, -b),
+        (a - c, -b),
+    ]
+    .map(|(x, y)| turned(at, x, y, deg));
+    Contour {
+        segments: corners
+            .iter()
+            .zip(corners.iter().cycle().skip(1))
+            .map(|(&from, &to)| Segment::Line { from, to })
+            .collect(),
+    }
+}
+
+#[test]
+fn an_octagon_pad_opens_the_mask_as_an_octagon_of_the_grown_size() {
+    for deg in [0.0, 30.0, 90.0, 217.0] {
+        let pad = CopperItem::PolygonPad {
+            net: None,
+            inner: Vec::new(),
+            layer: 0,
+            at: p(10.0, 5.0),
+            shapes: vec![octagon(p(10.0, 5.0), 2.0, 1.0, deg)],
+            bottom: None,
+            hole: None,
+            plated: false,
+            owner: None,
+            tented: [None, None],
+            mask_expansion: [None, None],
+        };
+        let mut b = board(vec![pad], vec![]);
+        b.outline.outer = square(0.0, 0.0, 20.0, 10.0);
+        let (list, _) = overlays(&b, 1.6, "Board");
+        // Grown by 0.1 on every side: 2.2 x 1.2 with corners cut by 0.3.
+        let want = 200.0 - (2.2 * 1.2 - 4.0 * 0.3 * 0.3 / 2.0);
+        let got = area(&whole(&list, "Solder mask top"));
+        assert!((got - want).abs() < 1e-4, "{deg}: {got} {want}");
+    }
+    // Anything else is still offset: a rectangle, or an eight-sided shape with other cuts.
+    assert!(grown_octagon(&square(0.0, 0.0, 1.0, 1.0), 0.1).is_none());
+    let mut other = octagon(p(0.0, 0.0), 2.0, 1.0, 0.0);
+    if let Some(Segment::Line { from, .. }) = other.segments.get_mut(0) {
+        from.y += 0.05;
+    }
+    assert!(grown_octagon(&other, 0.1).is_none());
+}
+
+#[test]
+fn a_small_piece_of_ink_split_off_at_the_coat_over_copper_is_kept() {
+    // Copper ends at x = 5 and its coat at 5.01. A 0.15 mm silk line ends so that its round
+    // end reaches 0.003 mm past the coat: well under 0.001 mm2 of ink over bare laminate.
+    let tip = 5.013;
+    let b = board(
+        vec![CopperItem::Region {
+            layer: 0,
+            contour: square(0.0, 3.0, 5.0, 7.0),
+            holes: vec![],
+            net: None,
+        }],
+        vec![Graphic::Line {
+            layer: 3,
+            from: p(3.0, 5.0),
+            to: p(tip - 0.075, 5.0),
+            width: 0.15,
+            owner: None,
+        }],
+    );
+    let (list, _) = overlays(&b, 1.6, "Board");
+    let ink = whole(&list, "Silkscreen top");
+    assert!(covers(&ink, tip - 0.0005, 5.0), "{ink}");
+}
+
+#[test]
+fn altium_plane_slot_via_intersection_keeps_the_copper_corner() {
+    // Our CC0 all-features board, README step 15. RND has no net; the
+    // GND via at (34, 5) gets a clearance on the +3V3 plane.
+    let geometry = Geometry::for_format(false, false).plane();
+    let slot = Hole::Slot {
+        width: 1.616,
+        length: 2.416,
+        rotation_deg: 45.0,
+    }
+    .outline(p(34.1, 6.7), 0.0);
+    let slot = geometry.contour(&slot).unwrap();
+    let via = geometry.circle(p(34.0, 5.0), 0.658).unwrap();
+    let overlap = slot.intersection(&via);
+    // Analytic intersection of r=.808 about (33.8171572875,6.4171572875)
+    // and r=.658 about (34,5); the former coarse chords missed by .016 mm.
+    let distance = overlap
+        .0
+        .iter()
+        .flat_map(|p| p.exterior().0.iter())
+        .map(|p| (p.x - 34.08003184445).hypot(p.y - 5.65311477083))
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        distance < 0.003,
+        "slot/via intersection moved {distance} mm"
+    );
 }

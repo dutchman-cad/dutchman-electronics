@@ -6,7 +6,7 @@ use std::path::Path;
 
 use std::collections::BTreeMap;
 
-use board_model::{CopperItem, Hole, LayerKind, Point, ReadOutcome, Severity};
+use board_model::{CopperItem, Hole, LayerKind, Point, ReadOutcome, Severity, Side};
 use gerber::{read_set, SetFile};
 
 fn folder(name: &str) -> Vec<SetFile> {
@@ -34,18 +34,27 @@ fn read_files(name: &str, entry: &str, files: Vec<SetFile>) -> ReadOutcome {
     read_set(entry, &files).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
-/// The vias of a set, counted by (drill, span).
+/// Round plated drills of a set, counted by (drill, span).
 fn vias(out: &ReadOutcome) -> BTreeMap<(String, Option<(usize, usize)>), usize> {
     let mut found = BTreeMap::new();
     for c in &out.board.copper {
-        if let CopperItem::Via { drill, layers, .. } = c {
-            *found.entry((format!("{drill:.3}"), *layers)).or_insert(0) += 1;
+        let value = match c {
+            CopperItem::Via { drill, layers, .. } => Some((*drill, *layers)),
+            CopperItem::PolygonPad {
+                hole: Some(Hole::Round { diameter }),
+                plated: true,
+                ..
+            } => Some((*diameter, None)),
+            _ => None,
+        };
+        if let Some((drill, layers)) = value {
+            *found.entry((format!("{drill:.3}"), layers)).or_insert(0) += 1;
         }
     }
     found
 }
 
-/// The holes of the set's drill pads: (centre, hole, plated).
+/// The holes of the set's drill pads: (center, hole, plated).
 fn pads(out: &ReadOutcome) -> Vec<(Point, Hole, bool)> {
     out.board
         .copper
@@ -57,7 +66,7 @@ fn pads(out: &ReadOutcome) -> Vec<(Point, Hole, bool)> {
                 plated,
                 shapes,
                 ..
-            } if shapes.is_empty() => Some((*at, *hole, *plated)),
+            } if shapes.is_empty() && !(*plated && hole.is_round()) => Some((*at, *hole, *plated)),
             _ => None,
         })
         .collect()
@@ -96,7 +105,18 @@ fn kicad_all_features_reads_with_its_job_file() {
     );
     assert!(has_note(&out, Severity::Info, "not read (paste"));
     assert_eq!(copper_layers(&out), 4);
+    assert_eq!(out.board.layers[1].name, "In1.Cu");
+    assert_eq!(out.board.layers[2].name, "In2.Cu");
     assert!((out.board.thickness.unwrap_or_default() - 1.6).abs() < 1e-3);
+    assert!(out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via { tented, .. } => Some(tented),
+            _ => None,
+        })
+        .all(|tented| *tented == [Some(true); 2]));
     // The spans of the drill files: through, blind L1-L2 and buried L2-L3.
     assert_eq!(
         vias(&out),
@@ -147,7 +167,7 @@ fn altium_all_features_reads_without_a_job_file() {
         ])
     );
     // SQH's square hole is a round 0.7 tool in all-features-SquareHoles-Plated.TXT; the X2
-    // drill file all-features_PTH_Drill.gbr flashes R,0.70000X0.70000 at its centre.
+    // drill file all-features_PTH_Drill.gbr flashes R,0.70000X0.70000 at its center.
     let found = pads(&out);
     let square: Vec<_> = found
         .iter()
@@ -335,4 +355,1216 @@ fn routed_slots_are_the_same_slots() {
     files.extend(folder("kicad-oval-drills/route"));
     let out = read_files("kicad-oval-drills", "k10-oval-drills-job.gbrjob", files);
     check_slots(&out);
+}
+
+/// The parts of a set: (designator, footprint, x, y, rotation, side, value).
+fn parts(out: &ReadOutcome) -> Vec<(String, String, f64, f64, f64, Side, String)> {
+    let mut found: Vec<_> = out
+        .board
+        .components
+        .iter()
+        .map(|p| {
+            assert!(p.fitted && p.models.is_empty() && !p.models_hidden, "{p:?}");
+            (
+                p.designator.clone(),
+                p.footprint.clone(),
+                p.at.x,
+                p.at.y,
+                p.rotation_deg,
+                p.side,
+                p.comment.clone(),
+            )
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+/// The pads a set gave its parts, by owner: (owner, copper layer index, center).
+fn owned_pads(out: &ReadOutcome) -> Vec<(String, usize, Point)> {
+    out.board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::PolygonPad {
+                owner: Some(o),
+                layer,
+                at,
+                ..
+            } => Some((o.clone(), *layer, *at)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn same_parts(
+    found: &[(String, String, f64, f64, f64, Side, String)],
+    expected: &[(&str, &str, f64, f64, f64, Side, &str)],
+) {
+    assert_eq!(found.len(), expected.len(), "{found:#?}");
+    for (f, e) in found.iter().zip(expected) {
+        assert_eq!(
+            (f.0.as_str(), f.1.as_str(), f.5, f.6.as_str()),
+            (e.0, e.1, e.5, e.6)
+        );
+        assert!(
+            (f.2 - e.2).abs() < 1e-3 && (f.3 - e.3).abs() < 1e-3 && (f.4 - e.4).abs() < 1e-9,
+            "{f:?} is not {e:?}"
+        );
+    }
+}
+
+#[test]
+fn kicad_component_layers_place_every_part() {
+    // k10-all-features (its README.txt): R2 is on the bottom, turned 90; KiCad wrote its
+    // `.CRot` as -90 (zero flipped along X), which is 90 in the board model.
+    let out = read("kicad-all-features", "k10-all-features-job.gbrjob");
+    same_parts(
+        &parts(&out),
+        &[
+            ("J1", "Pin", 115.0, -128.0, 0.0, Side::Top, "PIN"),
+            ("R1", "R_0603", 115.0, -158.0, 0.0, Side::Top, "10k"),
+            ("R2", "R_0603", 135.0, -158.0, 90.0, Side::Bottom, "1k"),
+            // R3 is do-not-populate on the board; a component layer lists it as a part.
+            ("R3", "R_0603", 170.0, -164.0, 0.0, Side::Top, "4k7"),
+            ("U1", "Shapes", 130.0, -108.0, 0.0, Side::Top, "SHAPES"),
+            ("U3", "Zone", 180.0, -150.0, 0.0, Side::Top, "ZONE"),
+            ("U4", "Stack", 155.0, -164.0, 0.0, Side::Top, "STACK"),
+        ],
+    );
+    assert!(out.board.components.iter().all(|p| p.height.is_none()));
+    assert!(
+        !out.notes.iter().any(|n| n.severity != Severity::Info),
+        "{:#?}",
+        out.notes
+    );
+    assert!(has_note(&out, Severity::Info, "placed 7 part(s)"));
+    // KiCad's library name and mount type, one note each, counted.
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        ".CLbN on 7 part(s) was not read"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        ".CMnt on 7 part(s) was not read"
+    ));
+    // The SMD pads of the parts (`.P` on F.Cu and B.Cu) are theirs: R1's and R3's on L1
+    // (index 0) and R2's on L4 (index 3). U1 has 8 SMD pads and a through-hole pad 9, so all
+    // its pads stay plain copper, as do the through-hole pads of J1 and U4.
+    let pads = owned_pads(&out);
+    let count = |who: &str, layer: usize| {
+        pads.iter()
+            .filter(|(o, l, _)| o == who && *l == layer)
+            .count()
+    };
+    assert_eq!(
+        (
+            count("U1", 0),
+            count("R1", 0),
+            count("R3", 0),
+            count("R2", 3)
+        ),
+        (0, 2, 2, 2)
+    );
+    assert_eq!(pads.len(), 6);
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "all their pads stay plain copper, so they get no standard body: J1, U1, and U4"
+    ));
+    assert!(pads
+        .iter()
+        .any(|(o, _, at)| o == "R2" && (at.x - 135.0).abs() < 1e-9 && (at.y + 158.8).abs() < 1e-9));
+}
+
+#[test]
+fn kicad_bottom_rotation_is_turned_half_a_turn() {
+    // k10-oval-drills: U2 is on the bottom, turned 150; KiCad wrote `.CRot,-30`.
+    let out = read("kicad-oval-drills", "k10-oval-drills-job.gbrjob");
+    same_parts(
+        &parts(&out),
+        &[
+            ("U1", "Slots", 125.0, -110.0, 0.0, Side::Top, ""),
+            ("U2", "Slots", 125.0, -122.0, 150.0, Side::Bottom, ""),
+        ],
+    );
+}
+
+#[test]
+fn a_set_without_component_layers_places_nothing() {
+    let files: Vec<SetFile> = folder("kicad-all-features")
+        .into_iter()
+        .filter(|f| !f.name.ends_with("-pos.gbr"))
+        .collect();
+    let out = read_files("kicad-all-features", "k10-all-features-job.gbrjob", files);
+    assert!(out.board.components.is_empty());
+    assert!(owned_pads(&out).is_empty());
+    assert!(!out.notes.iter().any(|n| n.message.contains("component")
+        || n.message.contains("-pos.gbr")
+        || n.message.contains(".C")));
+    // The same copper drawn, with the parts' pads as plain copper again.
+    let with = read("kicad-all-features", "k10-all-features-job.gbrjob");
+    let regions = |o: &ReadOutcome| {
+        o.board
+            .copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::Region { .. }))
+            .count()
+    };
+    assert!(regions(&out) >= regions(&with));
+    assert_eq!(out.board.outline, with.board.outline);
+    assert_eq!(out.board.mask_openings, with.board.mask_openings);
+    assert_eq!(out.board.graphics, with.board.graphics);
+}
+
+/// The kicad-all-features set with each file changed by `edit` (given its name).
+fn edited(edit: impl Fn(&str, String) -> String) -> ReadOutcome {
+    let files: Vec<SetFile> = folder("kicad-all-features")
+        .into_iter()
+        .map(|mut f| {
+            f.bytes = edit(&f.name, String::from_utf8(f.bytes).unwrap_or_default()).into_bytes();
+            f
+        })
+        .collect();
+    read_files("kicad-all-features", "k10-all-features-job.gbrjob", files)
+}
+
+/// The kicad-all-features set with its top component layer changed by `edit`.
+fn edited_top(edit: impl Fn(String) -> String) -> ReadOutcome {
+    edited(|name, text| {
+        if name == "k10-all-features-top-pos.gbr" {
+            edit(text)
+        } else {
+            text
+        }
+    })
+}
+
+#[test]
+fn heights_and_odd_attributes() {
+    let out = edited_top(|t| {
+        t.replace(
+            "%TO.CRot,0*%\r\nX115000000Y-158000000D03*",
+            "%TO.CHgt,0.8*%\r\n%TO.CRot,0*%\r\nX115000000Y-158000000D03*",
+        )
+        // U4: a value with an escaped comma, and a manufacturer.
+        .replace(
+            "%TO.CVal,STACK*%",
+            "%TO.CVal,1\\u002C5k*%\r\n%TO.CMfr,Acme*%",
+        )
+        // U3: no rotation and a height that is not one; J1: a rotation that is not one.
+        .replace(
+            "%TO.CRot,0*%\r\nX180000000Y-150000000D03*",
+            "%TO.CHgt,-1*%\r\nX180000000Y-150000000D03*",
+        )
+        .replace(
+            "%TO.CRot,0*%\r\nX115000000Y-128000000D03*",
+            "%TO.CRot,abc*%\r\nX115000000Y-128000000D03*",
+        )
+    });
+    let part = |d: &str| {
+        out.board
+            .components
+            .iter()
+            .find(|p| p.designator == d)
+            .unwrap_or_else(|| panic!("{d}"))
+    };
+    assert_eq!(part("R1").height, Some(0.8));
+    assert_eq!(part("U4").comment, "1,5k");
+    assert_eq!(part("U3").height, None);
+    assert_eq!(part("U3").rotation_deg, 0.0);
+    assert_eq!(part("J1").rotation_deg, 0.0);
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "1 part(s) have their height from .CHgt"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        ".CMfr on 1 part(s) was not read"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "without a .CRot, placed at 0 degrees: U3"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "is not a decimal, placed at 0 degrees: J1 (abc)"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "read without a height: U3 (-1)"
+    ));
+}
+
+#[test]
+fn a_part_without_a_designator_is_left_out_and_twins_are_named() {
+    let out = edited_top(|t| {
+        t.replace("%TO.C,J1*%\r\n", "")
+            .replace("%TO.C,U3*%", "%TO.C,R1*%")
+    });
+    let designators: Vec<&str> = out
+        .board
+        .components
+        .iter()
+        .map(|p| p.designator.as_str())
+        .collect();
+    assert_eq!(designators, ["R2", "U1", "U4", "R1", "R1", "R3"]);
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "1 ComponentMain flash(es) without a .C (reference designator) were left out: \
+         k10-all-features-top-pos.gbr at (115.0000, -128.0000)"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "more than one part, all placed"
+    ));
+    assert!(has_note(&out, Severity::Warning, "R1 (2 parts)"));
+}
+
+#[test]
+fn hostile_component_layers_are_not_a_panic() {
+    for edit in [
+        "%TO.C,\\u00*%",
+        "%TO.C,\\uD800*%",
+        "%TO.CRot,1e999*%",
+        "%TO.CHgt,99999*%",
+        "%TD.NoSuchAttribute*%",
+        "%TO*%",
+    ] {
+        let out = edited_top(|t| t.replace("%TO.CMnt,Other*%", edit));
+        assert_eq!(out.board.components.len(), 7, "{edit}");
+    }
+    // A ComponentMain flash in a step and repeat is not a part.
+    let out = edited_top(|t| {
+        t.replace(
+            "%TO.CRot,0*%\r\nX130000000Y-108000000D03*",
+            "%TO.CRot,0*%\r\n%SRX2Y1I1J1*%\r\nX130000000Y-108000000D03*\r\n%SR*%",
+        )
+    });
+    assert_eq!(out.board.components.len(), 6);
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "ComponentMain flash(es) were left out"
+    ));
+}
+
+#[test]
+fn an_embedded_component_layer_is_left_out() {
+    let out = edited_top(|t| t.replace("Component,L1,Top", "Component,L2,Top"));
+    // Only R2, from the bottom layer.
+    assert_eq!(out.board.components.len(), 1);
+    assert!(has_note(
+        &out,
+        Severity::Dropped,
+        "k10-all-features-top-pos.gbr: its parts sit on the top of copper layer L2, inside the \
+         board (embedded components)"
+    ));
+    assert_eq!(owned_pads(&out).len(), 2);
+}
+
+#[test]
+fn an_outer_and_an_embedded_component_layer_on_one_side() {
+    // The top component layer, and a copy of it for the top of copper layer L3 (inside the
+    // four-layer board): two layers on the top side, not two boards.
+    let mut files = folder("kicad-all-features");
+    let top = files
+        .iter()
+        .find(|f| f.name == "k10-all-features-top-pos.gbr")
+        .map(|f| String::from_utf8_lossy(&f.bytes).into_owned())
+        .unwrap_or_default();
+    files.push(SetFile {
+        name: "k10-all-features-in2-pos.gbr".into(),
+        bytes: top
+            .replace("Component,L1,Top", "Component,L3,Top")
+            .into_bytes(),
+    });
+    let out = read_files("kicad-all-features", "k10-all-features-job.gbrjob", files);
+    assert_eq!(out.board.components.len(), 7);
+    assert!(has_note(
+        &out,
+        Severity::Dropped,
+        "k10-all-features-in2-pos.gbr: its parts sit on the top of copper layer L3, inside the \
+         board (embedded components)"
+    ));
+    assert_eq!(owned_pads(&out).len(), 6);
+}
+
+#[test]
+fn a_clear_object_over_one_pad_leaves_the_part_without_pads() {
+    // A clear flash over R1's pad 1, after it (KiCad's 0.8 mm via pad aperture).
+    let out = edited(|name, text| {
+        if name == "k10-all-features-F_Cu.gtl" {
+            text.replace(
+                "M02*",
+                "%LPC*%\r\nD22*\r\nX114200000Y-158000000D03*\r\nM02*",
+            )
+        } else {
+            text
+        }
+    });
+    let pads = owned_pads(&out);
+    assert!(!pads.iter().any(|(o, _, _)| o == "R1"));
+    assert_eq!(pads.iter().filter(|(o, _, _)| o == "R3").count(), 2);
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "so they get no standard body: J1, R1, U1, and U4"
+    ));
+}
+
+#[test]
+fn one_designator_on_the_top_and_the_bottom() {
+    // R2 on the bottom renamed R1, also on the bottom copper: both R1 are placed and each
+    // gets the pads of its own side.
+    let out = edited(|name, text| match name {
+        "k10-all-features-bottom-pos.gbr" | "k10-all-features-B_Cu.gbl" => {
+            text.replace(",R2", ",R1")
+        }
+        _ => text,
+    });
+    let sides: Vec<Side> = out
+        .board
+        .components
+        .iter()
+        .filter(|p| p.designator == "R1")
+        .map(|p| p.side)
+        .collect();
+    assert_eq!(sides, [Side::Bottom, Side::Top]);
+    let pads = owned_pads(&out);
+    let on = |layer: usize| {
+        pads.iter()
+            .filter(|(o, l, _)| o == "R1" && *l == layer)
+            .count()
+    };
+    assert_eq!((on(0), on(3)), (2, 2));
+    assert!(has_note(&out, Severity::Warning, "R1 (2 parts)"));
+}
+
+#[test]
+fn a_component_layer_without_a_job_file_or_its_copper_file() {
+    // No job file and no bottom copper (L4): the bottom component layer still says the board
+    // has four copper layers, so its part sits on the bottom, without pads of its own.
+    let files: Vec<SetFile> = folder("kicad-all-features")
+        .into_iter()
+        .filter(|f| !f.name.ends_with(".gbrjob") && f.name != "k10-all-features-B_Cu.gbl")
+        .collect();
+    let out = read_files("kicad-all-features", "k10-all-features-F_Cu.gtl", files);
+    assert_eq!(out.board.components.len(), 7);
+    let r2 = out.board.components.iter().find(|p| p.designator == "R2");
+    assert_eq!(r2.map(|p| p.side), Some(Side::Bottom));
+    assert!(has_note(
+        &out,
+        Severity::Warning,
+        "no file for copper layer(s) L4; they are left empty"
+    ));
+    let pads = owned_pads(&out);
+    assert!(!pads.iter().any(|(o, _, _)| o == "R2"));
+    assert_eq!(pads.len(), 4);
+}
+
+#[test]
+fn many_unread_attribute_names_are_counted_in_one_note() {
+    // Each of the 7 parts with 20 attribute names of its own, in place of `.CMnt`.
+    let out = edited_top(|mut t| {
+        for part in 0..7 {
+            let names: String = (0..20)
+                .map(|i| format!("%TO.Z{part}x{i},1*%\r\n"))
+                .collect();
+            t = t.replacen("%TO.CMnt,Other*%\r\n", &names, 1);
+        }
+        t
+    });
+    assert_eq!(out.board.components.len(), 7);
+    let named = out
+        .notes
+        .iter()
+        .filter(|n| n.message.contains("part(s) was not read"))
+        .count();
+    // .CLbN, .CMnt (on R2) and 140 new names: the first 64 named, the rest counted.
+    assert_eq!(named, 64);
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "more attribute(s) on parts, with names past the first 64"
+    ));
+}
+
+// Original hand-written CC0 Excellon snippet; the profile/layers are our CC0 fixture.
+#[test]
+fn a_through_via_drill_is_a_via_and_a_component_drill_a_pad() {
+    let mut files = folder("kicad-oval-drills");
+    files.retain(|f| !f.name.ends_with(".drl"));
+    files.push(SetFile { name: "mixed.drl".into(), bytes: b"M48\n; #@! TF.FileFunction,MixedPlating,1,2\nMETRIC\n; #@! TA.AperFunction,Plated,PTH,ViaDrill\nT1C0.4\n; #@! TA.AperFunction,Plated,PTH,ComponentDrill\nT2C0.8\n%\nT1\nX110.0Y-110.0\nT2\nX120.0Y-110.0\nM30\n".to_vec() });
+    let out = read_files("vias", "k10-oval-drills-job.gbrjob", files);
+    let drilled: Vec<(bool, f64)> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via {
+                drill,
+                layers: None,
+                tented: [Some(true), Some(true)],
+                ..
+            } => Some((true, *drill)),
+            CopperItem::PolygonPad {
+                hole: Some(Hole::Round { diameter }),
+                plated: true,
+                ..
+            } => Some((false, *diameter)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(drilled, vec![(true, 0.4), (false, 0.8)]);
+}
+
+// Original hand-written CC0 Excellon snippets; the profile/layers are our CC0 fixture.
+#[test]
+fn mixed_drill_tools_reach_the_board_and_unknown_tools_are_not_guessed() {
+    let mut files = folder("kicad-oval-drills");
+    files.retain(|f| !f.name.ends_with(".drl"));
+    files.push(SetFile { name: "mixed.drl".into(), bytes: b"M48\n; #@! TF.FileFunction,MixedPlating,1,2\nMETRIC\n; #@! TA.AperFunction,Plated,PTH,ComponentDrill\nT1C0.8\n; #@! TA.AperFunction,NonPlated,NPTH,ComponentDrill\nT2C0.8\n; #@! TD\nT3C0.8\n%\nT1\nX109.0Y-110.0G85X111.0Y-110.0\nT2\nX119.0Y-110.0G85X121.0Y-110.0\nT3\nX125.0Y-110.0\nM30\n".to_vec() });
+    let entry = files
+        .iter()
+        .find(|f| f.name.ends_with(".gbrjob"))
+        .expect("job")
+        .name
+        .clone();
+    let out = read_files("mixed", &entry, files);
+    let holes = pads(&out);
+    assert_eq!(holes.len(), 2);
+    for (at, hole, _) in &holes {
+        assert!((at.y + 110.0).abs() < 0.001);
+        assert!((at.x - 110.0).abs() < 0.001 || (at.x - 120.0).abs() < 0.001);
+        assert_eq!(
+            *hole,
+            Hole::Slot {
+                width: 0.8,
+                length: 2.8,
+                rotation_deg: 0.0
+            }
+        );
+    }
+    assert!(holes.iter().any(|(_, _, plated)| *plated));
+    assert!(holes.iter().any(|(_, _, plated)| !plated));
+    assert!(has_note(&out, Severity::Warning, "its tool does not say"));
+}
+
+#[test]
+fn plain_names_and_attribute_precedence() {
+    let files = folder("kicad-all-features-plain");
+    let entry = "k10-all-features-F_Cu.gtl";
+    let plain = read_set(entry, &files).expect("plain set");
+    let mut x2_files = folder("kicad-all-features");
+    x2_files.retain(|f| !f.name.ends_with("-pos.gbr"));
+    let x2 = read_set(entry, &x2_files).expect("X2 set");
+    assert_eq!(plain.board.outline, x2.board.outline);
+    let regions = |out: &ReadOutcome| {
+        out.board
+            .copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::Region { .. }))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    // Plain files have no `.N` attribute, so only the X2 set can name a region's net.
+    let without_nets = |items: Vec<CopperItem>| {
+        items
+            .into_iter()
+            .map(|c| match c {
+                CopperItem::Region {
+                    layer,
+                    contour,
+                    holes,
+                    ..
+                } => CopperItem::Region {
+                    layer,
+                    contour,
+                    holes,
+                    net: None,
+                },
+                other => other,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(regions(&plain)
+        .iter()
+        .all(|c| matches!(c, CopperItem::Region { net: None, .. })));
+    assert!(regions(&x2)
+        .iter()
+        .any(|c| matches!(c, CopperItem::Region { net: Some(n), .. } if n == "GND")));
+    assert_eq!(regions(&plain), without_nets(regions(&x2)));
+    assert_eq!(plain.board.graphics, x2.board.graphics);
+    assert_eq!(plain.board.mask_openings, x2.board.mask_openings);
+    let listings = gerber::set_layers(&files).expect("list");
+    let note = plain
+        .notes
+        .iter()
+        .find(|n| n.message.contains("role from file name"))
+        .expect("note");
+    for l in &listings {
+        if l.role_source.as_deref() == Some("file name") {
+            assert!(note.message.contains(&l.name));
+        }
+    }
+    let mut mixed = files.clone();
+    let top = mixed.iter_mut().find(|f| f.name == entry).expect("top");
+    top.bytes
+        .splice(0..0, b"%TF.FileFunction,Copper,L1,Top*%\n".iter().copied());
+    let listed = gerber::set_layers(&mixed).expect("mixed");
+    assert_eq!(
+        listed
+            .iter()
+            .find(|l| l.name == entry)
+            .expect("top")
+            .role_source
+            .as_deref(),
+        Some("attribute")
+    );
+    let mut mapping = board_model::LayerMap::default();
+    mapping
+        .push("k10-all-features-F_Silkscreen.gto=none")
+        .expect("mapping");
+    let mapped = gerber::read_set_mapped(entry, &files, &mapping).expect("mapped");
+    assert!(mapped.board.graphics.len() < plain.board.graphics.len());
+    let mut unknown = files.clone();
+    unknown
+        .iter_mut()
+        .find(|f| f.name.ends_with("F_Silkscreen.gto"))
+        .expect("legend")
+        .name = "unknown.gbr".into();
+    let out = read_set(entry, &unknown).expect("unknown");
+    assert!(out.notes.iter().any(|n| n.message.contains("unknown.gbr")));
+}
+
+#[test]
+fn altium_layer_comments_and_names_preserve_board() {
+    let original = folder("altium-all-features");
+    let entry = "all-features_Copper_Signal_Top.gbr";
+    let x2 = read_set(entry, &original).expect("X2");
+    let mut plain = original.clone();
+    plain.retain(|f| !f.name.ends_with(".gbrjob"));
+    for f in &mut plain {
+        if f.name.ends_with(".gbr") {
+            f.bytes = String::from_utf8_lossy(&f.bytes)
+                .lines()
+                .filter(|l| !l.contains("TF.FileFunction"))
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into_bytes();
+        }
+    }
+    let out = read_set(entry, &plain).expect("comments");
+    let regions = |o: &ReadOutcome| {
+        o.board
+            .copper
+            .iter()
+            .filter(|c| matches!(c, CopperItem::Region { .. }))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(regions(&out), regions(&x2));
+    assert_eq!(copper_layers(&out), 4);
+    assert_eq!(out.board.copper, x2.board.copper);
+    assert_eq!(out.board.mask_openings, x2.board.mask_openings);
+    assert!(!out.board.mask_openings.is_empty());
+    assert_eq!(out.board.graphics, x2.board.graphics);
+    assert!(!out.board.graphics.is_empty());
+    assert_eq!(out.board.outline, x2.board.outline);
+
+    // Removing polarity as well exercises the negative default for named masks.
+    let mut no_polarity = plain.clone();
+    for f in &mut no_polarity {
+        if f.name.contains("_Soldermask_") {
+            f.bytes = String::from_utf8_lossy(&f.bytes)
+                .lines()
+                .filter(|l| !l.contains("TF.FilePolarity"))
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into_bytes();
+        }
+    }
+    let default_mask = read_set(entry, &no_polarity).expect("named negative masks");
+    assert_eq!(default_mask.board.mask_openings, x2.board.mask_openings);
+    assert!(has_note(&out, Severity::Warning, "role from layer comment"));
+
+    let list = gerber::set_layers(&plain).expect("list");
+    assert_eq!(
+        list.iter().find(|l| l.name == entry).expect("top").side,
+        Some(Side::Top)
+    );
+    assert_eq!(
+        list.iter()
+            .find(|l| l.name == "all-features_Copper_Signal_Bot.gbr")
+            .expect("bottom")
+            .side,
+        Some(Side::Bottom)
+    );
+    assert_eq!(
+        list.iter()
+            .filter(|l| l.role_source.as_deref() == Some("layer comment"))
+            .count(),
+        4
+    );
+    for f in &mut plain {
+        f.bytes = String::from_utf8_lossy(&f.bytes)
+            .replace("Altium Limited", "Other")
+            .into_bytes();
+    }
+    assert!(!gerber::set_layers(&plain)
+        .expect("non Altium")
+        .iter()
+        .any(|l| l.role_source.as_deref() == Some("layer comment")));
+}
+
+#[test]
+fn altium_plain_plane_uses_negative_image() {
+    let plane = include_bytes!("../../altium-pcbdoc/tests/gerber/plane-polygon-connect.GP1");
+    let outline = b"%FSLAX46Y46*%%MOMM*%%TF.FileFunction,Profile,NP*%%ADD10C,0.01*%D10*X0Y0D02*X40000000Y0D01*X40000000Y40000000D01*X0Y40000000D01*X0Y0D01*M02*";
+    let files = vec![
+        SetFile {
+            name: "plane.GP1".into(),
+            bytes: plane.to_vec(),
+        },
+        SetFile {
+            name: "outline.gbr".into(),
+            bytes: outline.to_vec(),
+        },
+    ];
+    let out = read_set("plane.GP1", &files).expect("plane");
+    assert_eq!(
+        gerber::set_layers(&files).expect("list")[0].drawn_as,
+        board_model::DrawnAs::Copper(Some(2))
+    );
+    assert!(out.board.layers.iter().any(|l| l.kind == LayerKind::Plane));
+    let mut explicit = files.clone();
+    explicit[0].bytes = format!(
+        "%TF.FileFunction,Copper,L2,Bot,Plane*%\n%TF.FilePolarity,Negative*%\n{}",
+        String::from_utf8_lossy(plane)
+    )
+    .into_bytes();
+    let x2 = read_set("plane.GP1", &explicit).expect("explicit plane");
+    assert_eq!(out.board.copper, x2.board.copper);
+    assert!(!out.board.copper.is_empty());
+}
+
+#[test]
+fn unknown_drills_can_be_mapped_and_roles_match_file_types() {
+    let original = folder("kicad-all-features-plain");
+    let entry = "k10-all-features-F_Cu.gtl";
+    let mut files = original.clone();
+    let mut map = board_model::LayerMap::default();
+    for f in &mut files {
+        if f.name.ends_with(".drl") {
+            let text = String::from_utf8(f.bytes.clone()).unwrap();
+            let role = if text.contains("FileFunction,NonPlated") {
+                "unplated-holes"
+            } else {
+                "plated-holes"
+            };
+            map.push(&format!("{}={role}", f.name)).unwrap();
+            f.bytes = text
+                .lines()
+                .filter(|l| !l.contains("; #@!"))
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into_bytes();
+        }
+    }
+    let out = read_set(entry, &files).unwrap();
+    for (name, _) in &map.0 {
+        assert!(out.notes.iter().any(|n| n.message == format!(
+            "{name}: the drill file does not say whether its holes are plated, so they are read as unplated; map with --layer \"{name}=plated-holes\" if they are plated"
+        )));
+    }
+    let listed = gerber::set_layers(&files).unwrap();
+    assert_eq!(
+        listed.iter().filter(|l| l.name.ends_with(".drl")).count(),
+        3
+    );
+    assert!(listed
+        .iter()
+        .filter(|l| l.name.ends_with(".drl"))
+        .all(|l| l.drawn_as == board_model::DrawnAs::UnplatedHoles
+            && l.kind.as_deref() == Some("drill")));
+    gerber::read_set_mapped(entry, &files, &map).unwrap();
+    // Compare an all-plated file alone: stripping attributes also removes its span
+    // and via classification, but preserves each hole's position, size and plating.
+    let name = "k10-all-features-front-in1.drl";
+    let only = |files: &[SetFile]| {
+        files
+            .iter()
+            .filter(|f| !f.name.ends_with(".drl") || f.name == name)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let mut single = board_model::LayerMap::default();
+    single.push(&format!("{name}=plated-holes")).unwrap();
+    let mapped = gerber::read_set_mapped(entry, &only(&files), &single).unwrap();
+    let baseline = read_set(entry, &only(&original)).unwrap();
+    let holes = |out: &ReadOutcome| {
+        let mut holes = Vec::new();
+        for c in &out.board.copper {
+            if let CopperItem::Via { at, drill, .. } = c {
+                holes.push((*at, Hole::Round { diameter: *drill }, true));
+            } else if let CopperItem::PolygonPad {
+                at,
+                hole: Some(hole),
+                plated,
+                shapes,
+                ..
+            } = c
+            {
+                if shapes.is_empty() {
+                    holes.push((*at, *hole, *plated));
+                }
+            }
+        }
+        holes.sort_by_key(|h| format!("{h:?}"));
+        holes
+    };
+    assert_eq!(holes(&mapped), holes(&baseline));
+    // Mapping a file that already declares its span preserves that span.
+    let mapped_span = gerber::read_set_mapped(entry, &only(&original), &single).unwrap();
+    assert_eq!(vias(&mapped_span), vias(&baseline));
+    let mut unplated = board_model::LayerMap::default();
+    unplated.push(&format!("{name}=unplated-holes")).unwrap();
+    let unplated = gerber::read_set_mapped(entry, &only(&files), &unplated).unwrap();
+    let expected = holes(&baseline)
+        .into_iter()
+        .map(|(at, hole, _)| (at, hole, false))
+        .collect::<Vec<_>>();
+    assert_eq!(holes(&unplated), expected);
+    let default = read_set(entry, &only(&files)).unwrap();
+    assert_eq!(holes(&default), expected);
+    assert!(gerber::set_layers(&original)
+        .unwrap()
+        .iter()
+        .all(|l| !l.name.ends_with(".drl")));
+    for role in ["none", "mechanical"] {
+        let mut excluded = board_model::LayerMap::default();
+        excluded.push(&format!("{name}={role}")).unwrap();
+        let excluded = gerber::read_set_mapped(entry, &only(&files), &excluded).unwrap();
+        assert!(holes(&excluded).is_empty());
+        assert!(excluded
+            .notes
+            .iter()
+            .any(|n| n.message.contains(name) && n.message.contains("mapping")));
+    }
+    let known = gerber::set_layers_mapped(&original, &map).unwrap();
+    assert_eq!(known.iter().filter(|l| l.name.ends_with(".drl")).count(), 3);
+    for (name, role, message) in [
+        (map.0[0].0.as_str(), "mask-top", "is a drill file"),
+        (entry, "plated-holes", "is not a drill file"),
+    ] {
+        let mut bad = board_model::LayerMap::default();
+        bad.push(&format!("{name}={role}")).unwrap();
+        assert!(gerber::read_set_mapped(entry, &files, &bad)
+            .unwrap_err()
+            .to_string()
+            .contains(message));
+    }
+}
+
+#[test]
+fn layer_listing_counts_file_operations() {
+    use board_model::{LayerCounts, LayerMap};
+    let files = folder("kicad-all-features-plain");
+    let mut mapping = LayerMap::default();
+    mapping
+        .push("k10-all-features-front-in1.drl=plated-holes")
+        .unwrap();
+    let listed = gerber::set_layers_mapped(&files, &mapping).unwrap();
+    // Hand count from our exported operation lines:
+    // Edge_Cuts: eight G01 D01 lines (four outside edges + four rectangular
+    // cutout edges), six G02 D01 arcs (four corners + two circular cutout halves).
+    // F_Mask: one G36/G37 region containing four D01 edges, then 18 D03
+    // flashes: 13 single flashes through D20/D11, four D21, one D22.
+    // front-in1.drl: T1 X130/Y-150 and T2 X120/Y-150: two holes.
+    for (name, lines, arcs, areas, pads) in [
+        ("k10-all-features-Edge_Cuts.gm1", 8, 6, 0, 0),
+        ("k10-all-features-F_Mask.gts", 0, 0, 1, 18),
+        ("k10-all-features-front-in1.drl", 0, 0, 0, 2),
+    ] {
+        let row = listed.iter().find(|l| l.name == name).unwrap();
+        assert_eq!(
+            row.counts,
+            LayerCounts {
+                lines,
+                arcs,
+                areas,
+                texts: 0,
+                pads,
+                bodies: 0,
+                vias: 0,
+            },
+            "{name}"
+        );
+    }
+}
+
+/// KiCad's separate plated and unplated drill files (`kicad-all-features-separate-drills`,
+/// KiCad 10.0.8 `--excellon-separate-th`) are named `-PTH` and `-NPTH`. With their attribute
+/// comments removed, the names alone give the same holes and plating; the listing says so.
+#[test]
+fn drill_plating_from_kicad_pth_and_npth_names() {
+    let entry = "k10-all-features-F_Cu.gtl";
+    let separate: Vec<SetFile> = folder("kicad-all-features-separate-drills")
+        .into_iter()
+        .filter(|f| f.name.ends_with("-PTH.drl") || f.name.ends_with("-NPTH.drl"))
+        .collect();
+    assert_eq!(separate.len(), 2);
+    let artwork: Vec<SetFile> = folder("kicad-all-features-plain")
+        .into_iter()
+        .filter(|f| !f.name.ends_with(".drl"))
+        .collect();
+    let original: Vec<SetFile> = artwork.iter().chain(&separate).cloned().collect();
+    let stripped: Vec<SetFile> = artwork
+        .iter()
+        .cloned()
+        .chain(separate.iter().map(|f| {
+            SetFile {
+                name: f.name.clone(),
+                bytes: String::from_utf8_lossy(&f.bytes)
+                    .lines()
+                    .filter(|l| !l.contains("; #@!"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .into_bytes(),
+            }
+        }))
+        .collect();
+    let holes = |out: &ReadOutcome| {
+        let mut holes = Vec::new();
+        for c in &out.board.copper {
+            if let CopperItem::Via { at, drill, .. } = c {
+                holes.push((*at, Hole::Round { diameter: *drill }, true));
+            } else if let CopperItem::PolygonPad {
+                at,
+                hole: Some(hole),
+                plated,
+                shapes,
+                ..
+            } = c
+            {
+                if shapes.is_empty() {
+                    holes.push((*at, *hole, *plated));
+                }
+            }
+        }
+        holes.sort_by_key(|h| format!("{h:?}"));
+        holes
+    };
+    let baseline = read_set(entry, &original).unwrap();
+    let named = read_set(entry, &stripped).unwrap();
+    assert!(!holes(&baseline).is_empty());
+    assert!(holes(&baseline).iter().any(|h| h.2) && holes(&baseline).iter().any(|h| !h.2));
+    assert_eq!(holes(&named), holes(&baseline));
+    for (name, says) in [
+        ("k10-all-features-PTH.drl", "plated (-PTH)"),
+        ("k10-all-features-NPTH.drl", "unplated (-NPTH)"),
+    ] {
+        assert!(named.notes.iter().any(|n| n.message
+            == format!(
+                "{name}: the drill file does not say whether its holes are plated; its name says {says}"
+            )));
+    }
+    let listed = gerber::set_layers(&stripped).unwrap();
+    let row = |name: &str| listed.iter().find(|l| l.name == name).unwrap();
+    assert_eq!(
+        row("k10-all-features-PTH.drl").drawn_as,
+        board_model::DrawnAs::PlatedHoles
+    );
+    assert_eq!(
+        row("k10-all-features-NPTH.drl").drawn_as,
+        board_model::DrawnAs::UnplatedHoles
+    );
+    for name in ["k10-all-features-PTH.drl", "k10-all-features-NPTH.drl"] {
+        assert_eq!(row(name).role_source.as_deref(), Some("file name"));
+        assert_eq!(row(name).kind.as_deref(), Some("drill"));
+    }
+    // With their comments the files say their plating, so they are not listed.
+    assert!(gerber::set_layers(&original)
+        .unwrap()
+        .iter()
+        .all(|l| !l.name.ends_with(".drl")));
+}
+
+/// The text with every line end rewritten, whatever it had before.
+fn with_line_ends(bytes: &[u8], end: &str) -> Vec<u8> {
+    let text = String::from_utf8_lossy(bytes);
+    text.replace("\r\n", "\n").replace('\n', end).into_bytes()
+}
+
+#[test]
+fn a_set_reads_the_same_with_lf_and_with_crlf_line_ends() {
+    let with = |end: &str| -> Vec<SetFile> {
+        folder("kicad-all-features")
+            .into_iter()
+            .map(|f| SetFile {
+                bytes: with_line_ends(&f.bytes, end),
+                name: f.name,
+            })
+            .collect()
+    };
+    let lf = read_files("lf", "k10-all-features-job.gbrjob", with("\n"));
+    let crlf = read_files("crlf", "k10-all-features-job.gbrjob", with("\r\n"));
+    assert!(!lf.board.copper.is_empty());
+    assert_eq!(lf, crlf);
+}
+
+// Reader loss accounting (docs/reader-loss-audit.md, Gerber). The snippets are original
+// hand-written CC0 text; the sets are our CC0 fixtures.
+
+/// Words of the bookkeeping attributes and records that must never get a note.
+const BOOKKEEPING: [&str; 5] = [
+    "MD5",
+    "CreationDate",
+    "SameCoordinates",
+    "TF.Part",
+    "GenerationSoftware",
+];
+
+fn assert_no_bookkeeping_note(out: &ReadOutcome) {
+    for n in &out.notes {
+        for word in BOOKKEEPING {
+            assert!(!n.message.contains(word), "{word}: {}", n.message);
+        }
+    }
+}
+
+#[test]
+fn kicad_set_counts_nets_design_rules_and_materials_it_does_not_keep() {
+    let out = read("kicad-all-features", "k10-all-features-job.gbrjob");
+    // GND and SIG; the N/C marks are no net.
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "2 net name(s) on the copper layers"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "job file's 2 design rule entr"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "stack-up gives Material for its materials"
+    ));
+    assert!(!has_note(&out, Severity::Info, "marks the board"));
+    assert_no_bookkeeping_note(&out);
+}
+
+#[test]
+fn a_set_without_nets_or_job_rules_has_no_such_note() {
+    // Only N/C marks, and one design rule entry.
+    let out = read("kicad-oval-drills", "k10-oval-drills-job.gbrjob");
+    assert!(!has_note(&out, Severity::Info, "net name(s)"));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "job file's 1 design rule entr"
+    ));
+    assert_no_bookkeeping_note(&out);
+    // Altium writes no nets and has no job file here.
+    let out = read("altium-all-features", "all-features_Copper_Signal_Top.gbr");
+    assert!(!has_note(&out, Severity::Info, "net name(s)"));
+    assert!(!has_note(&out, Severity::Info, "design rule"));
+    assert!(!has_note(&out, Severity::Info, "marks the board"));
+    assert!(!has_note(&out, Severity::Info, "stack-up gives"));
+    assert_no_bookkeeping_note(&out);
+}
+
+fn with_more_nets(_name: &str, text: String) -> String {
+    text.replace("%TO.N,SIG*%", "%TO.N,SIG,X1,X2,GND,N/C,*%")
+}
+
+#[test]
+fn more_nets_are_counted_once_each() {
+    let out = edited(with_more_nets);
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "4 net name(s) on the copper layers"
+    ));
+}
+
+fn with_job_flags(name: &str, text: String) -> String {
+    if !name.ends_with(".gbrjob") {
+        return text;
+    }
+    let text = text.replace(
+        "\"Finish\": \"ENIG\"",
+        "\"Finish\": \"ENIG\", \"ImpedanceControlled\": true, \"EdgePlating\": true, \"Castellated\": false",
+    );
+    text.replace(
+        "\"Name\": \"Top Silk Screen\"",
+        "\"Name\": \"Top Silk Screen\", \"DielectricConstant\": 4.5, \"LossTangent\": null",
+    )
+}
+
+#[test]
+fn job_flags_and_material_properties_are_named() {
+    let out = edited(with_job_flags);
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "marks the board ImpedanceControlled, EdgePlating"
+    ));
+    assert!(!has_note(&out, Severity::Info, "Castellated"));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "stack-up gives Material, DielectricConstant for"
+    ));
+    assert!(!has_note(&out, Severity::Info, "LossTangent"));
+}
+
+fn with_bookkeeping(name: &str, text: String) -> String {
+    if !name.ends_with("-F_Cu.gtl") {
+        return text;
+    }
+    let extra = "%TF.MD5,00112233445566778899aabbccddeeff*%\n%TF.Part,Single*%\n\
+                 %TF.SameCoordinates,abc*%\nG04 a comment*\n";
+    text.replace("%TF.FileFunction", &format!("{extra}%TF.FileFunction"))
+}
+
+#[test]
+fn bookkeeping_attributes_and_comments_add_no_note() {
+    let plain = read("kicad-all-features", "k10-all-features-job.gbrjob");
+    let out = edited(with_bookkeeping);
+    assert_eq!(out.notes.len(), plain.notes.len(), "{:#?}", out.notes);
+    assert_no_bookkeeping_note(&out);
+}
+
+#[test]
+fn back_and_castellated_drills_are_read_as_holes_and_counted() {
+    let mut files = folder("kicad-oval-drills");
+    files.retain(|f| !f.name.ends_with(".drl"));
+    files.push(SetFile {
+        name: "special.drl".into(),
+        bytes: b"M48\n; #@! TF.FileFunction,MixedPlating,1,2\nMETRIC\n; #@! TA.AperFunction,Plated,PTH,BackDrill\nT1C0.9\n; #@! TA.AperFunction,Plated,PTH,CastellatedDrill\nT2C0.6\n; #@! TD\n%\nT1\nX110.0Y-110.0\nX112.0Y-110.0\nT2\nX120.0Y-110.0\nM30\n".to_vec(),
+    });
+    let out = read_files("special", "k10-oval-drills-job.gbrjob", files);
+    assert_eq!(pads(&out).len() + vias(&out).values().sum::<usize>(), 3);
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "special.drl: 2 back-drill hole(s)"
+    ));
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "special.drl: 1 castellated hole(s)"
+    ));
+}
+
+#[test]
+fn drill_bookkeeping_adds_no_note() {
+    let mut files = folder("kicad-oval-drills");
+    files.retain(|f| !f.name.ends_with(".drl"));
+    files.push(SetFile {
+        name: "plain.drl".into(),
+        bytes: b"M48\n; DRILL file made by a test\n; FORMAT={-:-/ absolute / metric / decimal}\n; #@! TF.CreationDate,2026-11-29T00:00:00+00:00\n; #@! TF.GenerationSoftware,Test,Test,1\n; #@! TF.FileFunction,Plated,1,2,PTH\nFMAT,2\nMETRIC\n; #@! TA.AperFunction,Plated,PTH,ComponentDrill\nT1F00S00C0.800\n%\nG90\nT1\nX110.0Y-110.0\nM30\n".to_vec(),
+    });
+    let out = read_files("plain", "k10-oval-drills-job.gbrjob", files);
+    assert!(
+        !out.notes
+            .iter()
+            .any(|n| n.message.contains("plain.drl")
+                && !n.message.starts_with("read the Gerber set")),
+        "{:#?}",
+        out.notes
+    );
+    assert_no_bookkeeping_note(&out);
+}
+
+#[test]
+fn via_protection_is_unknown_in_export() {
+    let board = read("k10-via-fill", "k10-via-fill-job.gbrjob").board;
+    let vias: Vec<_> = board
+        .copper
+        .iter()
+        .filter_map(|item| {
+            if let board_model::CopperItem::Via {
+                at,
+                drill,
+                protection,
+                ..
+            } = item
+            {
+                Some((at, drill, protection))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(vias.len(), 5);
+    for (x, y) in [
+        (110.0, -110.0),
+        (120.0, -110.0),
+        (130.0, -110.0),
+        (110.0, -120.0),
+        (120.0, -120.0),
+    ] {
+        let (_, drill, protection) = vias
+            .iter()
+            .find(|(at, ..)| (at.x - x).abs() < 0.001 && (at.y - y).abs() < 0.001)
+            .unwrap();
+        assert!((**drill - 0.3).abs() < 0.001);
+        assert_eq!(**protection, board_model::ViaProtection::default());
+    }
+}
+
+#[test]
+fn a_copper_region_carries_the_net_its_object_attribute_names() {
+    // The F.Cu file draws its zone as a region marked `%TO.N,GND*%`.
+    let out = read("kicad-all-features", "k10-all-features-job.gbrjob");
+    let nets: Vec<_> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Region { layer, net, .. } => {
+                Some((out.board.layers[*layer].name.as_str(), net.as_deref()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(nets.iter().any(|(_, net)| *net == Some("GND")), "{nets:?}");
+    // The fills with no `.N` of their own stay without a net.
+    assert!(nets
+        .iter()
+        .all(|(_, net)| matches!(net, None | Some("GND") | Some("SIG"))));
+}
+
+#[test]
+fn copper_draws_and_drills_keep_explicit_net_names() {
+    let out = read("kicad-all-features", "k10-all-features-job.gbrjob");
+    assert!(out
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::PolygonPad { net: Some(n), .. } if n == "GND")));
+    assert!(out
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Region { net: Some(n), .. } if n == "SIG")));
+    assert!(out
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "GND" || n == "SIG")));
 }

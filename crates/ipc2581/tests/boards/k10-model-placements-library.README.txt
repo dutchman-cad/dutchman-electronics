@@ -1,0 +1,31 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+F12: placements whose 3D models resolve. Our F11 board
+(crates/kicad-pcb/tests/boards/k10-model-placements.kicad_pcb) with one change: each of the four
+parts' model reference "box.step", which is not stored with the board, is replaced by
+"${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.step", a model in KiCad's own
+3D library, so that KiCad finds a body for every part. Offsets, scales and rotations are unchanged.
+The source board is sources/k10-model-placements-library.kicad_pcb in this folder.
+
+Source:   sources/k10-model-placements-library.kicad_pcb
+Source SHA-256: 97c5ca34e3c89601252b2982c1d6ac0baa412deb2173b73d6ef26d6e5b225efa
+Base:     ../../../kicad-pcb/tests/boards/k10-model-placements.kicad_pcb
+Base SHA-256: 3cb53241366d16d2e09976642ab24739478d502a14e72c6afbde407406506e4c
+Output:   k10-model-placements-library.xml (27453 bytes)
+Output SHA-256: 200f34b5bdc09230ef32062862484a1e0972bb1689d3ddd93a39a7b988bb3c35
+
+Program:  KiCad 10.0.8 (kicad-cli version reports 10.0.8), used as a program only, with
+          KiCad's 3D model library installed.
+Command:  kicad-cli pcb export ipc2581 --version C --units mm --precision 6 -o k10-model-placements-library.xml k10-model-placements-library.kicad_pcb
+Help:     the help text of that command is in README.txt in this folder.
+
+Written:  revision C; units MILLIMETER; precision 6; not compressed. Other options as for F11.
+
+The models resolve: a VRML export of the same source board
+(kicad-cli pcb export vrml -f -o out.wrl k10-model-placements-library.kicad_pcb) was 75367 bytes,
+against 50620 bytes for the base board, whose "box.step" does not resolve.
+
+Observation: apart from the names derived from the file name (StepRef, BomRef, Bom and
+BomHeader assembly) and the write time, this export is identical to the F11 export. It holds no
+3D body, model reference or part height. A footprint property such as "Height" appears only as a
+BOM Textual characteristic under its own name; we read no body from it.

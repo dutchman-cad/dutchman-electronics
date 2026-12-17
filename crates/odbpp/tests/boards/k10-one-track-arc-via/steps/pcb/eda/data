@@ -1,0 +1,28 @@
+# 2026-12-08T07:14:27
+HDR KiCad EDA 10.0.8
+UNITS=MM
+LYR b.cu drill_plated_f.cu-b.cu f.cu
+
+#
+#Feature attribute names
+#
+
+#
+#Feature attribute text strings
+#
+#NET 0
+NET $NONE$ 
+#NET 1
+NET GND 
+SNT VIA
+FID C 0 1
+FID H 1 0
+FID C 2 0
+SNT TRC
+FID C 0 0
+#NET 2
+NET SIG 
+SNT TRC
+FID C 2 1
+SNT TRC
+FID C 2 2

@@ -1,0 +1,10 @@
+H optimize n staggered n
+$1 GND
+#
+#Netlist points
+#
+1 0.30 110.0 -110.0 B e e staggered 0 0 0 v
+1 0.30 130.0 -110.0 B e e staggered 0 0 0 v
+1 0.30 110.0 -120.0 B e e staggered 0 0 0 v
+1 0.30 120.0 -120.0 T e s staggered 0 0 0 v
+1 0.30 120.0 -110.0 B e e staggered 0 0 0 v

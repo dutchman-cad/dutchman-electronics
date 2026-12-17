@@ -1,0 +1,22 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+An ODB++ export of our own CC0 test board crates/kicad-pcb/tests/boards/k10-one-track-arc-via.kicad_pcb,
+whose numbers are in that board's README (docs/odbpp/fixtures.md lists the numbers each
+export must reproduce).
+
+Source:   ../../../kicad-pcb/tests/boards/k10-one-track-arc-via.kicad_pcb
+Source SHA-256: 6360a686dbe6981c66354389f9b3614ea2265f4997eb60207d778c9feeb50d4b
+Output:   k10-one-track-arc-via/ (61 files, 6752 bytes, not counting fonts/standard)
+Output tree SHA-256: eb1756d6702215b59fa02a4b45aa9250724039038d9271e7fcb91a44a3e7fae3
+          (over each file's path, a zero byte, its bytes and a zero byte, in sorted path order)
+
+Program:  KiCad 10.0.8 (kicad-cli version reports 10.0.8), used as a program only.
+Command:  kicad-cli pcb export odb --precision 6 --units mm --compression none -o k10-one-track-arc-via k10-one-track-arc-via.kicad_pcb
+Help:     the help text of that command is in README.txt in this folder.
+
+Written:  misc/info gives ODB_VERSION_MAJOR=8, ODB_VERSION_MINOR=1, UNITS=MM, SAVE_APP=KiCad EDA 10.0.8,
+          and the write time; no paths, people or computer names appear in the export.
+Left out: fonts/standard, a 26058-byte stroke font table KiCad writes into every export
+          (identical in all of ours, SHA-256
+          6fa3c08f36eaddcec025cb1215857a9b187caa205a47438fb8d12b8366148bb7). We do not commit it;
+          the reader must not need it.

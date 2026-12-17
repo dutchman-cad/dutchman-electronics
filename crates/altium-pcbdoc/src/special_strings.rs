@@ -283,6 +283,9 @@ mod tests {
             kind,
             side: Some(Side::Top),
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         };
         Board {
             layers: vec![
@@ -300,6 +303,7 @@ mod tests {
                 models: Vec::new(),
                 comment: "10k".into(),
                 fitted: true,
+                height: None,
             }],
             texts,
             ..Board::default()

@@ -1,0 +1,830 @@
+use super::*;
+
+const INFO: &[u8] = b"JOB_NAME=job\nUNITS=MM\nODB_VERSION_MAJOR=8\nODB_VERSION_MINOR=1\nODB_SOURCE=Some EDA\nSAVE_APP=Some EDA 1\n";
+const MATRIX: &[u8] = b"STEP {\n    COL=1\n    NAME=PCB\n}\n\nLAYER {\n    ROW=2\n    CONTEXT=BOARD\n    TYPE=SIGNAL\n    NAME=B.CU\n    POLARITY=POSITIVE\n}\n\nLAYER {\n    ROW=1\n    CONTEXT=BOARD\n    TYPE=SIGNAL\n    NAME=A+B=C\n    POLARITY=POSITIVE\n}\n";
+
+fn invalid<T: std::fmt::Debug>(r: Result<T, ReadError>) -> String {
+    match r {
+        Err(ReadError::Invalid(why)) => why,
+        other => format!("not Invalid: {other:?}"),
+    }
+}
+
+#[test]
+fn info_gives_units_version_and_programs() -> Result<(), ReadError> {
+    let info = info::parse(INFO)?;
+    assert_eq!(info.units, Units::Mm);
+    assert_eq!(info.version, Some((8, 1)));
+    assert_eq!(info.job_name.as_deref(), Some("job"));
+    assert_eq!(info.source.as_deref(), Some("Some EDA"));
+    assert_eq!(info.save_app.as_deref(), Some("Some EDA 1"));
+    assert_eq!(info.unknown_keys, 0);
+    Ok(())
+}
+
+#[test]
+fn info_refuses_what_it_cannot_trust() {
+    assert!(invalid(info::parse(b"JOB_NAME=job\n")).contains("UNITS"));
+    assert!(invalid(info::parse(b"UNITS=MM\nUNITS=MM\n")).contains("twice"));
+    assert!(invalid(info::parse(b"UNITS=MM\nnot a pair\n")).contains("KEY=VALUE"));
+    assert!(invalid(info::parse(
+        b"UNITS=MM\nODB_VERSION_MAJOR=x\nODB_VERSION_MINOR=1\n"
+    ))
+    .contains("not a number"));
+    assert!(invalid(info::parse(b"UNITS=MM\n\xff\n")).contains("UTF-8"));
+    let long = format!("UNITS=MM\nJOB_NAME={}\n", "x".repeat(300));
+    assert!(invalid(info::parse(long.as_bytes())).contains("too long"));
+    let huge = format!("UNITS=MM\nJOB_NAME={}\n", "x".repeat(5000));
+    assert!(invalid(info::parse(huge.as_bytes())).contains("line longer"));
+    let many: String = (0..1001).map(|i| format!("K{i}=1\n")).collect();
+    assert!(invalid(info::parse(many.as_bytes())).contains("too many"));
+    assert!(matches!(
+        info::parse(&vec![b'a'; MAX_INFO_BYTES + 1]),
+        Err(ReadError::TooLarge { .. })
+    ));
+    assert!(matches!(
+        info::parse(b"UNITS=INCH\n"),
+        Err(ReadError::NotYet(_))
+    ));
+}
+
+#[test]
+fn info_without_a_version_still_reads() -> Result<(), ReadError> {
+    let info = info::parse(b"UNITS=MM\nEXTRA=1\n")?;
+    assert_eq!(info.version, None);
+    assert_eq!(info.unknown_keys, 1);
+    Ok(())
+}
+
+#[test]
+fn matrix_sorts_by_row_and_splits_names_at_the_first_equals() -> Result<(), ReadError> {
+    let m = matrix::parse(MATRIX)?;
+    assert_eq!(m.steps.len(), 1);
+    let names: Vec<&str> = m.layers.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["A+B=C", "B.CU"]);
+    assert_eq!(m.layers.first().map(|l| l.row), Some(1));
+    Ok(())
+}
+
+#[test]
+fn matrix_refuses_bad_structure() {
+    let step = "STEP {\nCOL=1\nNAME=PCB\n}\n";
+    let layer = |row: &str, name: &str| {
+        format!(
+            "LAYER {{\nROW={row}\nCONTEXT=BOARD\nTYPE=SIGNAL\nNAME={name}\nPOLARITY=POSITIVE\n}}\n"
+        )
+    };
+    let check = |text: String, wanted: &str| {
+        let why = invalid(matrix::parse(text.as_bytes()));
+        assert!(why.contains(wanted), "{why} should mention {wanted}");
+    };
+    check(String::new(), "no step");
+    check("STEP {\nCOL=1\n".into(), "not closed");
+    check("garbage\n".into(), "expected a block");
+    check("A {\nB {\n}\n}\n".into(), "KEY=VALUE");
+    check(format!("{step}{}", layer("0", "A")), "ROW");
+    check(format!("{step}{}", layer("x", "A")), "ROW");
+    check(
+        format!("{step}{}{}", layer("1", "A"), layer("1", "B")),
+        "row 1",
+    );
+    check(
+        format!("{step}{}{}", layer("1", "A"), layer("2", "A")),
+        "twice",
+    );
+    check("STEP {\nNAME=PCB\n}\n".into(), "COL");
+    check("STEP {\nCOL=1\nCOL=2\nNAME=P\n}\n".into(), "twice");
+    let keys: String = (0..65).map(|i| format!("K{i}=1\n")).collect();
+    check(format!("STEP {{\n{keys}}}\n"), "too many keys");
+    let steps: String = (0..257)
+        .map(|i| format!("STEP {{\nCOL=1\nNAME=S{i}\n}}\n"))
+        .collect();
+    check(steps, "too many steps");
+    let layers: String = (1..=4097)
+        .map(|i| layer(&i.to_string(), &format!("L{i}")))
+        .collect();
+    check(format!("{step}{layers}"), "too many layers");
+}
+
+#[test]
+fn matrix_counts_what_it_skips() -> Result<(), ReadError> {
+    let text = "STEP {\nCOL=1\nNAME=PCB\nEXTRA=1\n}\nOTHER {\nA=1\n}\n";
+    let m = matrix::parse(text.as_bytes())?;
+    assert_eq!((m.unknown_keys, m.unknown_blocks), (1, 1));
+    let job = read_job(INFO, text.as_bytes())?;
+    assert_eq!(job.matrix.unknown_keys, 1);
+    assert_eq!(job.matrix.unknown_blocks, 1);
+    Ok(())
+}
+
+#[test]
+fn roots_are_found_at_the_top_or_one_directory_down() {
+    let job = ["matrix/matrix", "misc/info", "steps/pcb/profile"];
+    assert_eq!(find_root(job), Ok(Some(String::new())));
+    let wrapped = ["job/matrix/matrix", "job/misc/info"];
+    assert_eq!(find_root(wrapped), Ok(Some("job/".into())));
+    assert_eq!(find_root(["matrix/matrix"]), Ok(None));
+    assert_eq!(find_root(["a/b/matrix/matrix", "a/b/misc/info"]), Ok(None));
+    assert_eq!(find_root(["/matrix/matrix", "/misc/info"]), Ok(None));
+    assert!(find_root([
+        "a/matrix/matrix",
+        "a/misc/info",
+        "b/matrix/matrix",
+        "b/misc/info"
+    ])
+    .is_err());
+    assert_eq!(find_root([]), Ok(None));
+}
+
+#[test]
+fn the_format_never_claims_a_single_file() {
+    assert_eq!(Odbpp.detect(b"matrix", None), Detection::No);
+    assert!(matches!(Odbpp.read(b""), Err(ReadError::NotYet(_))));
+}
+
+// ---- Outline and stack, from small hand-made trees -------------------------------------------
+
+use board_model::{Segment, Severity as Sev};
+
+struct MemTree(BTreeMap<String, Vec<u8>>);
+
+impl Tree for MemTree {
+    fn file(&self, path: &str, most: usize) -> Result<Option<Vec<u8>>, ReadError> {
+        match self.0.get(path) {
+            Some(b) if b.len() > most => Err(ReadError::TooLarge { bytes: b.len() }),
+            other => Ok(other.cloned()),
+        }
+    }
+    fn head(&self, path: &str, most: usize) -> Result<Option<Vec<u8>>, ReadError> {
+        Ok(self
+            .0
+            .get(path)
+            .map(|b| b.get(..most.min(b.len())).unwrap_or_default().to_vec()))
+    }
+}
+
+const STACK_MATRIX: &str = "STEP {\nCOL=1\nNAME=PCB\n}\n\
+LAYER {\nROW=1\nCONTEXT=BOARD\nTYPE=SOLDER_MASK\nNAME=F.MASK\nPOLARITY=POSITIVE\n}\n\
+LAYER {\nROW=2\nCONTEXT=BOARD\nTYPE=SIGNAL\nNAME=F.CU\nPOLARITY=POSITIVE\n}\n\
+LAYER {\nROW=3\nCONTEXT=BOARD\nTYPE=DIELECTRIC\nNAME=DIELECTRIC_1\nPOLARITY=POSITIVE\n}\n\
+LAYER {\nROW=4\nCONTEXT=BOARD\nTYPE=SIGNAL\nNAME=B.CU\nPOLARITY=POSITIVE\n}\n\
+LAYER {\nROW=5\nCONTEXT=BOARD\nTYPE=SOLDER_MASK\nNAME=B.MASK\nPOLARITY=POSITIVE\n}\n\
+LAYER {\nROW=6\nCONTEXT=MISC\nTYPE=DOCUMENT\nNAME=EDGE.CUTS\nPOLARITY=POSITIVE\n}\n";
+const SQUARE: &str =
+    "UNITS=MM\nF 1\nS P 0\nOB 0 0 I\nOS 0 0\nOS 10 0\nOS 10 10\nOS 0 10\nOS 0 0\nOE\nSE\n";
+const SQUARE_EDGES: &str = "UNITS=MM\nF 4\n$0 r100.0\nL 0 0 10 0 0 P 0\nL 10 0 10 10 0 P 0\nL 10 10 0 10 0 P 0\nL 0 10 0 0 0 P 0\n";
+
+fn tree(matrix: &str, profile: &str, edges: Option<&str>) -> (Job, MemTree) {
+    let mut files = BTreeMap::new();
+    files.insert("steps/pcb/profile".to_string(), profile.as_bytes().to_vec());
+    if let Some(e) = edges {
+        files.insert(
+            "steps/pcb/layers/edge.cuts/features".to_string(),
+            e.as_bytes().to_vec(),
+        );
+    }
+    for (layer, t) in [
+        ("f.mask", "0.010"),
+        ("f.cu", "0.0350"),
+        ("dielectric_1", "1.510"),
+        ("b.cu", "0.0350"),
+        ("b.mask", "0.010"),
+    ] {
+        files.insert(
+            format!("steps/pcb/layers/{layer}/attrlist"),
+            format!(".layer_dielectric={t}\n.material=x\n").into_bytes(),
+        );
+    }
+    let job = read_job(INFO, matrix.as_bytes()).expect("matrix");
+    (job, MemTree(files))
+}
+
+fn good() -> (Job, MemTree) {
+    tree(STACK_MATRIX, SQUARE, Some(SQUARE_EDGES))
+}
+
+fn read_err(job: &Job, t: &MemTree) -> String {
+    match job.read(t) {
+        Err(e) => e.to_string(),
+        Ok(_) => "read succeeded".into(),
+    }
+}
+
+fn notes_of(job: &Job, t: &MemTree) -> Vec<String> {
+    job.read(t)
+        .expect("reads")
+        .notes
+        .iter()
+        .map(|n| format!("{:?}: {}", n.severity, n.message))
+        .collect()
+}
+
+#[test]
+fn a_small_job_reads_its_outline_and_stack() {
+    let (job, t) = good();
+    let out = job.read(&t).expect("reads");
+    let b = &out.board;
+    assert_eq!(b.outline.outer.segments.len(), 4);
+    assert!((signed_area(&b.outline.outer) - 100.0).abs() < 1e-9);
+    assert!((b.thickness.unwrap_or(0.0) - 1.6).abs() < 1e-9);
+    let names: Vec<&str> = b.layers.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["F.CU", "B.CU", "EDGE.CUTS"]);
+    // The outline, two copper layers and two mask layers are drawn; nothing is lost silently.
+    let listing = job.layer_listing();
+    let drawn: Vec<String> = listing.iter().map(|l| l.drawn_as.name()).collect();
+    assert_eq!(
+        drawn.join(","),
+        "mask-top,copper-1,left-out,copper-2,mask-bottom,outline"
+    );
+    assert_eq!(
+        listing.get(1).and_then(|l| l.side),
+        Some(board_model::Side::Top)
+    );
+    assert_eq!(
+        listing.get(3).and_then(|l| l.side),
+        Some(board_model::Side::Bottom)
+    );
+}
+
+#[test]
+fn without_the_outline_layer_the_profile_polygon_is_used_and_says_so() {
+    let (job, t) = tree(STACK_MATRIX, SQUARE, None);
+    let notes = notes_of(&job, &t);
+    assert!(
+        notes.iter().any(|n| n.contains("no EDGE.CUTS layer")),
+        "{notes:?}"
+    );
+    let (job, t) = tree(
+        &STACK_MATRIX.replace("EDGE.CUTS", "OTHER"),
+        SQUARE,
+        Some(SQUARE_EDGES),
+    );
+    assert!(notes_of(&job, &t)
+        .iter()
+        .any(|n| n.contains("no EDGE.CUTS layer")));
+}
+
+#[test]
+fn edges_that_do_not_close_or_are_not_understood_are_counted() {
+    let open = SQUARE_EDGES.replace("L 0 10 0 0 0 P 0\n", "");
+    let (job, t) = tree(STACK_MATRIX, SQUARE, Some(&open));
+    let out = job.read(&t).expect("reads");
+    assert_eq!(out.board.outline.outer.segments.len(), 4);
+    let notes = notes_of(&job, &t);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("3 record(s)") && n.contains("not part of the outline")),
+        "{notes:?}"
+    );
+    assert!(
+        notes.iter().any(|n| n.contains("no exact edges")),
+        "{notes:?}"
+    );
+    // An arc whose direction flag is not the one we measured is left to the polygon.
+    let arc = format!("{SQUARE_EDGES}A 0 0 1 1 0 1 0 P 0 N\nX 1 2\n");
+    let (job, t) = tree(STACK_MATRIX, SQUARE, Some(&arc));
+    assert!(notes_of(&job, &t).iter().any(|n| n.contains("2 record(s)")));
+    // A circle that is in no cutout is counted too.
+    let circle = format!("{SQUARE_EDGES}$1 donut_r3100.0x2900.0\nP 5 5 1 P 0 8 0.0\n");
+    let (job, t) = tree(STACK_MATRIX, SQUARE, Some(&circle));
+    assert!(notes_of(&job, &t).iter().any(|n| n.contains("1 record(s)")));
+}
+
+#[test]
+fn a_hole_and_a_circle_become_cutouts_with_exact_circles() {
+    let profile =
+        "UNITS=MM\nF 1\nS P 0\nOB 0 0 I\nOS 0 0\nOS 10 0\nOS 10 10\nOS 0 10\nOS 0 0\nOE\n\
+                   OB 6.5 5 H\nOS 6.5 5\nOS 5 6.5\nOS 3.5 5\nOS 5 3.5\nOS 6.5 5\nOE\nSE\n";
+    let edges = format!("{SQUARE_EDGES}$1 donut_r3100.0x2900.0\nP 5 5 1 P 0 8 0.0\n");
+    let (job, t) = tree(STACK_MATRIX, profile, Some(&edges));
+    let out = job.read(&t).expect("reads");
+    let cut = out.board.outline.cutouts.first().expect("cutout");
+    assert!(
+        matches!(cut.segments.as_slice(), [Segment::Arc { radius, .. }] if (radius - 1.5).abs() < 1e-9)
+    );
+    assert!(signed_area(cut) < 0.0);
+}
+
+#[test]
+fn hostile_profiles_are_refused_not_crashed_on() {
+    let (job, t) = good();
+    let check = |job: &Job, t: &MemTree, wanted: &str| {
+        let why = read_err(job, t);
+        assert!(why.contains(wanted), "{why} should mention {wanted}");
+    };
+    for number in ["NaN", "inf", "1e9"] {
+        let mut t2 = MemTree(t.0.clone());
+        t2.0.insert(
+            "steps/pcb/profile".into(),
+            SQUARE
+                .replace("OS 10 10", &format!("OS {number} 10"))
+                .into_bytes(),
+        );
+        check(&job, &t2, "not two numbers");
+    }
+    for (bad_profile, wanted) in [
+        (SQUARE.replace("OS 0 0\nOE", "OS 1 1\nOE"), "not closed"),
+        (
+            SQUARE.replace("OB 0 0 I", "OB 0 0 X"),
+            "neither island nor hole",
+        ),
+        (SQUARE.replace("OB 0 0 I", "OB 0 0 H"), "no board contour"),
+        (SQUARE.replace("OE\n", ""), "out of place"),
+        (SQUARE.replace("SE\n", "OB 0 0 I\n"), "not closed"),
+        (SQUARE.replace("OB 0 0 I", "OS 0 0"), "outside a contour"),
+        (format!("{SQUARE}S P 0\nSE\n"), "several surfaces"),
+        (SQUARE.replace("S P 0", "S P 0\nS P 0"), "inside a surface"),
+        (SQUARE.replace("OE\n", "OE\nOC 1 2 3\n"), "not understood"),
+        (SQUARE.replace("UNITS=MM", "UNITS=INCH"), "INCH"),
+        (
+            SQUARE.replace("SE\n", "OB 1 1 I\nOS 1 1\nOS 2 1\nOS 2 2\nOS 1 1\nOE\nSE\n"),
+            "several board contours",
+        ),
+        (format!("{SQUARE}{}", "x".repeat(5000)), "line longer"),
+        (String::new(), "no board contour"),
+    ] {
+        let mut t2 = MemTree(t.0.clone());
+        t2.0.insert("steps/pcb/profile".into(), bad_profile.into_bytes());
+        check(&job, &t2, wanted);
+    }
+    let mut t2 = MemTree(t.0.clone());
+    t2.0.insert("steps/pcb/profile".into(), vec![0xff, 0xfe]);
+    check(&job, &t2, "UTF-8");
+    t2.0.insert(
+        "steps/pcb/profile".into(),
+        vec![b'#'; MAX_FEATURE_BYTES + 1],
+    );
+    assert!(matches!(job.read(&t2), Err(ReadError::TooLarge { .. })));
+    t2.0.remove("steps/pcb/profile");
+    check(&job, &t2, "no steps/pcb/profile");
+}
+
+#[test]
+fn profile_and_edge_counts_are_bounded() {
+    let (job, t) = good();
+    let contours: String = (0..10_001)
+        .map(|_| "OB 0 0 H\nOS 0 0\nOS 1 0\nOS 1 1\nOS 0 0\nOE\n")
+        .collect();
+    let profile = SQUARE.replace("SE\n", &format!("{contours}SE\n"));
+    let mut t2 = MemTree(t.0.clone());
+    t2.0.insert("steps/pcb/profile".into(), profile.into_bytes());
+    assert!(read_err(&job, &t2).contains("too many contours"));
+    let points: String = (0..1_000_001).map(|_| "OS 0 0\n").collect();
+    let profile = SQUARE.replace("OS 0 0\nOE", &format!("{points}OS 0 0\nOE"));
+    t2.0.insert("steps/pcb/profile".into(), profile.into_bytes());
+    assert!(read_err(&job, &t2).contains("too many points"));
+    let mut t3 = MemTree(t.0.clone());
+    let edges: String = (0..10_001).map(|_| "L 0 0 1 1 0 P 0\n").collect();
+    t3.0.insert(
+        "steps/pcb/layers/edge.cuts/features".into(),
+        edges.into_bytes(),
+    );
+    assert!(read_err(&job, &t3).contains("too many records"));
+    let symbols: String = (0..4097).map(|i| format!("${i} r1\n")).collect();
+    t3.0.insert(
+        "steps/pcb/layers/edge.cuts/features".into(),
+        symbols.into_bytes(),
+    );
+    assert!(read_err(&job, &t3).contains("too many symbols"));
+    t3.0.insert(
+        "steps/pcb/layers/edge.cuts/features".into(),
+        b"UNITS=INCH\n".to_vec(),
+    );
+    assert!(matches!(job.read(&t3), Err(ReadError::NotYet(_))));
+}
+
+#[test]
+fn a_stack_that_cannot_be_read_gets_the_default_with_a_warning() {
+    let (job, t) = good();
+    let ok = job.read(&t).expect("reads");
+    assert!(!ok.notes.iter().any(|n| n.message.contains("no stack-up")));
+    assert_eq!(ok.board.stack.map(|s| s.mask), Some([0.01; 2]));
+    for (path, content, why) in [
+        (
+            "steps/pcb/layers/dielectric_1/attrlist",
+            None,
+            "no attrlist",
+        ),
+        (
+            "steps/pcb/layers/dielectric_1/attrlist",
+            Some(".material=x\n"),
+            "no .layer_dielectric",
+        ),
+        (
+            "steps/pcb/layers/f.cu/attrlist",
+            Some(".layer_dielectric=-1\n"),
+            "0 to 100",
+        ),
+        (
+            "steps/pcb/layers/f.cu/attrlist",
+            Some(".layer_dielectric=NaN\n"),
+            "0 to 100",
+        ),
+        (
+            "steps/pcb/layers/f.cu/attrlist",
+            Some(".layer_dielectric=1000\n"),
+            "0 to 100",
+        ),
+        (
+            "steps/pcb/layers/f.cu/attrlist",
+            Some(".layer_dielectric=1\n.layer_dielectric=2\n"),
+            "twice",
+        ),
+    ] {
+        let mut t2 = MemTree(t.0.clone());
+        match content {
+            Some(c) => t2.0.insert(path.into(), c.as_bytes().to_vec()),
+            None => t2.0.remove(path),
+        };
+        let out = job.read(&t2).expect("still reads");
+        assert_eq!(out.board.thickness, Some(1.6));
+        let note = out
+            .notes
+            .iter()
+            .find(|n| n.message.contains("no stack-up"))
+            .map(|n| (n.severity, n.message.clone()));
+        let note = note.expect("a warning");
+        assert_eq!(note.0, Sev::Warning);
+        assert!(note.1.contains(why), "{} should mention {why}", note.1);
+        assert_eq!(out.board.layers.len(), 3);
+    }
+    // One signal layer is no stack either.
+    let one = STACK_MATRIX.replace("TYPE=SIGNAL\nNAME=B.CU", "TYPE=DOCUMENT\nNAME=B.CU");
+    let (job, t) = tree(&one, SQUARE, Some(SQUARE_EDGES));
+    let out = job.read(&t).expect("reads");
+    assert!(out.notes.iter().any(|n| n.message.contains("no stack-up")));
+}
+
+#[test]
+fn names_that_could_not_be_folders_are_never_opened() {
+    for name in ["../x", "a/b", "a\\b", ".."] {
+        let matrix = STACK_MATRIX.replace("DIELECTRIC_1", name);
+        let (job, t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
+        let out = job.read(&t).expect("reads");
+        assert!(
+            out.notes.iter().any(|n| n.message.contains("no stack-up")),
+            "{name}"
+        );
+    }
+    let matrix = STACK_MATRIX.replace("NAME=PCB", "NAME=../x");
+    let (job, t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
+    assert!(read_err(&job, &t).contains("folder name"));
+}
+
+#[test]
+fn layers_with_content_are_counted_in_notes() {
+    let matrix = format!(
+        "{STACK_MATRIX}LAYER {{\nROW=7\nCONTEXT=BOARD\nTYPE=SOLDER_PASTE\nNAME=F.PASTE\nPOLARITY=POSITIVE\n}}\n\
+LAYER {{\nROW=8\nCONTEXT=BOARD\nTYPE=DOCUMENT\nNAME=F.DOC\nPOLARITY=POSITIVE\n}}\n"
+    );
+    let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
+    t.0.insert(
+        "steps/pcb/layers/f.paste/features".into(),
+        b"UNITS=MM\n#\nF 2\n$0 r500.0\nP 1 1 0 P 0 8 0.0\nL 0 0 1 1 0 P 0\n".to_vec(),
+    );
+    t.0.insert(
+        "steps/pcb/layers/f.mask/features".into(),
+        b"UNITS=MM\n#\nF 3\n#\nL 0 0 1 1 0 P 0\n".to_vec(),
+    );
+    t.0.insert(
+        "steps/pcb/layers/f.cu/features".into(),
+        b"UNITS=MM\nF 0\n".to_vec(),
+    );
+    t.0.insert("steps/pcb/eda/data".into(), b"x".to_vec());
+    let notes = notes_of(&job, &t);
+    // The mask is read now: its one line is counted by the mask step, not by the declared count.
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with("Dropped: ODB++: 1 solder mask record(s) are not read")),
+        "{notes:?}"
+    );
+    // Paste is read: only the line, which is not an opening, is left out.
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with("Dropped: ODB++: 1 solder paste record(s) are not read")),
+        "{notes:?}"
+    );
+    assert!(!notes.iter().any(|n| n.contains("solder paste feature(s)")));
+    assert!(!notes
+        .iter()
+        .any(|n| n.contains("components are not read yet")));
+    assert!(notes.iter().any(|n| n.contains("declare no feature count")));
+    assert!(!notes.iter().any(|n| n.contains("copper feature")));
+}
+
+// ---- Copper, from small hand-made features files --------------------------------------------
+
+use board_model::{CopperItem, PadShape};
+
+const SYMBOLS: &str =
+    "UNITS=MM\n#\nF 6\n$0 r500.0\n$1 rect900.0x950.0\n$2 oval2000.0x1400.0\n$3 r1800.0\n\
+@0 .pad_usage\n@1 .smd\n";
+
+fn copper_job(front: &str) -> (Job, MemTree) {
+    let (job, mut t) = good();
+    t.0.insert(
+        "steps/pcb/layers/f.cu/features".into(),
+        front.as_bytes().to_vec(),
+    );
+    (job, t)
+}
+
+fn copper_of(front: &str) -> Vec<CopperItem> {
+    let (job, t) = copper_job(front);
+    job.read(&t).expect("reads").board.copper
+}
+
+fn copper_err(front: &str) -> String {
+    let (job, t) = copper_job(front);
+    read_err(&job, &t)
+}
+
+#[test]
+fn copper_records_become_tracks_arcs_pads_and_regions() {
+    let text = format!(
+        "{SYMBOLS}L 1 2 3 4 0 P 0\nA 0 5 5 0 0 0 0 P 0 Y\n\
+P 10 -10 1 P 0 8 0.0 ;0=0,1\nP 11 -10 1 P 0 9 90.0 ;0=0,1\nP 12 -10 1 P 0 8 270.0 ;0=0\n\
+P 13 -10 2 P 0 8 180.0 ;0=0\nP 14 -10 3 P 0 8 33.0 ;0=0\n\
+S P 0\nOB 0 0 I\nOS 0 0\nOS 10 0\nOS 10 10\nOS 0 10\nOS 0 0\nOE\n\
+OB 2 2 H\nOS 2 2\nOS 4 2\nOS 4 4\nOS 2 4\nOS 2 2\nOE\nSE\n"
+    );
+    let copper = copper_of(&text);
+    assert_eq!(copper.len(), 8);
+    assert!(
+        matches!(&copper[0], CopperItem::Track { width, net: None, .. } if (*width - 0.5).abs() < 1e-9)
+    );
+    assert!(
+        matches!(&copper[1], CopperItem::TrackArc { radius, start_deg, end_deg, .. }
+        if (*radius - 5.0).abs() < 1e-9 && start_deg.abs() < 1e-9 && (end_deg - 90.0).abs() < 1e-9)
+    );
+    let turns: Vec<f64> = copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Pad { rotation_deg, .. } => Some(*rotation_deg),
+            _ => None,
+        })
+        .collect();
+    // 8 is clockwise (270 is a quarter turn counter-clockwise), 9 is as written; a round pad
+    // has no turn.
+    assert_eq!(turns, [0.0, 90.0, 90.0, 180.0, 0.0]);
+    assert!(
+        matches!(&copper[5], CopperItem::Pad { shape: PadShape::Oval, size_x, size_y, .. }
+        if (*size_x - 2.0).abs() < 1e-9 && (*size_y - 1.4).abs() < 1e-9)
+    );
+    let CopperItem::Region { contour, holes, .. } = &copper[7] else {
+        panic!("no region");
+    };
+    assert_eq!((contour.segments.len(), holes.len()), (4, 1));
+    assert!((signed_area(contour).abs() - 100.0).abs() < 1e-9);
+    assert!(holes
+        .iter()
+        .all(|h| (signed_area(h).abs() - 4.0).abs() < 1e-9));
+}
+
+#[test]
+fn copper_that_is_not_understood_is_counted_never_guessed() {
+    let (job, t) = copper_job(&format!(
+        "{SYMBOLS}$4 donut_r3100.0x2900.0\n$5 rect1.0x2.0xr0.5\n\
+L 1 2 3 4 1 P 0\nL 1 2 3 4 4 P 0\nL 1 2 3 4 0 N 0\nL 1 2 x 4 0 P 0\n\
+A 5 0 0 5 0 0 0 P 0 N\nA 5 0 0 6 0 0 0 P 0 Y\n\
+P 1 1 4 P 0 8 0.0\nP 1 1 3 N 0 8 0.0\nP 1 1 1 P 0 8 45.0\nP 1 1 1 P 0 7 0.0\n\
+P 1 1 3 P 0 8 0.0 ;0=2\nP 1 1 9 P 0 8 0.0\nT 1 1 x\n\
+S N 0\nOB 0 0 I\nOS 0 0\nOS 1 0\nOS 1 1\nOS 0 0\nOE\nSE\n\
+S P 0\nOB 0 0 I\nOS 0 0\nOC 1 0 0 1\nOE\nSE\n"
+    ));
+    let out = job.read(&t).expect("reads");
+    assert!(out.board.copper.is_empty());
+    let notes: Vec<String> = out.notes.iter().map(|n| n.message.clone()).collect();
+    let find = |what: &str| notes.iter().find(|n| n.contains(what)).cloned();
+    assert!(
+        find("negative polarity").is_some_and(|n| n.contains("3 copper record(s)")),
+        "{notes:?}"
+    );
+    // One of the symbol records names an index the table lacks, one a rect with a corner radius,
+    // one a donut; all are named.
+    let symbol = find("symbol that is not understood").expect("symbol note");
+    assert!(
+        symbol.contains("donut_r3100.0x2900.0") && symbol.contains("rect1.0x2.0xr0.5"),
+        "{symbol}"
+    );
+    assert!(
+        find("not `Y`").is_some_and(|n| n.contains("2 copper")),
+        "{notes:?}"
+    );
+    assert!(find("not a multiple of 90").is_some_and(|n| n.contains("1 copper")));
+    assert!(find("other than 8 and 9").is_some());
+    assert!(find("usage other than").is_some());
+    assert!(find("numbers that could not").is_some());
+    assert!(find("record that is not understood").is_some());
+    assert!(find("open, has an arc").is_some_and(|n| n.contains("1 copper")));
+}
+
+#[test]
+fn via_pads_are_counted_not_drawn_without_drills() {
+    let (job, t) = copper_job(&format!(
+        "{SYMBOLS}P 1 1 3 P 0 8 0.0 ;0=1\nP 2 1 3 P 0 8 0.0 ;0=1,1=0\nP 3 1 3 P 0 8 0.0 ;0=0\n"
+    ));
+    let out = job.read(&t).expect("reads");
+    assert_eq!(out.board.copper.len(), 1);
+    let counts = out
+        .board
+        .layers
+        .first()
+        .and_then(|l| l.counts)
+        .expect("counts");
+    assert_eq!((counts.vias, counts.pads), (2, 1));
+    assert!(out.notes.iter().any(|n| n.message.contains("2 via pad(s)")));
+}
+
+#[test]
+fn net_names_follow_the_feature_position() {
+    let (job, mut t) = copper_job(&format!(
+        "{SYMBOLS}P 1 1 3 P 0 8 0.0 ;0=0\nL 1 2 3 4 0 P 0\nL 1 2 3 4 0 P 0\n"
+    ));
+    t.0.insert(
+        "steps/pcb/eda/data".into(),
+        b"HDR x\nUNITS=MM\nLYR b.cu drill f.cu\n#NET 0\nNET $NONE$ \nSNT TRC\nFID C 2 2\n\
+#NET 1\nNET SIG \nSNT TRC\nFID C 2 0\nFID C 2 1\nFID C 0 1\nFID H 1 0\nNET GND \nSNT TRC\nFID C 0 0\n"
+            .to_vec(),
+    );
+    let out = job.read(&t).expect("reads");
+    let nets: Vec<Option<String>> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Track { net, .. } => Some(net.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(nets, [Some("SIG".to_string()), None]);
+    assert!(out
+        .board
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Pad { net: Some(n), .. } if n == "SIG")));
+    // Part ownership now uses eda/data too; malformed text is refused.
+    t.0.insert("steps/pcb/eda/data".into(), vec![b'x'; 5000]);
+    assert!(job.read(&t).is_err());
+}
+
+#[test]
+fn hostile_copper_is_refused_not_crashed_on() {
+    assert!(copper_err("UNITS=INCH\nF 0\n").contains("INCH"));
+    assert!(copper_err("UNITS=MM\nS P 0\nOB 0 0 I\n").contains("not closed"));
+    assert!(copper_err("UNITS=MM\nS P 0\nOB 0 0 I\nOB 1 1 I\n").contains("misplaced"));
+    assert!(copper_err("UNITS=MM\nS P 0\nS P 0\n").contains("not closed"));
+    let long = format!("UNITS=MM\nL {}\n", "1 ".repeat(3000));
+    assert!(copper_err(&long).contains("line longer"));
+    let symbols: String = (0..4097).map(|i| format!("${i} r1.0\n")).collect();
+    assert!(copper_err(&format!("UNITS=MM\n{symbols}")).contains("too many symbols"));
+    let records = "L 0 0 1 1 0 P 0\n".repeat(1_000_001);
+    assert!(copper_err(&format!("UNITS=MM\n$0 r1.0\n{records}")).contains("too many records"));
+    let points = "OS 1 1\n".repeat(1_000_001);
+    assert!(
+        copper_err(&format!("UNITS=MM\nS P 0\nOB 0 0 I\n{points}OE\nSE\n"))
+            .contains("too many surface points")
+    );
+    let contours = "OB 0 0 I\nOE\n".repeat(10_001);
+    assert!(copper_err(&format!("UNITS=MM\nS P 0\n{contours}SE\n")).contains("too many contours"));
+    assert!(matches!(
+        {
+            let (job, mut t) = good();
+            t.0.insert(
+                "steps/pcb/layers/f.cu/features".into(),
+                vec![b'#'; MAX_FEATURE_BYTES + 1],
+            );
+            job.read(&t)
+        },
+        Err(ReadError::TooLarge { .. })
+    ));
+    // Numbers that are not finite or are huge are counted, not read.
+    let (job, t) = copper_job(&format!(
+        "{SYMBOLS}L 1 NaN 3 4 0 P 0\nL 1e300 2 3 4 0 P 0\nP inf 1 3 P 0 8 0.0\n"
+    ));
+    let out = job.read(&t).expect("reads");
+    assert!(out.board.copper.is_empty());
+    assert!(out.notes.iter().any(|n| n
+        .message
+        .contains("3 copper record(s) are not read: numbers")));
+    // Symbols of zero, negative or absurd size mean nothing.
+    for name in [
+        "r0", "r-5", "r1e9", "rect0x5", "oval5x", "r", "rectx", "oval5",
+    ] {
+        assert_eq!(symbol_of(name), None, "{name}");
+    }
+}
+
+fn symbol_of(name: &str) -> Option<()> {
+    let (job, t) = copper_job(&format!(
+        "UNITS=MM\n$0 {name}\nP 1 1 0 P 0 8 0.0\nL 1 1 2 2 0 P 0\n"
+    ));
+    let out = job.read(&t).expect("reads");
+    (!out.board.copper.is_empty()).then_some(())
+}
+
+#[test]
+fn hostile_drill_features_are_refused() {
+    let matrix = format!("{STACK_MATRIX}LAYER {{\nROW=7\nCONTEXT=BOARD\nTYPE=DRILL\nNAME=DRILLS\nPOLARITY=POSITIVE\nSTART_NAME=F.CU\nEND_NAME=B.CU\n}}\n");
+    let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
+    t.0.insert(
+        "steps/pcb/layers/drills/tools".into(),
+        b"UNITS=MM\nTOOLS {\nTYPE=VIA\nFINISH_SIZE=0.4\nDRILL_SIZE=0.4\n}\n".to_vec(),
+    );
+    for text in [
+        "UNITS=INCH".to_string(),
+        "F 100001".to_string(),
+        "x".repeat(4097),
+        "$0 r400\nP NaN 0 0 P 0 8 0.0".to_string(),
+        "$0 r400\nP 0 inf 0 P 0 8 0.0".to_string(),
+        "$0 r400\n$0 r400".to_string(),
+    ] {
+        t.0.insert("steps/pcb/layers/drills/features".into(), text.into_bytes());
+        assert!(job.read(&t).is_err());
+    }
+}
+
+#[test]
+fn drill_hits_join_the_copper_pads_at_their_centers() {
+    let matrix = format!("{STACK_MATRIX}LAYER {{\nROW=7\nCONTEXT=BOARD\nTYPE=DRILL\nNAME=DRILLS\nPOLARITY=POSITIVE\nSTART_NAME=F.CU\nEND_NAME=B.CU\n}}\n");
+    let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
+    t.0.insert(
+        "steps/pcb/layers/f.cu/features".into(),
+        format!(
+            "{SYMBOLS}P 5 5 0 P 0 8 0.0 ;0=1\nP 20 20 0 P 0 8 0.0 ;0=1\nP 7 5 3 P 0 8 0.0 ;0=0\n"
+        )
+        .into_bytes(),
+    );
+    t.0.insert(
+        "steps/pcb/layers/drills/tools".into(),
+        b"UNITS=MM\nTOOLS {\nTYPE=VIA\nFINISH_SIZE=0.4\nDRILL_SIZE=0.4\n}\n\
+TOOLS {\nTYPE=PLATED\nFINISH_SIZE=1.0\nDRILL_SIZE=1.0\n}\n\
+TOOLS {\nTYPE=NON_PLATED\nFINISH_SIZE=2.0\nDRILL_SIZE=2.0\n}\n"
+            .to_vec(),
+    );
+    t.0.insert(
+        "steps/pcb/layers/drills/features".into(),
+        b"UNITS=MM\n$0 r400.0\n$1 r1000.0\n$2 r2000.0\nP 5 5 0 P 0 8 0.0\nP 7 5 1 P 0 8 0.0\n\
+P 12 5 2 P 0 8 0.0\nP 15 5 0 P 0 8 0.0\n"
+            .to_vec(),
+    );
+    let out = job.read(&t).expect("reads");
+    let near = |a: f64, b: f64| (a - b).abs() < 0.001;
+    let vias: Vec<(f64, f64, f64)> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via {
+                at,
+                diameter,
+                drill,
+                ..
+            } => Some((at.x, *diameter, *drill)),
+            _ => None,
+        })
+        .collect();
+    // The via at 5 takes the 0.5 ring of its pad; the one at 15 has none and keeps its drill.
+    assert_eq!(vias.len(), 2);
+    assert!(vias
+        .iter()
+        .any(|v| near(v.0, 5.0) && near(v.1, 0.5) && near(v.2, 0.4)));
+    assert!(vias
+        .iter()
+        .any(|v| near(v.0, 15.0) && near(v.1, 0.4) && near(v.2, 0.4)));
+    let holes: Vec<(f64, f64, f64, bool)> = out
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Pad {
+                at,
+                size_x,
+                hole: Some(board_model::Hole::Round { diameter }),
+                plated,
+                ..
+            } => Some((at.x, *size_x, *diameter, *plated)),
+            _ => None,
+        })
+        .collect();
+    // The 1.8 mm pad gets the 1.0 hole, plated; the 2.0 hole has no pad and is one of its own size.
+    assert_eq!(holes.len(), 2, "{holes:?}");
+    assert!(holes
+        .iter()
+        .any(|h| near(h.0, 7.0) && near(h.1, 1.8) && near(h.2, 1.0) && h.3));
+    assert!(holes
+        .iter()
+        .any(|h| near(h.0, 12.0) && near(h.1, 2.0) && near(h.2, 2.0) && !h.3));
+    let notes: Vec<String> = out.notes.iter().map(|n| n.message.clone()).collect();
+    assert!(
+        notes.iter().any(|n| n.contains("1 via pad(s)")),
+        "{notes:?}"
+    );
+    assert!(
+        notes.iter().any(|n| n.contains("1 via drill hit(s)")),
+        "{notes:?}"
+    );
+}

@@ -354,7 +354,7 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     // [`DEFAULT_INK_STEPS`]. The others run on the glyphs' widths times a fitted factor per kind
     // of character ([`Tightness`]), each glyph starting at its own pen position.
     let grid = (which == StrokeFont::Default).then(|| DEFAULT_GRID * text.height / scale);
-    // Frame texts wrap in the stored frame width (#242).
+    // Altium frame layout (#242), independently of ordinary text box gaps.
     let frame = text.wrap_width.is_some() && !kicad;
     // (A TrueType text drawn in strokes keeps the glyphs' own widths: nothing was measured for it.)
     let tightness = match (&text.font, which) {
@@ -393,7 +393,30 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
             width * tightness.map_or(1.0, |t| t.of(c))
         }
     };
-    // Frame widths are the stored widths; do not subtract the ordinary text box gaps.
+    // Default's nominal ink reaches four grid steps, even where the substitute
+    // Hershey shape (notably E) is narrower. Our three CC0 frame boards measure
+    // this grid; no runtime widening rule is established for other fonts.
+    let mut frame_extension = 0.0_f64;
+    if frame && which == StrokeFont::Default {
+        if let (Some(stored), Some(grid)) = (text.wrap_width, grid) {
+            let input: String = text.content.chars().take(MAX_CHARS).collect();
+            for word in input.split_whitespace() {
+                let (mut advance, mut right) = (0.0_f64, 0.0_f64);
+                for c in word.chars() {
+                    let glyph = glyph_for(c).unwrap_or(question);
+                    let ink_steps = if default_narrow(c, glyph) {
+                        2.0
+                    } else {
+                        DEFAULT_INK_STEPS
+                    };
+                    right = advance + ink_steps * grid;
+                    advance += glyph_advance(c, glyph, glyph.right - glyph.left);
+                }
+                frame_extension = frame_extension.max(right * scale + 2.0 * pen - stored);
+            }
+        }
+    }
+    // Keep the stored left edge: only the right edge of the layout frame moves.
     let side_gap = if frame || kicad || text.anchor == board_model::TextAnchor::default() {
         0.0
     } else {
@@ -402,7 +425,7 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     let chars = wrapped_chars(
         text,
         text.wrap_width
-            .map(|w| (w - 2.0 * side_gap).max(f64::MIN_POSITIVE)),
+            .map(|w| (w + frame_extension - 2.0 * side_gap).max(f64::MIN_POSITIVE)),
         |c| {
             let glyph = glyph_for(c).unwrap_or(question);
             let width = (glyph.right - glyph.left)
@@ -444,7 +467,10 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
     // First lay the glyphs out from the left end of each line's baseline, noting each line's
     // advance width; then shift every line by its anchor.
     let line_units = if frame {
-        1.55961 * cap
+        // Measured at heights 1 and 1.5 with a 0.15 mm pen: 1.1996 mm per mm of
+        // height plus 0.36 mm, written as 2.4 pens. How it varies with the pen is
+        // measured by the third CC0 frame board at 0.25 mm.
+        (1.1996 * text.height + 2.4 * pen) / scale
     } else {
         text.line_pitch
             .map_or(LINE_UNITS / CAP_UNITS * cap, |p| p * cap)
@@ -536,7 +562,9 @@ pub(super) fn draw(text: &Text) -> Option<Drawn> {
                 .filter(|(l, r)| l.is_finite() && r.is_finite())
             {
                 let share = horizontal_share(text.anchor.horizontal);
-                shift = left + share * (right - left) - (1.0 - 2.0 * share) * pen / scale;
+                shift = left + share * (right - left)
+                    - (1.0 - 2.0 * share) * pen / scale
+                    - share * frame_extension / scale;
             }
         }
         if kicad {
@@ -1189,7 +1217,7 @@ pub(super) fn outline_face(
     // Frame justification follows each line's ink, including its bearing, rather
     // than its advance cell. Bottom placement uses the last line's actual ink.
     let mut line_ink = vec![(f64::INFINITY, f64::NEG_INFINITY); widths.len()];
-    let mut bottom = f64::INFINITY;
+    let mut line_top = vec![f64::NEG_INFINITY; widths.len()];
     let mut line_bottom = vec![f64::INFINITY; widths.len()];
     for &(gid, x, row) in &placed {
         if let Some(b) = ink(gid) {
@@ -1197,14 +1225,34 @@ pub(super) fn outline_face(
                 edges.0 = edges.0.min(x + f64::from(b.x_min));
                 edges.1 = edges.1.max(x + f64::from(b.x_max));
             }
-            bottom = bottom.min(f64::from(b.y_min) * scale + (line - row) * line_step);
+            if let Some(y) = line_top.get_mut(row as usize) {
+                *y = y.max(f64::from(b.y_max));
+            }
             if let Some(y) = line_bottom.get_mut(row as usize) {
                 *y = y.min(f64::from(b.y_min));
             }
         }
     }
-    if frame && bottom.is_finite() && text.anchor.vertical == VerticalAnchor::Bottom {
-        rise = below_first;
+    if frame {
+        // Normalize each line to its ink bottom, then anchor the complete ink box.
+        // The second CC0 frame board measures both center and top placement.
+        let mut bottom = f64::INFINITY;
+        let mut top = f64::NEG_INFINITY;
+        for (row, (&lo, &hi)) in line_bottom.iter().zip(&line_top).enumerate() {
+            if lo.is_finite() && hi.is_finite() {
+                let y = -(row as f64) * line_step;
+                bottom = bottom.min(y);
+                top = top.max(y + (hi - lo) * scale);
+            }
+        }
+        if bottom.is_finite() && top.is_finite() {
+            rise = match text.anchor.vertical {
+                VerticalAnchor::Baseline => 0.0,
+                VerticalAnchor::Bottom => -bottom,
+                VerticalAnchor::Center => -(bottom + top) / 2.0,
+                VerticalAnchor::Top => -top,
+            };
+        }
     }
     let (sin, cos) = text.rotation_deg.to_radians().sin_cos();
     let mirror = if text.mirrored { -1.0 } else { 1.0 };
@@ -1498,7 +1546,24 @@ mod tests {
                         t.wrap_width = Some(1.0);
                         let actual = draw(&t).unwrap();
                         t.wrap_width = Some(100.0);
-                        assert_eq!(actual.strokes, draw(&t).unwrap().strokes);
+                        let expected = draw(&t).unwrap();
+                        let extension = if font == StrokeFont::Default {
+                            (34.0 * DEFAULT_GRID * t.height + 0.4 - 1.0)
+                                * horizontal_share(horizontal)
+                        } else {
+                            0.0
+                        };
+                        let (sin, cos) = rotation.to_radians().sin_cos();
+                        let dx = extension * if mirrored { -1.0 } else { 1.0 };
+                        for (a, b) in actual
+                            .strokes
+                            .iter()
+                            .flatten()
+                            .zip(expected.strokes.iter().flatten())
+                        {
+                            assert!((a.x - b.x - dx * cos).abs() < 1e-9);
+                            assert!((a.y - b.y - dx * sin).abs() < 1e-9);
+                        }
                     }
                 }
             }

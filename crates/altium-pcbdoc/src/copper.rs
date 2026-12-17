@@ -93,8 +93,7 @@
 //!   chamfered or custom pad) carries it in the hole, as the board model asks (the pads there are
 //!   not turned, and no board has such a hole on a turned or bottom-side pad yet). A slot stored
 //!   shorter than it is wide is read as the same slot turned 90 degrees, with a note. A plane
-//!   keeps clear of such a hole as of a round hole of its bounding diameter (no board has one
-//!   through a plane yet), and an Info note names each pad it does that for.
+//!   keeps clear of such a hole in the hole's own shape (see `planes.rs`).
 //! - Chamfered and custom pads (`pad-shapes-custom`): pad 2 (a rectangle with its two upper
 //!   corners cut) and pad 3 (an L, 3 x 3) have a size of only 0.025 x 0.025 (1 mil) in block 4;
 //!   their copper is a region on their layer in `/Regions6/Data` whose text ends in
@@ -149,9 +148,11 @@
 //!   layer are not drawn. Bytes 39 to 54 are taken to be the 16 planes Altium offers.
 
 use board_model::{
-    Contour, CopperItem, Graphic, Hole, Layer, LayerKind, Note, PadShape, Point, Segment, Severity,
-    Side, StackPosition,
+    Contour, CopperItem, Graphic, Hole, Layer, LayerKind, LayerPurpose, Note, PadShape, Point,
+    Segment, Severity, Side, StackPosition,
 };
+
+pub(crate) mod layer_list;
 
 use crate::board::{OtherRegion, Properties};
 use crate::components::Components;
@@ -226,12 +227,8 @@ const INTERNAL_PLANES: std::ops::RangeInclusive<u8> = 39..=54;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Drill {
     pub at: Point,
-    /// The hole diameter: for a slot or square hole, its bounding diameter, which a plane keeps
-    /// clear of as of a round hole.
-    pub hole: f64,
-    /// "slot" or "square hole" for a hole that is not round, so a plane that clears it as a round
-    /// one can say so; `None` for a round hole.
-    pub shape: Option<&'static str>,
+    /// The hole's shape, its turn the one on the board (the pad's turn and the hole's own).
+    pub hole: Hole,
     pub net: Option<String>,
     /// What the hole is, for the plane rules' scopes.
     pub of: DrillOf,
@@ -265,6 +262,10 @@ pub(crate) struct CopperLayers {
     pull_backs: std::collections::BTreeMap<String, f64>,
     /// For each layer byte, its mechanical layer kind, when `/Board6/Data` gives one.
     mech: Vec<Option<MechLayer>>,
+    /// For each layer byte, the other layer of its mechanical pair (`MECHPAIRnL1`/`L2`), typed
+    /// or not. The `layers` listing shows the pairs of typed layers only, as [`MechLayer`] keeps
+    /// them; `Board::layers` gets them all.
+    mech_pairs: Vec<Option<u8>>,
 }
 
 /// What a typed mechanical layer is for (`LAYERnMECHKIND`), and its pair.
@@ -301,7 +302,7 @@ impl MechLayer {
 }
 
 /// Altium's run-together kind name in words: a new word at each capital that follows a small
-/// letter, or that starts a capitalised word; a word that is all capitals and digits ("3D")
+/// letter, or that starts a capitalized word; a word that is all capitals and digits ("3D")
 /// keeps its case, the others are put in small letters.
 fn kind_words(name: &str) -> String {
     let chars: Vec<char> = name.chars().collect();
@@ -337,6 +338,13 @@ fn kind_words(name: &str) -> String {
 
 impl CopperLayers {
     pub(crate) fn new(board: &Properties) -> Self {
+        Self::in_stack(board, None)
+    }
+
+    /// The layers as [`new`](Self::new) gives them, with the copper positions in sub-stack
+    /// `stack` (see `flex.rs`): a stack layer left out of it adds no thickness, and copper left
+    /// out of it has no position.
+    pub(crate) fn in_stack(board: &Properties, stack: Option<&str>) -> Self {
         // Copper layer names in stack order, from the V9 stack (a layer with COPTHICK is copper),
         // with where each lies: the stack's thicknesses above it added up, and its own.
         let mut copper_names = Vec::new();
@@ -357,7 +365,13 @@ impl CopperLayers {
             if let Some(pull_back) = length("PULLBACKDISTANCE") {
                 pull_backs.insert(name.to_string(), pull_back);
             }
-            if board.get(&format!("V9_STACK_LAYER{n}_COPTHICK")).is_some() {
+            let missing = stack.is_some_and(|id| crate::board::left_out(board, n, id));
+            if missing {
+                if board.get(&format!("V9_STACK_LAYER{n}_COPTHICK")).is_some() {
+                    copper_names.push(name.to_string());
+                    positions.push(None);
+                }
+            } else if board.get(&format!("V9_STACK_LAYER{n}_COPTHICK")).is_some() {
                 let thickness = length("COPTHICK");
                 copper_names.push(name.to_string());
                 positions.push(
@@ -412,6 +426,9 @@ impl CopperLayers {
                     },
                     side: if multi { None } else { side_of(name) },
                     position,
+                    purpose: None,
+                    pair: None,
+                    counts: None,
                 });
             }
         }
@@ -427,6 +444,7 @@ impl CopperLayers {
             let k: u8 = value?.trim().strip_prefix("MECHANICAL")?.parse().ok()?;
             (1..=MAX_MECHANICAL).contains(&k).then(|| 56 + k)
         };
+        let mut mech_pairs = vec![None; usize::from(MAX_LAYER_NUMBER) + 1];
         for i in 0..=usize::from(MAX_MECHANICAL) {
             let (Some(a), Some(b)) = (
                 mechanical(board.get(&format!("MECHPAIR{i}L1"))),
@@ -438,9 +456,13 @@ impl CopperLayers {
                 if let Some(Some(m)) = mech.get_mut(usize::from(this)) {
                     m.pair = Some(other);
                 }
+                if let Some(slot) = mech_pairs.get_mut(usize::from(this)) {
+                    *slot = Some(other);
+                }
             }
         }
         Self {
+            mech_pairs,
             layers,
             by_number,
             names,
@@ -461,18 +483,37 @@ impl CopperLayers {
             return Ok(());
         }
         // Only add non-stack layers for an explicit request, preserving the default layer list.
-        for name in self.names.iter().flatten() {
-            if mapping.0.iter().any(|(n, _)| n == name)
-                && !self.layers.iter().any(|l| l.name == *name)
-            {
-                self.layers.push(Layer {
-                    name: name.clone(),
-                    kind: LayerKind::Other,
-                    side: None,
-                    position: None,
-                });
+        // A layer named by name joins as before; one a `purpose:` entry names joins with its
+        // purpose and side from its mechanical layer type, which that entry matches against.
+        let mut added: Vec<Layer> = Vec::new();
+        for (number, name) in self.names.iter().enumerate() {
+            let Some(name) = name else { continue };
+            if self.layers.iter().chain(&added).any(|l| l.name == *name) {
+                continue;
+            }
+            let mut layer = Layer {
+                name: name.clone(),
+                kind: LayerKind::Other,
+                side: None,
+                position: None,
+                purpose: None,
+                pair: None,
+                counts: None,
+            };
+            if mapping.names_by_name(name) {
+                added.push(layer);
+                continue;
+            }
+            let Some(mech) = u8::try_from(number).ok().and_then(|n| self.mech(n)) else {
+                continue;
+            };
+            layer.purpose = Some(LayerPurpose::from_words(&mech.kind));
+            layer.side = mech.side;
+            if mapping.names(&layer) {
+                added.push(layer);
             }
         }
+        self.layers.extend(added);
         self.original_layers = self.layers.clone();
         let resolved = mapping.resolve(&self.layers, notes)?;
         for (index, target) in resolved {
@@ -574,6 +615,9 @@ impl CopperLayers {
             kind: LayerKind::Silkscreen,
             side,
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
         Some(self.layers.len() - 1)
     }
@@ -581,7 +625,11 @@ impl CopperLayers {
     /// The net of a record whose body holds the net index at bytes 3..5: `Ok(None)` for no net,
     /// `Err(())` for a net index with no name in `/Nets6/Data`.
     fn net(&self, body: &[u8]) -> Result<Option<String>, ()> {
-        match read_u16(body, 3) {
+        self.net_index(read_u16(body, 3))
+    }
+
+    fn net_index(&self, index: Option<u16>) -> Result<Option<String>, ()> {
+        match index {
             None | Some(NO_NET) => Ok(None),
             Some(i) => self.nets.get(usize::from(i)).cloned().map(Some).ok_or(()),
         }
@@ -622,7 +670,7 @@ impl CopperLayers {
 struct Skipped {
     /// Items on layers that are neither copper nor overlay, by layer name.
     off_copper: std::collections::BTreeMap<String, usize>,
-    /// Items that belong to a net the board model has no place for (pads, vias, fills).
+    /// Items read as artwork, whose net is not kept.
     with_net: usize,
     /// Items whose net index has no name in `/Nets6/Data`.
     unnamed_net: usize,
@@ -872,9 +920,10 @@ pub(crate) fn pads(
         let g = geometry.ok_or("pad record has no geometry block")?;
 
         let layer_number = *g.first().ok_or("pad geometry block is empty")?;
-        if read_u16(g, 3) != Some(NO_NET) {
-            skipped.with_net += 1;
-        }
+        let net = layers.net(g).unwrap_or_else(|()| {
+            skipped.unnamed_net += 1;
+            None
+        });
         let Some(layer) = layers
             .mapped
             .get(&layer_number)
@@ -903,14 +952,17 @@ pub(crate) fn pads(
             shaped
         });
         if let Some(shaped) = pad_hole {
+            // A pad whose turn is not read is left out below; its planes still keep clear of
+            // the circle that holds its hole.
+            let on_board = match angle(g, 52)? {
+                Some(turn) => shaped.turned(turn),
+                None => Hole::Round {
+                    diameter: shaped.bounding_diameter(),
+                },
+            };
             drills.push(Drill {
                 at: at_point,
-                hole: shaped.bounding_diameter(),
-                shape: match shaped {
-                    Hole::Round { .. } => None,
-                    Hole::Square { .. } => Some("square hole"),
-                    Hole::Slot { .. } => Some("slot"),
-                },
+                hole: on_board,
                 net: layers.net(g).ok().flatten(),
                 of: match read_u16(g, COMPONENT_INDEX_AT) {
                     Some(c) if c != NO_COMPONENT_INDEX => DrillOf::ComponentPad,
@@ -954,6 +1006,7 @@ pub(crate) fn pads(
         if !own_regions.is_empty() {
             used_regions.extend(own_regions.iter().map(|(i, _)| *i));
             items.push(CopperItem::PolygonPad {
+                net: net.clone(),
                 inner: Vec::new(),
                 bottom: None,
                 layer,
@@ -998,6 +1051,7 @@ pub(crate) fn pads(
             Some(2) => PadShape::Rectangle,
             Some(3) => {
                 items.push(CopperItem::PolygonPad {
+                    net: net.clone(),
                     inner: Vec::new(),
                     bottom: match (bottom_differs, bottom_code) {
                         (false, _) => None,
@@ -1033,6 +1087,7 @@ pub(crate) fn pads(
             }
         };
         items.push(CopperItem::Pad {
+            net: net.clone(),
             inner: Vec::new(),
             bottom: bottom_shape.map(|s| (s, bottom_x, bottom_y)),
             layer,
@@ -1068,15 +1123,15 @@ pub(crate) fn pads(
     }
     if !swapped_slots.is_empty() {
         let more = swapped_slots.len().saturating_sub(MAX_NAMED_HOLES);
-        let mut at = swapped_slots
+        let mut shown = swapped_slots
             .iter()
             .take(MAX_NAMED_HOLES)
             .cloned()
-            .collect::<Vec<_>>()
-            .join(", ");
+            .collect::<Vec<_>>();
         if more > 0 {
-            at.push_str(&format!(" and {more} more"));
+            shown.push(format!("{more} more"));
         }
+        let at = board_model::english_list(&shown, board_model::Conjunction::And);
         notes.push(Note {
             severity: Severity::Info,
             message: format!(
@@ -1357,17 +1412,19 @@ pub(crate) fn vias(
         } else {
             None
         };
-        if read_u16(body, 3) != Some(NO_NET) {
-            skipped.with_net += 1;
-        }
+        let net = layers.net(body).unwrap_or_else(|()| {
+            skipped.unnamed_net += 1;
+            None
+        });
         drills.push(Drill {
             at,
-            hole: drill,
-            shape: None,
+            hole: Hole::Round { diameter: drill },
             net: layers.net(body).ok().flatten(),
             of: DrillOf::Via,
         });
         items.push(CopperItem::Via {
+            protection: Default::default(),
+            net,
             at,
             diameter,
             drill,
@@ -1419,9 +1476,10 @@ pub(crate) fn fills(
             skipped.bad_angle += 1;
             continue;
         };
-        if read_u16(body, 3) != Some(NO_NET) {
-            skipped.with_net += 1;
-        }
+        let net = layers.net(body).unwrap_or_else(|()| {
+            skipped.unnamed_net += 1;
+            None
+        });
         if skipped.keepout(layers, layer_number, body) || skipped.on_plane(layers, layer_number) {
             continue;
         }
@@ -1435,6 +1493,9 @@ pub(crate) fn fills(
             y: center.y + (p.x - center.x) * sin + (p.y - center.y) * cos,
         };
         let corners = [a, Point { x: b.x, y: a.y }, b, Point { x: a.x, y: b.y }].map(turn);
+        if layers.copper_index(layer_number).is_none() {
+            skipped.with_net += usize::from(net.is_some());
+        }
         if let Some(side) = layers.mask_side(layer_number) {
             mask_openings.push(board_model::MaskOpening {
                 side,
@@ -1464,6 +1525,7 @@ pub(crate) fn fills(
             layer,
             contour: closed(&corners),
             holes: Vec::new(),
+            net,
         });
     }
     skipped.into_notes("fill(s)", notes);
@@ -1476,6 +1538,7 @@ pub(crate) fn fills(
 pub(crate) fn regions(
     others: &[OtherRegion],
     used_by_pads: &std::collections::BTreeSet<usize>,
+    polygons: &[crate::board::Properties],
     layers: &mut CopperLayers,
     graphics: &mut Vec<Graphic>,
     mask_openings: &mut Vec<board_model::MaskOpening>,
@@ -1483,6 +1546,7 @@ pub(crate) fn regions(
 ) -> Vec<CopperItem> {
     let mut items = Vec::new();
     let mut poured = 0usize;
+    let mut unresolved_nets = 0usize;
     let mut not_copper: std::collections::BTreeMap<String, usize> = Default::default();
     let mut on_paste = std::collections::BTreeMap::<String, usize>::new();
     let (mut keepout_layer, mut keepouts) = (0usize, std::collections::BTreeMap::new());
@@ -1505,10 +1569,25 @@ pub(crate) fn regions(
                 if region.poured {
                     poured += 1;
                 }
+                let net = if region.net_index.is_some() {
+                    layers.net_index(region.net_index)
+                } else if let Some(index) = region.polygon_index {
+                    polygons
+                        .get(usize::from(index))
+                        .ok_or(())
+                        .and_then(|record| polygon_net(record, layers))
+                } else {
+                    Ok(None)
+                }
+                .unwrap_or_else(|()| {
+                    unresolved_nets += 1;
+                    None
+                });
                 items.push(CopperItem::Region {
                     layer,
                     contour: region.contour.clone(),
                     holes: region.holes.clone(),
+                    net,
                 });
             }
             (None, Some("0"))
@@ -1562,6 +1641,15 @@ pub(crate) fn regions(
             message: format!("{count} {what} not read yet"),
         });
     }
+    if unresolved_nets > 0 {
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{unresolved_nets} region(s) have a net or polygon reference that could not be \
+                 resolved; read without a net"
+            ),
+        });
+    }
     keepout_notes("region(s)", keepout_layer, keepouts, notes);
     // `paste`: a solid region on Top Paste is an opening in the paste stencil.
     for (layer, count) in on_paste {
@@ -1573,6 +1661,23 @@ pub(crate) fn regions(
         });
     }
     items
+}
+
+/// Resolves a polygon's documented `NET` index, distinguishing no net from a broken reference.
+pub(crate) fn polygon_net(
+    record: &Properties,
+    layers: &CopperLayers,
+) -> Result<Option<String>, ()> {
+    match record.get("NET") {
+        None => Ok(None),
+        Some(value) => value
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .and_then(|index| layers.net_name(index))
+            .map(|name| Some(name.to_string()))
+            .ok_or(()),
+    }
 }
 
 /// Whether a layer is one of the paste layers, by its name (`Top Paste`, `Bottom Paste`).
@@ -1640,7 +1745,7 @@ fn angle(data: &[u8], at: usize) -> Result<Option<f64>, String> {
 }
 
 /// Splits a stream of `[type byte][u32 length][body]` records into bodies.
-fn records<'a>(
+pub(crate) fn records<'a>(
     data: &'a [u8],
     expected: u8,
     stream: &str,

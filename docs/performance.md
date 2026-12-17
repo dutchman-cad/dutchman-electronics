@@ -1,6 +1,6 @@
 # Large-board conversion
 
-We measure the release `dutchman-electronics read` command, including parsing,
+We measure the release `dutchman-electronics read` command, including these stages: parsing;
 board and plating STEP generation, overlays, package files, and the JSON reply.
 We disable model downloads and accept laminate overlays. We use three separate
 processes per measured board and report median elapsed time and peak resident

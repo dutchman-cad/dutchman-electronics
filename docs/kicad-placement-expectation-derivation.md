@@ -11,14 +11,14 @@ and no accepted laminate overlay. We serialize the manifest's `overlays`
 array in the existing compact, sorted-key JSON representation. A round trip
 of both original frozen overlay files through that representation is byte
 identical, including exponent formatting. We checked every overlay before
-replacement: only `Silkscreen top` differs. Copper, pad/drill arcs, mask and
+replacement: only `Silkscreen top` differs. Copper, pad/drill arcs, mask, and
 all other overlays are byte identical. `via-default-open-overlays.json`
 remains entirely identical and is not updated.
 
 The first changed coordinate is Y=-115.599730 to Y=-115.599729 mm at byte
 24839. The complete snapshot changes from 68631 to 68595 bytes, excluding
 the trailing newline: the corrected endpoints also change the intersections
-and surviving outline vertices. No cap, union or outline rule is changed.
+and surviving outline vertices. No cap, union, or outline rule is changed.
 The independent endpoint observations, rather than this generated snapshot,
 verify the placement rule itself.
 

@@ -167,6 +167,7 @@ fn board_frame() -> Placement {
         models: Vec::new(),
         comment: String::new(),
         fitted: true,
+        height: None,
     }
 }
 
@@ -326,14 +327,14 @@ fn unread_note(why: &str, owners: &[String]) -> Note {
         })
         .collect();
     if named.len() > MAX_NAMED_PARTS {
-        parts.push(format!("and {} more", named.len() - MAX_NAMED_PARTS));
+        parts.push(format!("{} more", named.len() - MAX_NAMED_PARTS));
     }
     Note {
         severity: Severity::Dropped,
         message: format!(
             "{} component 3D bod(ies) not read: {why}; of {}",
             owners.len(),
-            parts.join(", ")
+            board_model::english_list(&parts, board_model::Conjunction::And)
         ),
     }
 }
@@ -881,7 +882,10 @@ fn closed(points: &[Point]) -> Contour {
 }
 
 /// Splits `/ComponentBodies6/Data` into record bodies.
-fn records<'a>(data: &'a [u8], notes: &mut Vec<Note>) -> Result<Vec<&'a [u8]>, String> {
+/// Byte 0 is the stored layer: our CC0 one-resistor and body-two-extruded give 58
+/// (Mechanical 2); body-cylinder-bottom-tilt-turn gives 59 (Mechanical 3).
+/// one-step-resistor gives 57 (Mechanical 1), independent of the component side.
+pub(crate) fn records<'a>(data: &'a [u8], notes: &mut Vec<Note>) -> Result<Vec<&'a [u8]>, String> {
     let mut bodies = Vec::new();
     let mut at = 0usize;
     while at < data.len() {
@@ -1021,7 +1025,7 @@ mod tests {
         assert_eq!(note.severity, Severity::Dropped);
         assert_eq!(
             note.message,
-            "5 component 3D bod(ies) not read: a reason; of D2 (3), D3, no component"
+            "5 component 3D bod(ies) not read: a reason; of D2 (3), D3, and no component"
         );
         let many: Vec<String> = (1..=25).map(|n| format!("R{n}")).collect();
         let note = unread_note("a reason", &many);
@@ -1052,6 +1056,7 @@ mod tests {
             }],
             comment: String::new(),
             fitted: true,
+            height: None,
         }
     }
 

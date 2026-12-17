@@ -1,0 +1,1094 @@
+//! Copper observed in the pinned SparkFun boards; see docs/eagle/format-notes.md.
+use super::*;
+pub(super) type Attrs = BTreeMap<String, String>;
+type PackageShape = (String, Attrs, Vec<Attrs>);
+const LIMIT: usize = 200_000;
+#[derive(Default)]
+pub(super) struct Saved {
+    models: Vec<Attrs>,
+    library: String,
+    package: String,
+    net: String,
+    packages: BTreeMap<(String, String), Vec<PackageShape>>,
+    elements: Vec<Attrs>,
+    wires: Vec<(String, Attrs)>,
+    vias: Vec<(String, Attrs)>,
+    /// The program that saved the board makes outer via rings at their saved diameter.
+    pub(super) keeps_saved_rings: bool,
+    /// Each pad's signal, empty when the board names more than one for it.
+    contacts: BTreeMap<(String, String), String>,
+    contested_contacts: usize,
+    holes: Vec<Attrs>,
+    pours: Vec<(String, Attrs, Vec<Attrs>)>,
+    count: usize,
+    plain: Vec<PackageShape>,
+    attributes: BTreeMap<usize, Vec<Attrs>>,
+}
+fn get<'a>(a: &'a Attrs, k: &str) -> Result<&'a str, ReadError> {
+    a.get(k)
+        .map(String::as_str)
+        .ok_or_else(|| invalid(format!("missing {k}")))
+}
+/// Fusion (Eagle 9.7) keeps saved via rings; Eagle 9.2.2 raised them to the rule. We have
+/// measured no version in between, so those follow the older behavior.
+pub(super) fn keeps_saved_rings(version: &str) -> bool {
+    let mut parts = version.split('.').map(|v| v.parse::<u32>().ok());
+    let major = parts.next().flatten();
+    let minor = parts.next().flatten().unwrap_or(0);
+    major.is_some_and(|major| major > 9 || (major == 9 && minor >= 7))
+}
+/// A via ring from one ratio, minimum, and maximum annulus rule.
+fn ring_rule(drill: f64, rules: &Attrs, keys: [&str; 3]) -> Result<f64, ReadError> {
+    let [ratio, lo, hi] = keys;
+    let ratio = num(get(rules, ratio)?)?;
+    let lo = rule_length(get(rules, lo)?)?;
+    let hi = rule_length(get(rules, hi)?)?;
+    if !ratio.is_finite() || ratio < 0.0 || lo <= 0.0 || hi < lo {
+        return Err(invalid("invalid annulus rules"));
+    }
+    Ok(drill + 2.0 * (drill * ratio).clamp(lo, hi))
+}
+fn n(a: &Attrs, k: &str) -> Result<f64, ReadError> {
+    num(get(a, k)?)
+}
+fn positive(a: &Attrs, k: &str) -> Result<f64, ReadError> {
+    let v = n(a, k)?;
+    if v <= 0.0 {
+        return Err(invalid("nonpositive copper dimension"));
+    }
+    Ok(v)
+}
+pub(super) fn rot(a: &Attrs) -> Result<(bool, f64), ReadError> {
+    let s = a.get("rot").map(String::as_str).unwrap_or("R0");
+    let s = s.strip_prefix('S').unwrap_or(s);
+    let (mirror, s) = match s.strip_prefix('M') {
+        Some(s) => (true, s),
+        None => (false, s),
+    };
+    Ok((
+        mirror,
+        num(s
+            .strip_prefix('R')
+            .ok_or_else(|| invalid("unsupported rotation"))?)?,
+    ))
+}
+pub(super) fn point(a: &Attrs) -> Result<Point, ReadError> {
+    Ok(Point {
+        x: n(a, "x")?,
+        y: n(a, "y")?,
+    })
+}
+/// A package-local point on the board: turned by `angle`, then, for a mirrored (bottom-side)
+/// part, mirrored left to right, then moved to `origin`. The order is observed: with it, the
+/// pads of mirrored parts turned 90 or 270 degrees sit on their signals' track ends (Pro
+/// Micro JP7, Qwiic Joystick JP7, MicroMod ESP32 Q2; docs/eagle/format-notes.md).
+pub(super) fn transform(p: Point, origin: Point, angle: f64, mirror: bool) -> Point {
+    let (s, c) = angle.to_radians().sin_cos();
+    let x = c * p.x - s * p.y;
+    let y = s * p.x + c * p.y;
+    Point {
+        x: origin.x + if mirror { -x } else { x },
+        y: origin.y + y,
+    }
+}
+impl Saved {
+    pub(super) fn capture(
+        &mut self,
+        path: &[String],
+        tag: &str,
+        a: &Attrs,
+    ) -> Result<bool, ReadError> {
+        let parent = path.last().map(String::as_str);
+        let board = path.iter().any(|p| p == "board");
+        if !board {
+            return Ok(false);
+        }
+        if tag == "library" && parent == Some("libraries") {
+            get(a, "name")?;
+            self.library = crate::library_key(a, "name", "urn");
+        }
+        if tag == "package" && parent == Some("packages") {
+            self.package = get(a, "name")?.into();
+            if self
+                .packages
+                .insert((self.library.clone(), self.package.clone()), Vec::new())
+                .is_some()
+            {
+                return Err(invalid("duplicate package"));
+            }
+        }
+        if tag == "signal" && parent == Some("signals") {
+            self.net = get(a, "name")?.into();
+        }
+        let used = match (tag, parent) {
+            ("package3d", Some("packages3d")) => {
+                self.models.push(a.clone());
+                true
+            }
+            ("packages3d", Some("library"))
+            | ("packageinstances", Some("package3d"))
+            | ("packageinstance", Some("packageinstances")) => true,
+            ("vertex", Some("polygon")) if path.iter().any(|p| p == "package") => {
+                if let Some((_, _, vertices)) = self
+                    .packages
+                    .get_mut(&(self.library.clone(), self.package.clone()))
+                    .and_then(|p| p.last_mut())
+                {
+                    vertices.push(a.clone());
+                }
+                true
+            }
+            (
+                "smd" | "pad" | "hole" | "wire" | "rectangle" | "polygon" | "circle" | "text",
+                Some("package"),
+            ) => {
+                self.packages
+                    .get_mut(&(self.library.clone(), self.package.clone()))
+                    .ok_or_else(|| invalid("missing package"))?
+                    .push((tag.into(), a.clone(), Vec::new()));
+                true
+            }
+            ("attribute", Some("element")) => {
+                self.attributes
+                    .entry(self.elements.len())
+                    .or_default()
+                    .push(a.clone());
+                true
+            }
+            // Layer 20 wires are the outline, read above; every other plain shape is kept here
+            // so a polygon's vertices always attach to their own polygon.
+            ("text" | "circle" | "rectangle" | "polygon" | "wire", Some("plain"))
+                if tag != "wire" || a.get("layer").is_none_or(|v| v != "20") =>
+            {
+                self.plain.push((tag.into(), a.clone(), Vec::new()));
+                true
+            }
+            ("vertex", Some("polygon"))
+                if path.last().is_some() && path.iter().any(|p| p == "plain") =>
+            {
+                if let Some((_, _, v)) = self.plain.last_mut() {
+                    v.push(a.clone());
+                }
+                true
+            }
+            ("element", Some("elements")) => {
+                self.elements.push(a.clone());
+                true
+            }
+            ("contactref", Some("signal")) => {
+                let key = (get(a, "element")?.into(), get(a, "pad")?.into());
+                // RedBot names one pad of its GND signal twice; that says nothing new.
+                let net = self.net.clone();
+                let known = self.contacts.entry(key).or_insert_with(|| net.clone());
+                if *known != net && !known.is_empty() {
+                    known.clear();
+                    self.contested_contacts += 1;
+                }
+                true
+            }
+            ("via", Some("signal")) => {
+                self.vias.push((self.net.clone(), a.clone()));
+                true
+            }
+            ("hole", Some("plain")) => {
+                self.holes.push(a.clone());
+                true
+            }
+            ("wire", Some("signal")) => {
+                self.wires.push((self.net.clone(), a.clone()));
+                true
+            }
+            ("polygon", Some("signal")) => {
+                self.pours.push((self.net.clone(), a.clone(), Vec::new()));
+                true
+            }
+            ("vertex", Some("polygon")) if path.iter().any(|p| p == "signal") => {
+                if let Some((_, _, vertices)) = self.pours.last_mut() {
+                    vertices.push(a.clone());
+                }
+                true
+            }
+            _ => false,
+        };
+        if used {
+            self.count += 1;
+            if self.count > LIMIT {
+                return Err(invalid("copper object limit exceeded"));
+            }
+        }
+        Ok(used)
+    }
+    pub(super) fn text(&mut self, path: &[String], text: &str) {
+        let target = if path.iter().any(|p| p == "package") {
+            self.packages
+                .get_mut(&(self.library.clone(), self.package.clone()))
+                .and_then(|v| v.last_mut())
+        } else {
+            self.plain.last_mut()
+        };
+        if let Some((tag, a, _)) = target {
+            if tag == "text" {
+                a.entry("content".into()).or_default().push_str(text);
+            }
+        }
+    }
+    pub(super) fn draw(
+        self,
+        ids: &[u8],
+        legend_ids: &[u8],
+        rules: &Attrs,
+        out: &mut ReadOutcome,
+    ) -> Result<(), ReadError> {
+        // XML and capture limits bound both collections. URNs are identifiers, never paths.
+        let mut used = BTreeSet::new();
+        let mut cloud = 0usize;
+        let mut missing = 0usize;
+        let records: BTreeSet<_> = self
+            .models
+            .iter()
+            .filter_map(|record| record.get("urn").filter(|v| !v.is_empty()))
+            .collect();
+        for element in &self.elements {
+            if let Some(urn) = element.get("package3d_urn") {
+                if records.contains(urn) {
+                    used.insert(urn);
+                    cloud = cloud.saturating_add(1);
+                } else {
+                    missing = missing.saturating_add(1);
+                }
+            }
+        }
+        for (count, message) in [
+            (
+                cloud,
+                "parts link cloud-only 3D package identifiers: no model file or dimensions held in the board; no body fetched or resolved",
+            ),
+            (
+                missing,
+                "parts reference 3D packages not saved in the board; no body available",
+            ),
+            (
+                self.models
+                    .iter()
+                    .filter(|record| record.get("urn").is_none_or(|urn| !used.contains(urn)))
+                    .count(),
+                "saved 3D package records are unused; no body available",
+            ),
+        ] {
+            if count > 0 {
+                note(
+                    &mut out.notes,
+                    Severity::Dropped,
+                    format!("{count} {message}"),
+                );
+            }
+        }
+        let mask = super::mask::Rules::new(rules, out);
+        super::silk::draw(
+            &self.plain,
+            &self.packages,
+            &self.elements,
+            &self.attributes,
+            legend_ids,
+            out,
+        )?;
+        let mut omitted = BTreeMap::<String, usize>::new();
+        let mut unreadable = 0usize;
+        for (net, a) in self.wires {
+            let id = get(&a, "layer")?;
+            let layer = ids.iter().position(|v| v.to_string() == id);
+            let Some(layer) = layer else {
+                *omitted.entry(id.into()).or_default() += 1;
+                continue;
+            };
+            let e = Edge {
+                a: Point {
+                    x: n(&a, "x1")?,
+                    y: n(&a, "y1")?,
+                },
+                b: Point {
+                    x: n(&a, "x2")?,
+                    y: n(&a, "y2")?,
+                },
+                curve: a.get("curve").map(|v| num(v)).transpose()?.unwrap_or(0.0),
+            };
+            let width = positive(&a, "width")?;
+            // A straight wire of zero length is a dot of copper (Pro Micro saves one); a
+            // wire that makes no segment otherwise is counted and left out.
+            let shape = if near(e.a, e.b) && e.curve == 0.0 {
+                Ok(Segment::Line { from: e.a, to: e.b })
+            } else {
+                segment(&e)
+            };
+            let Ok(shape) = shape else {
+                unreadable += 1;
+                continue;
+            };
+            let item = match shape {
+                Segment::Line { from, to } => CopperItem::Track {
+                    layer,
+                    from,
+                    to,
+                    width,
+                    net: Some(net),
+                },
+                Segment::Arc {
+                    center,
+                    radius,
+                    start_deg,
+                    end_deg,
+                    clockwise,
+                } => {
+                    let (start_deg, end_deg) = if clockwise {
+                        (end_deg, start_deg)
+                    } else {
+                        (start_deg, end_deg)
+                    };
+                    CopperItem::TrackArc {
+                        layer,
+                        center,
+                        radius,
+                        start_deg,
+                        end_deg,
+                        width,
+                        net: Some(net),
+                    }
+                }
+            };
+            out.board.copper.push(item);
+        }
+        if unreadable > 0 {
+            note(
+                &mut out.notes,
+                Severity::Dropped,
+                format!(
+                    "{unreadable} signal wires with no readable shape (a zero-length arc or a full-turn sweep)"
+                ),
+            );
+        }
+        for (id, count) in omitted {
+            note(
+                &mut out.notes,
+                Severity::Dropped,
+                format!("{count} signal wires on unstacked/noncopper layer {id}"),
+            );
+        }
+        let mut automatic = 0usize;
+        let mut other_inner = 0usize;
+        let mut no_ring = 0usize;
+        let mut bad_vias = 0usize;
+        let mut shapes = 0usize;
+        for (net, a) in self.vias {
+            let via = (|| -> Result<CopperItem, ReadError> {
+                let (first, last) = get(&a, "extent")?
+                    .split_once('-')
+                    .ok_or_else(|| invalid("invalid extent"))?;
+                let first = ids
+                    .iter()
+                    .position(|v| v.to_string() == first)
+                    .ok_or_else(|| invalid("unstacked extent"))?;
+                let last = ids
+                    .iter()
+                    .position(|v| v.to_string() == last)
+                    .ok_or_else(|| invalid("unstacked extent"))?;
+                if first >= last {
+                    return Err(invalid("reversed extent"));
+                }
+                let drill = positive(&a, "drill")?;
+                let saved = if a.contains_key("diameter") {
+                    Some(positive(&a, "diameter")?)
+                } else {
+                    None
+                };
+                let outer = ring_rule(
+                    drill,
+                    rules,
+                    ["rvViaOuter", "rlMinViaOuter", "rlMaxViaOuter"],
+                );
+                let inner = ring_rule(
+                    drill,
+                    rules,
+                    ["rvViaInner", "rlMinViaInner", "rlMaxViaInner"],
+                );
+                let inner_ring = inner.as_ref().ok().copied();
+                let buried = first > 0 && last.checked_add(1).is_some_and(|n| n < ids.len());
+                let diameter = if self.keeps_saved_rings {
+                    // See "Via rings" in docs/eagle/format-notes.md: outer layers keep the
+                    // saved diameter, and inner layers always follow the inner rule.
+                    let ring = match (saved, buried) {
+                        (_, true) => {
+                            let ring = inner?;
+                            automatic += 1;
+                            ring
+                        }
+                        (Some(d), false) => d,
+                        (None, false) => {
+                            let ring = outer?;
+                            automatic += 1;
+                            ring
+                        }
+                    };
+                    // With more than two layers, every via but a buried one joins both kinds.
+                    if ids.len() > 2
+                        && !buried
+                        && inner_ring.is_none_or(|r| (r - ring).abs() >= 0.001)
+                    {
+                        other_inner += 1;
+                    }
+                    if ring < drill {
+                        no_ring += 1;
+                    }
+                    ring.max(drill)
+                } else {
+                    // Before 9.7 a saved diameter is a lower bound: Edge saves 0.254 on
+                    // 0.2 and 0.508 drills, and its Gerbers hold the larger rule rings.
+                    match (saved, outer) {
+                        (Some(d), Ok(r)) if r > d => {
+                            automatic += 1;
+                            r
+                        }
+                        (Some(d), _) => d,
+                        (None, Ok(r)) => {
+                            automatic += 1;
+                            r
+                        }
+                        (None, Err(e)) => return Err(e),
+                    }
+                };
+                if diameter < drill || diameter > 100_000.0 {
+                    return Err(invalid("invalid via diameter"));
+                }
+                let at = point(&a)?;
+                if a.get("shape").is_some_and(|v| v != "round") {
+                    shapes += 1;
+                }
+                Ok(CopperItem::Via {
+                    protection: Default::default(),
+                    net: (!net.is_empty()).then_some(net),
+                    at,
+                    diameter,
+                    drill,
+                    layers: if first == 0 && last.checked_add(1) == Some(ids.len()) {
+                        None
+                    } else {
+                        Some((first, last))
+                    },
+                    tented: [mask.via(drill); 2],
+                    mask_expansion: [None; 2],
+                })
+            })();
+            match via {
+                Ok(v) => {
+                    out.board.copper.push(v);
+                }
+                Err(_) => bad_vias += 1,
+            }
+        }
+        for (count, severity, message) in [
+            (
+                automatic,
+                Severity::Info,
+                if self.keeps_saved_rings {
+                    "via diameters taken from annulus rules (no saved diameter, or a buried via); microvia rules not evaluated"
+                } else {
+                    "via diameters taken from outer annulus rules (missing or smaller saved diameter); inner/microvia rules not evaluated"
+                },
+            ),
+            (
+                other_inner,
+                Severity::Warning,
+                "vias drawn with their outer ring on inner layers too; the design rules set another size there",
+            ),
+            (
+                no_ring,
+                Severity::Warning,
+                "vias saved with a ring smaller than their hole, drawn without a ring",
+            ),
+            (
+                bad_vias,
+                Severity::Dropped,
+                "vias omitted: invalid dimensions, unavailable annulus rules, or reversed/out-of-stack extent",
+            ),
+            (
+                shapes,
+                Severity::Warning,
+                "nonround via shapes approximated as round",
+            ),
+        ] {
+            if count > 0 {
+                note(&mut out.notes, severity, format!("{count} {message}"));
+            }
+        }
+        let mut cream = 0usize;
+        let mut expanded = 0usize;
+        let mut assumed = 0usize;
+        let mut bad_holes = 0usize;
+        let mut bad_package_holes = 0usize;
+        // Through-hole pads go on one layer that stands for all copper, as in the other readers.
+        let mut all_copper: Option<usize> = None;
+        for a in self.holes {
+            if point(&a)
+                .and_then(|at| free_hole(&a, at, None, &mut all_copper, out))
+                .is_err()
+            {
+                bad_holes += 1;
+            }
+        }
+        let long_factor = 1.0
+            + rules
+                .get("psElongationLong")
+                .and_then(|v| num(v).ok())
+                .filter(|v| (0.0..=1000.0).contains(v))
+                .unwrap_or(100.0)
+                / 100.0;
+        let mut names = BTreeMap::<String, usize>::new();
+        // Counted per kind and reason, one note each after the loop.
+        let mut dropped = BTreeMap::<String, usize>::new();
+        for el in self.elements {
+            let parsed = (|| {
+                Ok::<_, ReadError>((
+                    get(&el, "name")?.to_string(),
+                    point(&el)?,
+                    rot(&el)?,
+                    (
+                        {
+                            get(&el, "library")?;
+                            crate::library_key(&el, "library", "library_urn")
+                        },
+                        get(&el, "package")?.to_string(),
+                    ),
+                ))
+            })();
+            let Ok((owner, origin, (mirror, angle), key)) = parsed else {
+                *dropped
+                    .entry("invalid elements omitted".into())
+                    .or_default() += 1;
+                continue;
+            };
+            *names.entry(owner.clone()).or_default() += 1;
+            for field in el.keys().filter(|k| {
+                if k.as_str() == "smashed"
+                    && el
+                        .get(*k)
+                        .is_some_and(|v| matches!(v.as_str(), "yes" | "no"))
+                {
+                    return false;
+                }
+                !matches!(
+                    k.as_str(),
+                    "name"
+                        | "library"
+                        | "library_urn"
+                        | "package"
+                        | "value"
+                        | "x"
+                        | "y"
+                        | "rot"
+                        | "package3d_urn"
+                )
+            }) {
+                *dropped
+                    .entry(format!("element {field} attributes not interpreted"))
+                    .or_default() += 1;
+            }
+            out.board.components.push(Placement {
+                designator: owner.clone(),
+                footprint: key.1.clone(),
+                at: origin,
+                // The model turns a bottom part's frame, then flips it about its X axis (y to -y).
+                // Eagle turns by `angle`, then mirrors X: the same as turning by 180 - angle, then
+                // flipping y.
+                rotation_deg: if mirror {
+                    (180.0 - angle).rem_euclid(360.0)
+                } else {
+                    angle
+                },
+                side: if mirror { Side::Bottom } else { Side::Top },
+                models: Vec::new(),
+                models_hidden: false,
+                source_kind: String::new(),
+                comment: el.get("value").cloned().unwrap_or_default(),
+                fitted: true,
+                height: None,
+            });
+            let Some(pads) = self.packages.get(&key) else {
+                note(
+                    &mut out.notes,
+                    Severity::Dropped,
+                    format!(
+                        "{owner}: missing saved package {}/{}; pads omitted",
+                        key.0.split('\u{1f}').next().unwrap_or_default(),
+                        key.1
+                    ),
+                );
+                continue;
+            };
+            for (tag, a, vertices) in pads {
+                if matches!(tag.as_str(), "text" | "circle")
+                    || a.get("layer")
+                        .and_then(|v| v.parse::<u8>().ok())
+                        .is_some_and(|v| v > 16)
+                {
+                    continue;
+                }
+                if matches!(tag.as_str(), "wire" | "rectangle" | "polygon") {
+                    expanded = expanded
+                        .checked_add(vertices.len())
+                        .and_then(|n| n.checked_add(1))
+                        .ok_or_else(|| invalid("expanded package geometry limit exceeded"))?;
+                    if expanded > LIMIT {
+                        return Err(invalid("expanded package geometry limit exceeded"));
+                    }
+                    let result =
+                        package_graphic(tag, a, vertices, ids, origin, angle, mirror, &owner);
+                    match result {
+                        Ok(g) => out.board.graphics.extend(g),
+                        Err(why) => {
+                            *dropped
+                                .entry(format!("package {tag}s omitted {why}"))
+                                .or_default() += 1
+                        }
+                    }
+                    continue;
+                }
+                if tag == "hole" {
+                    expanded += 1;
+                    if expanded > LIMIT {
+                        return Err(invalid("expanded hole limit exceeded"));
+                    }
+                    let result = point(a).and_then(|p| {
+                        free_hole(
+                            a,
+                            transform(p, origin, angle, mirror),
+                            Some(owner.clone()),
+                            &mut all_copper,
+                            out,
+                        )
+                    });
+                    if result.is_err() {
+                        bad_package_holes += 1;
+                    }
+                    continue;
+                }
+                if a.contains_key("cream") {
+                    cream += 1;
+                }
+                let net = a
+                    .get("name")
+                    .and_then(|name| self.contacts.get(&(owner.clone(), name.clone())))
+                    .filter(|name| !name.is_empty())
+                    .cloned();
+                let at = transform(point(a)?, origin, angle, mirror);
+                let (pm, pa) = rot(a)?;
+                if pm {
+                    return Err(invalid("mirrored package-local pad rotation unsupported"));
+                }
+                // Turned with the part, then mirrored: a mirror negates the turn.
+                let rotation = if mirror { -(angle + pa) } else { angle + pa };
+                let through = tag == "pad";
+                let (shape, sx, sy, oct) = if through {
+                    let drill = positive(a, "drill")?;
+                    let d = match a.get("diameter") {
+                        Some(v) => num(v)?,
+                        None => {
+                            assumed += 1;
+                            drill * 1.5
+                        }
+                    };
+                    if d <= 0.0 {
+                        return Err(invalid("invalid pad diameter"));
+                    }
+                    match a.get("shape").map(String::as_str).unwrap_or("round") {
+                        "round" => (PadShape::Round, d, d, false),
+                        "square" => (PadShape::Rectangle, d, d, false),
+                        "octagon" => (PadShape::Rectangle, d, d, true),
+                        // A long pad is a stadium as high as its diameter and longer along
+                        // its own x axis by the psElongationLong rule (100% when the rule is
+                        // missing): Fusion's own 3D export of f04-tht draws 2 x diameter.
+                        "long" => (PadShape::Oval, d * long_factor, d, false),
+                        other => {
+                            note(
+                                &mut out.notes,
+                                Severity::Dropped,
+                                format!("{owner}: unsupported pad shape {other}"),
+                            );
+                            continue;
+                        }
+                    }
+                } else {
+                    let r = a
+                        .get("roundness")
+                        .map(|v| num(v))
+                        .transpose()?
+                        .unwrap_or(0.0);
+                    if !(0.0..=100.0).contains(&r) {
+                        return Err(invalid("invalid SMD roundness"));
+                    }
+                    (
+                        PadShape::RoundedRectangle {
+                            radius_ratio: r / 200.0,
+                        },
+                        positive(a, "dx")?,
+                        positive(a, "dy")?,
+                        false,
+                    )
+                };
+                let layers: Vec<usize> = if through {
+                    vec![*all_copper.get_or_insert_with(|| {
+                        out.board.layers.push(Layer {
+                            name: "all copper layers".into(),
+                            kind: LayerKind::Copper,
+                            side: None,
+                            position: None,
+                            purpose: None,
+                            pair: None,
+                            counts: None,
+                        });
+                        out.board.layers.len() - 1
+                    })]
+                } else {
+                    let mut id: u8 = get(a, "layer")?.parse().map_err(invalid)?;
+                    if mirror {
+                        id = match id {
+                            1 => 16,
+                            16 => 1,
+                            _ => id,
+                        };
+                    }
+                    match ids.iter().position(|v| *v == id) {
+                        Some(i) => vec![i],
+                        None => {
+                            note(
+                                &mut out.notes,
+                                Severity::Dropped,
+                                format!("{owner}: SMD on unstacked layer {id}"),
+                            );
+                            continue;
+                        }
+                    }
+                };
+                for layer in layers {
+                    expanded += 1;
+                    if expanded > LIMIT {
+                        return Err(invalid("expanded pad limit exceeded"));
+                    }
+                    let item = if oct {
+                        let k = (2.0_f64.sqrt() - 1.0) * sx / 2.0;
+                        let h = sx / 2.0;
+                        let pts = [
+                            (-k, -h),
+                            (k, -h),
+                            (h, -k),
+                            (h, k),
+                            (k, h),
+                            (-k, h),
+                            (-h, k),
+                            (-h, -k),
+                        ];
+                        let mut segments = Vec::new();
+                        for (a, b) in pts.iter().zip(pts.iter().cycle().skip(1)).take(8) {
+                            segments.push(Segment::Line {
+                                from: transform(Point { x: a.0, y: a.1 }, at, rotation, false),
+                                to: transform(Point { x: b.0, y: b.1 }, at, rotation, false),
+                            });
+                        }
+                        CopperItem::PolygonPad {
+                            net: net.clone(),
+                            layer,
+                            at,
+                            shapes: vec![Contour { segments }],
+                            bottom: None,
+                            inner: Vec::new(),
+                            hole: if through {
+                                Some(Hole::Round {
+                                    diameter: positive(a, "drill")?,
+                                })
+                            } else {
+                                None
+                            },
+                            plated: through,
+                            owner: Some(owner.clone()),
+                            tented: [Some(a.get("stop").is_some_and(|v| v == "no")); 2],
+                            mask_expansion: [None; 2],
+                        }
+                    } else {
+                        CopperItem::Pad {
+                            net: net.clone(),
+                            layer,
+                            at,
+                            shape,
+                            size_x: sx,
+                            size_y: sy,
+                            rotation_deg: rotation,
+                            bottom: None,
+                            inner: Vec::new(),
+                            hole: if through {
+                                Some(Hole::Round {
+                                    diameter: positive(a, "drill")?,
+                                })
+                            } else {
+                                None
+                            },
+                            plated: through,
+                            owner: Some(owner.clone()),
+                            tented: [Some(a.get("stop").is_some_and(|v| v == "no")); 2],
+                            mask_expansion: [None; 2],
+                        }
+                    };
+                    out.board.copper.push(item);
+                }
+            }
+        }
+        if cream > 0 {
+            note(
+                &mut out.notes,
+                Severity::Dropped,
+                format!("{cream} pad cream switches retained only as a count; paste is not mask"),
+            );
+        }
+        for (what, count) in dropped {
+            note(&mut out.notes, Severity::Dropped, format!("{count} {what}"));
+        }
+        let repeats = names.values().filter(|n| **n > 1).count();
+        if repeats > 0 {
+            note(
+                &mut out.notes,
+                Severity::Warning,
+                format!("{repeats} repeated designators; every element retained"),
+            );
+        }
+        for (count, place) in [(bad_holes, "board"), (bad_package_holes, "package")] {
+            if count > 0 {
+                note(
+                    &mut out.notes,
+                    Severity::Dropped,
+                    format!("{count} invalid {place} holes omitted"),
+                );
+            }
+        }
+        if self.contested_contacts > 0 {
+            note(
+                &mut out.notes,
+                Severity::Warning,
+                format!(
+                    "{} pads are listed in more than one signal; read without a net",
+                    self.contested_contacts
+                ),
+            );
+        }
+        if assumed > 0 {
+            note(
+                &mut out.notes,
+                Severity::Info,
+                format!(
+                    "{assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated"
+                ),
+            );
+        }
+        super::pour::draw(self.pours, ids, rules, out)?;
+        Ok(())
+    }
+}
+
+pub(super) fn rule_length(s: &str) -> Result<f64, ReadError> {
+    if let Some(v) = s.strip_suffix("mil") {
+        Ok(num(v)? * 0.0254)
+    } else if let Some(v) = s.strip_suffix("mm") {
+        num(v)
+    } else {
+        Err(invalid("unknown annulus unit"))
+    }
+}
+fn free_hole(
+    a: &Attrs,
+    at: Point,
+    owner: Option<String>,
+    all: &mut Option<usize>,
+    out: &mut ReadOutcome,
+) -> Result<(), ReadError> {
+    let diameter = positive(a, "drill")?;
+    let layer = *all.get_or_insert_with(|| {
+        out.board.layers.push(Layer {
+            name: "all copper layers".into(),
+            kind: LayerKind::Copper,
+            side: None,
+            position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
+        });
+        out.board.layers.len() - 1
+    });
+    out.board.copper.push(CopperItem::Pad {
+        net: None,
+        layer,
+        at,
+        shape: PadShape::Round,
+        size_x: diameter,
+        size_y: diameter,
+        rotation_deg: 0.0,
+        bottom: None,
+        inner: Vec::new(),
+        hole: Some(Hole::Round { diameter }),
+        plated: false,
+        owner,
+        tented: [None; 2],
+        mask_expansion: [None; 2],
+    });
+    Ok(())
+}
+
+// Only package shapes observed in the public boards are interpreted here. The error is the
+// reason the shape is left out, counted in a note.
+#[allow(clippy::too_many_arguments)]
+fn package_graphic(
+    tag: &str,
+    a: &Attrs,
+    vertices: &[Attrs],
+    ids: &[u8],
+    origin: Point,
+    angle: f64,
+    mirror: bool,
+    owner: &str,
+) -> Result<Vec<Graphic>, String> {
+    let saved: u8 = get(a, "layer")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .ok_or("with an invalid layer")?;
+    if !(1..=16).contains(&saved) {
+        return Err(format!("on noncopper layer {saved}"));
+    }
+    // A mirrored part moves to the opposite copper layer: 1 and 16, 2 and 15, and so on.
+    let id = if mirror { 17 - saved } else { saved };
+    let layer = ids
+        .iter()
+        .position(|v| *v == id)
+        .ok_or_else(|| format!("on unstacked copper layer {id}"))?;
+    shape(tag, a, vertices, layer, origin, angle, mirror, owner)
+        .map_err(|_| "with invalid geometry".to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn shape(
+    tag: &str,
+    a: &Attrs,
+    vertices: &[Attrs],
+    layer: usize,
+    origin: Point,
+    angle: f64,
+    mirror: bool,
+    owner: &str,
+) -> Result<Vec<Graphic>, ReadError> {
+    let tx = |p| transform(p, origin, angle, mirror);
+    let edge = |a: Point, b: Point, curve: f64| {
+        segment(&Edge {
+            a: tx(a),
+            b: tx(b),
+            curve: if mirror { -curve } else { curve },
+        })
+    };
+    let xy = |x, y| -> Result<Point, ReadError> {
+        Ok(Point {
+            x: n(a, x)?,
+            y: n(a, y)?,
+        })
+    };
+    if tag == "wire" {
+        return Ok(vec![Graphic::Path {
+            layer,
+            contour: Contour {
+                segments: vec![edge(
+                    xy("x1", "y1")?,
+                    xy("x2", "y2")?,
+                    a.get("curve").map(|v| num(v)).transpose()?.unwrap_or(0.0),
+                )?],
+            },
+            width: positive(a, "width")?,
+            owner: Some(owner.into()),
+        }]);
+    }
+    let mut segments = Vec::new();
+    if tag == "rectangle" {
+        let p = xy("x1", "y1")?;
+        let q = xy("x2", "y2")?;
+        // No rotated rectangle occurs in the source set.
+        if a.contains_key("rot") {
+            return Err(invalid("unobserved rectangle rotation"));
+        }
+        let points = [p, Point { x: q.x, y: p.y }, q, Point { x: p.x, y: q.y }];
+        for (p, q) in points.iter().zip(points.iter().cycle().skip(1)).take(4) {
+            segments.push(edge(*p, *q, 0.0)?);
+        }
+    } else {
+        // Drop a vertex within 0.001 mm of the one kept before it, and a closing vertex on the
+        // first: Tiny AVR's flame logo has an edge of 0.0001 mm, too short for one segment.
+        let mut kept: Vec<(Point, f64)> = Vec::new();
+        for v in vertices {
+            let at = point(v)?;
+            let curve = v.get("curve").map(|c| num(c)).transpose()?.unwrap_or(0.0);
+            if kept.last().is_some_and(|(p, _)| near(*p, at)) {
+                continue;
+            }
+            kept.push((at, curve));
+        }
+        while kept.len() > 1
+            && kept
+                .first()
+                .zip(kept.last())
+                .is_some_and(|(a, b)| near(a.0, b.0))
+        {
+            kept.pop();
+        }
+        if kept.len() < 3 {
+            return Err(invalid("short polygon"));
+        }
+        for (p, q) in kept
+            .iter()
+            .zip(kept.iter().cycle().skip(1))
+            .take(kept.len())
+        {
+            segments.push(edge(p.0, q.0, p.1)?);
+        }
+    }
+    let contour = Contour { segments };
+    let mut out = Vec::new();
+    // A package polygon's width strokes its edge (Artemis 0.0254, LiPo 0.0127, MicroMod 0.05):
+    // the copper reaches half of it past the vertices.
+    if tag == "polygon" {
+        if let Some(width) = a.get("width").map(|v| num(v)).transpose()? {
+            if width > 0.0 {
+                out.push(Graphic::Path {
+                    layer,
+                    contour: contour.clone(),
+                    width,
+                    owner: Some(owner.into()),
+                });
+            }
+        }
+    }
+    out.insert(
+        0,
+        Graphic::Area {
+            layer,
+            contour,
+            holes: Vec::new(),
+            owner: Some(owner.into()),
+        },
+    );
+    Ok(out)
+}
+
+#[cfg(test)]
+mod ring_version_tests {
+    use super::keeps_saved_rings;
+
+    #[test]
+    fn saved_rings_are_kept_from_version_9_7_on() {
+        for kept in ["9.7", "9.7.0", "9.10.1", "10.0", "11"] {
+            assert!(keeps_saved_rings(kept), "{kept}");
+        }
+        for raised in ["9.6.2", "9.2.2", "9", "7.7.0", "", "x.7"] {
+            assert!(!keeps_saved_rings(raised), "{raised}");
+        }
+    }
+}

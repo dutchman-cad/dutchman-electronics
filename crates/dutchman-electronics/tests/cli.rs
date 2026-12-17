@@ -115,6 +115,48 @@ fn read_writes_a_parts_package() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Both output paths keep the same JSON tokens, without formatting whitespace.
+#[cfg(any(feature = "altium", feature = "kicad"))]
+fn compact_read(board: &std::path::Path, label: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let out = std::env::temp_dir().join(format!("de-compact-{label}-{}", std::process::id()));
+    let result = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+        .env("DUTCHMAN_ELECTRONICS_KICAD", "none")
+        .arg("read")
+        .arg(board)
+        .arg("--out")
+        .arg(&out)
+        .arg("--json")
+        .output()?;
+    let manifest = std::fs::read(out.join("manifest.json"));
+    std::fs::remove_dir_all(&out)?;
+    assert!(result.status.success(), "{:?}", result.stderr);
+    let manifest = manifest?;
+    let value: serde_json::Value = serde_json::from_slice(&manifest)?;
+    let pretty = serde_json::to_vec_pretty(&value)?;
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&pretty)?, value);
+    assert_eq!(manifest, serde_json::to_vec(&value)?);
+    assert!(!manifest.contains(&b'\n'));
+    assert!(!manifest.windows(2).any(|pair| pair == b"  "));
+    assert!(manifest.len() < pretty.len());
+    // stdout retains its one newline delimiter after the compact object.
+    let mut reply = manifest;
+    reply.push(b'\n');
+    assert_eq!(result.stdout, reply);
+    Ok(())
+}
+
+#[cfg(feature = "altium")]
+#[test]
+fn read_altium_manifest_is_compact() -> Result<(), Box<dyn std::error::Error>> {
+    compact_read(&test_board("outline-with-hole.PcbDoc"), "altium")
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn read_kicad_manifest_is_compact() -> Result<(), Box<dyn std::error::Error>> {
+    compact_read(&kicad_board("outline-shapes.kicad_pcb"), "kicad")
+}
+
 /// The numbers inside the parentheses after `prefix`, for every line that has it.
 #[cfg(feature = "altium")]
 fn numbers_of(text: &str, prefix: &str) -> Vec<Vec<f64>> {
@@ -1652,7 +1694,7 @@ fn info_advertises_supported_read_options() -> Result<(), Box<dyn std::error::Er
     assert_eq!(
         v["read_options"],
         serde_json::json!({
-            "bodies": {"values": ["standard", "file"], "default": "standard"},
+            "bodies": {"values": ["standard", "file", "none"], "default": "standard"},
             "copper": {"values": ["outer", "all"], "default": "outer"},
             "mask": {"values": ["conformal", "flat"], "default": "conformal"},
             "accept_overlay": {"values": ["laminate"]},
@@ -1660,7 +1702,8 @@ fn info_advertises_supported_read_options() -> Result<(), Box<dyn std::error::Er
             "layer": {
                 "flag": "--layer", "repeatable": true, "syntax": "layer=role",
                 "roles": ["silkscreen-top", "silkscreen-bottom", "copper-<n or name>",
-                    "mask-top", "mask-bottom", "paste-top", "paste-bottom", "mechanical", "none"],
+                    "mask-top", "mask-bottom", "paste-top", "paste-bottom", "plated-holes",
+                    "unplated-holes", "mechanical", "none"],
             },
             "layer_map": {"flag": "--layer-map", "format": "text", "syntax": "layer = role"},
             "no_downloads": {"flag": "--no-downloads", "environment": "DUTCHMAN_NO_DOWNLOADS"},
@@ -2105,6 +2148,30 @@ fn multiple_models_and_scaled_linked_files_reach_the_package(
         .any(|n| n["message"]
             .as_str()
             .is_some_and(|s| s.contains("scale") && s.contains("not applied"))));
+    // Original CC0 box corner fixture: scale in the model frame before placement.
+    let box_step = b"ISO-10303-21;DATA;#1=CARTESIAN_POINT('',(2.,3.,4.));ENDSEC;END-ISO-10303-21;";
+    std::fs::write(dir.join("cylinder.step"), box_step)?;
+    let text = format!(
+        r#"{head}(footprint "test" (layer "F.Cu") (at 10 20 90) (property "Reference" "R1") (model "cylinder.step" (scale (xyz 1 2 1)))))"#
+    );
+    let stretched = build(
+        &dir.join("board.kicad_pcb"),
+        text.as_bytes(),
+        &[],
+        &[],
+        Default::default(),
+    )?;
+    assert!(stretched
+        .files
+        .iter()
+        .any(|(_, bytes)| std::str::from_utf8(bytes).is_ok_and(|s| s.contains("(2.,6.,4.)"))));
+    assert!(!stretched.manifest["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n["message"]
+            .as_str()
+            .is_some_and(|s| s.contains("non-uniform"))));
     for (scale, unknown, warning) in [
         ("1 2 1", false, "non-uniform"),
         ("1.5 1.5 1.5", true, "UNKNOWN_LENGTH_ENTITY"),
@@ -2567,4 +2634,395 @@ fn a_zip_of_fab_outputs_is_detected_and_read() -> Result<(), Box<dyn std::error:
         .any(|m| m.ends_with("left out: a/"));
     assert!(left_out, "{v}");
     Ok(())
+}
+
+#[cfg(feature = "tscircuit")]
+#[test]
+fn read_chooses_a_tscircuit_panel_board() -> Result<(), Box<dyn std::error::Error>> {
+    let panel = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tscircuit-json/tests/boards/feature-sweep/panel.circuit.json");
+    let panel = panel.to_str().ok_or("panel path")?;
+    let out = std::env::temp_dir().join(format!("de-panel-cli-{}", std::process::id()));
+    let out = out.to_str().ok_or("output path")?;
+    let (ok, manifest) = run(&["read", panel, "--board", "2", "--out", out, "--json"])?;
+    assert!(ok, "{manifest}");
+    assert!(manifest.to_string().contains("read board 2"), "{manifest}");
+    let (ok, error) = run(&["read", panel, "--board", "3", "--out", out, "--json"])?;
+    assert!(!ok);
+    assert!(error.to_string().contains("choices: 1, 2"), "{error}");
+    let _ = std::fs::remove_dir_all(out);
+    Ok(())
+}
+
+#[cfg(feature = "tscircuit")]
+#[test]
+fn tscircuit_layer_flags_and_panel_selection() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!("de-tsc-layer-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&root)?;
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tscircuit-json/tests/boards/feature-sweep/feature-sweep.circuit.json");
+    let mapping = root.join("roles.txt");
+    std::fs::write(&mapping, "silkscreen-top=left-out\n")?;
+    for flag in ["--layer", "--layer-map"] {
+        let out = root.join(if flag == "--layer" { "inline" } else { "file" });
+        let value = if flag == "--layer" {
+            "silkscreen-top=left-out"
+        } else {
+            mapping.to_str().ok_or("map path")?
+        };
+        let (ok, manifest) = run(&[
+            "read",
+            fixture.to_str().ok_or("fixture path")?,
+            "--out",
+            out.to_str().ok_or("out path")?,
+            "--json",
+            flag,
+            value,
+        ])?;
+        assert!(ok, "{manifest}");
+        assert!(manifest.to_string().contains("switched off (mapping)"));
+        // Top silkscreen graphics and texts both leave with the layer.
+        let top_silk = manifest["overlays"]
+            .as_array()
+            .ok_or("overlays")?
+            .iter()
+            .filter(|o| o["kind"] == "silkscreen" && o["side"] == "top")
+            .count();
+        assert_eq!(top_silk, 0, "{manifest}");
+    }
+    // Mapping applies to the chosen panel board, whose only listed layer is its outline,
+    // and the outline keeps its role.
+    let panel = fixture.with_file_name("panel.circuit.json");
+    let out = root.join("panel");
+    for (layer, expected) in [
+        ("silkscreen-top=left-out", "available layers: outline"),
+        ("outline=left-out", "outline is the board edge"),
+    ] {
+        let (ok, error) = run(&[
+            "read",
+            panel.to_str().ok_or("panel path")?,
+            "--board",
+            "2",
+            "--layer",
+            layer,
+            "--out",
+            out.to_str().ok_or("out path")?,
+            "--json",
+        ])?;
+        assert!(!ok);
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[cfg(feature = "tscircuit")]
+#[test]
+fn empty_tscircuit_mapping_preserves_package_bytes() {
+    use dutchman_electronics::package::{build_selected, Selection};
+    let bytes = include_bytes!(
+        "../../tscircuit-json/tests/boards/feature-sweep/feature-sweep.circuit.json"
+    );
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tscircuit-json/tests/boards/feature-sweep/feature-sweep.circuit.json");
+    let path = path.as_path();
+    let empty = board_model::LayerMap::default();
+    assert_eq!(
+        build_selected(path, bytes, &[], &[], &Selection::default()).unwrap(),
+        build_selected(
+            path,
+            bytes,
+            &[],
+            &[],
+            &Selection {
+                layer_map: Some(&empty),
+                ..Selection::default()
+            }
+        )
+        .unwrap()
+    );
+}
+
+#[cfg(feature = "ipc2581")]
+#[test]
+fn ipc2581_info_and_read() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::InputFormat;
+    let (ok, info) = run(&["info", "--json"])?;
+    assert!(ok);
+    assert!(info["formats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["id"] == "ipc2581"));
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let board = root.join("crates/ipc2581/tests/boards/k10-outline-shapes.xml");
+    let out = root
+        .join(".lane")
+        .join(format!("ipc2581-command-{}", std::process::id()));
+    let bytes = std::fs::read(&board)?;
+    assert_eq!(
+        ipc2581::Ipc2581.read(&bytes)?.board.outline.cutouts.len(),
+        3
+    );
+    let result = run(&[
+        "read",
+        &board.to_string_lossy(),
+        "--out",
+        &out.to_string_lossy(),
+        "--json",
+    ]);
+    let step = std::fs::read_to_string(out.join("board.step"));
+    let _ = std::fs::remove_dir_all(&out);
+    let (ok, reply) = result?;
+    assert!(ok, "{reply}");
+    assert!(!step?.is_empty());
+    Ok(())
+}
+
+#[cfg(feature = "ipc2581")]
+#[test]
+fn ipc2581_copper_commands() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (file, vias) in [
+        ("k10-one-track-arc-via.xml", 1),
+        ("k10-via-tenting-spans.xml", 7),
+    ] {
+        let board = root.join("crates/ipc2581/tests/boards").join(file);
+        let out = std::env::temp_dir().join(format!("de-read-ipc-{}-{vias}", std::process::id()));
+        let (ok, reply) = run(&[
+            "read",
+            &board.to_string_lossy(),
+            "--out",
+            &out.to_string_lossy(),
+            "--json",
+        ])?;
+        assert!(ok, "{reply}");
+        let overlays = reply["overlays"].as_array().ok_or("no overlays")?;
+        assert!(overlays.iter().any(|o| o["name"] == "Copper top"));
+        assert!(reply.to_string().contains("Plating"), "{reply}");
+        // Each surface-reaching drill is retained as an opening in the copper.
+        let copper = overlays
+            .iter()
+            .find(|o| o["name"] == "Copper top")
+            .ok_or("no copper")?;
+        assert!(!copper["areas"]
+            .as_array()
+            .ok_or("no copper areas")?
+            .is_empty());
+        // The via count itself is asserted on the read board in crates/ipc2581/tests.
+        let _ = std::fs::remove_dir_all(&out);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "ipc2581")]
+#[test]
+fn ipc2581_parts_command() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::InputFormat;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let board = root.join("crates/ipc2581/tests/boards/k10-model-placements.xml");
+    assert_eq!(
+        ipc2581::Ipc2581
+            .read(&std::fs::read(&board)?)?
+            .board
+            .components
+            .len(),
+        4
+    );
+    let out = std::env::temp_dir().join(format!("de-ipc-parts-{}", std::process::id()));
+    let (ok, reply) = run(&[
+        "read",
+        &board.to_string_lossy(),
+        "--out",
+        &out.to_string_lossy(),
+        "--json",
+    ])?;
+    assert!(ok, "{reply}");
+    let _ = std::fs::remove_dir_all(out);
+    Ok(())
+}
+
+#[cfg(feature = "ipc2581")]
+#[test]
+fn ipc2581_silk_command() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let board = root.join("crates/ipc2581/tests/boards/k10-silkscreen.xml");
+    let out = std::env::temp_dir().join(format!("de-ipc-silk-{}", std::process::id()));
+    let (ok, reply) = run(&[
+        "read",
+        &board.to_string_lossy(),
+        "--out",
+        &out.to_string_lossy(),
+        "--json",
+    ])?;
+    assert!(ok, "{reply}");
+    assert!(reply.to_string().to_lowercase().contains("silk"), "{reply}");
+    let _ = std::fs::remove_dir_all(out);
+    Ok(())
+}
+
+#[cfg(feature = "kicad")]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+fn exact_ring_case(case: &str, source: String, kind: &str, radii: &[f64], full: bool) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.lane/exact-rings")
+        .join(case);
+    std::fs::create_dir_all(&root).unwrap();
+    let input = root.join("hole.kicad_pcb");
+    std::fs::write(&input, source).unwrap();
+    let (ok, manifest) = run(&[
+        "read",
+        &input.to_string_lossy(),
+        "--out",
+        &root.join("out").to_string_lossy(),
+        "--json",
+        "--copper",
+        "all",
+    ])
+    .unwrap();
+    assert!(ok, "{manifest}");
+    for &radius in radii {
+        let mut found = false;
+        for overlay in manifest["overlays"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|o| o["kind"] == kind)
+        {
+            for area in overlay["areas"].as_array().unwrap() {
+                let mut rims = vec![(&area["outer"], &area["outer_arcs"])];
+                if let (Some(holes), Some(arcs)) =
+                    (area["holes"].as_array(), area["holes_arcs"].as_array())
+                {
+                    rims.extend(holes.iter().zip(arcs));
+                }
+                for (points, arcs) in rims {
+                    for arc in arcs.as_array().into_iter().flatten() {
+                        if (arc["radius"].as_f64().unwrap() - radius).abs() > 1e-6 {
+                            continue;
+                        }
+                        found = true;
+                        if full {
+                            assert_eq!(arc["from"], arc["to"], "{case}: {arc}");
+                            for p in points.as_array().unwrap() {
+                                let distance = (p[0].as_f64().unwrap() - 120.0)
+                                    .hypot(p[1].as_f64().unwrap() + 115.0);
+                                assert!(distance <= radius + 1e-6, "{case}: {distance} > {radius}");
+                                assert!(
+                                    (distance - radius).abs() <= 0.0201,
+                                    "{case}: rim tolerance"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(found, "{case}: missing {kind} radius {radius}: {manifest}");
+    }
+}
+
+#[cfg(feature = "kicad")]
+const EXACT_RING_BOARD: &str = include_str!("boards/exact-rings/hole.kicad_pcb");
+
+#[cfg(feature = "kicad")]
+#[test]
+fn exact_stroked_circle_rims() {
+    exact_ring_case(
+        "copper",
+        EXACT_RING_BOARD.into(),
+        "copper",
+        &[2.5, 3.5],
+        true,
+    );
+    exact_ring_case(
+        "silk",
+        EXACT_RING_BOARD.into(),
+        "silkscreen",
+        &[3.4, 3.6],
+        true,
+    );
+    exact_ring_case("mask", EXACT_RING_BOARD.into(), "mask", &[2.0], true);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn exact_ring_bottom() {
+    let source = EXACT_RING_BOARD
+        .replace("(layer \"F.Cu\")", "(layer \"B.Cu\")")
+        .replace("(layer \"F.SilkS\")", "(layer \"B.SilkS\")");
+    exact_ring_case("bottom-cu", source.clone(), "copper", &[2.5, 3.5], true);
+    exact_ring_case("bottom-silk", source, "silkscreen", &[3.4, 3.6], true);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn exact_ring_filled_circle() {
+    let source = EXACT_RING_BOARD.replace(
+        "(fill none) (layer \"F.Cu\")",
+        "(fill yes) (layer \"F.Cu\")",
+    );
+    exact_ring_case("filled", source, "copper", &[2.0, 3.5], true);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn exact_ring_larger_board_hole() {
+    let source = EXACT_RING_BOARD.replace("122 115", "122.8 115");
+    exact_ring_case("larger", source, "copper", &[2.8, 3.5], true);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn exact_ring_bottom_board_hole() {
+    let source = EXACT_RING_BOARD
+        .replace("122 115", "122.8 115")
+        .replace("(layer \"F.Cu\")", "(layer \"B.Cu\")");
+    exact_ring_case("bottom-hole", source, "copper", &[2.8, 3.5], true);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn exact_ring_inner_board_hole() {
+    let source = EXACT_RING_BOARD
+        .replace("122 115", "122.8 115")
+        .replace(
+            "(31 \"B.Cu\" signal)",
+            "(1 \"In1.Cu\" signal) (2 \"In2.Cu\" signal) (31 \"B.Cu\" signal)",
+        )
+        .replace("(layer \"F.Cu\")", "(layer \"In1.Cu\")");
+    exact_ring_case("inner-hole", source, "copper", &[2.8, 3.5], true);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn exact_ring_split_by_overlay() {
+    let mut source = EXACT_RING_BOARD
+        .trim_end()
+        .trim_end_matches(')')
+        .to_string();
+    source.push_str("(gr_line (start 120 110) (end 120 120) (stroke (width 0.4) (type default)) (layer \"F.Cu\")))");
+    exact_ring_case("split", source, "copper", &[2.5, 3.5], false);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn exact_round_pad_drill() {
+    let mut source = EXACT_RING_BOARD
+        .trim_end()
+        .trim_end_matches(')')
+        .to_string();
+    source.push_str("(footprint \"test\" (layer \"F.Cu\") (at 120 115) (pad \"1\" thru_hole circle (at 0 0) (size 7 7) (drill 5) (layers \"*.Cu\" \"*.Mask\"))))");
+    exact_ring_case("pad", source, "copper", &[2.475, 3.5], true);
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn exact_round_via_drill() {
+    let mut source = EXACT_RING_BOARD
+        .trim_end()
+        .trim_end_matches(')')
+        .to_string();
+    source.push_str("(via (at 120 115) (size 7) (drill 5) (layers \"F.Cu\" \"B.Cu\")))");
+    exact_ring_case("via", source, "copper", &[2.487254, 3.5], true);
 }

@@ -1,0 +1,528 @@
+# Eagle XML outline and stack observations
+
+We used only the ten pinned SparkFun CC BY-SA 4.0 boards in
+[the fixture register](../../fixtures/eagle/boards.tsv); attribution remains in
+[ATTRIBUTION.md](../../fixtures/eagle/ATTRIBUTION.md). We copied no boards.
+
+All ten files have an `eagle` root, version 6.4 through 9.6.2, a drawing/board,
+and a layer numbered 20 named Dimension. We read only board/plain wires on
+that layer, never package-local wires. Coordinates are interpreted as mm:
+Artemis has corners (0,0), (15,0), (15,10), (0,10); WS2812 is a 17.78 by 12.7 mm
+rectangle. These values are consistent with metric design coordinates, while all
+ten grids independently specify inch display units. Grid display units do not
+rescale wire coordinates. Pro Micro's published size confirms millimeters
+(see the end of this page).
+
+RedBot's lower-left corner runs from (236.22,-3.81) to (238.76,-6.35)
+with curve=90. The tangent joins its vertical left and horizontal bottom
+edges when positive curve means counter-clockwise included angle in degrees.
+MicroMod ESP32 has both signs and a -180 notch, confirming that curve is a
+signed sweep rather than a radius. We derive circular centers from the chord
+and signed half-angle, retaining exact circular segments. Endpoint chaining
+uses 0.001 mm tolerance. Degenerate arcs and open chains receive counted notes.
+Largest absolute enclosed area selects the outer contour. Ray intersections with straight and circular edges classify inner contours.
+Separate contours are noted rather than merged into invented geometry.
+
+Edge contains multiple individual board contours and rectangular rails on layer
+20. We have not established one enclosing panel boundary: we retain the largest
+closed contour and note all separate contours. A full panel solid is not yet
+supported. This is a limitation of this outline step.
+
+All ten files have a designrules `layerSetup` parameter, observed as `(1*16)`
+(WS2812, Tiny AVR Programmer, OpenLog, Pro Micro, Qwiic Joystick, LiPo Fuel
+Gauge), `(1*2+15*16)` (RedBot), `(1*2*15*16)` (MicroMod ESP32),
+`((1*2)+(15*16))` (Artemis) and `([15:(1*2)+15*16])` (Edge). We take the
+copper stack from the layer numbers 1–16 it names, top to bottom in numeric
+order, with names from the `layer` elements. RedBot's 2 is named 5V and 15 Gnd;
+Artemis uses GND and VDD on its inner layers. In all ten files the layers marked
+`active="yes"` among 1–16 are the same set; where they differ we follow
+`layerSetup` and add an Info note. Without `layerSetup`, we use the active
+layers. We do not force RedBot or Edge to two layers.
+
+All ten include mtCopper (16 mm-valued entries) and mtIsolate (15 entries).
+We select copper by layer number; the dielectric after a stacked copper layer
+uses that layer's entry. For example MicroMod uses three 0.47751875 mm gaps
+and four 0.035559375 mm copper layers. Artemis has 0.213359375, 1.0161,
+and 0.213359375 mm gaps and four 0.035 mm foils. We sum the stacked foil and gap
+thicknesses; mask and assembly planes are not established. Missing thickness
+arrays use 1.6 mm with an Info note and evenly spaced copper depths.
+
+We bound input by board-model MAX_INPUT_BYTES, XML nesting at 64, elements at
+2,000,000, attributes per element at 128, each attribute at 65,536 bytes,
+and dimension wires at 10,000 (also bounding quadratic chain matching).
+Coordinates and radii are bounded at 100,000 mm; stack thickness at 100 mm.
+We accept UTF-8 and major versions 6–9. We reject entity declarations and DTD
+subsets (CDATA sections are read as text), and never load external DTDs. Other elements are counted by tag in
+Dropped notes, including saved libraries, copper, holes, parts, and text.
+
+The generic tokenizer quick-xml 0.41.0 declares `license = "MIT"` in its
+published Cargo metadata. Default features are disabled; its memchr dependency
+declares `Unlicense OR MIT`, for which we use MIT. Neither is a format source.
+
+Pro Micro's outline is 17.78 by 33.02 mm, which matches SparkFun's published
+size of 0.7 by 1.3 inches ([hookup guide](https://learn.sparkfun.com/tutorials/qwiic-pro-micro-usb-c-atmega32u4-hookup-guide/hardware-overview));
+a test checks it. The other boards are checked against their own Dimension
+wire endpoints only.
+
+MicroMod ESP32 saves one Dimension arc twice: (16.75,22) to (13.25,22),
+curve -180. We read a wire that repeats another exactly, in either direction,
+once and add an Info note; a closed loop of zero area is never a contour.
+
+## Signal copper and placed pads
+
+We observed signal-local wires with width and layer in OpenLog, Qwiic Joystick
+and LiPo Fuel Gauge. We use the same signed curve construction as Dimension
+wires and map the saved layer number through the active stack. Track arcs in
+the neutral model run counter-clockwise, so negative sweeps exchange endpoints.
+
+These three boards save libraries/packages and elements referring to library
+and package names. Package pad coordinates are local to the element origin.
+OpenLog C4 at (14.0462,8.509), R270, has pad 1 at (-0.85,0): we place it at
+(14.0462,9.359). For a mirrored part (rotation `M`
+prefix) we turn the local point by the angle first, then mirror it left to
+right, then move it to the element origin. The order matters only for 90 and
+270 degrees, and the boards settle it: pads of mirrored parts land on the ends
+of their own signals' tracks. With this order, 22 of Pro Micro's 24 mirrored
+contact pads sit on a track end of their signal (2 of 24 with the mirror applied
+first), and 243 of Edge's 351 (126 the other way); on every board the share
+matches the top-side parts'. Tests pin three of them to their track ends: Pro
+Micro JP7 (MR90) pad 10 at (1.27,24.13), Qwiic Joystick JP7 (MR270) SMD 1 at
+(3.81,44.196) and MicroMod ESP32 Q2 (MR90) SMD 3 at (19.095,10.3358), the last
+two on the bottom copper. A mirror negates a pad's own turn. We exchange layers
+1 and 16 for mirrored SMDs. We retain placements and values, with no models.
+
+OpenLog saves SMD roundness 30 and 100; Qwiic Joystick also saves 30, while
+LiPo Fuel Gauge saves 100. We interpret the percentage as corner diameter
+relative to the shorter rectangle side (100 gives semicircular ends). This
+interpretation is an approximation without an independently measured corner.
+Round through pads occur in these three boards; Tiny AVR Programmer also has
+square and octagon pads, and RedBot has octagons. We use a regular octagon
+with the saved diameter across flats. No long or offset pad occurs in the ten
+boards; we omit unobserved shapes with a note rather than invent dimensions. The Fusion
+Electronics test boards add the long pad, which we read as an oval (see
+[Fusion Electronics](fusion.md)); an offset pad is still omitted with a note.
+
+Tiny AVR Programmer, Qwiic Joystick, and MicroMod ESP32 contain pads without
+diameter. The bytes leave an automatic annulus to design rules; they do not
+supply a resolved size. We approximate these as 1.5 times drill and count that
+assumption in an Info note. Each through pad is one pad on a layer that
+stands for all copper, as in the other readers, with a round plated drill.
+
+OpenLog, Qwiic Joystick, and LiPo Fuel Gauge signal polygons contain only vertex
+children, with width/isolate settings, not clearance-resolved fill contours.
+We reconstruct these boundaries as described in Computed signal polygon copper
+below, including clearance subtraction and disclosed thermal approximations. Package graphics,
+text, masks, and unsupported data continue to receive counted notes.
+Copper input objects and expanded pad shapes are each limited to 200,000;
+the existing XML element and input limits also apply to saved libraries.
+
+## Drills, vias, and free holes
+
+All ten boards save signal-local vias with x/y, drill, and extent. The aggregate
+extents are 1-16 (1190), 1-15 (477), 1-2 (453), 15-16 (12). Artemis has
+68 through, 39 top blind, and 12 bottom blind vias; Edge has 747 through,
+477 spanning 1-15 and 414 spanning 1-2. MicroMod ESP32 has 144 through vias
+and no blind vias. We map endpoints to the active stack indexes, preserving
+blind depths; reversed or unavailable endpoints are omitted with a note.
+Buried spans have no public-board coverage.
+
+WS2812, Tiny AVR, OpenLog, Pro Micro, Qwiic Joystick, LiPo Fuel Gauge,
+RedBot, MicroMod ESP32, and Artemis omit via diameter; Edge includes explicit
+sizes on some vias. All ten save rvViaOuter=0.25 and rlMinViaOuter /
+rlMaxViaOuter with mil suffixes. We approximate missing diameter as drill plus
+twice clamp(drill * rvViaOuter, rlMinViaOuter, rlMaxViaOuter), converting mil
+by 0.0254 mm. For example WS2812 drill 0.508 and minimum 10mil give 1.016 mm;
+Artemis drill 0.15 and minimum 3mil give 0.3024 mm. See "Via rings" for saved
+diameters. Missing/invalid rules omit only affected vias. No via in the set
+has shape or alwaysstop attributes; tenting and expansion stay unspecified.
+Nonround shapes, if encountered, receive a counted approximation note.
+
+Free hole definitions occur only inside packages: RedBot 9, Edge 3, Tiny AVR
+2, Pro Micro 2, WS2812 1, Qwiic Joystick 1; the other four have none.
+No board/plain hole is present in this set; inline XML covers that location.
+We use x/y/drill, transformed by the same rotation, mirror, and translation as
+pads. A free drill becomes an unplated round pad the size of its drill with a
+round hole, as in our neutral model's other readers, so no copper remains. Placed pad drills retain plating,
+including octagonal copper pads. XML objects and expanded package holes share
+the existing 200,000-object bounds. Invalid free holes are counted and omitted.
+
+## Parts and package copper
+
+We checked all ten pinned SparkFun boards. Element counts are Artemis 87,
+Edge 1176, LiPo Fuel Gauge 29, MicroMod ESP32 53, OpenLog 26, Pro Micro 33,
+Qwiic Joystick 43, RedBot 69, Tiny AVR 31, and WS2812 11. None repeats a
+designator or saves populate or locked. We treat parts as fitted, retain value
+as comment, and leave models empty. A bottom part (rotation `MR`) turns by
+its angle and then mirrors X, as the pad transform above does. The neutral
+model turns a bottom part's frame and then flips it about its own X axis, so we
+report 180 minus the saved angle: MR0 is 180 degrees, MR90 is 90, and MR270 is
+270, all on the bottom side.
+Missing packages retain placements with one missing-package note. Invalid
+element coordinates or references receive a note and do not abort other parts.
+
+Package definitions contain copper wires in Tiny AVR (4), OpenLog (6),
+Pro Micro (54), and MicroMod ESP32 (5 top and 5 bottom); copper rectangles
+in Pro Micro (3) and Qwiic Joystick (2); copper polygons in LiPo Fuel Gauge
+(3 top), MicroMod ESP32 (2 top, 1 bottom), and Artemis (1 layer 15).
+These are definition counts, before expansion at each placement.
+No package copper circle occurs in the set. We draw package polygons as filled
+local artwork, distinct from signal pour boundaries, and stroke their edge with
+the saved width (Artemis 0.0254, LiPo Fuel Gauge 0.0127, MicroMod ESP32 0.05),
+so the copper reaches half the width past the vertices. Curved polygon edges use
+the saved vertex curve; we do not invent signal clearances for package artwork.
+Owned paths and areas rotate, mirror, and translate like pads; mirroring maps
+copper layer n to 17-n, and unavailable layers receive counted notes.
+Noncopper package graphics remain counted omissions for step 6, one note per
+shape kind and layer.
+LiPo Fuel Gauge saves one element package3d_urn; it remains a counted omission
+for step 9. Element attributes and smashed flags remain counted for later work.
+
+## Silkscreen and text (step 6)
+
+We inspected only the ten registered SparkFun boards, without copying them.
+WS2812 and Pro Micro declare tPlace/bPlace on 21/22 and tNames/bNames,
+tValues/bValues on 25–28. We include the latter for a useful mechanical view;
+the saved board does not establish CAM printing choices.
+Package wires, rectangles, polygons, and circles occur on 21; plain wires and
+circles occur on 21/22. A zero-width circle is treated as a disc, positive width
+as a stroked ring. This is an interpretation, without a measured rendering bound.
+Rotated rectangles exist on other layers, but none on silkscreen 21/22 in any
+of the ten boards; unsupported rectangle rotation remains counted.
+OpenLog has center text, Qwiic Joystick bottom-center/top-center, LiPo Fuel Gauge
+top-right, RedBot center-left/center-right, and MicroMod top-left. Along with
+bottom-left these cover all nine anchors. We map their names to model anchors;
+font-box metrics are approximate. Tiny AVR saves SR0, LiPo saves SMR0, and
+MicroMod saves SMR90: we retain the saved angle and mirror, ignoring automatic
+readability adjustment, without claiming spin fidelity.
+A text turns and then mirrors X, as parts do. Inside a part the two compose:
+turning past a mirror reverses the turn, so a mirrored text in a mirrored part
+reads unmirrored at its own angle minus the part's. The model mirrors a text
+before turning it, so a mirrored result reports the negative angle: board text
+MR90 is a mirrored text turned 270 degrees.
+All boards mix absent and explicit ratio; these bytes do not prove the absent
+default. We use 8 percent as an explicitly disclosed approximation, not a format
+fact. Explicit ratio is interpreted as percent of size. We use our existing
+Roman Simplex substitute, never Eagle font data. No glyph-width error bound is
+established. Plain copper text occurs on 16 in MicroMod. Element NAME/VALUE
+attributes use saved board positions; package >NAME/>VALUE use the part frame.
+Hidden display=off attributes are omitted. Unsupported layers and invalid legend
+items are counted by kind and layer, with a 200,000 expanded-work limit.
+
+
+## Stop mask and cream (step 7)
+
+We inspected the ten pinned SparkFun CC BY-SA 4.0 files again. All save
+mvStopFrame=1, mdSmdStop=0mil, mvCreamFrame=0, minimum/maximum cream frames
+0mil and srRoundness=0. Minimum and maximum stop frames are equal: 4mil
+(0.1016 mm) except LiPo Fuel Gauge, 2.5mil (0.0635 mm). These files cannot
+establish what dimension mvStopFrame multiplies: the equal clamp determines
+the result. We use that result with a counted Info assumption. Unequal bounds
+remain unmeasured and are noted rather than extrapolated. Negative frames and
+frames over 10 mm are rejected with a counted note.
+
+WS2812, Tiny AVR Programmer, OpenLog, Pro Micro, and RedBot save a 20mil
+(0.508 mm) mlViaStopLimit; Qwiic Joystick, LiPo Fuel Gauge, MicroMod ESP32,
+Artemis, and Edge save 25mil (0.635 mm). We interpret drills at or below it
+as covered, larger drills as open. This is a saved-rule interpretation,
+not an independently measured manufactured opening.
+
+Qwiic Joystick saves six pads with stop="no"; LiPo Fuel Gauge saves nine
+SMDs and Artemis one with stop="no". We cover these pads (both faces of
+through pads). Cream switches describe paste and receive a separate count;
+they do not change mask. No thermals, first, or alwaysstop attributes occur
+on these pads.
+
+Stop artwork occurs as Artemis wires and a circle, Edge a circle; LiPo
+Fuel Gauge polygons and rectangles, MicroMod polygons on both faces,
+OpenLog and Pro Micro rectangles, and Qwiic Joystick circles and a polygon.
+We interpret 29 (tStop) and 30 (bStop) as openings, with the same package
+transform as copper, exchanging faces on mirrored parts. Wire widths are
+round-ended strokes; circles with zero width are discs, others rings;
+polygons include half their edge width beyond their boundary, as in step 6.
+A stroked shape gives several overlapping openings (its fill, and a
+round-ended stroke per edge); the drawing code unites openings, so we keep
+the pieces as they are, with exact arcs. Expansion work remains bounded. Layers 31/32 are cream artwork;
+we count them by shape and layer and do not draw them as mask.
+
+## Layer declarations and listing (step 8)
+
+We compared the saved `drawing/layers/layer` declarations in all ten pinned
+SparkFun boards (WS2812, Tiny AVR Programmer, OpenLog, Pro Micro, Qwiic Joystick,
+LiPo Fuel Gauge, RedBot, MicroMod ESP32, Artemis, and Edge). Each declares the
+following numbers and names; a declaration alone does not prove fabrication use.
+
+| Numbers | Saved names and interpretation |
+|---|---|
+| 1–16 | Top, numbered Route layers (some renamed power nets), Bottom; only layerSetup members occupy the copper stack |
+| 17–20 | Pads, Vias, Unrouted, Dimension; aggregate pad/via metadata and unrouted artwork are omitted; Dimension defines the outline |
+| 21–28 | tPlace/bPlace, tOrigins/bOrigins, tNames/bNames, tValues/bValues; origins are omitted; placement and names/values are silkscreen |
+| 29–36 | tStop/bStop, tCream/bCream, tFinish/bFinish, tGlue/bGlue; stop is mask, cream is omitted paste; finish and glue are omitted metadata |
+| 37–44 | tTest/bTest, tKeepout/bKeepout, tRestrict/bRestrict, vRestrict, Drills; omitted test, restriction, and drill documentation |
+| 45–50 | Holes, Milling, Measures, Document, Reference, dxf; omitted mechanical/documentation artwork |
+| 51–52 | tDocu/bDocu; assembly artwork on the top/bottom side |
+
+Odd/even face pairs 21–42 and 51/52 follow the t/b names above. Copper mirrors
+exchange 1/16, 2/15 and so on without activating unused copper. Other numbers
+retain their saved names with unknown roles; WS2812 and Edge, for example, declare
+150 Notes and many bitmap/user layers. Active/visible are saved metadata, not
+CAM inclusion switches. Counts count saved shape records, including unresolved
+polygon intentions, before geometry validation; package records expand at their
+placements. Vias count on active stack members between their extent endpoints
+(Artemis and Edge show blind spans); they never count on unused copper.
+
+## 3D links (step 9)
+
+We inspected all ten pinned SparkFun CC BY-SA 4.0 boards. Only LiPo Fuel
+Gauge saves 3D data: its SparkFun-Jumpers library has a package3d named
+SMT-JUMPER_3_2-NC_TRACE_SILK, urn `urn:adsk.eagle:package:39289/1`,
+type `box`, locally_modified `yes`. Its packageinstances child contains
+one packageinstance with that same name, without dimensions. The matching
+2D package has urn `urn:adsk.eagle:footprint:39270/1`; this is not a model.
+Element I2C at MR180 links the package urn through package3d_urn.
+The other nine boards have no such references.
+
+We match saved package3d records by urn and count linked parts, missing
+records, and unused records separately. The record attributes and named
+instance supply neither dimensions nor a model file, path, or geometry.
+We leave model lists empty, never turn a urn into a filename and never
+fetch or resolve it. The command can still supply its ordinary standard
+replacement bodies where the placed pads/package are recognized. No
+asymmetric 3D bounds can be tested from these records.
+
+## Circular cut-outs from Fusion Electronics
+
+A Fusion Electronics export saves a circular board cut-out as a `<circle>` in
+`plain` on layer 20 (Dimension), not as wires: `<circle x="44" y="8"
+radius="1.5" width="0" layer="20"/>` is the 3 mm cut-out at (44, 8) in
+`crates/eagle-brd/tests/boards/fusion/f01-outline/f01-outline.brd` (and f02-track-via),
+where the design was built with a 3 mm circle and the outline wires carry the rest of
+the board. We read a Dimension circle with a positive radius and a width of zero or more as
+an exact circular cut-out, a whole circle in the outline's holes, when its center and its four
+extreme points lie inside the outer outline. Other Dimension circles (outside the outline,
+negative width, unreadable numbers) are counted in a Dropped note, as before. This rests on
+the two Fusion exports; we have not checked the public boards for Dimension circles.
+
+## Computed signal polygon copper
+
+The reader now computes a polygon fill rather than drawing a saved boundary as
+copper. Evidence for the edge rule is our original CC0
+`tests/boards/fusion/f06-polygon` in `crates/eagle-brd`: its saved width is
+0.2 mm, with vertices at (28.1, 16.1) through (39.9, 25.9). Fusion's STEP
+solid #132 spans (28, 16) through (40, 26). Its planar face #6445, edge loop
+#1091, has 20 straight edges and area **119.99061173813615 mm²** after converting
+centimeters to millimeters. Neither README.txt nor expected.json supplies a
+pour area. The regression test uses this STEP area with a 0.5% tolerance and
+also checks the bounding box within 0.001 mm.
+
+Attribute handling and the limits of this reconstruction:
+
+- `width`: expand the closed boundary outward by half the saved width, as the
+  f06 comparison above establishes. Vertex `curve` uses the signed arc rule
+  established by the boards in the outline observations above. Arcs are
+  sampled to 0.0001 mm chord error, subject to the sampling limit.
+- `isolate`: f06's README.txt identifies the saved 0.5 as the isolation
+  distance. Other-net tracks, pads, vias, and higher-priority polygon fills
+  are expanded by at least that distance before subtraction. Same-net pad
+  associations come from saved signal `contactref` element/pad names; vias
+  inherit the enclosing signal, like wires.
+- Clearance parameters `mdWireWire`, `mdWirePad`, `mdWireVia`, `mdPadPad`,
+  `mdPadVia`, `mdViaVia`, and `mdCopperDimension` are present in f06's saved
+  designrules (mil-valued lengths). We conservatively use the largest saved
+  copper clearance for every obstacle, and inset the board, including its
+  cut-outs, by `mdCopperDimension` when present. This can remove more copper
+  than a pair-specific rule would. Package copper without a signal association
+  is treated as an obstacle.
+- `pour` and `spacing`: f06 saves `pour="solid"` and `spacing="1.27"`.
+  Solid is implemented; a requested hatch is rendered solid with a Warning
+  identifying the missing grid orientation and origin evidence. The spacing
+  attribute alone does not settle those choices. Other pour styles are omitted
+  with a Dropped note.
+- `thermals`: f06 saves `thermals="yes"` and `slThermalIsolate`, but does not
+  establish any spoke geometry (see the fixture audit below). We connect
+  same-net pads and vias solidly and warn only when such a shape intersects
+  the final fill. Tracks alone, remote contacts, and contacts removed by
+  clipping or clearance subtraction do not trigger that warning.
+  `thermals="no"` requests solid connections and needs no such warning.
+- `rank` and `orphans` are absent in f06. The reconstruction policy requested
+  for this reader uses smaller ranks first (1–6, absent rank treated as 1),
+  subtracts only strictly higher-priority other-net polygons, and drops
+  islands without a same-net copper intersection only for explicit
+  `orphans="no"`. These policies are covered by synthetic XML tests; the
+  existing Fusion boards do not independently measure either attribute.
+  Equal ranks retain their boundaries; no tie-breaking clearance is invented.
+
+These are reconstruction policies with the observations identified above,
+not a claim of complete Eagle rule-engine equivalence. No installation DTD,
+importer source, or new external format source was consulted. In particular,
+we do not claim a published DTD establishes defaults absent from the fixtures.
+The polygon Boolean and offset operations use the existing `geo` 0.33 library
+(MIT or Apache-2.0), as Gerber already does; no new package is introduced.
+
+The reader attempts up to 256 pours (over five times Edge's 45). Each pour
+has its own budget of 40,000 items reaching geometry construction. We first
+filter by layer and conservative bounding boxes. Bounds are reused across pours.
+Edge has 7,695 wires and vias and 2,700 contacts (10,395 combined), giving
+almost four times that measured item count per pour; MicroMod has 4 pours
+and 784 wires and vias, and RedBot has 10 pours and 784 wires and vias.
+The vertex budget is 3,000,000 per accumulated batch or intermediate result:
+about three times Edge's combined item count at 100 vertices per obstacle.
+All pours of a board together may use 30,000,000 obstacle and anchor vertices.
+Curves use 0.001 mm chord tolerance, with at most 10,000 samples per arc.
+Obstacle disks and straight-track stadiums are constructed at their grown
+radius and sampled outward, so their clearance never falls below the request.
+Other sampled boundaries are expanded conservatively to cover their chord
+error. Obstacles and same-net anchors are each united in a batch using
+`geo::unary_union`; the obstacle union is subtracted once. Overlapping
+clearances therefore remove copper only once. Explicit `orphans="no"` still
+keeps exactly the islands intersecting same-net copper or earlier same-net
+pours; neither clearance growth nor rank changes the anchor net association.
+
+A limit, failed geometry operation, or geometry-engine panic omits only the
+affected pour, with one Dropped note naming its net, Eagle layer number, and
+specific reason. Each pour has its own panic boundary; later pours and the
+rest of the board remain readable. Pours beyond the count budget are also
+individually noted. Malformed attributes and invalid saved design rules may
+still return ReadError. Computed regions retain the signal name and no
+longer receive the unresolved-pour note.
+
+### Thermal and hatch evidence audit
+
+We audited the saved XML in all eleven CC0 Fusion boards (f01–f06 and
+f08–f12) and measured both STEP pour caps in each of the six pour boards.
+The following inventory comes from the saved files, not the scripts' intended
+connectivity. All eleven save zero signal `contactref` elements.
+
+| Board | Signal polygons | Same-net pads/vias inside a pour | Hatch requested |
+|---|---|---|---|
+| f01-outline | None | No pour | No |
+| f02-track-via | None | No pour | No |
+| f03-smd | None | No pour | No |
+| f04-tht | None | No pour | No |
+| f05-bottom-rotated | None | No pour | No |
+| f06-polygon | One GND, Top | None | No |
+| f08-4layer | One GND, Top | None | No |
+| f09-blind-buried | One GND, Top | None | No |
+| f10-custom-part | One GND, Top | None | No |
+| f11-schematic | One GND, Top | None | No |
+| f12-design-rules | One GND, Top | None | No |
+
+Every polygon saves layer="1", width="0.2", spacing="1.27", pour="solid",
+isolate="0.5", and thermals="yes". Each has the same four vertices:
+(28.1, 16.1), (39.9, 16.1), (39.9, 25.9), and (28.1, 25.9) mm.
+In all six pour boards, SIG's through via is at (24, 12) mm; f09–f12 also
+have B1's blind via at (45, 14) mm. Neither belongs to GND, and both are
+outside the pour. GND contains only the polygon, with no contactrefs or vias.
+Every placed pad is also outside the pour, including U1's three small saved
+pads near (38, 10) mm in f10–f12. Thus none of the eleven boards provides a
+pad or via thermal relief case, even though all six polygons enable thermals.
+
+The STEP measurements follow each solid's shell to its planar cap faces,
+each face's sole bound to its EDGE_LOOP, and each ORIENTED_EDGE through its
+EDGE_CURVE endpoints (VERTEX_POINT to CARTESIAN_POINT). Reverse endpoints
+for a false orientation. All cap edges are LINE curves. Multiply centimeter
+coordinates by ten before taking the shoelace sum.
+
+| Board | Solid / shell | Cap faces | Face bounds | Cap loops | Edges per loop |
+|---|---|---|---|---|---|
+| f06-polygon | #132 / #6645 | #6445, #6446 | #707, #708 | #1091, #1092 | 20 |
+| f08-4layer | #132 / #6645 | #6445, #6446 | #707, #708 | #1091, #1092 | 20 |
+| f09-blind-buried | #134 / #6715 | #6514, #6515 | #717, #718 | #1106, #1107 | 20 |
+| f10-custom-part | #150 / #7382 | #7154, #7155 | #797, #798 | #1228, #1229 | 20 |
+| f11-schematic | #150 / #7382 | #7154, #7155 | #797, #798 | #1228, #1229 | 20 |
+| f12-design-rules | #150 / #7382 | #7154, #7155 | #797, #798 | #1228, #1229 | 20 |
+
+Every cap measures 119.99061173813615 mm², with bounds X 28–40 and Y 16–26 mm;
+the first cap in each row is at Z 0.035 mm and the second at Z 0 mm.
+There are no inner face bounds, relief slots, or hatch openings. The 20 edges
+describe only the rectangle and its faceted rounded corners. For example,
+f06's first loop uses oriented edges #5341–#5360.
+The all-board regression checks each computed pour's area within 0.5%, bounds
+within 0.001 mm, no holes, and no thermal or hatch fallback warning. It also
+checks the saved polygon attributes, absent pad associations, via net names,
+via positions, and pads outside the pours. Changing only `pour="solid"` to
+`pour="hatch"` in each of the six saved boards checks the disclosed solid
+fallback; these modified inputs do not measure Fusion's hatch geometry.
+
+These boards cannot establish spoke count, width, orientation, thermal
+isolation behavior, or differences between pad and via reliefs. The saved
+slThermalIsolate value does not supply those missing observations. No board
+in this comparison requests hatch, so grid orientation, origin, and the
+relationship between spacing and line pitch also remain unmeasured. We keep
+the solid fallback for both features, as required when a fact is missing;
+we do not infer a grid or spokes from another program's convention.
+Synthetic XML tests check fallback disclosure and contact detection only;
+they are not independent evidence of Eagle's rendered geometry. A measured
+Fusion export with a connected pad/via and a hatch variant is needed before
+these fallbacks can be replaced.
+
+## Additional Fusion exports f08–f12
+
+Source: the contributor's original CC0 boards and numeric design records in
+`crates/eagle-brd/tests/boards/fusion/f08-4layer` through `f12-design-rules`.
+We inspected their XML directly, without reading installation files, importer
+code, or a vendor SDK. No DTD was needed or inspected for this change; these
+observations do not establish undocumented rule semantics.
+
+The refreshed `f08-4layer/f08-4layer.brd` saves `(1+2*15+16)`;
+`f09-blind-buried/f09-blind-buried.brd` through f12 save
+`([2:1+(2*15)+16])`. Both name copper 1, 2, 15, and 16. The existing
+reader already handles these forms and the thickness arrays; no new DTD
+interpretation is required. The sources are these CC0 exports and the earlier
+pinned-board observations in this page's stack section, not an installation
+DTD or another reader.
+
+All five sixteen-entry `mtCopper` arrays start with 0.035, 0.0175, 0.0175,
+and 0.035 mm; all remaining entries, including layer 15, are 0.035 mm.
+Their fifteen-entry `mtIsolate` arrays start with 0.2, 1, and 0.2 mm, with
+0.2 mm at entry 15. With the documented layer-number indexing, the saved
+four-layer stack is 1.5225 mm, with all three expected dielectric gaps and
+three of four expected foils. We do not move the third foil entry to layer
+15 to match the design record. The bracket prefix does not add a fifth
+copper layer or establish unobserved buried-via behavior.
+
+The original CC0 `f06-polygon/f06-polygon.scr` scripts the rectangle
+(28,16), (40,16), (40,26), (28,26), with width 0.2 mm. Its unchanged
+`.brd` saves vertices (28.1,16.1), (39.9,16.1), (39.9,25.9), (28.1,25.9).
+The test offsets those vertices outward by width/2 and compares them with
+`expected.json`'s outer-edge outline within 0.001 mm. This verifies saved
+boundary semantics for these rectangular fixtures, not computed pour fill.
+
+f09–f12 add one signal B1 containing only a via at (45,14), extent 1-2,
+drill 0.2, and diameter 0.45 mm. No export contains a buried extent. The neutral
+via cannot retain a net name, so discarded via names now receive a counted
+Note. The existing outer-ring approximation remains explicitly noted.
+
+f10–f12 save a package FIXT3 with three SMDs, placed as U1 at (38,10), R0.
+They contain no package3d record or model link. Its saved pad dimensions have
+the same small scale as R0603 and TH2, already documented above; we retain them.
+
+f12 saves all sixteen rule keys from its expected.json in board designrules
+and in its `.dru`, including equal stop-frame limits 0.1mm, equal outer-via
+annulus limits 0.15mm, equal top-pad annulus limits 0.2mm, nine clearances
+0.2mm, and copper-to-Dimension 0.5mm. We measure the existing mask clamp and
+via-ring behavior. Other rules now receive a Note naming each unrepresented
+parameter, rather than a generic count. The pour solver uses the conservative clearance policy above; this adds no
+sidecar reader or guessed pad-annulus behavior. The schematic remains
+a separate file. See [the measurement report](fusion.md) for numeric gaps.
+
+## Via rings
+
+We compared saved via diameters with the rings in fabrication files.
+
+| Saved by | Outer layers | Inner layers |
+|---|---|---|
+| Fusion, Eagle 9.7.0 (f02 and f13) | The saved diameter, even below the rule's minimum or smaller than the hole. The outer rule only when no diameter is saved | Always the inner rule, whatever is saved |
+| Eagle 9.2.2 (Edge's published Gerbers) | Raised to the rule: 0.254 saved on 0.2 mm and 0.508 mm holes is made 0.352 mm and 0.762 mm | The same rings as outside; Edge has the same rules for both |
+
+A rule ring is drill + 2 x clamp(drill x ratio, minimum, maximum), with
+`rvViaOuter`, `rlMinViaOuter`, and `rlMaxViaOuter` outside and `rvViaInner`,
+`rlMinViaInner`, and `rlMaxViaInner` inside. On f13 (0.25, 8mil, 20mil), vias with a
+0.3 mm hole saved at 0.4, 0.6, and 0.8 mm have those rings outside and 0.7064 mm inside.
+
+We choose by the version in the file. From 9.7 on, we keep saved diameters. Before
+9.7, we raise them, as 9.2.2 does. We have not measured a version in between, so the
+exact change is unknown. We also have no fabrication files of a buried via; from 9.7
+on we give it the inner rule, because both of its ends are on inner layers.
+
+The model holds one diameter per via. We store the outer ring and add a counted
+warning when the inner ring differs.

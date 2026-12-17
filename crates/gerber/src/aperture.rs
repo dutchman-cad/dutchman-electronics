@@ -11,6 +11,9 @@ use crate::shape::{self, pt, Area, Transform};
 const MAX_MACRO_WORDS: usize = 10_000;
 /// The most nested brackets and unary signs in one macro expression.
 const MAX_EXPRESSION_DEPTH: usize = 64;
+/// The most operators one macro expression may chain. A long chain builds a deep tree that
+/// evaluating and freeing walk recursively, so it is bounded like nesting.
+const MAX_EXPRESSION_OPERATORS: usize = 256;
 /// The most vertices an outline primitive may have (the Layer Format's own limit, 4.5.1.6).
 const MAX_OUTLINE_VERTICES: usize = 5000;
 /// The highest macro variable number.
@@ -219,6 +222,7 @@ struct Parser<'a> {
     text: &'a [u8],
     at: usize,
     depth: usize,
+    operators: usize,
 }
 
 impl Parser<'_> {
@@ -236,11 +240,22 @@ impl Parser<'_> {
         Ok(())
     }
 
+    fn operator(&mut self) -> Result<(), String> {
+        self.operators += 1;
+        if self.operators > MAX_EXPRESSION_OPERATORS {
+            return Err(format!(
+                "a macro expression has more than {MAX_EXPRESSION_OPERATORS} operators"
+            ));
+        }
+        Ok(())
+    }
+
     fn expression(&mut self) -> Result<Expr, String> {
         self.deeper()?;
         let mut e = self.term()?;
         while let Some(op @ (b'+' | b'-')) = self.peek() {
             self.at += 1;
+            self.operator()?;
             let rhs = self.term()?;
             e = Expr::Binary(Box::new(e), char::from(op), Box::new(rhs));
         }
@@ -258,6 +273,7 @@ impl Parser<'_> {
                 _ => break,
             };
             self.at += 1;
+            self.operator()?;
             let rhs = self.factor()?;
             e = Expr::Binary(Box::new(e), op, Box::new(rhs));
         }
@@ -326,6 +342,7 @@ fn parse_expression(text: &str) -> Result<Expr, String> {
         text: &text,
         at: 0,
         depth: 0,
+        operators: 0,
     };
     let e = p.expression()?;
     if p.at != text.len() {
@@ -681,6 +698,18 @@ mod tests {
                     - a.holes.iter().map(|h| contour_area(h).abs()).sum::<f64>()
             })
             .sum()
+    }
+
+    #[test]
+    fn long_operator_chains_are_refused_not_recursed() {
+        let ok = vec!["1"; 257].join("+");
+        assert!(parse_expression(&ok).is_ok());
+        let long = vec!["1"; 20_000].join("+");
+        assert!(parse_expression(&long)
+            .err()
+            .is_some_and(|e| e.contains("more than 256 operators")));
+        let product = vec!["2"; 300].join("x");
+        assert!(parse_expression(&product).is_err());
     }
 
     #[test]

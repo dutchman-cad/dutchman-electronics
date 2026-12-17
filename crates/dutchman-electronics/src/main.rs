@@ -8,7 +8,8 @@
 //! `--models <dir>` (repeatable) for folders that hold linked model files, and `--copper all` to
 //! draw inner copper layers too (the default, `--copper outer`, draws the top and bottom only),
 //! and `--bodies standard` to give recognized packages a standard body in place of a plain
-//! extruded one (the default); `--bodies file` keeps the board's own extruded bodies.
+//! extruded one (the default); `--bodies file` keeps the board's own extruded bodies, and
+//! `--bodies none` gives the parts no bodies at all (no models are looked for or downloaded).
 //! `--mask conformal|flat` chooses copper relief (the default) or a flat coat.
 //! `--variant NAME` applies an assembly variant; without it we use the base design and omit DNP parts.
 //! `--accept-overlay <kind>` (repeatable; only `laminate` today) to say which newer overlay kinds
@@ -16,6 +17,9 @@
 //! A Gerber set is read from its folder (give the job file or a layer file) or from a ZIP of fab
 //! outputs; `--entry NAME` picks the file inside the ZIP to enter the set by when the ZIP holds
 //! more than one candidate (several job files, or several boards' layer files).
+//! `layers <file> [--board NAME] [--json]` lists every layer an Altium or KiCad board defines:
+//! its name as `--layer` takes it, what `read` draws it as with no mapping, its side, kind and
+//! pair, and how many lines, arcs, areas, texts and pads lie on it.
 //! For people: `formats`, `streams <file>` and
 //! `privacy-check <file> [--watch WORD]... [--all-text]`.
 
@@ -41,9 +45,10 @@ const USAGE: &str = "usage: dutchman-electronics info [--json]
        dutchman-electronics read <board.PcbDoc|board.kicad_pcb|project.PrjPcb|job.gbrjob|fab.zip> --out <dir> [--json]
                                 [--param NAME=VALUE]... [--board NAME] [--project FILE]
                                 [--models <dir>]... [--layer NAME=ROLE]... [--layer-map FILE] [--accept-model FORMAT]... [--copper outer|all]
-                                [--bodies file|standard] [--mask conformal|flat] [--variant NAME]
+                                [--bodies file|standard|none] [--mask conformal|flat] [--variant NAME]
                                 [--tscircuit-mode follow-build|build] [--no-downloads]
                                 [--accept-overlay laminate]... [--entry NAME]
+       dutchman-electronics layers <board.PcbDoc|board.kicad_pcb|project.PrjPcb> [--board NAME] [--json]
        dutchman-electronics --version
        dutchman-electronics formats
        dutchman-electronics streams <board.PcbDoc>
@@ -124,7 +129,7 @@ fn privacy_check(path: &str, rest: &[&str]) -> ExitCode {
         );
     }
     if report.is_clean() {
-        println!("clean: no paths, e-mail addresses, computer names or watched words found");
+        println!("clean: no paths, e-mail addresses, computer names, or watched words found");
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -132,7 +137,7 @@ fn privacy_check(path: &str, rest: &[&str]) -> ExitCode {
 }
 
 /// How many bytes `detect` reads from the start of a file.
-const DETECT_HEAD_BYTES: u64 = 4096;
+const DETECT_HEAD_BYTES: u64 = dutchman_electronics::DETECT_HEAD_BYTES as u64;
 
 /// Prints one JSON reply on stdout.
 fn write_json(value: &serde_json::Value, writer: impl std::io::Write) -> std::io::Result<()> {
@@ -158,6 +163,33 @@ fn text<'a>(reply: &'a serde_json::Value, name: &str, default: &'a str) -> &'a s
     reply.get(name).and_then(|v| v.as_str()).unwrap_or(default)
 }
 
+/// The id, extensions and name of every format `info` lists, the Altium project included, so
+/// `formats` and the text of `info` say what `info --json` says.
+fn listed_formats() -> Vec<(String, Vec<String>, String)> {
+    let reply = module::info();
+    reply
+        .get("formats")
+        .and_then(|f| f.as_array())
+        .into_iter()
+        .flatten()
+        .map(|f| {
+            let extensions = f
+                .get("extensions")
+                .and_then(|e| e.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.as_str())
+                .map(str::to_string)
+                .collect();
+            (
+                text(f, "id", "").to_string(),
+                extensions,
+                text(f, "name", "").to_string(),
+            )
+        })
+        .collect()
+}
+
 fn info(json: bool) -> ExitCode {
     let reply = module::info();
     if json {
@@ -169,8 +201,8 @@ fn info(json: bool) -> ExitCode {
             env!("CARGO_PKG_VERSION"),
             module::INTERFACE
         );
-        for f in dutchman_electronics::formats() {
-            println!("  {}  .{}", f.name(), f.extensions().join(", ."));
+        for (_, extensions, name) in listed_formats() {
+            println!("  {name}  .{}", extensions.join(", ."));
         }
     }
     ExitCode::SUCCESS
@@ -178,6 +210,9 @@ fn info(json: bool) -> ExitCode {
 
 fn detect(path: &str, json: bool) -> ExitCode {
     use std::io::Read;
+    if let Some(reply) = module::detect_dir(std::path::Path::new(path)) {
+        return print_detect(&reply, json);
+    }
     let mut head = Vec::new();
     let read =
         std::fs::File::open(path).and_then(|f| f.take(DETECT_HEAD_BYTES).read_to_end(&mut head));
@@ -193,7 +228,7 @@ fn detect(path: &str, json: bool) -> ExitCode {
     let extension = dutchman_electronics::extension_of(std::path::Path::new(path));
     // A ZIP keeps its list of files at its end: it is read whole to say whether it holds a
     // Gerber set.
-    let reply = if dutchman_electronics::is_zip(&head) {
+    let reply = if dutchman_electronics::is_archive(&head) {
         match dutchman_electronics::package::read_file(std::path::Path::new(path)) {
             Ok(bytes) => module::detect_zip(&bytes),
             Err(message) => module::detect_zip_error(&message),
@@ -201,15 +236,19 @@ fn detect(path: &str, json: bool) -> ExitCode {
     } else {
         module::detect(&head, extension.as_deref())
     };
+    print_detect(&reply, json)
+}
+
+/// Prints a `detect` reply as JSON or as one line and an optional message.
+fn print_detect(reply: &serde_json::Value, json: bool) -> ExitCode {
     if json {
-        return print_json(&reply);
-    } else {
-        let format = text(&reply, "format", "none");
-        let detection = text(&reply, "detection", "no");
-        println!("{detection} ({format})");
-        if let Some(message) = reply.get("message").and_then(|m| m.as_str()) {
-            println!("{message}");
-        }
+        return print_json(reply);
+    }
+    let format = text(reply, "format", "none");
+    let detection = text(reply, "detection", "no");
+    println!("{detection} ({format})");
+    if let Some(message) = reply.get("message").and_then(|m| m.as_str()) {
+        println!("{message}");
     }
     ExitCode::SUCCESS
 }
@@ -308,7 +347,7 @@ fn read_args(words: &[&str]) -> Result<ReadArgs, String> {
                 args.bodies = rest
                     .next()
                     .and_then(|value| dutchman_electronics::package::Bodies::parse(value))
-                    .ok_or("--bodies needs file or standard")?;
+                    .ok_or("--bodies needs file, standard, or none")?;
             }
             "--accept-model" => {
                 let format = rest.next().ok_or("--accept-model needs a format")?;
@@ -381,6 +420,7 @@ fn read(args: &ReadArgs) -> ExitCode {
             &input.parameters,
             &args.models,
             &package::Selection {
+                board: args.board.as_deref(),
                 tscircuit_mode: args.tscircuit_mode,
                 mask: args.mask,
                 copper: args.copper,
@@ -409,6 +449,20 @@ fn read(args: &ReadArgs) -> ExitCode {
         (Ok(p), true) => print_json(&p.manifest),
         (Ok(p), false) => {
             println!("wrote {} file(s) into {out}", p.files.len());
+            let nets: Vec<&str> = p
+                .manifest
+                .get("nets")
+                .and_then(|n| n.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n.as_str())
+                .collect();
+            if !nets.is_empty() {
+                println!(
+                    "nets: {}",
+                    board_model::english_list(&nets, board_model::Conjunction::And)
+                );
+            }
             let notes = p.manifest.get("notes").and_then(|n| n.as_array());
             for n in notes.into_iter().flatten() {
                 println!("  {}: {}", text(n, "severity", ""), text(n, "message", ""));
@@ -417,6 +471,134 @@ fn read(args: &ReadArgs) -> ExitCode {
         }
         (Err(e), true) => {
             let _ = print_json(&package::error(&e));
+            ExitCode::FAILURE
+        }
+        (Err(e), false) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// What `layers` was asked for: the file, `--board` and `--json`.
+#[derive(Debug, Default, PartialEq)]
+struct LayersArgs {
+    path: String,
+    board: Option<String>,
+    json: bool,
+}
+
+/// Parses the words after `layers`, or says what is wrong.
+fn layers_args(words: &[&str]) -> Result<LayersArgs, String> {
+    let mut args = LayersArgs::default();
+    let mut path = None;
+    let mut rest = words.iter();
+    while let Some(word) = rest.next() {
+        match *word {
+            "--json" => args.json = true,
+            "--board" => {
+                args.board = Some(rest.next().ok_or("--board needs a name")?.to_string());
+            }
+            flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
+            file if path.is_none() => path = Some(file.to_string()),
+            extra => return Err(format!("unexpected {extra}")),
+        }
+    }
+    args.path = path.ok_or("layers needs a file")?;
+    Ok(args)
+}
+
+/// The human form of a `layers` listing: a header, then one aligned line per layer.
+fn layers_table(listed: &[board_model::LayerListing]) -> Vec<String> {
+    let side = |s: Option<board_model::Side>| match s {
+        Some(board_model::Side::Top) => "top",
+        Some(board_model::Side::Bottom) => "bottom",
+        None => "-",
+    };
+    let rows: Vec<[String; 11]> = listed
+        .iter()
+        .map(|l| {
+            let mut about: Vec<String> = Vec::new();
+            if let Some(kind) = &l.kind {
+                about.push(kind.clone());
+            }
+            if let Some(pair) = &l.pair {
+                about.push(format!("pair {pair}"));
+            }
+            if let Some(user) = &l.user_name {
+                about.push(format!("\"{user}\""));
+            }
+            // An ODB++ job's matrix row, context and polarity, and what the reader does with it.
+            let matrix = l.role_source.as_deref().unwrap_or_default();
+            if matrix.starts_with("matrix row") {
+                about.push(matrix.to_string());
+            }
+            if let Some(source) = board_model::purpose_source_of(l.purpose.as_ref(), l.side) {
+                about.push(source);
+            }
+            [
+                l.name.clone(),
+                l.drawn_as.name(),
+                side(l.side).to_string(),
+                l.counts.lines.to_string(),
+                l.counts.arcs.to_string(),
+                l.counts.areas.to_string(),
+                l.counts.texts.to_string(),
+                l.counts.pads.to_string(),
+                l.counts.bodies.to_string(),
+                l.counts.vias.to_string(),
+                about.join(", "),
+            ]
+        })
+        .collect();
+    let header = [
+        "LAYER", "DRAWN AS", "SIDE", "LINES", "ARCS", "AREAS", "TEXTS", "PADS", "BODIES", "VIAS",
+        "KIND",
+    ]
+    .map(str::to_string);
+    let mut widths = [0usize; 11];
+    for row in std::iter::once(&header).chain(&rows) {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    std::iter::once(&header)
+        .chain(&rows)
+        .map(|row| {
+            let mut line = String::new();
+            for (i, (cell, width)) in row.iter().zip(widths).enumerate() {
+                let pad = width.saturating_sub(cell.chars().count());
+                // Names and words to the left, counts to the right.
+                if (3..10).contains(&i) {
+                    line.push_str(&" ".repeat(pad));
+                    line.push_str(cell);
+                } else {
+                    line.push_str(cell);
+                    line.push_str(&" ".repeat(pad));
+                }
+                line.push_str("  ");
+            }
+            line.trim_end().to_string()
+        })
+        .collect()
+}
+
+/// Lists the layers of a board file, or of the board of an Altium project.
+fn layers(args: &LayersArgs) -> ExitCode {
+    let listed = dutchman_electronics::package::list_layers(
+        std::path::Path::new(&args.path),
+        args.board.as_deref(),
+    );
+    match (listed, args.json) {
+        (Ok((format, listed)), true) => print_json(&module::layers(format, &listed)),
+        (Ok((_, listed)), false) => {
+            for line in layers_table(&listed) {
+                println!("{line}");
+            }
+            ExitCode::SUCCESS
+        }
+        (Err(e), true) => {
+            let _ = print_json(&module::error(module::LAYERS_SCHEMA, &e));
             ExitCode::FAILURE
         }
         (Err(e), false) => {
@@ -436,7 +618,7 @@ fn main() -> ExitCode {
         }
         ["info"] => info(false),
         ["info", "--json"] => info(true),
-        ["detect", path] => detect(path, false),
+        ["detect", path] if *path != "--json" => detect(path, false),
         ["detect", path, "--json"] | ["detect", "--json", path] => detect(path, true),
         ["read", rest @ ..] => match read_args(rest) {
             Ok(args) => read(&args),
@@ -445,9 +627,16 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        ["layers", rest @ ..] => match layers_args(rest) {
+            Ok(args) => layers(&args),
+            Err(e) => {
+                eprintln!("{e}\n{USAGE}");
+                ExitCode::from(2)
+            }
+        },
         ["formats"] => {
-            for f in dutchman_electronics::formats() {
-                println!("{}\t{}\t{}", f.id(), f.extensions().join(","), f.name());
+            for (id, extensions, name) in listed_formats() {
+                println!("{id}\t{}\t{name}", extensions.join(","));
             }
             ExitCode::SUCCESS
         }
@@ -536,6 +725,22 @@ mod tests {
         for kind in dutchman_electronics::package::Accept::KINDS {
             assert!(read_args(&["b.PcbDoc", "--out", "d", "--accept-overlay", kind]).is_ok());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn bodies_none_round_trips_and_a_bad_value_names_every_choice() -> Result<(), String> {
+        use dutchman_electronics::package::Bodies;
+        assert_eq!(Bodies::parse("none"), Some(Bodies::None));
+        assert_eq!(Bodies::None.name(), "none");
+        let args = read_args(&["b.PcbDoc", "--out", "d", "--bodies", "none"])?;
+        assert_eq!(args.bodies, Bodies::None);
+        let err = read_args(&["b.PcbDoc", "--out", "d", "--bodies", "nothing"]).err();
+        assert_eq!(
+            err.as_deref(),
+            Some("--bodies needs file, standard, or none")
+        );
+        assert!(USAGE.contains("[--bodies file|standard|none]"));
         Ok(())
     }
 
@@ -713,6 +918,74 @@ mod layer_file_tests {
 }
 
 #[cfg(test)]
+mod layers_command_tests {
+    use super::*;
+    use board_model::{DrawnAs, LayerCounts, LayerListing, LayerPurpose, Side};
+
+    #[test]
+    fn layers_takes_a_file_a_board_and_json_in_any_order() {
+        assert_eq!(
+            layers_args(&["--json", "p.PrjPcb", "--board", "b2"]),
+            Ok(LayersArgs {
+                path: "p.PrjPcb".into(),
+                board: Some("b2".into()),
+                json: true,
+            })
+        );
+        for words in [
+            &[][..],
+            &["a", "b"],
+            &["a", "--board"],
+            &["a", "--out", "d"],
+        ] {
+            assert!(layers_args(words).is_err(), "{words:?}");
+        }
+        assert!(USAGE.contains("layers <board.PcbDoc|board.kicad_pcb|project.PrjPcb>"));
+    }
+
+    #[test]
+    fn the_table_aligns_its_columns() {
+        let listed = [
+            LayerListing {
+                name: "Top Courtyard".into(),
+                drawn_as: DrawnAs::LeftOut,
+                side: Some(Side::Top),
+                kind: Some("courtyard".into()),
+                pair: Some("Bottom Courtyard".into()),
+                user_name: None,
+                purpose: Some(LayerPurpose::Courtyard),
+                role_source: None,
+                counts: LayerCounts {
+                    lines: 12,
+                    bodies: 1,
+                    ..LayerCounts::default()
+                },
+            },
+            LayerListing {
+                name: "F.SilkS".into(),
+                drawn_as: DrawnAs::Silkscreen(Some(Side::Top)),
+                side: Some(Side::Top),
+                kind: Some("user".into()),
+                pair: None,
+                user_name: Some("F.Silkscreen".into()),
+                purpose: None,
+                role_source: None,
+                counts: LayerCounts::default(),
+            },
+        ];
+        let lines = layers_table(&listed);
+        assert_eq!(
+            lines,
+            [
+                "LAYER          DRAWN AS        SIDE  LINES  ARCS  AREAS  TEXTS  PADS  BODIES  VIAS  KIND",
+                "Top Courtyard  left-out        top      12     0      0      0     0       1     0  courtyard, pair Bottom Courtyard, purpose:CourtyardTop",
+                "F.SilkS        silkscreen-top  top       0     0      0      0     0       0     0  user, \"F.Silkscreen\"",
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
 mod json_writer_tests {
     use super::*;
 
@@ -743,5 +1016,82 @@ mod json_writer_tests {
         for accept_write in [false, true] {
             assert!(write_json(&serde_json::Value::Null, Broken(accept_write)).is_err());
         }
+    }
+}
+
+#[cfg(all(test, feature = "tscircuit"))]
+mod tscircuit_layer_tests {
+    use super::*;
+    use board_model::InputFormat;
+
+    #[test]
+    fn known_boards_have_text_and_json_layer_listings() {
+        for (bytes, lines, arcs, texts) in [
+            (
+                include_bytes!("../../tscircuit-json/tests/boards/outline-only.circuit.json")
+                    .as_slice(),
+                0,
+                0,
+                0,
+            ),
+            (
+                include_bytes!("../../tscircuit-json/tests/boards/silkscreen.circuit.json")
+                    .as_slice(),
+                5,
+                1,
+                1,
+            ),
+        ] {
+            let listed = tscircuit_json::CircuitJson.layers(bytes).unwrap();
+            let outline = listed.iter().find(|l| l.name == "outline").unwrap();
+            assert_eq!(outline.counts.lines, 4);
+            let silk = listed.iter().find(|l| l.name == "silkscreen-top");
+            if texts > 0 {
+                let silk = silk.unwrap();
+                assert_eq!(
+                    (silk.counts.lines, silk.counts.arcs, silk.counts.texts),
+                    (lines, arcs, texts)
+                );
+            } else {
+                assert!(silk.is_none());
+            }
+            let table = layers_table(&listed).join("\n");
+            assert!(table.contains("outline"));
+            let json = module::layers("tscircuit_circuit_json", &listed);
+            assert_eq!(json["ok"], true);
+            let rows = json["layers"].as_array().unwrap();
+            assert!(rows
+                .iter()
+                .any(|r| r["name"] == "outline" && r["counts"]["lines"] == 4));
+            assert!(listed
+                .iter()
+                .all(|l| l.kind.is_none() && l.counts.bodies == 0));
+        }
+        // feature-sweep README.txt: four copper layers; six plated holes (five at y = 15 and the
+        // polygon pad), four SMT pads on top, and two vias, the routed one also being an
+        // explicit pcb_via at the same place, which counts once.
+        let listed = tscircuit_json::CircuitJson
+            .layers(include_bytes!(
+                "../../tscircuit-json/tests/boards/feature-sweep/feature-sweep.circuit.json"
+            ))
+            .unwrap();
+        let copper: Vec<_> = listed
+            .iter()
+            .filter(|l| matches!(l.drawn_as, board_model::DrawnAs::Copper(_)))
+            .collect();
+        assert_eq!(copper.len(), 4, "{listed:?}");
+        for (i, layer) in copper.iter().enumerate() {
+            assert_eq!(layer.counts.vias, 2, "{}", layer.name);
+            let smt = if i == 0 { 4 } else { 0 };
+            assert_eq!(layer.counts.pads, 6 + smt, "{}", layer.name);
+        }
+        let mut mapping = board_model::LayerMap::default();
+        mapping.push("top=none").unwrap();
+        assert!(tscircuit_json::CircuitJson
+            .read_mapped(
+                include_bytes!("../../tscircuit-json/tests/boards/outline-only.circuit.json"),
+                &mapping
+            )
+            .is_err());
     }
 }

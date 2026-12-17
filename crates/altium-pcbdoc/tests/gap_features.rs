@@ -266,6 +266,7 @@ fn teardrops_are_copper_regions() -> Result<(), Box<dyn std::error::Error>> {
                 layer,
                 contour,
                 holes,
+                ..
             } => {
                 let top = out.board.layers.get(*layer).map(|l| l.name.as_str());
                 assert_eq!(top, Some("Top Layer"));
@@ -695,7 +696,7 @@ fn the_gnd_plane_matches_altiums_gerber() -> Result<(), Box<dyn std::error::Erro
 }
 
 /// text-frames (#242): "SAMPLE TEXT" in 6 x 3 frames, once in the stroke font (height 1, stroke
-/// 0.15) and once in DejaVu Sans Mono (height 1.4), left, centre and right justified, and a word
+/// 0.15) and once in DejaVu Sans Mono (height 1.4), left, center and right justified, and a word
 /// too long for its frame. Each is placed at its justification's point of the frame, with the
 /// frame's width to wrap in. Altium moved the stroke frames 0.15 down and left (their lower-left
 /// corner is at x 2.85, 12.85, 22.85 and 32.85, y 19.85), and it stores each long word's frame
@@ -755,14 +756,14 @@ fn text_frames_keep_their_width_to_wrap_in() -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
-/// text-frames-2 (#242): "SAMPLE TEXT" in frames justified to the centre and the top of the
-/// frame, and at a second size. Rows of three 6 x 4.5 frames, left, centre and right justified:
-/// the stroke font (height 1, stroke 0.15) centred vertically at y 23.85 and at the top at
-/// y 17.85, DejaVu Sans Mono (height 1.4) centred at y 11.988 and at the top at y 5.988. Then
+/// text-frames-2 (#242): "SAMPLE TEXT" in frames justified to the center and the top of the
+/// frame, and at a second size. Rows of three 6 x 4.5 frames, left, center and right justified:
+/// the stroke font (height 1, stroke 0.15) centered vertically at y 23.85 and at the top at
+/// y 17.85, DejaVu Sans Mono (height 1.4) centered at y 11.988 and at the top at y 5.988. Then
 /// one 9 x 4.5 frame per font at the bottom left: the stroke font at height 1.5, DejaVu Sans
 /// Mono at 2.1. Each text is placed at its justification's point of the frame.
 #[test]
-fn text_frames_2_place_centre_and_top_justified_texts() -> Result<(), Box<dyn std::error::Error>> {
+fn text_frames_2_place_center_and_top_justified_texts() -> Result<(), Box<dyn std::error::Error>> {
     use board_model::{HorizontalAnchor as H, TextAnchor, TextFont, VerticalAnchor as V};
     let out = read("text-frames-2.PcbDoc")?;
     let mut want = Vec::new();
@@ -820,6 +821,57 @@ fn text_frames_2_place_centre_and_top_justified_texts() -> Result<(), Box<dyn st
             "at ({x}, {y})"
         );
     }
+    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    Ok(())
+}
+
+/// text-frames-3 (#242): text-frames-2's seven stroke texts, the TrueType texts deleted and the
+/// stroke width set from 0.15 to 0.25; frames, sizes, justification and positions unchanged.
+/// The file still stores 6 wide frames, although Altium reports the height-1 boxes 0.16484
+/// wider (README.txt).
+#[test]
+fn text_frames_3_keep_their_frames_with_a_wider_pen() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::{HorizontalAnchor as H, TextAnchor, TextFont, VerticalAnchor as V};
+    let out = read("text-frames-3.PcbDoc")?;
+    let mut want = Vec::new();
+    // The frames' lower edges are at y 23.85 and 17.85; each text sits at its justification's
+    // point: the frame's middle (23.85 + 2.25) or its top (17.85 + 4.5).
+    for (vertical, y) in [(V::Center, 26.1), (V::Top, 22.35)] {
+        for (x, horizontal) in [(2.85, H::Left), (15.85, H::Center), (28.85, H::Right)] {
+            want.push((x, y, horizontal, vertical, 6.0, 1.0));
+        }
+    }
+    want.push((32.85, 18.85, H::Left, V::Bottom, 9.0, 1.5));
+    assert_eq!(out.board.texts.len(), want.len());
+    for (x, y, horizontal, vertical, width, height) in want {
+        let t = out
+            .board
+            .texts
+            .iter()
+            .find(|t| (t.at.x - x).abs() <= TOLERANCE && (t.at.y - y).abs() <= TOLERANCE)
+            .ok_or(format!("no text at ({x}, {y})"))?;
+        assert_eq!(t.content, "SAMPLE TEXT");
+        assert_eq!(
+            t.anchor,
+            TextAnchor {
+                horizontal,
+                vertical
+            },
+            "at ({x}, {y})"
+        );
+        let wrap = t.wrap_width.ok_or("missing frame width")?;
+        assert!((wrap - width).abs() <= TOLERANCE, "at ({x}, {y}): {wrap}");
+        assert!(
+            (t.height - height).abs() <= TOLERANCE,
+            "at ({x}, {y}): {}",
+            t.height
+        );
+        let TextFont::Stroke { width: pen, .. } = t.font else {
+            return Err(format!("at ({x}, {y}): {:?}", t.font).into());
+        };
+        assert!((pen - 0.25).abs() <= TOLERANCE, "at ({x}, {y}): {pen}");
+    }
+    assert!(out.fonts.is_empty(), "no embedded font");
     assert!(out.notes.is_empty(), "{:?}", out.notes);
     Ok(())
 }

@@ -1,5 +1,5 @@
-//! The module interface Dutchman talks to (dutchman-cad/dutchman#1005): `info --json` and
-//! `detect <file> --json`. Each reply is one JSON object with a `schema` string whose major
+//! The module interface Dutchman talks to (dutchman-cad/dutchman#1005): `info --json`,
+//! `detect <file> --json` and `layers <file> --json`. Each reply is one JSON object with a `schema` string whose major
 //! version is the interface version.
 
 use board_model::Detection;
@@ -15,6 +15,8 @@ pub const INTERFACE: u32 = 1;
 pub const INFO_SCHEMA: &str = "dutchman.module-info/1";
 /// Schema of the `detect <file> --json` reply.
 pub const DETECT_SCHEMA: &str = "dutchman.module-detect/1";
+/// Schema of the `layers <file> --json` reply.
+pub const LAYERS_SCHEMA: &str = "dutchman.module-layers/1";
 /// The Altium project, listed beside the board formats: `read` opens the board it holds and
 /// fills in the project's parameters. It is not an [`board_model::InputFormat`] of its own,
 /// since a project is read together with its board file.
@@ -62,6 +64,15 @@ pub fn info() -> Value {
         "interface": INTERFACE,
         "extensions": extensions,
         "formats": formats,
+        // Commands besides info, detect and read, so a host can tell whether this module has
+        // them: `layers` lists a board's layers for a `--layer` mapping.
+        "commands": {
+            "layers": {
+                "usage": "layers <file> [--board NAME] --json",
+                "schema": LAYERS_SCHEMA,
+                "formats": layer_formats(),
+            },
+        },
         "read_options": {
             "bodies": {
                 "values": crate::package::Bodies::OPTIONS.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
@@ -75,7 +86,7 @@ pub fn info() -> Value {
                 "values": crate::overlay::Mask::OPTIONS.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
                 "default": crate::overlay::Mask::default().name(),
             },
-            "layer": { "flag": "--layer", "repeatable": true, "syntax": "layer=role", "roles": ["silkscreen-top", "silkscreen-bottom", "copper-<n or name>", "mask-top", "mask-bottom", "paste-top", "paste-bottom", "mechanical", "none"] },
+            "layer": { "flag": "--layer", "repeatable": true, "syntax": "layer=role", "roles": ["silkscreen-top", "silkscreen-bottom", "copper-<n or name>", "mask-top", "mask-bottom", "paste-top", "paste-bottom", "plated-holes", "unplated-holes", "mechanical", "none"] },
             "layer_map": { "flag": "--layer-map", "format": "text", "syntax": "layer = role" },
             "accept_model": { "values": crate::package::AcceptModels::FORMATS },
             "accept_overlay": { "values": crate::package::Accept::KINDS },
@@ -83,6 +94,81 @@ pub fn info() -> Value {
             // DUTCHMAN_NO_DOWNLOADS=1); the cache is read either way.
             "no_downloads": { "flag": "--no-downloads", "environment": "DUTCHMAN_NO_DOWNLOADS" },
         },
+    })
+}
+
+/// The ids of the formats `layers` lists, with the Altium project when Altium is one of them.
+fn layer_formats() -> Vec<&'static str> {
+    #[allow(unused_mut)]
+    let mut ids: Vec<&'static str> = crate::formats()
+        .iter()
+        .filter(|f| f.lists_layers())
+        .map(|f| f.id())
+        .collect();
+    // Gerber lists layers through the command's set path, rather than InputFormat::layers.
+    #[cfg(feature = "gerber")]
+    ids.push(board_model::InputFormat::id(&gerber::Gerber));
+    // An ODB++ job lists its layers through the command's folder and ZIP path.
+    #[cfg(feature = "odbpp")]
+    ids.push(board_model::InputFormat::id(&odbpp::Odbpp));
+    #[cfg(feature = "altium")]
+    if ids.contains(&board_model::InputFormat::id(&altium_pcbdoc::Altium)) {
+        ids.push(PROJECT.0);
+    }
+    ids
+}
+
+/// The `layers <file> --json` reply: the format's id and one entry per layer, in the file's
+/// order (stack order where the file has one). `side` is `top`, `bottom` or `null`; `kind`,
+/// `pair` and `user_name` are `null` when the file gives none. `purpose` is the key a `purpose:`
+/// layer mapping takes (`Courtyard`, `Body3D`; with the side it maps `purpose:CourtyardTop`),
+/// `null` for a layer with no purpose or one a mapping cannot name. A Gerber set's drill files
+/// are of kind `drill` and take `plated-holes` or `unplated-holes`. A Gerber set and an ODB++
+/// job also give `role_source`: for ODB++ the layer's matrix row, context and polarity, and what
+/// the reader does with it.
+pub fn layers(format: &str, listed: &[board_model::LayerListing]) -> Value {
+    let side = |s: Option<board_model::Side>| match s {
+        Some(board_model::Side::Top) => Value::from("top"),
+        Some(board_model::Side::Bottom) => Value::from("bottom"),
+        None => Value::Null,
+    };
+    let layers: Vec<Value> = listed
+        .iter()
+        .map(|l| {
+            // A Gerber set's files say where each role came from in `role_source`; its drill
+            // files of unknown plating are of kind `drill` and take a hole role.
+            let gerber = matches!(format, "gerber_x2" | "odbpp");
+            let mut row = json!({
+                "name": l.name,
+                "drawn_as": l.drawn_as.name(),
+                "side": side(l.side),
+                "kind": l.kind,
+                "pair": l.pair,
+                "user_name": l.user_name,
+                "purpose": l.purpose.as_ref().and_then(board_model::LayerPurpose::key),
+                "counts": {
+                    "lines": l.counts.lines,
+                    "arcs": l.counts.arcs,
+                    "areas": l.counts.areas,
+                    "texts": l.counts.texts,
+                    "pads": l.counts.pads,
+                    "bodies": l.counts.bodies,
+                    "vias": l.counts.vias,
+                },
+            });
+            if gerber {
+                if let Some(map) = row.as_object_mut() {
+                    map.insert("role_source".into(), json!(l.role_source));
+                }
+            }
+            row
+        })
+        .collect();
+    json!({
+        "schema": LAYERS_SCHEMA,
+        "ok": true,
+        "format": format,
+        "layers": layers,
     })
 }
 
@@ -137,6 +223,12 @@ pub fn detect(head: &[u8], extension: Option<&str>) -> Value {
 /// a Gerber set, else `no`. A `message` says what was found when it is not a Gerber set, or that
 /// `read` needs `--entry` when the ZIP holds more than one candidate.
 pub fn detect_zip(bytes: &[u8]) -> Value {
+    #[cfg(feature = "odbpp")]
+    match crate::odb_job::archive_holds_job(bytes) {
+        Ok(true) => return detected("odbpp"),
+        Err(message) => return detect_zip_error(&message),
+        Ok(false) => {}
+    }
     #[cfg(feature = "gerber")]
     {
         use crate::gerber_set::NoEntry;
@@ -163,6 +255,36 @@ pub fn detect_zip(bytes: &[u8]) -> Value {
     }
 }
 
+/// A `yes` reply for a format found by its contents.
+#[cfg(feature = "odbpp")]
+fn detected(format: &str) -> Value {
+    json!({
+        "schema": DETECT_SCHEMA,
+        "ok": true,
+        "detection": "yes",
+        "format": format,
+    })
+}
+
+/// The `detect <folder> --json` reply for a folder that holds an ODB++ job (`matrix/matrix` and
+/// `misc/info`, in it or in its one subfolder): `yes` and `odbpp`, or `no` with the reason when
+/// it holds several. `None` for any other folder, which `detect` cannot read like any non-file.
+pub fn detect_dir(path: &std::path::Path) -> Option<Value> {
+    #[cfg(feature = "odbpp")]
+    {
+        match crate::odb_job::locate_dir(path) {
+            Ok(Some(_)) => Some(detected("odbpp")),
+            Ok(None) => None,
+            Err(message) => Some(detect_zip_error(&message)),
+        }
+    }
+    #[cfg(not(feature = "odbpp"))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// The `detect` reply for a ZIP that is not looked into: `no`, with the reason as `message`.
 pub fn detect_zip_error(message: &str) -> Value {
     json!({
@@ -186,6 +308,11 @@ mod tests {
     #[test]
     fn info_names_the_module_and_its_interface() {
         let v = info();
+        #[cfg(feature = "tscircuit")]
+        assert!(v["commands"]["layers"]["formats"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("tscircuit_circuit_json")));
         assert_eq!(v["schema"], "dutchman.module-info/1");
         assert_eq!(v["ok"], true);
         assert_eq!(v["name"], "electronics");
@@ -197,6 +324,10 @@ mod tests {
             v["read_options"]["accept_model"]["values"],
             json!(["sldprt", "iges", "parasolid_text"])
         );
+        assert_eq!(
+            v["read_options"]["bodies"],
+            json!({"values": ["standard", "file", "none"], "default": "standard"})
+        );
         assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(
             v["repository"],
@@ -205,8 +336,26 @@ mod tests {
     }
 
     #[test]
+    fn info_advertises_layer_formats() {
+        let expected: Vec<&str> = [
+            ("altium_pcbdoc", cfg!(feature = "altium")),
+            ("kicad_pcb", cfg!(feature = "kicad")),
+            ("tscircuit_circuit_json", cfg!(feature = "tscircuit")),
+            ("eagle_brd", cfg!(feature = "eagle")),
+            ("ipc2581", cfg!(feature = "ipc2581")),
+            ("gerber_x2", cfg!(feature = "gerber")),
+            ("odbpp", cfg!(feature = "odbpp")),
+            ("altium_prjpcb", cfg!(feature = "altium")),
+        ]
+        .into_iter()
+        .filter_map(|(id, built)| built.then_some(id))
+        .collect();
+        assert_eq!(info()["commands"]["layers"]["formats"], json!(expected));
+    }
+
+    #[test]
     fn schema_major_equals_interface() {
-        for schema in [INFO_SCHEMA, DETECT_SCHEMA] {
+        for schema in [INFO_SCHEMA, DETECT_SCHEMA, LAYERS_SCHEMA] {
             let major = schema
                 .rsplit('/')
                 .next()
@@ -219,7 +368,10 @@ mod tests {
         feature = "altium",
         feature = "kicad",
         feature = "tscircuit",
-        feature = "gerber"
+        feature = "gerber",
+        feature = "eagle",
+        feature = "ipc2581",
+        feature = "odbpp"
     ))]
     #[test]
     fn info_lists_altium_and_kicad() {
@@ -227,13 +379,15 @@ mod tests {
         assert_eq!(
             v["extensions"],
             json!([
+                "brd",
                 "circuit.json",
                 "gbr",
                 "gbrjob",
                 "kicad_pcb",
                 "pcbdoc",
                 "prjpcb",
-                "tsx"
+                "tsx",
+                "xml"
             ])
         );
         assert_eq!(v["formats"][1]["id"], "kicad_pcb");
@@ -255,9 +409,14 @@ mod tests {
             v["formats"][3]["name"],
             "Gerber X2 fab outputs (.gbrjob, .gbr)"
         );
-        assert_eq!(v["formats"][4]["id"], "altium_prjpcb");
-        assert_eq!(v["formats"][4]["extension"], "prjpcb");
-        assert_eq!(v["formats"][4]["name"], "Altium PCB project (.PrjPcb)");
+        assert_eq!(v["formats"][4]["id"], "eagle_brd");
+        assert_eq!(v["formats"][4]["extensions"], json!(["brd"]));
+        assert_eq!(v["formats"][5]["id"], "ipc2581");
+        assert_eq!(v["formats"][6]["id"], "odbpp");
+        assert_eq!(v["formats"][6]["extensions"], json!([]));
+        assert_eq!(v["formats"][7]["id"], "altium_prjpcb");
+        assert_eq!(v["formats"][7]["extension"], "prjpcb");
+        assert_eq!(v["formats"][7]["name"], "Altium PCB project (.PrjPcb)");
     }
 
     #[cfg(feature = "gerber")]

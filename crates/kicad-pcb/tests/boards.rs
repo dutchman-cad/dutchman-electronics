@@ -541,6 +541,7 @@ fn a_filled_zone_comes_as_copper_with_its_gap_around_the_via() {
                 layer,
                 contour,
                 holes,
+                ..
             } => Some((*layer, contour, holes)),
             _ => None,
         })
@@ -1439,4 +1440,107 @@ fn a_pour_over_a_board_cutout_leaves_the_cutout_and_the_edge_clearance_out() {
         "{hole}"
     );
     assert!((area(contour) - hole - 761.458).abs() < 0.01);
+}
+
+#[test]
+fn via_protection_known_numbers() {
+    let board = board("k10-via-fill").board;
+
+    let vias: Vec<_> = board
+        .copper
+        .iter()
+        .filter_map(|item| {
+            if let board_model::CopperItem::Via {
+                at,
+                diameter,
+                drill,
+                protection,
+                layers,
+                ..
+            } = item
+            {
+                Some((at, diameter, drill, protection, layers))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(vias.len(), 5);
+    for (x, y, filled, capped, plugged, blind) in [
+        (110.0, -110.0, false, false, false, false),
+        (120.0, -110.0, true, false, false, false),
+        (130.0, -110.0, true, true, false, false),
+        (110.0, -120.0, false, false, true, false),
+        (120.0, -120.0, true, false, false, true),
+    ] {
+        let (_, diameter, drill, protection, layers) = vias
+            .iter()
+            .find(|(at, ..)| (at.x - x).abs() < 0.001 && (at.y - y).abs() < 0.001)
+            .unwrap();
+        assert!((**diameter - 0.6).abs() < 0.001);
+        assert!((**drill - 0.3).abs() < 0.001);
+        assert_eq!(protection.filled, Some(filled));
+        assert_eq!(protection.capped, Some(capped));
+        assert_eq!(protection.plugged, [Some(plugged); 2]);
+        assert_eq!(protection.covered, [None; 2]);
+        if blind {
+            // A span is a pair of indexes into the board's layer list: F.Cu to In1.Cu.
+            let (first, last) = (**layers).expect("a blind via has a span");
+            assert_eq!(board.layers[first].name, "F.Cu");
+            assert_eq!(board.layers[last].name, "In1.Cu");
+        }
+    }
+}
+
+#[test]
+fn covering_is_reported_and_remains_unknown() {
+    let source = include_str!("boards/k10-via-fill.kicad_pcb");
+    let changed = source.replace(
+        "(covering\n\t\t\t(front no)",
+        "(covering\n\t\t\t(front yes)",
+    );
+    let out = KiCad.read(changed.as_bytes()).unwrap();
+    assert!(out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("via covering is not read")));
+    assert!(out.board.copper.iter().all(|item| !matches!(item,
+        CopperItem::Via { protection, .. } if protection.covered != [None; 2])));
+}
+
+#[test]
+fn a_zone_fill_carries_its_net() {
+    let o = board("k10-one-zone");
+    let nets: Vec<_> = o
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Region { net, .. } => Some(net.as_deref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(nets, vec![Some("GND")]);
+}
+
+#[test]
+fn tracks_arcs_pads_and_vias_keep_their_nets() {
+    let b = board("k10-one-track-arc-via").board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Track { net: Some(n), .. } if n == "SIG")));
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::TrackArc { net: Some(n), .. } if n == "SIG")));
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "GND")));
+    let b = board("k10-all-features").board;
+    assert!(b
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Pad { net: Some(n), .. } if n == "GND")));
 }

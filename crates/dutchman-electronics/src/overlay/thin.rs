@@ -246,6 +246,26 @@ pub fn thin_keeping(
     tolerance: f64,
     keep: &MultiPolygon,
 ) -> (MultiPolygon, usize) {
+    thin_with_policy(shape, tolerance, keep, false)
+}
+
+/// KiCad exports isolated ink below the general overlay sliver cutoff. Keep
+/// every valid, positive-area ink piece, retaining its points below MIN_AREA.
+/// Zero-area and invalid tiny rings still cannot describe a surface.
+pub fn thin_ink(
+    shape: &MultiPolygon,
+    tolerance: f64,
+    keep: &MultiPolygon,
+) -> (MultiPolygon, usize) {
+    thin_with_policy(shape, tolerance, keep, true)
+}
+
+fn thin_with_policy(
+    shape: &MultiPolygon,
+    tolerance: f64,
+    keep: &MultiPolygon,
+    fine_ink: bool,
+) -> (MultiPolygon, usize) {
     let keep_index = rstar::RTree::bulk_load(
         keep.iter()
             .enumerate()
@@ -260,9 +280,13 @@ pub fn thin_keeping(
         })
     };
     // We borrow originals for restoration instead of copying every ring and hole.
+    let mut validity = super::validity::Validity::default();
     let kept: Vec<&Polygon> = shape
         .iter()
-        .filter(|p| p.unsigned_area() >= MIN_AREA)
+        .filter(|p| {
+            let area = p.unsigned_area();
+            area >= MIN_AREA || (fine_ink && area > 0.0 && validity.valid(p))
+        })
         .collect();
     let slivers = shape.0.len().saturating_sub(kept.len());
     let shape = kept;
@@ -270,7 +294,7 @@ pub fn thin_keeping(
     let mut out: Vec<Polygon> = shape
         .iter()
         .map(|p| {
-            if fixed(p) {
+            if (fine_ink && p.unsigned_area() < MIN_AREA) || fixed(p) {
                 return (*p).clone();
             }
             polygon_with_validity(p, tolerance, &mut validity).unwrap_or_else(|| (*p).clone())
@@ -697,5 +721,35 @@ mod large_area_tests {
         let sliver = Polygon::new(square(300.0, 0.0, 0.001), vec![]);
         let shape = MultiPolygon::new(vec![plane.clone(), sliver]);
         assert_eq!(thin(&shape, THIN), (MultiPolygon::new(vec![plane]), 1));
+    }
+}
+
+#[cfg(test)]
+mod ink_tests {
+    use super::*;
+
+    #[test]
+    fn tiny_valid_ink_survives_but_degenerate_rings_do_not() {
+        let ink = Polygon::new(
+            LineString::from(vec![
+                (0.0, 0.0),
+                (0.09, 0.0),
+                (0.09, 0.006),
+                (0.0, 0.006),
+                (0.0, 0.0),
+            ]),
+            vec![],
+        );
+        let spike = Polygon::new(
+            LineString::from(vec![(1.0, 0.0), (1.1, 0.0), (1.2, 0.0), (1.0, 0.0)]),
+            vec![],
+        );
+        let shape = MultiPolygon::new(vec![ink.clone(), spike]);
+        let keep = MultiPolygon::new(vec![]);
+        assert_eq!(
+            thin_ink(&shape, THIN, &keep),
+            (MultiPolygon::new(vec![ink]), 1)
+        );
+        assert_eq!(thin_keeping(&shape, THIN, &keep), (keep, 2));
     }
 }

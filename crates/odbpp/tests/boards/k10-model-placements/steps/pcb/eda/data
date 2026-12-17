@@ -1,0 +1,114 @@
+# 2026-12-08T07:14:25
+HDR KiCad EDA 10.0.8
+UNITS=MM
+LYR b.cu b.mask b.paste f.cu f.mask f.paste
+
+#
+#Feature attribute names
+#
+
+#
+#Feature attribute text strings
+#
+#NET 0
+NET $NONE$ 
+SNT TOP T 0 0
+FID C 3 2
+FID C 4 2
+FID C 5 2
+SNT TOP T 0 1
+FID C 3 3
+FID C 4 3
+FID C 5 3
+SNT TOP T 1 0
+FID C 3 0
+FID C 4 0
+FID C 5 0
+SNT TOP T 1 1
+FID C 3 1
+FID C 4 1
+FID C 5 1
+SNT TOP B 0 0
+FID C 0 0
+FID C 1 0
+FID C 2 0
+SNT TOP B 0 1
+FID C 0 1
+FID C 1 1
+FID C 2 1
+SNT TOP B 1 0
+FID C 0 2
+FID C 1 2
+FID C 2 2
+SNT TOP B 1 1
+FID C 0 3
+FID C 1 3
+FID C 2 3
+# PKG 0
+PKG Part 3.605551 -2.50 -1.90 1.750 1.021557;
+CT
+OB -2.50 -1.0 I
+OS -2.50 -1.0
+OS -2.50 0.0
+OS 0.250 1.90
+OS 1.750 1.90
+OS 1.750 1.10
+OS -1.50 -1.0
+OS -2.50 -1.0
+OE
+CE
+PIN 1 S -2.0 -0.50 0 E S
+CT
+OB -2.50 -1.0 I
+OS -2.50 -1.0
+OS -2.50 0.0
+OS -1.50 0.0
+OS -1.50 -1.0
+OS -2.50 -1.0
+OE
+CE
+PIN 2 S 1.0 1.50 0 E S
+CT
+OB 0.250 1.10 I
+OS 0.250 1.10
+OS 0.250 1.90
+OS 1.750 1.90
+OS 1.750 1.10
+OS 0.250 1.10
+OE
+CE
+#
+# PKG 1
+PKG Part 3.605551 -2.50 -1.021556 1.750 1.90;
+CT
+OB -2.50 0.0 I
+OS -2.50 0.0
+OS -2.50 1.0
+OS -1.50 1.0
+OS 1.750 -1.10
+OS 1.750 -1.90
+OS 0.250 -1.90
+OS -2.50 0.0
+OE
+CE
+PIN 1 S -2.0 0.50 0 E S
+CT
+OB -2.50 0.0 I
+OS -2.50 0.0
+OS -2.50 1.0
+OS -1.50 1.0
+OS -1.50 0.0
+OS -2.50 0.0
+OE
+CE
+PIN 2 S 1.0 -1.50 0 E S
+CT
+OB 0.250 -1.90 I
+OS 0.250 -1.90
+OS 0.250 -1.10
+OS 1.750 -1.10
+OS 1.750 -1.90
+OS 0.250 -1.90
+OE
+CE
+#

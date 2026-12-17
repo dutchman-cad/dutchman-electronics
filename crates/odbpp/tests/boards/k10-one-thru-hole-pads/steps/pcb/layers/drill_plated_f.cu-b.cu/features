@@ -1,0 +1,25 @@
+UNITS=MM
+#
+#Num Features
+#
+F 2
+
+#
+#Feature symbol names
+#
+$0 r1000.0
+$1 r800.0
+
+#
+#Feature attribute names
+#
+@0 .drill
+
+#
+#Feature attribute text strings
+#
+#
+#Layer features
+#
+P 120.0 -115.0 0 P 0 8 0.0 ;0=0
+P 125.0 -115.0 1 P 0 8 0.0 ;0=0

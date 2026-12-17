@@ -1602,7 +1602,7 @@ text-frames.PcbDoc  (from empty-outline)
     "SAMPLETEXTWORD" on Top Overlay, rotation 0, no component, stroke width 0.15, height 1.000:
     four in the stroke font (Default) at y 20 and four in TrueType DejaVu Sans Mono (not bold,
     not italic) at y 8, at x 3, 13, 23 and 33. Then by hand in the Properties panel: all eight
-    Frame, Width 6mm, Height 3mm; horizontal justification left (Altium's default), centre and
+    Frame, Width 6mm, Height 3mm; horizontal justification left (Altium's default), center and
     right for the three "SAMPLE TEXT" of each row, left for "SAMPLETEXTWORD"; vertical
     justification bottom (Altium's default) on all; Text Height 1.4mm on the four TrueType texts
     (at 1.000 "SAMPLE TEXT" fitted on one line). Altium sets every "SAMPLE TEXT" on two lines,
@@ -1610,11 +1610,11 @@ text-frames.PcbDoc  (from empty-outline)
     (location = the frame's lower-left corner, box = the frame):
         text                    font       location          box to
         SAMPLE TEXT (left)      stroke     (2.85, 19.85)     (8.85, 22.85)
-        SAMPLE TEXT (centre)    stroke     (12.85, 19.85)    (18.85, 22.85)
+        SAMPLE TEXT (center)    stroke     (12.85, 19.85)    (18.85, 22.85)
         SAMPLE TEXT (right)     stroke     (22.85, 19.85)    (28.85, 22.85)
         SAMPLETEXTWORD          stroke     (32.85, 19.85)    (46.812, 22.85)
         SAMPLE TEXT (left)      TrueType   (3, 7.988)        (9, 10.988)
-        SAMPLE TEXT (centre)    TrueType   (13, 7.988)       (19, 10.988)
+        SAMPLE TEXT (center)    TrueType   (13, 7.988)       (19, 10.988)
         SAMPLE TEXT (right)     TrueType   (23, 7.988)       (29, 10.988)
         SAMPLETEXTWORD          TrueType   (33, 7.988)       (42.981, 10.988)
     Making the stroke texts frames moved them 0.15 (the stroke width) down and left; the
@@ -1626,30 +1626,30 @@ text-frames.PcbDoc  (from empty-outline)
     as the others.
 
 text-frames-2.PcbDoc  (from empty-outline)
-    For issue #242, after text-frames: frames justified to the centre and the top, and a second
+    For issue #242, after text-frames: frames justified to the center and the top, and a second
     text size per font. By my own script on 2026-12-03, fourteen texts "SAMPLE TEXT" on Top
     Overlay, rotation 0, no component, stroke width 0.15, height 1.000: in the stroke font
     (Default) at x 3, 13, 23 on y 24 and y 18 and at (33, 19), and in TrueType DejaVu Sans Mono
     (not bold, not italic) at x 3, 13, 23 on y 12 and y 6 and at (33, 4). Then by hand in the
     Properties panel: all fourteen Frame, Width 6mm, Height 4.5mm; Text Height 1.4mm on the six
-    TrueType texts of the rows; vertical justification centre on the rows at y 24 and y 12, top
-    on the rows at y 18 and y 6; horizontal justification left (Altium's default), centre and
+    TrueType texts of the rows; vertical justification center on the rows at y 24 and y 12, top
+    on the rows at y 18 and y 6; horizontal justification left (Altium's default), center and
     right at x 3, 13 and 23 in every row; on the two texts at x 33 Width 9mm, Text Height 1.5mm
     (stroke) and 2.1mm (TrueType), justification left and bottom (Altium's defaults). Altium
     sets every text on two lines, "SAMPLE" over "TEXT". Read back after the hand edits (box =
     the frame; the location Altium shows is its justification point):
         row / column            font       height  box from          to
-        y 24, centre            stroke     1.0     (2.85, 23.85)     (8.85, 28.35)    left
-                                                   (12.85, 23.85)    (18.85, 28.35)   centre
+        y 24, center            stroke     1.0     (2.85, 23.85)     (8.85, 28.35)    left
+                                                   (12.85, 23.85)    (18.85, 28.35)   center
                                                    (22.85, 23.85)    (28.85, 28.35)   right
         y 18, top               stroke     1.0     (2.85, 17.85)     (8.85, 22.35)    left
-                                                   (12.85, 17.85)    (18.85, 22.35)   centre
+                                                   (12.85, 17.85)    (18.85, 22.35)   center
                                                    (22.85, 17.85)    (28.85, 22.35)   right
-        y 12, centre            TrueType   1.4     (3, 11.988)       (9, 16.488)      left
-                                                   (13, 11.988)      (19, 16.488)     centre
+        y 12, center            TrueType   1.4     (3, 11.988)       (9, 16.488)      left
+                                                   (13, 11.988)      (19, 16.488)     center
                                                    (23, 11.988)      (29, 16.488)     right
         y 6, top                TrueType   1.4     (3, 5.988)        (9, 10.488)      left
-                                                   (13, 5.988)       (19, 10.488)     centre
+                                                   (13, 5.988)       (19, 10.488)     center
                                                    (23, 5.988)       (29, 10.488)     right
         x 33, bottom            stroke     1.5     (32.85, 18.85)    (41.85, 23.35)   left
         x 33, bottom            TrueType   2.1     (33, 3.988)       (42, 8.488)      left
@@ -1658,6 +1658,26 @@ text-frames-2.PcbDoc  (from empty-outline)
     Top Overlay is tests/gerber/text-frames-2_Legend_Top.gbr. The DejaVu Sans Mono font file
     Altium embeds was kept (the exception at the top of this file); the board went through the
     same privacy steps as the others.
+
+text-frames-3.PcbDoc  (from text-frames-2)
+    For issue #242: does the stroke font's frame line pitch follow the pen width? On 2026-12-04
+    with Altium Designer 26.12.2, a file copy of text-frames-2.PcbDoc (before its privacy
+    steps). By my own script, the seven TrueType texts deleted and the seven stroke-font texts'
+    stroke width set from 0.15 to 0.25;
+    nothing else changed (frames, text sizes, justification and positions as in text-frames-2).
+    Read back afterwards (box = the frame as Altium reports it, its BoundingRectangle):
+        row / column            height  box from          to                justification
+        y 24, center            1.0     (2.85, 23.85)     (9.01484, 28.35)  left
+                                        (12.85, 23.85)    (19.01484, 28.35) center
+                                        (22.85, 23.85)    (29.01484, 28.35) right
+        y 18, top               1.0     (2.85, 17.85)     (9.01484, 22.35)  left
+                                        (12.85, 17.85)    (19.01484, 22.35) center
+                                        (22.85, 17.85)    (29.01484, 22.35) right
+        x 33, bottom            1.5     (32.85, 18.85)    (41.85, 23.35)    left
+    The height-1 boxes now end 0.16484 past the 6mm frame on the right (the file still stores
+    6mm); the 9mm frame at height 1.5 does not. Altium's own Gerber X2 of Top Overlay is
+    tests/gerber/text-frames-3_Legend_Top.gbr. No TrueType text is left, so no font is embedded
+    and the whole board is CC0; it went through the same privacy steps as the others.
 
 pad-shapes-custom.PcbDoc  (from empty-outline)
     By my own script, three free SMD pads on Top Layer (no net, simple pad stack) and an
@@ -1692,7 +1712,7 @@ paste.PcbDoc  (from one-resistor)
     Properties panel (Pad Stack > Paste):
         A   nothing: paste by the rule (-0.05mm, Altium shows -14.5%)
         B   Manual Expansion, 0.1mm (Altium shows 32%)
-        C   Manual Expansion (-0.05mm kept), Enabled unticked: no paste. Altium greys out
+        C   Manual Expansion (-0.05mm kept), Enabled unticked: no paste. Altium grays out
             Enabled while the paste follows the rule.
     R1's two pads keep the rule (-0.05). What the file stores in each pad's geometry block
     (block 4): bytes 86..90 the paste expansion (-0.050 on A and R1's pads, 0.100 on B, and
@@ -1791,6 +1811,80 @@ body-cylinder-tilt-45.PcbDoc
     0.5 cos 45). MODEL.3D.ROTX=45.000 ROTY=0.000 ROTZ=0.000 MODEL.3D.DZ=0mil.
 
 Every board above went through the same privacy steps as the others (no font was embedded).
+
+Flex and rigid-flex boards
+--------------------------
+Made by hand on 2026-12-06 in Altium Designer 26.12.2, each from a file copy of
+empty-outline.PcbDoc (50 x 30, corners (0, 0) and (50, 30)). In the Layer Stack Manager the
+stack was switched to "Rigid/Flex" (the classic mode, not Advanced); Stack Symmetry is off. Board
+regions were made in Board Planning Mode (View > Board Planning Mode); both boards were saved in
+2D view.
+
+rigid-flex.PcbDoc
+    Tracks, width 0.300, no net:
+        Top Layer     (2, 18) to (48, 18)
+        Bottom Layer  (2, 12) to (48, 12)
+    Two sub-stacks:
+        "Board Layer Stack" (rigid, sub-stack 0): Top Overlay, Top Solder 0.010, Top Layer 0.035,
+            Dielectric 1 FR-4 1.510, Bottom Layer 0.035, Bottom Solder 0.010, Bottom Overlay:
+            1.600 (Altium shows 1.6).
+        "Flex" (sub-stack 1, Is Flex ticked): no overlays; Top Solder 0.010, Top Layer 0.035,
+            Dielectric 2 Core 0.100, Bottom Layer 0.035, Bottom Solder 0.010: 0.190.
+        Dielectric 1 is not in Flex, Dielectric 2 not in Board Layer Stack.
+    Split lines at x 15 and x 35 make three regions:
+        "Rigid A"      x 0 to 15,  Board Layer Stack, 3D Locked ticked
+        "Flex Region"  x 15 to 35, Flex
+        "Rigid B"      x 35 to 50, Board Layer Stack
+    One bending line across Flex Region at x 25, from y 0 to y 30. Altium gave it angle 90 and
+    radius 4 mm. In 3D, View > Fold/Unfold folds Rigid B up by 90 degrees about it, Rigid A
+    staying where it is.
+
+flex.PcbDoc
+    One track on Top Layer, width 0.300, no net, (2, 15) to (48, 15).
+    One stack, "Board Layer Stack", with Is Flex ticked: Top Overlay, Top Solder 0.010, Top Layer
+    0.035, Dielectric 1 FR-4 0.100, Bottom Layer 0.035, Bottom Solder 0.010, Bottom Overlay:
+    0.190.
+    One region, "Flex Region" (the whole board). One bending line drawn at x 25 from y 0 to y 30;
+    angle 90, radius left at Altium's default, 0.254 mm. Altium refuses to 3D-lock a flexible
+    region ("It is not allowed to 3D-lock a flexible region!"), and View > Fold/Unfold does
+    nothing on this board.
+
+Saving a board folded and again unfolded changes only the saved 3D view (its camera): whether a
+bend is folded is not stored in the file.
+
+What the files hold:
+- /Board6/Data names each sub-stack: V9_SUBSTACKn_ID ({GUID}), V9_SUBSTACKn_NAME and
+  V9_SUBSTACKn_ISFLEX (rigid-flex: 0 "Board Layer Stack" FALSE, 1 "Flex" TRUE; flex: 0 "Board
+  Layer Stack" TRUE). empty-outline has sub-stack 0 too, ISFLEX=FALSE, with the same id as both
+  boards' sub-stack 0. For each stack layer k and each sub-stack id there is a key
+  V9_STACK_LAYERk_{id}CONTEXT. On rigid-flex it is 1 for Board Layer Stack only on Dielectric 2,
+  and 1 for Flex only on Top Overlay, Dielectric 1 and Bottom Overlay: exactly the layers each
+  sub-stack does not have. Every other one is 0, and all are 0 on flex. Adding up the DIELHEIGHT
+  and COPTHICK of the layers with 0 gives 1.600 for Board Layer Stack and 0.190 for Flex
+  (Dielectric 2 is DIELHEIGHT=3.937mil, DIELMATERIAL=Core-009); all layers together give 1.700.
+- /BoardRegions/Data holds one record per region, framed like a /Regions6/Data record (type
+  byte 0x0b, length, 18 bytes, text, vertex count, f64 vertices in 1/10000 mil). The text holds
+  NAME, LAYERSTACKID={the sub-stack's id}, LOCKED3D (TRUE only on Rigid A), BENDINGLINECOUNT and
+  BENDINGLINEn. The records are in the order Flex Region, Rigid B, Rigid A on rigid-flex. Their
+  outlines are rectangles: Rigid A x -0.0000127 to 15.00001, Flex Region x 14.99999 to 35.00001,
+  Rigid B x 34.99999 to 50, all y -0.0000127 to 30.00001 (so the split lines are not quite at
+  15 and 35). empty-outline has one region, "Layer Stack Region 1", the whole board, with
+  BENDINGLINECOUNT=0.
+- A bending line is BENDINGLINEn=angle;radius;?;x1;y1;x2;y2, lengths in 1/10000 mil:
+      rigid-flex Flex Region  BENDINGLINE0=9E1;1574804;0;3937012;0;3937012;11811034
+                              90 degrees, radius 4.000, from (10, 0) to (10, 30)
+      flex Flex Region        BENDINGLINE0=9E1;100000;0;9842525;11811034;9842525;5
+                              90 degrees, radius 0.254, from (25, 30) to (25, 0)
+  The line drawn at x 25 is stored at x 10 on rigid-flex, whose Flex Region starts at x 15, and
+  at x 25 on flex, whose region starts at x 0: the points are measured from the region's
+  lower-left corner, not from the board origin. Taking that corner as the outline's smallest x
+  and y (-0.0000127 on both boards where the outline starts at 0) puts both lines at x 25.000 and
+  y 0 to 30 within 0.0001. Both regions are rectangles, so whether the corner is that of the
+  outline's bounding box or one of its vertices is not known. The third number is 0 on both
+  boards; what it means is not known. flex's line is stored from y 30 to y 0 although it was
+  drawn from y 0 to y 30.
+
+Both boards went through the same privacy steps as the others (no font was embedded).
 
 Paths inside the files
 ----------------------

@@ -1,0 +1,26 @@
+UNITS=MM
+
+#
+#Feature attribute names
+#
+@0 .comp_mount_type
+
+#
+#Feature attribute text strings
+#
+# CMP 0
+CMP 1 112.0 -115.0 270.0 M U1 test_Part ;0=0
+PRP Datasheet ''
+PRP Description ''
+PRP Value ''
+TOP 0 111.50 -117.0 270.0 M 0 4 1
+TOP 1 113.50 -114.0 270.0 M 0 5 2
+#
+# CMP 1
+CMP 1 125.0 -115.0 90.0 M U2 test_Part ;0=0
+PRP Datasheet ''
+PRP Description ''
+PRP Value ''
+TOP 0 125.50 -113.0 90.0 M 0 6 1
+TOP 1 123.50 -116.0 90.0 M 0 7 2
+#

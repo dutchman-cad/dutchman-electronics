@@ -11,16 +11,19 @@
 //! placement, side, rotation and 3D model references; tracks, arcs, vias, pads and filled zones;
 //! silkscreen lines, arcs, circles, polygons and texts, with their text variables filled in
 //! ([`read_with`]); per-side stack-up mask and silk colors and copper finish. Anything else
-//! becomes a note.
+//! becomes a note. Stack-up material names, electrical properties, coating specifications and
+//! fabrication flags are retained as Info notes where the neutral model has no matching field.
 
 mod appearance;
 mod barcode;
+mod embedded_models;
 mod fonts;
 mod geom;
 mod outline;
 mod padshape;
 mod reader;
 pub mod sexpr;
+mod stackup;
 mod text_vars;
 
 pub use text_vars::{project_variables, Variables, MAX_DEPTH, MAX_LEN};
@@ -81,6 +84,17 @@ impl InputFormat for KiCad {
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         read_with(bytes, &Variables::default())
     }
+
+    fn lists_layers(&self) -> bool {
+        true
+    }
+
+    fn layers(&self, bytes: &[u8]) -> Result<Vec<board_model::LayerListing>, ReadError> {
+        match parse(bytes)? {
+            Parsed::Board(root) => Ok(reader::layer_list::list(&root)),
+            Parsed::Unsupported(message) => Err(ReadError::NotYet(message)),
+        }
+    }
 }
 
 /// Reads a board file like [`KiCad`]'s `read`, filling in its texts' text variables with what
@@ -110,6 +124,27 @@ fn read_for_display(
     step: bool,
     mapping: &board_model::LayerMap,
 ) -> Result<ReadOutcome, ReadError> {
+    match parse(bytes)? {
+        Parsed::Board(root) => reader::read(root, variables, step, mapping),
+        // The command line reports a Dropped note on an empty board as the reason.
+        Parsed::Unsupported(message) => Ok(ReadOutcome {
+            notes: vec![board_model::Note {
+                severity: board_model::Severity::Dropped,
+                message,
+            }],
+            ..ReadOutcome::default()
+        }),
+    }
+}
+
+/// A parsed board file, or why its version is not read.
+enum Parsed {
+    Board(sexpr::Node),
+    Unsupported(String),
+}
+
+/// Parses a board file and checks its version header.
+fn parse(bytes: &[u8]) -> Result<Parsed, ReadError> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(ReadError::TooLarge { bytes: bytes.len() });
     }
@@ -135,18 +170,11 @@ fn read_for_display(
         ));
     }
     if !supported {
-        // The command line reports a Dropped note on an empty board as the reason.
-        return Ok(ReadOutcome {
-            notes: vec![board_model::Note {
-                severity: board_model::Severity::Dropped,
-                message: format!(
-                    "This board's KiCad file version {version} is outside what we read (20211014 through 20260206, KiCad 6 to 10). Open it in KiCad 6 to 10, save it, and convert again."
-                ),
-            }],
-            ..ReadOutcome::default()
-        });
+        return Ok(Parsed::Unsupported(format!(
+            "This board's KiCad file version {version} is outside what we read (20211014 through 20260206, KiCad 6 to 10). Open it in KiCad 6 to 10, save it, and convert again."
+        )));
     }
-    reader::read(root, variables, step, mapping)
+    Ok(Parsed::Board(root))
 }
 
 #[cfg(test)]

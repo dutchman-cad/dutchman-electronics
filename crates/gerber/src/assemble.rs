@@ -1,7 +1,7 @@
 //! A set of fab files (one board's Gerber layers, drill files and job file) made into one
 //! [`Board`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use board_model::{
     Appearance, Board, Color, Contour, CopperItem, Graphic, Hole, Layer, LayerKind, MaskOpening,
@@ -9,6 +9,7 @@ use board_model::{
     SurfaceFinish,
 };
 
+use crate::component;
 use crate::drill::{self, DrillFile, PlatingSource};
 use crate::job::{self, Job};
 use crate::layer::{self, LayerFile, Object, Path, RectangleFlash};
@@ -32,7 +33,7 @@ const MAX_SQUARE_CHECKS: usize = 10_000_000;
 
 /// What a layer file is for, from its `.FileFunction`.
 #[derive(Clone, Debug, PartialEq)]
-enum Role {
+pub(crate) enum Role {
     Copper {
         number: u32,
         plane: bool,
@@ -40,6 +41,12 @@ enum Role {
     Mask(Side),
     Legend(Side),
     Profile,
+    /// A Gerber X3 component layer (`Component,L<p>,(Top|Bot)`, Layer Format 5.6.3): the parts on
+    /// the given side of copper layer `layer`.
+    Component {
+        layer: u32,
+        side: Side,
+    },
     /// An X2 drill or rout file, `Plated` or `NonPlated`: read only for its square flashes, which
     /// tell a square hole from the round tool the drill files give it.
     Drill {
@@ -56,6 +63,9 @@ impl Role {
             Role::Mask(s) => Some(format!("{} solder mask", side_name(*s))),
             Role::Legend(s) => Some(format!("{} legend", side_name(*s))),
             Role::Profile => Some("profile".into()),
+            Role::Component { layer, side } => {
+                Some(format!("{} component layer L{layer}", side_name(*side)))
+            }
             Role::Drill { .. } | Role::Unused(_) => None,
         }
     }
@@ -79,7 +89,7 @@ fn side_of(field: Option<&String>) -> Option<Side> {
 /// The role a `.FileFunction` gives. Names are compared without regard to case, and the job
 /// file's `SolderMask` and `SolderPaste` are read as `Soldermask` and `Paste`
 /// (docs/gerber-sources.md).
-fn role(function: &[String]) -> Option<Role> {
+pub(crate) fn role(function: &[String]) -> Option<Role> {
     let first = function.first()?.to_ascii_lowercase();
     Some(match first.as_str() {
         "copper" => {
@@ -96,11 +106,57 @@ fn role(function: &[String]) -> Option<Role> {
         "soldermask" => Role::Mask(side_of(function.get(1))?),
         "legend" => Role::Legend(side_of(function.get(1))?),
         "profile" => Role::Profile,
+        "component" => Role::Component {
+            layer: function
+                .get(1)
+                .and_then(|l| l.strip_prefix(['L', 'l']))
+                .and_then(|n| n.parse().ok())
+                .filter(|n| *n >= 1)?,
+            side: side_of(function.get(2))?,
+        },
         "paste" | "solderpaste" => Role::Unused("paste".into()),
         "plated" => Role::Drill { plated: true },
         "nonplated" => Role::Drill { plated: false },
         other => Role::Unused(other.into()),
     })
+}
+
+/// A drill file's plating from its name, when the file itself does not say: KiCad 10.0.8 writes
+/// `<board>-PTH.drl` and `<board>-NPTH.drl` when asked for separate plated and unplated files
+/// (`kicad-all-features-separate-drills`). Only those two endings, in any case.
+pub(crate) fn drill_name_plating(name: &str) -> Option<bool> {
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let stem = stem.to_ascii_lowercase();
+    if stem.ends_with("-npth") {
+        Some(false)
+    } else if stem.ends_with("-pth") {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// Altium's copper position, observed alongside X2 roles in our own exports.
+pub(crate) fn comment_function(file: &LayerFile, name: &str) -> Option<Vec<String>> {
+    if !file.altium {
+        return None;
+    }
+    let n = file.physical_order?;
+    let plane = file
+        .polarity
+        .as_deref()
+        .is_some_and(|p| p.eq_ignore_ascii_case("negative"))
+        || name.rsplit_once('.').is_some_and(|(_, ext)| {
+            ext.to_ascii_lowercase()
+                .strip_prefix("gp")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        });
+    Some(vec![
+        "Copper".into(),
+        format!("L{n}"),
+        "Inr".into(),
+        if plane { "Plane" } else { "Signal" }.into(),
+    ])
 }
 
 enum Kind {
@@ -134,7 +190,12 @@ pub(crate) fn looks(head: &[u8]) -> Looks {
     // (a comment, most often). A text that only quotes some, such as a README, is not one.
     let text = String::from_utf8_lossy(head);
     let text = text.trim_start_matches('\u{feff}').trim_start();
-    let starts = text.starts_with('%') || text.starts_with("G04");
+    // A file may open with any command: an extended command (`%`), or a G code such as a
+    // comment (`G04`) or a draw mode (`G75*`).
+    let g_code = text.as_bytes().get(..4).is_some_and(
+        |b| matches!(b, [b'G', d1, d2, b'*' | b' '] if d1.is_ascii_digit() && d2.is_ascii_digit()),
+    );
+    let starts = text.starts_with('%') || text.starts_with("G04") || g_code;
     if starts
         && ["%FS", "%MO", "%TF.", "%AD"]
             .iter()
@@ -150,10 +211,17 @@ pub(crate) fn states_function(head: &[u8]) -> bool {
     String::from_utf8_lossy(head).contains("%TF.FileFunction")
 }
 
-struct Notes(Vec<Note>);
+#[derive(Default)]
+pub(crate) struct Notes(Vec<Note>);
 
 impl Notes {
-    fn add(&mut self, severity: Severity, message: String) {
+    /// The notes so far, for tests.
+    #[cfg(test)]
+    pub(crate) fn list(&self) -> &[Note] {
+        &self.0
+    }
+
+    pub(crate) fn add(&mut self, severity: Severity, message: String) {
         if !self.0.iter().any(|n| n.message == message) {
             self.0.push(Note { severity, message });
         }
@@ -174,11 +242,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         .ok_or_else(|| ReadError::Invalid(format!("{entry} is not among the files")))?;
     let head = entry_file.bytes.get(..65536).unwrap_or(&entry_file.bytes);
     let entry_looks = looks(head);
-    let entry_ok = match entry_looks {
-        Looks::Job => true,
-        Looks::Layer => states_function(&entry_file.bytes),
-        _ => false,
-    };
+    let entry_ok = matches!(entry_looks, Looks::Job | Looks::Layer);
     if !entry_ok {
         return Err(ReadError::Invalid(format!(
             "{entry} is neither a Gerber job file nor a Gerber layer file with a .FileFunction"
@@ -255,6 +319,21 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
     };
     let mut other_boards: Vec<String> = Vec::new();
     let mut no_role: Vec<String> = Vec::new();
+    let mut named = Vec::new();
+    let mut commented = Vec::new();
+    // Files whose role came from their name: they state no polarity either.
+    let mut named_files: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let bottom = read
+        .iter()
+        .filter_map(|r| filename_function(&r.name))
+        .filter_map(|f| {
+            f.get(1)
+                .and_then(|n| n.strip_prefix('L'))
+                .and_then(|n| n.parse::<u32>().ok())
+        })
+        .max()
+        .unwrap_or(1)
+        .saturating_add(1);
     let mut unused: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut by_role: BTreeMap<String, (Role, &str, &LayerFile)> = BTreeMap::new();
     let mut drills: Vec<(&str, &DrillFile)> = Vec::new();
@@ -271,7 +350,24 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 let function = l
                     .function
                     .clone()
-                    .or_else(|| job_function(&r.name).map(|f| f.function.clone()));
+                    .or_else(|| job_function(&r.name).map(|f| f.function.clone()))
+                    // Altium's own copper position beats a file-name guess.
+                    .or_else(|| {
+                        let f = comment_function(l, &r.name)?;
+                        commented.push(r.name.clone());
+                        Some(f)
+                    })
+                    .or_else(|| {
+                        let mut f = filename_function(&r.name)?;
+                        if f.get(1).is_some_and(|v| v == "Lbottom") {
+                            if let Some(n) = f.get_mut(1) {
+                                *n = format!("L{bottom}");
+                            }
+                        }
+                        named.push(format!("{} as {}", r.name, f.join(" ")));
+                        named_files.insert(r.name.clone());
+                        Some(f)
+                    });
                 let Some(role) = function.as_deref().and_then(role) else {
                     no_role.push(r.name.clone());
                     continue;
@@ -288,10 +384,13 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 };
                 if let Some((_, other, _)) = by_role.get(&key) {
                     return Err(ReadError::Invalid(format!(
-                        "{other} and {} are both the {key}: the folder holds more than one \
+                        "{} are both the {key}: the folder holds more than one \
                          board's files, and nothing in them tells the boards apart; put each \
                          board's files in a folder of their own",
-                        r.name
+                        board_model::english_list(
+                            &[*other, r.name.as_str()],
+                            board_model::Conjunction::And
+                        )
                     )));
                 }
                 by_role.insert(key, (role, r.name.as_str(), l.as_ref()));
@@ -299,6 +398,18 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             Kind::Drill(d) => drills.push((r.name.as_str(), d)),
             Kind::Job(_) => {}
         }
+    }
+    if !commented.is_empty() {
+        notes.add(
+            Severity::Warning,
+            format!("role from layer comment: {}", names(&commented)),
+        );
+    }
+    if !named.is_empty() {
+        notes.add(
+            Severity::Warning,
+            format!("role from file name, no X2 attribute: {}", names(&named)),
+        );
     }
     if !other_boards.is_empty() {
         notes.add(
@@ -336,6 +447,55 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 names(list)
             ),
         );
+    }
+
+    // Report the explicit net names retained on copper geometry.
+    let nets: BTreeSet<&str> = by_role
+        .values()
+        .filter(|(role, _, _)| matches!(role, Role::Copper { .. }))
+        .flat_map(|(_, _, file)| file.nets.iter().map(String::as_str))
+        .collect();
+    if !nets.is_empty() {
+        notes.add(
+            Severity::Info,
+            format!(
+                "{} net name(s) on the copper layers (.N attributes): one net per copper area or pad is kept \
+                 from draws, flashes, and regions; missing, N/C, or multiple names are unspecified",
+                nets.len()
+            ),
+        );
+    }
+
+    // What the job file says that the board model has no place for.
+    if let Some((_, j)) = job {
+        if j.design_rules > 0 {
+            notes.add(
+                Severity::Info,
+                format!(
+                    "the job file's {} design rule entr(ies) (DesignRules: spacing and minimum \
+                     line width) are not kept",
+                    j.design_rules
+                ),
+            );
+        }
+        if !j.flags.is_empty() {
+            notes.add(
+                Severity::Info,
+                format!(
+                    "the job file marks the board {}; this is not kept",
+                    names(&j.flags)
+                ),
+            );
+        }
+        if !j.material_properties.is_empty() {
+            notes.add(
+                Severity::Info,
+                format!(
+                    "the job file's stack-up gives {} for its materials; not kept",
+                    names(&j.material_properties)
+                ),
+            );
+        }
     }
 
     // The job file's list against the folder.
@@ -398,10 +558,21 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         })
         .max()
         .unwrap_or(0);
-    let count = job
-        .and_then(|(_, j)| j.layer_number)
-        .unwrap_or(0)
-        .max(highest);
+    // Without the job file's layer count, the component layers also say how many copper layers
+    // there are at least: the bottom one's parts sit on the bottom copper layer, whose file may
+    // be missing.
+    let highest_component = by_role
+        .values()
+        .filter_map(|(r, _, _)| match r {
+            Role::Component { layer, .. } => Some(*layer),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let count = match job.and_then(|(_, j)| j.layer_number) {
+        Some(n) => n.max(highest),
+        None => highest.max(highest_component),
+    };
     if count > 1000 {
         return Err(ReadError::Invalid(format!("{count} copper layers")));
     }
@@ -415,10 +586,14 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         }
         copper_index.insert(n, board.layers.len());
         board.layers.push(Layer {
-            name: found.map_or_else(
-                || format!("L{n} (no file)"),
-                |(_, name, _)| name.to_string(),
-            ),
+            name: if n > 1 && n < count {
+                format!("In{}.Cu", n - 1)
+            } else {
+                found.map_or_else(
+                    || format!("L{n} (no file)"),
+                    |(_, name, _)| name.to_string(),
+                )
+            },
             kind: if plane {
                 LayerKind::Plane
             } else {
@@ -432,6 +607,9 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 None
             },
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
     }
     if !missing_copper.is_empty() {
@@ -449,6 +627,9 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         kind: LayerKind::Copper,
         side: None,
         position: None,
+        purpose: None,
+        pair: None,
+        counts: None,
     });
     stack(&mut board, count, job.map(|(_, j)| j), &mut notes);
     board.appearance = appearance(job.map(|(_, j)| j), &mut notes);
@@ -464,6 +645,9 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             kind: LayerKind::Outline,
             side: None,
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
     } else {
         notes.add(
@@ -476,20 +660,93 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         holes: board.outline.cutouts.clone(),
     });
 
+    // The parts of the component layers, before the copper: their pads are taken from it.
+    let mut tally = component::Tally::default();
+    let mut owners: BTreeMap<u32, BTreeSet<String>> = BTreeMap::new();
+    for (role, name, file) in by_role.values() {
+        let Role::Component { layer, side } = role else {
+            continue;
+        };
+        for w in &file.warnings {
+            notes.add(Severity::Warning, format!("{name}: {w}"));
+        }
+        let outer = match side {
+            Side::Top => *layer == 1,
+            Side::Bottom => *layer == count,
+        };
+        if !outer {
+            notes.add(
+                Severity::Dropped,
+                format!(
+                    "{name}: its parts sit on the {} of copper layer L{layer}, inside the board \
+                     (embedded components), which the board model cannot place; left out",
+                    side_name(*side)
+                ),
+            );
+            continue;
+        }
+        let parts = component::read(name, *side, file, &mut tally);
+        owners
+            .entry(*layer)
+            .or_default()
+            .extend(parts.iter().map(|p| p.designator.clone()));
+        board.components.extend(parts);
+    }
+    component::notes(&tally, &board.components, &mut notes);
+    let mut refused_pads: Vec<String> = Vec::new();
+    let mut pad_checks_over: Vec<String> = Vec::new();
+
     for (key, (role, name, file)) in &by_role {
         let negative = file
             .polarity
             .clone()
             .or_else(|| job_function(name).and_then(|f| f.polarity.clone()))
-            .is_some_and(|p| p.eq_ignore_ascii_case("negative"));
+            .map_or(
+                // A solder mask file known only by its name draws the openings, as mask
+                // artwork does (docs/gerber-sources.md); other roles draw what is there.
+                matches!(role, Role::Mask(_)) && named_files.contains(*name),
+                |p| p.eq_ignore_ascii_case("negative"),
+            );
         // What the layer has where the image is dark: copper, legend ink, or (for the mask)
         // openings, which are where a negative mask image is dark.
         let want_image = match role {
             Role::Mask(_) => negative,
             Role::Copper { .. } | Role::Legend(_) => !negative,
-            Role::Profile | Role::Drill { .. } | Role::Unused(_) => continue,
+            Role::Profile | Role::Component { .. } | Role::Drill { .. } | Role::Unused(_) => {
+                continue;
+            }
         };
-        let areas = match areas_of(&file.objects, want_image, board_area.as_ref()) {
+        // A copper layer's pads of the component layers' parts become pads of their own.
+        let pads = match (role, want_image) {
+            (Role::Copper { number, .. }, true) => {
+                match (owners.get(number), copper_index.get(number)) {
+                    (Some(owners), Some(&layer)) => {
+                        let taken = component::pads(file, layer, owners);
+                        refused_pads.extend(taken.refused);
+                        if taken.over_limit {
+                            pad_checks_over.push(name.to_string());
+                        }
+                        taken.pads
+                    }
+                    _ => BTreeMap::new(),
+                }
+            }
+            _ => BTreeMap::new(),
+        };
+        let rest: Vec<Object>;
+        let objects = if pads.is_empty() {
+            file.objects.as_slice()
+        } else {
+            rest = file
+                .objects
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !pads.contains_key(i))
+                .map(|(_, o)| o.clone())
+                .collect();
+            rest.as_slice()
+        };
+        let areas = match areas_of(objects, want_image, board_area.as_ref()) {
             Ok(Some(a)) => a,
             Ok(None) => {
                 notes.add(
@@ -515,12 +772,15 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                     continue;
                 };
                 for a in areas {
+                    let net = region_net(&a, objects);
                     board.copper.push(CopperItem::Region {
                         layer,
                         contour: a.outer,
                         holes: a.holes,
+                        net,
                     });
                 }
+                board.copper.extend(pads.into_values());
             }
             Role::Legend(side) => {
                 let layer = board.layers.len();
@@ -529,6 +789,9 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                     kind: LayerKind::Silkscreen,
                     side: Some(*side),
                     position: None,
+                    purpose: None,
+                    pair: None,
+                    counts: None,
                 });
                 for a in areas {
                     board.graphics.push(Graphic::Area {
@@ -545,6 +808,9 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                     kind: LayerKind::SolderMask,
                     side: Some(*side),
                     position: None,
+                    purpose: None,
+                    pair: None,
+                    counts: None,
                 });
                 for a in areas {
                     board.mask_openings.push(MaskOpening {
@@ -554,9 +820,11 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                     });
                 }
             }
-            Role::Profile | Role::Drill { .. } | Role::Unused(_) => {}
+            Role::Profile | Role::Component { .. } | Role::Drill { .. } | Role::Unused(_) => {}
         }
     }
+
+    component::pad_notes(&refused_pads, &pad_checks_over, &mut notes);
 
     holes(
         &mut board,
@@ -568,6 +836,63 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         drills_layer,
         &mut notes,
     );
+
+    let mut net_checks = 0usize;
+    let mut net_limit = false;
+    for item in &mut board.copper {
+        let (at, net) = match item {
+            CopperItem::Via { at, net, .. } => (at, net),
+            CopperItem::PolygonPad {
+                at,
+                net,
+                shapes,
+                hole: Some(_),
+                ..
+            } if shapes.is_empty() => (at, net),
+            _ => continue,
+        };
+        if net.is_some() {
+            continue;
+        }
+        let mut found = None;
+        let mut ambiguous = false;
+        for (role, _, file) in by_role.values() {
+            if !matches!(role, Role::Copper { .. }) {
+                continue;
+            }
+            for object in file.objects.iter().filter(|o| o.dark && o.path.is_none()) {
+                net_checks = net_checks.saturating_add(1);
+                if net_checks > MAX_OVERLAP_CHECKS {
+                    net_limit = true;
+                    ambiguous = true;
+                    break;
+                }
+                if object
+                    .areas
+                    .iter()
+                    .any(|a| shape::FlattenedArea::new(&Area::solid(a.outer.clone())).touches(*at))
+                {
+                    match (found, object.net.as_deref()) {
+                        (None, Some(n)) => found = Some(n),
+                        (Some(a), Some(b)) if a == b => (),
+                        _ => ambiguous = true,
+                    }
+                }
+            }
+            if net_limit {
+                break;
+            }
+        }
+        if !ambiguous {
+            *net = found.map(str::to_string);
+        }
+        if net_limit {
+            break;
+        }
+    }
+    if net_limit {
+        notes.add(Severity::Dropped, "drill net matching exceeded its comparison limit; remaining drill net names left unspecified".into());
+    }
 
     let read_names: Vec<String> = by_role
         .values()
@@ -588,6 +913,30 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
 
 fn stem(name: &str) -> String {
     name.rsplit_once('.').map_or(name, |(s, _)| s).to_string()
+}
+
+/// The one net named by dark objects contributing a corner to this copper area.
+/// Missing names or contributions from different nets leave it unspecified.
+fn region_net(area: &Area, objects: &[Object]) -> Option<String> {
+    let area = shape::FlattenedArea::new(area);
+    let mut found: Option<&str> = None;
+    for o in objects.iter().filter(|o| o.dark) {
+        let touches = o.areas.iter().any(|a| {
+            a.outer
+                .segments
+                .iter()
+                .any(|s| area.touches(shape::ends(s).0))
+        });
+        if !touches {
+            continue;
+        }
+        let net = o.net.as_deref()?;
+        match found {
+            Some(n) if n != net => return None,
+            _ => found = Some(net),
+        }
+    }
+    found.map(str::to_string)
 }
 
 /// The areas of a layer: its image (dark objects less the clear ones after them) when
@@ -622,6 +971,32 @@ fn image(objects: &[Object]) -> Result<Vec<Area>, shape::BooleanFailed> {
         .filter(|(_, o)| !o.dark)
         .filter_map(|(i, _)| bounds.get(i).copied().flatten().map(|b| (i, b)))
         .collect();
+    // Bound preprocessing separately from the writer's drawing budget. If union
+    // would require too much tessellation, retain exact areas for the writer to
+    // charge and report, rather than allocating an unbounded polygon union.
+    let union_points = if clear.is_empty() && objects.len() > 1000 {
+        objects
+            .iter()
+            .flat_map(|o| &o.areas)
+            .fold(0usize, |n, area| {
+                std::iter::once(&area.outer)
+                    .chain(&area.holes)
+                    .fold(n, |n, c| n.saturating_add(shape::flattened_points(c)))
+            })
+    } else {
+        usize::MAX
+    };
+    if clear.is_empty() && objects.len() > 1000 && union_points <= 2_000_000 {
+        // Dense plotted curves share round ends. Union before the writer charges its
+        // drawing budget, rather than charging every overlapping stadium separately.
+        // Parser object/segment limits still bound this operation.
+        let draws: Vec<_> = objects
+            .iter()
+            .filter(|o| o.dark)
+            .flat_map(|o| o.areas.iter().map(|a| (true, a)))
+            .collect();
+        return shape::render(&draws);
+    }
     if clear.is_empty() {
         return Ok(objects
             .iter()
@@ -949,6 +1324,9 @@ fn holes(
         for w in &file.warnings {
             notes.add(Severity::Warning, format!("{name}: {w}"));
         }
+        for i in &file.infos {
+            notes.add(Severity::Info, format!("{name}: {i}"));
+        }
         let job_function = job.and_then(|j| {
             j.files
                 .iter()
@@ -965,14 +1343,28 @@ fn holes(
         } else {
             *file
         };
-        let Some((plated, source)) = file.plating() else {
+        let from_name = (file.plating().is_none() && !file.mixed())
+            .then(|| drill_name_plating(name))
+            .flatten();
+        if let Some(plated) = from_name {
             notes.add(
                 Severity::Warning,
-                format!("{name} was left out: it does not say whether its holes are plated"),
+                format!(
+                    "{name}: the drill file does not say whether its holes are plated; its name says {}",
+                    if plated { "plated (-PTH)" } else { "unplated (-NPTH)" }
+                ),
             );
-            continue;
+        }
+        let plating = file
+            .plating()
+            .or(from_name.map(|p| (p, PlatingSource::FileName)));
+        if plating.is_none() && !file.mixed() {
+            notes.add(
+                Severity::Warning,
+                format!("{name}: the drill file does not say whether its holes are plated, so they are read as unplated; map with --layer \"{name}=plated-holes\" if they are plated"),
+            );
         };
-        if source == PlatingSource::TypeComment {
+        if plating.is_some_and(|(_, source)| source == PlatingSource::TypeComment) {
             from_comment.push(name.to_string());
         }
         let span = file.span().and_then(|(a, b)| {
@@ -992,6 +1384,19 @@ fn holes(
             }
         });
         for h in &file.holes {
+            let Some(plated) = (if file.mixed() {
+                h.plated
+            } else {
+                Some(plating.is_some_and(|p| p.0))
+            }) else {
+                notes.add(
+                    Severity::Warning,
+                    format!(
+                        "{name}: a hole was left out: its tool does not say whether it is plated"
+                    ),
+                );
+                continue;
+            };
             let slot = h.to.filter(|to| shape::dist(h.at, *to) > shape::SAME);
             let (at, hole) = match slot {
                 Some(to) => {
@@ -1010,19 +1415,26 @@ fn holes(
                     squares.hole(h.at, h.diameter, plated, file.resolution),
                 ),
             };
-            if plated && hole.is_round() {
+            // A round plated drill is a via when its tool says so, or when it stops short of
+            // a face (it needs the via's span); every other drill is a hole-only pad. The
+            // two have different plated bores, as in a KiCad board's vias and pads.
+            if plated && hole.is_round() && (h.via || span.is_some()) {
                 // A drill is an open hole: its copper ring and any mask opening are drawn by the
-                // layer files, so the via adds no ring and opens the mask no wider than the drill.
+                // layer files. Keep automatic openings off: a tented blind via must not
+                // acquire an opening that the mask image never drew.
                 board.copper.push(CopperItem::Via {
+                    protection: Default::default(),
+                    net: None,
                     at,
                     diameter: h.diameter,
                     drill: h.diameter,
-                    tented: [Some(false); 2],
+                    tented: [Some(true); 2],
                     mask_expansion: [Some(0.0); 2],
                     layers: span,
                 });
             } else {
                 board.copper.push(CopperItem::PolygonPad {
+                    net: None,
                     inner: Vec::new(),
                     layer: drills_layer,
                     at,
@@ -1050,7 +1462,7 @@ fn holes(
 }
 
 /// The rectangle flashes of a set's X2 drill files, found by position. A drill file's round
-/// hole is square where an X2 drill file of the same plating flashes a square at its centre,
+/// hole is square where an X2 drill file of the same plating flashes a square at its center,
 /// as wide as the round tool, within the coarser of the two files' coordinate steps.
 struct SquareFlashes<'a> {
     flashes: Vec<(&'a str, bool, RectangleFlash, f64)>,
@@ -1175,5 +1587,154 @@ impl<'a> SquareFlashes<'a> {
                 ),
             );
         }
+    }
+}
+
+/// Filename conventions observed only in our CC0 KiCad 10.0.8 export.
+pub(crate) fn filename_function(name: &str) -> Option<Vec<String>> {
+    let lower = name.to_ascii_lowercase();
+    let (stem, ext) = lower.rsplit_once('.')?;
+    // Observed X2 names in our CC0 Altium all-features export. A drill image's span is the
+    // board's, which a name cannot give; the reader takes only its plating.
+    let altium = [
+        ("_legend_top", "Legend,Top"),
+        ("_legend_bot", "Legend,Bot"),
+        ("_soldermask_top", "Soldermask,Top"),
+        ("_soldermask_bot", "Soldermask,Bot"),
+        ("_paste_top", "Paste,Top"),
+        ("_paste_bot", "Paste,Bot"),
+        ("_profile", "Profile,NP"),
+        ("_pth_drill", "Plated,PTH,Drill"),
+        ("_npth_drill", "NonPlated,NPTH,Drill"),
+    ];
+    let fields = if let Some((_, function)) = altium
+        .iter()
+        .find(|(suffix, _)| ext == "gbr" && stem.ends_with(suffix))
+    {
+        (*function).to_string()
+    } else if stem.ends_with("-f_cu") || ext == "gtl" {
+        "Copper,L1,Top".into()
+    } else if stem.ends_with("-b_cu") || ext == "gbl" {
+        "Copper,Lbottom,Bot".into()
+    } else if let Some(n) = stem
+        .rsplit_once("-in")
+        .and_then(|(_, t)| t.strip_suffix("_cu"))
+        .or_else(|| ext.strip_prefix('g'))
+        .and_then(|n| n.parse::<u32>().ok())
+        .filter(|n| *n > 0 && *n < 64)
+    {
+        format!("Copper,L{},Inr", n.saturating_add(1))
+    } else {
+        let rules = [
+            ("-f_mask", "gts", "Soldermask,Top"),
+            ("-b_mask", "gbs", "Soldermask,Bot"),
+            ("-f_silkscreen", "gto", "Legend,Top"),
+            ("-b_silkscreen", "gbo", "Legend,Bot"),
+            ("-f_paste", "gtp", "Paste,Top"),
+            ("-b_paste", "gbp", "Paste,Bot"),
+            ("-edge_cuts", "gm1", "Profile"),
+        ];
+        rules
+            .iter()
+            .find(|(suffix, extension, _)| stem.ends_with(suffix) || ext == *extension)?
+            .2
+            .to_string()
+    };
+    Some(fields.split(',').map(str::to_string).collect())
+}
+
+#[cfg(test)]
+mod crosscheck_tests {
+    use super::*;
+
+    #[test]
+    fn region_net_keeps_edge_corners_and_excludes_holes_and_distant_corners() {
+        // Original hand-written CC0 geometry: a 10 mm square centered at (0, 0),
+        // with a 2 mm square hole centered at (0, 0).
+        let area = Area {
+            outer: shape::rectangle(shape::pt(0.0, 0.0), 10.0, 10.0),
+            holes: vec![shape::rectangle(shape::pt(0.0, 0.0), 2.0, 2.0)],
+        };
+        // As the reader stores a region: the same contour as its path and its area.
+        let region = |corner: Point, net: &str| {
+            let contour = Contour {
+                segments: vec![Segment::Line {
+                    from: corner,
+                    to: shape::pt(corner.x + 1.0, corner.y),
+                }],
+            };
+            Object {
+                dark: true,
+                areas: vec![Area::solid(contour.clone())],
+                path: Some(Path::Region(contour)),
+                net: Some(net.into()),
+            }
+        };
+        let excluded = [
+            region(shape::pt(0.0, 0.0), "HOLE"),
+            region(shape::pt(100.0, 0.0), "DISTANT"),
+            region(shape::pt(5.0 + 2e-6, 0.0), "OUTSIDE"),
+        ];
+        assert_eq!(region_net(&area, &excluded), None);
+        for corner in [
+            shape::pt(5.0, 0.0),
+            shape::pt(5.0 + 0.5e-6, 0.0),
+            shape::pt(1.0, 0.0),
+        ] {
+            let mut objects = excluded.to_vec();
+            objects.push(region(corner, "GND"));
+            assert_eq!(region_net(&area, &objects).as_deref(), Some("GND"));
+            objects.push(region(shape::pt(3.0, 0.0), "OTHER"));
+            assert_eq!(region_net(&area, &objects), None);
+        }
+    }
+
+    #[test]
+    fn oversized_union_keeps_exact_areas_for_the_writer_budget() {
+        let objects = vec![
+            Object {
+                dark: true,
+                path: None,
+                net: None,
+                areas: vec![Area::solid(shape::circle(Point::default(), 1_000_000.0))],
+            };
+            1001
+        ];
+        let kept = image(&objects).expect("exact fallback");
+        assert_eq!(kept.len(), objects.len());
+        assert_eq!(kept[0], objects[0].areas[0]);
+    }
+
+    #[test]
+    fn dense_overlapping_strokes_are_charged_after_union() {
+        // Original hand-written CC0 geometry: 1001 overlapping 0.1 mm-wide
+        // strokes along x=0..10.01, y=0. The union has only two round caps.
+        let objects: Vec<_> = (0..1001)
+            .map(|i| Object {
+                dark: true,
+                path: None,
+                net: None,
+                areas: vec![Area::solid(shape::stadium(
+                    Point {
+                        x: f64::from(i) * 0.01,
+                        y: 0.0,
+                    },
+                    Point {
+                        x: f64::from(i + 1) * 0.01,
+                        y: 0.0,
+                    },
+                    0.05,
+                ))],
+            })
+            .collect();
+        let before: usize = objects
+            .iter()
+            .flat_map(|o| &o.areas)
+            .map(|a| shape::flatten(&a.outer).len())
+            .sum();
+        let united = image(&objects).expect("union");
+        let after: usize = united.iter().map(|a| shape::flatten(&a.outer).len()).sum();
+        assert_eq!(united.len(), 1);
+        assert!(after < before / 2, "{before} -> {after}");
     }
 }

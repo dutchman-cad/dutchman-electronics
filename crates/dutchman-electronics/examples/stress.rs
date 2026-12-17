@@ -60,18 +60,27 @@ fn board(vias: usize) -> Board {
                 kind: LayerKind::Copper,
                 side: Some(Side::Top),
                 position: None,
+                purpose: None,
+                pair: None,
+                counts: None,
             },
             Layer {
                 name: "Bottom".into(),
                 kind: LayerKind::Copper,
                 side: Some(Side::Bottom),
                 position: None,
+                purpose: None,
+                pair: None,
+                counts: None,
             },
             Layer {
                 name: "Silk".into(),
                 kind: LayerKind::Silkscreen,
                 side: Some(Side::Top),
                 position: None,
+                purpose: None,
+                pair: None,
+                counts: None,
             },
         ],
         ..Board::default()
@@ -79,6 +88,8 @@ fn board(vias: usize) -> Board {
     b.outline.outer = rect(0.0, 0.0, 802.0, 802.0);
     for i in 0..vias {
         b.copper.push(CopperItem::Via {
+            protection: Default::default(),
+            net: None,
             at: Point {
                 x: 2.0 + (i % 400) as f64 * 2.0,
                 y: 2.0 + (i / 400) as f64 * 2.0,
@@ -92,6 +103,7 @@ fn board(vias: usize) -> Board {
     }
     for i in 0..50_000 {
         b.copper.push(CopperItem::Pad {
+            net: None,
             inner: Vec::new(),
             layer: 0,
             at: Point {
@@ -123,6 +135,7 @@ fn board(vias: usize) -> Board {
                 )
             })
             .collect(),
+        net: None,
     });
     for i in 0..2000 {
         b.texts.push(Text {

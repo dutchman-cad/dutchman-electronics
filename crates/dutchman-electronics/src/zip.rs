@@ -53,17 +53,17 @@ pub(crate) struct Entry {
     pub folder: bool,
     /// Why the entry is not read, when it is not.
     pub refused: Option<String>,
-    method: u16,
-    crc: u32,
+    pub(crate) method: u16,
+    pub(crate) crc: u32,
     /// The uncompressed size the central directory states.
-    size: u64,
+    pub(crate) size: u64,
     /// Where the entry's data lies in the archive.
-    data: std::ops::Range<usize>,
+    pub(crate) data: std::ops::Range<usize>,
 }
 
 /// A ZIP archive's entries, checked.
 pub(crate) struct Archive<'a> {
-    bytes: &'a [u8],
+    pub(crate) bytes: std::borrow::Cow<'a, [u8]>,
     pub entries: Vec<Entry>,
     /// How many entries the archive says it holds; more than `entries` when it holds more than
     /// were looked at.
@@ -326,12 +326,15 @@ pub(crate) fn open(bytes: &[u8], most: usize, limit: u64) -> Result<Archive<'_>,
         if let [(_, end_a, a), (start_b, _, b)] = pair {
             if start_b < end_a {
                 let name = |i: &usize| entries.get(*i).map(|e| e.name.as_str()).unwrap_or("");
-                return Err(format!("the data of {} and {} overlap", name(a), name(b)));
+                return Err(format!(
+                    "the data of {} overlap",
+                    board_model::english_list(&[name(a), name(b)], board_model::Conjunction::And)
+                ));
             }
         }
     }
     Ok(Archive {
-        bytes,
+        bytes: std::borrow::Cow::Borrowed(bytes),
         entries,
         total,
     })

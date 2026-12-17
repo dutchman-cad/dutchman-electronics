@@ -1,10 +1,10 @@
-Licence of the DejaVu Sans Mono font files that Altium embedded in one-dejavu-text.PcbDoc,
+License of the DejaVu Sans Mono font files that Altium embedded in one-dejavu-text.PcbDoc,
 one-dejavu-bold-text.PcbDoc and one-dejavu-italic-text.PcbDoc (EmbeddedFonts6). Only those
 three font files are under it; everything else in this folder, those three boards included,
 is CC0 (README.txt).
 
 Copied unchanged from the fonts' own name table, which is the same in all three files:
-the copyright notice (name ID 0), the licence (name ID 13) and the licence URL (name ID 14).
+the copyright notice (name ID 0), the license (name ID 13) and the license URL (name ID 14).
 
 ========================================================================================
 

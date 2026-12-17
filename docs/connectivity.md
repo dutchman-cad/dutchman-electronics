@@ -1,0 +1,107 @@
+# Copper connectivity
+
+Every successful `dutchman-electronics read` package checks the neutral board's
+copper before choosing which layers to draw. The check adds Warning notes:
+
+- `OPEN: net SIG has 2 copper islands` means the named net has disconnected copper.
+- `SHORT: copper island joins nets GND and SIG` means different named nets touch.
+
+An island counts toward an open only when it holds a pad, via, track, or arc. An
+island of region copper alone, such as the dead copper a pour keeps when "remove
+dead copper" is off, connects nothing and needs no connection, so it is not an
+open. It is counted per net in `isolated` with an Info note:
+`net GND has 3 copper area(s) joined to no pad, via, or track`.
+
+Unnamed copper participates in connections but does not appear in findings. A net
+with only one item has one island. Nets with no copper in the model are absent.
+This checks the copper that readers retained, including saved region fills; it
+does not route missing connections, refill zones, or check minimum clearances.
+It is an advisory geometric check, rather than a replacement for the source
+editor's design rule check.
+
+## Geometry
+
+On each copper layer, overlapping or touching areas form an island. Tracks have
+round ends and their stated width. The check includes track arcs and rotated pads. It also includes separate pad
+shapes on bottom or inner layers, polygon pads, region holes, and drilled openings.
+Vias connect their stated layer span, or all copper layers for a through via.
+Plated through-hole pads connect their layer shapes through the barrel. Unplated
+holes do not connect layers. Merely overlapping in XY on different layers does
+not connect copper. Separate contours of an unplated polygon pad remain separate
+unless their copper touches. The check uses the model's existing representation
+of all-layer pads and physical copper layers, without interpreting format names.
+
+On a `Plane` layer, a pad land without an `inner` entry for that layer, and
+every via land, is implied rather than stated, and it is not copper: the plane's
+own holes say how it meets each hole. A connected hole has plane copper up to its
+barrel (directly, or inside a relief's spokes); an isolated one has a clearance.
+So against copper of any net, the same net and copper without a net name
+included, only the plated barrel decides contact: its drill outline is treated
+as a filled area. This avoids a false short when a plane clears the barrel but
+its clearance is smaller than the reused outer land, and a false connection when
+a plane's own rules leave a pad of its net unconnected. Stated inner shapes and
+all `Copper` layers keep the usual land contact behavior.
+
+A pad with an empty shape list or zero dimensions contributes no land on that
+layer. A hole covering its entire land leaves no ring. Plated holes still connect
+through their barrels, including a via whose hole is as large as its diameter;
+unplated holes with no remaining ring contribute no copper. A drill partly
+crossing a land boundary
+withholds the check because the ring would not be a valid polygon. Empty shape
+lists describe known empty copper; an invalid or empty contour does not.
+
+Circular boundaries use chords with at most 0.0001 mm radial error. Contacts
+within that distance can be sensitive to the approximation. Coordinates must be
+finite and within 10 million millimeters of the origin. Contours are expected to
+be valid areas supplied by the reader; this check does not repair polygons.
+
+An R-tree on each layer selects overlapping bounding boxes before polygon contact
+tests. Union/find collects islands, including connections through plated holes.
+There is no scan comparing every item with every other item. Limits are 200,000
+source items and expanded pieces, 256 layers, 1,000,000 sampled vertices, and
+20,000,000 work units. Each shape's edges have their own R-tree, so a contact
+test compares only edges whose bounding boxes overlap. Each compared pair costs a
+unit. When no edges meet, one point of each shape decides whether it lies inside
+the other, which costs the other shape's edge count. Drill tests are charged to
+the same budget. Original contour counts multiplied by layer
+count are conservatively bounded before copying geometry. An arc may use at most
+100,000 chords. Dense overlaps therefore stop at a bounded budget.
+
+If geometry is unusable or any limit is exceeded, the entire check is withheld.
+A Dropped note gives the specific reason, for example
+`Copper connectivity was not checked: more than 20,000,000 contact work units`
+or `Copper connectivity was not checked: a contour has fewer than three points`.
+These are connectivity refusals, without a file-reading error prefix. No partial
+opens, shorts, or counts are returned.
+
+The CC0 Altium `dense-board` (112 pads, 162 track segments, 40 vias, and two GND
+pours) and `all-features`, which adds pads, vias, and two planes, are tested to
+stay within the budget.
+
+## JSON
+
+The package manifest includes this field, even if copper overlays are hidden:
+
+```json
+{
+  "connectivity": {
+    "complete": true,
+    "nets": [{"net": "GND", "islands": 1}, {"net": "SIG", "islands": 2}],
+    "isolated": [{"net": "GND", "areas": 3}],
+    "shorts": [["GND", "SIG"]]
+  }
+}
+```
+
+Net entries and names within each short are sorted. Each short entry describes
+one island; multiple islands may short the same pair of nets. When `complete` is
+false, all lists are empty, and the notes explain why. This status covers this
+check only; reader notes may separately describe omitted source data.
+
+Regression tests use synthetic copper, the existing KiCad `zone-thermal` CC0
+board (a GND thermal-relief connection and a cleared SIG via), and Fusion's CC0
+`f02-track-via` board (one SIG route through a via). Altium's `plane-polygon-connect` checks
+that its GND pads do not short the VCC plane, and that the one GND pad its rules leave
+unconnected is reported as a second island.
+Synthetic tests cover implied and stated plane lands, barrel contact, same-net
+relief spokes, empty pad layers, ringless holes, and specific refusal reasons.

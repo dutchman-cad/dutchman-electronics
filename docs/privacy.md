@@ -1,7 +1,7 @@
 # Privacy: what Dutchman Electronics sends over a network
 
 Dutchman Electronics reads your board on your computer and writes the result to a folder. It does not upload a
-board, a part list or a package, and it sends no usage data.
+board, a part list, or a package, and it sends no usage data.
 
 ## Network requests
 
@@ -20,7 +20,7 @@ The rules for that download, all enforced in `crates/dutchman-electronics/src/do
   `~/.cache` or `$XDG_CACHE_HOME` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows), in a file named
   by the SHA-256 of its address, and read from there afterward. Delete the folder to forget them;
 - with downloads off, a model already in the cache is still used and nothing else is requested;
-- STEP, OBJ, GLB, glTF, STL and WRL resources are cached. Referenced MTL files and external glTF buffers use the same rules, including cache use with downloads off. Embedded glTF data URIs stay local. PNG/JPEG textures referenced by OBJ MTL, GLB/glTF or WRL ImageTexture use these same rules and byte budgets. Images embedded in GLB or data URIs stay local. WRL Inline and EXTERNPROTO references are never fetched and receive omission notes;
+- STEP, OBJ, GLB, glTF, STL, and WRL resources are cached. Referenced MTL files and external glTF buffers use the same rules, including cache use with downloads off. Embedded glTF data URIs stay local. PNG/JPEG textures referenced by OBJ MTL, GLB/glTF or WRL ImageTexture use these same rules and byte budgets. Images embedded in GLB or data URIs stay local. WRL Inline and EXTERNPROTO references are never fetched and receive omission notes;
 - when a model cannot be had (offline, refused, too big, an error), the part gets its generic body and a note says
   `model at <host> couldn't be downloaded`, with the reason.
 

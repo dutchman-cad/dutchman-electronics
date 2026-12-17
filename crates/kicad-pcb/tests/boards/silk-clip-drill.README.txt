@@ -7,3 +7,8 @@ One plated round through pad at (125,115), 1.8 mm diameter, 1 mm drill, copper a
 No board property.
 Each pair differs only by adding its named object.
 KiCad 10.0.8 STEP reference ink area: 0.492290 mm2 with pad, 0.634673 mm2 without pad. The drill clips ink; subtracting the mask opening removes too much.
+We measured the pad's effective top mask expansion as 0 mm in KiCad 10.0.8
+when this file omits setup.pad_to_mask_clearance. Its raw mask polygon bounds
+are (124.104334,-115.895666) to (125.895666,-114.104334) mm, Y up;
+its circular source radius is 0.9 mm. The 0.004334 mm inset at the axes
+comes from polygon sampling. We do not apply the generic 0.1 mm fab margin.

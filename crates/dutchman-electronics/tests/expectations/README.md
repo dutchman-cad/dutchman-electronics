@@ -11,7 +11,7 @@ Only the `overlays` array is retained, serialized as compact JSON with sorted
 object keys and a trailing newline. The package regression test compares these
 bytes with serialization of its overlays before stdout parsing, which would
 introduce a second floating-point conversion. No coordinates, areas,
-arc annotations or drawing properties are removed or rounded by the test.
+arc annotations, or drawing properties are removed or rounded by the test.
 
 The inputs are the repository's original CC0 `via-default-open` and
 `one-thru-hole-pads` test boards; their dimensions and provenance are in the

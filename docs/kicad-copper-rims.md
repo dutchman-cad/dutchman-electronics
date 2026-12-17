@@ -26,7 +26,7 @@ Two geometry problems are corrected:
 Remaining geometric differences persist even when projected counts agree:
 
 - Repeated pad rims at the two package heights explain doubled counts on
-  through-hole, oval, rounded-rectangle and rotated-pad fixtures. Their unique
+  through-hole, oval, rounded-rectangle, and rotated-pad fixtures. Their unique
   outer circles agree; the bore correction fixes their displaced inner circles.
 - Thermal fills have short fitted circles near pad drills. For example KiCad
   fits radius 0.396708 mm with centers displaced about 0.007 mm from the pad,

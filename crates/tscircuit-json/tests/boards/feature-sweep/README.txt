@@ -28,13 +28,15 @@ Trace: width 0.4 from (10,0) to (20,0) on top, via at (20,0) drill 0.7 /
 outer 1.3, then to (30,0) on bottom. Explicit via at (35,0), drill 0.5 /
 outer 1. The routed via appears in both the route and an explicit pcb_via.
 Inner1 pour request (5,-25)..(25,-15) exports a 19.6 x 9.6 ring after the
-0.2 clearance. Top masked pour request (28,-25)..(43,-15). Courtyard 8 x 6
+0.2 clearance. Both pours connect to GND (source_net_0). Top masked pour request (28,-25)..(43,-15). Courtyard 8 x 6
 at (-30,-15), courtyard circle radius 3 at (-15,-15). Fabrication FAB at
 (0,-15), rectangle 4 x 2 at (5,-10), path (10,-10),(15,-10),(15,-7).
 
 panel: 60 x 30 panel with two 20 x 20 boards centered (-15,0) and (15,0),
 thickness 1.6, centered drill diameters 2 and 3 respectively. The generated
-JSON has two pcb_board records and one pcb_panel. Panel import is incomplete.
+JSON has two pcb_board records and one pcb_panel. We read one board at a
+time (one-based --board index). Each board has one hole, zero pads and zero
+traces; the panel substrate is omitted with a note.
 
 Exporter limitations observed: cutout cornerRadius is not emitted; silkscreen
 circle isFilled is not emitted. The source preserves the latter request to

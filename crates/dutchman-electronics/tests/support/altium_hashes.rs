@@ -54,13 +54,15 @@ pub fn hashes() -> Result<BTreeMap<String, BTreeMap<String, String>>, Box<dyn st
             let mut pkg = package::build_selected(&path, &bytes, &[], &[], &selection)
                 .map_err(|e| format!("{relative}/{mode}: {e}"))?;
             let manifest = serde_json::to_vec_pretty(&pkg.manifest)?;
-            // ALTIUM_DUMP_DIR keeps each manifest so a platform difference can be read, not
-            // only seen as a changed hash (CI uploads it when the identity test fails).
+            // We retain the flat manifest for existing artifact consumers, and the complete
+            // package under fixture/mode for field-level hash derivations.
             if let Some(dir) = std::env::var_os("ALTIUM_DUMP_DIR") {
                 let file =
                     Path::new(&dir).join(format!("{}-{mode}.json", relative.replace('/', "_")));
                 std::fs::create_dir_all(&dir)?;
                 std::fs::write(file, &manifest)?;
+                let dump = Path::new(&dir).join(&relative).join(mode);
+                dump_package(&dump, &pkg.files, &manifest)?;
             }
             pkg.files.push((package::MANIFEST_FILE.into(), manifest));
             let files = pkg
@@ -72,4 +74,34 @@ pub fn hashes() -> Result<BTreeMap<String, BTreeMap<String, String>>, Box<dyn st
         }
     }
     Ok(result)
+}
+
+fn dump_package(
+    dir: &Path,
+    files: &[(String, Vec<u8>)],
+    manifest: &[u8],
+) -> Result<(), Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join(package::MANIFEST_FILE), manifest)?;
+    for (name, bytes) in files {
+        let file = dir.join(name);
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(file, bytes)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn dump_keeps_manifest_and_nested_model_bytes() -> Result<(), Box<dyn std::error::Error>> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join(format!("altium-dump-test-{}", std::process::id()));
+    let files = vec![("models/body.step".to_owned(), b"STEP bytes".to_vec())];
+    dump_package(&root, &files, b"{}")?;
+    assert_eq!(std::fs::read(root.join("manifest.json"))?, b"{}");
+    assert_eq!(std::fs::read(root.join("models/body.step"))?, b"STEP bytes");
+    std::fs::remove_dir_all(root)?;
+    Ok(())
 }

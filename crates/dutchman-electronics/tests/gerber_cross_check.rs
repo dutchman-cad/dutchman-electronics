@@ -221,3 +221,177 @@ fn altium_all_features_gerbers_draw_what_the_altium_reader_draws() {
         },
     );
 }
+
+/// The files of one of the gerber crate's sets (tests/boards/<name>), by name.
+fn set_files(name: &str) -> Vec<(String, Vec<u8>)> {
+    let dir = root().join("gerber/tests/boards").join(name);
+    let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .map(|e| {
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                std::fs::read(e.path()).unwrap(),
+            )
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// The parts of the X3 component layers of a KiCad set against those of the board read by the
+/// KiCad reader: designator, footprint, value, side, place within 0.001 mm and rotation.
+#[cfg(feature = "kicad")]
+fn same_placements(board: &str, set: &str, job: &str) {
+    use dutchman_electronics::board_model::InputFormat;
+    let bytes = std::fs::read(root().join(board)).unwrap();
+    let kicad = dutchman_electronics::kicad_pcb::KiCad.read(&bytes).unwrap();
+    let files: Vec<dutchman_electronics::gerber::SetFile> = set_files(set)
+        .into_iter()
+        .map(|(name, bytes)| dutchman_electronics::gerber::SetFile { name, bytes })
+        .collect();
+    let gerber = dutchman_electronics::gerber::read_set(job, &files).unwrap();
+    let mut a = kicad.board.components.clone();
+    let mut b = gerber.board.components.clone();
+    assert!(!a.is_empty());
+    a.sort_by(|x, y| x.designator.cmp(&y.designator));
+    b.sort_by(|x, y| x.designator.cmp(&y.designator));
+    assert_eq!(a.len(), b.len());
+    for (k, g) in a.iter().zip(&b) {
+        assert_eq!(
+            (&k.designator, &k.footprint, &k.comment, k.side),
+            (&g.designator, &g.footprint, &g.comment, g.side)
+        );
+        let turn = (k.rotation_deg - g.rotation_deg).rem_euclid(360.0);
+        assert!(
+            (k.at.x - g.at.x).abs() < 1e-3
+                && (k.at.y - g.at.y).abs() < 1e-3
+                && turn.min(360.0 - turn) < 1e-6,
+            "{}: KiCad {:?} {}, Gerber {:?} {}",
+            k.designator,
+            k.at,
+            k.rotation_deg,
+            g.at,
+            g.rotation_deg
+        );
+        assert!(g.fitted && g.models.is_empty() && g.height.is_none());
+    }
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_all_features_component_layers_place_the_boards_parts() {
+    same_placements(
+        "kicad-pcb/tests/boards/k10-all-features.kicad_pcb",
+        "kicad-all-features",
+        "k10-all-features-job.gbrjob",
+    );
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn kicad_oval_drills_component_layers_place_the_boards_parts() {
+    // U2 on the bottom, turned 150: a bottom-side rotation other than 90 or -90.
+    same_placements(
+        "kicad-pcb/tests/boards/k10-oval-drills.kicad_pcb",
+        "kicad-oval-drills",
+        "k10-oval-drills-job.gbrjob",
+    );
+}
+
+/// A copy of the kicad-all-features set in a folder of its own, its top component layer changed
+/// by `edit`, built as a package with `bodies`.
+fn package_of_edited_set(
+    tag: &str,
+    edit: impl Fn(String) -> String,
+    bodies: dutchman_electronics::standard::Bodies,
+) -> Value {
+    let dir = std::env::temp_dir().join(format!("de-x3-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, bytes) in set_files("kicad-all-features") {
+        let bytes = if name == "k10-all-features-top-pos.gbr" {
+            edit(String::from_utf8(bytes).unwrap()).into_bytes()
+        } else {
+            bytes
+        };
+        std::fs::write(dir.join(name), bytes).unwrap();
+    }
+    let job = dir.join("k10-all-features-job.gbrjob");
+    let bytes = std::fs::read(&job).unwrap();
+    let selection = Selection {
+        bodies,
+        ..Selection::default()
+    };
+    let package = build_selected(&job, &bytes, &[], &[], &selection).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    package.manifest
+}
+
+fn part<'a>(manifest: &'a Value, name: &str) -> Option<&'a Value> {
+    manifest["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == name)
+}
+
+#[test]
+fn a_component_layers_height_sizes_the_standard_body() {
+    use dutchman_electronics::standard::Bodies;
+    // R1 gets `.CHgt,0.8`; R2 and R3 have none.
+    let manifest = package_of_edited_set(
+        "height",
+        |t| {
+            t.replace(
+                "%TO.CRot,0*%\r\nX115000000Y-158000000D03*",
+                "%TO.CHgt,0.8*%\r\n%TO.CRot,0*%\r\nX115000000Y-158000000D03*",
+            )
+        },
+        Bodies::Standard,
+    );
+    // The parts' own pads (`.P` on the outer copper) give the three 0603 parts standard bodies.
+    for name in ["R1", "R2", "R3", "R1 leads", "R2 leads", "R3 leads"] {
+        let p = part(&manifest, name).unwrap_or_else(|| panic!("{name}"));
+        assert_eq!(p["model_source"], "standard", "{name}");
+    }
+    let notes = |name: &str| part(&manifest, name).unwrap()["notes"].to_string();
+    assert!(
+        notes("R1").contains(
+            "height 0.800 mm, the part's height as the file gives it (.CHgt in a Gerber set), \
+             in place of the standard 0.450 mm"
+        ),
+        "{}",
+        notes("R1")
+    );
+    for name in ["R1 leads", "R2", "R3"] {
+        assert!(!notes(name).contains(".CHgt"), "{name}");
+    }
+    // R1's body is a model of its own; R2 and R3 share theirs.
+    assert_ne!(
+        part(&manifest, "R1").unwrap()["model"],
+        part(&manifest, "R2").unwrap()["model"]
+    );
+    assert_eq!(
+        part(&manifest, "R2").unwrap()["model"],
+        part(&manifest, "R3").unwrap()["model"]
+    );
+}
+
+#[test]
+fn bodies_none_places_no_body_for_a_gerber_set() {
+    use dutchman_electronics::package::{GROUP_BOTTOM, GROUP_TOP};
+    use dutchman_electronics::standard::Bodies;
+    let manifest = package_of_edited_set("none", |t| t, Bodies::None);
+    let bodies = manifest["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["group"] == GROUP_TOP || p["group"] == GROUP_BOTTOM)
+        .count();
+    assert_eq!(bodies, 0);
+    assert!(manifest["missing_models"].as_array().unwrap().is_empty());
+    let with = package_of_edited_set("standard", |t| t, Bodies::Standard);
+    assert!(part(&with, "R1").is_some());
+}

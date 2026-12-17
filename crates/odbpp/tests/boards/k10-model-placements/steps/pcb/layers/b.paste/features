@@ -1,0 +1,28 @@
+UNITS=MM
+#
+#Num Features
+#
+F 4
+
+#
+#Feature symbol names
+#
+$0 rect1000.0x1000.0
+$1 rect1500.0x800.0
+
+#
+#Feature attribute names
+#
+@0 .pad_usage
+@1 .smd
+
+#
+#Feature attribute text strings
+#
+#
+#Layer features
+#
+P 111.50 -117.0 0 P 0 9 90.0 ;0=0,1
+P 113.50 -114.0 1 P 0 9 90.0 ;0=0,1
+P 125.50 -113.0 0 P 0 9 270.0 ;0=0,1
+P 123.50 -116.0 1 P 0 9 270.0 ;0=0,1

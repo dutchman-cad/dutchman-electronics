@@ -1,0 +1,18 @@
+UNITS=MM
+
+#
+#Feature attribute names
+#
+@0 .comp_mount_type
+
+#
+#Feature attribute text strings
+#
+# CMP 0
+CMP 0 125.0 -115.0 0 N R1 test_R_0603 ;0=0
+PRP Datasheet ''
+PRP Description ''
+PRP Value '10k'
+TOP 0 124.20 -115.0 0.0 N 0 0 1
+TOP 1 125.80 -115.0 0.0 N 0 1 2
+#

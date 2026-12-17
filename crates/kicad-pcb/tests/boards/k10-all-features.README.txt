@@ -110,5 +110,5 @@ Filled silkscreen, a mask opening, a pad stack, a part not placed and a variant 
 
 What the reader still loses on this board (crates/kicad-pcb/tests/all_features.rs, only_the_known_gaps):
 - the seven Value fields on F.Fab (U1, J1, R1, U3, U4, R3) and B.Fab (R2), which the reader does not draw;
-- the stack-up's finish and materials (an Info note);
+- dielectric material and electrical properties are read into Info notes but are not used for geometry; colors and finish are used for appearance;
 - the model files, which the board names but does not hold (an Info note).

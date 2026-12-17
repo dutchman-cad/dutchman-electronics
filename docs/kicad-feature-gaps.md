@@ -69,7 +69,7 @@ compared Z ranges agree. Mask boundary differences are below 0.000002 mm.
 ## Bezier STEP measurements
 
 We added `bezier-step` with eight paired copper/silk controls: the sweep curve,
-two widths, quarter and double scales, an arch, shallow curvature, and a straight
+two widths; quarter and double scales, an arch, shallow curvature, and a straight
 control. Their README derives the curvature step and midpoint tangent test.
 The same rule reproduces all measured centerline vertices to 0.000001 mm.
 STEP writes round ends and also circles along the sides; its circles are

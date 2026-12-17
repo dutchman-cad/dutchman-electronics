@@ -54,6 +54,6 @@ thickness: the recorded combinations are size 1/pen 0.15 (ordinary), size
 Board observations cover pens 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5 and
 0.6 mm. The controlled sweep added no pen-width values beyond those on
 the boards. We therefore covered several widths, but did not independently
-vary width across all styles, sizes and anchors. The new probe controls
+vary width across all styles, sizes, and anchors. The new probe controls
 pen explicitly and adds the missing size 1/pen 0.3 and size 2 cases.
 The original 64,384 and new 656 endpoints are checked by the same Rust test.

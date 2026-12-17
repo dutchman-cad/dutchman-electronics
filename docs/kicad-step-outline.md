@@ -98,7 +98,7 @@ millimeters.
 
 ## The probes
 
-Our CC0 boards silk-arc-along, silk-arc-chords and silk-arc-turns (written by
+Our CC0 boards silk-arc-along, silk-arc-chords, and silk-arc-turns (written by
 `fixtures/kicad/silk_arc_probe.py`; their README files list every case and
 KiCad's answer) hold filled silkscreen polygons whose bottom is a chain of
 vertices on a circle, closed by two corners well above it. Rule 4 decides every
@@ -122,7 +122,7 @@ distance from the circle through the first three predicts. Five-vertex probes
 confirm the order: moving the second vertex 0.00025 mm stops the circle after
 four vertices, moving the fourth 0.0003 mm does not.
 
-Our CC0 boards silk-start-upright, silk-start-turned and silk-start-mirrored
+Our CC0 boards silk-start-upright, silk-start-turned, and silk-start-mirrored
 (written by `fixtures/kicad/silk_start_probe.py`) show where the circle pass
 starts. Each holds the 62 letters and digits of KiCad's default stroke font,
 one glyph per text, 1 mm high with a 0.15 mm pen; they differ only in whether
@@ -138,7 +138,7 @@ bottom silkscreen.
 - The upright "8" has one top row, the two ends of its flat top, the second
   of which is the chord pass's start. KiCad's circle over the top starts two
   kept vertices before it, at the end of the left curve.
-- On the turned a, h, m and n and the mirrored P and R the top row ends at the
+- On the turned a, h, m, and n and the mirrored P and R the top row ends at the
   chord pass's start, where a straight side of 0.41 to 0.55 mm meets a cap
   chord of 0.029 mm: no circle runs through that vertex, and KiCad starts the
   circle pass there. The round end after it becomes one circle and the two
@@ -152,9 +152,9 @@ bottom silkscreen.
 ## How well the rules reproduce KiCad
 
 Starting from KiCad's own united polygon, the rules reproduce every STEP edge
-(same vertices, same lines and circles) of 1454 of the 1457 rings on the 43
+(same vertices, same lines, and circles) of 1454 of the 1457 rings on the 43
 board sides we compared, including every text ring of text-plain,
-text-sweep-plain, text-justify, text-strings and k10-text-vars; 254 of the 255
+text-sweep-plain, text-justify, text-strings, and k10-text-vars; 254 of the 255
 rings of the three silk-start boards; all 8 drilled rings of our
 one-thru-hole-pads and zone-thermal boards and their k10 versions, cut as rule 3
 says; and 506 of the 507 probe rings, as before. The three rings left are not
@@ -259,7 +259,7 @@ difference of 0.000611437 mm; see the [final font measurements](kicad-embedded-f
 ## Scope in the package
 
 The package applies these rules to KiCad stroke-font text on the silkscreen
-layers, plain and knockout. Silkscreen lines, arcs, circles and filled shapes
+layers, plain and knockout. Silkscreen lines, arcs, circles, and filled shapes
 keep their earlier measured models. TrueType uses the fixed nominal outline
 sampling above and the exclusive seam stops measured below for its later
 STEP chord/circle fitting.
@@ -268,7 +268,7 @@ STEP chord/circle fitting.
 
 After the embedded-font follow-up, the result is
 **337 PASS / 5 FAIL over 342 rows**. The three stroke-text rows remain unresolved. Our [nanometer measurements](kicad-union-nm.md)
-record stroke ends, cap rounding differences and crossing vertices confirmed
+record stroke ends, cap rounding differences, and crossing vertices confirmed
 in the reference STEP. Final coordinate rounding alone does not establish
 KiCad's placement or union behavior.
 
@@ -314,7 +314,7 @@ We measured the six decimal dots in the `0.1uF` strings of our CC0
 `text-strings` board with KiCad 10.0.8. The regression data in
 `crates/dutchman-electronics/tests/data/kicad-dot-outlines.json` records
 stroke endpoints, pen widths, united raw rings, and STEP edge endpoints,
-centers and radii. Coordinates are in millimeters, Y up.
+centers, and radii. Coordinates are in millimeters, Y up.
 
 The worst reference point, (110.789513860, -184.727332779), belongs to the
 centered size-1.5 dot. Its lower-right STEP arc has center
@@ -347,3 +347,211 @@ from 0.991% to approximately 0.075%, and the volume difference from 0.97%
 to approximately 0.09%. The worst remaining copper point is on its decimal
 dot, about 0.011344 mm from the reference, so that row still fails the
 unchanged 0.01 mm boundary limit.
+
+### Remaining text-offset baseline
+
+A fresh KiCad 10.0.8 comparison gives these rows. The boundary limit remains
+0.01 mm.
+
+| Board | Layer | Net area difference % | Worst boundary distance mm |
+|---|---|---:|---:|
+| k10-text-vars | copper top | 0.075 | 0.011344 |
+| k10-text-vars | silkscreen bottom | 0.011 | 0.011488 |
+| k10-text-vars | silkscreen top | 0.016 | 0.011580 |
+| text-strings | silkscreen top | 0.005 | 0.011344 |
+
+We distinguish the raw stroke union from the later fitted outline. Our
+recorded `text-strings` dots at text sizes 1, 1.5, and 2.5 mm have 33, 36,
+and 31 raw vertices respectively, for both center and right justification.
+Each of the six recorded STEP outlines has three circular edges. The
+size-1.5 dots have fitted radii 0.230883, 0.230886, and 0.224896 mm,
+although their pen radius is 0.1 mm. Their broad edges are therefore not
+explained by moving a 0.1 mm round stroke end.
+
+We already test the six measured raw rings against their measured STEP
+circles in `measured_decimal_dot_rings_keep_the_step_circles`. That test
+isolates outline fitting; it does not test reconstruction of the raw rings
+from stroke capsules. The separate exact-cap regression pins the measured
+capsule coordinates. Neither test establishes the missing union rule.
+
+The [exact-intersection and order measurements](kicad-union-nm.md#systematic-rounding-cleanup-and-order-search)
+found no exact ring match in their finite search. The best 36-vertex
+candidate shares only 31 of the 36 observed positions. Matching only the
+vertex count, translating text, or increasing a cap radius would not be a
+supported correction. We retain the renderer and comparison tolerances.
+
+The difference polygons of all four rows put the worst point on a decimal
+dot, and the largest difference pieces are dots too (about 0.001 mm² each).
+The worst reference point lies 0.1094 mm from the nearest stroke centerline,
+while the pen radius is 0.1 mm: KiCad's broad fitted arcs bulge about
+0.009 mm outside the round stroke ends, and our outline stays on them. The
+residual is therefore the fitted dot edge, not text placement, and it stays
+until the dot union itself can be reproduced.
+
+### Reconstruction acceptance inputs
+
+We distinguish the requested 2.0 mm control from the six recorded dots:
+our recorded large dots have text height **2.5 mm**, not 2.0 mm. We retain
+both justifications as separate observations, since nanometer crossings
+can depend on placement.
+
+| Text anchor X, Y (file mm) | Text height mm | Pen width mm | Recorded raw vertices | Recorded STEP circles |
+|---|---:|---:|---:|---:|
+| 112, 136 | 1.0 | 0.15 | 33 | 3 |
+| 136, 136 | 1.0 | 0.15 | 33 | 3 |
+| 112, 184 | 1.5 | 0.20 | 36 | 3 |
+| 136, 184 | 1.5 | 0.20 | 36 | 3 |
+| 112, 232 | 2.5 | 0.30 | 31 | 3 |
+| 136, 232 | 2.5 | 0.30 | 31 | 3 |
+
+We require a candidate to reconstruct all six rings within 0.001 mm and
+then reproduce their fitted outlines. Coordinate sets and cyclic vertex
+order must also be compared: a small raw boundary distance alone cannot
+establish that the nanometer crossings driving the broad circles survive.
+Our current capsule sampler emits 20 vertices per stroke at each of these
+three pen widths. The program measurements below confirm these capsule
+counts, but do not establish a rule for all united text rings. We retain
+the existing geometry and tolerances.
+
+### Vertex-level follow-up (KiCad 10.0.8)
+
+We now have fresh program observations for all six recorded dots and four
+isolated `.` controls at (100, 100) mm, sizes 1.0/1.5/2.0/2.5 mm and pens
+0.15/0.20/0.30/0.30 mm. The six live raw rings and stroke endpoints match
+the frozen fixture exactly. Recorded indices 0–5 follow the acceptance
+table above. All coordinates below use integer nanometers, **Y down**.
+
+[The compact probe data](kicad-dot-probe.json) preserves every ordered raw
+ring, all five ordered reconstructed capsules, and the ordered program
+batch union for each case, plus the four error-setting search summaries.
+These are observations from our CC0 `text-strings` board and original
+isolated controls operated in KiCad 10.0.8; we accessed no KiCad source,
+SDK, or third-party board. The controls contain only the stated text,
+anchor, size, layer F.SilkS, and pen. The JSON is measurement evidence,
+not replacement expectations or a new passing renderer regression.
+
+**Caps.** At 5000 nm polygon error all 50 capsules match our current
+canonical sampler vertex for vertex, including cyclic order (1,000/1,000
+vertices). Endpoint order is lexicographic X then Y in the file frame.
+The circle count is the next multiple of eight at or above
+`2*pi / (2*acos(1-error/radius))`: 16 for all three pens at this error.
+Each cap has eight half-step samples and two tangent vertices: 10
+vertices per cap, 20 per capsule. In canonical order the first cap runs
+from +78.75 to -78.75 degrees relative to the stroke heading in -22.5
+degree steps, followed by the -90 degree tangent and the other endpoint's
+tangent. The second cap runs from -101.25 to -258.75 degrees, followed
+by its +90 degree tangent and the other endpoint's tangent. Offsets are
+rounded before rotation, then rotated coordinates are rounded before
+translation. Maximum sampled-radius residuals at the original endpoints
+are 0.610076, 0.850761, and 0.998360 nm for pens 0.15, 0.20, and 0.30 mm.
+These measurements cover these strokes and widths only.
+
+At error settings 1000/2500/5000/10000 nm, the capsule vertex counts are
+28/20/20/12 for pens 0.15 and 0.20 mm, and 36/28/20/20 for pen 0.30 mm.
+Changing error therefore cannot explain the small-dot joins while
+retaining the measured cap vertices.
+
+**Joins and order.** We append the five matching capsules in measured
+stroke order 0,1,2,3,4 and call the program's polygon simplification once.
+This batch union exactly reproduces all four controls and both 2.5 mm
+dots. The four smaller recorded dots fail even when we try all 120
+stroke permutations, both batch and sequential simplification, at each
+of the four errors: 9,600 union trials across ten cases. This is a finite
+search, not proof that no other union construction exists. In particular,
+we have not measured every binary union tree or intermediate operation
+inside whole-layer conversion. The batch union here is KiCad's program
+union of our matching capsule inputs, **not a fresh run of our Rust
+polygon solver**; the earlier Rust-union measurements remain separate.
+
+| Case | Raw / batch vertices | Shared | Exact orders (batch + sequential) | Vertex-set distance mm | Vertex-to-edge distance nm |
+|---|---:|---:|---:|---:|---:|
+| control-1000000 | 33 / 33 | 33 | 134/240 | 0.000000000 | 0.000000 |
+| control-1500000 | 36 / 36 | 36 | 134/240 | 0.000000000 | 0.000000 |
+| control-2000000 | 33 / 33 | 33 | 60/240 | 0.000000000 | 0.000000 |
+| control-2500000 | 31 / 31 | 31 | 120/240 | 0.000000000 | 0.000000 |
+| recorded-0 | 33 / 33 | 28 | 0/240 | 0.013161952 | 0.453157 |
+| recorded-1 | 33 / 33 | 28 | 0/240 | 0.013161952 | 0.453157 |
+| recorded-2 | 36 / 36 | 33 | 0/240 | 0.016162266 | 0.843347 |
+| recorded-3 | 36 / 36 | 33 | 0/240 | 0.016162266 | 0.843347 |
+| recorded-4 | 31 / 31 | 31 | 120/240 | 0.000000000 | 0.000000 |
+| recorded-5 | 31 / 31 | 31 | 120/240 | 0.000000000 | 0.000000 |
+
+The exact-order column counts matching cyclic orders, allowing reversed
+winding, at 5000 nm error. The batch listed in the table is exact whenever
+any tested order is exact. Vertex-set distance is a symmetric nearest
+**vertex** distance; the last column is the symmetric maximum distance
+from vertices to opposite polygon **edges**, not a fitted STEP distance
+or a continuous Hausdorff bound. Sub-nanometer edge agreement does not
+validate the split vertices that select broad STEP arcs.
+
+Here are all missing and extra coordinates for the 5000 nm batch union.
+Each column is independently sorted; entries on a row are not necessarily
+corresponding joins. Ring order is retained in the linked JSON.
+
+| Case | Missing raw coordinate (nm) | Extra batch coordinate (nm) |
+|---|---|---|
+| recorded-0 | (110997870, 136421832) | (110997870, 136421831) |
+| recorded-0 | (111002907, 136433991) | (111005474, 136374211) |
+| recorded-0 | (111095677, 136289641) | (111093218, 136290659) |
+| recorded-0 | (111142419, 136289641) | (111144878, 136290659) |
+| recorded-0 | (111240180, 136392459) | (111232622, 136374211) |
+| recorded-1 | (132827757, 136421832) | (132827757, 136421831) |
+| recorded-1 | (132832794, 136433991) | (132835361, 136374211) |
+| recorded-1 | (132925564, 136289641) | (132923105, 136290659) |
+| recorded-1 | (132972306, 136289641) | (132974765, 136290659) |
+| recorded-1 | (133070067, 136392459) | (133062509, 136374211) |
+| recorded-2 | (110511347, 184637120) | (110517811, 184652726) |
+| recorded-2 | (110632016, 184770404) | (110637945, 184772859) |
+| recorded-2 | (110845796, 184637120) | (110839331, 184652726) |
+| recorded-3 | (131272626, 184637120) | (131279090, 184652726) |
+| recorded-3 | (131393295, 184770404) | (131399224, 184772859) |
+| recorded-3 | (131607075, 184637120) | (131600610, 184652726) |
+
+The size-1.0 raw rings retain 29 original capsule coordinates and introduce
+four split positions; the size-1.5 rings retain 25 and introduce eleven;
+the size-2.5 rings retain 26 and introduce five. Counts refer to unique
+positions on the final ring, allowing a coordinate shared by capsules.
+For the controls these counts are 29+4, 25+11, 27+6, and 26+5.
+
+For example, recorded-0 begins at (111142419,136289641), a split on
+capsule 3 edge 4 and capsule 0 edge 10 (edges follow the JSON capsule
+order), within 0.077195 nm of both. The batch instead splits nearby at
+(111144878,136290659). Its raw vertex 22 is
+(110997870,136421832), capsule 3 vertex 12; the batch retains
+(110997870,136421831), capsule 2 vertex 11. Those two input coordinates
+are distinct, not a changed radius. Recorded-2 raw vertex 10 is
+(110845796,184637120), within 0.212057 nm of capsule 0 edge 4 and
+capsule 1 edge 0. The batch instead retains (110839331,184652726).
+
+All ten raw rings retain a 1 nm adjacent pair. Recorded-2 also retains
+(110734128,184457523) followed by (110734133,184457528), 7.071068 nm
+apart, and raw vertices 16–17 differ by 1 nm. A delete-only cleanup
+cannot supply missing positions, and a merge threshold of at least 1 nm
+would erase observed vertices. We have not established a universal
+simplification threshold, split rounding, or intermediate-union rule.
+
+No tested construction passes the ordered-ring gate for all six dots and
+four controls. We therefore change no renderer code, dependency, fixture
+expectation, or tolerance. We claim no new STEP fit or board PASS result;
+the existing measured-ring fitting regression remains separate from
+capsule reconstruction. A full board comparison is required only after a
+candidate clears this gate; no candidate from this probe does.
+
+## Filled artwork and the board edge
+
+We apply the same chord and circle passes to filled silkscreen artwork as to
+stroke polygons. The controlled `silk-arc-along`, `silk-arc-chords`, and
+`silk-arc-turns` boards exercise those passes with filled chains rather than text.
+Keeping their input chords as the final outline loses the measured circular edges.
+
+We clip silkscreen at the board outline. On `silk-rule-radius-10`, the 0.2 mm
+stroke of the quarter circle centered at (110, 110) reaches page Y = 99.9 mm,
+while the board starts at Y = 100 mm. The reference retains a straight boundary
+at Y = 100 mm. The 0.100 mm discrepancy comes from the overhanging stroke,
+not a special rule for 10 mm circles. The radius-5 control stays inside the board.
+
+These probes have no mask layers. We measure a core top of 1.53 mm and a flat
+silkscreen face at Z = 1.605 mm. The default stack calculation must subtract
+only the mask sheets present in the file. Subtracting two absent 0.01 mm masks
+instead places the ink at 1.585 mm. Both sheets have zero thickness, but their
+absolute heights differ by 0.020 mm; the height comparison correctly reports it.

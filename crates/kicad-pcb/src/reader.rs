@@ -13,10 +13,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use board_model::{
-    Board, Contour, CopperItem, EmbeddedFont, Graphic, Hole, HorizontalAnchor, Layer, LayerKind,
-    MaskOpening, ModelRef, ModelSource, Note, PadShape, Placement, Point, ReadOutcome, Segment,
-    Severity, Side, StackPosition, Text, TextAnchor, TextFont, Variant, VariantValue,
-    VerticalAnchor, KICAD_LINE_PITCH,
+    Board, Contour, CopperItem, EmbeddedFont, EmbeddedModel, Graphic, Hole, HorizontalAnchor,
+    Layer, LayerKind, MaskOpening, ModelRef, ModelSource, Note, PadShape, Placement, Point,
+    ReadOutcome, Segment, Severity, Side, StackPosition, Text, TextAnchor, TextFont, Variant,
+    VariantValue, VerticalAnchor, KICAD_LINE_PITCH,
 };
 
 use crate::geom::{arc_through, circle_segment, place, pts_contour, split_fill, Frame};
@@ -25,17 +25,20 @@ use crate::padshape;
 use crate::sexpr::Node;
 use crate::text_vars::{Fields, Resolver, Scope, Variables};
 
+pub(crate) mod layer_list;
+
 /// The name the model gives the one layer that through-hole pads sit on.
 const ALL_COPPER: &str = "*.Cu";
 
 /// What the reader counted and could not use, turned into notes at the end.
 #[derive(Default)]
-struct Tally {
+pub(crate) struct Tally {
     counts: BTreeMap<(u8, String), usize>,
+    details: BTreeMap<String, std::collections::BTreeSet<String>>,
 }
 
 impl Tally {
-    fn add(&mut self, severity: Severity, what: impl Into<String>) {
+    pub(crate) fn add(&mut self, severity: Severity, what: impl Into<String>) {
         let rank = match severity {
             Severity::Dropped => 0,
             Severity::Warning => 1,
@@ -45,7 +48,16 @@ impl Tally {
         *n = n.saturating_add(1);
     }
 
+    pub(crate) fn field(&mut self, category: &str, detail: String) {
+        self.add(Severity::Info, category);
+        self.details
+            .entry(category.into())
+            .or_default()
+            .insert(detail);
+    }
+
     fn into_notes(self) -> Vec<Note> {
+        let details = self.details;
         self.counts
             .into_iter()
             .map(|((rank, what), n)| Note {
@@ -56,10 +68,17 @@ impl Tally {
                 },
                 message: if what.starts_with("the stack-up adds up to") {
                     what
-                } else if n == 1 {
-                    format!("1 {what}")
                 } else {
-                    format!("{n} {what}")
+                    format!(
+                        "{n} {what}{}",
+                        details
+                            .get(&what)
+                            .map(|v| format!(
+                                ": {}",
+                                v.iter().cloned().collect::<Vec<_>>().join("; ")
+                            ))
+                            .unwrap_or_default()
+                    )
                 },
             })
             .collect()
@@ -225,6 +244,11 @@ struct Reader {
     embedded: Vec<crate::fonts::Embedded>,
     fonts_used: Vec<EmbeddedFont>,
     fonts_unused: Vec<bool>,
+    /// The 3D models the board's own `embedded_files` list holds, what is left of the unpacking
+    /// budget, and the models footprints linked to (each once, by id).
+    board_models: Vec<crate::embedded_models::File>,
+    model_budget: usize,
+    models_used: Vec<EmbeddedModel>,
     /// Each footprint's fields as stored, for the text variables.
     fields: Vec<Fields>,
     /// For each text in `texts`: its stored string, the footprint it belongs to (an index into
@@ -325,6 +349,9 @@ impl Reader {
             kind: LayerKind::Copper,
             side: None,
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
         let i = self.layers.len() - 1;
         self.by_name.insert(ALL_COPPER.into(), i);
@@ -521,7 +548,7 @@ impl Reader {
             }
             _ => self.tally.add(
                 Severity::Dropped,
-                format!("drawing item(s) on layer {layer_name} (only silkscreen, copper and the outline are read)"),
+                format!("drawing item(s) on layer {layer_name} (only silkscreen, copper, and the outline are read)"),
             ),
         }
     }
@@ -639,6 +666,7 @@ impl Reader {
                             segments: vec![circle_segment(center, radius)],
                         },
                         holes: Vec::new(),
+                        net: None,
                     });
                 }
                 if !filled || width > 0.0 {
@@ -662,6 +690,7 @@ impl Reader {
                         layer,
                         contour: c,
                         holes: Vec::new(),
+                        net: None,
                     });
                 }
             }
@@ -1261,7 +1290,7 @@ impl Reader {
         if self.read_text_box(n, f, owner, name).is_none() {
             self.tally.add(
                 Severity::Dropped,
-                "text box(es) with invalid corners, margins or stroke",
+                "text box(es) with invalid corners, margins, or stroke",
             );
         }
     }
@@ -1524,26 +1553,13 @@ impl Reader {
         };
         // A blind, buried or micro via joins only the layers it names; any other via runs
         // through the whole board whatever it lists.
-        let mut layers = None;
-        if n.has_flag("blind") || n.has_flag("micro") {
-            let ends = n.child("layers").map(Node::args).unwrap_or(&[]);
-            let found: Vec<usize> = ends
-                .iter()
-                .filter_map(|e| e.text().and_then(|name| self.layer_index(name)))
-                .filter(|&i| {
-                    self.layers
-                        .get(i)
-                        .is_some_and(|l| l.kind == LayerKind::Copper && l.name != ALL_COPPER)
-                })
-                .collect();
-            match (ends.len(), found.as_slice()) {
-                (2, [a, b]) if a != b => layers = Some(((*a).min(*b), (*a).max(*b))),
-                _ => self.tally.add(
-                    Severity::Warning,
-                    "blind or micro via(s) whose layers are not two different copper layers of \
-                     the board were read as through vias",
-                ),
-            }
+        let layers = layer_list::via_span(n, &self.layers);
+        if (n.has_flag("blind") || n.has_flag("micro")) && layers.is_none() {
+            self.tally.add(
+                Severity::Warning,
+                "blind or micro via(s) whose layers are not two different copper layers of \
+                 the board were read as through vias",
+            );
         }
         if n.child("tenting")
             .is_some_and(|flags| flags.child("front").is_none() && flags.child("back").is_none())
@@ -1564,7 +1580,29 @@ impl Reader {
             })
             .or(self.default_tenting)
             .map_or([None, None], |[front, back]| [Some(front), Some(back)]);
+        let flag = |node: Option<&Node>| match node.and_then(|n| n.str_at(0)) {
+            Some("yes") => Some(true),
+            Some("no") => Some(false),
+            _ => None,
+        };
+        let plugged =
+            ["front", "back"].map(|side| flag(n.child("plugging").and_then(|p| p.child(side))));
+        if n.child("covering").is_some_and(|p| {
+            ["front", "back"]
+                .iter()
+                .any(|side| flag(p.child(side)) == Some(true))
+        }) {
+            self.tally.add(Severity::Info, "via covering is not read");
+        }
+        let protection = board_model::ViaProtection {
+            filled: flag(n.child("filling")),
+            capped: flag(n.child("capping")),
+            plugged,
+            covered: [None, None],
+        };
         self.copper.push(CopperItem::Via {
+            protection,
+            net: self.net_name(n),
             at: Frame::IDENTITY.point(at.0, at.1),
             diameter: size,
             drill,
@@ -1580,6 +1618,7 @@ impl Reader {
                 .add(Severity::Dropped, "keep-out zone(s) (they hold no copper)");
             return;
         }
+        let net = self.net_name(n);
         let mut filled = 0usize;
         for fp in n.children("filled_polygon") {
             let Some(layer_name) = fp
@@ -1635,6 +1674,7 @@ impl Reader {
                     layer,
                     contour: piece.outer,
                     holes: piece.holes,
+                    net: net.clone(),
                 });
             }
         }
@@ -1782,18 +1822,27 @@ impl Reader {
             .next()
             .and_then(|first| first.args().first())
             .and_then(|a| a.text());
+        let mut local_notes = Vec::new();
+        let local_models =
+            crate::embedded_models::read(fp, &mut self.model_budget, &mut local_notes);
+        for n in local_notes {
+            self.tally.add(n.severity, n.message);
+        }
+        let footprint_index = self.components.len();
         let mut models = Vec::new();
         for m in fp.children("model") {
-            if let Some(file) = first_model_file {
+            if let Some(file) =
+                first_model_file.filter(|f| !f.starts_with(crate::embedded_models::PREFIX))
+            {
                 self.tally.add(
                     Severity::Info,
                     format!("3D model file(s) named by the board, not stored in it: first {file}"),
                 );
             }
             if hidden(m) {
-                let _ = self.model(m);
+                let _ = self.model(m, &local_models, footprint_index);
             } else if models.len() < 64 {
-                if let Some(model) = self.model(m) {
+                if let Some(model) = self.model(m, &local_models, footprint_index) {
                     models.push(model);
                 }
             } else {
@@ -1822,6 +1871,7 @@ impl Reader {
             source_kind: String::new(),
             comment,
             fitted,
+            height: None,
         });
     }
 
@@ -1880,7 +1930,12 @@ impl Reader {
         }
     }
 
-    fn model(&mut self, m: &Node) -> Option<ModelRef> {
+    fn model(
+        &mut self,
+        m: &Node,
+        local: &[crate::embedded_models::File],
+        footprint_index: usize,
+    ) -> Option<ModelRef> {
         if m.has_flag("hide") || m.is_yes("hide") {
             self.tally.add(
                 Severity::Info,
@@ -1925,21 +1980,64 @@ impl Reader {
         if scale.iter().any(|s| (s - scale[0]).abs() > 1e-9) {
             self.tally.add(
                 Severity::Warning,
-                "non-uniform 3D model scale(s) were not applied (placements must stay rigid)",
+                "non-uniform 3D model scale(s) require STEP geometry rewriting",
             );
         }
+        let source = match file.strip_prefix(crate::embedded_models::PREFIX) {
+            Some(wanted) => {
+                let found = self.embedded_model(wanted, local, footprint_index);
+                if found.is_none() {
+                    self.tally.add(
+                        Severity::Warning,
+                        format!(
+                            "the embedded 3D model {wanted} is not in the board's embedded files"
+                        ),
+                    );
+                }
+                found
+            }
+            None => None,
+        }
+        .unwrap_or(ModelSource::External {
+            file,
+            checksum: None,
+        });
         Some(ModelRef {
             scale,
             opacity,
             name,
-            source: ModelSource::External {
-                file,
-                checksum: None,
-            },
+            source,
             offset,
             rotation_deg,
             color: None,
         })
+    }
+
+    /// The model a `kicad-embed://` link names, from the footprint's own list first and then the
+    /// board's. A footprint's model gets an id of its own, since two footprints may hold
+    /// different files under one name. `None` (with a note) when no list holds it.
+    fn embedded_model(
+        &mut self,
+        wanted: &str,
+        local: &[crate::embedded_models::File],
+        footprint_index: usize,
+    ) -> Option<ModelSource> {
+        let (id, file) = match local.iter().find(|f| f.name == wanted) {
+            Some(f) => (format!("fp{footprint_index}:{wanted}"), f),
+            None => (
+                format!("board:{wanted}"),
+                self.board_models.iter().find(|f| f.name == wanted)?,
+            ),
+        };
+        if !self.models_used.iter().any(|m| m.id == id) {
+            let step = file.data.clone();
+            self.models_used.push(EmbeddedModel {
+                id: id.clone(),
+                name: wanted.to_string(),
+                step,
+            });
+        }
+        Some(ModelSource::Embedded { id })
     }
 
     /// The contours of a custom pad, in the pad's frame: its anchor (a rectangle of the pad's
@@ -2372,6 +2470,7 @@ impl Reader {
                 // hole's own.
                 let hole = hole.map(|h| h.turned(rotation_deg));
                 self.copper.push(CopperItem::PolygonPad {
+                    net: self.net_name(pad),
                     inner: inner.clone(),
                     bottom: bottom.map(place),
                     layer,
@@ -2386,6 +2485,7 @@ impl Reader {
                 continue;
             }
             self.copper.push(CopperItem::Pad {
+                net: self.net_name(pad),
                 inner: inner.clone(),
                 bottom: bottom.map(|b| (b.shape, b.size_x, b.size_y)),
                 layer,
@@ -2592,6 +2692,9 @@ fn read_layers(root: &Node) -> Vec<Layer> {
                     kind,
                     side,
                     position: None,
+                    purpose: None,
+                    pair: None,
+                    counts: None,
                 },
             ));
         }
@@ -2658,7 +2761,9 @@ fn read_stack(
                     ),
                 }
             }
-            total += t;
+            if name.ends_with(".Cu") || name.ends_with(".Mask") || name.starts_with("dielectric") {
+                total += t;
+            }
             match name {
                 "F.Cu" => {
                     copper[0] = t;
@@ -2677,10 +2782,7 @@ fn read_stack(
                     positions.insert(name.to_string(), (body, t));
                     body += t;
                 }
-                _ if t > 0.0 => tally.add(
-                    Severity::Info,
-                    "nonphysical stack-up layer thickness(es) excluded from the body",
-                ),
+
                 _ => {}
             }
         }
@@ -2691,7 +2793,23 @@ fn read_stack(
         }
     } else {
         total = general.unwrap_or(1.6);
-        body = total - 0.09;
+        // Each mask layer present takes 0.01 mm from the default core (KiCad
+        // 10.0.8: 1.53 mm with none, 1.52 with F.Mask, 1.51 with both). A file
+        // without a layer table gets KiCad's default layers, both masks included.
+        let masks = if root.child("layers").is_none() {
+            2
+        } else {
+            ["F.Mask", "B.Mask"]
+                .iter()
+                .filter(|name| {
+                    layers.iter().any(|l| l.name == **name)
+                        || listed.is_some_and(|s| {
+                            s.children("layer").any(|l| l.str_at(0) == Some(**name))
+                        })
+                })
+                .count()
+        };
+        body = total - 0.07 - masks as f64 * 0.01;
         tally.add(Severity::Info, "board(s) with no stack-up: the default stack-up was assumed; inner copper layers are placed evenly through the thickness");
         let names: Vec<_> = layers
             .iter()
@@ -2847,7 +2965,12 @@ pub fn read(
         }
     }
     let original_layers = layers.clone();
-    let resolved = canonical.resolve(&layers, &mut mapping_notes)?;
+    // `purpose:` entries match the purposes `layer_list::complete` gives the layers at the end.
+    let mut with_purposes = layers.clone();
+    for layer in &mut with_purposes {
+        layer.purpose = layer_list::purpose(&layer.name);
+    }
+    let resolved = canonical.resolve(&with_purposes, &mut mapping_notes)?;
     let mapped_layers = resolved.iter().map(|(index, _)| *index).collect();
     for (index, target) in resolved {
         if let Some(layer) = layers.get_mut(index) {
@@ -2865,12 +2988,14 @@ pub fn read(
             nets.insert(id as i64, name.to_string());
         }
     }
-    // `pad_to_mask_clearance`: how far the solder mask opens past each pad's edge.
+    // We measured zero effective expansion in the CC0 silk-clip-drill board when
+    // setup omits this value. Preserve that default instead of the generic fab margin.
     let mask_expansion = root
         .child("setup")
         .and_then(|s| s.child("pad_to_mask_clearance"))
         .and_then(|c| c.num(0))
-        .filter(|c| *c >= 0.0);
+        .filter(|c| *c >= 0.0)
+        .or(Some(0.0));
     let mut r = Reader {
         step,
         layers,
@@ -2889,6 +3014,9 @@ pub fn read(
             .and_then(|s| s.child("tenting"))
             .map(tenting_sides),
         fonts_unused: Vec::new(),
+        board_models: Vec::new(),
+        model_budget: crate::embedded_models::MAX_TOTAL,
+        models_used: Vec::new(),
         fonts_used: Vec::new(),
         embedded: Vec::new(),
         fields: Vec::new(),
@@ -2901,6 +3029,7 @@ pub fn read(
     let mut font_notes = Vec::new();
     r.embedded = crate::fonts::read(root, &mut font_notes);
     r.fonts_unused = vec![true; r.embedded.len()];
+    r.board_models = crate::embedded_models::read(root, &mut r.model_budget, &mut font_notes);
     for n in font_notes {
         r.tally.add(n.severity, n.message);
     }
@@ -2987,10 +3116,6 @@ pub fn read(
             );
         }
     }
-    r.tally.add(
-        Severity::Info,
-        "board(s) whose stack-up materials and copper weights were not read",
-    );
     let scope = Scope {
         title_block: title_block_variables(root),
         properties: root
@@ -3054,6 +3179,7 @@ pub fn read(
                         layer,
                         contour,
                         holes,
+                        ..
                     } if r.layers.get(*layer).is_some_and(|l| {
                         !matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
                     }) =>
@@ -3084,9 +3210,12 @@ pub fn read(
             &mut mapping_notes,
         )?;
     }
+    // Every layer of the table is already in `r.layers`; it gets its counts, purpose and pair.
+    layer_list::complete(&mut r.layers, root);
     let variants = board_variants(root, &r.variant_entries, &mut r.tally);
     let mut appearance_notes = Vec::new();
     let appearance = crate::appearance::read(root, &mut appearance_notes);
+    crate::stackup::read(root, &mut r.tally);
     let mut notes = r.tally.into_notes();
     notes.extend(appearance_notes);
     notes.extend(mapping_notes);
@@ -3114,7 +3243,7 @@ pub fn read(
             solder_mask_expansion: mask_expansion,
         },
         notes,
-        models: Vec::new(),
+        models: r.models_used,
         fonts: r.fonts_used,
     })
 }

@@ -1,0 +1,15 @@
+[package]
+name = "odbpp"
+description = "Bounded ODB++ job detector and matrix reader"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+board-model = { path = "../board-model" }
+
+[lints]
+workspace = true

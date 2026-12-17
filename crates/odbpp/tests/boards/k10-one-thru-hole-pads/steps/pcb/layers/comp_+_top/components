@@ -1,0 +1,19 @@
+UNITS=MM
+
+#
+#Feature attribute names
+#
+@0 .comp_mount_type
+
+#
+#Feature attribute text strings
+#
+# CMP 0
+CMP 0 125.0 -115.0 0 N J1 test_Header ;0=0
+PRP Datasheet ''
+PRP Description ''
+PRP Value ''
+TOP 0 130.0 -115.0 0.0 N 0 0 NPTH0
+TOP 1 120.0 -115.0 0.0 N 0 1 1
+TOP 2 125.0 -115.0 0.0 N 0 2 2
+#

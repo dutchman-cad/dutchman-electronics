@@ -48,6 +48,7 @@ fn board(outer: Contour, cutouts: Vec<Contour>, copper: Vec<CopperItem>) -> Boar
 
 fn hole(x: f64, y: f64, drill: f64) -> CopperItem {
     CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -316,6 +317,8 @@ fn holes_that_cannot_be_cut_are_reported() {
 #[test]
 fn vias_are_drilled_too() {
     let via = CopperItem::Via {
+        protection: Default::default(),
+        net: None,
         at: p(5.0, 5.0),
         diameter: 0.6,
         drill: 0.3,
@@ -682,8 +685,9 @@ fn tubes_are_one_closed_solid_each_in_one_file() {
 fn tubes_refuse_unusable_sizes() {
     let ok = tube(0.0, 0.0, 0.5, 0.475);
     assert!(tubes(&[ok], 0.0, 1.6, "t").is_ok());
+    // A filled barrel is a round tube with no bore: a solid cylinder.
+    assert!(tubes(&[tube(0.0, 0.0, 0.5, 0.0)], 0.0, 1.6, "t").is_ok());
     for bad in [
-        tube(0.0, 0.0, 0.5, 0.0),
         tube(0.0, 0.0, 0.5, -0.1),
         tube(0.0, 0.0, 0.5, 0.5),
         tube(0.0, 0.0, 0.5, 0.7),
@@ -723,6 +727,8 @@ fn the_board_says_which_holes_it_cut() {
         vec![],
         vec![
             CopperItem::Via {
+                protection: Default::default(),
+                net: None,
                 at: p(5.0, 5.0),
                 diameter: 1.0,
                 drill: 0.5,
@@ -732,6 +738,8 @@ fn the_board_says_which_holes_it_cut() {
             },
             hole(10.0, 5.0, 1.0),
             CopperItem::Via {
+                protection: Default::default(),
+                net: None,
                 at: p(0.1, 5.0),
                 diameter: 1.0,
                 drill: 0.5,
@@ -866,6 +874,9 @@ fn four_layer(copper: Vec<CopperItem>) -> Board {
             depth,
             thickness: 0.035,
         }),
+        purpose: None,
+        pair: None,
+        counts: None,
     };
     let mut b = board(rect(0.0, 0.0, 50.0, 30.0), vec![], copper);
     b.layers = vec![
@@ -879,6 +890,8 @@ fn four_layer(copper: Vec<CopperItem>) -> Board {
 
 fn via_on(x: f64, layers: Option<(usize, usize)>) -> CopperItem {
     CopperItem::Via {
+        protection: Default::default(),
+        net: None,
         at: p(x, 5.0),
         diameter: 0.8,
         drill: 0.4,
@@ -1185,6 +1198,7 @@ fn plated_hole(x: f64, y: f64, drill: f64) -> CopperItem {
             mask_expansion,
             ..
         } => CopperItem::Pad {
+            net: None,
             inner: Vec::new(),
             bottom: None,
             layer,
@@ -1410,9 +1424,9 @@ fn a_hole_wholly_inside_another_is_redundant() {
 }
 
 #[test]
-fn holes_touching_at_a_point_keep_both_exact_loops() {
+fn holes_touching_at_a_point_keep_separated_loops() {
     // Radius 0.5 at 24.5 and 25.5: 1.0 apart, tangent at (25, 15). Two openings meeting at a
-    // point has a pinched boundary. We retain both exact loops and report the pinch.
+    // point has a pinched boundary. We separate the loops and report the adjustment.
     let b = board(
         rect(0.0, 0.0, 50.0, 30.0),
         vec![],
@@ -1426,7 +1440,7 @@ fn holes_touching_at_a_point_keep_both_exact_loops() {
     assert_eq!(out.notes[0].severity, Severity::Warning);
     assert_eq!(
         out.notes[0].message,
-        "1 drilled hole(s) meet another at a point; we keep exact separate boundary loops at the pinched contact"
+        "1 drilled hole(s) meet another at a point; we inset the later hole wall by up to 0.0001 mm to keep separate manifold boundaries"
     );
     check_topology(&out.text);
     // A hair apart (1.001 between centers) they are two clean openings.
@@ -1795,9 +1809,7 @@ fn bounded_hole_filter_preserves_step_bytes_and_notes() {
 }
 
 #[test]
-fn spatial_filter_keeps_the_original_crowded_column_limit() {
-    // We accept 65 disjoint holes: the 65th sees 64 earlier X-neighbors.
-    // Each remaining hole sees 65, exceeding the limit even though Y is disjoint.
+fn spatial_filter_keeps_disjoint_columns() {
     let b = board(
         rect(0.0, 0.0, 10.0, 202.0),
         vec![],
@@ -1806,13 +1818,49 @@ fn spatial_filter_keeps_the_original_crowded_column_limit() {
             .collect(),
     );
     let step = write(&b, "column").unwrap();
-    assert_eq!(step.holes.len(), MAX_MERGED_HOLES + 1);
-    assert_eq!(step.notes.len(), 1);
-    assert_eq!(step.notes[0].severity, Severity::Dropped);
-    assert_eq!(
-        step.notes[0].message,
-        "35 drilled hole(s) exceed the bounded neighboring-hole comparison limit and were not cut"
-    );
+    assert_eq!(step.holes.len(), 100);
+    assert!(step.notes.is_empty());
+}
+
+#[test]
+fn spatial_merge_finds_overlap_beyond_64_disjoint_neighbors() {
+    let mut copper: Vec<_> = (0..100)
+        .map(|i| hole(5.0, 1.0 + f64::from(i), 0.3))
+        .collect();
+    copper.push(hole(5.0, 1.1, 0.3));
+    let b = board(rect(0.0, 0.0, 10.0, 102.0), vec![], copper);
+    let step = write(&b, "overlap").unwrap();
+    assert_eq!(step.holes.len(), 99);
+    assert_eq!(step.merged.len(), 1);
+    assert!(step
+        .notes
+        .iter()
+        .all(|note| note.severity == Severity::Info));
+}
+
+#[test]
+fn dense_grid_cuts_all_3000_vias() {
+    // Original synthetic geometry, released under CC0 1.0.
+    // We use 60 by 50 through vias, 1 mm pitch, and 0.3 mm drills.
+    let copper = (0..3000)
+        .map(|i| CopperItem::Via {
+            net: None,
+            at: p(1.0 + f64::from(i % 60), 1.0 + f64::from(i / 60)),
+            diameter: 0.6,
+            drill: 0.3,
+            tented: [None, None],
+            mask_expansion: [None, None],
+            layers: None,
+            protection: Default::default(),
+        })
+        .collect();
+    let b = board(rect(0.0, 0.0, 61.0, 51.0), vec![], copper);
+    let step = write(&b, "grid").unwrap();
+    assert_eq!(step.holes.len(), 3000);
+    assert_eq!(step.plated_holes_cut(), 3000);
+    // Each round hole is two half cylinders.
+    assert_eq!(step.text.matches("CYLINDRICAL_SURFACE(").count(), 6000);
+    assert!(step.notes.is_empty());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1822,6 +1870,7 @@ fn spatial_filter_keeps_the_original_crowded_column_limit() {
 /// A plated pad at (x, y) turned `turn`, with the given hole.
 fn shaped(x: f64, y: f64, turn: f64, hole: board_model::Hole) -> CopperItem {
     CopperItem::Pad {
+        net: None,
         inner: Vec::new(),
         bottom: None,
         layer: 0,
@@ -1926,6 +1975,7 @@ fn a_slot_and_a_square_hole_are_cut_with_their_own_outline() {
     check_topology(&out.text);
     // A polygon pad's hole turns by its own turn only.
     let polygon = CopperItem::PolygonPad {
+        net: None,
         inner: Vec::new(),
         layer: 0,
         at: p(10.0, 15.0),
@@ -2155,14 +2205,27 @@ fn shaped_point_contacts_preserve_every_drill() {
         assert_eq!(out.holes.len(), 2);
         assert_eq!(out.plated_holes_cut(), 2);
         assert!(out.notes.iter().all(|n| n.severity != Severity::Dropped));
-        // Interiors are disjoint: the removed area is exactly twice the single-hole area.
+        // The reported inset leaves a finite web, with less than 0.001 mm dimensional change.
         let mut notes = vec![];
         let p = profile(&board, 1.6, &mut notes).unwrap();
         let expected = match shape {
             Hole::Square { .. } => 8.0,
             _ => 4.0 + PI / 2.0,
         };
-        assert!((p.openings.iter().map(|e| -exact_area(e)).sum::<f64>() - expected).abs() < 1e-9);
+        let removed = p.openings.iter().map(|e| -exact_area(e)).sum::<f64>();
+        assert!(removed < expected);
+        assert!((removed - expected).abs() < 0.002);
+        let drills = &out.holes;
+        assert!(drills[1].radius < drills[0].radius);
+        let as_drill = |h: &CutHole| Drill {
+            at: h.at,
+            radius: h.radius,
+            shape: h.shape,
+            plated: h.plated,
+            span: h.span,
+            unplaced: false,
+        };
+        assert!(relation(as_drill(&drills[0]), as_drill(&drills[1])) == Relation::Clear);
         check_edges(&out.text);
     }
 }
@@ -2381,4 +2444,36 @@ fn outside_drills_do_not_become_castellations_when_subtraction_is_unchanged() {
         assert!(out.notes.iter().any(|n| n.severity == Severity::Dropped));
         check_topology(&out.text);
     }
+}
+
+#[test]
+fn sizes_too_large_to_square_are_refused() {
+    // A length that overflows when squared would write `inf` into the file.
+    let mut b = board(rect(0.0, 0.0, 10.0, 10.0), vec![], vec![]);
+    b.thickness = Some(1e300);
+    assert!(write(&b, "t").is_err());
+    let b = board(rect(0.0, 0.0, f64::MAX, 10.0), vec![], vec![]);
+    assert!(write(&b, "t").is_err());
+    assert!(prism(&rect(0.0, 0.0, 10.0, 10.0), 0.0, 1e300, "p").is_err());
+    let ok = board(rect(-1e5, -1e5, 1e5, 1e5), vec![], vec![]);
+    assert!(write(&ok, "t").is_ok());
+}
+
+#[test]
+fn filled_barrel_keeps_its_blind_span() {
+    // V5 of k10-via-fill supplies the 0.3 mm drill and (120, -120) center.
+    // A synthetic Z span isolates the cylinder writer from stack assumptions.
+    let tube = Tube {
+        at: p(120.0, -120.0),
+        outer_radius: 0.15,
+        inner_radius: 0.0,
+        span: Some((1.2, 1.6)),
+        shape: None,
+    };
+    let solid = tubes(&[tube], 0.0, 1.6, "filled").unwrap();
+    assert_eq!(solid.text.matches("MANIFOLD_SOLID_BREP(").count(), 1);
+    check_topology(&solid.text);
+    assert!(!solid.text.contains("0.125"));
+    let through = tubes(&[Tube { span: None, ..tube }], 0.0, 1.6, "filled").unwrap();
+    assert_ne!(solid.text, through.text);
 }

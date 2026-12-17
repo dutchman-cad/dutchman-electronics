@@ -17,7 +17,7 @@ We stop at the first usable file in this order:
 2. Project model folders, in order: `3dmodels` in the project root,
    `packages3d` in the project root, `Models` in the board's folder, then
    `*.3dshapes` folders directly in the project root, then the board folder itself (non-recursive). Inside a library folder
-   we drop the link's variable, absolute-path or drive prefix and keep its
+   we drop the link's variable, absolute-path, or drive prefix and keep its
    remaining path parts. We try the longest trailing path first, then shorter
    suffixes down to the bare file name at the root. Finally we look for that
    name at any depth below the root, up to eight folders deep. Each root is walked once per read and cached, with a limit of 100000 entries per root
@@ -33,7 +33,7 @@ We stop at the first usable file in this order:
    bounded recursive name matching as step 2. Direct hits through variables
    from `kicad_common.json` remain `file` sources.
    We prefer the version that saved the board, then newer versions before
-   older ones. Discovery covers native Windows, macOS and Linux layouts and
+   older ones. Discovery covers native Windows, macOS, and Linux layouts and
    system and per-user Flatpak layouts.
 4. Folders passed with `--models`, in their given order, using the same suffix and bounded name matching.
 
@@ -41,6 +41,12 @@ Put project models in `3dmodels`, with `*.3dshapes` folders inside, just like
 KiCad's model library. For example, a board in `boards/controller.kicad_pcb`
 can share `3dmodels/Connector.3dshapes/socket.step` beside
 `controller.kicad_pro` in the parent folder.
+
+A link that starts with `kicad-embed://` names a model the board holds. We look in
+the footprint's own `embedded_files` list first, then the board's, and use the
+unpacked file as the body (`model_source` `embedded`) with no search. A name that is in
+neither list stays an unresolved link with a warning; data that cannot be unpacked gets a
+warning and the link is searched like any other. All embedded files share a 256 MiB unpacking limit.
 
 A `.wrl`, `.wrz` or `.stl` link uses a same-name `.step` or `.stp` file; meshes are not
 imported. Each candidate must start with `ISO-10303-21` after an optional UTF-8
@@ -56,7 +62,7 @@ Altium links still require their saved checksum.
 
 Set `DUTCHMAN_ELECTRONICS_KICAD=none` to disable installed library discovery for
 testing or reproducible runs. It also disables `kicad_common.json` discovery.
-Process environment expansion, project and explicitly supplied folders still work.
+Process environment expansion, project, and explicitly supplied folders still work.
 
 ## Manifest fields
 
@@ -87,3 +93,14 @@ If we build a KiCad plugin later, it will follow KiCad's official conventions:
 KiCad's IPC API, its Plugin and Content Manager packaging,
 `${KIPRJMOD}`-relative model paths, and KiCad's own folder names such as
 `3dmodels`. No plugin is built now.
+
+## Model scale
+
+We rewrite supported STEP geometry in the model frame before applying the model
+rotation, offset, and footprint placement. Uniform scale uses length rewriting.
+Non-uniform positive scale transforms points, directions, and vector magnitudes;
+tilted planes get a recomputed normal, aligned circles become ellipses and cylinders become linear extrusions. Spline
+control points change while weights remain unchanged. Unsupported geometry keeps
+the original body and receives a Degraded note. We conservatively refuse cones,
+spheres, tori, tilted circles/cylinders, offsets, parameter-space curves, and assembly
+transforms. We compared the result with KiCad's own export; see the support notes for KiCad.

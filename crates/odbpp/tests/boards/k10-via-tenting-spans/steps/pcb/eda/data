@@ -1,0 +1,62 @@
+# 2026-12-08T07:14:29
+HDR KiCad EDA 10.0.8
+UNITS=MM
+LYR b.cu b.mask drill_plated_f.cu-b.cu drill_plated_f.cu-in1.cu drill_plated_in1.cu-in2.cu f.cu f.mask in1.cu in2.cu tenting_back tenting_front
+
+#
+#Feature attribute names
+#
+
+#
+#Feature attribute text strings
+#
+#NET 0
+NET $NONE$ 
+#NET 1
+NET SIG 
+SNT VIA
+FID C 0 0
+FID C 1 0
+FID H 2 0
+FID C 5 0
+FID C 7 0
+FID C 8 0
+FID C 10 0
+SNT VIA
+FID C 0 1
+FID C 1 1
+FID H 2 1
+FID C 5 1
+FID C 6 0
+FID C 7 1
+FID C 8 1
+SNT VIA
+FID C 0 2
+FID H 2 2
+FID C 5 2
+FID C 7 2
+FID C 8 2
+SNT VIA
+FID C 0 3
+FID H 2 3
+FID C 5 3
+FID C 6 1
+FID C 7 3
+FID C 8 3
+FID C 9 0
+SNT VIA
+FID H 3 0
+FID C 5 4
+FID C 7 4
+SNT VIA
+FID C 0 4
+FID H 2 4
+FID C 5 5
+FID C 7 5
+FID C 8 4
+FID C 9 1
+FID C 10 1
+SNT VIA
+FID H 4 0
+FID C 7 6
+FID C 8 5

@@ -440,6 +440,7 @@ fn part(designator: &str, file: &str) -> Placement {
         source_kind: String::new(),
         comment: String::new(),
         fitted: true,
+        height: None,
     }
 }
 

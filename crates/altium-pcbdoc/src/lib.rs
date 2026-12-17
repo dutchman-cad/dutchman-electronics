@@ -17,6 +17,7 @@ mod board;
 mod components;
 mod container;
 mod copper;
+mod flex;
 mod fonts;
 mod mask;
 mod models;
@@ -139,6 +140,46 @@ impl InputFormat for Altium {
         self.read_mapped(bytes, &board_model::LayerMap::default())
     }
 
+    fn lists_layers(&self) -> bool {
+        true
+    }
+
+    fn layers(&self, bytes: &[u8]) -> Result<Vec<board_model::LayerListing>, ReadError> {
+        list_streams(bytes)?;
+        let (bytes, _) = container::normalized(bytes);
+        let mut container = cfb::CompoundFile::open(Cursor::new(bytes.as_ref()))
+            .map_err(|e| ReadError::Invalid(e.to_string()))?;
+        let board6 = read_stream(&mut container, "/Board6/Data")?
+            .ok_or_else(|| ReadError::Invalid("no /Board6/Data stream".into()))?;
+        let record = board::board_record(&board6).map_err(ReadError::Invalid)?;
+        let layers = copper::CopperLayers::new(&record);
+        let texts6 = read_stream(&mut container, "/Texts6/Data")?;
+        let components = match (&texts6, read_stream(&mut container, "/Components6/Data")?) {
+            (Some(texts6), Some(data)) => {
+                let wide = read_stream(&mut container, "/WideStrings6/Data")?;
+                components::read(&data, Some(texts6), wide.as_deref(), &mut Vec::new())
+                    .map_err(ReadError::Invalid)?
+            }
+            _ => components::Components::default(),
+        };
+        let tally = count_objects(
+            &Counted {
+                tracks: read_stream(&mut container, "/Tracks6/Data")?.as_deref(),
+                arcs: read_stream(&mut container, "/Arcs6/Data")?.as_deref(),
+                fills: read_stream(&mut container, "/Fills6/Data")?.as_deref(),
+                regions: read_stream(&mut container, "/Regions6/Data")?.as_deref(),
+                polygons: read_stream(&mut container, "/Polygons6/Data")?.as_deref(),
+                vias: read_stream(&mut container, "/Vias6/Data")?.as_deref(),
+                pads: read_stream(&mut container, "/Pads6/Data")?.as_deref(),
+                texts: texts6.as_deref(),
+                bodies: read_stream(&mut container, "/ComponentBodies6/Data")?.as_deref(),
+            },
+            &components,
+            &copper::CopperLayers::new(&record),
+        )?;
+        Ok(layers.listing(&record, &tally))
+    }
+
     fn read_mapped(
         &self,
         bytes: &[u8],
@@ -162,6 +203,7 @@ impl InputFormat for Altium {
         let bodies6 = read_stream(&mut container, "/ComponentBodies6/Data")?;
         let models6 = read_stream(&mut container, "/Models/Data")?;
         let linked6 = read_stream(&mut container, "/ModelsNoEmbed/Data")?;
+        let board_regions = read_stream(&mut container, "/BoardRegions/Data")?;
 
         let mut notes = Vec::new();
         if repaired > 0 {
@@ -206,8 +248,21 @@ impl InputFormat for Altium {
         }
         let record = board::board_record(&board6).map_err(ReadError::Invalid)?;
         let appearance = appearance::read(&record, &mut notes);
-        let shape = board::read(&record, regions6.as_deref(), &region_arcs, &mut notes)
-            .map_err(ReadError::Invalid)?;
+        let board_regions = board_regions
+            .map(|data| flex::read(&data, &mut notes))
+            .unwrap_or_default();
+        let stacks = flex::sub_stacks(&record);
+        let stack = flex::chosen(&stacks, &board_regions);
+        let stack_id = stack.map(|s| s.id.as_str());
+        let shape = board::read(
+            &record,
+            stack_id,
+            regions6.as_deref(),
+            &region_arcs,
+            &mut notes,
+        )
+        .map_err(ReadError::Invalid)?;
+        flex::note(&record, &stacks, &board_regions, stack, &mut notes);
         let mut components = match &components6 {
             Some(data) => components::read(
                 data,
@@ -237,7 +292,7 @@ impl InputFormat for Altium {
                 &mut notes,
             );
         }
-        let mut layers = copper::CopperLayers::new(&record);
+        let mut layers = copper::CopperLayers::in_stack(&record, stack_id);
         if let Some(data) = read_stream(&mut container, "/Nets6/Data")? {
             layers.nets = components::text_records(&data, "/Nets6/Data")
                 .map_err(ReadError::Invalid)?
@@ -309,9 +364,17 @@ impl InputFormat for Altium {
                 .map_err(ReadError::Invalid)?,
             );
         }
+        let polygons6 = read_stream(&mut container, "/Polygons6/Data")?;
+        let polygons = polygons6
+            .as_deref()
+            .map(|data| components::text_records(data, "/Polygons6/Data"))
+            .transpose()
+            .map_err(ReadError::Invalid)?
+            .unwrap_or_default();
         copper.extend(copper::regions(
             &shape.other_regions,
             &pad_regions,
+            &polygons,
             &mut layers,
             &mut graphics,
             &mut mask_openings,
@@ -320,7 +383,6 @@ impl InputFormat for Altium {
         let rules6 = read_stream(&mut container, "/Rules6/Data")?;
         let solder_mask_expansion =
             mask::expansion(rules6.as_deref(), &mut notes).map_err(ReadError::Invalid)?;
-        let polygons6 = read_stream(&mut container, "/Polygons6/Data")?;
         let mut pours = 0usize;
         if let Some(data) = polygons6.as_deref().filter(|d| !d.is_empty()) {
             let mut rule_notes = Vec::new();
@@ -383,6 +445,26 @@ impl InputFormat for Altium {
             &texts,
             &mut notes,
         );
+        // Every layer the file names joins `Board::layers`, with its counts and purpose; the
+        // counts are the `layers` command's (none when a stream the board was read from cannot
+        // be counted, which the walks above would have refused already).
+        let tally = count_objects(
+            &Counted {
+                tracks: tracks6.as_deref(),
+                arcs: arcs6.as_deref(),
+                fills: fills6.as_deref(),
+                regions: regions6.as_deref(),
+                polygons: polygons6.as_deref(),
+                vias: vias6.as_deref(),
+                pads: pads6.as_deref(),
+                texts: texts6.as_deref(),
+                bodies: bodies6.as_deref(),
+            },
+            &components,
+            &copper::CopperLayers::new(&record),
+        )
+        .ok();
+        layers.complete(&record, tally.as_ref());
         for (path, what) in NOT_READ_YET {
             if let Some(s) = streams.iter().find(|s| s.path == *path && s.len > 0) {
                 notes.push(Note {
@@ -411,6 +493,93 @@ impl InputFormat for Altium {
             fonts,
         })
     }
+}
+
+/// The streams whose objects are counted per layer, for `layers` and for each layer in
+/// [`Board::layers`].
+struct Counted<'a> {
+    tracks: Option<&'a [u8]>,
+    arcs: Option<&'a [u8]>,
+    fills: Option<&'a [u8]>,
+    regions: Option<&'a [u8]>,
+    polygons: Option<&'a [u8]>,
+    vias: Option<&'a [u8]>,
+    pads: Option<&'a [u8]>,
+    texts: Option<&'a [u8]>,
+    bodies: Option<&'a [u8]>,
+}
+
+/// Counts objects by layer byte, reusing resolved via spans and region framing.
+/// Notes of these walks are not kept: `read` reports what it reads itself.
+fn count_objects(
+    streams: &Counted<'_>,
+    components: &components::Components,
+    layers: &copper::CopperLayers,
+) -> Result<copper::layer_list::Tally, ReadError> {
+    let invalid = ReadError::Invalid;
+    let mut notes = Vec::new();
+    let mut tally = copper::layer_list::Tally::default();
+    for (data, stream, kind, what) in [
+        (
+            streams.tracks,
+            "/Tracks6/Data",
+            0x04,
+            (|c| &mut c.lines) as fn(&mut board_model::LayerCounts) -> &mut usize,
+        ),
+        (streams.arcs, "/Arcs6/Data", 0x01, |c| &mut c.arcs),
+        (streams.fills, "/Fills6/Data", 0x06, |c| &mut c.areas),
+    ] {
+        if let Some(data) = data {
+            for body in copper::records(data, kind, stream, &mut notes).map_err(invalid)? {
+                if let Some(&layer) = body.first() {
+                    tally.add(layer, what);
+                }
+            }
+        }
+    }
+    if let Some(data) = streams.bodies {
+        for body in models::records(data, &mut notes).map_err(invalid)? {
+            let layer = body.first().copied().ok_or_else(|| {
+                ReadError::Invalid("/ComponentBodies6/Data: empty body record".into())
+            })?;
+            tally.add(layer, |c| &mut c.bodies);
+        }
+    }
+    if let Some(data) = streams.regions {
+        let found = board::regions(data, &[], &mut notes).map_err(invalid)?;
+        // A region with a PADINDEX is a custom pad's copper, counted with its pad.
+        for region in found.others.iter().filter(|r| r.pad_index.is_none()) {
+            tally.add(region.layer, |c| &mut c.areas);
+        }
+    }
+    if let Some(data) = streams.polygons {
+        // A split plane's region (`planes.rs`): LAYER=PLANEn is layer byte 38 + n.
+        for record in components::text_records(data, "/Polygons6/Data").map_err(invalid)? {
+            let split = record.get("POLYGONTYPE").map(str::trim) == Some("Split Plane");
+            let layer = record
+                .get("LAYER")
+                .and_then(|l| l.trim().strip_prefix("PLANE"))
+                .and_then(|n| n.parse::<u8>().ok())
+                .and_then(|n| n.checked_add(38));
+            if let (true, Some(layer)) = (split, layer) {
+                tally.add(layer, |c| &mut c.areas);
+            }
+        }
+    }
+    if let Some(data) = streams.vias {
+        tally.count_vias(data, layers).map_err(invalid)?;
+    }
+    if let Some(data) = streams.pads {
+        for layer in copper::layer_list::pad_layers(data).map_err(invalid)? {
+            tally.add(layer, |c| &mut c.pads);
+        }
+    }
+    if let Some(data) = streams.texts {
+        for layer in texts::shown_layers(data, components).map_err(invalid)? {
+            tally.add(layer, |c| &mut c.texts);
+        }
+    }
+    Ok(tally)
 }
 
 /// Reads one stream, or `None` when the file has no such stream. Bounded by the file size.

@@ -1,0 +1,730 @@
+//! Eagle XML outline and stack reader. Evidence: docs/eagle/format-notes.md.
+use board_model::*;
+mod copper;
+mod layers;
+mod mapping;
+mod mask;
+mod pour;
+mod silk;
+use quick_xml::{events::Event, Reader};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Default)]
+pub struct Eagle;
+fn invalid(s: impl ToString) -> ReadError {
+    ReadError::Invalid(s.to_string())
+}
+fn note(notes: &mut Vec<Note>, severity: Severity, message: impl ToString) {
+    notes.push(Note {
+        severity,
+        message: message.to_string(),
+    });
+}
+impl InputFormat for Eagle {
+    fn id(&self) -> &'static str {
+        "eagle_brd"
+    }
+    fn name(&self) -> &'static str {
+        "Eagle / Fusion Electronics board"
+    }
+    fn extensions(&self) -> &'static [&'static str] {
+        &["brd"]
+    }
+    fn detect(&self, head: &[u8], extension: Option<&str>) -> Detection {
+        let mut r = Reader::from_reader(head);
+        let mut path = Vec::new();
+        for _ in 0..20_000 {
+            match r.read_event() {
+                Ok(Event::Start(e)) => {
+                    let name = e.name().as_ref().to_vec();
+                    if path.is_empty() && name != b"eagle" {
+                        break;
+                    }
+                    if name == b"board" && path == [b"eagle".to_vec(), b"drawing".to_vec()] {
+                        return Detection::Yes;
+                    }
+                    if path.len() >= 64 {
+                        break;
+                    }
+                    path.push(name);
+                }
+                Ok(Event::Empty(e))
+                    if e.name().as_ref() == b"board"
+                        && path == [b"eagle".to_vec(), b"drawing".to_vec()] =>
+                {
+                    return Detection::Yes
+                }
+                Ok(Event::End(_)) => {
+                    path.pop();
+                }
+                Ok(Event::Eof) | Err(_) => break,
+                _ => {}
+            }
+        }
+        if extension.is_some_and(|x| x.eq_ignore_ascii_case("brd")) {
+            Detection::MaybeByName
+        } else {
+            Detection::No
+        }
+    }
+    fn lists_layers(&self) -> bool {
+        true
+    }
+    fn layers(&self, bytes: &[u8]) -> Result<Vec<LayerListing>, ReadError> {
+        Ok(read_with_map(bytes, &LayerMap::default())?.1)
+    }
+    fn read_mapped(&self, bytes: &[u8], mapping: &LayerMap) -> Result<ReadOutcome, ReadError> {
+        Ok(read_with_map(bytes, mapping)?.0)
+    }
+    fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
+        read(bytes)
+    }
+}
+fn num(s: &str) -> Result<f64, ReadError> {
+    let n: f64 = s.parse().map_err(invalid)?;
+    if !n.is_finite() || n.abs() > 100_000.0 {
+        return Err(invalid("length or angle outside limits"));
+    }
+    Ok(n)
+}
+fn length(s: &str) -> Result<f64, ReadError> {
+    if let Some(v) = s.strip_suffix("mm") {
+        num(v)
+    } else if let Some(v) = s.strip_suffix("mil") {
+        Ok(num(v)? * 0.0254)
+    } else {
+        Err(invalid("unsupported stack length unit"))
+    }
+}
+/// A Dimension-layer `<circle>`: center and radius, when its radius is positive and its
+/// width is zero or more.
+/// The name a library goes by: its `name`, and its `urn` when it has one. One board can hold
+/// two libraries of the same name told apart only by their URN (one from a managed library,
+/// one from a local copy); an element names its library by `library` and `library_urn` the
+/// same way.
+pub(crate) fn library_key(a: &BTreeMap<String, String>, name: &str, urn: &str) -> String {
+    let name = a.get(name).map(String::as_str).unwrap_or_default();
+    match a.get(urn).filter(|u| !u.is_empty()) {
+        Some(urn) => format!("{name}\u{1f}{urn}"),
+        None => name.to_string(),
+    }
+}
+
+pub(crate) fn dimension_circle(a: &BTreeMap<String, String>) -> Result<(Point, f64), ReadError> {
+    let get = |k: &str| {
+        a.get(k)
+            .map(String::as_str)
+            .ok_or_else(|| invalid(format!("missing {k}")))
+    };
+    let radius = num(get("radius")?)?;
+    let width = a.get("width").map(|s| num(s)).transpose()?.unwrap_or(0.0);
+    if radius <= 0.0 || width < 0.0 {
+        return Err(invalid("circle dimensions"));
+    }
+    Ok((
+        Point {
+            x: num(get("x")?)?,
+            y: num(get("y")?)?,
+        },
+        radius,
+    ))
+}
+#[derive(Clone)]
+struct Edge {
+    a: Point,
+    b: Point,
+    curve: f64,
+}
+fn near(a: Point, b: Point) -> bool {
+    (a.x - b.x).hypot(a.y - b.y) <= 0.001
+}
+/// The same wire drawn again, in either direction.
+fn same_wire(a: &Edge, b: &Edge) -> bool {
+    (near(a.a, b.a) && near(a.b, b.b) && (a.curve - b.curve).abs() < 1e-9)
+        || (near(a.a, b.b) && near(a.b, b.a) && (a.curve + b.curve).abs() < 1e-9)
+}
+fn segment(e: &Edge) -> Result<Segment, ReadError> {
+    if near(e.a, e.b) {
+        return Err(invalid("zero-length outline wire"));
+    }
+    if e.curve == 0.0 {
+        return Ok(Segment::Line { from: e.a, to: e.b });
+    }
+    if e.curve.abs() >= 360.0 {
+        return Err(invalid("invalid arc sweep"));
+    }
+    let dx = e.b.x - e.a.x;
+    let dy = e.b.y - e.a.y;
+    let h = 0.5 / (e.curve.to_radians() / 2.0).tan();
+    let center = Point {
+        x: (e.a.x + e.b.x) / 2.0 - dy * h,
+        y: (e.a.y + e.b.y) / 2.0 + dx * h,
+    };
+    let radius = (e.a.x - center.x).hypot(e.a.y - center.y);
+    if !radius.is_finite() || radius > 100_000.0 {
+        return Err(invalid("arc radius outside limits"));
+    }
+    let start = (e.a.y - center.y).atan2(e.a.x - center.x).to_degrees();
+    Ok(Segment::Arc {
+        center,
+        radius,
+        start_deg: start,
+        end_deg: start + e.curve,
+        clockwise: e.curve < 0.0,
+    })
+}
+fn area(edges: &[Edge]) -> f64 {
+    edges
+        .iter()
+        .map(|e| {
+            let chord = e.a.x * e.b.y - e.b.x * e.a.y;
+            let t = e.curve.to_radians();
+            if t.abs() < 1e-12 {
+                chord / 2.0
+            } else {
+                let r = (e.b.x - e.a.x).hypot(e.b.y - e.a.y) / (2.0 * (t / 2.0).sin());
+                chord / 2.0 + r * r * (t - t.sin()) / 2.0
+            }
+        })
+        .sum::<f64>()
+        .abs()
+}
+fn inside(p: Point, edges: &[Edge]) -> bool {
+    let mut crossings = 0usize;
+    for e in edges {
+        if e.curve == 0.0 {
+            if (e.a.y > p.y) != (e.b.y > p.y)
+                && p.x < (e.b.x - e.a.x) * (p.y - e.a.y) / (e.b.y - e.a.y) + e.a.x
+            {
+                crossings += 1;
+            }
+        } else if let Ok(Segment::Arc {
+            center,
+            radius,
+            start_deg,
+            ..
+        }) = segment(e)
+        {
+            let y = (p.y - center.y) / radius;
+            if y.abs() >= 1.0 {
+                continue;
+            }
+            let a = y.asin().to_degrees();
+            for angle in [a, 180.0 - a] {
+                let along = if e.curve > 0.0 {
+                    (angle - start_deg).rem_euclid(360.0)
+                } else {
+                    (start_deg - angle).rem_euclid(360.0)
+                };
+                if along < e.curve.abs() && center.x + radius * angle.to_radians().cos() > p.x {
+                    crossings += 1;
+                }
+            }
+        }
+    }
+    crossings % 2 == 1
+}
+
+/// The copper layers a `layerSetup` design rule stacks, top to bottom: every layer number
+/// from 1 to 16 it names. Observed values: `(1*16)`, `(1*2+15*16)`, `(1*2*15*16)`,
+/// `((1*2)+(15*16))` and `([15:(1*2)+15*16])` (docs/eagle/format-notes.md).
+fn setup_layers(setup: &str) -> BTreeSet<u8> {
+    setup
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|n| n.parse::<u8>().ok())
+        .filter(|n| (1..=16).contains(n))
+        .collect()
+}
+
+fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
+    Ok(read_with_map(bytes, &LayerMap::default())?.0)
+}
+fn read_with_map(
+    bytes: &[u8],
+    mapping: &LayerMap,
+) -> Result<(ReadOutcome, Vec<LayerListing>), ReadError> {
+    if bytes.len() > MAX_INPUT_BYTES {
+        return Err(ReadError::TooLarge { bytes: bytes.len() });
+    }
+    let text =
+        std::str::from_utf8(bytes).map_err(|_| invalid("only XML (Eagle 6+) boards are read"))?;
+    if !text
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .starts_with('<')
+    {
+        return Err(invalid("only XML (Eagle 6+) boards are read"));
+    }
+    if text.contains("<!ENTITY") {
+        return Err(invalid("entity declarations and DTD subsets are forbidden"));
+    }
+    let mut r = Reader::from_reader(bytes);
+    let mut path: Vec<String> = Vec::new();
+    let mut count = 0usize;
+    let mut found = false;
+    let mut root_seen = false;
+    let mut edges = Vec::new();
+    let mut layers = BTreeMap::new();
+    let mut inventory = layers::Inventory::default();
+    let mut active = BTreeSet::new();
+    let mut duplicates = 0usize;
+    // Circles on the Dimension layer: circular board cut-outs (Fusion Electronics exports).
+    let mut circles: Vec<(Point, f64)> = Vec::new();
+    let mut rules = BTreeMap::new();
+    let mut unused_rules = BTreeSet::new();
+    let mut dropped: BTreeMap<String, usize> = BTreeMap::new();
+    let mut saved_copper = copper::Saved::default();
+    loop {
+        match r.read_event().map_err(invalid)? {
+            Event::Start(e) | Event::Empty(e) => {
+                // Empty elements are identified from the original event through their lexical ending.
+                let end = r.buffer_position() as usize;
+                let empty = bytes.get(..end).is_some_and(|b| b.ends_with(b"/>"));
+                count += 1;
+                if count > 2_000_000 || path.len() >= 64 {
+                    return Err(invalid("XML element/depth limit exceeded"));
+                }
+                let name = std::str::from_utf8(e.name().as_ref())
+                    .map_err(invalid)?
+                    .to_string();
+                let mut a = BTreeMap::new();
+                for attr in e.attributes() {
+                    let attr = attr.map_err(invalid)?;
+                    if attr.value.len() > 65_536 || a.len() >= 128 {
+                        return Err(invalid("XML attribute limit exceeded"));
+                    }
+                    let k = std::str::from_utf8(attr.key.as_ref())
+                        .map_err(invalid)?
+                        .to_string();
+                    let v = attr
+                        .decoded_and_normalized_value(
+                            quick_xml::XmlVersion::Implicit1_0,
+                            r.decoder(),
+                        )
+                        .map_err(invalid)?
+                        .into_owned();
+                    a.insert(k, v);
+                }
+                inventory.capture(&path, &name, &a);
+                let get = |k: &str| {
+                    a.get(k)
+                        .map(String::as_str)
+                        .ok_or_else(|| invalid(format!("missing {k}")))
+                };
+                if path.is_empty() {
+                    if root_seen {
+                        return Err(invalid("multiple XML roots"));
+                    }
+                    root_seen = true;
+                    if name != "eagle" {
+                        return Err(invalid("missing eagle root"));
+                    }
+                    let v = get("version")?;
+                    if !matches!(v.split('.').next(), Some("6" | "7" | "8" | "9")) {
+                        return Err(ReadError::NotYet(format!("Eagle version {v}")));
+                    }
+                    saved_copper.keeps_saved_rings = copper::keeps_saved_rings(v);
+                }
+                let parent = path.last().map(String::as_str);
+                if name == "board" && path == ["eagle", "drawing"] {
+                    if found {
+                        return Err(invalid("multiple boards"));
+                    }
+                    found = true;
+                }
+                let mut used = false;
+                if name == "layer" && parent == Some("layers") {
+                    let id: u8 = get("number")?.parse().map_err(invalid)?;
+                    if (1..=16).contains(&id) {
+                        layers.insert(id, get("name")?.to_string());
+                        if a.get("active").is_some_and(|v| v == "yes") {
+                            active.insert(id);
+                        }
+                    }
+                    used = true;
+                }
+                if name == "param" && parent == Some("designrules") {
+                    let key = get("name")?;
+                    if matches!(
+                        key,
+                        "mdWireWire"
+                            | "mdWirePad"
+                            | "mdWireVia"
+                            | "mdPadPad"
+                            | "mdPadVia"
+                            | "mdViaVia"
+                            | "mdCopperDimension"
+                            | "mtCopper"
+                            | "mtIsolate"
+                            | "layerSetup"
+                            | "psElongationLong"
+                            | "rvViaOuter"
+                            | "rlMinViaOuter"
+                            | "rlMaxViaOuter"
+                            | "rvViaInner"
+                            | "rlMinViaInner"
+                            | "rlMaxViaInner"
+                            | "mvStopFrame"
+                            | "mlMinStopFrame"
+                            | "mlMaxStopFrame"
+                            | "mlViaStopLimit"
+                    ) {
+                        rules.insert(key.to_string(), get("value")?.to_string());
+                        used = true;
+                    } else {
+                        unused_rules.insert(key.to_string());
+                        used = true;
+                    }
+                }
+                if name == "wire"
+                    && path == ["eagle", "drawing", "board", "plain"]
+                    && a.get("layer").is_some_and(|v| v == "20")
+                {
+                    if edges.len() >= 10_000 {
+                        return Err(invalid("outline edge limit exceeded"));
+                    }
+                    let edge = Edge {
+                        a: Point {
+                            x: num(get("x1")?)?,
+                            y: num(get("y1")?)?,
+                        },
+                        b: Point {
+                            x: num(get("x2")?)?,
+                            y: num(get("y2")?)?,
+                        },
+                        curve: a.get("curve").map(|s| num(s)).transpose()?.unwrap_or(0.0),
+                    };
+                    // Saved boards can repeat a wire exactly (observed in MicroMod ESP32);
+                    // a repeat would close a zero-area loop of its own.
+                    if edges.iter().any(|e: &Edge| same_wire(e, &edge)) {
+                        duplicates += 1;
+                    } else {
+                        edges.push(edge);
+                    }
+                    used = true;
+                }
+                if name == "circle"
+                    && path == ["eagle", "drawing", "board", "plain"]
+                    && a.get("layer").is_some_and(|v| v == "20")
+                    && circles.len() < 10_000
+                {
+                    // A Dimension circle with a width of zero or more is a cut-out; an
+                    // unreadable one stays counted as not read.
+                    let read = dimension_circle(&a);
+                    if let Ok(circle) = read {
+                        circles.push(circle);
+                        used = true;
+                    }
+                }
+                if saved_copper.capture(&path, &name, &a)? {
+                    used = true;
+                }
+                // Containers carry no design data of their own; their children are counted.
+                let container = matches!(
+                    name.as_str(),
+                    "board"
+                        | "plain"
+                        | "libraries"
+                        | "library"
+                        | "packages"
+                        | "package"
+                        | "elements"
+                        | "signals"
+                        | "signal"
+                        | "designrules"
+                        | "attributes"
+                        | "classes"
+                        | "variantdefs"
+                        | "errors"
+                        | "autorouter"
+                );
+                if !used && found && !container {
+                    let kind = a
+                        .get("layer")
+                        .map(|layer| format!("{name} on layer {layer}"))
+                        .unwrap_or_else(|| name.clone());
+                    *dropped.entry(kind).or_default() += 1;
+                }
+                if !empty {
+                    path.push(name);
+                }
+            }
+            Event::Text(e) if path.last().is_some_and(|p| p == "text") => {
+                saved_copper.text(
+                    &path,
+                    &e.xml_content(quick_xml::XmlVersion::Implicit1_0)
+                        .map_err(invalid)?,
+                );
+            }
+            Event::CData(e) if path.last().is_some_and(|p| p == "text") => {
+                saved_copper.text(&path, &e.decode().map_err(invalid)?);
+            }
+            Event::End(_) => {
+                path.pop();
+            }
+            Event::Decl(e) => {
+                if let Some(enc) = e.encoding() {
+                    if !enc.map_err(invalid)?.eq_ignore_ascii_case(b"utf-8") {
+                        return Err(invalid("only UTF-8 XML is supported"));
+                    }
+                }
+            }
+            Event::DocType(e) => {
+                if e.as_ref().contains(&b'[') {
+                    return Err(invalid("DTD subsets forbidden"));
+                }
+            }
+            Event::GeneralRef(e) => {
+                if path.last().is_some_and(|p| p == "text") {
+                    let raw = format!("&{};", e.decode().map_err(invalid)?);
+                    saved_copper.text(&path, &quick_xml::escape::unescape(&raw).map_err(invalid)?);
+                }
+                if !matches!(e.as_ref(), b"amp" | b"lt" | b"gt" | b"apos" | b"quot")
+                    && !e.as_ref().starts_with(b"#")
+                {
+                    return Err(invalid("unknown XML entity"));
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    if !found || !path.is_empty() {
+        return Err(invalid("missing board or incomplete XML"));
+    }
+    let mut out = ReadOutcome::default();
+    if !unused_rules.is_empty() {
+        note(
+            &mut out.notes,
+            Severity::Dropped,
+            format!(
+                "Design rules not represented: {}",
+                english_list(
+                    &unused_rules.into_iter().collect::<Vec<_>>(),
+                    Conjunction::And
+                )
+            ),
+        );
+    }
+    if edges.is_empty() {
+        note(
+            &mut out.notes,
+            Severity::Dropped,
+            "No readable Dimension outline wires",
+        );
+    }
+    if edges.is_empty() && !circles.is_empty() {
+        note(
+            &mut out.notes,
+            Severity::Dropped,
+            format!(
+                "{} Dimension circles without an outline left out",
+                circles.len()
+            ),
+        );
+    }
+    if duplicates > 0 {
+        note(
+            &mut out.notes,
+            Severity::Info,
+            format!("{duplicates} repeated Dimension wires read once"),
+        );
+    }
+    for (name, n) in dropped {
+        note(&mut out.notes,Severity::Dropped,format!("{n} {name} elements not read (unsupported graphics, holes, text, or other design data)"));
+    }
+    let mut contours: Vec<Vec<Edge>> = Vec::new();
+    while let Some(first) = edges.pop() {
+        let start = first.a;
+        let mut end = first.b;
+        let mut chain = vec![first];
+        while !near(start, end) {
+            let Some(i) = edges.iter().position(|e| near(e.a, end) || near(e.b, end)) else {
+                break;
+            };
+            let mut e = edges.swap_remove(i);
+            if near(e.b, end) {
+                std::mem::swap(&mut e.a, &mut e.b);
+                e.curve = -e.curve;
+            }
+            end = e.b;
+            chain.push(e);
+        }
+        if near(start, end) && chain.iter().all(|e| segment(e).is_ok()) && area(&chain) > 1e-6 {
+            contours.push(chain);
+        } else {
+            note(
+                &mut out.notes,
+                Severity::Dropped,
+                format!("{} open or unreadable outline pieces", chain.len()),
+            );
+        }
+    }
+    contours.sort_by(|a, b| area(b).total_cmp(&area(a)));
+    if !contours.is_empty() {
+        let outer = contours.remove(0);
+        out.board.outline.outer = Contour {
+            segments: outer.iter().map(segment).collect::<Result<_, _>>()?,
+        };
+        let (mut panels, mut pieces) = (0usize, 0usize);
+        for c in contours {
+            if c.iter().all(|e| inside(e.a, &outer)) {
+                out.board.outline.cutouts.push(Contour {
+                    segments: c.iter().map(segment).collect::<Result<_, _>>()?,
+                });
+            } else {
+                panels += 1;
+                pieces = pieces.saturating_add(c.len());
+            }
+        }
+        let mut outside = 0usize;
+        for (c, r) in &circles {
+            let probes = [
+                *c,
+                Point { x: c.x + r, y: c.y },
+                Point { x: c.x - r, y: c.y },
+                Point { x: c.x, y: c.y + r },
+                Point { x: c.x, y: c.y - r },
+            ];
+            if probes.iter().all(|p| inside(*p, &outer)) {
+                out.board.outline.cutouts.push(Contour {
+                    segments: vec![Segment::Arc {
+                        center: *c,
+                        radius: *r,
+                        start_deg: 0.0,
+                        end_deg: 0.0,
+                        clockwise: false,
+                    }],
+                });
+            } else {
+                outside = outside.saturating_add(1);
+            }
+        }
+        if outside > 0 {
+            note(
+                &mut out.notes,
+                Severity::Dropped,
+                format!("{outside} Dimension circles not inside the board outline left out"),
+            );
+        }
+        if panels > 0 {
+            note(
+                &mut out.notes,
+                Severity::Dropped,
+                format!("{panels} separate panel contours ({pieces} pieces) left out; we keep the largest contour"),
+            );
+        }
+    }
+    let mut thickness = 0.0;
+    let mut depth = 0.0;
+    let copper = rules
+        .get("mtCopper")
+        .map(|s| {
+            s.split_whitespace()
+                .map(length)
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
+    let isolate = rules
+        .get("mtIsolate")
+        .map(|s| {
+            s.split_whitespace()
+                .map(length)
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
+    let ids: Vec<u8> = match rules.get("layerSetup") {
+        Some(setup) => {
+            let ids = setup_layers(setup);
+            if ids.is_empty() {
+                return Err(invalid("layerSetup names no copper layer"));
+            }
+            if ids != active {
+                note(
+                    &mut out.notes,
+                    Severity::Info,
+                    format!(
+                        "Copper layers follow the layerSetup design rule {setup}, not the layers marked active"
+                    ),
+                );
+            }
+            ids.into_iter().collect()
+        }
+        None => active.into_iter().collect(),
+    };
+    if let (Some(c), Some(d)) = (&copper, &isolate) {
+        for (i, id) in ids.iter().enumerate() {
+            thickness += c
+                .get(usize::from(*id) - 1)
+                .copied()
+                .ok_or_else(|| invalid("incomplete copper thickness array"))?;
+            if i + 1 < ids.len() {
+                thickness += d
+                    .get(usize::from(*id) - 1)
+                    .copied()
+                    .ok_or_else(|| invalid("incomplete dielectric array"))?;
+            }
+        }
+    } else {
+        thickness = 1.6;
+        note(
+            &mut out.notes,
+            Severity::Info,
+            "Board thickness assumed to be 1.6 mm; copper depths are evenly spaced",
+        );
+    }
+    if thickness <= 0.0 || thickness > 100.0 {
+        return Err(invalid("invalid board thickness"));
+    }
+    for (i, id) in ids.iter().enumerate() {
+        let t = copper
+            .as_ref()
+            .and_then(|c| c.get(usize::from(*id) - 1))
+            .copied()
+            .unwrap_or(0.035);
+        out.board.layers.push(Layer {
+            name: layers.get(id).cloned().unwrap_or_default(),
+            kind: LayerKind::Copper,
+            side: match id {
+                1 => Some(Side::Top),
+                16 => Some(Side::Bottom),
+                _ => None,
+            },
+            position: Some(StackPosition {
+                depth,
+                thickness: t,
+            }),
+            purpose: None,
+            pair: None,
+            counts: None,
+        });
+        depth = if let Some(d) = &isolate {
+            depth + t + d.get(usize::from(*id) - 1).copied().unwrap_or(0.0)
+        } else {
+            (i + 1) as f64 * (thickness - t) / (ids.len().saturating_sub(1).max(1) as f64)
+        };
+    }
+    out.board.thickness = Some(thickness);
+    let (legend_ids, listed) = inventory.prepare(&ids, mapping, &mut out)?;
+    saved_copper.draw(&ids, &legend_ids, &rules, &mut out)?;
+    if !mapping.0.is_empty() {
+        let original = read(bytes)?;
+        mapping::apply(&mut out, &original.board.layers)?;
+    }
+    let mut repeats = BTreeMap::<String, usize>::new();
+    for n in &out.notes {
+        let count = repeats.entry(n.message.clone()).or_default();
+        *count = count.saturating_add(1);
+    }
+    let mut seen = BTreeSet::new();
+    out.notes.retain_mut(|n| {
+        if !seen.insert(n.message.clone()) {
+            return false;
+        }
+        if let Some(count) = repeats.get(&n.message).filter(|count| **count > 1) {
+            n.message = format!("{count} occurrences: {}", n.message);
+        }
+        true
+    });
+    Ok((out, listed))
+}

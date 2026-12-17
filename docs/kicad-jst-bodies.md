@@ -69,8 +69,8 @@ assumptions and omitted details. Existing standard-body placement handles both
 sides of the board. We enable this family only for KiCad input, preserving
 Altium output bytes and all existing body policies.
 
-Tests cover all recognized counts, both families and entries, reversed pad order,
-wrong pitch/count/direction, hostile and surface pads, rotated/back-side placement,
+Tests cover all recognized counts; both families and entries, reversed pad order,
+wrong pitch/count/direction; hostile and surface pads, rotated/back-side placement,
 manifest sources/refusal notes, closed STEP shells, envelopes, and volumes. Volume
 expectations derive from the published envelopes plus the stated prism dimensions;
 we retain the existing frozen Altium package identity test without changing hashes.

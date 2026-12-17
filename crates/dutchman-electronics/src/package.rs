@@ -178,6 +178,21 @@ pub struct Open<'a> {
 /// leaves that folder is refused, and such a board can be read by passing it as the file with
 /// the project as `with.project`.
 pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
+    // An ODB++ job is a tree of files, read whole by `build_selected` from its path.
+    #[cfg(feature = "odbpp")]
+    if crate::odb_job::is_job(path) {
+        if with.board.is_some() || with.project.is_some() {
+            return Err("--board and --project do not apply to an ODB++ job".into());
+        }
+        return Ok(Input {
+            circuit_json_source: None,
+            path: path.to_path_buf(),
+            bytes: Vec::new(),
+            parameters: with.parameters.to_vec(),
+            variants: Vec::new(),
+            notes: Vec::new(),
+        });
+    }
     #[cfg(feature = "tscircuit")]
     let (bytes, source, source_notes) = if crate::extension_of(path).as_deref() == Some("tsx") {
         let (bytes, source, notes) = crate::tsx::load(path, with.tscircuit_mode)?;
@@ -193,9 +208,9 @@ pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
             return Err("--project goes with a board file, not with a project".into());
         }
         project_board(path, &bytes, with.board)?
-    } else if let Some(name) = with.board {
+    } else if let Some(name) = with.board.filter(|_| !is_circuit_json(path, &bytes)) {
         return Err(format!(
-            "--board {name} chooses a board of a project, but {} is not a project",
+            "--board {name} chooses a board of a project or a tscircuit panel, but {} is neither",
             path.display()
         ));
     } else {
@@ -237,6 +252,50 @@ pub fn open(path: &Path, with: &Open<'_>) -> Result<Input, String> {
     input.circuit_json_source = source;
     input.notes.extend(source_notes);
     Ok(input)
+}
+
+/// What `layers` lists for a board file, or the board of an Altium project (`board` chooses
+/// one as `read --board` does): the format's id and every layer the file defines. A format that
+/// takes no `--layer` is refused by name; a `.tsx` is refused before it would be built.
+pub fn list_layers(
+    path: &Path,
+    board: Option<&str>,
+) -> Result<(&'static str, Vec<board_model::LayerListing>), String> {
+    let format_of = |path: &Path, head: &[u8]| {
+        let extension =
+            crate::extension_of(path).map(|e| if e == "tsx" { "circuit.json".into() } else { e });
+        crate::detect(head, extension.as_deref())
+            .ok_or_else(|| "not a board file this module reads".to_string())
+    };
+    #[cfg(feature = "odbpp")]
+    if let Some(listed) = crate::odb_job::layers_of(path)? {
+        return Ok(("odbpp", listed));
+    }
+    let input = open(
+        path,
+        &Open {
+            board,
+            ..Open::default()
+        },
+    )?;
+    let head = input
+        .bytes
+        .get(..input.bytes.len().min(crate::DETECT_HEAD_BYTES))
+        .unwrap_or_default();
+    let format = format_of(&input.path, head)?;
+    #[cfg(feature = "gerber")]
+    if format.id() == "gerber_x2" {
+        return crate::gerber_set::layers(&input.path, &input.bytes).map(|l| (format.id(), l));
+    }
+    #[cfg(feature = "tscircuit")]
+    if format.id() == "tscircuit_circuit_json" {
+        return tscircuit_json::CircuitJson
+            .layers_of_board(&input.bytes, board)
+            .map(|l| (format.id(), l))
+            .map_err(|e| e.to_string());
+    }
+    let listed = format.layers(&input.bytes).map_err(|e| e.to_string())?;
+    Ok((format.id(), listed))
 }
 
 /// Project data passed to the package, without learning format details here.
@@ -520,6 +579,17 @@ fn read_board(
 }
 
 /// True for an Altium project file (`.PrjPcb`, in any case), when this build reads Altium.
+/// Whether `bytes` (or the `.tsx` source exported to them) are Circuit JSON, whose panel
+/// boards `--board` chooses by index.
+fn is_circuit_json(path: &Path, bytes: &[u8]) -> bool {
+    let extension =
+        crate::extension_of(path).map(|e| if e == "tsx" { "circuit.json".into() } else { e });
+    let head = bytes
+        .get(..bytes.len().min(crate::DETECT_HEAD_BYTES))
+        .unwrap_or_default();
+    crate::detect(head, extension.as_deref()).is_some_and(|f| f.id() == "tscircuit_circuit_json")
+}
+
 fn is_project(path: &Path) -> bool {
     cfg!(feature = "altium")
         && path
@@ -734,6 +804,8 @@ pub fn build_accepting(
 /// Package choices, including the project's variants when opening an Altium input.
 #[derive(Default)]
 pub struct Selection<'a> {
+    /// One-based tscircuit panel board index.
+    pub board: Option<&'a str>,
     /// None follows saved dist output when present, otherwise exports temporarily.
     pub tscircuit_mode: Option<TscircuitMode>,
     /// Host discovery is explicit so fixture builds remain reproducible.
@@ -757,6 +829,28 @@ pub struct Selection<'a> {
     pub downloads: Option<&'a crate::download::Downloader>,
 }
 
+/// The board of the ODB++ job `path` holds, when it holds one and this build reads them.
+/// Its files are read from the folder or ZIP itself, so no layer mapping or ZIP entry applies.
+fn odb_board(
+    path: &Path,
+    selection: &Selection<'_>,
+) -> Result<Option<board_model::ReadOutcome>, String> {
+    #[cfg(feature = "odbpp")]
+    if let Some(outcome) = crate::odb_job::read(path)? {
+        if selection.layer_map.is_some() {
+            return Err("--layer does not apply to an ODB++ job yet".into());
+        }
+        if let Some(name) = selection.entry {
+            return Err(format!(
+                "--entry {name} picks a file inside a ZIP of Gerber files, not of an ODB++ job"
+            ));
+        }
+        return Ok(Some(outcome));
+    }
+    let _ = (path, selection);
+    Ok(None)
+}
+
 /// Builds a package with an explicit assembly choice.
 pub fn build_selected(
     path: &Path,
@@ -767,16 +861,50 @@ pub fn build_selected(
 ) -> Result<Package, String> {
     let extension =
         crate::extension_of(path).map(|e| if e == "tsx" { "circuit.json".into() } else { e });
-    let head = bytes.get(..bytes.len().min(4096)).unwrap_or_default();
-    let format = crate::detect(head, extension.as_deref())
-        .ok_or_else(|| "not a board file this module reads".to_string())?;
-    if let (Some(name), false) = (selection.entry, crate::is_zip(head)) {
+    let head = bytes
+        .get(..bytes.len().min(crate::DETECT_HEAD_BYTES))
+        .unwrap_or_default();
+    let odb = odb_board(path, selection)?;
+    let format = match (&odb, crate::odbpp()) {
+        (Some(_), Some(format)) => format,
+        _ => crate::detect(head, extension.as_deref())
+            .ok_or_else(|| "not a board file this module reads".to_string())?,
+    };
+    if let (Some(name), false, None) = (selection.entry, crate::is_archive(head), &odb) {
         return Err(format!(
             "--entry {name} picks a file inside a ZIP, but {} is not a ZIP",
             path.display()
         ));
     }
-    let mut outcome = if let Some(mapping) = selection.layer_map {
+    let selected_tscircuit = {
+        #[cfg(feature = "tscircuit")]
+        {
+            if format.id() == "tscircuit_circuit_json" {
+                Some(
+                    tscircuit_json::CircuitJson
+                        .read_board_mapped(
+                            bytes,
+                            selection.board,
+                            selection
+                                .layer_map
+                                .unwrap_or(&board_model::LayerMap::default()),
+                        )
+                        .map_err(|e| e.to_string())?,
+                )
+            } else {
+                None
+            }
+        }
+        #[cfg(not(feature = "tscircuit"))]
+        {
+            None::<board_model::ReadOutcome>
+        }
+    };
+    let mut outcome = if let Some(outcome) = odb {
+        outcome
+    } else if let Some(outcome) = selected_tscircuit {
+        outcome
+    } else if let Some(mapping) = selection.layer_map {
         #[cfg(feature = "kicad")]
         if format.id() == "kicad_pcb" {
             let variables = kicad_pcb::Variables {
@@ -789,15 +917,11 @@ pub fn build_selected(
             kicad_pcb::read_for_step_mapped(bytes, &variables, mapping)
                 .map_err(|e| e.to_string())?
         } else {
-            format
-                .read_mapped(bytes, mapping)
-                .map_err(|e| e.to_string())?
+            read_mapped_board(format.as_ref(), path, bytes, selection.entry, mapping)?
         }
         #[cfg(not(feature = "kicad"))]
         {
-            format
-                .read_mapped(bytes, mapping)
-                .map_err(|e| e.to_string())?
+            read_mapped_board(format.as_ref(), path, bytes, selection.entry, mapping)?
         }
     } else {
         read_board(format.as_ref(), path, bytes, parameters, selection.entry)?
@@ -815,17 +939,23 @@ pub fn build_selected(
     #[cfg(not(feature = "altium"))]
     let _ = parameters;
 
+    // `--bodies none`: the parts lose their models before any is looked for, so nothing is
+    // downloaded and no folder or KiCad install is searched.
+    let looks_for_models = selection.bodies != Bodies::None;
+    if !looks_for_models {
+        without_bodies(&mut outcome);
+    }
     let saved = saved_version(head);
     let search = crate::linked::Search::new(
         path,
         model_folders,
         saved.as_deref(),
-        selection.system_paths,
+        selection.system_paths.filter(|_| looks_for_models),
     );
     let kicad = format.id() == "kicad_pcb";
     // The models a tscircuit board links by URL are downloaded (or read from the cache) first.
     #[cfg(feature = "tscircuit")]
-    if format.id() == "tscircuit_circuit_json" {
+    if looks_for_models && format.id() == "tscircuit_circuit_json" {
         let off;
         let downloader = match selection.downloads {
             Some(d) => d,
@@ -837,13 +967,15 @@ pub fn build_selected(
         let notes = crate::download::resolve(&mut outcome, downloader);
         outcome.notes.extend(notes);
     }
-    let linked_notes = crate::linked::resolve_with(
-        &mut outcome,
-        format.as_ref(),
-        &crate::linked::folders(path, model_folders),
-        (kicad || format.id() == "tscircuit_circuit_json").then_some(&search),
-    );
-    outcome.notes.extend(linked_notes);
+    if looks_for_models {
+        let linked_notes = crate::linked::resolve_with(
+            &mut outcome,
+            format.as_ref(),
+            &crate::linked::folders(path, model_folders),
+            (kicad || format.id() == "tscircuit_circuit_json").then_some(&search),
+        );
+        outcome.notes.extend(linked_notes);
+    }
     let name = if outcome.board.name.trim().is_empty() {
         {
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("board");
@@ -935,7 +1067,12 @@ fn build_outcome_selected(
         mask,
         ..
     } = *selection;
+    if bodies == Bodies::None {
+        without_bodies(&mut outcome);
+    }
     crate::linked::embed_scales(&mut outcome);
+    let (connectivity, connectivity_notes) = board_model::connectivity::check(&outcome.board);
+    outcome.notes.extend(connectivity_notes);
     let board = outcome.board;
     // When there is no outline to make a board from, the reader's own words say why (an older
     // KiCad file, an outline that does not close), so the first Dropped note comes with the
@@ -959,6 +1096,7 @@ fn build_outcome_selected(
     })?;
 
     let kicad_geometry = format.id() == "kicad_pcb";
+    let gerber_geometry = format.id() == "gerber_x2";
     #[cfg(feature = "tscircuit")]
     let tscircuit_geometry = format.id() == "tscircuit_circuit_json";
     let overlay_thickness = step.thickness;
@@ -973,12 +1111,14 @@ fn build_outcome_selected(
                 }
                 if kicad_geometry {
                     crate::overlay::kicad_overlays(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
+                } else if gerber_geometry {
+                    crate::overlay::gerber_overlays(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
                 } else {
                     crate::overlay::overlays_with_mask(board_ref, fonts, overlay_thickness, BOARD_PART, copper, mask)
                 }
             })).unwrap_or_else(|_| (Vec::new(), vec![json!({
                 "severity": "Dropped",
-                "message": "the laminate, copper, finish, silkscreen and solder mask overlays could not be drawn",
+                "message": "the laminate, copper, finish, silkscreen, and solder mask overlays could not be drawn",
             })]))
         };
         // We start only after STEP succeeds. Plating and components read the same board
@@ -1099,6 +1239,18 @@ fn build_outcome_selected(
             "ok": true,
             "name": name,
             "units": "mm",
+            "connectivity": {
+                "complete": connectivity.complete,
+                "nets": connectivity.nets.iter().map(|(net, islands)| {
+                    json!({"net": net, "islands": islands})
+                }).collect::<Vec<_>>(),
+                "isolated": connectivity.isolated.iter().map(|(net, areas)| {
+                    json!({"net": net, "areas": areas})
+                }).collect::<Vec<_>>(),
+                "shorts": connectivity.shorts,
+            },
+            "nets": board.copper.iter().filter_map(board_model::CopperItem::net)
+                .collect::<std::collections::BTreeSet<_>>(),
             "variants": board.variants.iter().map(|v| &v.name).collect::<Vec<_>>(),
             "source": { "format": format.id(), "format_name": format.name() },
         });
@@ -1122,6 +1274,36 @@ fn build_outcome_selected(
         }
         Ok(Package { manifest, files })
     })
+}
+
+/// `--bodies none`: every part is treated as one whose models are all hidden (no models, and
+/// `models_hidden`), so [`components_accepting`] leaves it out of the parts with no body, no
+/// standard or generic body and no missing-model row or note. Free bodies and the board's
+/// embedded models go too. One Info note counts what had bodies; calling this again adds none.
+fn without_bodies(outcome: &mut board_model::ReadOutcome) {
+    let mut parts = 0usize;
+    for p in &mut outcome.board.components {
+        if !(p.models_hidden && p.models.is_empty()) {
+            parts = parts.saturating_add(1);
+        }
+        p.models.clear();
+        p.models_hidden = true;
+    }
+    let free = outcome.board.free_models.len();
+    outcome.board.free_models.clear();
+    outcome.models.clear();
+    if parts == 0 && free == 0 {
+        return;
+    }
+    let mut counts = vec![format!("{parts} component(s)")];
+    if free > 0 {
+        counts.push(format!("{free} free 3D bod(ies)"));
+    }
+    let counts = board_model::english_list(&counts, board_model::Conjunction::And);
+    outcome.notes.push(Note {
+        severity: Severity::Info,
+        message: format!("--bodies none: no 3D bodies for {counts}"),
+    });
 }
 
 /// Makes the overlays what a loader that knows only `copper`, `silkscreen` and `mask` can draw:
@@ -1219,12 +1401,21 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
     let mut unions = Vec::new();
     let mut left_out = 0usize;
     for hole in step.holes.iter().filter(|h| h.plated) {
-        let inner_radius = hole.radius - PLATING_THICKNESS;
+        let filled = board.copper.iter().any(|item| {
+            matches!(item, CopperItem::Via { at, protection, .. }
+                if protection.filled == Some(true)
+                    && (at.x - hole.at.x).hypot(at.y - hole.at.y) < 0.001)
+        });
+        let inner_radius = if filled {
+            0.0
+        } else {
+            hole.radius - PLATING_THICKNESS
+        };
         // A square or slot is lined when its narrowest size leaves room inside the plating.
         let room = hole.shape.map_or(inner_radius, |s| {
             s.inset(PLATING_THICKNESS).map_or(0.0, |b| b.width() / 2.0)
         });
-        if room <= board_step::TOLERANCE || list.len() >= board_step::MAX_TUBES {
+        if (!filled && room <= board_step::TOLERANCE) || list.len() >= board_step::MAX_TUBES {
             left_out = left_out.saturating_add(hole.plated_count);
             continue;
         }
@@ -1268,6 +1459,15 @@ fn plating(board: &Board, step: &board_step::BoardStep) -> Plating {
         unions.push(tube);
     }
     let mut notes = Vec::new();
+    if board.copper.iter().any(|item| {
+        matches!(item, CopperItem::Via { protection, .. }
+            if protection.capped == Some(true) || protection.plugged.contains(&Some(true)))
+    }) {
+        notes.push(json!({
+            "severity": "Info",
+            "message": "via caps and plugs are not modeled in the Plating part"
+        }));
+    }
     if not_cut > 0 {
         notes.push(json!({
             "severity": "Dropped",
@@ -1652,15 +1852,14 @@ fn record_component_status(
     }
 }
 
-/// "R1, R2 and 3 more"
+/// "R1, R2, and 3 more"
 fn named(list: &[String]) -> String {
-    let shown: Vec<&str> = list.iter().take(MAX_NAMED).map(String::as_str).collect();
+    let mut shown: Vec<String> = list.iter().take(MAX_NAMED).cloned().collect();
     let more = list.len().saturating_sub(MAX_NAMED);
     if more > 0 {
-        format!("{} and {more} more", shown.join(", "))
-    } else {
-        shown.join(", ")
+        shown.push(format!("{more} more"));
     }
+    board_model::english_list(&shown, board_model::Conjunction::And)
 }
 
 /// Each component with a model the package can build becomes a part named by its designator.
@@ -1804,10 +2003,12 @@ fn components_accepting(
                     .push(json!({"severity": "Degraded", "message": message}));
             }
             if let Some(found) = recognizer.recognize(p) {
+                // Sized once, so that the extra bodies below sit on the body as written.
+                let (found, height_note) = sized(p, found);
                 match standard_parts(
                     &name,
                     (p, thickness),
-                    (&found, extruded_body),
+                    (&found, extruded_body, height_note.as_ref()),
                     &mut standard_models,
                     &mut placed,
                     &mut used,
@@ -1847,6 +2048,29 @@ fn components_accepting(
                         failed.push(format!("{name}: {why}"));
                         record_component(&mut placed, p, None);
                         continue;
+                    }
+                }
+            }
+        }
+        if all_external {
+            if let Some((recognizer, Bodies::Standard)) = standard {
+                if let Some(solid) = recognizer.footprint_box(p) {
+                    let id = format!("model-{}", placed.models.len().saturating_add(1));
+                    match board_step::solids(std::slice::from_ref(&solid), &id, "Footprint box") {
+                        Ok(step) => {
+                            placed.models.push((id.clone(), format!("{id}.step"), step.text.into_bytes()));
+                            placed.parts.push(json!({
+                                "name": name, "model": id, "model_source": "standard",
+                                "transform": part_frame(p, thickness),
+                                "group": if p.side == Side::Top { GROUP_TOP } else { GROUP_BOTTOM },
+                                "color": "#26262a", "notes": [{ "severity": "Degraded",
+                                    "message": format!("footprint box of assumed height {:.3} mm", solid.to) }],
+                            }));
+                            record_component_status(&mut placed, p, Some("standard"), false, !p.models.is_empty());
+                            continue;
+                        }
+                        Err(why) => placed.notes.push(json!({"severity": "Degraded",
+                            "message": format!("{name}: footprint box could not be written ({why})")})),
                     }
                 }
             }
@@ -2246,12 +2470,45 @@ fn retained_body(
     kept
 }
 
+/// A recognized package sized to the part's height, when its file gives one (a Gerber set's
+/// `.CHgt`), with the note for the body saying so, or why the standard height stays.
+fn sized(p: &Placement, found: Standard) -> (Standard, Option<Value>) {
+    let Some(height) = p.height else {
+        return (found, None);
+    };
+    match found.with_height(height) {
+        Ok(resized) => {
+            let note = json!({
+                "severity": "Info",
+                "message": format!(
+                    "height {height:.3} mm, the part's height as the file gives it (.CHgt in a \
+                     Gerber set), in place of the standard {:.3} mm",
+                    found.height()
+                ),
+            });
+            (resized, Some(note))
+        }
+        Err(why) => {
+            let note = json!({
+                "severity": "Degraded",
+                "message": format!(
+                    "the part's height as the file gives it, {height:.3} mm, was not used \
+                     ({why}); the body keeps the standard {:.3} mm",
+                    found.height()
+                ),
+            });
+            (found, Some(note))
+        }
+    }
+}
+
 /// Adds the two models of a standard body (once for equal ones) and its two parts, the body
-/// named `name` and the leads "<name> leads" (made unique), in the component's group.
+/// named `name` and the leads "<name> leads" (made unique), in the component's group;
+/// `height_note` goes on the body.
 fn standard_parts(
     name: &str,
     (p, thickness): (&Placement, f64),
-    (found, replaces_extruded): (&Standard, bool),
+    (found, replaces_extruded, height_note): (&Standard, bool, Option<&Value>),
     models: &mut std::collections::BTreeMap<String, String>,
     placed: &mut Placed,
     used: &mut std::collections::BTreeSet<String>,
@@ -2329,6 +2586,9 @@ fn standard_parts(
                 "message": format!("{}: {extra}", found.package),
             }));
         }
+        if let (Some(note), "body") = (height_note, what) {
+            notes.push(note.clone());
+        }
         placed.parts.push(json!({
             "name": part,
             "model_source": "standard",
@@ -2374,7 +2634,7 @@ pub fn write(dir: &Path, package: &Package) -> Result<(), String> {
     let cannot = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", target.display());
     let file = std::fs::File::create(&partial).map_err(|e| cannot(&e))?;
     let mut writer = std::io::BufWriter::with_capacity(64 * 1024, file);
-    serde_json::to_writer_pretty(&mut writer, &package.manifest).map_err(|e| cannot(&e))?;
+    serde_json::to_writer(&mut writer, &package.manifest).map_err(|e| cannot(&e))?;
     writer.flush().map_err(|e| cannot(&e))?;
     drop(writer);
     std::fs::rename(&partial, &target).map_err(|e| cannot(&e))
@@ -2388,6 +2648,26 @@ pub fn error(message: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "tscircuit")]
+    #[test]
+    fn panel_board_choice_reaches_reader() {
+        let bytes =
+            include_bytes!("../../tscircuit-json/tests/boards/feature-sweep/panel.circuit.json");
+        let error = build_selected(
+            Path::new("panel.circuit.json"),
+            bytes,
+            &[],
+            &[],
+            &Selection {
+                board: Some("missing"),
+                ..Selection::default()
+            },
+        )
+        .err()
+        .unwrap();
+        assert!(error.contains("choices: 1, 2"), "{error}");
+    }
 
     #[cfg(feature = "altium")]
     #[test]
@@ -2586,6 +2866,7 @@ mod tests {
             }],
             comment: String::new(),
             fitted: true,
+            height: None,
         }
     }
 
@@ -3151,7 +3432,8 @@ mod tests {
 
     /// all-features after thinning (#126): every overlay is still a valid multipolygon (rings that
     /// do not cross, holes inside, areas that do not touch), and the silkscreen, which had 15116
-    /// points before thinning, keeps fewer than 8000.
+    /// points before thinning, keeps fewer than 8500 after we refine Altium circles and
+    /// keep small pieces of ink at the copper split.
     #[cfg(feature = "altium")]
     #[test]
     fn thinned_overlays_stay_valid_and_the_silkscreen_loses_most_points() {
@@ -3197,7 +3479,7 @@ mod tests {
                     .sum::<usize>();
             }
         }
-        assert!(silk_points > 0 && silk_points < 8000, "{silk_points}");
+        assert!(silk_points > 0 && silk_points < 8500, "{silk_points}");
     }
 
     #[cfg(feature = "altium")]
@@ -4013,6 +4295,42 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "kicad")]
+    #[test]
+    fn filled_vias_are_solid_over_their_drilled_spans() {
+        let bytes = include_bytes!("../../kicad-pcb/tests/boards/k10-via-fill.kicad_pcb");
+        let package = build(
+            Path::new("k10-via-fill.kicad_pcb"),
+            bytes,
+            &[],
+            &[],
+            crate::overlay::Copper::Outer,
+        )
+        .unwrap();
+        let bytes = &package
+            .files
+            .iter()
+            .find(|(name, _)| name == "plating.step")
+            .unwrap()
+            .1;
+        let text = std::str::from_utf8(bytes).unwrap();
+        assert_eq!(text.matches("MANIFOLD_SOLID_BREP(").count(), 5);
+        let radii = cylinder_radii(text);
+        // V1 and V4 stay hollow; V2, V3, and V5 have only the 0.15 mm outer wall.
+        assert_eq!(
+            radii.iter().filter(|r| (**r - 0.125).abs() < 0.001).count(),
+            4
+        );
+        assert_eq!(
+            radii.iter().filter(|r| (**r - 0.15).abs() < 0.001).count(),
+            10
+        );
+        assert!(package
+            .manifest
+            .to_string()
+            .contains("via caps and plugs are not modeled"));
+    }
+
     fn cut(x: f64, radius: f64, plated: bool) -> board_step::CutHole {
         board_step::CutHole {
             at: Point { x, y: 1.0 },
@@ -4037,6 +4355,7 @@ mod tests {
             crate::overlay::Copper::Outer,
         )
         .unwrap();
+        assert!(package.manifest["nets"].is_array());
         let plating = &package
             .files
             .iter()
@@ -4202,6 +4521,10 @@ mod tests {
             crate::overlay::Copper::Outer,
         )
         .unwrap();
+        assert_eq!(package.manifest["connectivity"]["complete"], true);
+        assert_eq!(package.manifest["connectivity"]["nets"], json!([]));
+        assert_eq!(package.manifest["connectivity"]["isolated"], json!([]));
+        assert_eq!(package.manifest["connectivity"]["shorts"], json!([]));
         let notes = package.manifest["notes"].as_array().unwrap();
         assert!(notes.iter().any(|n| {
             n["severity"] == "Info"
@@ -4218,6 +4541,8 @@ mod tests {
     fn overlapping_plated_holes_have_one_tube() {
         use board_model::{Board, CopperItem, Outline};
         let via = |x: f64| CopperItem::Via {
+            protection: Default::default(),
+            net: None,
             at: Point { x, y: 5.0 },
             diameter: 1.8,
             drill: 1.0,
@@ -4252,6 +4577,8 @@ mod tests {
     #[test]
     fn small_merged_drills_and_other_holes_keep_their_plating() {
         let via = |x, drill| CopperItem::Via {
+            protection: Default::default(),
+            net: None,
             at: Point { x, y: 5.0 },
             diameter: 1.8,
             drill,
@@ -4308,6 +4635,8 @@ mod tests {
     fn holes_too_small_to_line_are_a_note() {
         use board_model::{Board, CopperItem};
         let via = |drill| CopperItem::Via {
+            protection: Default::default(),
+            net: None,
             at: Point { x: 1.0, y: 1.0 },
             diameter: 1.0,
             drill,
@@ -4355,6 +4684,8 @@ mod tests {
     fn a_plated_hole_that_was_not_cut_gets_no_tube() {
         use board_model::{Board, CopperItem, Outline};
         let via = |x: f64, y: f64| CopperItem::Via {
+            protection: Default::default(),
+            net: None,
             at: Point { x, y },
             diameter: 1.0,
             drill: 0.5,
@@ -4666,6 +4997,7 @@ mod tests {
     /// A rectangular SMD pad owned by a part, at a board position.
     fn smd_pad(owner: &str, x: f64, y: f64) -> CopperItem {
         CopperItem::Pad {
+            net: None,
             inner: Vec::new(),
             bottom: None,
             layer: 0,
@@ -4836,9 +5168,10 @@ mod tests {
 
         // `standard` also replaces R2's extruded body, with the models R1's body uses.
         let placed = all(Bodies::Standard);
+        // U1's pads are no package, so it gets a footprint box in `standard`.
         assert_eq!(
             names(&placed),
-            ["R1", "R1 leads", "R2", "R2 leads", "C1", "C1 leads"]
+            ["R1", "R1 leads", "R2", "R2 leads", "C1", "C1 leads", "U1"]
         );
         let model =
             |n: &str| placed.parts.iter().find(|p| p["name"] == n).unwrap()["model"].clone();
@@ -4873,11 +5206,8 @@ mod tests {
         assert!(r1_note.contains("no usable 3D model"), "{r1_note}");
         assert_ne!(model("R1"), model("C1"), "a capacitor is thicker");
         assert_ne!(model("R1 leads"), model("C1 leads"));
-        assert_eq!(
-            placed.models.len(),
-            4,
-            "a body and its leads for each of two heights"
-        );
+        // A body and its leads for each of two heights, and U1's footprint box.
+        assert_eq!(placed.models.len(), 5);
         for (_, file, bytes) in &placed.models {
             assert!(file.ends_with(".step"));
             assert!(bytes.starts_with(b"ISO-10303-21"));
@@ -5001,6 +5331,82 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_extra_body_is_lifted_onto_the_top_of_a_part_of_the_files_height() {
+        // Original neutral-model fixture: the QFN-24 above (standard top 0.85 mm) with a height
+        // of 1.2 mm from its file: the dot on the old 0.6 mm top goes onto the 1.2 mm top.
+        let mut p = part("U1", 12.0, 9.0, 90.0, Side::Top);
+        p.footprint = "QFN-24".into();
+        p.height = Some(1.2);
+        p.models[0].source = ModelSource::Extruded {
+            outline: rect(-2.0, -2.0, 2.0, 2.0),
+            standoff: 0.1,
+            height: 0.5,
+        };
+        p.models[0].offset[2] = 0.1;
+        let mut dot = p.models[0].clone();
+        dot.source = ModelSource::Extruded {
+            outline: rect(-1.6, 1.2, -1.2, 1.6),
+            standoff: 0.0,
+            height: 0.05,
+        };
+        dot.offset = [0.0, 0.0, 0.6];
+        p.models.push(dot);
+        let frame = part_frame(&p, 1.6);
+        let mut copper = Vec::new();
+        for i in 0..6 {
+            let along = (f64::from(i) - 2.5) * 0.5;
+            for (x, y, w, h) in [
+                (-2.0, along, 0.6, 0.25),
+                (2.0, along, 0.6, 0.25),
+                (along, -2.0, 0.25, 0.6),
+                (along, 2.0, 0.25, 0.6),
+            ] {
+                let at = apply(&json!(frame), [x, y, 0.0]);
+                let mut pad = smd_pad("U1", at[0], at[1]);
+                if let CopperItem::Pad {
+                    size_x,
+                    size_y,
+                    rotation_deg,
+                    ..
+                } = &mut pad
+                {
+                    *size_x = w;
+                    *size_y = h;
+                    *rotation_deg = 90.0;
+                }
+                copper.push(pad);
+            }
+        }
+        let board = Board {
+            components: vec![p],
+            copper,
+            ..Board::default()
+        };
+        let recognizer = Recognizer::new(&board);
+        let placed = components_with(
+            &board.components,
+            &[],
+            1.6,
+            &[],
+            Some((&recognizer, Bodies::Standard)),
+        );
+        assert_eq!(names(&placed), ["U1", "U1 leads", "U1 body 2"]);
+        let extra = placed.parts.last().unwrap();
+        let spot = apply(&extra["transform"], [0.0, 0.0, 0.0]);
+        let want = apply(&json!(frame), [0.0, 0.0, 1.2]);
+        assert!(close(spot, want), "{spot:?} != {want:?}");
+        let body = placed.parts.iter().find(|q| q["name"] == "U1").unwrap();
+        assert!(body["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("height 1.200 mm")));
     }
 
     #[test]
@@ -5542,6 +5948,258 @@ mod base_manifest_regression {
 mod model_resolution_tests {
     use super::*;
 
+    /// `--bodies none` on boards with embedded STEP models and plain extruded bodies
+    /// (all-features), a linked model that is found (linked-model), a free body (arc-region),
+    /// and a missing linked model and parts with no model at all (k10-all-features): only the
+    /// board and its plating are parts, board.step is the default one, and no model was used,
+    /// missed or noted as missing.
+    #[cfg(feature = "kicad")]
+    #[test]
+    fn footprint_boxes_use_fixture_extents_and_standard_mode_only() {
+        use board_model::InputFormat;
+        let bytes = include_bytes!("../../kicad-pcb/tests/boards/k10-all-features.kicad_pcb");
+        let board = kicad_pcb::KiCad.read(bytes).unwrap().board;
+        let recognizer = Recognizer::new(&board);
+        let j = board
+            .components
+            .iter()
+            .find(|p| p.designator == "J1")
+            .unwrap();
+        let solid = recognizer.footprint_box(j).unwrap();
+        let step = board_step::solids(&[solid], "box", "box").unwrap();
+        let (lo, hi) = crate::standard::tests::extent(&step.text);
+        for (actual, expected) in lo.into_iter().zip([-0.8, -0.8, 0.0]) {
+            assert!((actual - expected).abs() < 0.001);
+        }
+        for (actual, expected) in hi.into_iter().zip([0.8, 0.8, 3.0]) {
+            assert!((actual - expected).abs() < 0.001);
+        }
+        for (file, designator) in [
+            (
+                include_bytes!("../../kicad-pcb/tests/boards/one-resistor.kicad_pcb").as_slice(),
+                "R1",
+            ),
+            (
+                include_bytes!("../../kicad-pcb/tests/boards/one-bottom-resistor.kicad_pcb")
+                    .as_slice(),
+                "R1",
+            ),
+        ] {
+            let board = kicad_pcb::KiCad.read(file).unwrap().board;
+            let r = Recognizer::new(&board);
+            let p = board
+                .components
+                .iter()
+                .find(|p| p.designator == designator)
+                .unwrap();
+            let solid = r.footprint_box(p).unwrap();
+            let step = board_step::solids(&[solid], "box", "box").unwrap();
+            let (lo, hi) = crate::standard::tests::extent(&step.text);
+            for (actual, expected) in lo.into_iter().zip([-1.25, -0.475, 0.0]) {
+                assert!((actual - expected).abs() < 0.001, "{actual} != {expected}");
+            }
+            for (actual, expected) in hi.into_iter().zip([1.25, 0.475, 1.0]) {
+                assert!((actual - expected).abs() < 0.001);
+            }
+            // Recognized packages keep their detailed standard bodies.
+            let standard = components_with(
+                &board.components,
+                &[],
+                1.6,
+                &[],
+                Some((&r, Bodies::Standard)),
+            );
+            assert!(!standard
+                .parts
+                .iter()
+                .any(|p| p["notes"].to_string().contains("footprint box")));
+            // A neutral-model variation keeps the measured pads and placement, but
+            // uses an unknown package with no linked model.
+            let mut unknown = board.clone();
+            for p in &mut unknown.components {
+                p.footprint = "SOD-123".into();
+                p.designator = "X1".into();
+                p.models.clear();
+            }
+            for item in &mut unknown.copper {
+                match item {
+                    CopperItem::Pad { owner, .. } | CopperItem::PolygonPad { owner, .. } => {
+                        *owner = Some("X1".into())
+                    }
+                    _ => {}
+                }
+            }
+            let r = Recognizer::new(&unknown);
+            let placed = components_with(
+                &unknown.components,
+                &[],
+                1.6,
+                &[],
+                Some((&r, Bodies::Standard)),
+            );
+            assert_eq!(placed.parts.len(), 1);
+            assert_eq!(placed.parts[0]["name"], "X1");
+            let text = std::str::from_utf8(&placed.models[0].2).unwrap();
+            let (lo, hi) = crate::standard::tests::extent(text);
+            for (actual, expected) in lo.into_iter().zip([-1.25, -0.475, 0.0]) {
+                assert!((actual - expected).abs() < 0.001);
+            }
+            for (actual, expected) in hi.into_iter().zip([1.25, 0.475, 1.0]) {
+                assert!((actual - expected).abs() < 0.001);
+            }
+            assert_eq!(
+                placed.parts[0]["transform"],
+                json!(part_frame(&unknown.components[0], 1.6))
+            );
+        }
+        // Courtyards take precedence over larger silkscreen outlines.
+        let mut outlined = board.clone();
+        let silk = outlined
+            .layers
+            .iter()
+            .position(|l| l.kind == board_model::LayerKind::Silkscreen)
+            .unwrap();
+        let mut courtyard = outlined.layers[silk].clone();
+        courtyard.purpose = Some(board_model::LayerPurpose::Courtyard);
+        let courtyard_index = outlined.layers.len();
+        outlined.layers.push(courtyard);
+        for (layer, half) in [(silk, 10.0), (courtyard_index, 2.0)] {
+            outlined.graphics.push(board_model::Graphic::Line {
+                layer,
+                owner: Some("J1".into()),
+                width: 0.1,
+                from: board_model::Point {
+                    x: j.at.x - half,
+                    y: j.at.y - half,
+                },
+                to: board_model::Point {
+                    x: j.at.x + half,
+                    y: j.at.y + half,
+                },
+            });
+        }
+        let r = Recognizer::new(&outlined);
+        let solid = r.footprint_box(j).unwrap();
+        let step = board_step::solids(&[solid], "box", "box").unwrap();
+        let (lo, hi) = crate::standard::tests::extent(&step.text);
+        let close = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.001);
+        assert!(close(lo, [-2.0, -2.0, 0.0]));
+        assert!(close(hi, [2.0, 2.0, 3.0]));
+
+        for mode in [Bodies::Standard, Bodies::File] {
+            let placed = components_with(
+                std::slice::from_ref(j),
+                &[],
+                1.6,
+                &[],
+                Some((&recognizer, mode)),
+            );
+            assert_eq!(placed.parts.len(), usize::from(mode == Bodies::Standard));
+            if mode == Bodies::Standard {
+                assert_eq!(placed.parts[0]["name"], "J1");
+                assert!(placed.parts[0]["notes"]
+                    .to_string()
+                    .contains("footprint box of assumed height 3.000 mm"));
+            }
+        }
+    }
+
+    #[test]
+    fn bodies_none_places_no_body_and_reports_no_missing_model(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        for board in [
+            "altium-pcbdoc/tests/boards/all-features.PcbDoc",
+            "altium-pcbdoc/tests/boards/linked-model/one-linked-step-resistor.PcbDoc",
+            "altium-pcbdoc/tests/boards/arc-region.PcbDoc",
+            "kicad-pcb/tests/boards/k10-all-features.kicad_pcb",
+        ] {
+            let path = fixtures.join(board);
+            let bytes = std::fs::read(&path)?;
+            let build = |bodies| {
+                build_selected(
+                    &path,
+                    &bytes,
+                    &[],
+                    &[],
+                    &Selection {
+                        bodies,
+                        ..Selection::default()
+                    },
+                )
+            };
+            let default = build(Bodies::default())?;
+            let none = build(Bodies::None)?;
+            let names = |p: &Package| -> Vec<String> {
+                p.manifest["parts"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|p| p["name"].as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let fixed = |name: &String| name == BOARD_PART || name == PLATING_PART;
+            // The default package has bodies; under `none` only the board and its plating stay.
+            assert!(names(&default).iter().any(|n| !fixed(n)), "{board}");
+            assert!(
+                names(&none).iter().all(fixed),
+                "{board}: {:?}",
+                names(&none)
+            );
+            assert!(names(&none).iter().any(|n| n == BOARD_PART));
+            let files =
+                |p: &Package| -> Vec<String> { p.files.iter().map(|(f, _)| f.clone()).collect() };
+            assert!(
+                files(&none)
+                    .iter()
+                    .all(|f| f == BOARD_FILE || f == PLATING_FILE),
+                "{board}: {:?}",
+                files(&none)
+            );
+            let step = |p: &Package| {
+                p.files
+                    .iter()
+                    .find(|(f, _)| f == BOARD_FILE)
+                    .map(|(_, b)| b.clone())
+            };
+            assert_eq!(
+                step(&none),
+                step(&default),
+                "{board}: board.step is the board only"
+            );
+            let m = &none.manifest;
+            let sources = m["model_sources"].as_object().ok_or("no model_sources")?;
+            assert!(sources.values().all(|n| n == 0), "{board}: {sources:?}");
+            assert_eq!(m["missing_models"], json!([]), "{board}");
+            let notes: Vec<&str> = m["notes"]
+                .as_array()
+                .ok_or("no notes")?
+                .iter()
+                .filter_map(|n| n["message"].as_str())
+                .collect();
+            for word in [
+                "not found",
+                "no usable 3D model",
+                "not in the package",
+                "standard",
+            ] {
+                assert!(
+                    !notes.iter().any(|n| n.contains(word)),
+                    "{board}: {word}: {notes:?}"
+                );
+            }
+            assert!(
+                notes
+                    .iter()
+                    .any(|n| n.starts_with("--bodies none: no 3D bodies for ")),
+                "{board}: {notes:?}"
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn windows_11_kicad_10_0_4_installer_resolves_jst_and_older_variable_names(
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -5713,6 +6371,79 @@ mod model_resolution_tests {
         let manifest = render("${MISSING}/box-1608.wrl", None)?;
         assert_eq!(manifest["model_sources"]["project"], 1);
         assert_eq!(manifest["missing_models"], json!([]));
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    /// A model the board holds itself (`kicad-embed://`) becomes the part's body, with no search
+    /// for a file.
+    #[test]
+    fn a_kicad_embedded_model_is_placed_as_the_body() -> Result<(), Box<dyn std::error::Error>> {
+        const ALPHABET: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let text = std::fs::read_to_string(
+            fixtures.join("kicad-pcb/tests/boards/one-resistor.kicad_pcb"),
+        )?;
+        let model =
+            std::fs::read(fixtures.join("altium-pcbdoc/tests/boards/linked-model/box-1608.step"))?;
+        // A zstd frame of stored blocks, then base64, as KiCad writes embedded files.
+        let mut frame = vec![0x28, 0xB5, 0x2F, 0xFD, 0x00, 0x58];
+        let blocks: Vec<&[u8]> = model.chunks(100_000).collect();
+        for (i, block) in blocks.iter().enumerate() {
+            let header = (u32::try_from(block.len())? << 3) | u32::from(i + 1 == blocks.len());
+            frame.extend_from_slice(&header.to_le_bytes()[..3]);
+            frame.extend_from_slice(block);
+        }
+        let mut data = String::new();
+        for c in frame.chunks(3) {
+            let n = c
+                .iter()
+                .enumerate()
+                .fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
+            for i in 0..=c.len() {
+                data.push(char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]));
+            }
+            data.extend(std::iter::repeat_n('=', 2 - (c.len() - 1)));
+        }
+        let end = text.rfind(')').ok_or("no closing parenthesis")?;
+        let bytes = format!(
+            "{}(embedded_files (file (name \"box-1608.step\") (type model) (data |{data}|))))\n",
+            text.get(..end).ok_or("cut")?
+        )
+        .replace("\"box-1608.step\"\n", "\"kicad-embed://box-1608.step\"\n");
+        assert!(bytes.contains("kicad-embed://box-1608.step"));
+        let root = std::env::temp_dir().join(format!("de-embed-model-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root)?;
+        let package = build_selected(
+            &root.join("copy.kicad_pcb"),
+            bytes.as_bytes(),
+            &[],
+            &[],
+            &Selection::default(),
+        )?;
+        let manifest = &package.manifest;
+        assert_eq!(manifest["model_sources"]["embedded"], 1);
+        assert_eq!(manifest["missing_models"], json!([]));
+        let part = manifest["parts"]
+            .as_array()
+            .ok_or("parts")?
+            .iter()
+            .find(|p| p["name"] == "R1")
+            .ok_or("R1")?;
+        assert_eq!(part["model_source"], "embedded");
+        let file = manifest["models"]
+            .as_array()
+            .ok_or("models")?
+            .iter()
+            .find(|m| m["id"] == part["model"])
+            .and_then(|m| m["file"].as_str())
+            .ok_or("model file")?;
+        assert!(package
+            .files
+            .iter()
+            .any(|(name, bytes)| name == file && bytes == &model));
         std::fs::remove_dir_all(root)?;
         Ok(())
     }
@@ -6120,6 +6851,49 @@ mod tscircuit_look_tests {
         let _ = std::fs::remove_dir_all(dir);
         Ok(())
     }
+
+    /// `--bodies none` asks the downloader for nothing, even with the network on, and the
+    /// parts get neither a downloaded model nor tscircuit's generic body.
+    #[test]
+    fn bodies_none_downloads_nothing() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("de-tsc-dl-none-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let url = r#""model_step_url":"https://models.example.test/m/box.step","#;
+        let bytes = circuit(&[
+            component(1, "U1", "simple_chip", "soic8", url),
+            component(2, "U2", "simple_chip", "soic8", ""),
+        ]);
+        let asked = Rc::new(Cell::new(0));
+        let downloader = Downloader::new(
+            Box::new(Serves {
+                step: Vec::new(),
+                asked: Rc::clone(&asked),
+                fail: true,
+            }),
+            Some(dir.clone()),
+            true,
+            Limits::default(),
+        );
+        let path = on_disk("dl-none", &bytes)?;
+        let built = build_selected(
+            &path,
+            &bytes,
+            &[],
+            &[],
+            &Selection {
+                bodies: Bodies::None,
+                downloads: Some(&downloader),
+                ..Selection::default()
+            },
+        )?;
+        assert_eq!(asked.get(), 0);
+        let m = &built.manifest;
+        assert!(part(m, "U1").is_none() && part(m, "U2").is_none());
+        assert_eq!(m["missing_models"], json!([]));
+        assert!(!m["notes"].to_string().contains("models.example.test"));
+        assert!(!dir.exists());
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -6127,14 +6901,14 @@ mod streaming_tests {
     use super::*;
 
     #[test]
-    fn streamed_manifest_keeps_pretty_bytes_and_publishes_last(
+    fn streamed_manifest_keeps_compact_bytes_and_publishes_last(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let dir = std::env::temp_dir().join(format!("de-streaming-{}", std::process::id()));
         let package = Package {
             manifest: json!({"text": "line\n\"escaped\" μ", "coordinates": (0..8192).map(|i| [f64::from(i) / 3.0, -f64::from(i)]).collect::<Vec<_>>(), "empty": [], "optional": null}),
             files: vec![("board.step".into(), b"test solid".to_vec())],
         };
-        let expected = serde_json::to_vec_pretty(&package.manifest)?;
+        let expected = serde_json::to_vec(&package.manifest)?;
         let result = write(&dir, &package).and_then(|()| {
             let bytes = std::fs::read(dir.join(MANIFEST_FILE)).map_err(|e| e.to_string())?;
             assert_eq!(bytes, expected);
@@ -6149,4 +6923,23 @@ mod streaming_tests {
         result?;
         Ok(())
     }
+}
+
+fn read_mapped_board(
+    format: &dyn board_model::InputFormat,
+    path: &Path,
+    bytes: &[u8],
+    entry: Option<&str>,
+    mapping: &board_model::LayerMap,
+) -> Result<board_model::ReadOutcome, String> {
+    #[cfg(feature = "gerber")]
+    if format.id() == "gerber_x2" {
+        return crate::gerber_set::read_with(path, bytes, entry, &|entry, files| {
+            gerber::read_set_mapped(entry, files, mapping)
+        });
+    }
+    let _ = (path, entry);
+    format
+        .read_mapped(bytes, mapping)
+        .map_err(|e| e.to_string())
 }

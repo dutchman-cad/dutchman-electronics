@@ -10,8 +10,11 @@
 //!
 //! What is read: the board outline (rectangle or polygon) and thickness, holes and cutouts,
 //! plated holes, vias, SMT pads, traces, copper pours, silkscreen text, and component
-//! placements. Everything else is counted in a [`Note`]; nothing is dropped silently.
+//! placements. We map the exact names returned by `layers`, after board selection, using
+//! the shared layer roles and validation. Empty mappings preserve the original output.
+//! Everything else is counted in a [`Note`]; nothing is dropped silently.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use board_model::{
@@ -22,7 +25,10 @@ use board_model::{
 use serde_json::Value;
 
 mod alphabet;
+mod layer_list;
 mod loss;
+mod mapping;
+mod nets;
 
 /// The most elements one file may hold before it is refused as hostile.
 const MAX_ELEMENTS: usize = 2_000_000;
@@ -114,23 +120,194 @@ impl InputFormat for CircuitJson {
         }
     }
 
-    fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
-        if bytes.len() > MAX_INPUT_BYTES {
-            return Err(ReadError::TooLarge { bytes: bytes.len() });
-        }
-        board_model::input_limits::check_json(bytes)?;
-        let value: Value = serde_json::from_slice(bytes)
-            .map_err(|e| ReadError::Invalid(format!("not JSON: {e}")))?;
-        let elements = value
-            .as_array()
-            .ok_or_else(|| ReadError::Invalid("Circuit JSON is a list of elements".into()))?;
-        if elements.len() > MAX_ELEMENTS {
-            return Err(ReadError::Invalid(format!(
-                "more than {MAX_ELEMENTS} elements"
-            )));
-        }
-        Reader::default().read(elements)
+    fn lists_layers(&self) -> bool {
+        true
     }
+
+    fn layers(&self, bytes: &[u8]) -> Result<Vec<board_model::LayerListing>, ReadError> {
+        layer_list::list(bytes, None)
+    }
+
+    fn read_mapped(
+        &self,
+        bytes: &[u8],
+        mapping: &board_model::LayerMap,
+    ) -> Result<ReadOutcome, ReadError> {
+        self.read_board_mapped(bytes, None, mapping)
+    }
+
+    fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
+        self.read_board(bytes, None)
+    }
+}
+
+impl CircuitJson {
+    /// Reads one board, selected by its one-based index in file order.
+    pub fn read_board(&self, bytes: &[u8], board: Option<&str>) -> Result<ReadOutcome, ReadError> {
+        let elements = parse(bytes)?;
+        let (chosen, notes) = board_elements(&elements, board)?;
+        let mut result = Reader::default().read(&chosen)?;
+        result.notes.extend(notes);
+        Ok(result)
+    }
+
+    /// Reads the selected board with explicit roles for the names returned by `layers`.
+    pub fn read_board_mapped(
+        &self,
+        bytes: &[u8],
+        board: Option<&str>,
+        mapping: &board_model::LayerMap,
+    ) -> Result<ReadOutcome, ReadError> {
+        let mut result = self.read_board(bytes, board)?;
+        if !mapping.0.is_empty() {
+            let listed = self.layers_of_board(bytes, board)?;
+            mapping::apply(&mut result, &listed, mapping)?;
+        }
+        Ok(result)
+    }
+
+    /// Lists the layers of one board, selected as [`Self::read_board`] selects it.
+    pub fn layers_of_board(
+        &self,
+        bytes: &[u8],
+        board: Option<&str>,
+    ) -> Result<Vec<board_model::LayerListing>, ReadError> {
+        layer_list::list(bytes, board)
+    }
+}
+
+/// The file's elements, within the input limits.
+fn parse(bytes: &[u8]) -> Result<Vec<Value>, ReadError> {
+    if bytes.len() > MAX_INPUT_BYTES {
+        return Err(ReadError::TooLarge { bytes: bytes.len() });
+    }
+    board_model::input_limits::check_json(bytes)?;
+    let value: Value =
+        serde_json::from_slice(bytes).map_err(|e| ReadError::Invalid(format!("not JSON: {e}")))?;
+    let Value::Array(elements) = value else {
+        return Err(ReadError::Invalid(
+            "Circuit JSON is a list of elements".into(),
+        ));
+    };
+    if elements.len() > MAX_ELEMENTS {
+        return Err(ReadError::Invalid(format!(
+            "more than {MAX_ELEMENTS} elements"
+        )));
+    }
+    Ok(elements)
+}
+
+// Membership comes from our CC0 panel export: board and hole subcircuit_id values match.
+// Nested subcircuits follow source_group.parent_subcircuit_id. Linked geometry may inherit
+// membership from its pcb_component_id.
+fn board_elements<'a>(
+    elements: &'a [Value],
+    selection: Option<&str>,
+) -> Result<(Cow<'a, [Value]>, Vec<Note>), ReadError> {
+    let boards: Vec<_> = elements
+        .iter()
+        .filter(|e| text(e, "type") == Some("pcb_board"))
+        .collect();
+    let choices = (1..=boards.len())
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let index = match selection {
+        None => 0,
+        Some(name) => name
+            .parse::<usize>()
+            .ok()
+            .and_then(|i| i.checked_sub(1))
+            .filter(|i| *i < boards.len())
+            .ok_or_else(|| {
+                ReadError::Invalid(format!(
+                    "unknown board {name}; choices: {choices} (one-based indices)"
+                ))
+            })?,
+    };
+    let chosen = boards
+        .get(index)
+        .ok_or_else(|| ReadError::Invalid("no pcb_board element".into()))?;
+    if boards.len() == 1 {
+        return Ok((Cow::Borrowed(elements), Vec::new()));
+    }
+    let roots: BTreeMap<_, _> = boards
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| Some((text(e, "subcircuit_id")?, i)))
+        .collect();
+    let parents: BTreeMap<_, _> = elements
+        .iter()
+        .filter(|e| text(e, "type") == Some("source_group"))
+        .filter_map(|e| Some((text(e, "subcircuit_id")?, text(e, "parent_subcircuit_id")?)))
+        .collect();
+    let components: BTreeMap<_, _> = elements
+        .iter()
+        .filter(|e| text(e, "type") == Some("pcb_component"))
+        .filter_map(|e| Some((text(e, "pcb_component_id")?, text(e, "subcircuit_id")?)))
+        .collect();
+    let owner = |e: &Value| {
+        if let Some(id) = text(e, "pcb_board_id") {
+            return boards
+                .iter()
+                .position(|b| text(b, "pcb_board_id") == Some(id));
+        }
+        let mut sub = text(e, "subcircuit_id")
+            .or_else(|| text(e, "pcb_component_id").and_then(|id| components.get(id).copied()));
+        // Bound malformed cycles and hostile hierarchy depth.
+        for _ in 0..64 {
+            let id = sub?;
+            if let Some(i) = roots.get(id) {
+                return Some(*i);
+            }
+            sub = parents.get(id).copied();
+        }
+        None
+    };
+    let mut unowned = 0usize;
+    let mut excluded = 0usize;
+    let filtered: Vec<_> = elements
+        .iter()
+        .filter(|e| {
+            let kind = text(e, "type").unwrap_or("");
+            if kind == "pcb_board" {
+                return *e == *chosen;
+            }
+            if kind == "pcb_panel" {
+                return false;
+            }
+            match owner(e) {
+                Some(i) if i == index => true,
+                Some(_) => {
+                    excluded = excluded.saturating_add(1);
+                    false
+                }
+                None if kind.starts_with("pcb_") || kind.starts_with("cad_") => {
+                    unowned = unowned.saturating_add(1);
+                    false
+                }
+                None => true,
+            }
+        })
+        .cloned()
+        .collect();
+    let notes = vec![
+        Note {
+            severity: Severity::Info,
+            message: format!(
+                "Circuit JSON panel boards: {choices}; read board {} ({}); use --board INDEX to choose another. Coordinates retain their panel positions.",
+                index.saturating_add(1),
+                text(chosen, "pcb_board_id").unwrap_or("no id")
+            ),
+        },
+        Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "We omitted pcb_panel records (no panel substrate), {excluded} elements of other boards, and {unowned} unassigned PCB/CAD elements; shared source metadata is retained."
+            ),
+        },
+    ];
+    Ok((Cow::Owned(filtered), notes))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -397,6 +574,9 @@ impl Reader {
                 side,
                 // tscircuit gives no stack-up (copper thickness, layer depth) in Circuit JSON.
                 position: None,
+                purpose: None,
+                pair: None,
+                counts: None,
             });
         };
         add_layer("top".into(), LayerKind::Copper, Some(Side::Top));
@@ -412,6 +592,9 @@ impl Reader {
             kind: LayerKind::Silkscreen,
             side: Some(Side::Top),
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
         let silk_bottom = layers.len();
         layers.push(Layer {
@@ -419,6 +602,9 @@ impl Reader {
             kind: LayerKind::Silkscreen,
             side: Some(Side::Bottom),
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
         let multi = layers.len();
         layers.push(Layer {
@@ -426,6 +612,9 @@ impl Reader {
             kind: LayerKind::Copper,
             side: None,
             position: None,
+            purpose: None,
+            pair: None,
+            counts: None,
         });
         let copper_thickness = 0.035;
         if board.get("copper_weight").is_some() {
@@ -489,6 +678,7 @@ impl Reader {
             })
             .filter_map(|e| xy(e).map(key))
             .collect();
+        let pour_nets = nets::PourNets::new(elements);
         let mut reused_vias = 0usize;
         for e in elements {
             let Some(kind) = text(e, "type") else {
@@ -532,6 +722,8 @@ impl Reader {
                     length(e, "hole_diameter"),
                 ) {
                     (Some(at), Some(diameter), Some(drill)) => copper.push(CopperItem::Via {
+                        protection: Default::default(),
+                        net: None,
                         at,
                         diameter,
                         drill,
@@ -598,6 +790,7 @@ impl Reader {
                                 layer,
                                 contour,
                                 holes,
+                                net: pour_nets.resolve(e, &mut self.notes),
                             })
                         }
                         _ => self.bad(kind),
@@ -674,6 +867,7 @@ impl Reader {
                                 .unwrap_or_default()
                                 .to_string(),
                             fitted: true,
+                            height: None,
                             comment: String::new(),
                         }),
                         None => self.bad(kind),
@@ -1114,7 +1308,9 @@ fn glyph(c: char) -> Option<Vec<Vec<Point>>> {
 /// Also the number of characters with no glyph (left blank).
 fn silk_text(e: &Value, layer: usize, bottom: bool) -> Option<(Vec<Graphic>, usize)> {
     let at = point(e, "anchor_position")?;
-    let content = text(e, "text")?.replace("\\n", "\n");
+    // A line break is a bare LF, a CR LF pair (a file written on Windows) or the two characters
+    // backslash and n; none of them leaves a carriage return in a line.
+    let content = text(e, "text")?.replace("\\n", "\n").replace("\r\n", "\n");
     if content.chars().count() > MAX_TEXT_CHARS {
         return None;
     }
@@ -1503,6 +1699,7 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
             _ => return None,
         };
         return Some(CopperItem::PolygonPad {
+            net: None,
             layer: multi,
             at: Point {
                 x: at.x + offset.0,
@@ -1576,6 +1773,7 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
     };
     if offset.0.abs() < 1e-9 && offset.1.abs() < 1e-9 {
         return Some(CopperItem::Pad {
+            net: None,
             layer: multi,
             at,
             shape: pad_shape,
@@ -1596,6 +1794,7 @@ fn plated_hole(e: &Value, multi: usize) -> Option<CopperItem> {
         y: at.y + offset.1,
     };
     Some(CopperItem::PolygonPad {
+        net: None,
         layer: multi,
         at: drill_at,
         shapes: vec![contour],
@@ -1723,6 +1922,7 @@ fn smt_pad(e: &Value, layer: Option<usize>) -> Option<(CopperItem, Option<Contou
         let mask = pad_mask(e, at, (0.0, 0.0), 0.0, 0.0);
         return Some((
             CopperItem::PolygonPad {
+                net: None,
                 layer,
                 at,
                 shapes: vec![polygon(&p)],
@@ -1766,6 +1966,7 @@ fn smt_pad(e: &Value, layer: Option<usize>) -> Option<(CopperItem, Option<Contou
     let mask = pad_mask(e, at, (size_x, size_y), rotation, corner);
     Some((
         CopperItem::Pad {
+            net: None,
             layer,
             at,
             shape,
@@ -1801,6 +2002,8 @@ fn traces(e: &Value, layer_of: &dyn Fn(Option<&str>) -> Option<usize>) -> Option
         match text(p, "route_type") {
             Some("via") => {
                 vias.push(CopperItem::Via {
+                    protection: Default::default(),
+                    net: None,
                     at,
                     diameter: length(p, "outer_diameter")
                         .or_else(|| length(p, "via_diameter"))

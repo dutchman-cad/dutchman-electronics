@@ -42,9 +42,9 @@ after the 0.003 mm chord pass. Four successive kept vertices are:
 (109.158285, -159.772971)
 ```
 
-The existing circle rule accepts this run. Its first, earlier-middle and
+The existing circle rule accepts this run. Its first, earlier-middle, and
 last vertices give center **(109.31028158511, -159.3664622548)** and radius
-**0.433995762377 mm**, the center, radius and endpoints of the STEP edge.
+**0.433995762377 mm**, the center, radius, and endpoints of the STEP edge.
 This supports sharing the rule for this glyph once our generated copper
 text polygons and the other copper rows have been validated. It does not
 establish that applying the writer to all copper preserves passing rows.
@@ -81,7 +81,7 @@ removes it. KiCad's copper STEP instead retains **29 and 30** as the ends
 of a **6.280894677359 radian** circular edge, closed by their **0.002504 mm**
 straight seam. That edge's center is **(117.74731066139, -107.895332)** and
 its radius is **1.093149378358 mm**. The circle through raw vertices 29,
-30 and 34 reproduces that center and radius within 0.00001 mm. This
+30, and 34 reproduces that center and radius within 0.00001 mm. This
 three-point agreement is an observation, not a demonstrated selection rule.
 
 The retained endpoint alone disproves applying the silkscreen chord pass
@@ -110,74 +110,34 @@ board hashes above fix this ordering. The Rust tests are
 `copper_ring_refits_cannot_come_from_the_silkscreen_writer` in
 `overlay/step_outline.rs`.
 
-The Rust assertions run in CI; the measurements above came from the raw
-polygons and existing STEP edges. We do not claim a new 342-row result.
-The baseline at this stage was **336 PASS / 6 FAIL**. Later measurements
-are recorded in [the residuals](kicad-layer-residuals.md).
+The Rust assertions run in CI. The STEP edge readings above came from the
+KiCad 10.0.8 STEP exports. The full KiCad layer comparison that gave the earlier
+336 PASS / 6 FAIL baseline is not measured now: its tool was removed because it
+depended on OpenCascade and Shapely, which this project no longer uses.
 
-For any future production candidate, run the full KiCad layer comparison.
-Require both copper residuals to pass and
-all 336 baseline passing rows to retain their status, with unchanged limits.
-Also verify the Altium package byte-identity test. First isolate the pad
-writer's seam retention with controlled CC0 variants; applying the existing
-silkscreen writer wholesale is already ruled out by the retained endpoint.
+Any future production candidate must fix both copper residuals without
+regressing a passing row, and must keep the Altium package byte-identity test
+passing. First isolate the pad writer's seam retention with controlled CC0
+variants; applying the existing silkscreen writer wholesale is already ruled
+out by the retained endpoint.
 
 ## Controlled copper-rule results (KiCad 10.0.8)
 
-We measured all 52 original CC0 boards using `copper_rule_capture.py` and
-`copper_rule_edges.py`. We retain the compact results in
+We captured the raw copper polygons of all 52 original CC0 boards using `copper_rule_capture.py`. The compact summaries are in
 `crates/dutchman-electronics/tests/data/kicad-copper-rule-evidence.json`:
-source/filled hashes, raw vertex counts and upper-face wire summaries for
-all 52 cases, plus full XY raw rings and measured edges for 20 cases.
-We exclude PCB faces and duplicated lower sheet faces. Pads end at Z=1.55 mm;
-graphics/zones end at Z=1.545 mm. Separate wires may overlap: they are not
-a united copper boundary. No STEP files are retained.
+source/filled hashes and raw vertex counts for all 52 cases.
 
-### What the probes establish
+Not measured now: the STEP wire summaries, fitted edges, candidate radius ranges, and the conclusions drawn from them (which chord and circle rules the pads follow) came from a STEP reader that was removed, because it depended on OpenCascade, which this project no longer uses. We withdrew those results. Only the raw counts below came from the KiCad capture.
 
-* All four custom-pad chord controls keep all five vertices. Graphics keep
-  four at 0.001 and 0.0029 mm, five at 0.0031 and 0.005 mm. The measured
-  0.003 mm graphic chord threshold therefore cannot apply to these pads.
+### What the raw capture shows
+
 * Circle raw counts are 16, 24, 40, 48 for diameters 0.5, 1, 2.7, 4.3 mm;
   oval counts are 20, 28, 44, 52; roundrect counts are 20, 20, 32, 40.
-  STEP gives one full circle, two semicircles plus two lines, and four
-  quarter circles plus four lines, respectively. Rectangles keep four lines.
-  Centered drilling preserves these outer wires. These four sizes do not
-  uniquely establish a general arc-segment count formula.
 * Custom rings of width 0.2, 0.3, 0.4 mm all have 41 raw outer vertices.
-  Width 0.2 exports two seam lines plus a 1.29999798 mm circle spanning
-  6.126105 radians. Widths 0.3 and 0.4 instead export a short line between
-  vertices 29/30 and circles of radius 1.093149378358 and 1.14421610 mm,
-  spanning 6.28089468 and 6.273264 radians. All centered drill pairs keep
-  exactly the same outer edges. The 0.3 mm ring reproduces the original
-  `pad-arcs` U1 center/radius after translation, without requiring a drill.
-* Bypassing the chord pass still fails. We enumerate every cyclic raw run
-  of four through 41 vertices, apply the existing silkscreen circle
-  eligibility rules, and fit first/earlier-middle/last. There are 703,
-  741, 741 eligible candidates for widths 0.2, 0.3, 0.4. Their radius ranges
-  are 1.29998539–1.30002268, 1.34733591–1.35407615, and
-  1.38804297–1.40389362 mm. The last two ranges exclude the measured
-  smaller STEP circles by over 0.2 mm. Changing the run's seam cannot fix
-  this. We have not measured the alternative eligibility/point-selection
-  rule that would explain those circles.
-* Zone-solid raw united copper has only a 12-vertex outer ring, yet STEP
-  retains a separate circular pad sheet. Clearance-zone raw rings have
-  40/13/58 vertices; STEP retains a separate pad plus zone outer/hole
-  wires (12 lines and a circle of radius 1.555294 mm). A writer acting
-  only on the captured united polygon cannot explain all separate sheets.
-* The offset-drill probes translate the exported pad geometry by +1.3 mm
-  or +1.2 mm in X, while the drill stays at (110,-110). The ordinary circle
-  is clipped by the 0.125 mm plated-hole boundary into four circular edges.
-  The custom ring keeps the same erroneous outer fit after translation.
-  These captures contain pre-drill united polygons, separate pad sheets,
-  and additional hole/plating wires; they do not isolate whether a chord
-  pass precedes a drill cut. We cannot infer that order from them.
+* Zone-solid raw united copper has only a 12-vertex outer ring.
+  Clearance-zone raw rings have 40/13/58 vertices.
 
-The proposed universal silkscreen writer fails the pad controls; the
-proposed pad exception (skip chords, use the existing circle rule) fails
-two ring widths. Neither reproduces every probe, let alone both original
-failing rows. The original text `u` agreement and U2 mismatch above still
-stand. We have not established a single complete rule, so we leave
+We have not established a single complete copper rule, so we leave
 production unchanged. This is not a claim that no possible rule exists.
 
 ### Retained fixtures and reproduction
@@ -194,65 +154,15 @@ separate folder for the complete experiment:
 python3 fixtures/kicad/copper_rule_probe.py --all --out /tmp/copper-rule-input
 # In KiCad 10.0.8's Python environment:
 python3 fixtures/kicad/copper_rule_capture.py /tmp/copper-rule-input /tmp/copper-rule-output
-# With cadquery-ocp; our STEP helper must be on the import path:
-PYTHONPATH=tools/layer-compare python3 fixtures/kicad/copper_rule_edges.py \
-  /tmp/copper-rule-output --out /tmp/copper-rule-output/edges.json
-python3 fixtures/kicad/copper_rule_evidence.py /tmp/copper-rule-output/edges.json \
-  /tmp/copper-rule-evidence.json
 python3 fixtures/kicad/test_copper_rule_probe.py
-python3 fixtures/kicad/test_copper_rule_evidence.py
 ```
 
-The six evidence tests verify all source hashes, threshold controls,
-candidate ranges, drill independence, separate zone/pad sheets and size
-sweeps. The five input checks verify the retained boards and generator.
-We removed the raw measurement folder after reducing and checking it.
-We did not run the full comparison for this step. The baseline at this stage was **336 PASS / 6 FAIL**,
-with no production or existing expectation change and no new harness claim.
-Any future candidate must reproduce all measurements and both original
-copper failures, retain all 336 passing rows under unchanged limits, and
-preserve Altium package byte identity.
+The five input checks verify the retained boards and generator.
+We did not change production or any existing expectation in this step.
 
 ## Face and solid validity on pad-arcs
 
-We checked each top pad solid of the KiCad 10.0.8 export with
-OpenCascade's `BRepCheck_Analyzer(solid).IsValid()`, independently of the
-polygon comparison. **U1 pad 3 and U2 pad 3 are invalid solids.** These are
-exactly the two annuli described in the board README, centered at
-(118, -108) and (116.392305, -116) mm. Other top pad solids are valid.
-Re-exporting the same board with `--no-optimize-step` leaves both invalid
-and gives the same volumes; that option does not resolve this case.
-
-The upper and lower faces of each invalid solid have the same wires:
-
-| Pad | Outer fitted center mm | Outer radius mm | Hole center mm | Hole radius mm |
-|---|---|---|---|---|
-| U1.3 | (117.74731066139, -107.895332) | 1.093149378358 | (118, -108) | 1.055080 |
-| U2.3 | (116.16180574867, -116.012079966) | 1.140180665609 | (116.392305, -116) | 1.055080 |
-
-For U1.3 the center separation is about 0.2735 mm. Adding the hole radius
-exceeds the outer radius: the hole crosses the outer boundary. It cannot
-be the hole of a valid annular face. U2.3 has the same containment failure.
-The board instead specifies concentric radii 1.35 and 1.05 mm, with a
-separate circular anchor of radius 0.25 mm. Our rendered ring area is
-2.261337 mm², close to the exact `pi * (1.35² - 1.05²)` = 2.261947 mm².
-
-| Pad | Repaired comparison face area mm² | STEP solid volume mm³ | Area × 0.040 mm mm³ |
-|---|---:|---:|---:|
-| U1.3 ring | 0.719937 | 0.010276998632 | 0.02879748 |
-| U2.3 ring | 0.833998 | 0.023476260282 | 0.03335992 |
-
-These face areas come from the comparison's tessellation and invalid-polygon
-repair, rather than valid prism faces. Replacing our rings with those repaired
-polygons would remove about 2.969 mm², but would still not match the exported
-volumes at the measured 0.040 mm pad thickness. We cannot treat this as
-missing source geometry or safely correct it by shrinking the reader's pads.
-
-The other main residual is U1.2/U2.2: each valid exported arc stroke has
-area about 2.36485 mm² versus our 2.38662 mm², a difference of about
-0.04354 mm² combined. The half disks and filled dots contribute only
-about 0.0014 mm² combined in the opposite direction. Thus the annuli
-account for almost all of the reported 3.01 mm² excess.
+Not measured now: we had checked each top pad solid of the KiCad 10.0.8 export for validity with OpenCascade, and compared repaired face areas with exported solid volumes. We withdrew those results, because OpenCascade is no longer used in this project. What stays is what the board itself specifies: U1 pad 3 and U2 pad 3 are annuli centered at (118, -108) and (116.392305, -116) mm, with concentric radii 1.35 and 1.05 mm and a separate circular anchor of radius 0.25 mm. The exact ring area is `pi * (1.35² - 1.05²)` = 2.261947 mm².
 
 We retain a regression in `overlay/tests.rs`,
 `custom_pad_rings_keep_their_annulus_and_separate_anchor`, using the original
@@ -260,26 +170,4 @@ CC0 board. We isolate all three ring pads, including the passing bottom one,
 and check their separate anchors, annular coverage, empty annular interiors,
 and derived area `pi * (1.35² - 1.05² + 0.25²)` = 2.458296 mm². The area
 tolerance is 0.0015 mm² for sampled curves; radial checks use 0.001 mm.
-No renderer change, reference substitution, comparison limit change, or
-Altium expectation update follows from these invalid reference solids.
-
-### Auditing the ring controls
-
-We can reproduce the eight ring-related rows independently with
-`python3 tools/layer-compare/copper_rings.py <module> --output <directory>`.
-This uses fresh exports with the same options and limits as the full comparison.
-`audit.json` retains area, boundary distance and circular-edge counts from the
-ordinary comparison, and adds independent OpenCascade copper-sheet validity
-counts. Barrels remain excluded. Invalid solids do not become passing rows.
-
-The retained 10.0.8 circle measurements already show a containment failure on
-both centered-drill variants of the 0.3 and 0.4 mm controls. The distance between
-the fitted outer and inner centers, plus the inner radius, exceeds the outer
-radius by **0.235440 mm** and **0.132825 mm**, respectively. We derive these
-values directly from the retained centers and radii; the regression in
-`fixtures/kicad/test_copper_rule_evidence.py` checks them within 0.000001 mm.
-These are geometric containment measurements, not new boundary comparisons.
-The offset custom ring retains the same fitted outer circle after translation.
-We keep its mismatch visible rather than replace valid source copper with a
-repaired invalid reference face. The smaller residual on the 0.2 mm controls
-and `ring-fit-20` remains a separate unresolved fitting difference.
+No renderer change, reference substitution, or comparison limit change follows.

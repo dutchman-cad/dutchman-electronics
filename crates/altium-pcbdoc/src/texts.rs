@@ -87,7 +87,7 @@ const INVERT_BY_OFFSET_AT: usize = 231;
 const MAX_MARGIN: f64 = 100.0;
 /// `text-kinds`: byte 230 is 1 on a text frame, whose width and height are at bytes 124..128 and
 /// 128..132 (10.000 and 4.000; on a plain string they hold Altium's own text box), and byte 132
-/// is the justification: 1, 2, 3 left top, middle, bottom; 4, 5, 6 centre; 7, 8, 9 right (3 on
+/// is the justification: 1, 2, 3 left top, middle, bottom; 4, 5, 6 center; 7, 8, 9 right (3 on
 /// every plain string).
 const FRAME_AT: usize = 230;
 const FRAME_WIDTH_AT: usize = 124;
@@ -267,7 +267,7 @@ pub(crate) fn read(
         notes.push(Note {
             severity: Severity::Info,
             message: format!(
-                "{unknown_fonts} stroke text(s) name a stroke font other than Default, Sans Serif \
+                "{unknown_fonts} stroke text(s) name a stroke font other than Default, Sans Serif, \
                  or Serif; drawn in Default"
             ),
         });
@@ -287,6 +287,37 @@ fn stroke_font(byte: Option<u8>, unknown: &mut usize) -> StrokeFont {
             StrokeFont::Default
         }
     }
+}
+
+/// The layer byte of each text of `/Texts6/Data` that is shown (as [`read`] frames and filters
+/// them, without reading the text itself), for the `layers` listing. Stops at an unknown record
+/// type, as [`read`] does.
+pub(crate) fn shown_layers(data: &[u8], components: &Components) -> Result<Vec<u8>, String> {
+    let mut found = Vec::new();
+    let mut at = 0usize;
+    let mut count = 0usize;
+    while at < data.len() {
+        count += 1;
+        if count > MAX_RECORDS {
+            return Err(format!("/Texts6/Data has more than {MAX_RECORDS} records"));
+        }
+        if data.get(at).copied() != Some(TEXT_RECORD) {
+            break;
+        }
+        let len_at = at.checked_add(1).ok_or("/Texts6/Data: out of range")?;
+        let len = read_u32(data, len_at).ok_or("/Texts6/Data: length cut short")?;
+        let (start, end) = span(len_at, 4, len, data.len())
+            .ok_or("/Texts6/Data: record is longer than the stream")?;
+        let body = data.get(start..end).ok_or("/Texts6/Data: out of range")?;
+        let text_len = read_u32(data, end).ok_or("/Texts6/Data: text length cut short")?;
+        let (_, text_end) = span(end, 4, text_len, data.len())
+            .ok_or("/Texts6/Data: text is longer than the stream")?;
+        at = text_end;
+        if let (true, Some(&layer)) = (visible(body, components), body.first()) {
+            found.push(layer);
+        }
+    }
+    Ok(found)
 }
 
 /// False for a component's designator or comment text that its component hides.

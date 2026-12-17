@@ -14,18 +14,22 @@ mod gerber_set;
 pub mod linked;
 mod model_format;
 pub mod module;
+#[cfg(feature = "odbpp")]
+mod odb_job;
 pub mod overlay;
 pub mod package;
 #[cfg(feature = "tscircuit")]
 mod source_inputs;
 pub mod standard;
 mod step_scale;
+#[cfg(any(feature = "gerber", feature = "odbpp"))]
+mod tar;
 #[cfg(feature = "tscircuit")]
 mod tsc_bodies;
 #[cfg(feature = "tscircuit")]
 mod tsx;
 mod variant;
-#[cfg(feature = "gerber")]
+#[cfg(any(feature = "gerber", feature = "odbpp"))]
 mod zip;
 use board_model::{Detection, InputFormat};
 
@@ -70,12 +74,43 @@ fn gerber_x2() -> Option<Box<dyn InputFormat>> {
     return None;
 }
 
+/// The Eagle / Fusion Electronics XML board, when this build includes it.
+fn eagle() -> Option<Box<dyn InputFormat>> {
+    #[cfg(feature = "eagle")]
+    return Some(Box::new(eagle_brd::Eagle));
+    #[cfg(not(feature = "eagle"))]
+    return None;
+}
+
+/// The ODB++ job (a folder or ZIP), when this build includes it.
+fn odbpp() -> Option<Box<dyn InputFormat>> {
+    #[cfg(feature = "odbpp")]
+    return Some(Box::new(odbpp::Odbpp));
+    #[cfg(not(feature = "odbpp"))]
+    None
+}
+
 /// Every input format compiled into this build.
+fn ipc2581() -> Option<Box<dyn InputFormat>> {
+    #[cfg(feature = "ipc2581")]
+    return Some(Box::new(ipc2581::Ipc2581));
+    #[cfg(not(feature = "ipc2581"))]
+    None
+}
+
 pub fn formats() -> Vec<Box<dyn InputFormat>> {
-    [altium(), kicad(), tscircuit(), gerber_x2()]
-        .into_iter()
-        .flatten()
-        .collect()
+    [
+        altium(),
+        kicad(),
+        tscircuit(),
+        gerber_x2(),
+        eagle(),
+        ipc2581(),
+        odbpp(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// A file's extension as the formats see it, lower case: the last suffix, except for the
@@ -91,22 +126,38 @@ pub fn extension_of(path: &std::path::Path) -> Option<String> {
 }
 
 /// True when a file's first bytes are a ZIP archive's. A ZIP is read as a Gerber set (a ZIP of
-/// fab outputs), when this build reads Gerber.
+/// fab outputs) or an ODB++ job, when this build reads them.
 pub fn is_zip(head: &[u8]) -> bool {
-    #[cfg(feature = "gerber")]
+    #[cfg(any(feature = "gerber", feature = "odbpp"))]
     return zip::is_zip(head);
-    #[cfg(not(feature = "gerber"))]
+    #[cfg(not(any(feature = "gerber", feature = "odbpp")))]
     {
         let _ = head;
         false
     }
 }
 
+/// True for supported ZIP, gzip and ustar signatures, regardless of the file name.
+pub fn is_archive(head: &[u8]) -> bool {
+    #[cfg(any(feature = "gerber", feature = "odbpp"))]
+    return zip::is_zip(head) || tar::is_tar(head);
+    #[cfg(not(any(feature = "gerber", feature = "odbpp")))]
+    {
+        let _ = head;
+        false
+    }
+}
+
+/// How many bytes from the start of a file [`detect`] is given. Eagle boards put `<board>`
+/// after their settings and layer tables, 9 to 16 KiB in on our public test boards, so 4 KiB
+/// was too few to recognize them by their contents.
+pub const DETECT_HEAD_BYTES: usize = 64 * 1024;
+
 /// Picks the format for a file: the first that says [`Detection::Yes`], else the first that
 /// says [`Detection::MaybeByName`]. A ZIP goes to the Gerber reader, which says whether it holds
 /// a Gerber set.
 pub fn detect(head: &[u8], extension: Option<&str>) -> Option<Box<dyn InputFormat>> {
-    if is_zip(head) {
+    if is_archive(head) {
         return gerber_x2();
     }
     let mut by_name = None;
@@ -148,7 +199,10 @@ mod tests {
         feature = "altium",
         feature = "kicad",
         feature = "tscircuit",
-        feature = "gerber"
+        feature = "gerber",
+        feature = "eagle",
+        feature = "ipc2581",
+        feature = "odbpp"
     ))]
     #[test]
     fn both_formats_are_listed_and_picked_by_name() {
@@ -159,7 +213,10 @@ mod tests {
                 "altium_pcbdoc",
                 "kicad_pcb",
                 "tscircuit_circuit_json",
-                "gerber_x2"
+                "gerber_x2",
+                "eagle_brd",
+                "ipc2581",
+                "odbpp"
             ]
         );
         let picked = detect(b"not ole", Some("PcbDoc")).map(|f| f.id());
@@ -193,3 +250,11 @@ mod texture;
 
 #[cfg(all(test, feature = "tscircuit"))]
 mod mutation_tests;
+
+/// Reads an ODB++ job from in-memory ZIP, tar, or gzip-compressed tar bytes.
+/// Returns `Ok(None)` when no job is present. Uses the same bounded archive and
+/// job readers as folder-based conversion, without reading or writing files.
+#[cfg(feature = "odbpp")]
+pub fn read_odbpp_archive(bytes: &[u8]) -> Result<Option<board_model::ReadOutcome>, String> {
+    odb_job::read_archive(bytes)
+}

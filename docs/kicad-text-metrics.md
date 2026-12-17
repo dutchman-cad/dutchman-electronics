@@ -21,7 +21,7 @@ Text frame used below: origin = the text's `(at)` anchor, x along the text, y up
 
 - The text becomes ONE filled face: a rectangle (5 points, also when the text is rotated: it is a rotated rectangle) with the glyph shapes cut out as holes. Hole count = glyph count for H, HH, HHHH, |: True; hole area equals the plain ink area (ratio 1.000 within 0.2 %): True. So **the holes are the strokes themselves** (the stroked glyph outlines, same polygons as the plain text). For a letter with a counter (g), the hole is the glyph's outer outline, so the hole area is larger than the ink area (ratio [(1.0, 0.15, 2, 2, 1.196), (1.0, 0.3, 2, 2, 1.066), (2.0, 0.15, 2, 2, 1.543), (2.0, 0.3, 2, 2, 1.196), (1.0, 0.15, 2, 2, 1.196), (2.0, 0.15, 2, 2, 1.543), (1.0, 0.15, 2, 2, 1.189), (2.0, 0.15, 2, 2, 1.547), (1.0, 0.15, 2, 2, 1.193), (2.0, 0.15, 2, 2, 1.549)] for Hg, tuples of size, th, faces, holes, ratio) and the counter comes back as a separate small filled face.
 - **Margin of the box beyond the ink bbox** (all four sides): horizontal m = max(s/9, w/2), residual 0.0029 mm; vertical sides are on average 0.002 to 0.004 mm smaller (residual 0.0043). I.e. s/9 for thin strokes (th <= s/6.. so w/2 < s/9), w/2 once the stroke is thick (s=2, th=0.5 gives 0.25). Equivalently, beyond the stroke center-line extents: m + w/2.
-- The same margin on every side, independent of the text length, justify and rotation (box dims for H s=1, th=0.15: 0.9436 x 1.3694, i.e. ink 0.7214 x 1.15 + 2*0.1111 / 0.1097).
+- The same margin on every side, independent of the text length, justify, and rotation (box dims for H s=1, th=0.15: 0.9436 x 1.3694, i.e. ink 0.7214 x 1.15 + 2*0.1111 / 0.1097).
 
 ## Raw measurements: H sweep (center justify, rot 0), sizes x thickness
 
@@ -212,7 +212,7 @@ text frame; glyph x intervals are [xmin, xmax] of each glyph face; knockout box 
 
 ## Boards used
 
-We used our own CC0 test boards: `text-plain.kicad_pcb` and `text-knockout.kicad_pcb` (98 texts, 30 mm cells, id = cell index in `cells.json`: 80 F.SilkS texts H/HH/HHHH/Hg/| x s 1,2 x th 0.15,0.3 x left/center x rot 0,30; then bold, italic and B.SilkS-mirrored H/HH/Hg at s 1,2), `sweep/text-plain.kicad_pcb` and `sweep/text-knockout.kicad_pcb` (H and Hg, s 0.8,1,1.27,1.5,2,3 x th 0.1..0.5, center and left), the STEP exports next to them, `metrics.json` (raw numbers). We use the board header from our fixture k10-silkscreen.
+We used our own CC0 test boards: `text-plain.kicad_pcb` and `text-knockout.kicad_pcb` (98 texts, 30 mm cells, id = cell index in `cells.json`: 80 F.SilkS texts H/HH/HHHH/Hg/| x s 1,2 x th 0.15,0.3 x left/center x rot 0,30; then bold, italic, and B.SilkS-mirrored H/HH/Hg at s 1,2), `sweep/text-plain.kicad_pcb` and `sweep/text-knockout.kicad_pcb` (H and Hg, s 0.8,1,1.27,1.5,2,3 x th 0.1..0.5; center and left), the STEP exports next to them, `metrics.json` (raw numbers). We use the board header from our fixture k10-silkscreen.
 
 ## Renderer application and scope
 
@@ -360,7 +360,7 @@ width, not ink bounds; see [the layer measurements](kicad-layer-comparison.md).
 
 Our CC0 probe board `text-justify-probe` (written by `fixtures/kicad/text_justify_probe.py`;
 its README.txt lists every cell and KiCad's numbers) holds one centered "H" per cell, top,
-bottom or center justified, at sizes 1, 2 and 3 mm with pens 0.1, 0.15, 0.2, 0.25, 0.3, 0.4,
+bottom, or center justified, at sizes 1, 2, and 3 mm with pens 0.1, 0.15, 0.2, 0.25, 0.3, 0.4,
 0.5 and 0.6 mm, and two-line texts. We read the top and bottom of each cell's ink from KiCad
 10.0.8's STEP export. Every cell follows one box, in the text frame (Y up, s the size, th the
 file thickness):
@@ -391,16 +391,16 @@ mirroring unchanged. A board text (`gr_text`) is always drawn at its stored angl
 applies the half turn to footprint texts only.
 
 We found this from our own CC0 probe boards, exported with KiCad 10.0.8 and compared text by text
-with the reader's silkscreen: the text "L1" at 0, 45, 89, 90, 91, 135, 150, 180, 225, 269, 270, 271
+with the reader's silkscreen: the text "L1" at 0, 45, 89, 90, 91, 135, 150, 180, 225, 269, 270, 271,
 and 315 degrees, as board texts and footprint texts, top and bottom, mirrored and not, with left,
-right, top and bottom justification, in footprints turned and not, and in files saved with the
+right, top, and bottom justification, in footprints turned and not, and in files saved with the
 KiCad 9 and the KiCad 10 file versions. Every footprint text at 91 through 270 matched the reader's
 text turned a half turn about its anchor; every other text matched as stored. The test board
-`k10-text-upright` keeps the boundary cases (90, 91, 150, 270 and 271) and its README.txt lists
+`k10-text-upright` keeps the boundary cases (90, 91, 150, 270, and 271) and its README.txt lists
 what KiCad draws.
 
 Before this, every footprint Reference at 150 on a flipped footprint (k10-copper-shapes,
-k10-oval-drills, k10-footprint-zone and k10-mask-shapes) was drawn upside down, a third of a
+k10-oval-drills, k10-footprint-zone, and k10-mask-shapes) was drawn upside down, a third of a
 millimeter from KiCad's outline.
 
 ## Text frames and wrapping
@@ -430,7 +430,7 @@ drawing, including embedded TrueType's existing hinted advance rounding.
 At size 2 mm the stroke line pitch measured 3.21989 mm, and 4.82983 mm with
 `line_spacing 1.5`; we use the existing 1.61-height pitch multiplied by that
 spacing. Three wrapped lines center as a group, each independently justified.
-The fixture covers left, center and right justification and a footprint box.
+The fixture covers left, center, and right justification and a footprint box.
 Geometry and wrapping tests compare the result to explicit lines; full package
 boundary comparison remains required before claiming agreement for all glyphs,
 embedded fonts, mirrored boxes, and rotation angles.

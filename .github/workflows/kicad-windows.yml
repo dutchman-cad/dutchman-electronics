@@ -38,7 +38,7 @@ jobs:
       - name: Download and verify the exact official installer
         run: |
           if ($env:INSTALLER_SHA256 -notmatch '^[a-fA-F0-9]{64}$') {
-            throw 'We need the verified KiCad 10.0.4 SHA-256 input; see LANE-TESTS.'
+            throw 'We need the verified KiCad 10.0.4 SHA-256 input (installer_sha256).'
           }
           $url = [uri]$env:INSTALLER_URL
           if ($url.Scheme -ne 'https' -or $url.Host -ne 'downloads.kicad.org' -or

@@ -1,0 +1,22 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+An ODB++ export of our own CC0 test board crates/kicad-pcb/tests/boards/k10-empty-outline.kicad_pcb,
+whose numbers are in that board's README (docs/odbpp/fixtures.md lists the numbers each
+export must reproduce).
+
+Source:   ../../../kicad-pcb/tests/boards/k10-empty-outline.kicad_pcb
+Source SHA-256: ae1dc33535ae48986f886e0c6c0330dbd055479dd4055c5d7da603530497a9b6
+Output:   k10-empty-outline/ (58 files, 5410 bytes, not counting fonts/standard)
+Output tree SHA-256: a27adba6d5c855fa3b0697c4b2bcd38b3c57c14d7bae12c18b49e74e79d6d93e
+          (over each file's path, a zero byte, its bytes and a zero byte, in sorted path order)
+
+Program:  KiCad 10.0.8 (kicad-cli version reports 10.0.8), used as a program only.
+Command:  kicad-cli pcb export odb --precision 6 --units mm --compression none -o k10-empty-outline k10-empty-outline.kicad_pcb
+Help:     the help text of that command is in README.txt in this folder.
+
+Written:  misc/info gives ODB_VERSION_MAJOR=8, ODB_VERSION_MINOR=1, UNITS=MM, SAVE_APP=KiCad EDA 10.0.8,
+          and the write time; no paths, people or computer names appear in the export.
+Left out: fonts/standard, a 26058-byte stroke font table KiCad writes into every export
+          (identical in all of ours, SHA-256
+          6fa3c08f36eaddcec025cb1215857a9b187caa205a47438fb8d12b8366148bb7). We do not commit it;
+          the reader must not need it.

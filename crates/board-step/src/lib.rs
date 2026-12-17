@@ -12,12 +12,20 @@
 use std::f64::consts::PI;
 use std::fmt::Write as _;
 
+use rstar::{
+    primitives::{GeomWithData, Rectangle},
+    RTree, AABB,
+};
+
 use board_model::{Board, Contour, CopperItem, Hole, Note, Point, Segment, Severity, Side};
 
 /// Two points closer than this (mm) are the same point.
 pub const TOLERANCE: f64 = 1e-6;
 /// The thickness used when the board file does not say, in mm (a common FR-4 board).
 pub const DEFAULT_THICKNESS: f64 = 1.6;
+/// The largest coordinate, radius or height (mm) the writer accepts: beyond it, lengths overflow
+/// when squared and the file would hold numbers that are not finite.
+const MAX_COORDINATE: f64 = 1e12;
 /// The most segments one contour may have.
 const MAX_SEGMENTS: usize = 200_000;
 /// The most drilled holes a board may have.
@@ -176,7 +184,7 @@ enum Kind2 {
 }
 
 fn finite(p: Point) -> bool {
-    p.x.is_finite() && p.y.is_finite()
+    p.x.abs() <= MAX_COORDINATE && p.y.abs() <= MAX_COORDINATE
 }
 
 fn distance(a: Point, b: Point) -> f64 {
@@ -415,7 +423,7 @@ fn contour_edges(contour: &Contour) -> Result<Vec<Edge2>, String> {
                 end_deg,
                 clockwise,
             } => {
-                if !finite(center) || !radius.is_finite() || radius <= TOLERANCE {
+                if !finite(center) || !(radius > TOLERANCE && radius <= MAX_COORDINATE) {
                     return Err("an arc has an unusable center or radius".into());
                 }
                 if !start_deg.is_finite() || !end_deg.is_finite() {
@@ -745,7 +753,7 @@ const MIN_UNION_ARC: f64 = 0.1;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Relation {
     Clear,
-    /// Touching at a single point: we retain separate loops at the pinched boundary.
+    /// Touching at a single point: separate these loops before writing the substrate.
     Touching,
     Overlapping,
 }
@@ -851,24 +859,20 @@ fn merge_overlapping(kept: Vec<Drill>, notes: &mut Vec<Note>) -> Vec<Cut> {
         }
         i
     }
+    let mut index: RTree<DrillEntry> = RTree::new();
     for (i, a) in kept.iter().enumerate() {
-        for (j, b) in kept
-            .iter()
-            .enumerate()
-            .skip(i.saturating_add(1))
-            .take(MAX_MERGED_HOLES)
-        {
-            if b.at.x - b.radius > a.at.x + a.radius + TOLERANCE {
-                // Later holes start further right still, so none can reach this one.
-                break;
-            }
-            if relation(*a, *b) == Relation::Overlapping {
-                let (ra, rb) = (root(&mut parent, i), root(&mut parent, j));
-                if let Some(slot) = parent.get_mut(rb.max(ra)) {
-                    *slot = rb.min(ra);
+        for entry in index.locate_in_envelope_intersecting(&drill_box(*a)) {
+            let j = entry.data;
+            if let Some(b) = kept.get(j) {
+                if relation(*a, *b) == Relation::Overlapping {
+                    let (ra, rb) = (root(&mut parent, i), root(&mut parent, j));
+                    if let Some(slot) = parent.get_mut(rb.max(ra)) {
+                        *slot = rb.min(ra);
+                    }
                 }
             }
         }
+        index.insert(GeomWithData::new(Rectangle::from_aabb(drill_box(*a)), i));
     }
     let mut groups: Vec<Vec<Drill>> = Vec::new();
     let mut slot_of: Vec<Option<usize>> = vec![None; n];
@@ -1273,9 +1277,24 @@ struct Pocket {
     from_top: bool,
 }
 
+// Bound exact comparisons independently of the merged-opening complexity limit.
+// Even 5,000 mutually intersecting boxes cannot reach this per-hole limit.
+const MAX_HOLE_NEIGHBORS: usize = 8192;
+
+/// A drill's box in the spatial index, with its place in the kept list. The index stores
+/// rectangles: an `AABB` is only the envelope it is searched by.
+type DrillEntry = GeomWithData<Rectangle<[f64; 2]>, usize>;
+
+fn drill_box(hole: Drill) -> AABB<[f64; 2]> {
+    let radius = hole.radius + TOLERANCE;
+    AABB::from_corners(
+        [hole.at.x - radius, hole.at.y - radius],
+        [hole.at.x + radius, hole.at.y + radius],
+    )
+}
+
 fn profile(board: &Board, thickness: f64, notes: &mut Vec<Note>) -> Result<Profile, StepError> {
-    // The X-neighbor policy already bounds this slice to at most 64 comparisons.
-    // We scan this bounded slice instead of maintaining a second index.
+    // The spatial query bounds this slice to intersecting drill boxes.
     profile_with_filter(board, thickness, notes, |hole, neighbors| {
         let mut touching = false;
         let mut mixed = false;
@@ -1370,15 +1389,22 @@ fn profile_with_filter(
     // different kinds are reported as dropped.
     let mut holes = drills(board, thickness, notes)?;
     holes.sort_by(|a, b| (a.at.x - a.radius).total_cmp(&(b.at.x - b.radius)));
-    let widest = holes.iter().map(|h| 2.0 * h.radius).fold(0.0, f64::max);
+    let mut index: RTree<DrillEntry> = RTree::new();
     let mut kept: Vec<Drill> = Vec::new();
     let (mut at_edge, mut in_cutout, mut touching, mut mixed) = (0usize, 0usize, 0usize, 0usize);
     let mut crowded = 0usize;
     let mut edge_holes = Vec::new();
-    for hole in holes {
-        let left = hole.at.x - hole.radius;
-        let start = kept.partition_point(|k| k.at.x - k.radius < left - widest - TOLERANCE);
-        let neighbors = kept.get(start..).unwrap_or_default();
+    for mut hole in holes {
+        let mut candidates: Vec<usize> = index
+            .locate_in_envelope_intersecting(&drill_box(hole))
+            .take(MAX_HOLE_NEIGHBORS.saturating_add(1))
+            .map(|entry: &DrillEntry| entry.data)
+            .collect();
+        candidates.sort_unstable();
+        let neighbors: Vec<Drill> = candidates
+            .iter()
+            .filter_map(|&i| kept.get(i).copied())
+            .collect();
         let clear_of_edge = (inside(&outer_poly, hole.at)
             && outer
                 .iter()
@@ -1389,7 +1415,7 @@ fn profile_with_filter(
                 .iter()
                 .zip(&openings)
                 .all(|(poly, edges)| clear_of_opening(hole, poly, edges))
-                && neighbors.len() <= MAX_MERGED_HOLES
+                && neighbors.len() <= MAX_HOLE_NEIGHBORS
                 && neighbors
                     .iter()
                     .all(|h| relation(*h, hole) == Relation::Clear);
@@ -1438,20 +1464,48 @@ fn profile_with_filter(
             in_cutout = in_cutout.saturating_add(1);
             continue;
         }
-        // Kept holes are sorted by their left edge, and none is wider than `widest`, so only
-        // those whose left edge is within `widest` of this one can reach it.
-        if neighbors.len() > MAX_MERGED_HOLES {
+        if neighbors.len() > MAX_HOLE_NEIGHBORS {
             crowded = crowded.saturating_add(1);
             continue;
         }
-        let (meets_edge_on, meets_other_kind) = meets_kept(hole, neighbors);
+        let (meets_edge_on, meets_other_kind) = meets_kept(hole, &neighbors);
         if meets_edge_on {
             touching = touching.saturating_add(1);
+            // Leave a finite web instead of a singular cap with intersecting inner loops.
+            // Shrink only the later drill, preserving its center and rotation. Bound the
+            // correction for very small holes, and retain the corrected dimensions for plating.
+            let width = hole.shape.map_or(2.0 * hole.radius, |h| h.width());
+            let inset = 0.0001_f64.min(width / 4.0);
+            hole.shape = hole.shape.map(|shape| match shape {
+                Hole::Square { side, rotation_deg } => Hole::Square {
+                    side: side - 2.0 * inset,
+                    rotation_deg,
+                },
+                Hole::Slot {
+                    width,
+                    length,
+                    rotation_deg,
+                } => Hole::Slot {
+                    width: width - 2.0 * inset,
+                    length: length - 2.0 * inset,
+                    rotation_deg,
+                },
+                Hole::Round { diameter } => Hole::Round {
+                    diameter: diameter - 2.0 * inset,
+                },
+            });
+            hole.radius = hole
+                .shape
+                .map_or(hole.radius - inset, |h| h.bounding_diameter() / 2.0);
         }
         if meets_other_kind {
             mixed = mixed.saturating_add(1);
             continue;
         }
+        index.insert(GeomWithData::new(
+            Rectangle::from_aabb(drill_box(hole)),
+            kept.len(),
+        ));
         kept.push(hole);
     }
     for (count, why) in [
@@ -1473,7 +1527,7 @@ fn profile_with_filter(
     if touching > 0 {
         notes.push(Note {
             severity: Severity::Warning,
-            message: format!("{touching} drilled hole(s) meet another at a point; we keep exact separate boundary loops at the pinched contact"),
+            message: format!("{touching} drilled hole(s) meet another at a point; we inset the later hole wall by up to 0.0001 mm to keep separate manifold boundaries"),
         });
     }
     let cuts = merge_overlapping(kept, notes);
@@ -2007,7 +2061,7 @@ fn solid(
 pub fn write(board: &Board, name: &str) -> Result<BoardStep, StepError> {
     let mut notes = Vec::new();
     let thickness = match board.stack.as_ref().map(|s| s.body_top).or(board.thickness) {
-        Some(t) if t.is_finite() && t > TOLERANCE => t,
+        Some(t) if t.is_finite() && t > TOLERANCE && t <= MAX_COORDINATE => t,
         Some(_) => {
             return Err(StepError::Outline(
                 "the board thickness is not usable".into(),
@@ -2079,7 +2133,7 @@ pub fn write(board: &Board, name: &str) -> Result<BoardStep, StepError> {
 /// extruded from `z0` up to `z1`. Used for components' extruded 3D bodies. `name` becomes the
 /// product name.
 pub fn prism(outline: &Contour, z0: f64, z1: f64, name: &str) -> Result<BoardStep, StepError> {
-    if !(z0.is_finite() && z1.is_finite() && z1 - z0 > TOLERANCE) {
+    if !(z0.abs() <= MAX_COORDINATE && z1.abs() <= MAX_COORDINATE && z1 - z0 > TOLERANCE) {
         return Err(StepError::Outline(format!(
             "a prism needs its top above its bottom (from {z0} to {z1})"
         )));
@@ -2131,7 +2185,8 @@ pub struct Tube {
     pub at: Point,
     /// The drill radius, in mm: the tube's outside, where the copper meets the substrate.
     pub outer_radius: f64,
-    /// The radius left open in the middle, in mm; above 0 and below `outer_radius`.
+    /// The radius left open in the middle, in mm, below `outer_radius`.
+    /// Zero makes a solid cylinder; otherwise it must exceed the geometry tolerance.
     pub inner_radius: f64,
     /// The heights `(low, high)` the tube covers, for a blind or buried hole; `None` for the
     /// whole `z0` to `z1` range given to [`tubes`].
@@ -2161,6 +2216,9 @@ pub struct UnionTube {
 /// A tube's outside and inside walls, both counter-clockwise: two circles for a round hole, the
 /// outline of a square or slot and the same moved in by the lining's thickness for one of those.
 fn tube_walls(t: &Tube) -> Result<(Vec<Edge2>, Vec<Edge2>), StepError> {
+    if t.inner_radius == 0.0 {
+        return Ok((circle_edges(t.at, t.outer_radius), Vec::new()));
+    }
     let Some(shape) = t.shape else {
         return Ok((
             circle_edges(t.at, t.outer_radius),
@@ -2219,7 +2277,7 @@ pub fn tubes_unions_and_edges(
     z1: f64,
     name: &str,
 ) -> Result<BoardStep, StepError> {
-    if !(z0.is_finite() && z1.is_finite() && z1 - z0 > TOLERANCE) {
+    if !(z0.abs() <= MAX_COORDINATE && z1.abs() <= MAX_COORDINATE && z1 - z0 > TOLERANCE) {
         return Err(StepError::Size(format!(
             "tubes need their top above their bottom (from {z0} to {z1})"
         )));
@@ -2251,8 +2309,9 @@ pub fn tubes_unions_and_edges(
     for t in list {
         let usable = finite(t.at)
             && t.outer_radius.is_finite()
+            && (t.inner_radius != 0.0 || t.shape.is_none())
             && t.inner_radius.is_finite()
-            && t.inner_radius > TOLERANCE
+            && (t.inner_radius == 0.0 || t.inner_radius > TOLERANCE)
             && t.inner_radius < t.outer_radius - TOLERANCE
             && (t.at.x + t.outer_radius).is_finite()
             && (t.at.x - t.outer_radius).is_finite()
@@ -2260,13 +2319,13 @@ pub fn tubes_unions_and_edges(
             && (t.at.y - t.outer_radius).is_finite();
         if !usable {
             return Err(StepError::Size(format!(
-                "a tube at ({}, {}) has radii {} and {}; the inner radius must be above 0 and \
+                "a tube at ({}, {}) has radii {} and {}; the inner radius must be zero or above the tolerance and \
                  below the outer radius",
                 t.at.x, t.at.y, t.inner_radius, t.outer_radius
             )));
         }
         if let Some((lo, hi)) = t.span {
-            if !(lo.is_finite() && hi.is_finite() && hi - lo > TOLERANCE) {
+            if !(lo.abs() <= MAX_COORDINATE && hi.abs() <= MAX_COORDINATE && hi - lo > TOLERANCE) {
                 return Err(StepError::Size(format!(
                     "a tube at ({}, {}) spans {lo} to {hi}; its top must be above its bottom",
                     t.at.x, t.at.y
@@ -2279,7 +2338,11 @@ pub fn tubes_unions_and_edges(
         breps.push(body(
             &mut w,
             outer,
-            vec![inner],
+            if t.inner_radius == 0.0 {
+                Vec::new()
+            } else {
+                vec![inner]
+            },
             Vec::new(),
             z,
             name,
@@ -2299,7 +2362,7 @@ pub fn tubes_unions_and_edges(
             return Err(StepError::Size("a merged tube has unusable numbers".into()));
         }
         if let Some((lo, hi)) = u.span {
-            if !(lo.is_finite() && hi.is_finite() && hi - lo > TOLERANCE) {
+            if !(lo.abs() <= MAX_COORDINATE && hi.abs() <= MAX_COORDINATE && hi - lo > TOLERANCE) {
                 return Err(StepError::Size(format!(
                     "a merged tube spans {lo} to {hi}; its top must be above its bottom"
                 )));
@@ -2385,8 +2448,8 @@ pub const MAX_SPHERE_RADIUS: f64 = 1.0e6;
 /// Writes a ball as a STEP file: one `MANIFOLD_SOLID_BREP` centered on the origin, bounded by
 /// an exact `SPHERICAL_SURFACE` of the given `radius` (mm). It is a closed shell of two
 /// hemispherical faces (north and south, about the Z axis) that share the equator, which is
-/// two half circles, so no face wraps round the sphere and no seam or degenerate pole edge is
-/// needed: 2 vertices, 2 edges and 2 faces. `name` becomes the product name. An error when
+/// two half circles. A receiving kernel may add parameter-space seams to each hemisphere;
+/// the shared equator already closes the geometric shell: 2 vertices, 2 edges and 2 faces. `name` becomes the product name. An error when
 /// the radius is not a finite number above [`TOLERANCE`] and at most [`MAX_SPHERE_RADIUS`].
 pub fn sphere(radius: f64, name: &str) -> Result<BoardStep, StepError> {
     if !(radius.is_finite() && radius > TOLERANCE && radius <= MAX_SPHERE_RADIUS) {
@@ -2522,7 +2585,10 @@ pub fn solids(list: &[Solid], name: &str, description: &str) -> Result<BoardStep
 
 /// Adds one extruded [`Solid`] to `w` and returns the id of its `MANIFOLD_SOLID_BREP`.
 fn extrusion(w: &mut Writer, s: &Solid, name: &str, stats: &mut Stats) -> Result<usize, StepError> {
-    if !(s.from.is_finite() && s.to.is_finite() && s.to - s.from > TOLERANCE) {
+    if !(s.from.abs() <= MAX_COORDINATE
+        && s.to.abs() <= MAX_COORDINATE
+        && s.to - s.from > TOLERANCE)
+    {
         return Err(StepError::Outline(format!(
             "a solid needs its end above its start (from {} to {})",
             s.from, s.to
