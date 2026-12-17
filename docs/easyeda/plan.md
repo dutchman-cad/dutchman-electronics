@@ -2,7 +2,8 @@
 
 We add `easyeda` beside the other reader crates. It depends only on `board-model`, reads a
 file's bytes (never a filesystem or a network), and returns a `ReadOutcome` with a `Note` for
-everything it skips. Step 1 is written; this page is the plan for the rest.
+everything it skips. Step 1 (outline) and the copper step below (tracks, pads, and vias) are
+written; this page is the plan for the rest.
 
 Every claim below comes from the three openly licensed boards in
 `crates/easyeda/tests/boards` and the Gerber files their makers published with them, as
@@ -44,8 +45,15 @@ KiCad wrote, also has a `head.importedFrom`). Editor versions seen: 6.4.25, 6.4.
 
   A `LIB` holds a whole part: its own header, then its pads, tracks, and text, separated by
   `#@$`. Layouts are measured one kind at a time in the steps below; step 1 reads three:
-  `TRACK~width~layer~net~x y x y …~id~locked`, `ARC~width~layer~net~M x y A r r 0 large sweep
+  `TRACK~width~layer~net~x y x y …~id~locked` (layer 1 is top copper and 2 is bottom copper), `ARC~width~layer~net~M x y A r r 0 large sweep
   x y~helper~id~locked`, and `CIRCLE~cx~cy~r~width~layer~id~locked`.
+- **Copper.** `VIA~x~y~diameter~net~holeRadius~id~locked`; `PAD~shape~x~y~width~height~layer~net~
+  number~holeRadius~points~rotation~id~holeLength~holePoints~plated~…`, with `shape` `RECT`,
+  `ELLIPSE`, or `OVAL`, `layer` 1, 2, or 11 (through, copper on both), and `plated` `Y` or `yes`.
+  Width and height are taken before the rotation turns the pad (a `RECT` of 2.227 x 2.126 units
+  turned 90 degrees is a 0.540 x 0.566 mm region in the Bourns Gerber). The hole of a pad and
+  a via is a radius. A `LIB` part lists its own pads and tracks after `#@$`, already in board
+  coordinates. Every size above is in units of 0.254 mm.
 - **Units.** One file unit is 0.254 mm (10 mil). Measured: the Bourns outline is 38 x 102
   units, and its own Gerber outline is 9.65199 x 25.90799 mm; the SCSI outline is 301.62 units
   long and its Gerber outline 76.61148 mm; the hitbox corner arcs have radius 29.5275 units,
@@ -96,17 +104,26 @@ makers' Gerber exports (0.001 mm), and each says in a note what it still drops.
 1. **Outline and thickness (done).** Lines, arcs, and circles on the outline layer, chained into
    closed contours; the biggest is the outer one, the rest are cutouts. Gaps up to 0.05 mm
    between pieces (the scsi board has some) are closed with a line and noted. No thickness.
-2. **Layers and stack.** The 12 layer ids as the model's layers; two copper layers; check
-   the layer list of a board with inner layers. Evidence: layer rows of each board and each
-   Gerber export's file set.
-3. **Plated and unplated holes.** `HOLE` and the holes of `PAD` and `VIA`, measured against
-   each Gerber drill file (the Bourns via hole field is a radius: 0.591 units against a
-   0.301 mm drill tool).
-4. **Tracks and vias as copper.** `TRACK` on copper layers, `VIA`, and the width and net
-   fields, against the Gerber copper layers.
-5. **Parts and pads.** `LIB` (header, pads, local shapes), `PAD` shapes, rotation, and
-   bottom-side placement, against each project's pick-and-place CSV where it published one
-   (the Bourns export has one).
+2. **Layers and stack (two outer layers done).** The board gets two copper layers, named as the
+   file names them (`TopLayer`, `BottomLayer`, ids 1 and 2). Still to do: the other layer ids as
+   model layers, and a board with inner layers (the layer lists of all three boards name Inner1 to
+   Inner32, hidden, and none of the boards uses one).
+3. **Plated and unplated holes (pad and via holes done).** The hole of a `PAD` and of a `VIA` is
+   read, measured against each Gerber drill file: a hole field is a radius (0.591 units is the
+   0.301 mm tool; 1.575 units is the 0.801 mm tool). `HOLE` (a mounting hole) is still counted in
+   a note, and so is a pad hole drawn as a slot. Evidence needed: a board with an unplated pad
+   hole and one with a slot.
+4. **Tracks and vias as copper (done).** `TRACK` on layers 1 and 2 and `VIA`, with width and net,
+   against the Gerber copper layers: all 239 track pieces of the SCSI board and all 97 of the
+   Bourns board are draws in their Gerber files, and every via is a flash and a drill hole.
+   A via is read as a through via on both layers; the boards show no blind or buried one.
+5. **Parts and pads (pads done).** `PAD` is read, at the top level and inside a `LIB` part, as
+   `RECT`, `OVAL`, or a round `ELLIPSE`, with size, hole, plating, and net. The pad's file size is
+   taken before its rotation; the SCSI and Bourns pads match their Gerber flashes and regions at
+   0.001 mm. Still to do: the part itself (designator, header, bottom-side placement against the
+   Bourns pick-and-place CSV), `POLYGON` pads, an `ELLIPSE` that is not round, and a pad at an
+   angle that is not a multiple of 90 degrees (the direction of the turn is not measured, so such
+   a pad is counted in a note and not read).
 6. **Copper areas and solid regions.** `COPPERAREA` and its fill paths, `SOLIDREGION`.
 7. **Silkscreen and text.** `TEXT`, the stroke paths a `TEXT` carries, and `SVGNODE`.
 8. **Mask and paste.** Openings and expansion, from the `PAD` fields and the preference
@@ -117,6 +134,8 @@ makers' Gerber exports (0.001 mm), and each says in a note what it still drops.
 
 ## Evidence still needed
 
-Boards under an accepted license with a slot or square hole, a bottom-side part, inner
-copper layers, a cutout drawn on the outline layer, and a rotated part. Each is to be added
-with its attribution before the step that needs it.
+Boards under an accepted license with a slot or square hole, an unplated pad hole, a
+bottom-side part with a Gerber export (the one board with bottom pads, `hitbox-controller`,
+has none published), inner copper layers, a cutout drawn on the outline layer, and a part or
+pad turned by an angle that is not a multiple of 90 degrees. Each is to be added with its
+attribution before the step that needs it.

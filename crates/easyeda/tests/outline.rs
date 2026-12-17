@@ -197,11 +197,13 @@ fn no_board_states_a_thickness_and_the_reader_says_so() {
 
 #[test]
 fn everything_but_the_outline_is_counted_in_a_note() {
-    // bourns-rc-filter.json holds 34 TRACK (one is the outline), 36 VIA and 25 LIB shapes.
+    // bourns-rc-filter.json holds 2 COPPERAREA and 25 LIB shapes that are not read; its tracks
+    // and vias are copper, which is read.
     let out = EasyEda.read(&board_bytes("bourns-rc-filter")).unwrap();
-    for text in ["33 TRACK", "36 VIA", "25 LIB"] {
+    for text in ["2 COPPERAREA", "25 LIB"] {
         assert!(has_note(&out.notes, Severity::Dropped, text), "{text}");
     }
+    assert!(!out.notes.iter().any(|n| n.message.contains(" VIA")));
 }
 
 #[test]

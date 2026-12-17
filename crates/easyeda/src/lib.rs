@@ -1,8 +1,9 @@
 //! Reads an EasyEDA Standard board (a `.json` file whose `head.docType` is `"3"`) into the
 //! neutral board model.
 //!
-//! What is read so far (step 1 of `docs/easyeda/plan.md`): the board outline, from the lines,
-//! arcs and circles on the file's board outline layer. Everything else in the file is counted in
+//! What is read so far (steps 1 and 2 of `docs/easyeda/plan.md`): the board outline, from the
+//! lines, arcs and circles on the file's board outline layer, and the copper on the two outer
+//! layers: tracks, pads, and vias (`copper.rs`). Everything else in the file is counted in
 //! a note, never dropped silently. The file states no board thickness, so [`Board::thickness`]
 //! stays `None` and a note says so.
 //!
@@ -13,9 +14,13 @@
 //! Units: a coordinate is 0.254 mm (10 mil). The origin is the point `head.x`, `head.y`, and Y
 //! points down in the file; the model has Y up.
 
+mod copper;
 mod outline;
 
-use board_model::{Board, Detection, InputFormat, Note, Outline, ReadError, ReadOutcome, Severity};
+use board_model::{
+    Board, Detection, InputFormat, Layer, LayerKind, Note, Outline, ReadError, ReadOutcome,
+    Severity, Side,
+};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -97,6 +102,30 @@ fn outline_layer(doc: &Map<String, Value>) -> String {
         .unwrap_or_else(|| DEFAULT_OUTLINE_LAYER.to_string())
 }
 
+/// The copper layer with the file's id, named as the file names it.
+fn copper_layer(doc: &Map<String, Value>, id: &str, default: &str, side: Side) -> Layer {
+    let name = doc
+        .get("layers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .find_map(|layer| {
+            let mut fields = layer.split('~');
+            (fields.next()? == id).then(|| fields.next().map(str::to_string))?
+        })
+        .unwrap_or_else(|| default.to_string());
+    Layer {
+        name,
+        kind: LayerKind::Copper,
+        side: Some(side),
+        position: None,
+        purpose: None,
+        pair: None,
+        counts: None,
+    }
+}
+
 fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     board_model::input_limits::check_json(bytes)?;
     let value: Value = serde_json::from_slice(bytes)
@@ -129,7 +158,16 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         .ok_or_else(|| ReadError::Invalid("no shape list".into()))?;
 
     let layer = outline_layer(doc);
-    let found = outline::collect(shapes, &layer, outline::Frame { ox, oy })?;
+    let frame = outline::Frame { ox, oy };
+    let mut found = outline::collect(shapes, &layer, frame)?;
+    let copper = copper::read(shapes, frame)?;
+    // What the copper reader handled is no longer unread.
+    for (kind, handled) in &copper.handled {
+        if let Some(n) = found.skipped.get_mut(kind) {
+            *n = n.saturating_sub(*handled);
+        }
+    }
+    found.skipped.retain(|_, n| *n > 0);
     let mut notes = Vec::new();
     let built = outline::build(found.pieces, found.circles, &mut notes)?;
 
@@ -155,11 +193,12 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         notes.push(Note {
             severity: Severity::Dropped,
             message: format!(
-                "not read yet (only the board outline is): {}",
+                "not read yet (only the board outline and the copper tracks, pads, and vias are): {}",
                 counts(&found.skipped)
             ),
         });
     }
+    notes.extend(copper.notes());
     notes.push(Note {
         severity: Severity::Info,
         message: "the file states no board thickness".into(),
@@ -167,6 +206,11 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
 
     let board = Board {
         thickness: None,
+        layers: vec![
+            copper_layer(doc, "1", "TopLayer", Side::Top),
+            copper_layer(doc, "2", "BottomLayer", Side::Bottom),
+        ],
+        copper: copper.items,
         outline: Outline {
             outer: built.outer,
             cutouts: built.cutouts,
