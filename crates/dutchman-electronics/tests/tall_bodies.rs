@@ -100,7 +100,14 @@ fn read(reference: &str, pads: &[Pad]) -> (Option<[([f64; 3], [f64; 3]); 2]>, Ve
             .iter()
             .find(|p| p["name"] == name && p["model_source"] == "standard")?;
         let id = part["model"].as_str().unwrap();
-        let (_, _, bytes) = package.models.iter().find(|m| m.0 == id).unwrap();
+        let model = package.manifest["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == id)
+            .unwrap();
+        let file = model["file"].as_str().unwrap();
+        let (_, bytes) = package.files.iter().find(|(name, _)| name == file).unwrap();
         Some(extent(std::str::from_utf8(bytes).unwrap()))
     };
     let body = extent_of(reference);
