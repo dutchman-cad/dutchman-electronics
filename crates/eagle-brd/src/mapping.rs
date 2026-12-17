@@ -100,7 +100,7 @@ pub(super) fn apply(out: &mut ReadOutcome, original: &[Layer]) -> Result<(), Rea
         note(
             &mut out.notes,
             Severity::Dropped,
-            format!("{omitted} mapped artwork objects omitted by layer role"),
+            format!("{dropped} mapped artwork objects omitted by layer role"),
         );
     }
     Ok(())
