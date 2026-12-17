@@ -1371,3 +1371,26 @@ fn a_crlf_line_break_in_silkscreen_text_is_the_same_as_an_lf_one() {
     assert_eq!(silk_text_lines("AB\r\nCD"), lf);
     assert_eq!(silk_text_lines("AB\\nCD"), lf);
 }
+
+#[test]
+fn keepouts_are_counted_by_layer() {
+    // The model has no place for a keepout; each is counted with the layers it covers.
+    let json = br#"[
+        {"type":"pcb_board","width":10,"height":10,"center":{"x":0,"y":0},"num_layers":2},
+        {"type":"pcb_keepout","shape":"rect","center":{"x":1,"y":1},"width":2,"height":1,"layers":["top"]},
+        {"type":"pcb_keepout","shape":"circle","center":{"x":-1,"y":-1},"radius":1,"layers":["top"]},
+        {"type":"pcb_keepout","shape":"rect","center":{"x":2,"y":2},"width":1,"height":1,"layers":["top","bottom"]}
+    ]"#;
+    let o = CircuitJson.read(json).unwrap();
+    assert!(
+        has_note(&o, "2 pcb_keepout elements on top ("),
+        "{:?}",
+        o.notes
+    );
+    assert!(
+        has_note(&o, "1 pcb_keepout elements on top, bottom ("),
+        "{:?}",
+        o.notes
+    );
+    assert!(o.board.copper.is_empty());
+}

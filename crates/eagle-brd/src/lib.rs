@@ -96,6 +96,21 @@ fn length(s: &str) -> Result<f64, ReadError> {
         Err(invalid("unsupported stack length unit"))
     }
 }
+
+/// What an Eagle keepout or restrict layer forbids, by layer number: 39 and 40 are the top and
+/// bottom component keepouts, 41 and 42 the top and bottom route restricts, 43 the via restrict.
+/// The neutral model has no place for a keepout, so the reader counts these in a note.
+fn restrict_meaning(layer: &str) -> Option<&'static str> {
+    match layer {
+        "39" => Some("tKeepout: keepout, no components on the top"),
+        "40" => Some("bKeepout: keepout, no components on the bottom"),
+        "41" => Some("tRestrict: restrict, no routing on the top"),
+        "42" => Some("bRestrict: restrict, no routing on the bottom"),
+        "43" => Some("vRestrict: restrict, no vias"),
+        _ => None,
+    }
+}
+
 /// A Dimension-layer `<circle>`: center and radius, when its radius is positive and its
 /// width is zero or more.
 /// The name a library goes by: its `name`, and its `urn` when it has one. One board can hold
@@ -441,7 +456,10 @@ fn read_with_map(
                 if !used && found && !container {
                     let kind = a
                         .get("layer")
-                        .map(|layer| format!("{name} on layer {layer}"))
+                        .map(|layer| match restrict_meaning(layer) {
+                            Some(what) => format!("{name} on layer {layer} ({what})"),
+                            None => format!("{name} on layer {layer}"),
+                        })
                         .unwrap_or_else(|| name.clone());
                     *dropped.entry(kind).or_default() += 1;
                 }

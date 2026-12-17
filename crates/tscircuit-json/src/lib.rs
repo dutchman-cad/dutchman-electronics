@@ -900,6 +900,24 @@ impl Reader {
                         self.skip("more errors tscircuit reported");
                     }
                 }
+                "pcb_keepout" => {
+                    // The model has no place for a keepout; count it by the layers it covers.
+                    let layers = e
+                        .get("layers")
+                        .and_then(Value::as_array)
+                        .map(|l| {
+                            l.iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .filter(|l| !l.is_empty())
+                        .unwrap_or_else(|| "no layer listed".into());
+                    self.skip(&format!(
+                        "pcb_keepout elements on {layers} (a keepout forbids routing and \
+                         placement; the board model has no place for it)"
+                    ));
+                }
                 k if k.starts_with("pcb_") => self.skip(&format!("{k} elements (not read yet)")),
                 k if k == "cad_component"
                     || k.starts_with("source_")
