@@ -1851,6 +1851,7 @@ fn dense_grid_cuts_all_3000_vias() {
             tented: [None, None],
             mask_expansion: [None, None],
             layers: None,
+            protection: Default::default(),
         })
         .collect();
     let b = board(rect(0.0, 0.0, 61.0, 51.0), vec![], copper);
