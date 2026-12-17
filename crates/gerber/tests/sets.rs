@@ -103,7 +103,7 @@ fn kicad_all_features_reads_with_its_job_file() {
         "{:#?}",
         out.notes
     );
-    assert!(has_note(&out, Severity::Info, "not read (paste"));
+    assert!(has_note(&out, Severity::Info, "omitted (paste"));
     assert_eq!(copper_layers(&out), 4);
     assert_eq!(out.board.layers[1].name, "In1.Cu");
     assert_eq!(out.board.layers[2].name, "In2.Cu");
@@ -443,12 +443,12 @@ fn kicad_component_layers_place_every_part() {
     assert!(has_note(
         &out,
         Severity::Info,
-        ".CLbN on 7 part(s) was not read"
+        ".CLbN on 7 part(s) was omitted"
     ));
     assert!(has_note(
         &out,
         Severity::Info,
-        ".CMnt on 7 part(s) was not read"
+        ".CMnt on 7 part(s) was omitted"
     ));
     // The SMD pads of the parts (`.P` on F.Cu and B.Cu) are theirs: R1's and R3's on L1
     // (index 0) and R2's on L4 (index 3). U1 has 8 SMD pads and a through-hole pad 9, so all
@@ -584,7 +584,7 @@ fn heights_and_odd_attributes() {
     assert!(has_note(
         &out,
         Severity::Info,
-        ".CMfr on 1 part(s) was not read"
+        ".CMfr on 1 part(s) was omitted"
     ));
     assert!(has_note(
         &out,
@@ -619,7 +619,7 @@ fn a_part_without_a_designator_is_left_out_and_twins_are_named() {
     assert!(has_note(
         &out,
         Severity::Warning,
-        "1 ComponentMain flash(es) without a .C (reference designator) were left out: \
+        "1 ComponentMain flash(es) without a .C (reference designator) were omitted: \
          k10-all-features-top-pos.gbr at (115.0000, -128.0000)"
     ));
     assert!(has_note(
@@ -654,7 +654,7 @@ fn hostile_component_layers_are_not_a_panic() {
     assert!(has_note(
         &out,
         Severity::Warning,
-        "ComponentMain flash(es) were left out"
+        "ComponentMain flash(es) were omitted"
     ));
 }
 
@@ -788,7 +788,7 @@ fn many_unread_attribute_names_are_counted_in_one_note() {
     let named = out
         .notes
         .iter()
-        .filter(|n| n.message.contains("part(s) was not read"))
+        .filter(|n| n.message.contains("part(s) was omitted"))
         .count();
     // .CLbN, .CMnt (on R2) and 140 new names: the first 64 named, the rest counted.
     assert_eq!(named, 64);

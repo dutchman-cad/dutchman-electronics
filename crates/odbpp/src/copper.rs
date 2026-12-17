@@ -640,7 +640,7 @@ pub(super) fn read(
         Ok(Some(bytes)) => parse_nets(&bytes).unwrap_or_else(|e| {
             notes.push(note(
                 Severity::Warning,
-                format!("ODB++: net names are not read: {e}"),
+                format!("ODB++: net names are omitted: {e}"),
             ));
             Nets::default()
         }),
@@ -648,7 +648,7 @@ pub(super) fn read(
         Err(e) => {
             notes.push(note(
                 Severity::Warning,
-                format!("ODB++: net names are not read: {e}"),
+                format!("ODB++: net names are omitted: {e}"),
             ));
             Nets::default()
         }
@@ -756,7 +756,7 @@ pub(super) fn read(
             Severity::Warning,
             format!(
                 "ODB++: {unplaced} copper record(s) are on layers that have no place in the \
-                 stack, and are not read"
+                 stack, and are omitted"
             ),
         ));
     }
@@ -773,7 +773,7 @@ pub(super) fn read(
         };
         notes.push(note(
             Severity::Dropped,
-            format!("ODB++: {n} copper record(s) are not read: {why}{shown}"),
+            format!("ODB++: {n} copper record(s) are omitted: {why}{shown}"),
         ));
     }
     if unmarked > 0 {

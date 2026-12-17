@@ -833,7 +833,7 @@ fn every_export_reads_its_copper_without_warnings() -> Result<(), Box<dyn std::e
         assert!(
             !out.notes
                 .iter()
-                .any(|n| n.message.contains("copper record(s) are not read")),
+                .any(|n| n.message.contains("copper record(s) are omitted")),
             "{name}: {:?}",
             out.notes
         );
@@ -908,7 +908,7 @@ fn parts_f5_f6_f11() -> Result<(), Box<dyn std::error::Error>> {
         assert!(!out
             .notes
             .iter()
-            .any(|n| n.message.contains("components are not read")));
+            .any(|n| n.message.contains("components are omitted")));
     }
     Ok(())
 }

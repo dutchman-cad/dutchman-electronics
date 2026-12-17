@@ -466,7 +466,7 @@ impl Reader {
         if !matches!(kind, "line" | "arc" | "circle" | "rect" | "poly" | "curve") {
             self.tally.add(
                 Severity::Dropped,
-                format!("drawing item(s) of kind \"{kind}\" (not read)"),
+                format!("drawing item(s) of kind \"{kind}\" (omitted)"),
             );
             return;
         }
@@ -775,7 +775,7 @@ impl Reader {
         for _ in 0..too_thick {
             self.tally.add(
                 Severity::Dropped,
-                "arc(s) on a mask layer whose stroke is wider than their diameter (not read)",
+                "arc(s) on a mask layer whose stroke is wider than their diameter (omitted)",
             );
         }
     }
@@ -1643,7 +1643,7 @@ impl Reader {
                 for _ in 0..split.orphan_holes {
                     self.tally.add(
                         Severity::Warning,
-                        "hole(s) of a zone fill inside none of its copper pieces were left out",
+                        "hole(s) of a zone fill inside none of its copper pieces were omitted",
                     );
                 }
             }
@@ -1788,7 +1788,7 @@ impl Reader {
                 | "thermal_gap" => {}
                 other => self.tally.add(
                     Severity::Dropped,
-                    format!("footprint item(s) of kind \"{other}\" (not read)"),
+                    format!("footprint item(s) of kind \"{other}\" (omitted)"),
                 ),
             }
         }
@@ -1861,7 +1861,7 @@ impl Reader {
             let Some(variant) = entry.child("name").and_then(|n| n.str_at(0)) else {
                 self.tally.add(
                     Severity::Warning,
-                    "footprint variant entr(ies) without a name (not read)",
+                    "footprint variant entr(ies) without a name (omitted)",
                 );
                 continue;
             };
@@ -1881,7 +1881,7 @@ impl Reader {
                         _ => self.tally.add(
                             Severity::Warning,
                             "footprint variant do-not-populate setting(s) that are neither yes \
-                             nor no (not read)",
+                             nor no (omitted)",
                         ),
                     },
                     Some("field") => {
@@ -1892,7 +1892,7 @@ impl Reader {
                             (name, _) => self.tally.add(
                                 Severity::Info,
                                 format!(
-                                    "footprint variant field(s) {} (not read; only the Value is)",
+                                    "footprint variant field(s) {} (omitted; only the Value is retained)",
                                     name.unwrap_or("without a name")
                                 ),
                             ),
@@ -1900,7 +1900,7 @@ impl Reader {
                     }
                     Some(other) => self.tally.add(
                         Severity::Info,
-                        format!("footprint variant setting(s) {other} (not read)"),
+                        format!("footprint variant setting(s) {other} (omitted)"),
                     ),
                     None => {}
                 }
@@ -1918,7 +1918,7 @@ impl Reader {
         if m.has_flag("hide") || m.is_yes("hide") {
             self.tally.add(
                 Severity::Info,
-                "hidden 3D model(s) were left out, as KiCad hides them",
+                "hidden 3D model(s) were omitted, as KiCad hides them",
             );
             return None;
         }
@@ -2132,7 +2132,7 @@ impl Reader {
             if !drawn {
                 self.tally.add(
                     Severity::Dropped,
-                    "custom pad primitive(s) that are curves, strokes without width, or unreadable (left out of the pad)",
+                    "custom pad primitive(s) that are curves, strokes without width, or unreadable (omitted from the pad)",
                 );
             }
         }
@@ -2857,7 +2857,7 @@ fn board_variants(root: &Node, entries: &[FootprintVariant], tally: &mut Tally) 
             ),
             None => tally.add(
                 Severity::Warning,
-                "board variant(s) without a name (not read)",
+                "board variant(s) without a name (omitted)",
             ),
         }
     }
@@ -2916,7 +2916,7 @@ pub fn read(
         tally.counts.insert(
             (
                 0,
-                "number(s) beyond 100 m for a position or 10 m for a size were treated as unreadable, and the items holding them dropped".into(),
+                "number(s) beyond 100 m for a position or 10 m for a size were treated as unreadable, and the items holding them omitted".into(),
             ),
             absurd,
         );
@@ -3022,7 +3022,7 @@ pub fn read(
             "footprint" | "module" => r.footprint(item),
             "dimension" | "image" => r.tally.add(
                 Severity::Info,
-                format!("board item(s) of kind \"{head}\" were left out; KiCad 10 STEP export leaves them out too"),
+                format!("board item(s) of kind \"{head}\" were omitted; KiCad 10 STEP export leaves them out too"),
             ),
             "table" => r.table(item),
             "barcode" => r.barcode(item),
@@ -3042,7 +3042,7 @@ pub fn read(
             }
             other => r.tally.add(
                 Severity::Dropped,
-                format!("board item(s) of kind \"{other}\" (not read)"),
+                format!("board item(s) of kind \"{other}\" (omitted)"),
             ),
         }
     }
@@ -3061,7 +3061,7 @@ pub fn read(
         r.tally.counts.insert(
             (
                 0,
-                "chain(s) of Edge.Cuts lines that do not close were left out of the outline".into(),
+                "chain(s) of Edge.Cuts lines that do not close were omitted from the outline".into(),
             ),
             joined.open_chains,
         );
@@ -3070,7 +3070,7 @@ pub fn read(
         r.tally.counts.insert(
             (
                 0,
-                "closed Edge.Cuts shape(s) outside the outline were left out".into(),
+                "closed Edge.Cuts shape(s) outside the outline were omitted".into(),
             ),
             joined.outside,
         );
