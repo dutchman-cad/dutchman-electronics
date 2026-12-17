@@ -1080,6 +1080,55 @@ impl Reader {
         }
     }
 
+    /// Dimension reference geometry comes from the saved CC0 k10-dims-tables points
+    /// and styles. STEP has its own omission policy at the dispatch boundary.
+    fn dimension(&mut self, node: &Node) {
+        let Some(lines) = crate::dimensions::lines(node) else {
+            self.tally.add(
+                Severity::Dropped,
+                "dimension(s) with unsupported styles or unreadable geometry",
+            );
+            return;
+        };
+        let Some(layer) = node.child("layer") else {
+            self.tally
+                .add(Severity::Dropped, "dimension(s) without a layer");
+            return;
+        };
+        for (a, b, width) in lines {
+            let number = |v: f64| Node::Atom(v.to_string());
+            let line = Node::List(vec![
+                Node::Atom("gr_line".into()),
+                Node::List(vec![Node::Atom("start".into()), number(a.0), number(a.1)]),
+                Node::List(vec![Node::Atom("end".into()), number(b.0), number(b.1)]),
+                Node::List(vec![Node::Atom("width".into()), number(width)]),
+                layer.clone(),
+            ]);
+            self.graphic_item("line", &line, &Frame::IDENTITY, None);
+        }
+        if node.child("type").and_then(|n| n.str_at(0)) != Some("center") {
+            self.tally.add(Severity::Dropped,
+                "dimension arrowhead wings and arrow directions were left out; the saved board does not specify the default wing angle");
+        }
+        if matches!(
+            node.child("type").and_then(|n| n.str_at(0)),
+            Some("radial" | "leader")
+        ) {
+            self.tally.add(Severity::Dropped,
+                "radial/leader dimension automatic text connections and frames were left out; saved text positions were retained");
+        }
+        if let Some(text) = node.child("gr_text") {
+            if let (Some(content), Some(spot)) = (text.str_at(0), Self::text_spot(text)) {
+                self.text(content, text, spot, &Frame::IDENTITY, None);
+            } else {
+                self.tally.add(
+                    Severity::Dropped,
+                    "dimension text(s) with unreadable positions",
+                );
+            }
+        }
+    }
+
     /// Tables saved by our CC0 KiCad 10 probe: cells give their own bounds.
     fn table(&mut self, node: &Node) {
         let Some(layer) = node.child("layer").cloned() else {
@@ -3041,6 +3090,7 @@ pub fn read(
             | "layers" | "setup" | "net" | "embedded_fonts" | "embedded_files" | "uuid"
             | "property" | "variants" | "group" => {}
             "footprint" | "module" => r.footprint(item),
+            "dimension" if !step => r.dimension(item),
             "dimension" | "image" => r.tally.add(
                 Severity::Info,
                 format!("board item(s) of kind \"{head}\" were left out; KiCad 10 STEP export leaves them out too"),
