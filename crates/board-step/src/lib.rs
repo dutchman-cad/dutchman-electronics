@@ -12,7 +12,10 @@
 use std::f64::consts::PI;
 use std::fmt::Write as _;
 
-use rstar::{primitives::GeomWithData, RTree, AABB};
+use rstar::{
+    primitives::{GeomWithData, Rectangle},
+    RTree, AABB,
+};
 
 use board_model::{Board, Contour, CopperItem, Hole, Note, Point, Segment, Severity, Side};
 
@@ -856,7 +859,7 @@ fn merge_overlapping(kept: Vec<Drill>, notes: &mut Vec<Note>) -> Vec<Cut> {
         }
         i
     }
-    let mut index: RTree<GeomWithData<AABB<[f64; 2]>, usize>> = RTree::new();
+    let mut index: RTree<DrillEntry> = RTree::new();
     for (i, a) in kept.iter().enumerate() {
         for entry in index.locate_in_envelope_intersecting(&drill_box(*a)) {
             let j = entry.data;
@@ -869,7 +872,7 @@ fn merge_overlapping(kept: Vec<Drill>, notes: &mut Vec<Note>) -> Vec<Cut> {
                 }
             }
         }
-        index.insert(GeomWithData::new(drill_box(*a), i));
+        index.insert(GeomWithData::new(Rectangle::from_aabb(drill_box(*a)), i));
     }
     let mut groups: Vec<Vec<Drill>> = Vec::new();
     let mut slot_of: Vec<Option<usize>> = vec![None; n];
@@ -1278,6 +1281,10 @@ struct Pocket {
 // Even 5,000 mutually intersecting boxes cannot reach this per-hole limit.
 const MAX_HOLE_NEIGHBORS: usize = 8192;
 
+/// A drill's box in the spatial index, with its place in the kept list. The index stores
+/// rectangles: an `AABB` is only the envelope it is searched by.
+type DrillEntry = GeomWithData<Rectangle<[f64; 2]>, usize>;
+
 fn drill_box(hole: Drill) -> AABB<[f64; 2]> {
     let radius = hole.radius + TOLERANCE;
     AABB::from_corners(
@@ -1382,7 +1389,7 @@ fn profile_with_filter(
     // different kinds are reported as dropped.
     let mut holes = drills(board, thickness, notes)?;
     holes.sort_by(|a, b| (a.at.x - a.radius).total_cmp(&(b.at.x - b.radius)));
-    let mut index: RTree<GeomWithData<AABB<[f64; 2]>, usize>> = RTree::new();
+    let mut index: RTree<DrillEntry> = RTree::new();
     let mut kept: Vec<Drill> = Vec::new();
     let (mut at_edge, mut in_cutout, mut touching, mut mixed) = (0usize, 0usize, 0usize, 0usize);
     let mut crowded = 0usize;
@@ -1391,7 +1398,7 @@ fn profile_with_filter(
         let mut candidates: Vec<usize> = index
             .locate_in_envelope_intersecting(&drill_box(hole))
             .take(MAX_HOLE_NEIGHBORS.saturating_add(1))
-            .map(|entry: &GeomWithData<AABB<[f64; 2]>, usize>| entry.data)
+            .map(|entry: &DrillEntry| entry.data)
             .collect();
         candidates.sort_unstable();
         let neighbors: Vec<Drill> = candidates
@@ -1495,7 +1502,10 @@ fn profile_with_filter(
             mixed = mixed.saturating_add(1);
             continue;
         }
-        index.insert(GeomWithData::new(drill_box(hole), kept.len()));
+        index.insert(GeomWithData::new(
+            Rectangle::from_aabb(drill_box(hole)),
+            kept.len(),
+        ));
         kept.push(hole);
     }
     for (count, why) in [

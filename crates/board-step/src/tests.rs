@@ -1827,7 +1827,10 @@ fn spatial_merge_finds_overlap_beyond_64_disjoint_neighbors() {
     let step = write(&b, "overlap").unwrap();
     assert_eq!(step.holes.len(), 99);
     assert_eq!(step.merged.len(), 1);
-    assert!(step.notes.iter().all(|note| note.severity == Severity::Info));
+    assert!(step
+        .notes
+        .iter()
+        .all(|note| note.severity == Severity::Info));
 }
 
 #[test]
