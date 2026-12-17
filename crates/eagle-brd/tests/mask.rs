@@ -38,7 +38,10 @@ fn stop_rules_switches_and_mirrored_openings() {
     assert!(
         matches!(circle.contour.segments[0], Segment::Arc { center, radius, .. } if (center.x-12.).abs()<0.001 && (center.y-21.).abs()<0.001 && radius==1.)
     );
-    assert!(!out.notes.iter().any(|n| n.message.contains("cream switches")));
+    assert!(!out
+        .notes
+        .iter()
+        .any(|n| n.message.contains("cream switches")));
 }
 #[test]
 fn invalid_or_unmeasured_frames_are_not_invented() {
