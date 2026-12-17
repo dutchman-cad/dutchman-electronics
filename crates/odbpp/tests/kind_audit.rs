@@ -33,9 +33,7 @@ fn inventory(path: &Path, kinds: &mut BTreeSet<(String, String)>) -> std::io::Re
                 "attrlist" => line.split_once('=').map(|(k, _)| ("attrlist", k.trim())),
                 _ if tag.starts_with('$') => words.next().map(|n| ("symbol", symbol_family(n))),
                 _ if tag.starts_with('@') => words.next().map(|n| ("attribute", n)),
-                _ if tag.starts_with(['#', '&']) || tag == "F" || tag.starts_with("UNITS=") => {
-                    None
-                }
+                _ if tag.starts_with(['#', '&']) || tag == "F" || tag.starts_with("UNITS=") => None,
                 _ => Some(("record", tag)),
             };
             if let Some((category, name)) = kind {
