@@ -274,6 +274,7 @@ fn read_with_map(
     let mut unused_rules = BTreeSet::new();
     let mut dropped: BTreeMap<String, usize> = BTreeMap::new();
     let mut saved_copper = copper::Saved::default();
+    let mut saved_dimension_notes = Vec::new();
     loop {
         match r.read_event().map_err(invalid)? {
             Event::Start(e) | Event::Empty(e) => {
@@ -416,6 +417,27 @@ fn read_with_map(
                         used = true;
                     }
                 }
+                if name == "dimension" && path == ["eagle", "drawing", "board", "plain"] {
+                    // Reference points observed in the pinned Artemis board. Keep them in
+                    // a loss note without inventing dimension glyphs or measured values.
+                    let points = ["x1", "y1", "x2", "y2", "x3", "y3"]
+                        .map(|key| num(get(key)?));
+                    let mut values = Vec::new();
+                    for point in points {
+                        values.push(point?);
+                    }
+                    note(
+                        &mut saved_dimension_notes,
+                        Severity::Dropped,
+                        format!(
+                            "1 dimension annotation on layer {}: reference points {:?} mm; type {}; annotation drawing and style omitted",
+                            get("layer")?,
+                            values,
+                            a.get("dtype").map(String::as_str).unwrap_or("unspecified"),
+                        ),
+                    );
+                    used = true;
+                }
                 if saved_copper.capture(&path, &name, &a)? {
                     used = true;
                 }
@@ -493,6 +515,7 @@ fn read_with_map(
         return Err(invalid("missing board or incomplete XML"));
     }
     let mut out = ReadOutcome::default();
+    out.notes.append(&mut saved_dimension_notes);
     if !unused_rules.is_empty() {
         note(
             &mut out.notes,
