@@ -894,6 +894,8 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         notes.add(Severity::Dropped, "drill net matching exceeded its comparison limit; remaining drill net names left unspecified".into());
     }
 
+    via_rings_and_tenting(&mut board, &by_role, &copper_index, &mut notes);
+
     let read_names: Vec<String> = by_role
         .values()
         .map(|(_, n, _)| n.to_string())
@@ -909,6 +911,146 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         models: Vec::new(),
         fonts: Vec::new(),
     })
+}
+
+/// The most a round flash's center may lie from a via's center (mm) to be that via's ring.
+const RING_WITHIN: f64 = 0.001;
+
+/// The diameter of a flash that is one whole circle centered on `at` (within [`RING_WITHIN`]),
+/// else `None`.
+fn ring_at(object: &Object, at: Point) -> Option<f64> {
+    if !object.dark || object.path.is_some() {
+        return None;
+    }
+    let [area] = object.areas.as_slice() else {
+        return None;
+    };
+    if !area.holes.is_empty() || area.outer.segments.is_empty() {
+        return None;
+    }
+    let mut radius: Option<f64> = None;
+    for segment in &area.outer.segments {
+        let Segment::Arc {
+            center, radius: r, ..
+        } = segment
+        else {
+            return None;
+        };
+        if shape::dist(*center, at) > RING_WITHIN || !r.is_finite() || *r <= 0.0 {
+            return None;
+        }
+        match radius {
+            Some(known) if (known - r).abs() > RING_WITHIN => return None,
+            _ => radius = Some(*r),
+        }
+    }
+    radius.map(|r| 2.0 * r)
+}
+
+/// Gives each via the ring diameter and the mask tenting its layer files show, where its drill
+/// file knows only the drill: the ring is the round flash centered on the via on its outermost
+/// copper layer that has one, and a side is tented when the solder mask file of that side has no
+/// opening over the via's center. A via the files do not show keeps what its drill file gave.
+fn via_rings_and_tenting(
+    board: &mut Board,
+    by_role: &BTreeMap<String, (Role, &str, &LayerFile)>,
+    copper_index: &BTreeMap<u32, usize>,
+    notes: &mut Notes,
+) {
+    let mut copper: Vec<(usize, &LayerFile)> = by_role
+        .values()
+        .filter_map(|(role, _, file)| match role {
+            Role::Copper { number, .. } => copper_index.get(number).map(|i| (*i, *file)),
+            _ => None,
+        })
+        .collect();
+    copper.sort_by_key(|(index, _)| *index);
+    let has_mask = [Side::Top, Side::Bottom].map(|side| {
+        board
+            .layers
+            .iter()
+            .any(|l| l.kind == LayerKind::SolderMask && l.side == Some(side))
+    });
+    let openings: [Vec<shape::FlattenedArea>; 2] = [Side::Top, Side::Bottom].map(|side| {
+        board
+            .mask_openings
+            .iter()
+            .filter(|o| o.side == side)
+            .map(|o| {
+                shape::FlattenedArea::new(&Area {
+                    outer: o.contour.clone(),
+                    holes: o.holes.clone(),
+                })
+            })
+            .collect()
+    });
+    let vias = board
+        .copper
+        .iter()
+        .filter(|item| matches!(item, CopperItem::Via { .. }))
+        .count();
+    let mut checks = 0usize;
+    let mut limit = false;
+    let mut bare = 0usize;
+    for item in &mut board.copper {
+        let CopperItem::Via {
+            at,
+            diameter,
+            tented,
+            layers,
+            ..
+        } = item
+        else {
+            continue;
+        };
+        let span = layers.map_or(0..=usize::MAX, |(a, b)| a..=b);
+        let mut ring = None;
+        for (_, file) in copper.iter().filter(|(index, _)| span.contains(index)) {
+            for object in &file.objects {
+                checks = checks.saturating_add(1);
+                if checks > MAX_OVERLAP_CHECKS {
+                    limit = true;
+                    break;
+                }
+                if let Some(found) = ring_at(object, *at) {
+                    ring = Some(found);
+                    break;
+                }
+            }
+            if ring.is_some() || limit {
+                break;
+            }
+        }
+        match ring {
+            Some(found) => *diameter = found,
+            None => bare = bare.saturating_add(1),
+        }
+        for ((state, present), shapes) in tented.iter_mut().zip(has_mask).zip(&openings) {
+            if !present || limit {
+                continue;
+            }
+            checks = checks.saturating_add(shapes.len());
+            if checks > MAX_OVERLAP_CHECKS {
+                limit = true;
+                continue;
+            }
+            *state = Some(!shapes.iter().any(|opening| opening.touches(*at)));
+        }
+    }
+    if limit {
+        notes.add(
+            Severity::Dropped,
+            "via rings and tenting exceeded their comparison limit; the vias after it keep their drill diameter and the tenting of the drill file".into(),
+        );
+    }
+    if bare > 0 && !limit {
+        notes.add(
+            Severity::Info,
+            format!(
+                "{bare} of {vias} via(s) have no round copper flash at their center; their ring diameter is the drill's"
+            ),
+        );
+    }
 }
 
 fn stem(name: &str) -> String {

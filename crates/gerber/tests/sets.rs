@@ -108,15 +108,22 @@ fn kicad_all_features_reads_with_its_job_file() {
     assert_eq!(out.board.layers[1].name, "In1.Cu");
     assert_eq!(out.board.layers[2].name, "In2.Cu");
     assert!((out.board.thickness.unwrap_or_default() - 1.6).abs() < 1e-3);
-    assert!(out
+    // The mask files open exactly one via, at (115, -150) mm (KiCad's `(tenting (front no)
+    // (back no))` on the board's via there); the other vias have no opening and stay tented.
+    let tenting: Vec<_> = out
         .board
         .copper
         .iter()
         .filter_map(|c| match c {
-            CopperItem::Via { tented, .. } => Some(tented),
+            CopperItem::Via { at, tented, .. } => Some((at, tented)),
             _ => None,
         })
-        .all(|tented| *tented == [Some(true); 2]));
+        .collect();
+    assert!(!tenting.is_empty());
+    for (at, tented) in tenting {
+        let open = (at.x - 115.0).abs() < 0.001 && (at.y + 150.0).abs() < 0.001;
+        assert_eq!(*tented, [Some(!open); 2], "via at {at:?}");
+    }
     // The spans of the drill files: through, blind L1-L2 and buried L2-L3.
     assert_eq!(
         vias(&out),
@@ -814,7 +821,6 @@ fn a_through_via_drill_is_a_via_and_a_component_drill_a_pad() {
             CopperItem::Via {
                 drill,
                 layers: None,
-                tented: [Some(true), Some(true)],
                 ..
             } => Some((true, *drill)),
             CopperItem::PolygonPad {
@@ -1567,4 +1573,33 @@ fn copper_draws_and_drills_keep_explicit_net_names() {
         .copper
         .iter()
         .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "GND" || n == "SIG")));
+}
+
+// The rings and the tenting of the vias come from the layer files, not from the drill file:
+// k10-via-fill's README.txt gives every via a 0.6 mm ring over a 0.3 mm drill, and the mask
+// files of both sides open all five.
+#[test]
+fn via_rings_and_mask_openings_come_from_the_layer_files() {
+    let board = read("k10-via-fill", "k10-via-fill-job.gbrjob").board;
+    let vias: Vec<_> = board
+        .copper
+        .iter()
+        .filter_map(|item| match item {
+            CopperItem::Via {
+                diameter,
+                drill,
+                tented,
+                net,
+                ..
+            } => Some((*diameter, *drill, *tented, net.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(vias.len(), 5);
+    for (diameter, drill, tented, net) in vias {
+        assert!((diameter - 0.6).abs() < 0.001, "{diameter}");
+        assert!((drill - 0.3).abs() < 0.001, "{drill}");
+        assert_eq!(tented, [Some(false); 2]);
+        assert_eq!(net.as_deref(), Some("GND"));
+    }
 }
