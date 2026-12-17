@@ -398,14 +398,14 @@ fn read_with_map(
                     open_class = (!empty).then_some(number);
                     used = true;
                 }
-                if name == "clearance"
-                    && path == ["eagle", "drawing", "board", "classes", "class"]
+                if name == "clearance" && path == ["eagle", "drawing", "board", "classes", "class"]
                 {
                     // A class's clearance against itself is the class's own clearance; the
                     // clearances between two different classes have no place in the model.
-                    if let (Some(number), Some(value)) =
-                        (&open_class, a.get("value").and_then(|v| v.parse::<f64>().ok()))
-                    {
+                    if let (Some(number), Some(value)) = (
+                        &open_class,
+                        a.get("value").and_then(|v| v.parse::<f64>().ok()),
+                    ) {
                         if a.get("class").is_none_or(|c| c == number) {
                             if let Some(class) = classes.get_mut(number) {
                                 class.clearance = Some(value);

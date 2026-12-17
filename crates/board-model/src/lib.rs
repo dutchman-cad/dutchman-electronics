@@ -1072,6 +1072,7 @@ pub struct Board {
     /// [`DEFAULT_SOLDER_MASK_EXPANSION`]. Per-pad overrides take precedence.
     pub solder_mask_expansion: Option<f64>,
     /// Net classes the file defines, in file order. Empty when the file defines none.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Vec::is_empty"))]
     pub net_classes: Vec<NetClass>,
 }
 
