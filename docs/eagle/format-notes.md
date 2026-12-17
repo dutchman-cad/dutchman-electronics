@@ -260,7 +260,8 @@ following numbers and names; a declaration alone does not prove fabrication use.
 | 21–28 | tPlace/bPlace, tOrigins/bOrigins, tNames/bNames, tValues/bValues; origins are omitted; placement and names/values are silkscreen |
 | 29–36 | tStop/bStop, tCream/bCream, tFinish/bFinish, tGlue/bGlue; stop is mask, cream is paste artwork; finish and glue are omitted metadata |
 | 37–44 | tTest/bTest, tKeepout/bKeepout, tRestrict/bRestrict, vRestrict, Drills; omitted test, restriction, and drill documentation |
-| 45–52 | Holes, Milling, Measures, Document, Reference, dxf, tDocu/bDocu; omitted mechanical/documentation artwork |
+| 45–50 | Holes, Milling, Measures, Document, Reference, dxf; omitted mechanical/documentation artwork |
+| 51–52 | tDocu/bDocu; assembly artwork on the top/bottom side |
 
 Odd/even face pairs 21–42 and 51/52 follow the t/b names above. Copper mirrors
 exchange 1/16, 2/15 and so on without activating unused copper. Other numbers

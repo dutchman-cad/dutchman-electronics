@@ -20,7 +20,8 @@ pub(super) fn layer(
     }
     if let Some(i) = ids.iter().position(|v| *v == id) {
         if out.board.layers.get(i).is_some_and(|l| {
-            matches!(l.kind, LayerKind::Other | LayerKind::Outline)
+            (l.kind == LayerKind::Other && l.purpose != Some(LayerPurpose::Assembly))
+                || l.kind == LayerKind::Outline
                 || (l.kind == LayerKind::Copper && l.position.is_none())
         }) {
             return Err(invalid("omitted layer role"));
@@ -302,7 +303,7 @@ pub(super) fn draw(
             continue;
         };
         let key = (
-            el.get("library").cloned().unwrap_or_default(),
+            crate::library_key(el, "library", "library_urn"),
             el.get("package").cloned().unwrap_or_default(),
         );
         let owner = out
