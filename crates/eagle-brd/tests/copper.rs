@@ -635,3 +635,46 @@ fn overlapping_clearances_are_subtracted_once() {
     let removed = 2.0 * std::f64::consts::PI - intersection;
     assert!((pour_area(&partial) - (104.0314 - removed)).abs() < 0.03);
 }
+
+#[test]
+fn overlapping_polygons_fill_by_rank_in_either_order() {
+    // Two pours on the top layer overlap in x 4..6, y 0..10. Eagle fills the smaller rank first
+    // and the larger rank keeps its isolate distance away from it. The areas below follow from
+    // the vertices written here, by hand: no board of ours saves Eagle's own fill.
+    let square = |name: &str, rank: u8, isolate: f64, x0: f64, x1: f64, y0: f64, y1: f64| {
+        format!(
+            r#"<signal name="{name}"><polygon width="0" layer="1" rank="{rank}" isolate="{isolate}" thermals="no"><vertex x="{x0}" y="{y0}"/><vertex x="{x1}" y="{y0}"/><vertex x="{x1}" y="{y1}"/><vertex x="{x0}" y="{y1}"/></polygon></signal>"#
+        )
+    };
+    let areas = |s: &str| {
+        let r = Eagle
+            .read(xml(&format!("<signals>{s}</signals>")).as_bytes())
+            .unwrap();
+        let mut found: Vec<(String, f64)> = Vec::new();
+        for net in ["GND", "SIG"] {
+            let mut copy = r.clone();
+            copy.board
+                .copper
+                .retain(|c| matches!(c, CopperItem::Region { net: Some(n), .. } if n == net));
+            found.push((net.to_string(), pour_area(&copy)));
+        }
+        found
+    };
+    // The strip (rank 1) wins: GND (rank 2, isolate 0.5) loses x 3.5..6.5, a 3 by 10 cut.
+    let a = areas(&format!(
+        "{}{}",
+        square("GND", 2, 0.5, 0.0, 10.0, 0.0, 10.0),
+        square("SIG", 1, 0.0, 4.0, 6.0, -1.0, 11.0)
+    ));
+    assert!((a[0].1 - 70.0).abs() < 0.01, "{a:?}");
+    assert!((a[1].1 - 24.0).abs() < 0.01, "{a:?}");
+    // Ranks swapped: GND (rank 1) is whole, and the strip (rank 2, isolate 0) keeps only the
+    // two 2 by 1 ends outside it.
+    let b = areas(&format!(
+        "{}{}",
+        square("GND", 1, 0.5, 0.0, 10.0, 0.0, 10.0),
+        square("SIG", 2, 0.0, 4.0, 6.0, -1.0, 11.0)
+    ));
+    assert!((b[0].1 - 100.0).abs() < 0.01, "{b:?}");
+    assert!((b[1].1 - 4.0).abs() < 0.01, "{b:?}");
+}

@@ -1025,3 +1025,59 @@ fn legacy_via_overrides_remain_covered_in_step() {
             .any(|n| n.message.contains("legacy via tenting")));
     }
 }
+
+fn region_area(c: &board_model::CopperItem) -> Option<(Option<String>, f64)> {
+    let ring = |contour: &board_model::Contour| {
+        contour
+            .segments
+            .iter()
+            .map(|s| match s {
+                board_model::Segment::Line { from, to } => (from.x * to.y - to.x * from.y) / 2.0,
+                // No arc is expected: NaN fails the area checks.
+                _ => f64::NAN,
+            })
+            .sum::<f64>()
+            .abs()
+    };
+    match c {
+        board_model::CopperItem::Region {
+            contour,
+            holes,
+            net,
+            ..
+        } => Some((
+            net.clone(),
+            ring(contour) - holes.iter().map(ring).sum::<f64>(),
+        )),
+        _ => None,
+    }
+}
+
+#[test]
+fn overlapping_pours_keep_the_fill_the_file_saved_for_each() {
+    // Two 10 mm squares on F.Cu overlap in a 5 mm square. The first zone (priority 1) wins the
+    // overlap, so KiCad saved the second zone's fill (priority 0) with that corner cut away: an
+    // L shape of 75 mm2. The saved fill already holds the priority's result, so the reader needs
+    // no priority of its own: the areas below are the ones written in the file.
+    let text = format!(
+        "{HEAD}(net 0 \"\") (net 1 \"GND\") (net 2 \"VCC\")\n\
+         (zone (net 1) (net_name \"GND\") (layer \"F.Cu\") (priority 1)\n\
+           (polygon (pts (xy 0 0) (xy 10 0) (xy 10 10) (xy 0 10)))\n\
+           (filled_polygon (layer \"F.Cu\") (pts (xy 0 0) (xy 10 0) (xy 10 10) (xy 0 10))))\n\
+         (zone (net 2) (net_name \"VCC\") (layer \"F.Cu\")\n\
+           (polygon (pts (xy 5 5) (xy 15 5) (xy 15 15) (xy 5 15)))\n\
+           (filled_polygon (layer \"F.Cu\") (pts (xy 10 5) (xy 15 5) (xy 15 15) (xy 5 15) (xy 5 10) (xy 10 10))))\n)"
+    );
+    let o = read(&text).unwrap();
+    let mut areas: Vec<(Option<String>, f64)> =
+        o.board.copper.iter().filter_map(region_area).collect();
+    areas.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(areas.len(), 2);
+    assert_eq!(areas[0].0.as_deref(), Some("GND"));
+    assert!((areas[0].1 - 100.0).abs() < 0.01);
+    assert_eq!(areas[1].0.as_deref(), Some("VCC"));
+    assert!((areas[1].1 - 75.0).abs() < 0.01);
+    // Together they cover the 175 mm2 union once, with no copper counted twice.
+    assert!((areas[0].1 + areas[1].1 - 175.0).abs() < 0.01);
+    assert!(!o.notes.iter().any(|n| n.severity == Severity::Dropped));
+}
