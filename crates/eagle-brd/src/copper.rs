@@ -1085,3 +1085,7 @@ mod ring_version_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "polygon_tests.rs"]
+mod polygon_tests;

@@ -19,9 +19,8 @@ repeated designators retain all elements with a counted warning.
 We approximate missing pad diameters as 1.5 times drill and report the count.
 Rounded corners and octagon dimensions follow our saved-file interpretations;
 independent physical measurements remain pending. Mirrored (bottom-side) parts
-are checked against the track ends their pads connect to. We omit
-signal polygons because the files save boundaries rather than computed pours.
-We count omitted pours by layer and wires or SMDs outside the active stack.
+are checked against the track ends their pads connect to. We reconstruct signal polygon fills from saved boundaries as described below.
+We note omitted pours and wires or SMDs outside the active stack.
 We cut plated through-pad drills and round vias at their saved layer spans,
 including blind spans. We cut unplated board and placed-package holes. Missing
 via diameters use a counted approximation from saved annulus rules. Saved
@@ -61,6 +60,41 @@ on both faces. Vias at or below the saved via-stop drill limit are covered,
 and larger vias are open on the faces their spans reach. Missing via-stop
 limits leave tenting unknown with a note. Cream switches and cream-layer
 31/32 shapes are counted as omitted paste, never drawn as mask.
+
+## Signal polygon pours
+
+We compute copper from signal polygon outlines, retaining the enclosing signal's
+net and the saved copper layer. We compare the outline reader's segment ends
+with the saved vertices within 0.001 mm, before width expansion or clearances.
+The always-run CC0 checks cover f06-polygon and f08–f12; optional pinned public
+board checks also compare signed curved edges. These checks measure XML outline
+reading, not agreement with the complete Eagle pour engine.
+
+All six CC0 boards save `pour="solid"`, `width="0.2"`, `isolate="0.5"`,
+`spacing="1.27"`, and `thermals="yes"` on layer 1. Their four saved vertices are
+(28.1,16.1), (39.9,16.1), (39.9,25.9), and (28.1,25.9). These numbers come from
+the `.brd` files; f06's unchanged README distinguishes them from the scripted
+outer copper edge. None saves vertex curves, rank, orphan switches, hatch,
+cutout pours, or a separate computed fill. We use only the sources allowed by
+[the source register](../eagle/sources.md).
+
+| Attribute or kind | Applied behavior and notes |
+|---|---|
+| Vertex `x`, `y`, and optional `curve` | We close the outline and use the signed curve on the outgoing edge. Circular edges are sampled within 0.001 mm for fill operations. |
+| `width` | We expand the outline by half the width; the CC0 rectangle reaches (28,16) through (40,26). |
+| `isolate` | We clear other-net copper by at least this distance. We use the largest saved copper clearance rule if larger, with an Info note explaining the conservative policy. Board outlines and cutouts clip the result, with saved copper-to-Dimension clearance. |
+| `pour="solid"` or absent | We reconstruct solid copper regions. The absent-value policy is not a measured application default. |
+| `pour="hatch"`, `spacing` | We draw solid copper with a Warning because grid origin and orientation are unestablished. Spacing is validated but does not produce a grid. Solid pours need no spacing warning. |
+| `pour="cutout"` and other styles | We omit the polygon with a Dropped note. We do not subtract it from neighboring pours; the current boards do not establish cutout-pour semantics. Physical board cutouts are handled separately. |
+| `thermals` | Connections are solid. For enabled or absent thermals, a Warning reports missing reliefs when same-net pads or vias touch the final fill. The six CC0 pours have no such contacts, so their enabled switch does not verify relief geometry. `no` keeps solid connections. |
+| `rank` | Smaller ranks (1–6) take priority over other-net pours; equal ranks do not clear each other. Absent rank uses 1. Synthetic tests cover this policy; the CC0 boards do not measure it. |
+| `orphans` | Explicit `no` removes islands without same-net copper contact, with a counted Dropped note. Otherwise islands remain. This policy is tested synthetically. |
+| Saved computed fill | No separate fill record occurs in these CC0 exports. We reconstruct their outlines; we do not claim support for unobserved Fusion fill records. Unsupported elements receive counted Dropped notes. |
+
+Unavailable layers and failed or over-budget pour operations receive omission
+notes. A missing board outline receives a Warning because clipping is unavailable.
+See [the geometry evidence and limits](../eagle/format-notes.md#computed-signal-polygon-copper)
+for rule details and the separate STEP area comparison.
 
 ## Layer listing and mapping
 
