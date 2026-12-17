@@ -1,7 +1,7 @@
 # Eagle / Fusion Electronics support
 
 We read UTF-8 Eagle XML boards (versions 6–9), not binary pre-6 boards.
-Our CAM cross-check of the reader against published Gerbers was withdrawn, because the tool that ran it depended on OpenCascade and Shapely, which this project no longer uses. Independent checks will return later using SolidCraft's own tools. We have no measured bound for any Eagle feature now.
+Our CAM cross-check of the reader against published Gerbers was withdrawn, because the tool that ran it depended on OpenCascade and Shapely, which this project no longer uses. Independent checks will return later using SolidCraft's own tools. We have no general measured accuracy bound. The [pour tests](../../crates/eagle-brd/tests/fusion.rs) compare computed pours with the saved STEP references for the tested Fusion boards; this does not establish a bound for other boards.
 We retain straight and circular Dimension wires as closed outlines, enclosed
 cutouts, copper layer names, and order from the layer setup, and design-rule stack thickness.
 Missing thickness uses 1.6 mm with an Info note.
@@ -19,9 +19,14 @@ repeated designators retain all elements with a counted warning.
 We approximate missing pad diameters as 1.5 times drill and report the count.
 Rounded corners and octagon dimensions follow our saved-file interpretations;
 independent physical measurements remain pending. Mirrored (bottom-side) parts
-are checked against the track ends their pads connect to. We omit
-signal polygons because the files save boundaries rather than computed pours.
-We count omitted pours by layer and wires or SMDs outside the active stack.
+are checked against the track ends their pads connect to. We compute signal polygon fills from their saved boundaries, widths, ranks,
+isolation, and supported clearance rules. We conservatively use the largest saved
+copper clearance for obstacles, with a note. Hatch pours become solid fills, and
+thermal contacts become solid connections with warnings; their complete geometry
+is unmeasured. Unsupported styles and failed fills receive omission notes.
+The [pour regressions](../../crates/eagle-brd/tests/copper.rs) cover clearances,
+net connections, orphan islands, ranks, and failure isolation. We count wires
+or SMDs outside the active stack.
 We cut plated through-pad drills and round vias at their saved layer spans,
 including blind spans. We cut unplated board and placed-package holes. Missing
 via diameters use a counted approximation from saved annulus rules. Saved
@@ -70,24 +75,29 @@ Counts include placed package artwork, pads on every copper layer, and vias only
 on the active copper layers within their saved span. Unused copper has no stack
 number. Unknown user layers keep their names and are left out by default.
 
+We retain wires, rectangles, circles, and polygons on tDocu (51) and bDocu
+(52) as assembly graphics on their respective sides, including placed and
+mirrored package artwork. Unsupported or invalid items keep omission notes.
+
 We keep names and values (25–28) separate from placement artwork, so mappings
 such as `tNames=none` can switch them off independently. We can draw saved
 Documentation artwork using `Document=silkscreen-top`. Unsupported shapes and
-switched-off artwork receive counted omission notes. Mapping does not compute
-unresolved copper pours or turn documentation holes into physical drills.
+switched-off artwork receive counted omission notes. Mapping does not turn documentation holes into physical drills.
+Layers 31/32 retain the paste kind and 51/52 retain the assembly purpose in the
+[layer table](../../crates/eagle-brd/src/layers.rs); this metadata does not itself
+establish that their artwork is drawn.
 
 ## 3D links
 
 | Saved content | Support |
 |---|---|
-| Copper net names | Read | Signal wires and vias keep their signal name; element pads take their net from contact references. Pads without a contact reference remain unspecified. |
+| Copper net names | Signal wires, vias, and computed pours keep their signal name; element pads take their net from contact references. Missing or contested contact references leave the pad net unspecified, as checked by the [net tests](../../crates/eagle-brd/tests/fusion.rs). |
 | 3D package links | We match element package3d_urn to saved records by urn and count cloud-only links, missing records, and unused records. No model is fetched or resolved. |
 
 We completed steps 1–9 for the tested XML boards, with the limitations on this
 page. Only LiPo Fuel Gauge has a 3D link (I2C); its saved box record has no
 dimensions or usable body. Standard replacement bodies remain available by
 recognized placed pads/package under the command's default `--bodies standard`.
-Cloud bodies, binary boards, and Fusion-specific exports remain unsupported or
-untested; completing the plan does not establish their support.
+Cloud bodies and binary boards remain unsupported. The [Fusion regressions](../../crates/eagle-brd/tests/fusion.rs) cover the saved CC0 exports; completing the plan does not establish every Fusion feature.
 
 The [CAM cross-check status](../eagle/crosscheck.md) says what the withdrawn comparison covered and what we know from reading the files. The unmeasured qualifications above still apply.

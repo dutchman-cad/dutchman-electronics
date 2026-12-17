@@ -1403,6 +1403,7 @@ pub(super) mod tests {
         ];
         let mut board = Board {
             copper: vec![CopperItem::Via {
+                protection: Default::default(),
                 net: None,
                 at: Point { x: 10.0, y: 10.0 },
                 diameter: 0.7,
