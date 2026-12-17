@@ -119,7 +119,10 @@ fn scsi_outline_matches_the_gerber_export_and_its_corner_arcs() {
     let out = EasyEda.read(&board_bytes("scsi-terminator")).unwrap();
     let outline = &out.board.outline;
     assert!(outline.cutouts.is_empty());
-    assert!(outline.outer.segments.len() >= 8, "4 lines, 4 arcs, and bridges");
+    assert!(
+        outline.outer.segments.len() >= 8,
+        "4 lines, 4 arcs, and bridges"
+    );
     assert_closed(&outline.outer);
     // Gerber_BoardOutline.GKO: X 0 to 76.61148 and Y 0 to 13.76934 mm.
     let (x0, x1, y0, y1) = extent(&outline.outer);

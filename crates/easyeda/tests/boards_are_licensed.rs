@@ -25,7 +25,12 @@ fn each_board_names_its_license_source_and_creator() {
             first.starts_with("Openly licensed board by others, not CC0. License: CC-BY-4.0, "),
             "{dir:?}: {first}"
         );
-        let needs = ["Attribution", "Source: https://github.com/", "commit ", "SHA-256"];
+        let needs = [
+            "Attribution",
+            "Source: https://github.com/",
+            "commit ",
+            "SHA-256",
+        ];
         for needed in needs {
             assert!(readme.contains(needed), "{dir:?} lacks {needed}");
         }

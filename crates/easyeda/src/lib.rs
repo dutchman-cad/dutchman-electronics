@@ -119,7 +119,9 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         )));
     }
     let (Some(ox), Some(oy)) = (number(head.get("x")), number(head.get("y"))) else {
-        return Err(ReadError::Invalid("the head has no origin (x and y)".into()));
+        return Err(ReadError::Invalid(
+            "the head has no origin (x and y)".into(),
+        ));
     };
     let shapes = doc
         .get("shape")
