@@ -108,7 +108,10 @@ We audited all 12 CC0 Fusion `.brd` exports and all ten public boards pinned in
 `fixtures/eagle/boards.tsv`, with their SHA-256 checksums verified. This is an
 inventory of observed XML names, not a claim of general Eagle support. Attributes
 are listed once per element name across contexts; package artwork is transformed
-only when placed. Paths below are relative to `crates/eagle-brd/src/`.
+only when placed. The `xml_audit` regression compares every element name in our CC0 `.brd` boards
+with exactly the rows marked Fusion, including empty containers. Public-only
+rows remain outside this regression because those boards are not committed.
+Paths below are relative to `crates/eagle-brd/src/`.
 
 “Read in part” includes retained reference points or identifiers without a drawing.
 “Noted as dropped” means a counted element loss note, not preservation of each
