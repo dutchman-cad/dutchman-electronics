@@ -332,6 +332,7 @@ pub(super) fn read(
             bare_vias = bare_vias.saturating_add(1);
         }
         board.copper.push(CopperItem::Via {
+            protection: Default::default(),
             net: ring.as_ref().and_then(|(_, net)| net.clone()),
             at: hit.at,
             diameter: ring.map_or(hit.drill, |(d, _)| d),

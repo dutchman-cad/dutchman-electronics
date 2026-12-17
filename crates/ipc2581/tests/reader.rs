@@ -769,13 +769,24 @@ fn mask_and_paste_pads_count_with_their_layer() {
     let f5 = Ipc2581
         .read(include_bytes!("boards/k10-one-resistor.xml"))
         .unwrap();
+    // Paste pads are read as filled areas now, so they are no longer counted as unread.
     assert!(
-        f5.notes
+        !f5.notes
             .iter()
             .any(|n| n.message.starts_with("2 paste features")),
         "{:?}",
         f5.notes
     );
+    let paste = f5
+        .board
+        .graphics
+        .iter()
+        .filter(|g| {
+            matches!(g, board_model::Graphic::Area { layer, .. }
+                if f5.board.layers[*layer].kind == board_model::LayerKind::Paste)
+        })
+        .count();
+    assert_eq!(paste, 2);
 }
 
 #[test]
@@ -1171,6 +1182,46 @@ fn mask_expansion_is_measured_from_the_drawn_openings() {
         .board;
     assert_eq!(b.mask_openings.len(), 2);
     assert_eq!(b.solder_mask_expansion, Some(0.0));
+}
+
+#[test]
+fn via_protection_is_unknown_in_export() {
+    let board = Ipc2581
+        .read(include_bytes!("boards/k10-via-fill.xml"))
+        .unwrap()
+        .board;
+    let vias: Vec<_> = board
+        .copper
+        .iter()
+        .filter_map(|item| {
+            if let board_model::CopperItem::Via {
+                at,
+                drill,
+                protection,
+                ..
+            } = item
+            {
+                Some((at, drill, protection))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(vias.len(), 5);
+    for (x, y) in [
+        (110.0, -110.0),
+        (120.0, -110.0),
+        (130.0, -110.0),
+        (110.0, -120.0),
+        (120.0, -120.0),
+    ] {
+        let (_, drill, protection) = vias
+            .iter()
+            .find(|(at, ..)| (at.x - x).abs() < 0.001 && (at.y - y).abs() < 0.001)
+            .unwrap();
+        assert!((**drill - 0.3).abs() < 0.001);
+        assert_eq!(**protection, board_model::ViaProtection::default());
+    }
 }
 
 #[test]

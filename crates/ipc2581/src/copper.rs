@@ -150,6 +150,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                     LayerKind::Copper
                                         | LayerKind::Silkscreen
                                         | LayerKind::SolderMask
+                                        | LayerKind::Paste
                                 )
                         });
                     }
@@ -427,6 +428,32 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             .layers
             .get(layer)
             .is_some_and(|l| l.kind != LayerKind::Copper);
+        if out
+            .board
+            .layers
+            .get(layer)
+            .is_some_and(|l| l.kind == LayerKind::Paste)
+        {
+            let contour = if let Some(contour) = polygons.get(&p.shape) {
+                let mut contour = contour.clone();
+                move_contour(&mut contour, p.at, p.rotation);
+                contour
+            } else if let Some((shape, x, y)) = shapes.get(&p.shape).copied() {
+                pad_outline(shape, x, y, p.at, p.rotation)
+            } else {
+                *losses
+                    .entry(format!("unsupported paste shape ({})", p.shape))
+                    .or_default() += 1;
+                continue;
+            };
+            out.board.graphics.push(Graphic::Area {
+                layer,
+                contour,
+                holes: vec![],
+                owner: p.owner,
+            });
+            continue;
+        }
         if noncopper {
             if let Some(side) = out.board.layers.get(layer).and_then(|l| l.side) {
                 let bucket = (side == Side::Bottom, cell(p.at.x), cell(p.at.y));
@@ -528,6 +555,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 return Err(bad(format!("reversed drill span {span}")));
             }
             out.board.copper.push(CopperItem::Via {
+                protection: Default::default(),
                 net: p.net.clone(),
                 at: p.at,
                 diameter: x,
