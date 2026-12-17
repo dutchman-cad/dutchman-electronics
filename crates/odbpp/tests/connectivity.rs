@@ -29,7 +29,7 @@ type Counts = &'static [(&'static str, usize)];
 /// Each export's islands per net, then its areas of pour copper joined to nothing, per net. The
 /// numbers come from the export's own `features` and `eda/data` files. More than one island on a
 /// net is copper that the test board leaves unconnected.
-const EXPORTS: [(&str, Counts, Counts); 11] = [
+const EXPORTS: [(&str, Counts, Counts); 12] = [
     ("k10-empty-outline", &[], &[]),
     ("k10-four-layer-stackup", &[], &[]),
     ("k10-model-placements", &[], &[]),
