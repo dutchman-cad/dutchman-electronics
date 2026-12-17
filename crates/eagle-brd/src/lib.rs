@@ -274,6 +274,10 @@ fn read_with_map(
     let mut unused_rules = BTreeSet::new();
     let mut dropped: BTreeMap<String, usize> = BTreeMap::new();
     let mut saved_copper = copper::Saved::default();
+    // Eagle net classes: number -> class, and (signal name, class number) pairs.
+    let mut classes: BTreeMap<String, NetClass> = BTreeMap::new();
+    let mut signal_classes: Vec<(String, String)> = Vec::new();
+    let mut open_class: Option<String> = None;
     loop {
         match r.read_event().map_err(invalid)? {
             Event::Start(e) | Event::Empty(e) => {
@@ -376,6 +380,53 @@ fn read_with_map(
                         used = true;
                     }
                 }
+                if name == "class"
+                    && path == ["eagle", "drawing", "board", "classes"]
+                    && classes.len() < 1_000
+                {
+                    let number = get("number")?.to_string();
+                    let mm = |k: &str| a.get(k).and_then(|v| v.parse::<f64>().ok());
+                    classes.insert(
+                        number.clone(),
+                        NetClass {
+                            name: a.get("name").cloned().unwrap_or_default(),
+                            track_width: mm("width"),
+                            via_drill: mm("drill"),
+                            ..NetClass::default()
+                        },
+                    );
+                    open_class = (!empty).then_some(number);
+                    used = true;
+                }
+                if name == "clearance"
+                    && path == ["eagle", "drawing", "board", "classes", "class"]
+                {
+                    // A class's clearance against itself is the class's own clearance; the
+                    // clearances between two different classes have no place in the model.
+                    if let (Some(number), Some(value)) =
+                        (&open_class, a.get("value").and_then(|v| v.parse::<f64>().ok()))
+                    {
+                        if a.get("class").is_none_or(|c| c == number) {
+                            if let Some(class) = classes.get_mut(number) {
+                                class.clearance = Some(value);
+                            }
+                        } else {
+                            *dropped
+                                .entry("cross-class clearance".to_string())
+                                .or_default() += 1;
+                        }
+                    }
+                    used = true;
+                }
+                if name == "signal"
+                    && path == ["eagle", "drawing", "board", "signals"]
+                    && signal_classes.len() < 1_000_000
+                {
+                    signal_classes.push((
+                        a.get("name").cloned().unwrap_or_default(),
+                        a.get("class").cloned().unwrap_or_else(|| "0".to_string()),
+                    ));
+                }
                 if name == "wire"
                     && path == ["eagle", "drawing", "board", "plain"]
                     && a.get("layer").is_some_and(|v| v == "20")
@@ -460,6 +511,9 @@ fn read_with_map(
                 saved_copper.text(&path, &e.decode().map_err(invalid)?);
             }
             Event::End(_) => {
+                if path.last().is_some_and(|p| p == "class") {
+                    open_class = None;
+                }
                 path.pop();
             }
             Event::Decl(e) => {
@@ -493,6 +547,12 @@ fn read_with_map(
         return Err(invalid("missing board or incomplete XML"));
     }
     let mut out = ReadOutcome::default();
+    for (signal, number) in signal_classes {
+        if let Some(class) = classes.get_mut(&number) {
+            class.nets.push(signal);
+        }
+    }
+    out.board.net_classes = classes.into_values().collect();
     if !unused_rules.is_empty() {
         note(
             &mut out.notes,

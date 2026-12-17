@@ -1071,6 +1071,26 @@ pub struct Board {
     /// `None` means the file does not say; readers of the board then use
     /// [`DEFAULT_SOLDER_MASK_EXPANSION`]. Per-pad overrides take precedence.
     pub solder_mask_expansion: Option<f64>,
+    /// Net classes the file defines, in file order. Empty when the file defines none.
+    pub net_classes: Vec<NetClass>,
+}
+
+/// A named group of nets that share routing rules. Lengths are in mm; `None` means the file
+/// does not say.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NetClass {
+    pub name: String,
+    /// Default track width for the class's nets.
+    pub track_width: Option<f64>,
+    /// Minimum copper-to-copper clearance for the class's nets.
+    pub clearance: Option<f64>,
+    /// Via diameter, when the file gives one.
+    pub via_diameter: Option<f64>,
+    /// Via drill diameter.
+    pub via_drill: Option<f64>,
+    /// Names of the nets in the class, in file order.
+    pub nets: Vec<String>,
 }
 
 /// The mask expansion used when a board file does not give one: 0.1 mm, a common value on real
