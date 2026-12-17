@@ -3745,3 +3745,6 @@ impl Geometry {
         }
     }
 }
+
+#[cfg(test)]
+mod text_cross_format;
