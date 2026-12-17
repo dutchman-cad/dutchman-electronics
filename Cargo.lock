@@ -67,6 +67,7 @@ name = "board-step"
 version = "0.4.0"
 dependencies = [
  "board-model",
+ "rstar",
 ]
 
 [[package]]
@@ -554,6 +555,7 @@ name = "ipc2581"
 version = "0.4.0"
 dependencies = [
  "board-model",
+ "kicad-pcb",
  "quick-xml",
 ]
 

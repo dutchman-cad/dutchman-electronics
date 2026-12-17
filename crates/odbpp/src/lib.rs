@@ -200,7 +200,7 @@ impl Job {
                     }
                     "COMPONENT" => "its parts are read from the component records",
                     "DIELECTRIC" => "its thickness is read into the stack",
-                    _ => "counted, not read",
+                    _ => "counted and omitted",
                 };
                 let (drawn_as, side, why) = match copper {
                     Some(k) if signals.len() > 1 => (
@@ -239,7 +239,7 @@ impl Job {
                         let side = mask::side_of(l.row, &signals);
                         let why = match side {
                             Some(_) => "its pads are the mask's openings",
-                            None => "its side is unknown, so its openings are counted, not read",
+                            None => "its side is unknown, so its openings are counted and omitted",
                         };
                         (side.map_or(DrawnAs::LeftOut, DrawnAs::Mask), side, why)
                     }
@@ -497,7 +497,7 @@ impl Job {
             .map(|(what, (features, layers))| Note {
                 severity: Severity::Dropped,
                 message: format!(
-                    "ODB++: {features} {what} feature(s) on {layers} layer(s) are not read yet"
+                    "ODB++: {features} {what} feature(s) on {layers} layer(s) are omitted (not supported yet)"
                 ),
             })
             .collect();
@@ -521,7 +521,7 @@ impl Job {
                 notes.push(Note {
                     severity: Severity::Dropped,
                     message: format!(
-                        "ODB++: {count} cadnet records describing nets are not read yet"
+                        "ODB++: {count} cadnet records describing nets are omitted (not supported yet)"
                     ),
                 });
             }

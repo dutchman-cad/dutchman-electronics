@@ -9,7 +9,7 @@ what. Our comparisons of the reader's output with the boards those exports were 
 
 | Feature | Status | What we read, and how close it is |
 |---|---|---|
-| Copper net names | Read | Copper areas from draws, flashes, and regions, component pads, and matched drills keep one explicit .N name. Missing, N/C, or multiple names remain unspecified. |
+| Copper net names | Read exactly | Copper areas from draws, flashes, and regions, component pads, and matched drills keep one explicit .N name. Missing, N/C, or multiple names remain unspecified. |
 | Copper, solder mask, and silkscreen | Approximated | We draw each layer's image (dark and clear objects, negative layers, blocks, and step and repeat). The [cross-check test][cross] compares every face with the board's own reader, with a test tolerance of 0.02 mm mean outline distance (0.04 mm for Altium's silkscreen). No measured bound now. |
 | Layer format features | Read exactly | Units and coordinate formats, the standard apertures with holes, every macro primitive (the deprecated moiré by its extent only) with variables and arithmetic, straight and circular draws (multi-quadrant and the deprecated single-quadrant mode), regions with cut-in holes, dark and clear polarity, mirror, rotate, and scale of flashes; step and repeat, block apertures, and `.FileFunction` and `.FilePolarity` deciding the role. Copper keeps the net its `.N` attribute names, when it names exactly one. The [conformance tests][conformance] give each a small hand-written file and check its geometry against hand-worked numbers within 0.001 mm (0.01 mm² where curves are flattened to combine them). They check the cases listed, not every file. |
 | Outline, holes, and slots | Read exactly | The profile gives the outline and cutouts; the drill files give round holes and slots (plated or not), with their layer spans. A square hole needs an X2 drill file's square flash. See the [set tests][sets]. |
@@ -17,8 +17,8 @@ what. Our comparisons of the reader's output with the boards those exports were 
 | Parts from X3 component layers | Read exactly | Designator, footprint, value, side, place, and rotation of each `ComponentMain` flash. The [placement tests][placements] check them against the KiCad board within 0.001 mm, bottom-side rotations included. There are no 3D models: a part whose SMD pads make a known package gets a [standard body](../../README.md#standard-bodies), sized by its `.CHgt` height when the file gives one. A part with a through-hole pad, or a pad drawn other than as a plain SMD flash, keeps all its pads as plain copper and gets no standard body; a note names it. |
 | Other component attributes (`.CMfr`, `.CMPN`, `.CMnt`, `.CLbN`, supplier, package, ...) | Noted and left out | One note per attribute name counts the parts carrying it (the first 64 names; one more note counts the rest). |
 | Component outlines, pins, and embedded-component layers | Noted and left out | They are not placements; a note says so. |
-| Plain pick-and-place files (`.pos`, `.csv`) | Not read | They have no published specification; the [sources page][sources] lists what we do read. |
-| Paste, drill maps, and drawings | Noted and left out | Not part of the board model. The [set tests][sets] check the paste note; the [sources page][sources] lists the file names left out. |
+| Plain pick-and-place files (`.pos`, `.csv`) | Not read | We do not parse these files; the [sources page][sources] lists what we do read. |
+| Paste, drill maps, and drawings | Noted and left out | Not retained by this reader. The [set tests][sets] check the paste note; the [sources page][sources] lists the file names left out. |
 | Layer list and layer mapping (`layers`, `--layer`) | Read exactly | We list file names, roles, sides, and role sources; `--layer FILE=ROLE` overrides an artwork role. For drill files, `plated-holes` and `unplated-holes` set plating for every hole, through the board unless the file specifies a span. A drill file with unknown plating whose name ends in KiCad's `-PTH` or `-NPTH` takes that plating (source `file name`, with a Warning); any other is read as unplated, with a Warning naming the file and the plated-holes mapping (source `default`). We list these as kind `drill`, drawn as `plated-holes` or `unplated-holes`; the [layer list tests][layerlist] and [set tests][sets] cover the listing and the file-name plating. Explicit `unplated-holes` also overrides plating; `none` or `mechanical` leaves the file out. The board model's layers are the copper, silkscreen, mask, and profile files the set draws; none has a purpose or a pair (no file role the reader keeps is a courtyard, assembly, or other mechanical purpose). |
 
 [sources]: ../gerber-sources.md
@@ -56,12 +56,14 @@ path length; reject unsafe paths and damaged archives, and note skipped links,
 special files, and unsupported metadata. We refuse concatenated gzip members and
 pax size overrides.
 
+We check shorts and isolated named copper areas in our CC0 fab sets, including alternate drill exports, in `crates/gerber/tests/sets.rs` (`cc0_sets_pin_copper_connectivity`).
+
 ## Command and attribute inventory of our CC0 sets
 
 We audited every layer and drill file under
 `crates/gerber/tests/boards`, including `kicad-oval-drills/route`.
 The six sets are `altium-all-features`, `kicad-all-features`,
-`kicad-all-features-plain`, `kicad-all-features-separate-drills`, and
+`kicad-all-features-plain`, `kicad-all-features-separate-drills`,
 `kicad-oval-drills`, and `k10-via-fill`. Their unchanged README.txt files establish provenance and
 dimensions. This is an inventory of those files, not of everything the format
 allows; job-file JSON and synthetic conformance inputs are outside this table.
