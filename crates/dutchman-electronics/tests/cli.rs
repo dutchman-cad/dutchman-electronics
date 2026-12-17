@@ -672,9 +672,11 @@ fn privacy_check_reads_a_project_file() -> Result<(), Box<dyn std::error::Error>
 /// The open-hardware boards by others, as files under `../kicad-pcb/tests/open-hardware` (each
 /// folder's README.txt gives the numbers KiCad itself reports).
 #[cfg(feature = "kicad")]
-const OPEN_BOARDS: [&str; 2] = [
+const OPEN_BOARDS: [&str; 4] = [
     "gb-cartpp-xc/GB-CARTPP-XC.kicad_pcb",
     "franzininho-diy/Franzininho-DIY.kicad_pcb",
+    "savitar-v2/SAVITAR_V2.kicad_pcb",
+    "tux-keychain/tuxkeychain.kicad_pcb",
 ];
 
 /// Reads an open-hardware board and returns its manifest and the files of its package.
