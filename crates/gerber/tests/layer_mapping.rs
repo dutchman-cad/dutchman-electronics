@@ -416,3 +416,21 @@ fn drills_take_their_plating_from_the_mapping() {
     assert!(plated.board.copper.len() > none.board.copper.len());
     assert!(has_note(&none, Severity::Info, "drawn as none (mapping)"));
 }
+
+#[test]
+fn courtyard_mapping_keeps_artwork() {
+    let original = base();
+    for role in ["courtyard", "courtyard-top", "courtyard-bottom"] {
+        let out = mapped(&format!("{F_SILK}={role}"));
+        let layer = out
+            .board
+            .layers
+            .iter()
+            .find(|l| l.name == F_SILK)
+            .unwrap_or_else(|| panic!("no mapped layer"));
+        assert_eq!(layer.purpose, Some(board_model::LayerPurpose::Courtyard));
+        assert_eq!(layer.kind, LayerKind::Other);
+        assert_eq!(out.board.graphics, original.board.graphics);
+        assert!(!out.board.graphics.is_empty());
+    }
+}

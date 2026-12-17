@@ -416,6 +416,8 @@ pub fn read_set_mapped(
             )));
         }
         let function = match role.as_str() {
+            "courtyard" | "courtyard-top" => "Legend,Top".into(),
+            "courtyard-bottom" => "Legend,Bot".into(),
             "outline" => "Profile".to_string(),
             "mask-top" => "Soldermask,Top".into(),
             "mask-bottom" => "Soldermask,Bot".into(),
@@ -440,6 +442,20 @@ pub fn read_set_mapped(
     let mut outcome = read_set(entry, &files)?;
     outcome.notes.extend(notes);
     for (name, role) in effective {
+        if matches!(
+            role.as_str(),
+            "courtyard" | "courtyard-top" | "courtyard-bottom"
+        ) {
+            for layer in outcome.board.layers.iter_mut().filter(|l| l.name == *name) {
+                layer.kind = board_model::LayerKind::Other;
+                layer.purpose = Some(board_model::LayerPurpose::Courtyard);
+                layer.side = match role.as_str() {
+                    "courtyard-top" => Some(board_model::Side::Top),
+                    "courtyard-bottom" => Some(board_model::Side::Bottom),
+                    _ => None,
+                };
+            }
+        }
         outcome.notes.push(board_model::Note {
             severity: board_model::Severity::Info,
             message: format!("{name} drawn as {role} (mapping)"),

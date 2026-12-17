@@ -275,3 +275,38 @@ fn the_listing_draws_and_counts_silkscreen() -> Result<(), Failure> {
     assert_eq!(bottom.counts.total(), 0);
     Ok(())
 }
+
+#[test]
+fn mapped_courtyard_retains_export_graphics() -> Result<(), Failure> {
+    let root = root("k10-silkscreen");
+    let tree = Folder(root.clone());
+    let mut job = read_job(
+        &std::fs::read(root.join(INFO_PATH))?,
+        &std::fs::read(root.join(MATRIX_PATH))?,
+    )?;
+    let original = job.read(&tree)?;
+    for row in &mut job.matrix.layers {
+        if row.name == "F.SILKSCREEN" {
+            row.kind = "DOCUMENT".into();
+        }
+    }
+    for role in ["courtyard", "courtyard-top", "courtyard-bottom"] {
+        let mapping = board_model::LayerMap::parse(&format!("F.SILKSCREEN={role}"))?;
+        let out = job.read_mapped(&tree, &mapping)?;
+        let index = out
+            .board
+            .layers
+            .iter()
+            .position(|l| l.name == "F.SILKSCREEN")
+            .ok_or("no mapped layer")?;
+        assert_eq!(
+            out.board.layers.get(index).and_then(|l| l.purpose.as_ref()),
+            Some(&board_model::LayerPurpose::Courtyard)
+        );
+        // F9's README geometry is unchanged when we assign a purpose to its artwork.
+        assert_eq!(out.board.graphics, original.board.graphics);
+        assert!(out.board.graphics.iter().any(|g| on(g) == index));
+        assert!(out.notes.iter().any(|n| n.message.contains("mapping")));
+    }
+    Ok(())
+}

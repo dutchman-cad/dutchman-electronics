@@ -145,12 +145,13 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         layer_name = get(&a, "layerRef")?.into();
                         layer = out.board.layers.iter().position(|l| {
                             l.name == layer_name
-                                && matches!(
-                                    l.kind,
-                                    LayerKind::Copper
-                                        | LayerKind::Silkscreen
-                                        | LayerKind::SolderMask
-                                )
+                                && (l.purpose == Some(LayerPurpose::Courtyard)
+                                    || matches!(
+                                        l.kind,
+                                        LayerKind::Copper
+                                            | LayerKind::Silkscreen
+                                            | LayerKind::SolderMask
+                                    ))
                         });
                     }
                     "EntryLineDesc" => line_id = get(&a, "id")?.into(),

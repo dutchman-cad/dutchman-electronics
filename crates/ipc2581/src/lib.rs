@@ -99,6 +99,13 @@ impl InputFormat for Ipc2581 {
         let mut out = read(bytes)?;
         layers::inventory(bytes, &mut out)
     }
+    fn read_mapped(
+        &self,
+        bytes: &[u8],
+        mapping: &board_model::LayerMap,
+    ) -> Result<ReadOutcome, ReadError> {
+        read_with_mapping(bytes, mapping)
+    }
     fn read(&self, bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         read(bytes)
     }
@@ -178,6 +185,13 @@ fn winding(c: &mut Contour, positive: bool) {
     }
 }
 fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
+    read_with_mapping(bytes, &board_model::LayerMap::default())
+}
+
+fn read_with_mapping(
+    bytes: &[u8],
+    mapping: &board_model::LayerMap,
+) -> Result<ReadOutcome, ReadError> {
     if bytes.len() > MAX_INPUT_BYTES.min(128 * 1024 * 1024) {
         return Err(ReadError::TooLarge { bytes: bytes.len() });
     }
@@ -804,6 +818,16 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         });
     }
     parts::read(bytes, &mut out)?;
+    for (index, layer) in mapping.resolve(&out.board.layers, &mut out.notes)? {
+        if layer.purpose != Some(LayerPurpose::Courtyard) {
+            return Err(ReadError::NotYet(
+                "layer mapping to this role for IPC-2581".into(),
+            ));
+        }
+        if let Some(target) = out.board.layers.get_mut(index) {
+            *target = layer;
+        }
+    }
     copper::read(bytes, &mut out)?;
     layers::inventory(bytes, &mut out)?;
     Ok(out)

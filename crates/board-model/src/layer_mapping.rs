@@ -204,6 +204,9 @@ fn map_one(
         let (kind, side) = role_kind(role)
             .ok_or_else(|| ReadError::Invalid(format!("unknown layer role {role}")))?;
         target.kind = kind;
+        if role.starts_with("courtyard") {
+            target.purpose = Some(LayerPurpose::Courtyard);
+        }
         target.side = side;
         target.position = None;
     }
@@ -223,6 +226,9 @@ fn map_one(
 
 fn role_kind(role: &str) -> Option<(LayerKind, Option<Side>)> {
     Some(match role {
+        "courtyard" => (LayerKind::Other, None),
+        "courtyard-top" => (LayerKind::Other, Some(Side::Top)),
+        "courtyard-bottom" => (LayerKind::Other, Some(Side::Bottom)),
         "silkscreen-top" => (LayerKind::Silkscreen, Some(Side::Top)),
         "silkscreen-bottom" => (LayerKind::Silkscreen, Some(Side::Bottom)),
         "mask-top" => (LayerKind::SolderMask, Some(Side::Top)),

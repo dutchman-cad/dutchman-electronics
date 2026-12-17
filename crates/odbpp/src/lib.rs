@@ -298,6 +298,52 @@ impl Job {
         listing
     }
 
+    /// Reads explicit courtyard mappings using the same feature geometry as silkscreen.
+    pub fn read_mapped(
+        &self,
+        tree: &dyn Tree,
+        mapping: &board_model::LayerMap,
+    ) -> Result<ReadOutcome, ReadError> {
+        let layers: Vec<board_model::Layer> = self
+            .layer_listing()
+            .into_iter()
+            .map(|l| board_model::Layer {
+                name: l.name,
+                kind: board_model::LayerKind::Other,
+                side: l.side,
+                position: None,
+                purpose: l.purpose,
+                pair: None,
+                counts: None,
+            })
+            .collect();
+        let mut notes = Vec::new();
+        let resolved = mapping.resolve(&layers, &mut notes)?;
+        let mut job = self.clone();
+        for (index, layer) in &resolved {
+            if layer.purpose != Some(board_model::LayerPurpose::Courtyard) {
+                return Err(ReadError::NotYet(
+                    "layer mapping to this role for ODB++".into(),
+                ));
+            }
+            if let Some(row) = job.matrix.layers.get_mut(*index) {
+                row.kind = "SILK_SCREEN".into();
+                row.context = "BOARD".into();
+            }
+        }
+        let mut out = job.read(tree)?;
+        for (_, target) in resolved {
+            if let Some(layer) = out.board.layers.iter_mut().find(|l| l.name == target.name) {
+                layer.kind = target.kind;
+                layer.side = target.side;
+                layer.purpose = target.purpose;
+                layer.pair = None;
+            }
+        }
+        out.notes.extend(notes);
+        Ok(out)
+    }
+
     /// Reads the board: the outline, with cutouts and exact arcs, and the physical stack. What
     /// else the job holds (parts, mask) is counted in the notes.
     pub fn read(&self, tree: &dyn Tree) -> Result<ReadOutcome, ReadError> {

@@ -79,7 +79,7 @@ fn four_layer_stack_and_empty_counts() {
 }
 
 #[test]
-fn read_and_listing_share_counts_and_mapping_is_refused() {
+fn read_and_listing_share_counts_and_unsupported_mapping_is_refused() {
     for name in [
         "k10-one-track-arc-via",
         "k10-one-resistor",
@@ -107,7 +107,7 @@ fn read_and_listing_share_counts_and_mapping_is_refused() {
         .unwrap();
     assert_eq!(unknown.drawn_as, DrawnAs::LeftOut);
     assert!(unknown.role_source.as_ref().unwrap().contains("not drawn"));
-    let mapping = LayerMap(vec![("F.Cu".into(), "outline".into())]);
+    let mapping = LayerMap(vec![("F.Cu".into(), "silkscreen-top".into())]);
     assert!(Ipc2581
         .read_mapped(xml.as_bytes(), &mapping)
         .unwrap_err()
@@ -133,4 +133,32 @@ fn track_arc_and_via_counts_match_read_geometry() {
             .counts,
         Some(top.counts)
     );
+}
+
+#[test]
+fn mapped_courtyard_retains_export_graphics() {
+    let bytes = String::from_utf8(fixture("k10-silkscreen"))
+        .unwrap()
+        .replace("F.Silkscreen", "User.Artwork")
+        .replace("layerFunction=\"SILKSCREEN\"", "layerFunction=\"DOCUMENT\"");
+    let bytes = bytes.as_bytes();
+    let original = Ipc2581.read(&fixture("k10-silkscreen")).unwrap();
+    for role in ["courtyard", "courtyard-top", "courtyard-bottom"] {
+        let mapping = LayerMap::parse(&format!("User.Artwork={role}")).unwrap();
+        let out = Ipc2581.read_mapped(bytes, &mapping).unwrap();
+        let index = out
+            .board
+            .layers
+            .iter()
+            .position(|l| l.name == "User.Artwork")
+            .unwrap();
+        assert_eq!(
+            out.board.layers[index].purpose,
+            Some(board_model::LayerPurpose::Courtyard)
+        );
+        // F9's README geometry is unchanged when we assign a purpose to its artwork.
+        assert_eq!(out.board.graphics, original.board.graphics);
+        assert!(!out.board.graphics.is_empty());
+        assert!(out.notes.iter().any(|n| n.message.contains("mapping")));
+    }
 }
