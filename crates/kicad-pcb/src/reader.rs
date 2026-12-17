@@ -1858,6 +1858,31 @@ impl Reader {
         let fitted = !fp
             .child("attr")
             .is_some_and(|a| a.args().iter().any(|k| k.text() == Some("dnp")));
+        // The board model has no place for a part's other flags or fields (manufacturer, part
+        // number, exclude from BOM or position files); say so instead of dropping them silently.
+        if let Some(attr) = fp.child("attr") {
+            for flag in attr.args().iter().filter_map(|k| k.text()) {
+                if matches!(
+                    flag,
+                    "exclude_from_bom" | "exclude_from_pos_files" | "board_only"
+                ) {
+                    self.tally.field(
+                        "footprint flag(s) not kept in the board model",
+                        flag.to_string(),
+                    );
+                }
+            }
+        }
+        for p in fp.children("property") {
+            if let (Some(name), Some(value)) = (p.str_at(0), p.str_at(1)) {
+                if !value.is_empty() && !matches!(name, "Reference" | "Value") {
+                    self.tally.field(
+                        "footprint field(s) not kept in the board model",
+                        name.to_string(),
+                    );
+                }
+            }
+        }
         self.footprint_variants(fp, &designator, !fitted);
         let pos = frame.point(0.0, 0.0);
         self.components.push(Placement {

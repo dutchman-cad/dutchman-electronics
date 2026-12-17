@@ -25,6 +25,10 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     let mut bad_quantity = 0usize;
     let mut bad_populate = 0usize;
     let mut duplicate_bom = 0usize;
+    // Part data the board model has no place for: BOM characteristics other than Value that
+    // carry text (by name, counted per BOM item), and approved vendor list entries.
+    let mut characteristics = BTreeMap::<String, usize>::new();
+    let mut vendor_entries = 0usize;
     loop {
         match r.read_event().map_err(bad)? {
             Event::Start(e) | Event::Empty(e) => {
@@ -116,6 +120,21 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     {
                         value = get(&a, "textualCharacteristicValue")?.into();
                     }
+                    b"Textual"
+                        if in_bom
+                            && a.get("textualCharacteristicValue")
+                                .is_some_and(|v| !v.is_empty()) =>
+                    {
+                        if let Some(name) = a.get("textualCharacteristicName") {
+                            if characteristics.len() < 64 || characteristics.contains_key(name) {
+                                let n = characteristics.entry(name.clone()).or_default();
+                                *n = n.saturating_add(1);
+                            }
+                        }
+                    }
+                    b"AvlMpn" | b"AvlVmpn" | b"AvlMfg" | b"AvlVendor" => {
+                        vendor_entries = vendor_entries.saturating_add(1);
+                    }
                     _ => (),
                 }
             }
@@ -146,6 +165,28 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             Event::Eof => break,
             _ => (),
         }
+    }
+    if !characteristics.is_empty() {
+        let list: Vec<String> = characteristics
+            .iter()
+            .map(|(name, n)| format!("{name} ({n})"))
+            .collect();
+        out.notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "BOM characteristics with text are not kept in the board model: {}",
+                list.join(", ")
+            ),
+        });
+    }
+    if vendor_entries > 0 {
+        out.notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "{vendor_entries} approved vendor list manufacturer or part number entries \
+                 are not kept in the board model"
+            ),
+        });
     }
     let mut missing_bom = 0usize;
     let mut missing_pads = 0usize;

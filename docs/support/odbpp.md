@@ -51,7 +51,7 @@ counts the strokes and names the first strings (for example "27 silkscreen strok
 silkscreen has no owner. `layers` lists each silkscreen layer as such, with counts.
 
 We read component references, footprint names, quoted BOM values, positions, rotations,
-and sides from the measured top and bottom component layers. Explicit pin-to-feature
+and sides from the measured top and bottom component layers. Properties with text other than Value (a part number, say) have no place in the board model: a note names them and counts the parts. Explicit pin-to-feature
 links assign copper pads to their components. Unlinked pads stay unowned with a count.
 Package contours are counted as unread. None of our exports carries a 3D body, a model
 reference, or a height, so the parts have none, and a note says so once for each package ("No 3D

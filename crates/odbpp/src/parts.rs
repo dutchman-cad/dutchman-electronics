@@ -31,6 +31,9 @@ pub(super) fn read(
     let mut pins = BTreeMap::new();
     let mut references = BTreeSet::new();
     let mut dropped = 0usize;
+    // Component properties other than Value that carry text: name -> parts. The board model has
+    // no place for them.
+    let mut properties: BTreeMap<String, usize> = BTreeMap::new();
     for layer in job.matrix.layers.iter().filter(|l| l.kind == "COMPONENT") {
         let (side, code, mirror) = match layer.name.as_str() {
             "COMP_+_TOP" => (Side::Top, "T", "N"),
@@ -93,6 +96,22 @@ pub(super) fn read(
                         .and_then(|(i, _)| board.components.get_mut(i))
                         .ok_or_else(|| bad("property without component"))?;
                     c.comment = value.into();
+                }
+                Some("PRP") => {
+                    let name = word(&w, 1)?;
+                    let empty = line
+                        .strip_prefix("PRP")
+                        .map(str::trim_start)
+                        .and_then(|rest| rest.strip_prefix(name))
+                        .is_some_and(|rest| rest.trim() == "''");
+                    if !empty {
+                        if properties.len() < 64 || properties.contains_key(name) {
+                            let n = properties.entry(name.to_string()).or_default();
+                            *n = n.saturating_add(1);
+                        } else {
+                            dropped = dropped.saturating_add(1);
+                        }
+                    }
                 }
                 Some("TOP") => {
                     let (i, component) = current.ok_or_else(|| bad("pin without component"))?;
@@ -170,6 +189,19 @@ pub(super) fn read(
         }
     }
     let mut notes = Vec::new();
+    if !properties.is_empty() {
+        let list: Vec<String> = properties
+            .iter()
+            .map(|(name, n)| format!("{name} ({n})"))
+            .collect();
+        notes.push(Note {
+            severity: Severity::Dropped,
+            message: format!(
+                "ODB++: component properties with text are not kept in the board model: {}",
+                list.join(", ")
+            ),
+        });
+    }
     for (n, what) in [
         (
             dropped,
@@ -259,5 +291,57 @@ mod tests {
             )
             .is_err());
         }
+    }
+
+    #[test]
+    fn properties_with_text_are_counted_by_name() {
+        let job = read_job(
+            include_bytes!("../tests/boards/k10-one-resistor/misc/info"),
+            include_bytes!("../tests/boards/k10-one-resistor/matrix/matrix"),
+        )
+        .unwrap();
+        let good = String::from_utf8(
+            include_bytes!(
+                "../tests/boards/k10-one-resistor/steps/pcb/layers/comp_+_top/components"
+            )
+            .to_vec(),
+        )
+        .unwrap();
+        // The export's empty Datasheet and Description are not counted; a property with text is.
+        let edited = good.replace(
+            "PRP Value '10k'\n",
+            "PRP Value '10k'\nPRP MPN 'RC0603-10K'\nPRP Manufacturer 'Maker'\n",
+        );
+        assert_ne!(edited, good);
+        let mut board = Board::default();
+        let (_, notes) = read(
+            &job,
+            &Files(edited.into_bytes(), Vec::new()),
+            "pcb",
+            &mut board,
+        )
+        .unwrap();
+        assert_eq!(board.components[0].comment, "10k");
+        let note = notes
+            .iter()
+            .find(|n| n.message.contains("properties with text"))
+            .map(|n| n.message.as_str())
+            .unwrap_or_default();
+        assert!(
+            note.ends_with("MPN (1), Manufacturer (1)")
+                || note.ends_with("Manufacturer (1), MPN (1)"),
+            "{note}"
+        );
+        assert!(!note.contains("Datasheet"), "{note}");
+        let (_, notes) = read(
+            &job,
+            &Files(good.into_bytes(), Vec::new()),
+            "pcb",
+            &mut Board::default(),
+        )
+        .unwrap();
+        assert!(!notes
+            .iter()
+            .any(|n| n.message.contains("properties with text")));
     }
 }
