@@ -1082,21 +1082,6 @@ pub(super) fn shape(
     Ok(out)
 }
 
-#[cfg(test)]
-mod ring_version_tests {
-    use super::keeps_saved_rings;
-
-    #[test]
-    fn saved_rings_are_kept_from_version_9_7_on() {
-        for kept in ["9.7", "9.7.0", "9.10.1", "10.0", "11"] {
-            assert!(keeps_saved_rings(kept), "{kept}");
-        }
-        for raised in ["9.6.2", "9.2.2", "9", "7.7.0", "", "x.7"] {
-            assert!(!keeps_saved_rings(raised), "{raised}");
-        }
-    }
-}
-
 // A pad-sized stencil opening, with the same rounded corners and placement as copper.
 fn paste_contour(at: Point, sx: f64, sy: f64, radius: f64, rotation: f64) -> Contour {
     let x = sx / 2.0;
@@ -1132,4 +1117,19 @@ fn paste_contour(at: Point, sx: f64, sy: f64, radius: f64, rotation: f64) -> Con
         }
     }
     Contour { segments }
+}
+
+#[cfg(test)]
+mod ring_version_tests {
+    use super::keeps_saved_rings;
+
+    #[test]
+    fn saved_rings_are_kept_from_version_9_7_on() {
+        for kept in ["9.7", "9.7.0", "9.10.1", "10.0", "11"] {
+            assert!(keeps_saved_rings(kept), "{kept}");
+        }
+        for raised in ["9.6.2", "9.2.2", "9", "7.7.0", "", "x.7"] {
+            assert!(!keeps_saved_rings(raised), "{raised}");
+        }
+    }
 }
