@@ -69,9 +69,7 @@ fn plain(shape: PadShape, x: f64, y: f64, rotation_deg: f64) -> Form {
         PadShape::Round => (Kind::Round, x / 2.0),
         PadShape::Rectangle => (Kind::Rect, 0.0),
         PadShape::Oval => (Kind::Oval, x.min(y) / 2.0),
-        PadShape::RoundedRectangle { radius_ratio } => {
-            (Kind::RoundedRect, radius_ratio * x.min(y))
-        }
+        PadShape::RoundedRectangle { radius_ratio } => (Kind::RoundedRect, radius_ratio * x.min(y)),
     };
     if kind == Kind::Round {
         // A circle has no turn and one size.
@@ -294,11 +292,21 @@ fn compare(name: &str, format: &str, side: Side, reference: &[Entry], mut actual
                 },
             ) => {
                 assert_eq!(ka, kb, "{context}");
-                assert!((xa - xb).abs() <= 0.001 && (ya - yb).abs() <= 0.001, "{context}");
+                assert!(
+                    (xa - xb).abs() <= 0.001 && (ya - yb).abs() <= 0.001,
+                    "{context}"
+                );
                 assert!((ra - rb).abs() <= 0.001, "{context}");
                 // A square looks the same every quarter turn, any other pad every half turn.
-                let period = if (xa - ya).abs() <= 0.001 { 90.0 } else { 180.0 };
-                assert!(*ka == Kind::Round || turn_equal(*da, *db, period), "{context}");
+                let period = if (xa - ya).abs() <= 0.001 {
+                    90.0
+                } else {
+                    180.0
+                };
+                assert!(
+                    *ka == Kind::Round || turn_equal(*da, *db, period),
+                    "{context}"
+                );
             }
             (a, b) => {
                 // The export drew one of the pads as a polygon or region, so compare the
