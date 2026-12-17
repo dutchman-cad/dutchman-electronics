@@ -248,3 +248,35 @@ fn long_pads_are_ovals_elongated_by_the_rule() {
             .any(|n| n.message.contains("unsupported pad shape")));
     }
 }
+
+#[test]
+fn libraries_of_one_name_are_told_apart_by_urn() {
+    // Two libraries named L, one local and one with a URN, each holding a package P whose one
+    // pad sits at a different x: 1 in the local copy, 2 in the managed one. U1 names the local
+    // library, U2 the managed one by its URN, both placed at (10, 20) unturned.
+    let xml = r#"<eagle version="9"><drawing><layers><layer number="1" name="Top" active="yes"/><layer number="16" name="Bottom" active="yes"/></layers><board><libraries><library name="L"><packages><package name="P"><pad name="1" x="1" y="0" drill="0.5" diameter="1"/></package></packages></library><library name="L" urn="urn:adsk.eagle:library:2"><packages><package name="P"><pad name="1" x="2" y="0" drill="0.5" diameter="1"/></package></packages></library></libraries><elements><element name="U1" library="L" package="P" x="10" y="20"/><element name="U2" library="L" library_urn="urn:adsk.eagle:library:2" package="P" x="10" y="20"/></elements></board></drawing></eagle>"#;
+    let r = Eagle.read(xml.as_bytes()).unwrap();
+    let mut xs: Vec<f64> = r
+        .board
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Pad { at, .. } => Some(at.x),
+            _ => None,
+        })
+        .collect();
+    // A through pad may be drawn once per copper layer; its place is what matters here.
+    xs.sort_by(f64::total_cmp);
+    xs.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+    assert_eq!(xs.len(), 2, "{:?}", r.notes);
+    assert!((xs[0] - 11.0).abs() < 0.001, "{xs:?}");
+    assert!((xs[1] - 12.0).abs() < 0.001, "{xs:?}");
+    assert!(
+        !r.notes
+            .iter()
+            .any(|n| n.message.contains("library_urn")
+                || n.message.contains("missing saved package")),
+        "{:?}",
+        r.notes
+    );
+}
