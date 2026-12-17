@@ -18,6 +18,7 @@
 //! named "<designator> leads" beside the first.
 
 mod jst;
+mod tall;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -810,11 +811,12 @@ pub fn recognize(designator: &str, footprint: &str, pads: &[StdPad]) -> Option<S
         return None;
     }
     if pads.iter().any(|p| p.through) {
-        return header(designator, &name, pads);
+        return tall::through(designator, &name, pads).or_else(|| header(designator, &name, pads));
     }
     let (perimeter, exposed) = split_exposed(pads);
     match perimeter.len() {
-        2 => chip(designator, &name, &perimeter),
+        2 => chip(designator, &name, &perimeter)
+            .or_else(|| tall::power_inductor(designator, &name, &perimeter)),
         3 | 5 | 6 => sot23(&perimeter).or_else(|| dual(&name, &perimeter, exposed.as_ref())),
         _ => dual(&name, &perimeter, exposed.as_ref())
             .or_else(|| quad(&name, &perimeter, exposed.as_ref())),
