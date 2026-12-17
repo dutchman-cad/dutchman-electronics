@@ -1254,9 +1254,17 @@ fn tracks_pads_and_vias_keep_their_set_net() {
 }
 
 #[test]
-fn unobserved_curve_steps_are_rejected_instead_of_losing_copper() {
+fn curve_steps_in_a_pour_are_kept_straight_and_noted() {
     let xml = std::str::from_utf8(include_bytes!("boards/k10-one-zone.xml")).unwrap();
-    // Change only the element name; no curve layout is inferred from this probe.
-    let xml = xml.replacen("<PolyStepSegment", "<PolyStepCurve", 1);
-    assert!(Ipc2581.read(xml.as_bytes()).is_err());
+    // Change only one element name in the F.Cu pour's contour; no curve layout is inferred.
+    let at = xml.find(r#"<LayerFeature layerRef="F.Cu">"#).unwrap();
+    let (head, tail) = xml.split_at(at);
+    let xml = format!(
+        "{head}{}",
+        tail.replacen("<PolyStepSegment", "<PolyStepCurve", 1)
+    );
+    let result = Ipc2581.read(xml.as_bytes()).unwrap();
+    assert!(result.notes.iter().any(
+        |n| n.message == "1 curve bulges on pour edges (each kept as a straight edge) not read"
+    ));
 }

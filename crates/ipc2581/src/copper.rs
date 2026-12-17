@@ -336,7 +336,21 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         }
                     }
                     "PolyStepCurve" if layer.is_some() && !contours.is_empty() => {
-                        return Err(bad("unsupported curved pour contour"));
+                        // None of our exports holds a curved step yet, so its bulge is not
+                        // sourced: keep the copper as a straight edge to the curve's end and
+                        // say so, rather than refuse the whole board.
+                        if let Some(c) = contours.last_mut() {
+                            contour_points += 1;
+                            if contour_points > 400_000 {
+                                return Err(bad("copper point limit"));
+                            }
+                            c.push(point(&a, "x", "y")?);
+                        }
+                        *losses
+                            .entry(
+                                "curve bulges on pour edges (each kept as a straight edge)".into(),
+                            )
+                            .or_default() += 1;
                     }
                     "Hole" => {
                         if holes.len() >= 20_000 {
