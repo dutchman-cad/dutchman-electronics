@@ -85,7 +85,10 @@ fn committed_boards_cover_9_7_0() {
         let r = Eagle.read(&bytes).unwrap();
         let (w, h) = extent(&r);
         assert!((w - want_w).abs() <= 0.001, "{name}: width {w} vs {want_w}");
-        assert!((h - want_h).abs() <= 0.001, "{name}: height {h} vs {want_h}");
+        assert!(
+            (h - want_h).abs() <= 0.001,
+            "{name}: height {h} vs {want_h}"
+        );
         let mut pads = 0;
         for c in &r.board.copper {
             let (hole, plated) = match c {
