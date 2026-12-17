@@ -91,3 +91,88 @@ Cloud bodies, binary boards, and Fusion-specific exports remain unsupported or
 untested; completing the plan does not establish their support.
 
 The [CAM cross-check status](../eagle/crosscheck.md) says what the withdrawn comparison covered and what we know from reading the files. The unmeasured qualifications above still apply.
+
+## Saved XML inventory
+
+We audited all 12 CC0 Fusion `.brd` exports and all ten public boards pinned in
+`fixtures/eagle/boards.tsv`, with their SHA-256 checksums verified. This is an
+inventory of observed XML names, not a claim of general Eagle support. Attributes
+are listed once per element name across contexts; package artwork is transformed
+only when placed. The `xml_audit` regression compares every element name in our CC0 `.brd` boards
+with exactly the rows marked Fusion, including empty containers. Public-only
+rows remain outside this regression because those boards are not committed.
+Paths below are relative to `crates/eagle-brd/src/`.
+
+“Read in part” includes retained reference points or identifiers without a drawing.
+“Noted as dropped” means a counted element loss note, not preservation of each
+attribute. **Silent** marks an existing omission without a corresponding loss note;
+we expose it here rather than claiming that it is reported. Empty containers
+are read structurally; that does not imply support for their children.
+
+| Element (observed in) | Read attributes | Omitted attributes | Disposition and code path |
+|---|---|---|---|
+| `approved` (Public) | — | `hash` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
+| `attribute` (Fusion, Public) | `align`, `display`, `font`, `layer`, `name`, `ratio`, `rot`, `size`, `value`, `x`, `y` | — | Read in part: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`. |
+| `attributes` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
+| `autorouter` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
+| `board` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
+| `circle` (Fusion, Public) | `layer`, `radius`, `width`, `x`, `y` | — | Read in part: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`. |
+| `class` (Fusion, Public) | — | `drill`, `name`, `number`, `width` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
+| `classes` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
+| `compatibility` (Public) | — | — | Read in part: `lib.rs::read_with_map` XML traversal only; content silently ignored before board. |
+| `contactref` (Public) | `element`, `pad` | — | Read: `copper.rs`: `Saved::capture` → `Saved::draw`. |
+| `description` (Fusion, Public) | — | `language` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
+| `designrules` (Fusion, Public) | — | `name` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
+| `dimension` (Public) | — | `dtype`, `layer`, `x1`, `x2`, `x3`, `y1`, `y2`, `y3`, `textratio`, `textsize`, `unit`, `visible`, `width` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
+| `drawing` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
+| `drill` (Fusion) | — | `diameter` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
+| `drillsymbolsettings` (Fusion) | — | `symboldiameter`, `symbolwidth` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
+| `eagle` (Fusion, Public) | `version` | — | Read: `lib.rs::read_with_map`. |
+| `element` (Fusion, Public) | `library`, `name`, `package`, `package3d_urn`, `rot`, `smashed`, `value`, `x`, `y` | `base_value` | Read in part: `copper.rs`: `Saved::capture` → `Saved::draw`; omitted attributes are silent unless covered by a shape/body loss note. |
+| `elements` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
+| `errors` (Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
+| `grid` (Fusion, Public) | — | `altdistance`, `altunit`, `altunitdist`, `display`, `distance`, `multiple`, `style`, `unit`, `unitdist` | Read in part: `lib.rs::read_with_map` XML traversal only; content silently ignored before board. |
+| `hole` (Fusion, Public) | `drill`, `x`, `y` | — | Read: `copper.rs`: `Saved::capture` → `Saved::draw`. |
+| `layer` (Fusion, Public) | `active`, `name`, `number`, `visible` | `color`, `fill` | Read in part: `layers.rs::Inventory::{capture,prepare}`; omitted attributes are silent unless covered by a shape/body loss note. |
+| `layers` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
+| `libraries` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
+| `library` (Fusion, Public) | `name` | — | Read: `copper.rs`: `Saved::capture` → `Saved::draw`. |
+| `mfgpreviewcolor` (Fusion, Public) | — | `color`, `name` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
+| `mfgpreviewcolors` (Fusion, Public) | — | — | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
+| `note` (Public) | — | `minversion`, `severity`, `version` | Read in part: `lib.rs::read_with_map` XML traversal only; content silently ignored before board. |
+| `package` (Fusion, Public) | `name` | `locally_modified`, `urn` | Read in part: `copper.rs`: `Saved::capture` → `Saved::draw`; omitted attributes are silent unless covered by a shape/body loss note. |
+| `package3d` (Public) | `urn` | `locally_modified`, `name`, `type` | Read in part: `copper.rs`: `Saved::capture` → `Saved::draw`; omitted attributes are silent unless covered by a shape/body loss note. |
+| `packageinstance` (Public) | — | `name` | Read in part: `copper.rs::Saved::capture` accepts the record; package-instance names are silently ignored, and unavailable 3D bodies are counted by `Saved::draw`. |
+| `packageinstances` (Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
+| `packages` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
+| `packages3d` (Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
+| `pad` (Fusion, Public) | `diameter`, `drill`, `name`, `rot`, `shape`, `stop`, `x`, `y` | — | Read in part: `copper.rs`: `Saved::capture` → `Saved::draw`. |
+| `param` (Fusion, Public) | `name`, `value` | — | Read in part: `lib.rs::read_with_map`; `mask.rs::Rules`; `pour.rs::draw`. |
+| `pass` (Fusion, Public) | — | `active`, `name`, `refer` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
+| `plain` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
+| `polygon` (Fusion, Public) | `isolate`, `layer`, `pour`, `rank`, `spacing`, `thermals`, `width` | — | Read in part: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`. |
+| `rectangle` (Public) | `layer`, `rot`, `x1`, `x2`, `y1`, `y2` | — | Read: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`. |
+| `setting` (Fusion, Public) | — | `alwaysvectorfont`, `keepoldvectorfont`, `verticaltext` | Read in part: `lib.rs::read_with_map` XML traversal only; content silently ignored before board. |
+| `settings` (Fusion, Public) | — | — | Read in part: `lib.rs::read_with_map` XML traversal only; content silently ignored before board. |
+| `signal` (Fusion, Public) | `name` | `class` | Read in part: `copper.rs`: `Saved::capture` → `Saved::draw`; omitted attributes are silent unless covered by a shape/body loss note. |
+| `signals` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
+| `smd` (Fusion, Public) | `dx`, `dy`, `layer`, `name`, `rot`, `roundness`, `stop`, `x`, `y` | `cream` | Read in part: `copper.rs`: `Saved::capture` → `Saved::draw`; omitted attributes are silent unless covered by a shape/body loss note. |
+| `text` (Fusion, Public) | `align`, `font`, `layer`, `ratio`, `rot`, `size`, `x`, `y` | — | Read in part: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`. |
+| `variantdefs` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
+| `vertex` (Fusion, Public) | `curve`, `x`, `y` | — | Read: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`. |
+| `via` (Fusion, Public) | `alwaysstop`, `diameter`, `drill`, `extent`, `x`, `y` | — | Read in part: `copper.rs`: `Saved::capture` → `Saved::draw`. |
+| `wire` (Fusion, Public) | `curve`, `layer`, `width`, `x1`, `x2`, `y1`, `y2` | `cap` | Read in part: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`; omitted attributes are silent unless covered by a shape/body loss note. |
+
+For shape rows, layer and context decide support: board layer-20 wires and circles
+feed outlines and cutouts; signal wires and polygons feed copper and pours;
+package pads feed owned copper and drills. Other board/package artwork goes
+through `silk.rs::draw`; unsupported layers, paste, fixed fonts, and invalid
+shapes receive counted omissions. Keepout and restrict artwork is omitted by
+default, not enforced as a routing constraint.
+
+`param` reads only the rule names selected in `lib.rs::read_with_map`; other
+design rules receive a named loss note. `signal@class`, net-class widths and
+clearances, autorouter passes, manufacturing preview colors, drill symbols,
+approval hashes, descriptions, and compatibility notices do not affect geometry.
+Class/pass child parameters are counted as unsupported elements. Library/package
+descriptions and package-instance records do not supply 3D geometry.
