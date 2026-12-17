@@ -340,12 +340,6 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
             _ => {}
         }
     }
-    if source_vertices
-        .checked_mul(board.layers.len().max(1))
-        .is_none_or(|n| n > MAX_VERTICES)
-    {
-        return Err("more than 1,000,000 source segments expanded by layer");
-    }
     let layers: Vec<_> = board
         .layers
         .iter()
@@ -356,6 +350,14 @@ fn analyze(board: &Board) -> Result<Connectivity, &'static str> {
         })
         .map(|(i, _)| i)
         .collect();
+    // Items are expanded onto copper and plane layers only, so only those multiply the work;
+    // an Eagle board lists about a hundred layers, nearly all of them drawings.
+    if source_vertices
+        .checked_mul(layers.len().max(1))
+        .is_none_or(|n| n > MAX_VERTICES)
+    {
+        return Err("more than 1,000,000 source segments expanded by layer");
+    }
     let mut budget = Budget {
         vertices: 0,
         work: 0,
@@ -757,6 +759,55 @@ mod tests {
             width: 0.4,
             net: net.map(str::to_owned),
         }
+    }
+
+    /// Drawing layers do not count toward the work bound: only copper and plane layers are
+    /// expanded. An Eagle board lists about a hundred layers.
+    #[test]
+    fn drawing_layers_do_not_count_toward_the_expansion_bound() {
+        let mut board = board();
+        for i in 0..120 {
+            board.layers.push(Layer {
+                name: format!("drawing {i}"),
+                kind: LayerKind::Silkscreen,
+                side: Some(Side::Top),
+                position: None,
+                purpose: None,
+                pair: None,
+                counts: None,
+            });
+        }
+        // A 20,000-vertex pour: 20,000 x 121 layers is past the bound, 20,000 x 1 is not.
+        let corners = 20_000;
+        let contour = Contour {
+            segments: (0..corners)
+                .map(|i| {
+                    let at = |k: usize| {
+                        let a = std::f64::consts::TAU * k as f64 / corners as f64;
+                        Point {
+                            x: 10.0 * a.cos(),
+                            y: 10.0 * a.sin(),
+                        }
+                    };
+                    Segment::Line {
+                        from: at(i),
+                        to: at((i + 1) % corners),
+                    }
+                })
+                .collect(),
+        };
+        board.copper = vec![
+            track(Some("A"), 0.0, 0.0),
+            CopperItem::Region {
+                layer: 0,
+                contour,
+                holes: vec![],
+                net: Some("A".into()),
+            },
+        ];
+        let (result, notes) = check(&board);
+        assert!(result.complete, "{notes:?}");
+        assert_eq!(result.nets.get("A"), Some(&1));
     }
 
     #[test]
