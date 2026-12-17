@@ -145,6 +145,9 @@ fn walk(path: &Path, kinds: &mut Kinds) {
         let path = entry.unwrap().path();
         if path.is_dir() {
             walk(&path, kinds);
+        } else if path.file_name().and_then(|s| s.to_str()) == Some(".gitattributes") {
+            // Repository settings that keep the exports byte for byte, not a fixture.
+            continue;
         } else {
             // Nested route exports inherit their set's declaration.
             let readme = path
