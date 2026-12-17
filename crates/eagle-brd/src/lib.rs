@@ -420,8 +420,7 @@ fn read_with_map(
                 if name == "dimension" && path == ["eagle", "drawing", "board", "plain"] {
                     // Reference points observed in the pinned Artemis board. Keep them in
                     // a loss note without inventing dimension glyphs or measured values.
-                    let points = ["x1", "y1", "x2", "y2", "x3", "y3"]
-                        .map(|key| num(get(key)?));
+                    let points = ["x1", "y1", "x2", "y2", "x3", "y3"].map(|key| num(get(key)?));
                     let mut values = Vec::new();
                     for point in points {
                         values.push(point?);
