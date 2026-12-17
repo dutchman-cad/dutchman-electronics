@@ -297,7 +297,7 @@ pub(super) fn read(
             }
         }
         if dropped > 0 {
-            notes.push(Note { severity: Severity::Dropped, message: format!("ODB++: {omitted} drill record(s) on {} are not understood (including any slots)", layer.name) });
+            notes.push(Note { severity: Severity::Dropped, message: format!("ODB++: {dropped} drill record(s) on {} are not understood (including any slots)", layer.name) });
         }
     }
     // Vias: the ring comes from the round via pads at the hit.

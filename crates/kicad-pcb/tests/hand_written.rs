@@ -111,10 +111,10 @@ fn what_is_not_read_is_named() {
         .map(|n| n.message.as_str())
         .collect();
     let has = |w: &str| dropped.iter().any(|m| m.contains(w));
-    assert!(has("\"unknown_board_item\""), "{omitted:?}");
-    assert!(has("layer Dwgs.User"), "{omitted:?}");
-    assert!(has("no filled copper"), "{omitted:?}");
-    assert!(has("keep-out"), "{omitted:?}");
+    assert!(has("\"unknown_board_item\""), "{dropped:?}");
+    assert!(has("layer Dwgs.User"), "{dropped:?}");
+    assert!(has("no filled copper"), "{dropped:?}");
+    assert!(has("keep-out"), "{dropped:?}");
     assert!(
         has("no closed outline")
             || o.notes
