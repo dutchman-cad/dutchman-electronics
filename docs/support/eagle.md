@@ -75,6 +75,10 @@ Counts include placed package artwork, pads on every copper layer, and vias only
 on the active copper layers within their saved span. Unused copper has no stack
 number. Unknown user layers keep their names and are left out by default.
 
+We retain wires, rectangles, circles, and polygons on tDocu (51) and bDocu
+(52) as assembly graphics on their respective sides, including placed and
+mirrored package artwork. Unsupported or invalid items keep omission notes.
+
 We keep names and values (25–28) separate from placement artwork, so mappings
 such as `tNames=none` can switch them off independently. We can draw saved
 Documentation artwork using `Document=silkscreen-top`. Unsupported shapes and

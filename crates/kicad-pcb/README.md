@@ -144,3 +144,16 @@ itself contains dielectrics and inner copper. Each probe README records
 every measured copper Z band, checked within 0.001 mm by the package
 regression. Fabrication fields, including dielectric colors and electrical
 properties, remain in grouped Info notes when geometry cannot use them.
+
+### Via protection
+
+We read per-via `(filling)`, `(capping)`, and front/back `(plugging)` settings
+from our original `k10-via-fill` board saved by KiCad 10.0.8. Unknown or absent
+settings remain unknown. Covering remains unknown, including explicit `no`;
+we report an Info note when a via enables covering. Tenting remains separate.
+We have not established inherited board defaults for these protection settings.
+
+Filled vias produce solid cylinders in the Plating part over their drilled
+spans, including blind vias. Caps and plugs are retained as metadata, with a
+note that their geometry is not modeled. We use 0.025 mm plating for open
+barrels; KiCad 10 uses a fixed 0.020 mm thickness that it never saves.
