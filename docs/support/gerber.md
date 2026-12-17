@@ -55,3 +55,14 @@ and never extract files to disk. We bound archive size, file size, file count, a
 path length; reject unsafe paths and damaged archives, and note skipped links,
 special files, and unsupported metadata. We refuse concatenated gzip members and
 pax size overrides.
+
+## Attributes the board model has no place for
+
+Of the X2 attributes in our CC0 sets, we read `TF.FileFunction`, `TF.FilePolarity`,
+`TF.ProjectId`, `TF.GenerationSoftware` (to recognize one exporter), `TO.N`, `TO.P`,
+the `TO.C` family on component layers, and the aperture functions `SMDPad`, `BGAPad`,
+and `ComponentMain`. Component-layer outlines, pins, library names, and mounting
+types are reported by the component notes. Every other file, aperture, or object
+attribute (for example `TF.CreationDate`, `TF.SameCoordinates`, `TF.Part`, `TF.MD5`,
+and the aperture functions `Conductor`, `NonConductor`, `ViaPad`, and
+`ComponentPad`) is counted by name in one information note per file.
