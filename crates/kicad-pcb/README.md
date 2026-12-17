@@ -92,6 +92,34 @@ rules. See [text metrics](../../docs/kicad-text-metrics.md),
   not embed keeps the stroke font, with a warning naming the font. The checksum KiCad writes beside
   the data is not checked.
 
+## Tokens we skip without a note
+
+Everything in a board that holds geometry or electrical meaning is read or counted in a note.
+The tokens below are editor bookkeeping, and the reader skips them without a note (a flag in
+`locked` and the other counted settings do get one). Each line says why. We checked this list
+against every head in our test boards at board, footprint, pad, zone, graphic, and via level.
+
+- `version`, `generator`, `generator_version`: the file header; the version is checked, the rest names the program.
+- `general`: the thickness is read; its other entry, `legacy_teardrops`, is an editor option.
+- `paper`: the size of the drawing sheet, not of the board.
+- `group`: names items that the editor selects together; it holds no geometry of its own.
+- `uuid`, `tstamp`: the editor's identity for an item; nothing else refers to it in the model.
+- `path`, `sheetname`, `sheetfile`: the link from a footprint back to its schematic symbol.
+- `descr`, `tags`: the library's description and search words for a footprint.
+- `embedded_fonts` (inside a footprint): whether the editor embeds fonts; the fonts themselves are read from `embedded_files`.
+- `render_cache`: the editor's cached outlines of a text; we draw the text from its font.
+- `net_name` (in a zone): repeats the zone's `net`, which is read.
+- `island` (in a zone fill): marks a fill piece with no connection; the piece itself is read.
+- `pcbplotparams`, `zone_defaults`: the plot dialog's settings and the defaults for zones drawn later.
+
+These get an Info note, counted, instead: `locked`, net-tie groups, `clearance`, `zone_connect`,
+`thermal_width`, `thermal_gap`, `thermal_bridge_angle`, `teardrops`, solder paste margins,
+`pinfunction`, `pintype`, `die_length`, the settings of a zone (`connect_pads`, `min_thickness`,
+`priority`, `hatch`, `fill`, `filled_areas_thickness`, `placement`, `polygon`), the board's
+via protection defaults in `setup`, a setup that allows solder mask bridges inside footprints,
+a footprint's `exclude_from_bom`, `exclude_from_pos_files`, and `board_only` marks, and a graphic
+stroke that is not solid (a Warning, drawn solid).
+
 ## Frames
 
 KiCad has Y pointing down; the model has Y up, so the reader negates every Y. A footprint's
