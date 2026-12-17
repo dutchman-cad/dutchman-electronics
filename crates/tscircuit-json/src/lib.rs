@@ -722,6 +722,7 @@ impl Reader {
                     length(e, "hole_diameter"),
                 ) {
                     (Some(at), Some(diameter), Some(drill)) => copper.push(CopperItem::Via {
+                        protection: Default::default(),
                         net: None,
                         at,
                         diameter,
@@ -2001,6 +2002,7 @@ fn traces(e: &Value, layer_of: &dyn Fn(Option<&str>) -> Option<usize>) -> Option
         match text(p, "route_type") {
             Some("via") => {
                 vias.push(CopperItem::Via {
+                    protection: Default::default(),
                     net: None,
                     at,
                     diameter: length(p, "outer_diameter")
