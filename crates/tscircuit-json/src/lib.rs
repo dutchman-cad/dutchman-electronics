@@ -678,13 +678,14 @@ impl Reader {
             })
             .filter_map(|e| xy(e).map(key))
             .collect();
-        let pour_nets = nets::PourNets::new(elements);
+        let copper_nets = nets::CopperNets::new(elements);
         let mut reused_vias = 0usize;
         for e in elements {
             let Some(kind) = text(e, "type") else {
                 self.bad("element without a type");
                 continue;
             };
+            let copper_start = copper.len();
             match kind {
                 "pcb_board" => {}
                 "pcb_port" => {}
@@ -790,7 +791,7 @@ impl Reader {
                                 layer,
                                 contour,
                                 holes,
-                                net: pour_nets.resolve(e, &mut self.notes),
+                                net: None,
                             })
                         }
                         _ => self.bad(kind),
@@ -1087,6 +1088,19 @@ impl Reader {
                         color: None,
                         opacity: None,
                     });
+                }
+            }
+            if copper.len() > copper_start {
+                let name = copper_nets.resolve(e, &mut self.notes);
+                for item in copper.iter_mut().skip(copper_start) {
+                    match item {
+                        CopperItem::Track { net, .. }
+                        | CopperItem::TrackArc { net, .. }
+                        | CopperItem::Pad { net, .. }
+                        | CopperItem::PolygonPad { net, .. }
+                        | CopperItem::Via { net, .. }
+                        | CopperItem::Region { net, .. } => *net = name.clone(),
+                    }
                 }
             }
         }
