@@ -177,8 +177,8 @@ shapes receive counted omissions. Keepout and restrict artwork is omitted by
 default, not enforced as a routing constraint.
 
 `param` reads only the rule names selected in `lib.rs::read_with_map`; other
-design rules receive a named loss note. `signal@class`, net-class widths and
-clearances, autorouter passes, manufacturing preview colors, drill symbols,
+design rules receive a named loss note. `signal@class`, net-class widths/clearances,
+autorouter passes, manufacturing preview colors, drill symbols,
 approval hashes, descriptions, and compatibility notices do not affect geometry.
 Class/pass child parameters are counted as unsupported elements. Library/package
 descriptions and package-instance records do not supply 3D geometry.
