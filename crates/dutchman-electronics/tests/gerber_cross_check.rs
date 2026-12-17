@@ -546,7 +546,13 @@ fn saved_thermal_geometry_agrees_between_kicad_versions() {
     let got = thermal_measurements(newer, center);
     assert_eq!(expected.0, 4);
     assert_eq!(got.0, expected.0);
-    assert!((got.1 - expected.1).abs() <= 0.001, "{got:?} vs {expected:?}");
-    assert!((got.2 - expected.2).abs() <= 0.001, "{got:?} vs {expected:?}");
+    assert!(
+        (got.1 - expected.1).abs() <= 0.001,
+        "{got:?} vs {expected:?}"
+    );
+    assert!(
+        (got.2 - expected.2).abs() <= 0.001,
+        "{got:?} vs {expected:?}"
+    );
     assert!(older.xor(newer).unsigned_area() <= 0.01);
 }
