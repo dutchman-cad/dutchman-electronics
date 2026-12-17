@@ -96,7 +96,7 @@ published schema must check each writer; an attractive image alone is insufficie
 
 Test deterministic bytes across repeated runs and all three supported platforms.
 Fuzz parser framing, numeric conversion, schema parsing, fonts, resources,
-validators and writers; test truncation, malformed references, cyclic groups,
-compression bombs and work exhaustion. Resource refusal must leave no published
+validators, and writers; test truncation, malformed references, cyclic groups,
+compression bombs, and work exhaustion. Resource refusal must leave no published
 partial artifact. Each capability claim needs both positive and negative tests,
 a named source/target version, independent evidence, and precise remaining losses.
