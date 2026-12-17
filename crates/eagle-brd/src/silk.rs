@@ -293,7 +293,7 @@ pub(super) fn draw(
             continue;
         };
         let key = (
-            el.get("library").cloned().unwrap_or_default(),
+            crate::library_key(el, "library", "library_urn"),
             el.get("package").cloned().unwrap_or_default(),
         );
         let owner = out

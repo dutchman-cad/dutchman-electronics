@@ -13,6 +13,8 @@ mod mask;
 mod matrix;
 mod outline;
 mod parts;
+mod paste;
+mod protection;
 mod silk;
 mod stack;
 
@@ -193,7 +195,9 @@ impl Job {
                 let outline = l.name == OUTLINE_LAYER && l.kind == "DOCUMENT";
                 let is_silk = l.kind == "SILK_SCREEN" && l.context == "BOARD";
                 let other = match l.kind.as_str() {
-                    "SOLDER_PASTE" => "counted, not read: the model has no paste",
+                    "SOLDER_PASTE" => {
+                        "its pads are read as paste openings; the package does not draw them"
+                    }
                     "COMPONENT" => "its parts are read from the component records",
                     "DIELECTRIC" => "its thickness is read into the stack",
                     _ => "counted, not read",
@@ -376,8 +380,11 @@ impl Job {
         let (copper_notes, via_pads) = copper::read(self, tree, &step, &mut board, &owners)?;
         notes.extend(copper_notes);
         drills::read(tree, &step, &self.matrix, &mut board, &via_pads, &mut notes)?;
+        protection::read(self, tree, &step, &mut board, &mut notes)?;
         mask::read(self, tree, &step, &mut board, &mut notes)?;
         notes.extend(silk::read(self, tree, &step, &mut board)?);
+        // Last, so its layers come after all others.
+        notes.extend(paste::read(self, tree, &step, &mut board)?);
         notes.extend(self.not_read(tree, &step, outline_layer.filter(|_| had_edges))?);
         if self.matrix.steps.len() > 1 {
             notes.push(note(
@@ -450,12 +457,14 @@ impl Job {
         let mut counts: BTreeMap<&'static str, (usize, usize)> = BTreeMap::new();
         let mut unknown = 0usize;
         for l in &self.matrix.layers {
-            if l.kind == "DIELECTRIC"
+            if protection::recognized(l)
+                || l.kind == "DIELECTRIC"
                 || l.kind == "DRILL"
                 || l.kind == "SIGNAL"
                 || l.kind == "SOLDER_MASK"
                 || l.kind == "COMPONENT"
                 || (l.kind == "SILK_SCREEN" && l.context == "BOARD")
+                || (l.kind == "SOLDER_PASTE" && l.context == "BOARD")
                 || outline_read.is_some_and(|o| o.row == l.row)
             {
                 continue;

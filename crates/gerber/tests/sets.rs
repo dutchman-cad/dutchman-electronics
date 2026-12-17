@@ -1491,6 +1491,43 @@ fn drill_bookkeeping_adds_no_note() {
 }
 
 #[test]
+fn via_protection_is_unknown_in_export() {
+    let board = read("k10-via-fill", "k10-via-fill-job.gbrjob").board;
+    let vias: Vec<_> = board
+        .copper
+        .iter()
+        .filter_map(|item| {
+            if let board_model::CopperItem::Via {
+                at,
+                drill,
+                protection,
+                ..
+            } = item
+            {
+                Some((at, drill, protection))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(vias.len(), 5);
+    for (x, y) in [
+        (110.0, -110.0),
+        (120.0, -110.0),
+        (130.0, -110.0),
+        (110.0, -120.0),
+        (120.0, -120.0),
+    ] {
+        let (_, drill, protection) = vias
+            .iter()
+            .find(|(at, ..)| (at.x - x).abs() < 0.001 && (at.y - y).abs() < 0.001)
+            .unwrap();
+        assert!((**drill - 0.3).abs() < 0.001);
+        assert_eq!(**protection, board_model::ViaProtection::default());
+    }
+}
+
+#[test]
 fn a_copper_region_carries_the_net_its_object_attribute_names() {
     // The F.Cu file draws its zone as a region marked `%TO.N,GND*%`.
     let out = read("kicad-all-features", "k10-all-features-job.gbrjob");
