@@ -1299,7 +1299,8 @@ impl Reader {
             let net = self.region_net();
             self.push(Object {
                 dark: self.dark,
-                areas: vec![Area::solid(c.clone())],
+                areas: shape::resolve_region(&c)
+                    .map_err(|_| "a region could not be resolved into filled areas".to_string())?,
                 path: Some(Path::Region(c)),
                 net,
             })?;

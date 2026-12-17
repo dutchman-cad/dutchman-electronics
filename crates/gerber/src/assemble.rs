@@ -960,7 +960,7 @@ fn areas_of(
 
 /// The image of a layer's objects. A dark object that no later clear object can touch is kept
 /// with its exact arcs; the others, and the clear ones, go through the boolean operations.
-fn image(objects: &[Object]) -> Result<Vec<Area>, shape::BooleanFailed> {
+pub(crate) fn image(objects: &[Object]) -> Result<Vec<Area>, shape::BooleanFailed> {
     let bounds: Vec<Option<Bounds>> = objects
         .iter()
         .map(|o| o.areas.iter().filter_map(Area::bounds).reduce(Bounds::join))

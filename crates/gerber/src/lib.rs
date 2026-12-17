@@ -510,3 +510,6 @@ mod tests {
         assert!(Gerber.read(b"{\"Header\":{}}").is_err());
     }
 }
+
+#[cfg(test)]
+mod region_tests;

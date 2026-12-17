@@ -634,6 +634,28 @@ pub(crate) fn subtract(base: &[Area], cuts: &[&Area]) -> Result<Vec<Area>, Boole
     Ok(from_multi(&result))
 }
 
+/// Resolve cut-ins before the exact-area fast path can retain their doubled bridges.
+/// Simple contours with circular arcs keep their arcs and original coordinates.
+pub(crate) fn resolve_region(contour: &Contour) -> Result<Vec<Area>, BooleanFailed> {
+    let mut seen = std::collections::BTreeSet::new();
+    let repeated = contour.segments.iter().any(|segment| {
+        let p = ends(segment).0;
+        // Treat both representations of zero as the same coordinate.
+        let key = |v: f64| if v == 0.0 { 0 } else { v.to_bits() };
+        !seen.insert((key(p.x), key(p.y)))
+    });
+    let area = Area::solid(contour.clone());
+    let has_arcs = contour
+        .segments
+        .iter()
+        .any(|s| matches!(s, Segment::Arc { .. }));
+    if repeated || !has_arcs {
+        render(&[(true, &area)])
+    } else {
+        Ok(vec![area])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
