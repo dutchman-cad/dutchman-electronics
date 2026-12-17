@@ -115,6 +115,48 @@ fn read_writes_a_parts_package() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Both output paths keep the same JSON tokens, without formatting whitespace.
+#[cfg(any(feature = "altium", feature = "kicad"))]
+fn compact_read(board: &std::path::Path, label: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let out = std::env::temp_dir().join(format!("de-compact-{label}-{}", std::process::id()));
+    let result = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"))
+        .env("DUTCHMAN_ELECTRONICS_KICAD", "none")
+        .arg("read")
+        .arg(board)
+        .arg("--out")
+        .arg(&out)
+        .arg("--json")
+        .output()?;
+    let manifest = std::fs::read(out.join("manifest.json"));
+    std::fs::remove_dir_all(&out)?;
+    assert!(result.status.success(), "{:?}", result.stderr);
+    let manifest = manifest?;
+    let value: serde_json::Value = serde_json::from_slice(&manifest)?;
+    let pretty = serde_json::to_vec_pretty(&value)?;
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&pretty)?, value);
+    assert_eq!(manifest, serde_json::to_vec(&value)?);
+    assert!(!manifest.contains(&b'\n'));
+    assert!(!manifest.windows(2).any(|pair| pair == b"  "));
+    assert!(manifest.len() < pretty.len());
+    // stdout retains its one newline delimiter after the compact object.
+    let mut reply = manifest;
+    reply.push(b'\n');
+    assert_eq!(result.stdout, reply);
+    Ok(())
+}
+
+#[cfg(feature = "altium")]
+#[test]
+fn read_altium_manifest_is_compact() -> Result<(), Box<dyn std::error::Error>> {
+    compact_read(&test_board("outline-with-hole.PcbDoc"), "altium")
+}
+
+#[cfg(feature = "kicad")]
+#[test]
+fn read_kicad_manifest_is_compact() -> Result<(), Box<dyn std::error::Error>> {
+    compact_read(&kicad_board("outline-shapes.kicad_pcb"), "kicad")
+}
+
 /// The numbers inside the parentheses after `prefix`, for every line that has it.
 #[cfg(feature = "altium")]
 fn numbers_of(text: &str, prefix: &str) -> Vec<Vec<f64>> {
