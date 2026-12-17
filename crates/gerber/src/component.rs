@@ -170,7 +170,7 @@ pub(crate) fn notes(tally: &Tally, parts: &[Placement], notes: &mut Notes) {
         format!(
             "placed {} part(s) from the component layers {}, with no 3D models (a part whose \
              pads make a package the package writer knows gets its standard body); the layers' \
-             outlines, pins, and other objects are not part of the board model and were not read",
+             outlines, pins, and other objects are not part of the board model and were omitted",
             parts.len(),
             listed(&tally.files)
         ),
@@ -179,7 +179,7 @@ pub(crate) fn notes(tally: &Tally, parts: &[Placement], notes: &mut Notes) {
         notes.add(
             Severity::Warning,
             format!(
-                "{} ComponentMain flash(es) without a .C (reference designator) were left out: {}",
+                "{} ComponentMain flash(es) without a .C (reference designator) were omitted: {}",
                 tally.without_designator.len(),
                 listed(&tally.without_designator)
             ),
@@ -245,7 +245,7 @@ pub(crate) fn notes(tally: &Tally, parts: &[Placement], notes: &mut Notes) {
     for (name, count) in &tally.unread {
         notes.add(
             Severity::Info,
-            format!("{name} on {count} part(s) was not read: the board model has no place for it"),
+            format!("{name} on {count} part(s) was omitted: the board model has no place for it"),
         );
     }
     if tally.unread_more > 0 {
@@ -253,7 +253,7 @@ pub(crate) fn notes(tally: &Tally, parts: &[Placement], notes: &mut Notes) {
             Severity::Info,
             format!(
                 "{} more attribute(s) on parts, with names past the first {MAX_UNREAD_NAMES} \
-                 named above, were not read: the board model has no place for them",
+                 named above, were omitted: the board model has no place for them",
                 tally.unread_more
             ),
         );
@@ -496,7 +496,7 @@ mod tests {
         let unread = list
             .list()
             .iter()
-            .filter(|n| n.message.contains("was not read"))
+            .filter(|n| n.message.contains("was omitted"))
             .count();
         assert_eq!(unread, MAX_UNREAD_NAMES);
         assert!(list

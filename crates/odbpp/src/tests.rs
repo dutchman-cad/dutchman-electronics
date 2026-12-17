@@ -497,20 +497,20 @@ LAYER {{\nROW=8\nCONTEXT=BOARD\nTYPE=DOCUMENT\nNAME=F.DOC\nPOLARITY=POSITIVE\n}}
     assert!(
         notes
             .iter()
-            .any(|n| n.starts_with("Dropped: ODB++: 1 solder mask record(s) are not read")),
+            .any(|n| n.starts_with("Dropped: ODB++: 1 solder mask record(s) are omitted")),
         "{notes:?}"
     );
     // Paste is read: only the line, which is not an opening, is left out.
     assert!(
         notes
             .iter()
-            .any(|n| n.starts_with("Dropped: ODB++: 1 solder paste record(s) are not read")),
+            .any(|n| n.starts_with("Dropped: ODB++: 1 solder paste record(s) are omitted")),
         "{notes:?}"
     );
     assert!(!notes.iter().any(|n| n.contains("solder paste feature(s)")));
     assert!(!notes
         .iter()
-        .any(|n| n.contains("components are not read yet")));
+        .any(|n| n.contains("components are omitted (not supported yet)")));
     assert!(notes.iter().any(|n| n.contains("declare no feature count")));
     assert!(!notes.iter().any(|n| n.contains("copper feature")));
 }
@@ -709,7 +709,7 @@ fn hostile_copper_is_refused_not_crashed_on() {
     assert!(out.board.copper.is_empty());
     assert!(out.notes.iter().any(|n| n
         .message
-        .contains("3 copper record(s) are not read: numbers")));
+        .contains("3 copper record(s) are omitted: numbers")));
     // Symbols of zero, negative or absurd size mean nothing.
     for name in [
         "r0", "r-5", "r1e9", "rect0x5", "oval5x", "r", "rectx", "oval5",

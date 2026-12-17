@@ -543,18 +543,24 @@ impl Reader {
             // Deprecated commands (8.1): read when they leave the image as it is.
             "IP" => {
                 if rest != "POS" {
-                    return Err("a negative image polarity (IPNEG) is not read yet".into());
+                    return Err(
+                        "a negative image polarity (IPNEG) is omitted (not supported yet)".into(),
+                    );
                 }
             }
             "IN" | "LN" => {}
             "AS" => {
                 if rest != "AXBY" {
-                    return Err(format!("axis select AS{rest} is not read yet"));
+                    return Err(format!(
+                        "axis select AS{rest} is omitted (not supported yet)"
+                    ));
                 }
             }
             "IR" => {
                 if parse_decimal(rest).ok() != Some(0.0) {
-                    return Err(format!("image rotation IR{rest} is not read yet"));
+                    return Err(format!(
+                        "image rotation IR{rest} is omitted (not supported yet)"
+                    ));
                 }
             }
             "MI" | "OF" | "SF" => {
@@ -564,7 +570,7 @@ impl Reader {
                     matches!(letter, 'A' | 'B') && parse_decimal(value).ok() == Some(identity)
                 });
                 if !plain {
-                    return Err(format!("{code}{rest} is not read yet"));
+                    return Err(format!("{code}{rest} is omitted (not supported yet)"));
                 }
             }
             _ => self.counts.undefined += 1,
@@ -1377,13 +1383,13 @@ impl Reader {
         if self.counts.undefined > 0 {
             let n = self.counts.undefined;
             self.note(format!(
-                "{n} command(s) the Layer Format does not define were skipped"
+                "{n} command(s) the Layer Format does not define were omitted"
             ));
         }
         if self.counts.odd_draws > 0 {
             let n = self.counts.odd_draws;
             self.note(format!(
-                "{n} draw(s) or arc(s) with an aperture that cannot draw them were left out"
+                "{n} draw(s) or arc(s) with an aperture that cannot draw them were omitted"
             ));
         }
         if self.counts.uneven_arcs > 0 {
@@ -1402,7 +1408,7 @@ impl Reader {
         if self.counts.attributes_over > 0 {
             let n = self.counts.attributes_over;
             self.note(format!(
-                "{n} attribute command(s) were skipped: a name empty or longer than \
+                "{n} attribute command(s) were omitted: a name empty or longer than \
                  {MAX_ATTRIBUTE_NAME} bytes, a value longer than {MAX_ATTRIBUTE_VALUE} bytes or \
                  of more than {MAX_ATTRIBUTE_FIELDS} fields (the attribute no longer applies), \
                  or more than {MAX_ATTRIBUTES} attributes at once"
@@ -1418,7 +1424,7 @@ impl Reader {
         if self.counts.components_left_out > 0 {
             let n = self.counts.components_left_out;
             self.note(format!(
-                "{n} ComponentMain flash(es) were left out: inside a block or step and repeat, \
+                "{n} ComponentMain flash(es) were omitted: inside a block or step and repeat, \
                  or past the {MAX_COMPONENTS} a file may give"
             ));
         }
@@ -1759,7 +1765,7 @@ mod tests {
         assert!(
             f.warnings
                 .iter()
-                .any(|w| w.starts_with("2 attribute command(s) were skipped")),
+                .any(|w| w.starts_with("2 attribute command(s) were omitted")),
             "{:?}",
             f.warnings
         );
@@ -1813,7 +1819,7 @@ mod tests {
         assert!(
             f.warnings
                 .iter()
-                .any(|w| w.starts_with("3 ComponentMain flash(es) were left out")
+                .any(|w| w.starts_with("3 ComponentMain flash(es) were omitted")
                     && w.contains(&format!("past the {MAX_COMPONENTS}"))),
             "{:?}",
             f.warnings

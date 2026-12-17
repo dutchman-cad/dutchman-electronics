@@ -593,7 +593,10 @@ fn primitive(code: u32, v: &[f64]) -> Result<Vec<(bool, Area)>, String> {
             need(9)?;
             let center = pt(get(0), get(1));
             let (mut d, t, gap) = (get(2), get(3), get(4));
-            let rings = count(get(5), code, "the number of rings")?.min(MAX_MOIRE_RINGS);
+            let rings = count(get(5), code, "the number of rings")?;
+            if rings > MAX_MOIRE_RINGS {
+                return Err(format!("primitive 6 has more than {MAX_MOIRE_RINGS} rings"));
+            }
             let mut out = Vec::new();
             for _ in 0..rings {
                 if d <= 0.0 || t <= 0.0 {
@@ -726,6 +729,15 @@ mod tests {
             .instantiate_within(&[], 5)
             .unwrap_err()
             .contains("resource limit"));
+    }
+
+    #[test]
+    fn excessive_moire_rings_are_refused_instead_of_truncated() {
+        let m = parse_macro(&["6,0,0,10000,1,1,1000000000,0,0,0"]).unwrap();
+        let error = m.instantiate(&[]).unwrap_err();
+        assert!(error.contains("more than 1000 rings"), "{error}");
+        let m = parse_macro(&["6,0,0,10,1,1,2,0,0,0"]).unwrap();
+        assert_eq!(m.instantiate(&[]).unwrap().len(), 2);
     }
 
     #[test]
