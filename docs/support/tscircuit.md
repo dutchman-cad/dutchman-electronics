@@ -4,6 +4,8 @@ We read saved `.circuit.json`, or use a `.tsx` entry with the documented
 [build or follow-build modes][linking]. Follow-build reads the saved output;
 we do not rebuild it based on its age. See the [label definitions](README.md).
 
+We pin connectivity counts for every CC0 Circuit JSON export and both panel boards in [the connectivity tests](../../crates/tscircuit-json/tests/connectivity.rs): zero shorts, two isolated GND areas in feature-sweep, and zero isolated areas elsewhere; only pours currently carry net names, so these checks cannot establish the absence of shorts between unnamed pad, trace, or via nets.
+
 We have tscircuit STEP exports and its viewer GLB as references. They sometimes disagree.
 Our comparisons with those references were withdrawn, because the tool that ran them depended on OpenCascade and Shapely, which this project no longer uses. We withdrew every pass count and measured difference. Independent checks will return later using SolidCraft's own tools.
 

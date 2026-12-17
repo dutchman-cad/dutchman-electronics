@@ -34,6 +34,56 @@ fn read_files(name: &str, entry: &str, files: Vec<SetFile>) -> ReadOutcome {
     read_set(entry, &files).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
+#[test]
+fn cc0_sets_pin_copper_connectivity() {
+    let mut findings = Vec::new();
+    for (name, entry, drills) in [
+        (
+            "altium-all-features",
+            "all-features_Copper_Signal_Top.gbr",
+            None,
+        ),
+        ("kicad-all-features", "k10-all-features-job.gbrjob", None),
+        (
+            "kicad-all-features-plain",
+            "k10-all-features-F_Cu.gtl",
+            None,
+        ),
+        (
+            "kicad-all-features-plain",
+            "k10-all-features-F_Cu.gtl",
+            Some("kicad-all-features-separate-drills"),
+        ),
+        ("kicad-oval-drills", "k10-oval-drills-job.gbrjob", None),
+        (
+            "kicad-oval-drills",
+            "k10-oval-drills-job.gbrjob",
+            Some("kicad-oval-drills/route"),
+        ),
+    ] {
+        let mut files = folder(name);
+        if let Some(drills) = drills {
+            files.retain(|f| !f.name.ends_with(".drl"));
+            files.extend(
+                folder(drills)
+                    .into_iter()
+                    .filter(|f| f.name.ends_with(".drl")),
+            );
+        }
+        let out = read_files(name, entry, files);
+        let (result, notes) = board_model::connectivity::check(&out.board);
+        // Zero is the regression target, pending verification against these exports.
+        // Missing net attributes (the plain export and N/C pads) cannot prove isolation.
+        if !result.complete || !result.shorts.is_empty() || !result.isolated.is_empty() {
+            findings.push(format!(
+                "{name} ({drills:?}): complete={}, shorts={:?}, isolated={:?}, notes={notes:?}",
+                result.complete, result.shorts, result.isolated,
+            ));
+        }
+    }
+    assert!(findings.is_empty(), "{}", findings.join("\n"));
+}
+
 /// Round plated drills of a set, counted by (drill, span).
 fn vias(out: &ReadOutcome) -> BTreeMap<(String, Option<(usize, usize)>), usize> {
     let mut found = BTreeMap::new();
@@ -1488,6 +1538,43 @@ fn drill_bookkeeping_adds_no_note() {
         out.notes
     );
     assert_no_bookkeeping_note(&out);
+}
+
+#[test]
+fn via_protection_is_unknown_in_export() {
+    let board = read("k10-via-fill", "k10-via-fill-job.gbrjob").board;
+    let vias: Vec<_> = board
+        .copper
+        .iter()
+        .filter_map(|item| {
+            if let board_model::CopperItem::Via {
+                at,
+                drill,
+                protection,
+                ..
+            } = item
+            {
+                Some((at, drill, protection))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(vias.len(), 5);
+    for (x, y) in [
+        (110.0, -110.0),
+        (120.0, -110.0),
+        (130.0, -110.0),
+        (110.0, -120.0),
+        (120.0, -120.0),
+    ] {
+        let (_, drill, protection) = vias
+            .iter()
+            .find(|(at, ..)| (at.x - x).abs() < 0.001 && (at.y - y).abs() < 0.001)
+            .unwrap();
+        assert!((**drill - 0.3).abs() < 0.001);
+        assert_eq!(**protection, board_model::ViaProtection::default());
+    }
 }
 
 #[test]

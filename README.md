@@ -351,7 +351,7 @@ A part with no usable 3D model would be a flat box, or missing. `read --bodies f
 - `--bodies none`, for every format, gives the parts no bodies at all: no embedded or linked STEP model, no extruded body, no standard or generic body, and no free bodies. Each part is treated as one whose 3D models are all hidden: it is not in the manifest's `parts`, `model_sources` counts zero and `missing_models` is empty, and there are no missing-model notes. Linked models are not looked for in any folder or KiCad install, and nothing is downloaded. `board.step`, the plating and the overlays are as with the other choices. One Info note counts the components (and free bodies) that got no body.
 - We lift an extra body onto the standard body's top only when both it and the replaced body are upright (a turn about Z is allowed), its base was on the old top within 0.001 mm, its outline overlaps both bodies in X/Y (using our sampled outlines), and the new top is higher than its base. We change only its height offset, on either board side. Otherwise we keep its placement; we warn if it may overlap the standard body or a tilt prevents us from establishing attachment. We never lower an extra body when the standard body is shorter.
 - A part whose file gives its height (a Gerber X3 component layer's `.CHgt`, the board model's `Placement.height`) gets a body that high: every body solid reaching the body's top ends at that height, so the outline, the underside, and the leads stay; an upright lead or termination taller than that height is cut to it. The body part's notes say so (`Info`: "height 0.800 mm, the part's height as the file gives it (.CHgt in a Gerber set), in place of the standard 0.450 mm"); a height not above the body's underside, or below the top of a gull-wing lead, is not used, with a `Degraded` note on the part. Without a height the standard numbers stay.
-- A package is recognized from the part's pads first (their number, pitch, size, and the distance between rows, in the part's own frame, so a turned or bottom-side part works), and the footprint name only breaks a tie or refuses a lookalike (a SOD-123 diode has chip pads). A part whose pads are no known package is left as before.
+- A package is recognized from the part's pads first (their number, pitch, size, and the distance between rows, in the part's own frame, so a turned or bottom-side part works), and the footprint name only breaks a tie or refuses a lookalike (a SOD-123 diode has chip pads). With `--bodies standard`, we give an unrecognized part with no usable model a plain footprint box. We bound its pads plus its courtyard, or its silkscreen and assembly outline when it has no courtyard, in the part’s own frame. We assume 1 mm height for surface-mount parts and 3 mm when any pad has a hole; the part note records that assumption. The box follows the part’s rotation and board side. We omit this fallback with `--bodies file` and `--bodies none`.
 - Each generated body carries an `Info` note on both parts naming the package, and the package has one `Info` note per package listing the parts.
 - A part in the manifest has one color, so a body is two parts in the same group: the part named by the designator (the molded body, ceramic or plastic) and `<designator> leads` (tin gray terminations and leads, gold pins). Equal bodies share their model files.
 
@@ -365,8 +365,15 @@ A part with no usable 3D model would be a flat box, or missing. `read --bodies f
 | QFN and DFN | four sides or two rows of short pads, with an optional exposed pad | JEDEC MO-220 and MO-229 (terminals 0.4 mm long, body size from the ring of pads) |
 | JST XH / PH through-hole headers, 2–16 pins; vertical or side entry (KiCad) | `JST_XH_BnB-XH-A` / `SnB-XH-A`, `JST_PH_BnB-PH-K` / `SnB-PH-K`, with matching count and 2.50 / 2.00 mm pads within 0.02 mm | [Public JST dimensions and approximate details](docs/kicad-jst-bodies.md); natural white shrouds and tin pins, 3.4 mm solder tails |
 | 2.54 mm pin headers with 1 or 2 rows | through-hole pads on a 2.54 mm grid in a connector part | black plastic strip, 0.64 mm square gold pins (the common 0.100 inch header; no standard fixes it) |
+| USB Type B receptacle, right angle, through-hole | 4 signal pins in a 2.5 x 2.0 mm rectangle and 2 shell pins (drill 1.8 to 2.8 mm) 12.04 mm apart, 3.71 mm from the signal pins' center | nominal 12.0 x 16.0 x 10.9 mm box |
+| Screw terminals with 2 or 3 positions at 3.5, 3.81, 5.0, or 5.08 mm | a line of alike round pads at that pitch with large drills (3.5 class: drill 1.15 to 1.6 mm, pad 2.0 to 2.8 mm; 5 class: drill 1.25 to 1.8 mm, pad 2.3 to 3.6 mm) | nominal box, 7.0 mm deep and 8.5 mm high (3.5 class) or 8.1 and 10.0 mm (5 class) |
+| Right-angle 6 x 6 mm tactile switch | 2 signal pins 4.5 mm apart and 2 bracket pins 7.0 mm apart, 2.5 mm to one side | nominal 6.0 x 3.5 x 7.0 mm housing; no actuator |
+| 2.54 mm locking wire-to-board header (1x2 or 1x3) | drill 1.15 to 1.45 mm, pads 1.5 to 2.1 mm along the line and at least 1.15 times that across it | nominal 5.8 mm deep, 3.2 mm high base and pins to 11.5 mm; no lock wall |
+| SMD power inductor, 4 to 7 mm square | two alike large pads on an `L` or inductor-named part | nominal square box, 2.0, 3.0, or 4.5 mm high by size |
 
-The numbers are in the doc comments in `crates/dutchman-electronics/src/standard.rs` and `standard/jst.rs`.
+The tall parts in the last five rows are envelopes with nominal typical dimensions, not one maker's part. A designator or name that says the part is something else (a capacitor, a relay, a trimmer) refuses them.
+
+The numbers are in the doc comments in `crates/dutchman-electronics/src/standard.rs`, `standard/jst.rs`, and `standard/tall.rs`.
 
 ## Roadmap
 
@@ -543,3 +550,12 @@ no unique names. We keep the chosen board's panel position and omit the
 panel substrate and unassigned PCB/CAD geometry with notes. Unknown indices
 return an error listing the choices. `layers panel.circuit.json --board 2`
 lists the layers of the same board.
+
+Via protection: we read per-via filling, capping, and plugging from KiCad boards
+and our ODB++ exports. Filled barrels become solid cylinders in the Plating part,
+limited to their drilled spans. We retain caps and plugs as metadata and report
+that their geometry is not modeled. Covering remains unknown. IPC-2581 and
+Gerber exports do not supply protection in our reference board.
+
+We assume 0.025 mm plating for open barrels. KiCad 10 uses a fixed 0.020 mm
+plating thickness that it never saves; we keep our 0.025 mm assumption.
