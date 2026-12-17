@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 use board_model::{CopperItem, InputFormat, Segment, Side};
 use eagle_brd::Eagle;
 
