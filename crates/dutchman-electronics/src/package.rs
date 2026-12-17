@@ -2922,6 +2922,27 @@ mod tests {
         assert_eq!(missing.missing_models.len(), 1);
     }
 
+    #[test]
+    fn escaped_designators_keep_identity_with_shared_bodies() {
+        let designator = "R'é\\1";
+        let board = Board {
+            components: vec![
+                part(designator, 0.0, 0.0, 0.0, Side::Top),
+                part(designator, 2.0, 0.0, 0.0, Side::Top),
+            ],
+            ..Board::default()
+        };
+        let placed = components(&board.components, &[], 1.6);
+        let json = serde_json::to_string(&placed.parts).unwrap();
+        let parts: Vec<Value> = serde_json::from_str(&json).unwrap();
+        assert_eq!(parts[0]["name"], designator);
+        assert_eq!(parts[1]["name"], format!("{designator} (2)"));
+        assert_eq!(placed.models.len(), 1);
+        let step = std::str::from_utf8(&placed.models[0].2).unwrap();
+        assert!(step.contains("PRODUCT('model-1','model-1',"));
+        assert!(step.contains("MANIFOLD_SOLID_BREP('model-1',"));
+    }
+
     /// Where a point of the model lands on the board.
     fn apply(t: &Value, p: [f64; 3]) -> [f64; 3] {
         let m: Transform = serde_json::from_value(t.clone()).unwrap();

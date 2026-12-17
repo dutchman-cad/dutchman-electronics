@@ -2443,3 +2443,63 @@ fn filled_barrel_keeps_its_blind_span() {
     let through = tubes(&[Tube { span: None, ..tube }], 0.0, 1.6, "filled").unwrap();
     assert_ne!(solid.text, through.text);
 }
+
+/// Decode the emitted Part 21 string subset independently of the writer.
+fn decoded_name(token: &str) -> String {
+    let mut input = token.strip_prefix('\'').unwrap().strip_suffix('\'').unwrap();
+    let mut decoded = String::new();
+    while !input.is_empty() {
+        if let Some(rest) = input.strip_prefix("''") {
+            decoded.push('\'');
+            input = rest;
+        } else if let Some(rest) = input.strip_prefix("\\\\") {
+            decoded.push('\\');
+            input = rest;
+        } else if input.starts_with("\\X2\\") || input.starts_with("\\X4\\") {
+            let width = if input.starts_with("\\X2\\") { 4 } else { 8 };
+            let (digits, rest) = input[4..].split_once("\\X0\\").unwrap();
+            assert_eq!(digits.len(), width);
+            assert!(digits.bytes().all(|b| b.is_ascii_hexdigit()));
+            decoded.push(char::from_u32(u32::from_str_radix(digits, 16).unwrap()).unwrap());
+            input = rest;
+        } else {
+            let c = input.chars().next().unwrap();
+            assert!((' '..='~').contains(&c) && c != '\'' && c != '\\');
+            decoded.push(c);
+            input = &input[c.len_utf8()..];
+        }
+    }
+    decoded
+}
+
+#[test]
+fn part_designator_step_names_round_trip() {
+    let designator = "R'é\\𐐀";
+    let mut board = board(rect(0.0, 0.0, 10.0, 10.0), vec![], vec![]);
+    board.components.push(board_model::Placement {
+        designator: designator.into(),
+        footprint: String::new(),
+        at: p(1.0, 1.0),
+        rotation_deg: 0.0,
+        side: Side::Top,
+        models: vec![],
+        models_hidden: false,
+        source_kind: String::new(),
+        comment: String::new(),
+        fitted: true,
+        height: None,
+    });
+    let name = &board.components[0].designator;
+    let encoded = "'R''\\X2\\00E9\\X0\\\\\\\\X4\\00010400\\X0\\'";
+    let substrate = write(&board, name).unwrap();
+    let part = prism(&rect(0.0, 0.0, 1.0, 1.0), 0.0, 1.0, name).unwrap();
+    for step in [&substrate.text, &part.text] {
+        assert!(step.is_ascii());
+        assert!(step.contains(&format!("PRODUCT({encoded},{encoded},")));
+        assert!(step.contains(&format!("MANIFOLD_SOLID_BREP({encoded},")));
+        assert_eq!(decoded_name(encoded), designator);
+    }
+    for name in ["plain", "'", "\\X2\\00E9\\X0\\", "é", "𐐀", "\n"] {
+        assert_eq!(decoded_name(&text(name)), name);
+    }
+}
