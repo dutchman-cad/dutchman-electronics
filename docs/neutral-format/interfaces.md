@@ -26,7 +26,7 @@ Each adapter owns source-specific parsing and target-specific encoding decisions
 
 | Proposed crate | Responsibility and current starting point |
 |---|---|
-| `dutchman-board-model` | Typed board/project document, units, geometry and invariants; `board-model` moves here and evolves after approval |
+| `dutchman-board-model` | Typed board/project document, units, geometry, and invariants; `board-model` moves here and evolves after approval |
 | `dutchman-board-core` | Codec traits, reports, conversion planning, budgets, resource interfaces; no application-specific types |
 | `dutchman-board-format-neutral` | JSON/schema and later CBOR encoding/decoding |
 | `dutchman-board-format-altium` | `altium-pcbdoc` moves here, including project input; depends only on model/core, never on the CLI |
@@ -37,7 +37,7 @@ Each adapter owns source-specific parsing and target-specific encoding decisions
 | `dutchman-board-write-parts` | Extract package/overlay projection from the current command crate; preserve its contract |
 | `dutchman-board-registry` | Assemble optional codecs and their capability tables |
 | `dutchman-board` | Public library facade with feature-selected codecs; ordinary application dependency |
-| `dutchman-board-cli` | `dutchman-board` executable, filesystem/resource policy, reports and command dispatch |
+| `dutchman-board-cli` | `dutchman-board` executable, filesystem/resource policy, reports, and command dispatch |
 
 These are proposed responsibilities, not a demand to rename everything at once.
 We first add adapters while keeping current crates and entry points usable. We
@@ -52,13 +52,13 @@ The format lives in this repository as self-contained crates named `dutchman-boa
 under their own top-level folder (owner decision, 2026-12-17):
 
 - They depend on no Dutchman Electronics crate and no Dutchman code. The
-  reader, model and STEP crates above move into these crates rather than being wrapped:
+  reader, model, and STEP crates above move into these crates rather than being wrapped:
   they already depend on nothing else in this repository. The dependency runs
   one way: Dutchman Electronics (the command and package crate) uses them through
   its public API only, as any other application would.
-- They carry their own license file, README, documentation and tests, and build
+- They carry their own license file, README, documentation, and tests, and build
   and test on their own (`cargo test` in that folder alone passes).
-- Types, commands and documents carry no "Dutchman" in their names; only the crate
+- Types, commands, and documents carry no "Dutchman" in their names; only the crate
   prefix does. The format gets its public name when we first publish it outside
   this repository.
 - What is specific to the Dutchman CAD host stays in Dutchman Electronics: the
@@ -85,8 +85,8 @@ name convert board.name.json --to kicad --target-version RELEASE --out project/ 
 
 `decode` parses native or neutral input and writes the normalized neutral artifact
 plus decode report; it does not imply semantic validation succeeded. `dump` is the
-canonical JSON inspection path and accepts the same inputs, optionally using
-`--out -` for stdout. `check` decodes/parses and validates the document, returning
+canonical JSON inspection path and accepts the same inputs, optionally using `--out
+-` for stdout. `check` decodes/parses and validates the document; it returns
 findings and inherited decode notes. `convert` decodes, checks, plans losses, then
 encodes. Invalid structure always refuses conversion. `--from` resolves explicit
 format selection; `--to` and target release must select a supported writer envelope.
@@ -151,7 +151,7 @@ source board -> reader -> neutral design -> 3D projection -> STEP / parts packag
                            +-> editable project / fabrication output
 ```
 
-The projection consumes stack planes, outline, drill operations, copper and mask
+The projection consumes stack planes, outline, drill operations, copper/mask
 geometry, text/fonts, fitted variant, component model instances, and free bodies.
 It derives substrate and plating solids, coatings/overlays, and placements without
 mutating the design. Appearance defaults, assumed plating, model substitution,
@@ -160,7 +160,7 @@ choices. Saved fill validity is checked before using it. A 3D preview is not a
 refill engine or evidence that design rules survived.
 
 The existing parts-package adapter translates the proposed top-datum frame to
-today's package frame, retains model deduplication and transforms, and maps new
+today's package frame and keeps model deduplication and transforms; it maps new
 notes to the current report vocabulary without losing details in the separate
 report. CAD integration stays outside the neutral model. A source-tool STEP
 comparison tests this projection; it does not prove connectivity, rules, or editability.

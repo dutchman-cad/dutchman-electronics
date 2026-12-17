@@ -56,11 +56,11 @@ We migrate current bottom-at-zero and free-body top-relative frames explicitly.
 
 ## Geometry and board boundary
 
-Geometry supports points, lines, circles, circular arcs with signed nonzero sweep
-in [-360,360] degrees, ellipses and elliptical arcs, quadratic and cubic Béziers,
-and rational B-splines when a source carries them. A full circle is explicit;
-equal endpoints alone never imply one. Splines keep degree, control points,
-weights, knots, and parameter interval. We do not facet them on decode.
+Geometry supports points, lines, circles, circular arcs with signed nonzero sweep in
+[-360,360] degrees, ellipses, elliptical arcs, quadratic Béziers, cubic Béziers, and
+rational B-splines when a source carries them. A full circle is explicit; equal
+endpoints alone never imply one. Splines keep degree, control points, weights,
+knots, and parameter interval. We do not facet them on decode.
 
 Paths carry ordered curve uses with direction and trimmed parameter intervals.
 A closed contour has continuous endpoints within its declared tolerance. A region
@@ -77,7 +77,7 @@ reports the named loss under an explicit lossy policy.
 
 ## Layers and stackup
 
-A layer has an ID, source name and identifier, kind, side (`top`, `bottom`,
+A layer has an ID, source name/identifier, kind, side (`top`, `bottom`,
 `internal`, or `none`), purpose roles, and optional paired-layer ID. Kinds include
 copper, dielectric, solder mask, paste, silkscreen, fabrication, courtyard,
 outline, and mechanical/user. A copper layer may be signal, plane, or mixed;
@@ -132,7 +132,7 @@ ordered as the source defines or marked unresolved. Inheritance is explicit
 explicit drawn mask/paste openings remain distinct from computed expansions.
 
 Drill operations reference their pad/via or stand alone. They carry round diameter,
-slot width and total length with rotation, square size and rotation, or an exact
+slot width/total length with rotation, square size and rotation, or an exact
 custom profile; offset from the pad center; plating state (`plated`, `unplated`,
 `unknown`); optional plating thickness; and start/end layer or physical depth.
 Preserve finished-hole versus tool-size meaning when known. Through, blind, and
@@ -142,9 +142,9 @@ constraint. We never turn an unknown partial span into a through hole.
 
 ## Routing, vias, and pours
 
-A route is an ordered path with net, layer, width or width profile, end-cap and
-join semantics, and locks. Tracks keep true lines, arcs, and source curves.
-Bézier tracks retain their control points. A target without curves needs a
+A route is an ordered path with a net, a layer, a width (fixed or a profile, with
+end-cap and join semantics), and locks. Tracks keep true lines, arcs, and source
+curves. Bézier tracks retain their control points. A target without curves needs a
 bounded approximation policy and a `geometry.approximated` note.
 
 Vias have net, placement, a per-layer padstack, drill operations, type
@@ -153,17 +153,17 @@ mask margins, plugging/filling/capping when supplied. Stacked microvias remain
 separate connected objects or an explicit stack, not one fictitious long drill.
 
 A zone stores the **as-designed** boundary and holes, net, layer set, priority,
-clearance, minimum feature width, thermal rules, island removal, hatch pitch,
-angle and width, and fill style. Preserve explicit precedence and source tie
-behavior; do not impose a guessed priority when equal. Optional filled results
-store exact region sets by layer, fill engine/version and input digest when known,
-and validity (`current`, `stale`, `unknown`). A saved fill never replaces the zone
+clearance, minimum feature width, thermal rules, island removal, hatch
+pitch/angle/width, and fill style. Preserve explicit precedence and source tie
+behavior; do not impose a guessed priority when equal. Optional filled results store
+exact region sets by layer, fill engine/version and input digest when known, and
+validity (`current`, `stale`, `unknown`). A saved fill never replaces the zone
 intent. Refill changes derived results and is reported; no implicit refill.
 
 A plain copper region (a solid fill or polygon drawn on a copper layer, Altium's
 fill and region primitives, a KiCad filled graphic on copper) is a copper shape
 with layer, net and exact boundary and holes, not a zone. It has no fill rules,
-engine or validity, and a writer must not turn it into a pour, or a pour into
+engine, or validity, and a writer must not turn it into a pour, or a pour into
 it, without reporting the change.
 
 Keepouts and rule areas are spatial regions with layer scope, affected object
@@ -172,7 +172,7 @@ and optional rule overrides. They hold no copper unless separately specified.
 
 ## Documentation and electrical intent
 
-Text retains literal text, variable expressions and scope, optional resolved
+Text retains literal text, variable expressions with their scope, optional resolved
 snapshot, layer, owner, visibility, mirror, anchor, size, pen width, rotation,
 line spacing, wrapping, bold/italic, and knockout. Fonts reference a named stroke
 font with namespace/version or a TrueType resource. Embedded TrueType bytes stay

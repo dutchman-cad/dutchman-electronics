@@ -18,7 +18,7 @@ The first implementation follows only after review, one milestone at a time.
 | [Board model](model.md) | Layers, stackup, geometry, design objects, coordinates, and schematic links |
 | [Document and fidelity](document.md) | Serialization, schema, versions, migrations, validation, and loss notes |
 | [Formats and sources](formats.md) | Current readers, candidate sources to check, writers, and clean-room limits |
-| [Library and CLI](interfaces.md) | Public boundaries, repository and packaging, commands, reports, license, and 3D output |
+| [Library and CLI](interfaces.md) | Public boundaries, repository packaging, commands, reports, license, and 3D output |
 | [Delivery and acceptance](plan.md) | Build order, round-trip equality, and independent export comparisons |
 
 ## Design principles
@@ -42,21 +42,23 @@ Retaining unknown bytes does not count as understanding their design meaning.
 We learned the architectural shape from cadmpeg's public project documents:
 [README](https://github.com/cadmpeg/cadmpeg/blob/main/README.md),
 [architecture](https://github.com/cadmpeg/cadmpeg/blob/main/docs/architecture.md),
-[CAD IR](https://github.com/cadmpeg/cadmpeg/blob/main/docs/cad-ir.md),
-[format support](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md),
+[CAD IR](https://github.com/cadmpeg/cadmpeg/blob/main/docs/cad-ir.md), [format
+support](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md),
 [source policy](https://github.com/cadmpeg/cadmpeg/blob/main/docs/source-policy.md),
-[resource caps](https://github.com/cadmpeg/cadmpeg/blob/main/docs/decode-resource-caps.md),
-[roadmap](https://github.com/cadmpeg/cadmpeg/blob/main/docs/roadmap.md), and
-[legal policy](https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md).
-We reviewed local copies without fetching external material. We adopt the separation
-of neutral semantics, source fidelity, codecs, validation, and explicit losses;
-we do not adopt mechanical B-rep as the PCB design model or copy its wire format.
+[resource
+caps](https://github.com/cadmpeg/cadmpeg/blob/main/docs/decode-resource-caps.md),
+[roadmap](https://github.com/cadmpeg/cadmpeg/blob/main/docs/roadmap.md), and [legal
+policy](https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md). We reviewed local
+copies without fetching external material. We adopt the separation of neutral
+semantics, source fidelity, codecs, validation, and explicit losses; we do not adopt
+mechanical B-rep as the PCB design model or copy its wire format.
 
-The current baseline comes from our [board model](../../crates/board-model/src/lib.rs),
-[readers](formats.md#existing-readers), [README](../../README.md), and the linked
-measurement documents. This proposal specifies our own format; it does not
-claim new knowledge of proprietary file layouts. Our [legal policy](../../LEGAL.md)
-and [test-board policy](../../CONTRIBUTING.md) continue to apply.
+The current baseline comes from our [board
+model](../../crates/board-model/src/lib.rs), [readers](formats.md#existing-readers),
+[README](../../README.md), and the linked measurement documents. This proposal
+specifies our own format; it does not claim new knowledge of proprietary file
+layouts. Our [legal policy](../../LEGAL.md) and [test-board
+policy](../../CONTRIBUTING.md) continue to apply.
 
 ## Decisions
 

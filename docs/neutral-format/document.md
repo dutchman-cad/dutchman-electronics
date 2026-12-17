@@ -18,11 +18,11 @@ positive fixtures, and negative fixtures must validate before we freeze 1.0.
 A schema validates shape; semantic validation also checks references and geometry.
 
 Core fields are closed: unknown core fields are errors. Extensions live under
-namespaced keys, declare their version and whether they are required to interpret
-the document, and carry typed JSON values or named resource references. An unknown
+namespaced keys and declare their version and whether they are required to interpret
+the document; they carry typed JSON values or named resource references. An unknown
 required extension refuses semantic conversion. An optional one survives neutral
-round trips; a writer that cannot transfer it reports the omission. Extensions
-must not override core semantics.
+round trips; a writer that cannot transfer it reports the omission. Extensions must
+not override core semantics.
 
 IDs are unique within the document, opaque UTF-8 strings, scoped by their entity
 collection in references. We preserve persistent source IDs through a namespace;
@@ -56,11 +56,11 @@ Compression is deferred until deterministic framing and expansion limits are pro
 ## Versioning and migrations
 
 A released major version fixes field meanings, units, frames, identity, and geometry
-invariants. Removing/renaming fields, changing meaning or numeric representation,
-or adding required fields needs a new major version. A minor version may add
-optional fields with defined absent semantics. Readers accept only versions they
-explicitly support; they do not silently ignore newer core fields. Early drafts
-are not a promise of compatibility before the 1.0 freeze.
+invariants. Removing or renaming fields, changing what a field means or how its
+numbers are represented, or adding required fields needs a new major version. A
+minor version may add optional fields with defined absent semantics. Readers accept
+only versions they explicitly support; they do not silently ignore newer core
+fields. Early drafts are not a promise of compatibility before the 1.0 freeze.
 
 We publish supported source/target version pairs and explicit migration functions.
 A migration validates its input, writes a new document, records old/new versions,
@@ -74,7 +74,7 @@ metadata and capability selectors inside their owning adapters.
 
 Every operation returns a report alongside its result. A note has stable `code`,
 `severity`, `stage` (`decode`, `migrate`, `check`, `encode`, `resolve`, `render`),
-source/target format and release where known, object IDs or source locations,
+source/target format and release where known, object IDs (or source locations),
 field paths, count, plain-English message, and disposition. Dispositions distinguish
 preserved, retained opaque, approximated, substituted, unresolved, and dropped.
 Approximation notes include method, requested tolerance, and measured or proven
@@ -141,7 +141,7 @@ not receive its semantics. An arbitrary blob is not an editable feature.
 ## Validation and hostile input
 
 Check ID uniqueness, reference types, ownership/cycles, finite/ranged numbers,
-positive dimensions, valid curve parameters and spline structure, region closure,
+positive dimensions, valid curve parameters/spline structure, region closure,
 hole containment, stack ordering, layer spans, resource lengths/digests, rule
 selectors, variant references, and transform consistency. Unknown thickness or
 unresolved font is a finding; an export requiring either must refuse or apply an
