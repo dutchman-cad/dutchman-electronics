@@ -15,10 +15,9 @@ fn layer(a: &Attrs, mirror: bool, ids: &[u8], out: &mut ReadOutcome) -> Result<u
     }
     if let Some(i) = ids.iter().position(|v| *v == id) {
         if out.board.layers.get(i).is_some_and(|l| {
-            matches!(
-                l.kind,
-                LayerKind::Other | LayerKind::Paste | LayerKind::Outline
-            ) || (l.kind == LayerKind::Copper && l.position.is_none())
+            (l.kind == LayerKind::Other && l.purpose != Some(LayerPurpose::Assembly))
+                || matches!(l.kind, LayerKind::Paste | LayerKind::Outline)
+                || (l.kind == LayerKind::Copper && l.position.is_none())
         }) {
             return Err(invalid("omitted layer role"));
         }
