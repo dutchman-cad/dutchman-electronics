@@ -48,25 +48,53 @@ impl<'a> CopperNets<'a> {
             })
             .collect();
         let mut source_ports: BTreeMap<&str, Option<&str>> = BTreeMap::new();
-        for e in elements.iter().filter(|e| text(e, "type") == Some("source_trace")) {
+        for e in elements
+            .iter()
+            .filter(|e| text(e, "type") == Some("source_trace"))
+        {
             let name = text(e, "source_trace_id").and_then(|id| traces.get(id).copied().flatten());
             if let Some(ids) = e.get("connected_source_port_ids").and_then(Value::as_array) {
                 for id in ids.iter().filter_map(Value::as_str) {
-                    source_ports.entry(id).and_modify(|old| {
-                        if *old != name { *old = None; }
-                    }).or_insert(name);
+                    source_ports
+                        .entry(id)
+                        .and_modify(|old| {
+                            if *old != name {
+                                *old = None;
+                            }
+                        })
+                        .or_insert(name);
                 }
             }
         }
-        let ports = elements.iter().filter(|e| text(e, "type") == Some("pcb_port"))
-            .filter_map(|e| Some((text(e, "pcb_port_id")?,
-                source_ports.get(text(e, "source_port_id")?).copied().flatten())))
+        let ports = elements
+            .iter()
+            .filter(|e| text(e, "type") == Some("pcb_port"))
+            .filter_map(|e| {
+                Some((
+                    text(e, "pcb_port_id")?,
+                    source_ports
+                        .get(text(e, "source_port_id")?)
+                        .copied()
+                        .flatten(),
+                ))
+            })
             .collect();
-        let pcb_traces = elements.iter().filter(|e| text(e, "type") == Some("pcb_trace"))
-            .filter_map(|e| Some((text(e, "pcb_trace_id")?,
-                text(e, "source_trace_id").and_then(|id| traces.get(id).copied().flatten()))))
+        let pcb_traces = elements
+            .iter()
+            .filter(|e| text(e, "type") == Some("pcb_trace"))
+            .filter_map(|e| {
+                Some((
+                    text(e, "pcb_trace_id")?,
+                    text(e, "source_trace_id").and_then(|id| traces.get(id).copied().flatten()),
+                ))
+            })
             .collect();
-        Self { names, traces, ports, pcb_traces }
+        Self {
+            names,
+            traces,
+            ports,
+            pcb_traces,
+        }
     }
 
     pub(super) fn resolve(&self, e: &Value, notes: &mut Vec<Note>) -> Option<String> {
@@ -74,12 +102,19 @@ impl<'a> CopperNets<'a> {
         let traced =
             text(e, "source_trace_id").and_then(|id| self.traces.get(id).copied().flatten());
         let port = text(e, "pcb_port_id").and_then(|id| self.ports.get(id).copied().flatten());
-        let via_trace = text(e, "pcb_trace_id").and_then(|id| self.pcb_traces.get(id).copied().flatten());
-        let via_ports = e.get("pcb_port_ids").and_then(Value::as_array).and_then(|ids| {
-            let mut names = ids.iter().map(|id| id.as_str().and_then(|id| self.ports.get(id).copied().flatten()));
-            let first = names.next()??;
-            names.all(|name| name == Some(first)).then_some(first)
-        });
+        let via_trace =
+            text(e, "pcb_trace_id").and_then(|id| self.pcb_traces.get(id).copied().flatten());
+        let via_ports = e
+            .get("pcb_port_ids")
+            .and_then(Value::as_array)
+            .and_then(|ids| {
+                let mut names = ids.iter().map(|id| {
+                    id.as_str()
+                        .and_then(|id| self.ports.get(id).copied().flatten())
+                });
+                let first = names.next()??;
+                names.all(|name| name == Some(first)).then_some(first)
+            });
         let name = direct.or(traced).or(port).or(via_trace).or(via_ports);
         if ["source_net_id", "source_trace_id"]
             .iter()
