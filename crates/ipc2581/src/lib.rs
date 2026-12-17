@@ -805,6 +805,17 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     }
     parts::read(bytes, &mut out)?;
     copper::read(bytes, &mut out)?;
+    if out
+        .board
+        .copper
+        .iter()
+        .any(|item| matches!(item, CopperItem::Via { .. }))
+    {
+        out.notes.push(Note {
+            severity: Severity::Info,
+            message: "Via protection values absent from the export remain unknown".into(),
+        });
+    }
     layers::inventory(bytes, &mut out)?;
     Ok(out)
 }

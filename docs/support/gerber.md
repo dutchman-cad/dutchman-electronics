@@ -55,3 +55,9 @@ and never extract files to disk. We bound archive size, file size, file count, a
 path length; reject unsafe paths and damaged archives, and note skipped links,
 special files, and unsupported metadata. We refuse concatenated gzip members and
 pax size overrides.
+
+We inspected every FileFunction and AperFunction in the k10-via-fill set,
+including job entries and drill comments. We find Copper, Soldermask, ViaPad,
+and ViaDrill roles, but no filling, capping, plugging, or covering declarations.
+We preserve unknown protection values and emit one note for vias. Mask openings
+describe tenting separately; we do not infer barrel filling from them.
