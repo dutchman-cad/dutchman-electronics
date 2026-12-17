@@ -23,7 +23,10 @@ fn table(document: &str) -> Result<Table> {
         .find(|line| line.starts_with("| Neutral-model item |"))
         .ok_or("missing coverage table")?;
     let separator = lines.next().ok_or("missing separator")?;
-    if !separator.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) {
+    if !separator
+        .chars()
+        .all(|c| matches!(c, '|' | '-' | ':' | ' '))
+    {
         return Err("invalid separator".into());
     }
     Ok(lines
