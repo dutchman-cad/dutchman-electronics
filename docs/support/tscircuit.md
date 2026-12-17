@@ -4,14 +4,16 @@ We read saved `.circuit.json`, or use a `.tsx` entry with the documented
 [build or follow-build modes][linking]. Follow-build reads the saved output;
 we do not rebuild it based on its age. See the [label definitions](README.md).
 
+We pin connectivity counts for every CC0 Circuit JSON export and both panel boards in [the connectivity tests](../../crates/tscircuit-json/tests/connectivity.rs): zero shorts, two isolated GND areas in feature-sweep, and zero isolated areas elsewhere; only pours currently carry net names, so these checks cannot establish the absence of shorts between unnamed pad, trace, or via nets.
+
 We have tscircuit STEP exports and its viewer GLB as references. They sometimes disagree.
 Our comparisons with those references were withdrawn, because the tool that ran them depended on OpenCascade and Shapely, which this project no longer uses. We withdrew every pass count and measured difference. Independent checks will return later using SolidCraft's own tools.
 
 | Feature | Status | What we read, and how close it is |
 |---|---|---|
-| Copper net names | Read | Copper items have an optional net name; this reader leaves it unspecified because it does not resolve item net links. |
+| Copper net names | Read exactly | Saved pours resolve source net links as described below; other copper items remain unspecified. |
 | Rectangular and polygonal outlines | Read exactly | We retain the supplied outline and thickness. The [CC0 board dimensions][boards] and [reader tests][tests] cover the centered rectangle and L shape. Curved opening subtraction is covered below. |
-| Holes, slots, and cutouts at an edge | Read exactly | We subtract supported openings with line and circular walls. The [exact-opening derivation][edges] gives the multiport outline area as **318.327813177903 mm²**. This supersedes earlier statements that edge cuts were omitted. |
+| Holes, slots, and cutouts at an edge | Read exactly | We subtract supported openings with line and circular walls. The [exact-opening derivation][edges] calculates the multiport outline area as **318.327813177903 mm²** from the saved geometry; this is a derived value, not an independent measurement. This supersedes earlier statements that edge cuts were omitted. |
 | Board appearance against the viewer | Approximated | Circular walls remain exact while the viewer uses polygonal walls. No measured bound now. |
 | Unrepresentable edge openings | Noted and left out | A cut that splits the board into pieces, a nonmanifold point junction, or subtraction beyond the edge budget is omitted with a note. See [opening limits][edges]. |
 | Traces, SMT pads, and plated holes | Read exactly | We retain the tested saved dimensions and layer assignments. The [reader tests][tests] check the trace width and via/pad dimensions within 0.001 mm against the [fixture numbers][boards]. This is not a rendered-layer maximum. |
@@ -72,10 +74,6 @@ Our boards have no `pcb_keepout`, `pcb_silkscreen_oval`, or
 them.
 
 [audit]: ../../crates/tscircuit-json/tests/token_audit.rs
-[testboards]: ../../crates/tscircuit-json/tests/boards
-[libsource]: ../../crates/tscircuit-json/src/lib.rs
-[netsource]: ../../crates/tscircuit-json/src/nets.rs
-[losssource]: ../../crates/tscircuit-json/src/loss.rs
 [linking]: ../tscircuit.md
 [testboards]: ../../crates/tscircuit-json/tests/boards
 [libsource]: ../../crates/tscircuit-json/src/lib.rs
