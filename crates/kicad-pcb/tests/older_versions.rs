@@ -143,8 +143,8 @@ fn drawing_and_zone_probes_of_every_version_have_no_pads_and_the_readme_outline(
 fn kicad_6_and_7_footprint_bookkeeping_tokens_are_not_reported_as_dropped() {
     // `tedit`, `placed`, and the auto-placer costs appear in KiCad 6 and 7 footprints.
     // They carry no geometry, so the footprint reads in full and no note says it was cut.
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/boards/older-k6-footprint.kicad_pcb");
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boards/older-k6-footprint.kicad_pcb");
     let text = std::fs::read_to_string(path).unwrap();
     let marked = text.replace(
         "(layer \"F.Cu\") (at 10 5)",
