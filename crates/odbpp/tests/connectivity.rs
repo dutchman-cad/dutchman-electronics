@@ -43,6 +43,8 @@ const EXPORTS: [(&str, Counts, Counts); 11] = [
     ("k10-outline-shapes", &[], &[]),
     ("k10-silkscreen", &[], &[]),
     // Seven separate vias, all on SIG.
+    // GND planes on all four layers; every via is on GND, so its barrel joins them all.
+    ("k10-via-fill", &[("GND", 1)], &[]),
     ("k10-via-tenting-spans", &[("SIG", 7)], &[]),
 ];
 
