@@ -123,7 +123,7 @@ are read structurally; that does not imply support for their children.
 | `contactref` (Public) | `element`, `pad` | — | Read: `copper.rs`: `Saved::capture` → `Saved::draw`. |
 | `description` (Fusion, Public) | — | `language` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
 | `designrules` (Fusion, Public) | — | `name` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
-| `dimension` (Public) | — | `dtype`, `layer`, `x1`, `x2`, `x3`, `y1`, `y2`, `y3`, `textratio`, `textsize`, `unit`, `visible`, `width` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
+| `dimension` (Public) | `dtype`, `layer`, `x1`, `x2`, `x3`, `y1`, `y2`, `y3` | `textratio`, `textsize`, `unit`, `visible`, `width` | Read in part: `lib.rs::read_with_map` (reference-point loss note); annotation drawing and style are explicitly noted as omitted. |
 | `drawing` (Fusion, Public) | — | — | Read: `lib.rs::read_with_map` container handling; attributes silent. |
 | `drill` (Fusion) | — | `diameter` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
 | `drillsymbolsettings` (Fusion) | — | `symboldiameter`, `symbolwidth` | Noted as dropped: `lib.rs::read_with_map` → `dropped` counts. |
@@ -162,6 +162,11 @@ are read structurally; that does not imply support for their children.
 | `vertex` (Fusion, Public) | `curve`, `x`, `y` | — | Read: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`. |
 | `via` (Fusion, Public) | `alwaysstop`, `diameter`, `drill`, `extent`, `x`, `y` | — | Read in part: `copper.rs`: `Saved::capture` → `Saved::draw`. |
 | `wire` (Fusion, Public) | `curve`, `layer`, `width`, `x1`, `x2`, `y1`, `y2` | `cap` | Read in part: `lib.rs::read_with_map`; `copper.rs::Saved::{capture,draw}`; `silk.rs::{draw,draw_one}`; `pour.rs::draw`; omitted attributes are silent unless covered by a shape/body loss note. |
+
+We retain dimension reference points and type in Dropped notes, with repeated
+identical annotations counted. We omit their lines, arrows, labels, units, and
+style; reference-point distances are not interpreted as dimension values. The
+regression uses the first pinned Artemis annotation at 0.001 mm tolerance.
 
 For shape rows, layer and context decide support: board layer-20 wires and circles
 feed outlines and cutouts; signal wires and polygons feed copper and pours;
