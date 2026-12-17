@@ -1022,3 +1022,19 @@ fn tracks_and_matched_vias_keep_their_feature_net() -> Result<(), Box<dyn std::e
         .any(|c| matches!(c, CopperItem::Pad { net: None, .. })));
     Ok(())
 }
+
+#[test]
+fn file_units_arrive_as_millimeters_and_ccw_degrees() -> Result<(), Box<dyn std::error::Error>> {
+    // k10-model-placements.README.txt records UNITS=MM and refers to the source README.
+    // U4 is (38, 25) relative to page (100, 100); the export stores (138, -125), Y up.
+    let board = read("k10-model-placements")?.board;
+    let part = board
+        .components
+        .iter()
+        .find(|c| c.designator == "U4")
+        .ok_or("missing U4")?;
+    close(part.at.x, 138.0);
+    close(part.at.y, -125.0);
+    close(part.rotation_deg, 90.0);
+    Ok(())
+}
