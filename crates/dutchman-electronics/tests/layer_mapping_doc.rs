@@ -1,0 +1,97 @@
+//! Executable examples from docs/layer-mapping.md, using existing CC0 fixtures.
+#![cfg(all(feature = "kicad", feature = "altium", feature = "gerber"))]
+
+use serde_json::Value;
+use std::path::Path;
+use std::process::Command;
+
+fn read(root: &Path, source: &str, out: &str, mapping: Option<&str>) -> Value {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"));
+    command
+        .current_dir(root)
+        .env("DUTCHMAN_ELECTRONICS_KICAD", "none")
+        .env("DUTCHMAN_NO_DOWNLOADS", "1")
+        .args(["read", source, "--out", out, "--json"]);
+    if let Some(mapping) = mapping {
+        command.args(["--layer", mapping]);
+    }
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let manifest: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let written: Value =
+        serde_json::from_slice(&std::fs::read(root.join(out).join("manifest.json")).unwrap())
+            .unwrap();
+    assert_eq!(manifest, written);
+    manifest
+}
+
+fn top_ink(manifest: &Value) -> Vec<Value> {
+    manifest["overlays"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|overlay| overlay["kind"] == "silkscreen" && overlay["side"] == "top")
+        .map(|overlay| overlay["areas"].clone())
+        .collect()
+}
+
+#[test]
+fn documented_layer_mapping_commands_change_manifest_artwork() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let doc = include_str!("../../../docs/layer-mapping.md");
+    for (name, source, mapping, message) in [
+        (
+            "kicad",
+            "crates/kicad-pcb/tests/boards/k10-feature-sweep.kicad_pcb",
+            "F.CrtYd=silkscreen-top",
+            "F.CrtYd drawn as top silkscreen (mapping)",
+        ),
+        (
+            "altium",
+            "crates/altium-pcbdoc/tests/boards/mechanical-layers.PcbDoc",
+            "Mechanical 1=silkscreen-top",
+            "Mechanical 1 drawn as top silkscreen (mapping)",
+        ),
+        (
+            "gerber",
+            "crates/gerber/tests/boards/kicad-all-features-plain/k10-all-features-F_Cu.gtl",
+            "k10-all-features-F_Fab.gbr=silkscreen-top",
+            "k10-all-features-F_Fab.gbr drawn as silkscreen-top (mapping)",
+        ),
+    ] {
+        let out = format!(".lane/layer-mapping-{name}");
+        let quoted = if mapping.contains(' ') {
+            format!("\"{mapping}\"")
+        } else {
+            mapping.into()
+        };
+        assert!(doc.contains(&format!(
+            "dutchman-electronics read {source} --out {out} --json --layer {quoted}"
+        )));
+        assert!(doc.contains(&format!("\"message\": \"{message}\"")));
+        let baseline = read(&root, source, &format!("{out}-plain"), None);
+        let mapped = read(&root, source, &out, Some(mapping));
+        assert!(mapped["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|note| note["message"] == message));
+        assert!(!baseline["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|note| note["message"] == message));
+        let ink = top_ink(&mapped);
+        assert!(ink
+            .iter()
+            .any(|areas| !areas.as_array().unwrap().is_empty()));
+        assert_ne!(ink, top_ink(&baseline), "{name}");
+        for line in ["\"kind\": \"silkscreen\"", "\"side\": \"top\""] {
+            assert!(doc.contains(line));
+        }
+    }
+}

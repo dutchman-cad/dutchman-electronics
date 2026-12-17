@@ -218,6 +218,8 @@ lies on such a layer stays out of the board, with a Dropped note per layer and
 object type, until a mapping draws it. Gerber sets and tscircuit boards give their
 layers no purpose, no pair, and no counts.
 
+For default layer roles and three tested mapping examples, see [Layer mapping](docs/layer-mapping.md).
+
 To draw artwork stored on Altium mechanical layers or KiCad user layers as silkscreen:
 
 ```sh
