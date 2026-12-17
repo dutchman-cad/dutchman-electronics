@@ -105,3 +105,5 @@ that its GND pads do not short the VCC plane, and that the one GND pad its rules
 unconnected is reported as a second island.
 Synthetic tests cover implied and stated plane lands, barrel contact, same-net
 relief spokes, empty pad layers, ringless holes, and specific refusal reasons.
+
+We also audit all CC0 Fusion boards and the configured public Eagle fixture set for shorts and incomplete checks, printing isolated-area counts for review.

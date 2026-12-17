@@ -1371,3 +1371,19 @@ fn a_crlf_line_break_in_silkscreen_text_is_the_same_as_an_lf_one() {
     assert_eq!(silk_text_lines("AB\r\nCD"), lf);
     assert_eq!(silk_text_lines("AB\\nCD"), lf);
 }
+
+#[test]
+fn unsupported_notes_preserve_counts_and_severity() {
+    let input = br#"[
+        {"type":"pcb_board","width":10,"height":10,"center":{"x":0,"y":0}},
+        {"type":"pcb_example"},
+        {"type":"pcb_example"}
+    ]"#;
+    let outcome = CircuitJson.read(input).unwrap();
+    let note = outcome
+        .notes
+        .iter()
+        .find(|n| n.message == "2 pcb_example elements omitted (not supported yet)")
+        .expect("unsupported records must be counted in an omission note");
+    assert_eq!(note.severity, Severity::Dropped);
+}

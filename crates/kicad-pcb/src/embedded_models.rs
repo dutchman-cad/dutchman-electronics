@@ -43,7 +43,7 @@ pub fn read(node: &Node, budget: &mut usize, notes: &mut Vec<Note>) -> Vec<File>
         if i >= MAX_FILES {
             notes.push(note(
                 Severity::Dropped,
-                format!("embedded file(s) past the first {MAX_FILES} of a list were not read"),
+                format!("embedded file(s) past the first {MAX_FILES} of a list were omitted"),
             ));
             break;
         }
