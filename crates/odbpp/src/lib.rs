@@ -14,6 +14,7 @@ mod matrix;
 mod outline;
 mod parts;
 mod paste;
+mod protection;
 mod silk;
 mod stack;
 
@@ -379,6 +380,7 @@ impl Job {
         let (copper_notes, via_pads) = copper::read(self, tree, &step, &mut board, &owners)?;
         notes.extend(copper_notes);
         drills::read(tree, &step, &self.matrix, &mut board, &via_pads, &mut notes)?;
+        protection::read(self, tree, &step, &mut board, &mut notes)?;
         mask::read(self, tree, &step, &mut board, &mut notes)?;
         notes.extend(silk::read(self, tree, &step, &mut board)?);
         // Last, so its layers come after all others.
@@ -455,7 +457,8 @@ impl Job {
         let mut counts: BTreeMap<&'static str, (usize, usize)> = BTreeMap::new();
         let mut unknown = 0usize;
         for l in &self.matrix.layers {
-            if l.kind == "DIELECTRIC"
+            if protection::recognized(l)
+                || l.kind == "DIELECTRIC"
                 || l.kind == "DRILL"
                 || l.kind == "SIGNAL"
                 || l.kind == "SOLDER_MASK"

@@ -80,6 +80,7 @@ fn drill(x: f64, y: f64, diameter: f64) -> CopperItem {
 
 fn via(x: f64, y: f64, diameter: f64, drill: f64) -> CopperItem {
     CopperItem::Via {
+        protection: Default::default(),
         net: None,
         at: p(x, y),
         diameter,
@@ -649,6 +650,7 @@ fn drills_of_odd_shapes_and_places() {
     // Blind and buried vias with spans that name no layer.
     for span in [(0, 0), (5, 1), (usize::MAX, 0), (0, usize::MAX), (3, 3)] {
         let item = CopperItem::Via {
+            protection: Default::default(),
             net: None,
             at: p(5.0, 5.0),
             diameter: 1.0,
