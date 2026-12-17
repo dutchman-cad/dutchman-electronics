@@ -1,6 +1,6 @@
-# Manifest size: proposal for review
+# Manifest size
 
-A dense board can produce a `manifest.json` larger than the 16 MiB (16,777,216 bytes) that the package loader accepts, and the loader then refuses the whole package. This note measures where the bytes go and proposes how to stay under the limit. It is a proposal only; nothing here changes the package contract yet.
+A dense board can produce a `manifest.json` larger than the 16 MiB (16,777,216 bytes) that the package loader accepts, and the loader then refuses the whole package. This note measures where the bytes go and proposes how to stay under the limit. Compact writing is done (#442); the other proposals are for review and change nothing yet.
 
 ## What we measured
 
@@ -36,7 +36,7 @@ What the numbers say:
 | Move each overlay's areas into its own file | The manifest keeps only 0.13 MB; the bytes move, not shrink | A new, negotiated package version: the loader reads named area files with bounded size, rejects missing files and paths outside the package, and refuses inline and file areas together. |
 | Share repeated rings by reference | 1.0 MB (18%) | A ring table and references, with bounds checks. The same outline at two heights is two pieces of material, so rings are shared, never removed. |
 
-We propose the first now: it needs no loader change, brings the measured board far under the limit, and leaves the manifest a valid JSON file of the same content. The JSON the `read` command prints should be written the same way.
+The first is done: packages write `manifest.json` compactly since #442, and the reply the `read` command prints was already compact. It needed no loader change and brings the measured board far under the limit.
 
 Separate area files are the lasting fix for boards larger still, because the manifest limit then stops depending on copper complexity; each area file still needs its own documented limit. Rounding and shared rings are smaller savings with geometry risks, and we would take them only if a real board still comes close to the limit after the first two.
 
