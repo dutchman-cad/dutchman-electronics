@@ -39,7 +39,8 @@ Our comparisons with those references were withdrawn, because the tool that ran 
 These are all the `type` values in the Circuit JSON boards under
 [`crates/tscircuit-json/tests/boards`][testboards]. “Read” keeps what the board
 model uses, “Read in part” keeps some of the element, and “Noted as dropped”
-keeps none of it in a plain read and says so in a note. Paths are in the
+keeps none of it in a plain read and says so in a note. The [element audit][audit] checks that the table and saved boards name exactly the
+same types. Paths are in the
 reader's [`lib.rs`][libsource] unless another file is named.
 
 | Element type | Status | Reader code path |
@@ -72,6 +73,7 @@ Our boards have no `pcb_keepout`, `pcb_silkscreen_oval`, or
 `pcb_silkscreen_pill` elements, so this table makes no claim from a board about
 them.
 
+[audit]: ../../crates/tscircuit-json/tests/token_audit.rs
 [linking]: ../tscircuit.md
 [testboards]: ../../crates/tscircuit-json/tests/boards
 [libsource]: ../../crates/tscircuit-json/src/lib.rs
