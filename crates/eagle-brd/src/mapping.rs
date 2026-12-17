@@ -91,12 +91,9 @@ pub(super) fn apply(out: &mut ReadOutcome, original: &[Layer]) -> Result<(), Rea
         | Graphic::Arc { layer, .. }
         | Graphic::Path { layer, .. }
         | Graphic::Area { layer, .. }) = g;
-        board
-            .layers
-            .get(*layer)
-            .is_some_and(|l| {
-                l.kind != LayerKind::Other || l.purpose == Some(LayerPurpose::Assembly)
-            })
+        board.layers.get(*layer).is_some_and(|l| {
+            l.kind != LayerKind::Other || l.purpose == Some(LayerPurpose::Assembly)
+        })
     });
     let dropped = before.saturating_sub(board.graphics.len());
     if dropped > 0 {

@@ -22,8 +22,7 @@ fn public_assembly_counts_and_wire_endpoints() {
         .take(1)
     {
         let name = row.split('\t').next().unwrap();
-        let bytes =
-            std::fs::read(std::path::Path::new(&dir).join(format!("{name}.brd"))).unwrap();
+        let bytes = std::fs::read(std::path::Path::new(&dir).join(format!("{name}.brd"))).unwrap();
         let mut reader = Reader::from_reader(bytes.as_slice());
         let mut stack = Vec::<String>::new();
         let mut key = (String::new(), String::new());
@@ -125,8 +124,7 @@ fn public_assembly_counts_and_wire_endpoints() {
             };
             let from = point("x1", "y1");
             let to = point("x2", "y2");
-            let close =
-                |a: Point, b: Point| (a.x - b.x).abs() < 0.001 && (a.y - b.y).abs() < 0.001;
+            let close = |a: Point, b: Point| (a.x - b.x).abs() < 0.001 && (a.y - b.y).abs() < 0.001;
             let top = (a["layer"] == "51") != mirror;
             let found = graphics.iter().any(|g| {
                 let Graphic::Path { layer, contour, .. } = g else {
