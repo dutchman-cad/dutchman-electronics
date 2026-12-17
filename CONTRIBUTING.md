@@ -123,6 +123,7 @@ Every reader keeps its test boards in its own crate. Each folder's README says h
 | KiCad | `crates/kicad-pcb/tests/boards/`, [the KiCad section below](#kicad-test-boards), and [the reader's README](crates/kicad-pcb/README.md) |
 | Gerber | `crates/gerber/tests/boards/`, one folder per set with its own `README.txt` (the fab outputs of our KiCad and Altium boards) |
 | tscircuit | `crates/tscircuit-json/tests/boards/` and its [README.txt](crates/tscircuit-json/tests/boards/README.txt): our `.tsx` sources and the Circuit JSON compiled from them |
+| EasyEDA Standard JSON | no boards of our own: [docs/easyeda/sources.md](docs/easyeda/sources.md) and `crates/easyeda/tests/boards/` (openly licensed boards by others, each with its attribution and license text) |
 | Eagle XML | no boards of our own: [docs/eagle/fixtures.md](docs/eagle/fixtures.md) and `fixtures/eagle/` (pinned downloads of openly licensed boards, attribution in `fixtures/eagle/ATTRIBUTION.md`) |
 
 Original boards of every format carry the same CC0 line at the top of their README.
@@ -182,7 +183,7 @@ cd fuzz
 cargo +nightly fuzz run kicad_pcb -- -max_total_time=600 -timeout=10
 ```
 
-The targets are `altium_pcbdoc`, `altium_project`, `kicad_pcb`, `package_build` (read through STEP and every overlay), `truetype_text`, `eagle_brd` (including Fusion exports), `tscircuit_json`, `ipc2581`, `odbpp` (complete in-memory jobs, tar, and gzip-compressed tar), and `gerber_set` (Gerber, drill, and job file sets, including explicit roles). Seeds include complete ODB++ trees in a bounded file-map framing: a little-endian u16 file count, then a u16 UTF-8 path length, a u32 content length, the path, and the content for each file (at most 1024 files). Raw archive seeds have no framing. The seed size cap includes framing; jobs that do not fit are skipped whole. To check seed generation, run `python3 -m unittest discover -s scripts/tests -p test_fuzz_seeds.py`. A crash lands in `fuzz/artifacts/<target>/`. Fix it, and add the (shrunk) input as a test fixture with a test that reads it: `cargo fuzz tmin <target> <file>` shrinks it.
+The targets are `altium_pcbdoc`, `altium_project`, `kicad_pcb`, `package_build` (read through STEP and every overlay), `truetype_text`, `eagle_brd` (including Fusion exports), `easyeda`, `tscircuit_json`, `ipc2581`, `odbpp` (complete in-memory jobs, tar, and gzip-compressed tar), and `gerber_set` (Gerber, drill, and job file sets, including explicit roles). Seeds include complete ODB++ trees in a bounded file-map framing: a little-endian u16 file count, then a u16 UTF-8 path length, a u32 content length, the path, and the content for each file (at most 1024 files). Raw archive seeds have no framing. The seed size cap includes framing; jobs that do not fit are skipped whole. To check seed generation, run `python3 -m unittest discover -s scripts/tests -p test_fuzz_seeds.py`. A crash lands in `fuzz/artifacts/<target>/`. Fix it, and add the (shrunk) input as a test fixture with a test that reads it: `cargo fuzz tmin <target> <file>` shrinks it.
 
 ## Make a change, step by step
 

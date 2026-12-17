@@ -16,6 +16,7 @@ We record large-board conversion time and peak memory in [the performance measur
 | IPC-2581 | In progress: measured revision C millimeter exports: outline and cutouts; physical layer stack; copper tracks, pads, and saved fills; round drills and via spans ([support](docs/support/ipc2581.md)) |
 | ODB++ (folder or ZIP of an uncompressed export) | We detect a job by `matrix/matrix` and `misc/info`, list its layers and read its outline, stack, copper, drills, parts, silkscreen, and mask ([support](docs/support/odbpp.md), [plan](docs/odbpp/plan.md)) |
 | Fusion Electronics / Eagle XML (`.brd`) | Eagle XML steps 1–9: board outline, cutouts, copper stack, signal tracks; placed parts and package copper; silkscreen; layer listing and explicit layer mapping; rule-derived and explicit solder mask openings; approximate stroke text and counted cloud-only 3D links (no model assets); plated drills, spanned vias, and unplated holes from Eagle 6–9 XML boards ([what we read](docs/support/eagle.md), [plan](docs/eagle/plan.md)) |
+| EasyEDA Standard (`.json`) | In progress, step 1 of the [plan](docs/easyeda/plan.md): board outline and cutouts from the outline layer's lines, arcs, and circles; everything else is counted in a note. The file states no board thickness. |
 
 KiCad headers `20211014` through `20260206` (KiCad 6–10) are supported. Earlier or
 later versions convert nothing and return a note that names the version;

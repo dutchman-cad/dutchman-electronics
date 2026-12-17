@@ -16,6 +16,7 @@ altium-pcbdoc = { path = "../crates/altium-pcbdoc" }
 gerber = { path = "../crates/gerber" }
 kicad-pcb = { path = "../crates/kicad-pcb" }
 eagle-brd = { path = "../crates/eagle-brd" }
+easyeda = { path = "../crates/easyeda" }
 tscircuit-json = { path = "../crates/tscircuit-json" }
 dutchman-electronics = { path = "../crates/dutchman-electronics" }
 
@@ -91,6 +92,13 @@ bench = false
 [[bin]]
 name = "odbpp"
 path = "fuzz_targets/odbpp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "easyeda"
+path = "fuzz_targets/easyeda.rs"
 test = false
 doc = false
 bench = false

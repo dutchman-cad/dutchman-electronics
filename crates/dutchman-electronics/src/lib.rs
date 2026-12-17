@@ -82,6 +82,14 @@ fn eagle() -> Option<Box<dyn InputFormat>> {
     return None;
 }
 
+/// The EasyEDA Standard board (`.json`), when this build includes it.
+fn easyeda() -> Option<Box<dyn InputFormat>> {
+    #[cfg(feature = "easyeda")]
+    return Some(Box::new(easyeda::EasyEda));
+    #[cfg(not(feature = "easyeda"))]
+    return None;
+}
+
 /// The ODB++ job (a folder or ZIP), when this build includes it.
 fn odbpp() -> Option<Box<dyn InputFormat>> {
     #[cfg(feature = "odbpp")]
@@ -107,6 +115,7 @@ pub fn formats() -> Vec<Box<dyn InputFormat>> {
         eagle(),
         ipc2581(),
         odbpp(),
+        easyeda(),
     ]
     .into_iter()
     .flatten()
@@ -202,7 +211,8 @@ mod tests {
         feature = "gerber",
         feature = "eagle",
         feature = "ipc2581",
-        feature = "odbpp"
+        feature = "odbpp",
+        feature = "easyeda"
     ))]
     #[test]
     fn both_formats_are_listed_and_picked_by_name() {
@@ -216,7 +226,8 @@ mod tests {
                 "gerber_x2",
                 "eagle_brd",
                 "ipc2581",
-                "odbpp"
+                "odbpp",
+                "easyeda_std"
             ]
         );
         let picked = detect(b"not ole", Some("PcbDoc")).map(|f| f.id());
