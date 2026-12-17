@@ -57,3 +57,97 @@ special files, and unsupported metadata. We refuse concatenated gzip members and
 pax size overrides.
 
 We check shorts and isolated named copper areas in our CC0 fab sets, including alternate drill exports, in `crates/gerber/tests/sets.rs` (`cc0_sets_pin_copper_connectivity`).
+
+## Command and attribute inventory of our CC0 sets
+
+We audited every layer and drill file under
+`crates/gerber/tests/boards`, including `kicad-oval-drills/route`.
+The five sets are `altium-all-features`, `kicad-all-features`,
+`kicad-all-features-plain`, `kicad-all-features-separate-drills`, and
+`kicad-oval-drills`. Their unchanged README.txt files establish provenance and
+dimensions. This is an inventory of those files, not of everything the format
+allows; job-file JSON and synthetic conformance inputs are outside this table.
+
+“Read” means the reader interprets the command; it does not promise exact
+downstream polygon geometry. “Read in part” identifies the retained information
+and any ignored information. “Noted as dropped” means an actual reader note
+reports the exclusion. Bookkeeping that is ignored without a note is explicitly
+identified below. Paths in the tables are relative to `crates/gerber/src/`;
+method names belong to `Parser` in `layer.rs` unless otherwise stated.
+
+### Layer commands and aperture templates
+
+| Observed kind | Status | Reader code path and limits |
+|---|---|---|
+| `FS`: `LAX45Y45`, `LAX46Y46` | Read | `layer.rs: extended → fs → coordinate`; absolute coordinates with leading-zero omission. |
+| `MO`: `MM` | Read | `layer.rs: extended → unit`; millimeters. |
+| `AD` and aperture selections `D10` and above | Read | `layer.rs: extended → ad`, `word → current`. Aperture numbers are identifiers, not separate kinds. |
+| `AM` | Read | `layer.rs: extended → aperture::parse_macro → Macro::instantiate`; parameters and arithmetic expressions are evaluated. |
+| `LPD`, `LPC` | Read | `layer.rs: extended → push`; ordered dark and clear objects, combined by `assemble.rs: read`. |
+| `TF`, `TA`, `TO`, `TD` | Read in part | `extended → tf / attribute / delete_attribute`; individual attributes are listed below. Both unnamed `TD` and `TD.AperFunction` occur. |
+| `G01`, `G02`, `G03`, `G75` | Read | `word → operation → segment / draw`; straight, clockwise, and counterclockwise interpolation with multi-quadrant arcs. |
+| `D01`, `D02`, `D03`, and modal coordinates | Read | `word → operation → draw / flash`; drawing, moving, and flashing. `X`, `Y`, `I`, and `J` supply coordinates and arc offsets. |
+| `G36`, `G37` | Read | `word → start_region / end_region`; contours, including arcs and cut-in holes. |
+| `G04` | Read in part | `word` reads Altium's `Layer_Physical_Order` and comment-form generation software and polarity. Other comments are ignored without a note. |
+| `M02` | Read | `word` ends the layer. |
+| Standard templates `C`, `R`, `O`, `P` | Read | `aperture.rs: standard → Aperture::areas`; circle, rectangle, obround, and regular polygon. |
+| Macro templates `RoundRect`, `RotRect`, `Outline4P`, `CUSTOMSHAPE12`, `CUSTOMSHAPE13` | Read | `layer.rs: ad → Macro::instantiate`; KiCad all-features and oval-drills. |
+| Macro templates `FreePoly0`, `FreePoly1`, `FreePoly2`, `HorizOval` | Read | Same macro path; Altium all-features. |
+| Macro templates `OCTAGOND30`, `OCTAGOND35`, `OCTAGOND67`, `OCTAGOND71` | Read | Same macro path; Altium all-features. |
+| Macro templates `OVALD41`, `OVALD81`, `OVALD82` | Read | Same macro path; Altium all-features. |
+| Macro templates `ROTATEDRECTD25`, `ROTATEDRECTD27`, `ROTATEDRECTD56` | Read | Same macro path; Altium all-features. |
+| Macro templates `ROUNDEDRECTD15`, `ROUNDEDRECTD34`, `ROUNDEDRECTD59`, `ROUNDEDRECTD70`, `THD44`, `THD48` | Read | Same macro path; Altium all-features. |
+| Macro primitive `0` | Read | `aperture.rs: parse_macro`; comments are ignored without a note. |
+| Macro primitives `1`, `4`, `7`, `20`, `21` | Read | `aperture.rs: primitive` handles circle, outline, thermal, vector line, and center line. Exposure and rotation are evaluated where defined. |
+
+### Layer attributes and observed functions
+
+| Observed kind | Status | Reader code path and limits |
+|---|---|---|
+| `TF.FileFunction`: Copper (Top, Inr, Bot; Signal or Plane), Soldermask (Top, Bot), Legend (Top, Bot), Profile (NP) | Read | `layer.rs: tf → assemble.rs: role / read / profile`; layer number, side, role, and negative-plane behavior. |
+| `TF.FileFunction`: Component (L1 Top, L2 Bot, L4 Bot) | Read in part | `assemble.rs: role → component.rs: read`; placements retained, other objects noted below. |
+| `TF.FileFunction`: Paste (Top, Bot) | Noted as dropped | `assemble.rs: role → Role::Unused → read`; paste is outside the board model. |
+| `TF.FileFunction`: Plated,1,4,PTH,Drill; NonPlated,1,4,NPTH,Drill | Read in part | `assemble.rs: role → Squares::new / notes`; square flashes refine matching separate drill holes. Other drill-map artwork is excluded with the square-holes-only note. |
+| `TF.FilePolarity`: Positive, Negative | Read | `tf → assemble.rs: read`; negative copper and mask image interpretation. |
+| `TF.GenerationSoftware` | Read in part | `tf` recognizes Altium for export-specific behavior; other generator details are ignored without a note. |
+| `TF.ProjectId` | Read | `tf → assemble.rs: read`; project identity distinguishes sets. |
+| `TF.CreationDate`, `TF.SameCoordinates`, `TF.Part`, `TF.MD5` | Read in part | `tf` accepts but ignores these bookkeeping attributes without a note; MD5 is not validated. |
+| `TA.AperFunction`: SMDPad,CuDef | Read | `attach_function → flash → component.rs: pads / pad`; eligible flashes become owned component pads. |
+| `TA.AperFunction`: ComponentPad | Read in part | Same path; copper stays, but through-hole components are refused for standard-body inference with `component.rs: pad_notes`. |
+| `TA.AperFunction`: ComponentMain | Read | `attach_function → flash → component.rs: read`; placement anchor. |
+| `TA.AperFunction`: ComponentOutline,Footprint; ComponentPin | Noted as dropped | Geometry is decoded in `layer.rs`, but `component.rs: notes` reports that component-layer outlines and pins are excluded. |
+| `TA.AperFunction`: Conductor, NonConductor, ViaPad, Profile | Read in part | `attribute → attach_function`; aperture geometry is read; these labels do not change its interpretation or survive as model metadata, without a separate note. |
+| `TA.AperFunction`: ComponentDrill; ViaDrill,NotFilled; OtherDrill with a Pad Free description | Read in part | `attribute → attach_function`; drill-map geometry reaches `assemble.rs: Squares`. Descriptions and filling metadata are not retained; the square-holes-only note reports the map restriction. |
+| `TO.N` | Read in part | `attribute → region_net → draw / flash / end_region`; exactly one nonempty name other than N/C is retained. Missing, N/C, and multiple names remain unspecified. |
+| `TO.P` | Read in part | `pad_owner → component.rs: pads`; designator associates copper with a part. Pin identifiers are not retained. Component-layer pins are noted as excluded. |
+| `TO.C` | Read in part | `component.rs: read` retains the placement designator. Copper ownership uses `.P`, not `.C`; redundant copper `.C` metadata is ignored without a note. |
+| `TO.CFtp`, `TO.CVal`, `TO.CRot` | Read | `component.rs: read`; footprint, value, and rotation, including bottom-side conversion. |
+| `TO.CLbN`, `TO.CMnt` | Noted as dropped | `component.rs: read → Tally::unread → notes`; library and mounting metadata have no model fields. |
+
+The OtherDrill descriptions in this corpus name Pad Free-0 (at two positions),
+DIR, M3, M4, OCT, RND, SQH, and TMB. They are attribute values, not additional
+aperture templates.
+
+### Excellon commands and comment attributes
+
+| Observed kind | Status | Reader code path and limits |
+|---|---|---|
+| `M48`, `%` | Read | `drill.rs: read`; enter and leave the header. |
+| `METRIC`, `METRIC,LZ`, `;FILE_FORMAT=4:4` | Read | `read → coords`; decimal or fixed-point millimeter coordinates and zero omission. |
+| `FMAT,2`, `G90` | Read | `read` accepts the format marker and absolute mode. |
+| `TnC…`, `TnF…S…C…`, `Tn` | Read in part | `read` declares diameter and selects a tool. Feed and spindle values are ignored without a note; they do not alter hole geometry. |
+| `X…Y…`, X-only, Y-only | Read | `read → coords`; a hit with modal coordinates. |
+| `G85`, `G05` | Read | `read → coords / finish_path`; drilled slot and return to drilling. |
+| `G00`, `G01`, `M15`, `M16` | Read | `read → finish_path`; move, linear routing, tool down, and tool up. The observed routes are straight slots. |
+| `M30` | Read | `read` flushes a route and ends the file. |
+| `;TYPE=PLATED` | Read | `read → DrillFile::plating`; Altium plating declaration. |
+| Comment `TF.FileFunction`: Plated (PTH, Blind, Buried), NonPlated (NPTH), MixedPlating | Read | `parse_attribute → read → DrillFile::plating / span`; plating and layer spans. |
+| Comment `TA.AperFunction`: Plated,PTH,ComponentDrill; NonPlated,NPTH,ComponentDrill; Plated,PTH,ViaDrill; Plated,Buried,ViaDrill | Read | `parse_attribute → read`; per-tool plating and via classification. |
+| Comment `TF.CreationDate`, `TF.GenerationSoftware`, and ordinary semicolon comments | Read in part | `parse_attribute / read` accepts but ignores bookkeeping without a note. |
+
+All geometric command, template, and macro primitive kinds observed in these
+sets already have decoding paths. We therefore stop at this table: no new reader
+implementation is needed. This does not remove the deliberate model exclusions
+listed above or establish support for unobserved commands. Existing coverage is
+in the [set tests][sets] and [conformance tests][conformance]; this documentation
+change adds no synthetic geometry or changes to the recorded board dimensions.
