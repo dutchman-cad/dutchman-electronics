@@ -47,7 +47,10 @@ fn fills(board: &Board) -> BTreeMap<(usize, Option<String>), Fill> {
         {
             let fill: &mut Fill = fills.entry((*layer, net.clone())).or_default();
             fill.area += odbpp::signed_area(contour).abs()
-                - holes.iter().map(|h| odbpp::signed_area(h).abs()).sum::<f64>();
+                - holes
+                    .iter()
+                    .map(|h| odbpp::signed_area(h).abs())
+                    .sum::<f64>();
             fill.islands += 1;
             fill.holes += holes.len();
         }
