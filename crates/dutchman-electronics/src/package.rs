@@ -5168,9 +5168,10 @@ mod tests {
 
         // `standard` also replaces R2's extruded body, with the models R1's body uses.
         let placed = all(Bodies::Standard);
+        // U1's pads are no package, so it gets a footprint box in `standard`.
         assert_eq!(
             names(&placed),
-            ["R1", "R1 leads", "R2", "R2 leads", "C1", "C1 leads"]
+            ["R1", "R1 leads", "R2", "R2 leads", "C1", "C1 leads", "U1"]
         );
         let model =
             |n: &str| placed.parts.iter().find(|p| p["name"] == n).unwrap()["model"].clone();

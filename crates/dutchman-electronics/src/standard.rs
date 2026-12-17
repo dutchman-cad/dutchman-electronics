@@ -249,7 +249,8 @@ impl<'a> Recognizer<'a> {
     /// A conservative footprint box in the component frame, without package assumptions.
     pub(crate) fn footprint_box(&self, part: &Placement) -> Option<Solid> {
         use board_model::{Graphic, LayerKind, LayerPurpose};
-        if self.shared.contains(part.designator.as_str()) {
+        // tscircuit parts take only its supported generic bodies, never ones inferred from pads.
+        if self.tscircuit || self.shared.contains(part.designator.as_str()) {
             return None;
         }
         let (sin, cos) = part.rotation_deg.to_radians().sin_cos();
