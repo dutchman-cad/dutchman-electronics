@@ -201,7 +201,7 @@ fn a_job_folder_is_read_into_a_board_package() -> Result<()> {
     // Nothing is left out silently: what is not read is counted in notes.
     let notes = notes_of(&v);
     assert!(
-        notes.iter().any(|n| n.contains("nets are not read yet")),
+        notes.iter().any(|n| n.contains("nets are omitted (not supported yet)")),
         "{notes:?}"
     );
     // A board with content says how much.

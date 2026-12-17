@@ -595,7 +595,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     for (kind, count) in losses {
         out.notes.push(Note {
             severity: Severity::Dropped,
-            message: format!("{count} {kind} not read"),
+            message: format!("{count} {kind} omitted"),
         });
     }
     let mut silk = Vec::new();

@@ -535,7 +535,7 @@ impl Reader {
             self.notes.push(Note {
                 severity: Severity::Dropped,
                 message: format!(
-                    "{} more board(s) in this file (a panel?) were not read; only the first",
+                    "{} more board(s) in this file (a panel?) were omitted; only the first",
                     boards.len().saturating_sub(1)
                 ),
             });
@@ -900,7 +900,9 @@ impl Reader {
                         self.skip("more errors tscircuit reported");
                     }
                 }
-                k if k.starts_with("pcb_") => self.skip(&format!("{k} elements (not read yet)")),
+                k if k.starts_with("pcb_") => {
+                    self.skip(&format!("{k} elements omitted (not supported yet)"));
+                }
                 k if k == "cad_component"
                     || k.starts_with("source_")
                     || k.starts_with("schematic_") => {}
@@ -1143,7 +1145,7 @@ impl Reader {
             self.notes.push(Note {
                 severity: Severity::Dropped,
                 message: format!(
-                    "{count} {kind} element(s) with a missing or unusable field were not read"
+                    "{count} {kind} element(s) with a missing or unusable field were omitted"
                 ),
             });
         }

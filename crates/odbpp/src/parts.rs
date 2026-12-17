@@ -183,7 +183,7 @@ pub(super) fn read(
         if n > 0 {
             notes.push(Note {
                 severity: Severity::Dropped,
-                message: format!("ODB++: {n} {what} are not read"),
+                message: format!("ODB++: {n} {what} are omitted"),
             });
         }
     }
