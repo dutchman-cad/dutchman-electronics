@@ -320,8 +320,7 @@ fn fusion_smashed_texts_use_saved_board_positions() {
         assert_eq!(text.mirrored, mirrored);
         assert_eq!(out.board.layers[text.layer].side, Some(side));
     }
-    assert!(!out
-        .notes
-        .iter()
-        .any(|n| n.message.contains("element smashed attributes not interpreted")));
+    assert!(!out.notes.iter().any(|n| n
+        .message
+        .contains("element smashed attributes not interpreted")));
 }
