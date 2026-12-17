@@ -8,6 +8,8 @@ use super::*;
 
 /// The most faces one polyhedron may have.
 pub const MAX_FACES: usize = 1_024;
+/// Maximum round pits in one polyhedron, checked before constructing faces.
+pub const MAX_PITS: usize = 1_024;
 /// The most corners one face may have.
 pub const MAX_FACE_CORNERS: usize = 256;
 /// The most shapes [`shapes`] writes into one file.
@@ -126,6 +128,11 @@ fn polyhedron(
     if p.faces.len() > MAX_FACES {
         return Err(StepError::TooLarge(format!(
             "a solid of more than {MAX_FACES} faces"
+        )));
+    }
+    if p.pits.len() > MAX_PITS {
+        return Err(StepError::TooLarge(format!(
+            "a solid of more than {MAX_PITS} pits"
         )));
     }
     // The corners, each once.
@@ -359,6 +366,22 @@ mod tests {
             ],
             pits: Vec::new(),
         }
+    }
+
+    #[test]
+    fn excessive_pits_are_rejected_before_geometry() {
+        let mut b = cuboid(4.0, 4.0, 1.0);
+        for _ in 0..=MAX_PITS {
+            b.pits.push(Pit {
+                center: [2.0, 2.0],
+                radius: 0.5,
+                depth: 0.2,
+            });
+        }
+        assert!(matches!(
+            shapes(&[Shape::Polyhedron(b)], "pitted", "test"),
+            Err(StepError::TooLarge(message)) if message.contains("pits")
+        ));
     }
 
     #[test]

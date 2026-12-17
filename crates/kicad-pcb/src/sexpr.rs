@@ -9,6 +9,8 @@ pub const MAX_DEPTH: usize = 64;
 /// The most nodes (atoms, strings and lists) a file may have: about 100 bytes each once parsed,
 /// so a few hundred megabytes at most. A filled zone point is four nodes.
 pub const MAX_NODES: usize = 4_000_000;
+/// Maximum bytes in one atom, quoted string, or embedded-data token.
+const MAX_TOKEN_BYTES: usize = 64 << 20;
 
 /// One element of the text.
 #[derive(Clone, Debug, PartialEq)]
@@ -145,6 +147,10 @@ fn is_space(c: char) -> bool {
 
 /// Parses a whole file: one top-level list.
 pub fn parse(text: &str) -> Result<Node, String> {
+    parse_limited(text, MAX_TOKEN_BYTES)
+}
+
+fn parse_limited(text: &str, max_token_bytes: usize) -> Result<Node, String> {
     let mut stack: Vec<Vec<Node>> = Vec::new();
     let mut done: Option<Node> = None;
     let mut nodes = 0usize;
@@ -175,6 +181,9 @@ pub fn parse(text: &str) -> Result<Node, String> {
             '"' => {
                 let mut s = String::new();
                 loop {
+                    if s.len() > max_token_bytes {
+                        return Err("s-expression token byte limit exceeded".into());
+                    }
                     match chars.next() {
                         None => return Err("a string is never closed".into()),
                         Some('"') => break,
@@ -194,6 +203,9 @@ pub fn parse(text: &str) -> Result<Node, String> {
             '|' => {
                 let mut s = String::new();
                 loop {
+                    if s.len() > max_token_bytes {
+                        return Err("s-expression token byte limit exceeded".into());
+                    }
                     match chars.next() {
                         None => return Err("a | string is never closed".into()),
                         Some('|') => break,
@@ -208,6 +220,9 @@ pub fn parse(text: &str) -> Result<Node, String> {
                 while let Some(&next) = chars.peek() {
                     if is_space(next) || next == '(' || next == ')' || next == '"' {
                         break;
+                    }
+                    if s.len().saturating_add(next.len_utf8()) > max_token_bytes {
+                        return Err("s-expression token byte limit exceeded".into());
                     }
                     s.push(next);
                     chars.next();
@@ -235,6 +250,18 @@ pub fn parse(text: &str) -> Result<Node, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_tokens_are_refused_before_tree_construction() {
+        for input in ["(abcd)", "(\"abcd\")", "(|abcd|)", "(\"éé\")"] {
+            assert!(parse_limited(input, 3)
+                .unwrap_err()
+                .contains("token byte limit"));
+        }
+        assert!(parse_limited("(abc)", 3).is_ok());
+        assert!(parse_limited("(\"abc\")", 3).is_ok());
+        assert!(parse_limited("(|abc|)", 3).is_ok());
+    }
 
     #[test]
     fn parses_atoms_strings_and_lists() {
