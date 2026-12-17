@@ -31,6 +31,16 @@ Our comparisons with those references were withdrawn, because the tool that ran 
 | Assembly variants | Not read | We make no claim of reading selectable assembly variants from Circuit JSON. The documented [input modes][linking] select one compiled board; the [fixture inventory][boards] establishes no variant measurement. Export the intended assembly as its own board for comparison. |
 | Unsupported model features | Noted and left out | We report unsupported nodes, mesh features, opacity, and texture options as described in the [model limits][modelrules]. Some unsupported models use the documented body fallback instead. |
 
+The [pour shape tests][pourshapes] check saved feature-sweep BREP vertices at
+0.001 mm, including the exporter’s 0.2 mm clearance. Those CC0 exports contain
+only BREP pours with empty hole lists. We test rectangles and polygons by
+expressing the same saved bounds in those forms, and test a hole by adding an
+explicit inner ring in memory. We preserve the saved contours and holes; we do
+not calculate a fill, restore cleared copper, or create a pour when no saved
+pour element exists.
+
+[pourshapes]: ../../crates/tscircuit-json/tests/pour_shapes.rs
+
 [linking]: ../tscircuit.md
 [boards]: ../../crates/tscircuit-json/tests/boards/README.txt
 [tests]: ../../crates/tscircuit-json/src/tests.rs
