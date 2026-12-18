@@ -152,8 +152,22 @@ fn step(board: &Board) -> Summary {
 }
 
 fn compare(label: &str, reference: &Summary, exported: &Summary) {
+    // The k10-via-fill ODB++ attrlists write each 0.035 mm copper layer as
+    // `.layer_dielectric=0.03` (steps/pcb/layers/in1.cu/attrlist), so the substrate, which
+    // holds the two inner copper layers, is 2 x 0.005 mm thinner in that export.
+    let written = if label == "k10-via-fill ODB++" {
+        0.01
+    } else {
+        0.0
+    };
     let corners = |s: &Summary| s.min.into_iter().chain(s.max).collect::<Vec<f64>>();
-    for (a, b) in corners(reference).into_iter().zip(corners(exported)) {
+    for (i, (a, b)) in corners(reference)
+        .into_iter()
+        .zip(corners(exported))
+        .enumerate()
+    {
+        // Index 5 is the top of the box.
+        let a = if i == 5 { a - written } else { a };
         assert!(
             (a - b).abs() <= 0.001,
             "{label}: box differs: {reference:?} against {exported:?}"
