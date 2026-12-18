@@ -67,6 +67,7 @@ name = "board-step"
 version = "0.4.0"
 dependencies = [
  "board-model",
+ "rstar",
 ]
 
 [[package]]
@@ -354,6 +355,7 @@ version = "0.4.0"
 dependencies = [
  "board-model",
  "geo",
+ "kicad-pcb",
  "serde_json",
  "sha2",
 ]
@@ -554,6 +556,7 @@ name = "ipc2581"
 version = "0.4.0"
 dependencies = [
  "board-model",
+ "kicad-pcb",
  "quick-xml",
 ]
 
@@ -659,6 +662,7 @@ name = "odbpp"
 version = "0.4.0"
 dependencies = [
  "board-model",
+ "kicad-pcb",
 ]
 
 [[package]]

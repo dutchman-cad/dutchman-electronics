@@ -15,17 +15,17 @@ fn groups_do_not_drop_or_duplicate_their_members() {
     assert_eq!(root.children("table").count(), 6);
     assert_eq!(root.children("barcode").count(), 6);
     assert_eq!(root.children("image").count(), 1);
-    let read = KiCad.read(BOARD).unwrap();
+    let read = kicad_pcb::read_for_step(BOARD, &Default::default()).unwrap();
     assert!(!read.notes.iter().any(|n| n.message.contains("\"group\"")));
     let ungrouped = format!("{})", text.split("\t(group ").next().unwrap());
-    let plain = KiCad.read(ungrouped.as_bytes()).unwrap();
+    let plain = kicad_pcb::read_for_step(ungrouped.as_bytes(), &Default::default()).unwrap();
     assert_eq!(read.board, plain.board);
     // Missing, repeated, or cyclic references never drive traversal of the board.
     let grouped = format!(
         "{} (group \"cycle\" (uuid \"cycle\") (members \"cycle\" \"missing\")))",
         text.trim_end().strip_suffix(')').unwrap()
     );
-    let again = KiCad.read(grouped.as_bytes()).unwrap();
+    let again = kicad_pcb::read_for_step(grouped.as_bytes(), &Default::default()).unwrap();
     assert_eq!(read.board.graphics, again.board.graphics);
     assert_eq!(read.board.copper, again.board.copper);
     assert_eq!(read.board.mask_openings, again.board.mask_openings);
@@ -40,8 +40,8 @@ fn groups_do_not_drop_or_duplicate_their_members() {
 }
 
 #[test]
-fn tables_keep_cell_text_and_dimensions_and_images_are_info() {
-    let o = KiCad.read(BOARD).unwrap();
+fn step_tables_keep_cell_text_and_dimensions_and_images_are_info() {
+    let o = kicad_pcb::read_for_step(BOARD, &Default::default()).unwrap();
     assert_eq!(o.board.texts.len(), 30);
     for layer in ["F.SilkS", "B.SilkS", "F.Cu", "B.Cu", "F.Mask", "B.Mask"] {
         let cells: Vec<_> = o

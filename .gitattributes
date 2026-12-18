@@ -22,3 +22,6 @@ crates/ipc2581/tests/boards/** -text
 # ODB++ test exports: kept byte for byte.
 crates/odbpp/tests/boards/** -text
 *.tgz binary
+# Markdown docs: the support-table audits read them line by line, so check them out with LF on
+# every platform.
+*.md text eol=lf
