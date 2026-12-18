@@ -210,3 +210,18 @@ carries no body, model reference, or part height. A footprint property named "He
 the same as any other property; we do not read a body or height from it. So the reader leaves
 every placement's models empty, with one note per package, and the command supplies bodies as
 it does for other formats without them.
+
+## Via protection observed in k10-via-fill
+
+We observe HOLEFILL layers F.Cu_2 and B.Cu_2 with no Span and pads at
+(110,-120): these match the README's front and back plugged via. Spanned
+HOLEFILL layers F.Cu_B.Cu_1 and F.Cu_In1.Cu_1 contain pads at (120,-110),
+(130,-110), and (120,-120), matching the filled vias. The spanned COATINGCOND
+layer F.Cu_B.Cu_2 contains (130,-110), matching the capped via. Padstack
+references associate these pads with the drilled vias. We retain only positive
+declarations; missing pads do not establish false values. We observe no covering
+declaration or per-via protection attributes in this export.
+
+The fixture README's statement that the XML carries no protection disagrees
+with these layer features. We preserve the README unchanged and base this
+mapping on the actual XML and its known via list. We consulted no standard or XSD.

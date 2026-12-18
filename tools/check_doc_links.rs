@@ -61,6 +61,15 @@ fn anchors(text: &str) -> HashSet<String> {
     let mut result = HashSet::new();
     let mut counts = HashMap::new();
     for line in prose(text).lines() {
+        // An HTML anchor, such as `<a id="L01"></a>`, is a link target too.
+        let mut rest = line;
+        while let Some((_, after)) = rest.split_once("<a id=\"") {
+            let Some((id, tail)) = after.split_once('"') else {
+                break;
+            };
+            result.insert(id.to_owned());
+            rest = tail;
+        }
         let line = line.trim_start();
         if !line.starts_with('#') {
             continue;
@@ -215,6 +224,10 @@ fn parses_links_and_duplicate_heading_anchors() {
     assert_eq!(
         anchors("# Hello, `world`!\n## Hello, world!\n```\n# ignored\n```"),
         HashSet::from(["hello-world".to_owned(), "hello-world-1".to_owned()])
+    );
+    assert_eq!(
+        anchors("| <a id=\"L01\"></a>L01 | x |\n```\n<a id=\"no\"></a>\n```"),
+        HashSet::from(["L01".to_owned()])
     );
     assert_eq!(decode("a%20b"), "a b");
 }

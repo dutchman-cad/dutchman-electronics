@@ -16,6 +16,8 @@ pub(crate) const CHORD: f64 = 0.0005;
 
 /// The most straight pieces one flattened arc may get.
 const MAX_ARC_PIECES: usize = 4096;
+/// Most tessellated points entering or leaving one boolean operation.
+const MAX_BOOLEAN_POINTS: usize = 2_000_000;
 
 /// Points closer than this (mm) are the same point.
 pub(crate) const SAME: f64 = 1e-9;
@@ -591,9 +593,41 @@ fn guarded<T>(f: impl FnOnce() -> T) -> Result<T, BooleanFailed> {
     catch_unwind(AssertUnwindSafe(f)).map_err(|_| BooleanFailed)
 }
 
+fn check_areas(areas: &[&Area], limit: usize) -> Result<(), BooleanFailed> {
+    let mut points = 0usize;
+    for area in areas {
+        for contour in std::iter::once(&area.outer).chain(&area.holes) {
+            points = points.saturating_add(flattened_points(contour).saturating_add(1));
+            if points > limit {
+                return Err(BooleanFailed);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_multi(area: &MultiPolygon<f64>) -> Result<(), BooleanFailed> {
+    check_multi_within(area, MAX_BOOLEAN_POINTS)
+}
+
+fn check_multi_within(area: &MultiPolygon<f64>, limit: usize) -> Result<(), BooleanFailed> {
+    let points = area.0.iter().fold(0usize, |n, p| {
+        std::iter::once(p.exterior())
+            .chain(p.interiors())
+            .fold(n, |n, ring| n.saturating_add(ring.0.len()))
+    });
+    if points > limit {
+        return Err(BooleanFailed);
+    }
+    Ok(())
+}
+
 fn union_of(areas: &[&Area]) -> Result<MultiPolygon<f64>, BooleanFailed> {
+    check_areas(areas, MAX_BOOLEAN_POINTS)?;
     let polygons: Vec<Polygon<f64>> = areas.iter().filter_map(|a| to_polygon(a)).collect();
-    guarded(|| geo::unary_union(&polygons))
+    let result = guarded(|| geo::unary_union(&polygons))?;
+    check_multi(&result)?;
+    Ok(result)
 }
 
 /// The image a sequence of dark (`true`) and clear objects makes, as areas: each dark object
@@ -621,6 +655,7 @@ pub(crate) fn render(objects: &[(bool, &Area)]) -> Result<Vec<Area>, BooleanFail
         } else {
             guarded(|| acc.difference(&group))?
         };
+        check_multi(&acc)?;
     }
     Ok(from_multi(&acc))
 }
@@ -631,7 +666,30 @@ pub(crate) fn subtract(base: &[Area], cuts: &[&Area]) -> Result<Vec<Area>, Boole
     let base = union_of(&base)?;
     let cuts = union_of(cuts)?;
     let result = guarded(|| base.difference(&cuts))?;
+    check_multi(&result)?;
     Ok(from_multi(&result))
+}
+
+/// Resolve cut-ins before the exact-area fast path can retain their doubled bridges.
+/// Simple contours with circular arcs keep their arcs and original coordinates.
+pub(crate) fn resolve_region(contour: &Contour) -> Result<Vec<Area>, BooleanFailed> {
+    let mut seen = std::collections::BTreeSet::new();
+    let repeated = contour.segments.iter().any(|segment| {
+        let p = ends(segment).0;
+        // Treat both representations of zero as the same coordinate.
+        let key = |v: f64| if v == 0.0 { 0 } else { v.to_bits() };
+        !seen.insert((key(p.x), key(p.y)))
+    });
+    let area = Area::solid(contour.clone());
+    let has_arcs = contour
+        .segments
+        .iter()
+        .any(|s| matches!(s, Segment::Arc { .. }));
+    if repeated || !has_arcs {
+        render(&[(true, &area)])
+    } else {
+        Ok(vec![area])
+    }
 }
 
 #[cfg(test)]
@@ -640,6 +698,34 @@ mod tests {
 
     fn near(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-6
+    }
+
+    #[test]
+    fn boolean_output_is_checked_before_reuse() {
+        let area = Area::solid(rectangle(pt(0.0, 0.0), 2.0, 2.0));
+        let polygon = to_polygon(&area).unwrap();
+        let result = MultiPolygon::new(vec![polygon]);
+        assert!(check_multi_within(&result, 4).is_err());
+        assert!(check_multi_within(&result, 5).is_ok());
+    }
+
+    #[test]
+    fn boolean_tessellation_is_charged_before_allocation() {
+        // One numeric radius expands one saved arc into many generated vertices.
+        let area = Area::solid(Contour {
+            segments: vec![arc(pt(0.0, 0.0), 1.0e12, 0.0, 0.0, false)],
+        });
+        assert!(check_areas(&[&area], 8).is_err());
+        let oversized = Area::solid(Contour {
+            segments: std::iter::repeat_n(
+                area.outer.segments.clone(),
+                MAX_BOOLEAN_POINTS / MAX_ARC_PIECES + 1,
+            )
+            .flatten()
+            .collect(),
+        });
+        assert!(render(&[(true, &oversized)]).is_err());
+        assert!(subtract(&[oversized], &[]).is_err());
     }
 
     #[test]
