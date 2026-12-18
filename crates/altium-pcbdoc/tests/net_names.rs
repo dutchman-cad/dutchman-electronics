@@ -56,7 +56,10 @@ fn check(name: &str) -> Result<(), Box<dyn std::error::Error>> {
             ("track", &[Some("SIG")]),
             ("region", &[Some("SIG")]),
         ],
-        "pour-modes.PcbDoc" => &[("region", &[Some("GND")])],
+        // Known gap: the tracks poured for the hatched and outline-only GND pours have no
+        // net of their own, and we have not yet found how a track names its pour (bytes 5..7
+        // are not `ff ff` on tracks outside pours), so they are read without a net.
+        "pour-modes.PcbDoc" => &[("region", &[Some("GND")]), ("track", &[None])],
         "small-board.PcbDoc" => &[
             ("pad", &[None, Some("GND"), Some("SIG"), Some("N2")]),
             ("track", &[Some("GND"), Some("SIG"), Some("N2")]),
