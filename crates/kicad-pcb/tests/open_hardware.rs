@@ -174,7 +174,12 @@ fn savitar_v2_is_a_four_layer_board_1_6_thick_with_two_outlines_in_one_file() {
     assert!(near(b.thickness.unwrap(), 1.6));
     assert_eq!(all_copper_layers(&o), 4);
     assert!(closed(&b.outline.outer));
-    assert!(b.outline.cutouts.is_empty());
+    assert!(
+        b.outline.cutouts.is_empty(),
+        "cutouts {:?}; notes {:?}",
+        b.outline.cutouts,
+        o.notes
+    );
     assert!(
         o.notes
             .iter()
