@@ -1,4 +1,5 @@
 use board_model::{CopperItem, InputFormat};
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 use eagle_brd::Eagle;
 
 // Expected items below come from each named CC0 .brd XML, independently of the reader.
