@@ -1,4 +1,10 @@
 //! Saved pour modes, checked against tests/boards/README.txt, pour-modes.PcbDoc.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic
+)]
 
 use altium_pcbdoc::Altium;
 use board_model::{CopperItem, InputFormat, ReadOutcome, Segment};
