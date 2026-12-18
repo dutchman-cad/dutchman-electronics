@@ -497,20 +497,20 @@ LAYER {{\nROW=8\nCONTEXT=BOARD\nTYPE=DOCUMENT\nNAME=F.DOC\nPOLARITY=POSITIVE\n}}
     assert!(
         notes
             .iter()
-            .any(|n| n.starts_with("Dropped: ODB++: 1 solder mask record(s) are not read")),
+            .any(|n| n.starts_with("Dropped: ODB++: 1 solder mask record(s) are omitted")),
         "{notes:?}"
     );
     // Paste is read: only the line, which is not an opening, is left out.
     assert!(
         notes
             .iter()
-            .any(|n| n.starts_with("Dropped: ODB++: 1 solder paste record(s) are not read")),
+            .any(|n| n.starts_with("Dropped: ODB++: 1 solder paste record(s) are omitted")),
         "{notes:?}"
     );
     assert!(!notes.iter().any(|n| n.contains("solder paste feature(s)")));
     assert!(!notes
         .iter()
-        .any(|n| n.contains("components are not read yet")));
+        .any(|n| n.contains("components are omitted (not supported yet)")));
     assert!(notes.iter().any(|n| n.contains("declare no feature count")));
     assert!(!notes.iter().any(|n| n.contains("copper feature")));
 }
@@ -709,7 +709,7 @@ fn hostile_copper_is_refused_not_crashed_on() {
     assert!(out.board.copper.is_empty());
     assert!(out.notes.iter().any(|n| n
         .message
-        .contains("3 copper record(s) are not read: numbers")));
+        .contains("3 copper record(s) are omitted: numbers")));
     // Symbols of zero, negative or absurd size mean nothing.
     for name in [
         "r0", "r-5", "r1e9", "rect0x5", "oval5x", "r", "rectx", "oval5",
@@ -827,4 +827,15 @@ P 12 5 2 P 0 8 0.0\nP 15 5 0 P 0 8 0.0\n"
         notes.iter().any(|n| n.contains("1 via drill hit(s)")),
         "{notes:?}"
     );
+}
+
+#[test]
+fn root_search_bounds_duplicate_paths_and_path_bytes() {
+    assert!(find_root_within(["a", "a", "a"], 2).is_err());
+    assert!(find_root_within([MATRIX_PATH, INFO_PATH], 2)
+        .unwrap()
+        .is_some());
+    let long = "x".repeat(MAX_LINE_BYTES + 1);
+    assert!(find_root([long.as_str()]).is_err());
+    assert!(find_root(std::iter::repeat("a")).is_err());
 }

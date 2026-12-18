@@ -1,0 +1,118 @@
+# Layer mapping
+
+We use `read --layer SOURCE=ROLE` to draw source artwork in a different package
+layer for SolidCraft. We first run `dutchman-electronics layers FILE --json`:
+`name` is the source spelling, and `drawn_as` describes the default drawing.
+Names depend on the board; the tables below group names rather than promise a
+fixed list for every file. Counts describe source objects, not output solids.
+
+## Default behavior by format
+
+“Read” means used in the board model; “noted” means unsupported populated
+artwork is omitted with a note. Empty layers can be listed without a drop note.
+“Skipped” below means no drawing, even when other information is read.
+Inner copper is read but its overlay needs `--copper all` (default: outer).
+A `left-out` listing alone does not mean all information on that layer is lost.
+
+| Format | Listed source names | Plain read |
+|---|---|---|
+| KiCad | `F.Cu`, `In1.Cu`, …, `B.Cu` | Read copper in stack order. |
+| KiCad | `F.SilkS`, `B.SilkS`; `F.Mask`, `B.Mask`; `Edge.Cuts` | Read silkscreen, mask openings, and outline. |
+| KiCad | `F.Paste`, `B.Paste` | Read paste openings; listing says `left-out`. |
+| KiCad | `F.CrtYd`, `B.CrtYd`, `F.Fab`, `B.Fab`, `F.Adhes`, `B.Adhes`, `Dwgs.User`, `Cmts.User`, `Eco1.User`, `Eco2.User`, `Margin`, `User.N` | Noted artwork, skipped drawing unless mapped. Whole layer table is listed, including custom user names. Courtyard information can also support component bodies. |
+| Altium | `Top Layer`, `Mid-Layer N`, internal plane names, `Bottom Layer`, `Multi-Layer` | Read copper; Multi-Layer spans copper. Names come from the board's stack. |
+| Altium | `Top Overlay`, `Bottom Overlay`; `Top Solder`, `Bottom Solder` | Read silkscreen and mask openings. |
+| Altium | `Top Paste`, `Bottom Paste` | Read paste openings, despite `left-out` in the listing. |
+| Altium | `Mechanical N`, typed names such as `Top Courtyard`, `Bottom Courtyard`, `Top 3D Body`; `Keep-Out Layer`, other occupied layers | Mechanical artwork is noted and skipped unless mapped; outline and 3D bodies are read separately. Typed mechanical layers retain purpose and pair information. Enabled or typed mechanical layers, stack layers, Multi-Layer, and other occupied layers are listed. A project lists its selected board. |
+| Gerber | Artwork file names, for example `k10-all-features-F_Cu.gtl`, `k10-all-features-B_Cu.gbl`, `k10-all-features-Edge_Cuts.gm1` | Read copper, mask, legend, and profile according to attributes, job file, or file name. |
+| Gerber | Paste and component file names | Read paste openings and component placement; listing says `left-out`. |
+| Gerber | `k10-all-features-F_Fab.gbr`, `k10-all-features-B_Fab.gbr`, other unclassified artwork | Noted and skipped unless mapped. |
+| Gerber | Drill file names with unknown plating | Listed for mapping; read as plated or unplated from the name, otherwise unplated with a warning. Classified drills are read separately and need not appear in the listing. |
+| tscircuit | `top`, `bottom`, inner copper names in the selected board's stack; `outline`; `silkscreen-top`, `silkscreen-bottom`; `mask-top`, `mask-bottom` | Read used copper, outline, silkscreen, and mask openings. Only used layers are listed; unsupported element types receive notes. |
+| Eagle XML | Names from the XML layer table: conventionally `Top`, `Bottom`, inner copper names, `Dimension`, `tPlace`, `bPlace`, `tNames`, `bNames`, `tValues`, `bValues`, `tStop`, `bStop` | Read stacked copper, outline (20), silkscreen (21, 22, 25–28), and mask (29, 30). Role follows layer number rather than spelling. |
+| Eagle XML | Other declared names, including `tCream`, `bCream`, `tDocu`, `bDocu` | Listing says `left-out`; paste openings are read separately, while unsupported drawing receives notes. |
+| IPC-2581 | XML layer names, including `F.Cu`, `In1.Cu`, `In2.Cu`, `B.Cu`, silk, mask, and drill layers | Read by declared function and side: copper, silk, mask, outline, and drills. Other functions list as `left-out`; unsupported features are noted. Paste openings and stack information are read separately. |
+| ODB++ | Matrix layer names, including signal, drill, solder mask, silkscreen, and `EDGE.CUTS` document layers | Read by matrix type and side; `EDGE.CUTS` supplies outline. Unknown mask side is noted and skipped. |
+| ODB++ | Paste, component, dielectric, and other matrix names | Listing says `left-out`. Read paste openings, parts, and dielectric thickness separately; other features are counted and noted rather than drawn. |
+
+We derive these groups from the readers' layer-listing code and the existing
+CC0 fixtures: Altium's shared boards README, KiCad's `k10-feature-sweep`,
+Gerber's `kicad-all-features-plain`, tscircuit's `feature-sweep`, and the
+IPC-2581 and ODB++ test exports. Eagle names are declarations, not a required
+vocabulary; its layer-number rules are in `crates/eagle-brd/src/layers.rs`.
+
+## Choosing a destination
+
+We accept `silkscreen-top`, `silkscreen-bottom`, `mask-top`, `mask-bottom`,
+`paste-top`, `paste-bottom`, `copper-N`, and `copper-NAME`. Copper numbers start
+at 1 at the top. `none`, `left-out`, and `mechanical` omit artwork; Gerber drills
+also accept `plated-holes` and `unplated-holes`. Mask artwork becomes openings.
+Mapping artwork to copper adds no net, plating, or automatic mask opening.
+
+We can instead pass `--layer-map FILE`, a UTF-8 file containing one
+`SOURCE = ROLE` per line. Blank lines and whole-line `#` comments are allowed.
+For example, a file containing `Mechanical 1 = silkscreen-top` replaces the
+inline option in the second example. Limits are 64 KiB and 1024 entries.
+Options and file entries apply in order; the last entry for a source wins.
+Exact names are case-sensitive; KiCad also accepts unique custom layer names.
+`purpose:CourtyardTop` selects layers by purpose and side; purpose matching is
+case-insensitive. Exact-name mappings override purpose mappings. Unknown names
+or copper targets are errors; an unmatched purpose produces a note.
+
+## Three worked examples
+
+We run these from the repository root against existing CC0 boards. Each command
+writes `manifest.json` in its output directory. The excerpts show exact changed
+manifest fields, not a complete JSON object: the mapping adds the quoted note
+and changes top silkscreen `areas` relative to a read without `--layer`.
+We retain the other layers and the board's physical outline and drills.
+The command regression test checks the excerpts and the geometry change.
+
+### KiCad courtyard
+
+```sh
+dutchman-electronics read crates/kicad-pcb/tests/boards/k10-feature-sweep.kicad_pcb --out .lane/layer-mapping-kicad --json --layer F.CrtYd=silkscreen-top
+```
+
+```json
+"message": "F.CrtYd drawn as top silkscreen (mapping)"
+"kind": "silkscreen"
+"side": "top"
+```
+
+We draw the front courtyard as ink rather than leaving its artwork out.
+The fixture's README records the courtyard; the back courtyard keeps its default.
+
+### Altium mechanical artwork
+
+```sh
+dutchman-electronics read crates/altium-pcbdoc/tests/boards/mechanical-layers.PcbDoc --out .lane/layer-mapping-altium --json --layer "Mechanical 1=silkscreen-top"
+```
+
+```json
+"message": "Mechanical 1 drawn as top silkscreen (mapping)"
+"kind": "silkscreen"
+"side": "top"
+```
+
+We draw the line and two arcs on Mechanical 1. Their known dimensions are in
+the shared Altium boards README under “Scripted boards: objects on mechanical
+layers.” Mechanical 2 and Mechanical 13 keep their default behavior.
+
+### Gerber fabrication artwork
+
+```sh
+dutchman-electronics read crates/gerber/tests/boards/kicad-all-features-plain/k10-all-features-F_Cu.gtl --out .lane/layer-mapping-gerber --json --layer k10-all-features-F_Silkscreen.gto=none --layer k10-all-features-F_Fab.gbr=silkscreen-top
+```
+
+```json
+"message": "k10-all-features-F_Fab.gbr drawn as silkscreen-top (mapping)"
+"kind": "silkscreen"
+"side": "top"
+```
+
+We draw the front fabrication drawing as the top ink. Two Gerber files cannot share
+one role, so we first leave out the legend file that already holds it. This plain export has no
+job file or X2 artwork attributes: file names supply the default roles. Its
+README points to the original export's known dimensions. We enter the set by
+its copper file so the outline and other files remain available.
