@@ -1,4 +1,11 @@
 //! Keep the reader comparison synchronized with the individual support pages.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
