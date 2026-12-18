@@ -76,7 +76,7 @@ is exported from KiCad's graphical export instead. Only the k10 boards with nets
 
 | Board | Why |
 |---|---|
-| `k10-all-features` | 13 named nets, 8 vias, through-hole and SMD pads: covers all of 317 and 327, and several parts for the part-and-pin check. Its Gerber sets already exist in `crates/gerber/tests/boards` (`kicad-all-features`, `-plain`, `-separate-drills`) |
+| `k10-all-features` | 13 named nets, 8 vias, and both through-hole and SMD pads: covers all of 317 and 327, and several parts for the part-and-pin check. Its Gerber sets already exist in `crates/gerber/tests/boards` (`kicad-all-features`, `-plain`, `-separate-drills`) |
 | `k10-via-fill` | 9 nets and 5 vias with different protection: vias carrying nets with no pads, the pure via case |
 | A new small board (to make) | One net renamed, one pad moved by a known amount, one via added, so each field's column is found by comparison |
 
