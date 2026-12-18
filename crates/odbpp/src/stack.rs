@@ -174,7 +174,7 @@ fn measured_stack(rows: &[&MatrixLayer], thick: &[f64], other: usize) -> Built {
             Severity::Dropped,
             format!(
                 "ODB++: {other} stack attribute(s) (dielectric constant, loss tangent, material, \
-                 copper weight) are not read"
+                 copper weight) are omitted"
             ),
         ));
     }
