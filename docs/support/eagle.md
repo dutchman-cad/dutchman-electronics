@@ -5,8 +5,8 @@ We read UTF-8 Eagle XML boards (versions 6–9), not binary pre-6 boards.
 ## Versions
 
 We accept any `version` on the `eagle` element whose major number is 6, 7, 8, or 9;
-anything else is refused by name: binary boards from before 6, version 10 and later, and a
-missing or unreadable version. Boards saved before 9.7 have their via rings raised to the design-rule
+anything else is refused by name. That covers binary boards from before 6, boards from
+version 10 on, and boards whose version is missing or unreadable. Boards saved before 9.7 have their via rings raised to the design-rule
 ring; from 9.7 on, saved diameters are kept.
 
 | Version | Test board | Checked |
