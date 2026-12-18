@@ -5,7 +5,13 @@
     feature = "odbpp",
     feature = "ipc2581"
 ))]
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use board_model::{Board, Contour, InputFormat, Point, ReadError, Segment};
 use std::path::{Path, PathBuf};
