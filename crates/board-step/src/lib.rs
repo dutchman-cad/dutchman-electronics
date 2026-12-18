@@ -1678,7 +1678,7 @@ fn check_text(value: &str) -> Result<(), StepError> {
     Ok(())
 }
 
-/// A STEP string: printable ASCII kept, quotes doubled, anything else replaced.
+/// A STEP string: printable ASCII, doubled quotes and backslashes, and Unicode escapes.
 fn text(s: &str) -> String {
     let mut out = String::from("'");
     for c in s.chars() {
@@ -1686,7 +1686,14 @@ fn text(s: &str) -> String {
             '\'' => out.push_str("''"),
             '\\' => out.push_str("\\\\"),
             ' '..='~' => out.push(c),
-            _ => out.push('_'),
+            _ => {
+                // Part 21 extended strings carry Unicode scalar values as hexadecimal.
+                if u32::from(c) <= 0xFFFF {
+                    let _ = write!(out, "\\X2\\{:04X}\\X0\\", u32::from(c));
+                } else {
+                    let _ = write!(out, "\\X4\\{:08X}\\X0\\", u32::from(c));
+                }
+            }
         }
     }
     out.push('\'');
