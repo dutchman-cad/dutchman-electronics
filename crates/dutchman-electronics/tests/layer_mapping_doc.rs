@@ -6,14 +6,14 @@ use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
 
-fn read(root: &Path, source: &str, out: &str, mapping: Option<&str>) -> Value {
+fn read(root: &Path, source: &str, out: &str, mappings: &[&str]) -> Value {
     let mut command = Command::new(env!("CARGO_BIN_EXE_dutchman-electronics"));
     command
         .current_dir(root)
         .env("DUTCHMAN_ELECTRONICS_KICAD", "none")
         .env("DUTCHMAN_NO_DOWNLOADS", "1")
         .args(["read", source, "--out", out, "--json"]);
-    if let Some(mapping) = mapping {
+    for mapping in mappings {
         command.args(["--layer", mapping]);
     }
     let output = command.output().unwrap();
@@ -50,34 +50,46 @@ fn documented_layer_mapping_commands_change_manifest_artwork() {
         (
             "kicad",
             "crates/kicad-pcb/tests/boards/k10-feature-sweep.kicad_pcb",
-            "F.CrtYd=silkscreen-top",
+            &["F.CrtYd=silkscreen-top"][..],
             "F.CrtYd drawn as top silkscreen (mapping)",
         ),
         (
             "altium",
             "crates/altium-pcbdoc/tests/boards/mechanical-layers.PcbDoc",
-            "Mechanical 1=silkscreen-top",
+            &["Mechanical 1=silkscreen-top"][..],
             "Mechanical 1 drawn as top silkscreen (mapping)",
         ),
         (
             "gerber",
             "crates/gerber/tests/boards/kicad-all-features-plain/k10-all-features-F_Cu.gtl",
-            "k10-all-features-F_Fab.gbr=silkscreen-top",
+            // Two files cannot share one role, so the legend file is left out first.
+            &[
+                "k10-all-features-F_Silkscreen.gto=none",
+                "k10-all-features-F_Fab.gbr=silkscreen-top",
+            ][..],
             "k10-all-features-F_Fab.gbr drawn as silkscreen-top (mapping)",
         ),
     ] {
         let out = format!(".lane/layer-mapping-{name}");
-        let quoted = if mapping.contains(' ') {
-            format!("\"{mapping}\"")
-        } else {
-            mapping.into()
-        };
-        assert!(doc.contains(&format!(
-            "dutchman-electronics read {source} --out {out} --json --layer {quoted}"
-        )));
+        let options: String = mapping
+            .iter()
+            .map(|mapping| {
+                if mapping.contains(' ') {
+                    format!(" --layer \"{mapping}\"")
+                } else {
+                    format!(" --layer {mapping}")
+                }
+            })
+            .collect();
+        assert!(
+            doc.contains(&format!(
+                "dutchman-electronics read {source} --out {out} --json{options}"
+            )),
+            "{name}: the documented command differs"
+        );
         assert!(doc.contains(&format!("\"message\": \"{message}\"")));
-        let baseline = read(&root, source, &format!("{out}-plain"), None);
-        let mapped = read(&root, source, &out, Some(mapping));
+        let baseline = read(&root, source, &format!("{out}-plain"), &[]);
+        let mapped = read(&root, source, &out, mapping);
         assert!(mapped["notes"]
             .as_array()
             .unwrap()

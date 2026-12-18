@@ -102,7 +102,7 @@ layers.” Mechanical 2 and Mechanical 13 keep their default behavior.
 ### Gerber fabrication artwork
 
 ```sh
-dutchman-electronics read crates/gerber/tests/boards/kicad-all-features-plain/k10-all-features-F_Cu.gtl --out .lane/layer-mapping-gerber --json --layer k10-all-features-F_Fab.gbr=silkscreen-top
+dutchman-electronics read crates/gerber/tests/boards/kicad-all-features-plain/k10-all-features-F_Cu.gtl --out .lane/layer-mapping-gerber --json --layer k10-all-features-F_Silkscreen.gto=none --layer k10-all-features-F_Fab.gbr=silkscreen-top
 ```
 
 ```json
@@ -111,7 +111,8 @@ dutchman-electronics read crates/gerber/tests/boards/kicad-all-features-plain/k1
 "side": "top"
 ```
 
-We add the front fabrication drawing to the top ink. This plain export has no
+We draw the front fabrication drawing as the top ink. Two Gerber files cannot share
+one role, so we first leave out the legend file that already holds it. This plain export has no
 job file or X2 artwork attributes: file names supply the default roles. Its
 README points to the original export's known dimensions. We enter the set by
 its copper file so the outline and other files remain available.
