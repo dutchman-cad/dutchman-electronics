@@ -8,7 +8,7 @@ We have Altium Designer 26.12.2 STEP exports of 20 original CC0 boards (see the 
 
 | Feature | Status | What we read, and how close it is |
 |---|---|---|
-| Copper net names | Read | Tracks, arcs, pads, polygon pads, and vias keep already resolved net names. Unknown indices remain unspecified and receive a note. |
+| Copper net names | Read exactly | Tracks, arcs, pads, polygon pads, and vias keep already resolved net names. Unknown indices remain unspecified and receive a note. See the [net regressions](../../crates/altium-pcbdoc/tests/copper.rs). |
 | Board outline, arcs, thickness, and cutouts | Read exactly | We retain saved lines and arcs. [Outline tests][outline] check the known dimensions within 0.001 mm. No measured bound now: the [STEP comparison][comparison] was withdrawn. |
 | Drilled holes, slots, and square pad holes | Read exactly | We retain each hole's shape, rotation, and plating flag. [Hole tests][holes] check the known values within 0.001 mm. We keep the square pad hole on `all-features` even though Altium's export omits it; we do not erase an input hole to match that export. |
 | Tracks, arcs, pads, fills, and copper regions | Read exactly | We read the saved geometry checked in the [copper tests][copper]. This describes the neutral board values, not exact overlay rendering. The Altium STEP exports hold no copper. |
@@ -57,3 +57,92 @@ We have Altium Designer 26.12.2 STEP exports of 20 original CC0 boards (see the 
 
 We count each via on every copper layer of its resolved span, including through,
 blind, and buried vias. We also count a via on Multi-Layer when stored there.
+
+## Record-kind and field-loss audit
+
+We scope this inventory to the original CC0 boards under
+`crates/altium-pcbdoc/tests/boards`, their README numbers, and the reader's
+code and notes. Names are stream names used by the reader; hexadecimal kinds
+are only those its code identifies. We do not infer layouts from stream names.
+“Read in part” includes omitted fields and conditional loss paths; it does not
+mean every fixture triggers every note. Code paths below are in
+[the reader source](../../crates/altium-pcbdoc/src/lib.rs) and its sibling modules.
+
+| Record kind or stream family | Status | Reader code path | Retained content and dropped or noted fields |
+|---|---|---|---|
+| Board6 | Read in part | board::read, appearance::read, copper::CopperLayers | Outline, stack, layer roles, and appearance. Missing stacks, unusable arcs, and unreadable appearance receive notes; flex uses one stack. |
+| Tracks6 (0x04) | Read in part | copper::tracks, Skipped::into_notes | Coordinates, width, net, and ownership. Keepouts, unmapped mechanical artwork, and unsupported plane objects are noted; plane boundary lines are redundant with split-plane regions. |
+| Arcs6 (0x01) | Read in part | copper::arcs, Skipped::into_notes | Center, radius, angles, width, and net. The same layer/keepout limits as tracks apply; unusable angles are dropped. |
+| Pads6 (0x02) | Read in part | copper::pads, OwnMasks::into_note | Shape, dimensions, rotation, net, ownership, holes, plating, tenting, and mask overrides. Own middle geometry uses the top geometry with a note; unsupported bottom shapes use the top shape. Unknown shapes use rectangles, and unreadable slots use round holes, with warnings. Paste expansion and paste-off flags are noted but not drawn. |
+| Vias6 (0x03) | Read in part | copper::vias | Position, diameter, drill, span, net, and tenting. Unresolved nets and unsupported spans or layer-dependent sizes receive notes. |
+| Fills6 (0x06) | Read in part | copper::fills, Skipped::into_notes | Rotated rectangles on copper, overlay, and solder layers. Unsupported layers, keepouts, invalid angles, and artwork net loss receive notes. |
+| Regions6 (0x0b) | Read in part | board::regions, copper::regions | Cutouts, custom-pad contours, and KIND 0 copper, overlay areas, and mask openings, with holes and recovered arcs. Other KIND/layer combinations and keepouts are dropped with notes; paste stencil areas are noted as omitted. Broken net/polygon references are noted. |
+| Polygons6 | Read in part | planes::read, copper::regions | Saved poured copper comes from regions; plane polygons produce clearances and reliefs. Pour settings are not retained, with an Info note. Unsupported plane rules, connections, and outlines receive notes. |
+| Components6 | Read in part | components::read | Designator, footprint, side, position, rotation, and comment. Unreadable placements are dropped; missing designator text leaves a blank designator with a note. |
+| ComponentBodies6 (0x0c) | Read in part | models::attach, models::unpack | Extrusions, cylinders (including tilted cylinders), spheres, and model references. Unknown model types, unreadable bodies, missing assets, unsupported formats, and unsupported placement/color cases receive notes. |
+| ShapeBasedRegions6; ShapeBasedComponentBodies6 | Read in part | shape_based::compare, board::read, models::attach | Recover circular edges from copies of regions and bodies. A mismatching copy receives a warning and only the plain stream is read. |
+| Texts6 (0x05); WideStrings6 | Read in part | texts::read, components::wide_strings | Text, frames, size, position, rotation, mirror, and fonts. Unsupported layers and unreadable texts are dropped. Unsupported inverted boxes become plain letters with warnings; unknown stroke fonts use Default with a note. An unknown record type stops the stream with a note. |
+| EmbeddedFonts6 | Read in part | fonts::read | Used embedded fonts. Missing, unusable, or unembedded fonts and count mismatches receive notes; unused embedded fonts are not handed over. |
+| Models; ModelsNoEmbed | Read in part | models::attach, models::unpack | Model metadata, linked names, and numbered embedded asset streams. Missing or unusable assets and unaccepted non-STEP content receive notes. |
+| Nets6 | Read in part | Altium::read_mapped, components::text_records | NAME resolves copper net indices. Other net properties are not retained; no per-field loss note is emitted here. |
+| Rules6 | Read in part | mask::expansion, planes::rules | Board-wide mask expansion and supported plane rules. Narrower mask scopes and unsupported plane scopes receive notes. Other rule kinds are not retained; no general rule-loss note is emitted. |
+| BoardRegions | Read in part | flex::read, flex::note | Regions, stacks, and bend descriptions are reported as degraded: the board remains flat and uses one stack. |
+| Dimensions6 | Noted as dropped | NOT_READ_YET in lib.rs | A nonempty Data stream gets a Dropped note. Our fixtures have only empty Data streams, so no dimension layout or rendering is established. |
+
+We also find the following container families. None has an object decoder in
+`Altium::read_mapped`; `list_streams` lists them, but reading a board emits no
+family-specific loss note. “Unread, unnoted” records this gap explicitly rather
+than claiming these streams are noted as dropped. We have not decoded their
+fields or established that they contain additional geometry.
+
+| Stream family | Status | Reader code path | Dropped fields or scope |
+|---|---|---|---|
+| Advanced Placer Options6 | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| Classes6 | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| Connections6 | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| ConstraintManager | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| Coordinates6 | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| CustomShapes | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| Design Rule Checker Options6 | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| DifferentialPairs6 | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| DrillManager | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| EmbeddedBoards6 | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| Embeddeds6 | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| ExtendedPrimitiveInformation | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| FileHeader | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| FileHeaderSix | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| FileVersionInfo | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| FromTos6 | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| LayerKindMapping | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| LettersGeometry | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| PadViaCacheLibraryLinksSection | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| PadViaLibrary | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| PadViaLibraryCache | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| PadViaLibraryLinks | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| Pin Swap Options6 | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| PinPairsSection | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| PrimitiveGuids | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| PrimitiveParameters | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| SignalClasses | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| SmartUnions | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| TMaxWidthArcViolation | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| TMaxWidthTrackViolation | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| TMinWidthStubTrackViolation | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| TRoutingViaStyleViolation | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| TSilkToSilkClearanceViolation | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| Texts | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| Textures | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| UnionNames | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| UniqueIDPrimitiveInformation | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+| WaivedViolations | Unread, unnoted | list_streams only | Contents are not interpreted; no field layout established in this audit. |
+
+Headers and empty Data streams do not establish a populated record kind. Except
+for the embedded-font count check, headers are container bookkeeping rather than
+object inputs. Numbered streams under Models are assets handled by models::unpack.
+
+Every geometric record kind populated on these boards has a reader path, including
+extruded, cylinder, and sphere bodies (`body-two-extruded`, `body-cylinder`, and
+`body-sphere`). Dimensions have no populated fixture. We therefore stop at this
+table: we add no geometric decoder. This does not remove the partial-field,
+keepout, paste, mechanical-layer, or flex limitations above. Existing geometry
+tests linked above retain their 0.001 mm checks.

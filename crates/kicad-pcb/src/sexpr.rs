@@ -9,6 +9,8 @@ pub const MAX_DEPTH: usize = 64;
 /// The most nodes (atoms, strings and lists) a file may have: about 100 bytes each once parsed,
 /// so a few hundred megabytes at most. A filled zone point is four nodes.
 pub const MAX_NODES: usize = 4_000_000;
+/// Maximum bytes in one atom, quoted string, or embedded-data token.
+const MAX_TOKEN_BYTES: usize = 64 << 20;
 
 /// One element of the text.
 #[derive(Clone, Debug, PartialEq)]
@@ -145,6 +147,18 @@ fn is_space(c: char) -> bool {
 
 /// Parses a whole file: one top-level list.
 pub fn parse(text: &str) -> Result<Node, String> {
+    parse_limited(text, MAX_TOKEN_BYTES)
+}
+
+fn push_token(out: &mut String, value: char, limit: usize) -> Result<(), String> {
+    if value.len_utf8() > limit.saturating_sub(out.len()) {
+        return Err("s-expression token byte limit exceeded".into());
+    }
+    out.push(value);
+    Ok(())
+}
+
+fn parse_limited(text: &str, max_token_bytes: usize) -> Result<Node, String> {
     let mut stack: Vec<Vec<Node>> = Vec::new();
     let mut done: Option<Node> = None;
     let mut nodes = 0usize;
@@ -179,13 +193,13 @@ pub fn parse(text: &str) -> Result<Node, String> {
                         None => return Err("a string is never closed".into()),
                         Some('"') => break,
                         Some('\\') => match chars.next() {
-                            Some('n') => s.push('\n'),
-                            Some('t') => s.push('\t'),
-                            Some('r') => s.push('\r'),
-                            Some(other) => s.push(other),
+                            Some('n') => push_token(&mut s, '\n', max_token_bytes)?,
+                            Some('t') => push_token(&mut s, '\t', max_token_bytes)?,
+                            Some('r') => push_token(&mut s, '\r', max_token_bytes)?,
+                            Some(other) => push_token(&mut s, other, max_token_bytes)?,
                             None => return Err("a string is never closed".into()),
                         },
-                        Some(other) => s.push(other),
+                        Some(other) => push_token(&mut s, other, max_token_bytes)?,
                     }
                 }
                 Node::Str(s)
@@ -197,19 +211,19 @@ pub fn parse(text: &str) -> Result<Node, String> {
                     match chars.next() {
                         None => return Err("a | string is never closed".into()),
                         Some('|') => break,
-                        Some(other) => s.push(other),
+                        Some(other) => push_token(&mut s, other, max_token_bytes)?,
                     }
                 }
                 Node::Str(s)
             }
             first => {
                 let mut s = String::new();
-                s.push(first);
+                push_token(&mut s, first, max_token_bytes)?;
                 while let Some(&next) = chars.peek() {
                     if is_space(next) || next == '(' || next == ')' || next == '"' {
                         break;
                     }
-                    s.push(next);
+                    push_token(&mut s, next, max_token_bytes)?;
                     chars.next();
                 }
                 Node::Atom(s)
@@ -235,6 +249,27 @@ pub fn parse(text: &str) -> Result<Node, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_tokens_are_refused_before_tree_construction() {
+        for input in [
+            "(abcd)",
+            "(\"abcd\")",
+            "(|abcd|)",
+            "(\"éé\")",
+            "(😀)",
+            "(|😀|)",
+            r#"("\n\n\n\n")"#,
+            r#"("\😀")"#,
+        ] {
+            assert!(parse_limited(input, 3)
+                .unwrap_err()
+                .contains("token byte limit"));
+        }
+        assert!(parse_limited("(abc)", 3).is_ok());
+        assert!(parse_limited("(\"abc\")", 3).is_ok());
+        assert!(parse_limited("(|abc|)", 3).is_ok());
+    }
 
     #[test]
     fn parses_atoms_strings_and_lists() {

@@ -220,7 +220,7 @@ fn agrees(set: &str, entry: &str) {
                 seen += 1;
             }
             DrawnAs::LeftOut if l.kind.is_none() => {
-                assert!(layer.is_none(), "{} is left out but read", l.name);
+                assert!(layer.is_none(), "{} is omitted but read", l.name);
             }
             _ => {}
         }
@@ -284,7 +284,7 @@ fn a_dropped_layer_leaves_its_geometry_out_and_a_note() {
         Severity::Info,
         &format!("{B_SILK} drawn as none (mapping)")
     ));
-    assert!(has_note(&out, Severity::Info, "not read (other"));
+    assert!(has_note(&out, Severity::Info, "omitted (other"));
 
     let out = mapped(&format!("{EDGE}=none"));
     assert_eq!(layer_of(&out, EDGE), None);
