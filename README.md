@@ -559,3 +559,6 @@ Gerber exports do not supply protection in our reference board.
 
 We assume 0.025 mm plating for open barrels. KiCad 10 uses a fixed 0.020 mm
 plating thickness that it never saves; we keep our 0.025 mm assumption.
+
+We list every package field, its type, its units, and its meaning in the
+[manifest field reference](docs/manifest.md).
