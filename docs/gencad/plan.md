@@ -25,7 +25,7 @@ Text lines; the first token of a line is a keyword. Sections open with `$NAME` a
 | `$TRACKS` | `TRACK name width` | 3 |
 | `$ROUTES` | `ROUTE signal`, `TRACK name`, `LAYER`, then `LINE`/`ARC` segments, and `VIA padstack x y layer drill name` | 3, 4 |
 
-Field meanings beyond the names (the order and the sign of rotations, the meaning of the `PIN` side and flip fields, what `ARC` ends and center mean) are **to confirm** from paired exports. Sections the files do not show (for example mechanical layers, test pins, or layer definitions) are not planned; if a file has one, the reader adds a `Note` and skips it.
+Field meanings beyond the names (the order and the sign of rotations, the meaning of the `PIN` side and flip fields, and what an `ARC`'s ends and center mean) are **to confirm** from paired exports. Sections the files do not show (for example mechanical layers, test pins, or layer definitions) are not planned; if a file has one, the reader adds a `Note` and skips it.
 
 ## Units
 
@@ -45,7 +45,7 @@ One step per pull request, each tested against a paired KiCad and GenCAD export 
 0. **Crate, header, sections.** Tokenize lines, find sections, check bounds, read the header and units, `Note` unknown sections. Test: header and section list of one export.
 1. **Outline.** `$BOARD` lines and arcs into a closed board outline; an empty `$BOARD` gives a `Note` and no outline. Test: `k10-outline-shapes`.
 2. **Pads and padstacks.** Shapes, sizes, drills, and per-layer entries. Test: `k10-pad-shapes`, `k10-oval-drills`, `k10-padstack`.
-3. **Tracks and vias.** Track widths, route segments and arcs per layer, vias with drill. Test: `k10-one-track-arc-via`.
+3. **Tracks and vias.** Track widths, route segments, and arcs per layer; vias with drill. Test: `k10-one-track-arc-via`.
 4. **Parts.** Devices, shapes, placement, rotation, bottom side, pin to padstack mapping. Test: `k10-one-resistor`, `k10-one-bottom-resistor`, `k10-pad-shapes-turned`.
 5. **Nets.** `$SIGNALS` nodes to pad nets, and route signals to track nets. Test: nets of `k10-one-track-arc-via`.
 6. **Real files.** Run the two published files in [sources.md](sources.md) (downloaded, never committed) and fix what other writers do differently; every skipped item is a `Note`.

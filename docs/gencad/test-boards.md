@@ -8,17 +8,17 @@ All are in `crates/kicad-pcb/tests/boards/`. Each README.txt has the numbers to 
 
 | Board | Used for roadmap step |
 |---|---|
-| `k10-outline-shapes.kicad_pcb` | 1, outline lines and arcs |
-| `k10-empty-outline.kicad_pcb` | 1, empty `$BOARD` |
-| `k10-pad-shapes.kicad_pcb` | 2, pad shapes |
-| `k10-pad-shapes-turned.kicad_pcb` | 2 and 4, rotated pads and rotation direction |
-| `k10-oval-drills.kicad_pcb` | 2, drills |
-| `k10-padstack.kicad_pcb` | 2, padstack layers |
-| `k10-one-track-arc-via.kicad_pcb` | 3 and 5, tracks, arcs, via, net |
-| `k10-one-thru-hole-pads.kicad_pcb` | 4, through-hole parts |
-| `k10-one-resistor.kicad_pcb` | 4, one placed part |
-| `k10-one-bottom-resistor.kicad_pcb` | 4, bottom side and mirror |
-| `k10-four-layer.kicad_pcb` | 2 and 3, inner layers |
+| `k10-outline-shapes.kicad_pcb` | 1: outline lines and arcs |
+| `k10-empty-outline.kicad_pcb` | 1: empty `$BOARD` |
+| `k10-pad-shapes.kicad_pcb` | 2: pad shapes |
+| `k10-pad-shapes-turned.kicad_pcb` | 2 and 4: rotated pads and rotation direction |
+| `k10-oval-drills.kicad_pcb` | 2: drills |
+| `k10-padstack.kicad_pcb` | 2: padstack layers |
+| `k10-one-track-arc-via.kicad_pcb` | 3 and 5: tracks, arcs, via, net |
+| `k10-one-thru-hole-pads.kicad_pcb` | 4: through-hole parts |
+| `k10-one-resistor.kicad_pcb` | 4: one placed part |
+| `k10-one-bottom-resistor.kicad_pcb` | 4: bottom side and mirror |
+| `k10-four-layer.kicad_pcb` | 2 and 3: inner layers |
 
 Two extra boards, to learn the unknowns in [plan.md](plan.md) by changing one thing: `k10-one-resistor` with the part moved to a negative coordinate, and the same board at a non-zero rotation. A later lane makes them from the board script, with their own README.txt and the CC0 line.
 
