@@ -746,11 +746,11 @@ fn unsupported_shape_is_counted() {
     assert!(out
         .notes
         .iter()
-        .any(|n| n.message == "2 unsupported pad shape (RECT_1) not read"));
+        .any(|n| n.message == "2 unsupported pad shape (RECT_1) omitted"));
     assert!(out
         .notes
         .iter()
-        .any(|n| n.message == "2 unsupported mask opening shape (RECT_1) not read"));
+        .any(|n| n.message == "2 unsupported mask opening shape (RECT_1) omitted"));
 }
 
 #[test]
@@ -769,13 +769,24 @@ fn mask_and_paste_pads_count_with_their_layer() {
     let f5 = Ipc2581
         .read(include_bytes!("boards/k10-one-resistor.xml"))
         .unwrap();
+    // Paste pads are read as filled areas now, so they are no longer counted as unread.
     assert!(
-        f5.notes
+        !f5.notes
             .iter()
             .any(|n| n.message.starts_with("2 paste features")),
         "{:?}",
         f5.notes
     );
+    let paste = f5
+        .board
+        .graphics
+        .iter()
+        .filter(|g| {
+            matches!(g, board_model::Graphic::Area { layer, .. }
+                if f5.board.layers[*layer].kind == board_model::LayerKind::Paste)
+        })
+        .count();
+    assert_eq!(paste, 2);
 }
 
 #[test]
@@ -1174,11 +1185,18 @@ fn mask_expansion_is_measured_from_the_drawn_openings() {
 }
 
 #[test]
-fn via_protection_is_unknown_in_export() {
-    let board = Ipc2581
+fn via_protection_known_numbers() {
+    let out = Ipc2581
         .read(include_bytes!("boards/k10-via-fill.xml"))
-        .unwrap()
-        .board;
+        .unwrap();
+    assert_eq!(
+        out.notes
+            .iter()
+            .filter(|n| n.message.contains("Via protection values"))
+            .count(),
+        1
+    );
+    let board = out.board;
     let vias: Vec<_> = board
         .copper
         .iter()
@@ -1209,7 +1227,18 @@ fn via_protection_is_unknown_in_export() {
             .find(|(at, ..)| (at.x - x).abs() < 0.001 && (at.y - y).abs() < 0.001)
             .unwrap();
         assert!((**drill - 0.3).abs() < 0.001);
-        assert_eq!(**protection, board_model::ViaProtection::default());
+        // README.txt gives the via list; XML protection layers state only positive values.
+        let mut expected = board_model::ViaProtection::default();
+        if x == 120.0 || x == 130.0 {
+            expected.filled = Some(true);
+        }
+        if x == 130.0 {
+            expected.capped = Some(true);
+        }
+        if x == 110.0 && y == -120.0 {
+            expected.plugged = [Some(true); 2];
+        }
+        assert_eq!(**protection, expected);
     }
 }
 
