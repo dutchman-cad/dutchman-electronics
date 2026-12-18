@@ -53,7 +53,7 @@ pub fn read(root: &crate::sexpr::Node, notes: &mut Vec<Note>) -> Vec<Embedded> {
         if i >= MAX_FILES {
             notes.push(Note {
                 severity: Severity::Dropped,
-                message: format!("embedded file(s) past the first {MAX_FILES} were not read"),
+                message: format!("embedded file(s) past the first {MAX_FILES} were omitted"),
             });
             break;
         }
@@ -64,7 +64,7 @@ pub fn read(root: &crate::sexpr::Node, notes: &mut Vec<Note>) -> Vec<Embedded> {
             _ => {
                 notes.push(Note {
                     severity: Severity::Info,
-                    message: "embedded file(s) that are neither fonts nor 3D models were not read"
+                    message: "embedded file(s) that are neither fonts nor 3D models were omitted"
                         .into(),
                 });
                 continue;
