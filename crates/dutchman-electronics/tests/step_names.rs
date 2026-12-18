@@ -211,7 +211,7 @@ fn cc0_formats_follow_step_naming_rule() -> Result<()> {
 
 #[cfg(feature = "eagle")]
 #[test]
-fn cli_escaped_names_and_duplicate_designators() -> Result<()> {
+fn cli_escaped_names_share_generated_bodies() -> Result<()> {
     // Original inline test board, released under CC0 1.0:
     // https://creativecommons.org/publicdomain/zero/1.0/
     // A 10 x 10 mm rectangle with two equal resistor footprints.
@@ -236,19 +236,18 @@ fn cli_escaped_names_and_duplicate_designators() -> Result<()> {
 <smd name="2" x="0.8" y="0" dx="0.8" dy="0.8" layer="1"/>
 </package></packages></library></libraries><elements>
 <element name="R'é\1" library="L" package="R0603" x="3" y="3"/>
-<element name="R'é\1" library="L" package="R0603" x="7" y="7"/>
+<element name="R'é\2" library="L" package="R0603" x="7" y="7"/>
 </elements></board></drawing></eagle>"#,
     )?;
     let out = dir.join("package");
     let (models, _) = audit(&input, &out)?;
-    // Parts that share a designator cannot be told apart by their pads, so they get
-    // no standard body; their names must still be distinct.
-    assert_eq!(models, 0, "repeated designators get no standard body");
+    assert_eq!(models, 1, "equal generated bodies share a model");
     let manifest: Value = serde_json::from_slice(&std::fs::read(out.join("manifest.json"))?)?;
     assert_eq!(manifest["name"], "R'é");
     let parts = manifest["parts"].as_array().unwrap();
-    for name in ["R'é\\1", "R'é\\1 (2)"] {
-        assert!(parts.iter().any(|part| part["name"] == name), "{name}");
+    for name in ["R'é\\1", "R'é\\2"] {
+        let part = parts.iter().find(|part| part["name"] == name).unwrap();
+        assert_eq!(part["model"], "model-1", "{name}");
     }
     let board = std::fs::read_to_string(out.join("board.step"))?;
     assert!(board.contains("PRODUCT('R''\\X2\\00E9\\X0\\','R''\\X2\\00E9\\X0\\',"));
