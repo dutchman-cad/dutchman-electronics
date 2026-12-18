@@ -623,16 +623,28 @@ fn through_pads_and_saved_fill() {
         .copper
         .iter()
         .find_map(|c| {
-            if let CopperItem::Region { layer, contour, .. } = c {
+            if let CopperItem::Region {
+                layer,
+                contour,
+                holes,
+                ..
+            } = c
+            {
                 assert_eq!(b.layers[*layer].name, "F.Cu");
-                Some(contour)
+                // The via's clearance ring is a hole of the pour.
+                Some(
+                    contour
+                        .segments
+                        .iter()
+                        .chain(holes.iter().flat_map(|h| &h.segments)),
+                )
             } else {
                 None
             }
         })
         .unwrap();
     let mut clearance = 0;
-    for s in &contour.segments {
+    for s in contour {
         if let Segment::Line { from, .. } = s {
             assert!((105.0..=145.0).contains(&from.x));
             assert!((-125.0..=-105.0).contains(&from.y));
@@ -1280,4 +1292,20 @@ fn tracks_pads_and_vias_keep_their_set_net() {
         .copper
         .iter()
         .any(|c| matches!(c, CopperItem::Pad { net: Some(n), .. } if n == "SIG")));
+}
+
+#[test]
+fn curve_steps_in_a_pour_are_kept_straight_and_noted() {
+    let xml = std::str::from_utf8(include_bytes!("boards/k10-one-zone.xml")).unwrap();
+    // Change only one element name in the F.Cu pour's contour; no curve layout is inferred.
+    let at = xml.find(r#"<LayerFeature layerRef="F.Cu">"#).unwrap();
+    let (head, tail) = xml.split_at(at);
+    let xml = format!(
+        "{head}{}",
+        tail.replacen("<PolyStepSegment", "<PolyStepCurve", 1)
+    );
+    let result = Ipc2581.read(xml.as_bytes()).unwrap();
+    assert!(result.notes.iter().any(
+        |n| n.message == "1 curve bulges on pour edges (each kept as a straight edge) omitted"
+    ));
 }
