@@ -113,7 +113,12 @@ fn drills(board: &Board) -> Vec<Drill> {
         .layers
         .iter()
         .enumerate()
-        .filter(|(_, l)| matches!(l.kind, LayerKind::Copper | LayerKind::Plane))
+        // A layer standing for all copper at once (KiCad's `*.Cu`) has neither a face nor a
+        // place in the stack; it is not one of the board's copper layers.
+        .filter(|(_, l)| {
+            matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
+                && (l.side.is_some() || l.position.is_some())
+        })
         .map(|(i, _)| i)
         .collect();
     let through = (0, copper.len() - 1);
