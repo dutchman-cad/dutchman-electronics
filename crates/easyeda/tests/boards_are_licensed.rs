@@ -1,5 +1,12 @@
 //! Every committed board is an openly licensed board by others: the README.txt says so and
 //! names the source, the license text sits beside it, and the file's SHA-256 is recorded.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use std::path::PathBuf;
 

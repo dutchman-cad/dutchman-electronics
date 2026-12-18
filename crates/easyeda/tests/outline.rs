@@ -1,5 +1,12 @@
 //! Board outline and thickness, against numbers from the test boards' own files (see each
 //! board's README.txt for where they come from). Tolerance 0.001 mm.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use board_model::{Contour, InputFormat, Point, ReadError, Segment, Severity};
 use easyeda::EasyEda;
