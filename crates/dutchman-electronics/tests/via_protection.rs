@@ -39,7 +39,11 @@ fn cylinders(step: &str) -> Vec<(f64, f64, f64)> {
             .split(',')
             .map(|number| number.parse().unwrap())
             .collect();
-        result.push((coordinates[0], coordinates[1], radius.parse().unwrap()));
+        result.push((
+            coordinates[0],
+            coordinates[1],
+            radius.parse::<f64>().unwrap(),
+        ));
     }
     result.sort_by(|a, b| {
         a.0.total_cmp(&b.0)
