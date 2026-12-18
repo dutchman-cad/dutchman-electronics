@@ -195,7 +195,9 @@ fn substitute(
 
 fn append(out: &mut String, value: &str, limit: usize) -> Result<(), ReadError> {
     if value.len() > limit.saturating_sub(out.len()) {
-        return Err(ReadError::Invalid("substitution byte limit exceeded".into()));
+        return Err(ReadError::Invalid(
+            "substitution byte limit exceeded".into(),
+        ));
     }
     out.push_str(value);
     Ok(())

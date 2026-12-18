@@ -695,7 +695,12 @@ mod tests {
         });
         assert!(check_areas(&[&area], 8).is_err());
         let oversized = Area::solid(Contour {
-            segments: area.outer.segments.repeat(MAX_BOOLEAN_POINTS / MAX_ARC_PIECES + 1),
+            segments: std::iter::repeat_n(
+                area.outer.segments.clone(),
+                MAX_BOOLEAN_POINTS / MAX_ARC_PIECES + 1,
+            )
+            .flatten()
+            .collect(),
         });
         assert!(render(&[(true, &oversized)]).is_err());
         assert!(subtract(&[oversized], &[]).is_err());
