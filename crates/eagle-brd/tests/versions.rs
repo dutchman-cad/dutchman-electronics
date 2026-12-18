@@ -151,8 +151,8 @@ fn compatibility_block_is_noted() {
         </compatibility></drawing></eagle>";
     let r = Eagle.read(text.as_bytes()).unwrap();
     let said = |what: &str| r.notes.iter().any(|n| n.message.contains(what));
-    assert!(said("1 compatibility elements not read"), "{:?}", r.notes);
-    assert!(said("1 note elements not read"), "{:?}", r.notes);
+    assert!(said("1 compatibility elements omitted"), "{:?}", r.notes);
+    assert!(said("1 note elements omitted"), "{:?}", r.notes);
 }
 
 /// The pinned public boards (fetched, not committed) cover Eagle 6.4 to 9.6.2. Their saved
@@ -189,7 +189,7 @@ fn public_boards_cover_6_to_9() {
             assert!(
                 r.notes
                     .iter()
-                    .any(|n| n.message.contains("compatibility elements not read")),
+                    .any(|n| n.message.contains("compatibility elements omitted")),
                 "{name}: {:?}",
                 r.notes
             );
