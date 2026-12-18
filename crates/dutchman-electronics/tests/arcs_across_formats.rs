@@ -262,6 +262,38 @@ fn outline_track_and_graphic_arcs_agree_with_kicad() {
     }
 }
 
+/// Distance from p to an arc edge: to its circle where p lies within the
+/// sweep, otherwise to the nearer end.
+fn arc_distance(p: Point, s: &Segment) -> Option<f64> {
+    let Segment::Arc {
+        center,
+        radius,
+        start_deg,
+        end_deg,
+        clockwise,
+    } = *s
+    else {
+        return None;
+    };
+    let sweep = s.sweep_deg()?.abs();
+    let from = if clockwise { end_deg } else { start_deg };
+    let angle = (p.y - center.y).atan2(p.x - center.x).to_degrees();
+    let into = (angle - from).rem_euclid(360.0);
+    if into <= sweep + 1e-9 {
+        return Some(((p.x - center.x).hypot(p.y - center.y) - radius).abs());
+    }
+    let end = |deg: f64| Point {
+        x: center.x + radius * deg.to_radians().cos(),
+        y: center.y + radius * deg.to_radians().sin(),
+    };
+    let (a, b) = (end(start_deg), end(end_deg));
+    Some(
+        (p.x - a.x)
+            .hypot(p.y - a.y)
+            .min((p.x - b.x).hypot(p.y - b.y)),
+    )
+}
+
 fn distance(p: Point, a: Point, b: Point) -> f64 {
     let dx = b.x - a.x;
     let dy = b.y - a.y;
@@ -331,7 +363,7 @@ fn gerber_outline_arcs_and_stroke_endpoints_agree_with_kicad() {
                         .flat_map(|c| &c.segments)
                         .filter_map(|s| match *s {
                             Segment::Line { from, to } => Some(distance(p, from, to)),
-                            _ => None,
+                            Segment::Arc { .. } => arc_distance(p, s),
                         })
                         .fold(f64::INFINITY, f64::min);
                     assert!(
