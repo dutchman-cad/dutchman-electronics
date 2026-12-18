@@ -6,6 +6,7 @@
 //! job's units and version, its steps and its layer matrix, and, through a [`Tree`] the caller
 //! provides, the board outline and the physical stack and the copper; everything else is a counted note.
 
+mod attributes;
 mod copper;
 mod drills;
 mod info;
@@ -402,6 +403,7 @@ impl Job {
         // Last, so its layers come after all others.
         notes.extend(paste::read(self, tree, &step, &mut board)?);
         notes.extend(self.not_read(tree, &step, outline_layer.filter(|_| had_edges))?);
+        notes.extend(attributes::read(self, tree, &step)?);
         if self.matrix.steps.len() > 1 {
             notes.push(note(
                 Severity::Warning,
