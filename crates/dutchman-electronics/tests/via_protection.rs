@@ -54,9 +54,7 @@ fn protection(board: &Board) -> Vec<(f64, f64, bool, bool)> {
         .copper
         .iter()
         .filter_map(|item| match item {
-            CopperItem::Via {
-                at, protection, ..
-            } => Some((
+            CopperItem::Via { at, protection, .. } => Some((
                 at.x,
                 at.y,
                 protection.filled == Some(true),
