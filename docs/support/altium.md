@@ -58,6 +58,35 @@ We have Altium Designer 26.12.2 STEP exports of 20 original CC0 boards (see the 
 We count each via on every copper layer of its resolved span, including through,
 blind, and buried vias. We also count a via on Multi-Layer when stored there.
 
+## Neutral-model coverage
+
+We use the [coverage labels](coverage.md) for this compact inventory.
+The descriptions above give the supported cases and limits.
+
+| Neutral-model item | Coverage |
+|---|---|
+| Outline | read |
+| Cutouts | read |
+| Thickness | read |
+| Stack | read |
+| Track | read |
+| TrackArc | read |
+| Via | read |
+| Pad | read |
+| PolygonPad | read |
+| Region | read |
+| Pours | read |
+| Holes | read |
+| Slots | read |
+| Mask | read |
+| Paste | noted |
+| Silkscreen | read |
+| Courtyards | noted |
+| Components | read |
+| Nets | read |
+| Text | read |
+| Dimensions | noted |
+
 ## Record-kind and field-loss audit
 
 We scope this inventory to the original CC0 boards under
@@ -146,32 +175,3 @@ extruded, cylinder, and sphere bodies (`body-two-extruded`, `body-cylinder`, and
 table: we add no geometric decoder. This does not remove the partial-field,
 keepout, paste, mechanical-layer, or flex limitations above. Existing geometry
 tests linked above retain their 0.001 mm checks.
-
-## Neutral-model coverage
-
-We use the [coverage labels](coverage.md) for this compact inventory.
-The descriptions above give the supported cases and limits.
-
-| Neutral-model item | Coverage |
-|---|---|
-| Outline | read |
-| Cutouts | read |
-| Thickness | read |
-| Stack | read |
-| Track | read |
-| TrackArc | read |
-| Via | read |
-| Pad | read |
-| PolygonPad | read |
-| Region | read |
-| Pours | read |
-| Holes | read |
-| Slots | read |
-| Mask | read |
-| Paste | noted |
-| Silkscreen | read |
-| Courtyards | noted |
-| Components | read |
-| Nets | read |
-| Text | read |
-| Dimensions | noted |
