@@ -915,6 +915,19 @@ impl Reader {
                     || k.starts_with("schematic_") => {}
                 _ => self.skip(&format!("{kind} elements (not part of the board model)")),
             }
+            if copper.len() > copper_start {
+                let name = copper_nets.resolve(e, &mut self.notes);
+                for item in copper.iter_mut().skip(copper_start) {
+                    match item {
+                        CopperItem::Track { net, .. }
+                        | CopperItem::TrackArc { net, .. }
+                        | CopperItem::Pad { net, .. }
+                        | CopperItem::PolygonPad { net, .. }
+                        | CopperItem::Via { net, .. }
+                        | CopperItem::Region { net, .. } => *net = name.clone(),
+                    }
+                }
+            }
         }
 
         // Resolve ownership by the pad's source element, in logarithmic lookup time.
@@ -1096,19 +1109,6 @@ impl Reader {
                         color: None,
                         opacity: None,
                     });
-                }
-            }
-            if copper.len() > copper_start {
-                let name = copper_nets.resolve(e, &mut self.notes);
-                for item in copper.iter_mut().skip(copper_start) {
-                    match item {
-                        CopperItem::Track { net, .. }
-                        | CopperItem::TrackArc { net, .. }
-                        | CopperItem::Pad { net, .. }
-                        | CopperItem::PolygonPad { net, .. }
-                        | CopperItem::Via { net, .. }
-                        | CopperItem::Region { net, .. } => *net = name.clone(),
-                    }
                 }
             }
         }
