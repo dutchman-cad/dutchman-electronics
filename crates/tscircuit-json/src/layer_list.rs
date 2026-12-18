@@ -177,6 +177,28 @@ pub(super) fn list(bytes: &[u8], selection: Option<&str>) -> Result<Vec<LayerLis
             },
         );
     }
+    let courtyards = courtyard::read(&elements).0;
+    for c in &courtyards {
+        let mut counts = LayerCounts::default();
+        for segment in &c.contour.segments {
+            match segment {
+                Segment::Line { .. } => counts.lines = counts.lines.saturating_add(1),
+                Segment::Arc { .. } => counts.arcs = counts.arcs.saturating_add(1),
+            }
+        }
+        add(
+            courtyard::name(c.side).into(),
+            DrawnAs::LeftOut,
+            Some(c.side),
+            counts,
+        );
+    }
+    for side in [Side::Top, Side::Bottom] {
+        if let Some(row) = rows.get_mut(courtyard::name(side)) {
+            row.kind = Some("courtyard".into());
+            row.purpose = Some(board_model::LayerPurpose::Courtyard);
+        }
+    }
     let mut listed = Vec::new();
     for l in stack {
         if let Some(row) = rows.remove(&l.name) {
