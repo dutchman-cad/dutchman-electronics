@@ -101,10 +101,62 @@ fn audit_metadata(node: &Node, tally: &mut Tally) {
             );
         }
     }
+    match node.head() {
+        // A zone's outline and fill settings tell how KiCad made the fill; we read the saved
+        // fill itself, so the settings have no place in the model.
+        Some("zone") => {
+            for item in node.args() {
+                if let Some(
+                    h @ ("connect_pads"
+                    | "min_thickness"
+                    | "priority"
+                    | "hatch"
+                    | "fill"
+                    | "filled_areas_thickness"
+                    | "placement"
+                    | "polygon"),
+                ) = item.head()
+                {
+                    tally.field(
+                        "zone setting(s) (how KiCad made the fill; the saved fill is read)",
+                        h.to_string(),
+                    );
+                }
+            }
+        }
+        // Per-via protection is read; the board's own defaults are not.
+        Some("setup") => {
+            for item in node.args() {
+                let on = item.str_at(0) == Some("yes") || item.child("front").is_some();
+                if let (Some(h @ ("filling" | "capping" | "covering" | "plugging")), true) =
+                    (item.head(), on)
+                {
+                    tally.field(
+                        "board default(s) that turn on via protection (only each via's own settings are read)",
+                        h.to_string(),
+                    );
+                }
+            }
+            if node
+                .child("allow_soldermask_bridges_in_footprints")
+                .is_some_and(|n| n.str_at(0) == Some("yes"))
+            {
+                tally.add(
+                    Severity::Info,
+                    "board setting(s) that allow solder mask bridges inside footprints (not modeled)",
+                );
+            }
+        }
+        _ => {}
+    }
     for item in node.args() {
         match item.head() {
             Some(
-                "solder_paste_margin"
+                "thermal_bridge_angle"
+                | "pinfunction"
+                | "pintype"
+                | "die_length"
+                | "solder_paste_margin"
                 | "solder_paste_margin_ratio"
                 | "clearance"
                 | "zone_connect"
@@ -480,6 +532,16 @@ impl Reader {
                 .add(Severity::Dropped, "drawing item(s) with unreadable numbers");
             return;
         };
+        if n.child("stroke")
+            .and_then(|s| s.child("type"))
+            .and_then(|t| t.str_at(0))
+            .is_some_and(|t| !matches!(t, "default" | "solid"))
+        {
+            self.tally.add(
+                Severity::Warning,
+                "drawing item(s) with a dashed or dotted stroke were drawn solid",
+            );
+        }
         if layer_name == "Edge.Cuts" {
             match shape {
                 Shape::Line(a, b) => self.edge_open.push(Segment::Line { from: a, to: b }),
@@ -1913,6 +1975,19 @@ impl Reader {
         let fitted = !fp
             .child("attr")
             .is_some_and(|a| a.args().iter().any(|k| k.text() == Some("dnp")));
+        if fp.child("attr").is_some_and(|a| {
+            a.args().iter().any(|k| {
+                matches!(
+                    k.text(),
+                    Some("exclude_from_bom" | "exclude_from_pos_files" | "board_only")
+                )
+            })
+        }) {
+            self.tally.add(
+                Severity::Info,
+                "footprint(s) marked out of the bill of materials, the position files, or the schematic (the marks are not retained)",
+            );
+        }
         self.footprint_variants(fp, &designator, !fitted);
         let pos = frame.point(0.0, 0.0);
         self.components.push(Placement {

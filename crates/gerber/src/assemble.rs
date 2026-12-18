@@ -670,6 +670,9 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         for w in &file.warnings {
             notes.add(Severity::Warning, format!("{name}: {w}"));
         }
+        for i in &file.infos {
+            notes.add(Severity::Info, format!("{name}: {i}"));
+        }
         let outer = match side {
             Side::Top => *layer == 1,
             Side::Bottom => *layer == count,
@@ -765,6 +768,9 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         };
         for w in &file.warnings {
             notes.add(Severity::Warning, format!("{name}: {w}"));
+        }
+        for i in &file.infos {
+            notes.add(Severity::Info, format!("{name}: {i}"));
         }
         match role {
             Role::Copper { number, .. } => {

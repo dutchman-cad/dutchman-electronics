@@ -37,6 +37,21 @@ const MAX_ATTRIBUTE_NAME: usize = 128;
 pub(crate) const MAX_ATTRIBUTE_VALUE: usize = 1024;
 /// The most fields an attribute command's value may have.
 pub(crate) const MAX_ATTRIBUTE_FIELDS: usize = 64;
+/// The most distinct unused attribute names one file's information note lists.
+const MAX_UNUSED_NAMES: usize = 32;
+/// Object attributes the reader takes (5.6): net, pin, and component. Those of the component
+/// family (`.C…`) are counted by the component notes.
+const READ_OBJECT: [&str; 3] = [".N", ".P", ".C"];
+/// File attributes that are bookkeeping only: never noted (docs/reader-loss-audit.md).
+const FILE_BOOKKEEPING: [&str; 5] = [
+    ".MD5",
+    ".CreationDate",
+    ".SameCoordinates",
+    ".Part",
+    ".GenerationSoftware",
+];
+/// Aperture functions (5.3) the reader uses: pads that become board pads, and the placement anchor.
+const READ_FUNCTIONS: [&str; 3] = ["SMDPad", "BGAPad", "ComponentMain"];
 /// The most `ComponentMain` flashes one file may give.
 pub(crate) const MAX_COMPONENTS: usize = 10_000;
 
@@ -118,6 +133,8 @@ pub(crate) struct LayerFile {
     pub nets: std::collections::BTreeSet<String>,
     /// What was skipped or may be wrong, for the read report.
     pub warnings: Vec<String>,
+    /// What the file said that the board model has no place for (not a fault of the file).
+    pub infos: Vec<String>,
 }
 
 /// An attribute's value: its fields, unescaped (3.4.3, 3.4.4).
@@ -214,6 +231,23 @@ struct Counts {
     bad_escapes: usize,
     /// `ComponentMain` flashes past [`MAX_COMPONENTS`], or inside a block or step and repeat.
     components_left_out: usize,
+    /// Attribute commands (and aperture functions) read into no part of the board, by what they
+    /// are called, for one information note; at most [`MAX_UNUSED_NAMES`] names, the rest in
+    /// `unused_more`.
+    unused: BTreeMap<String, usize>,
+    unused_more: usize,
+}
+
+impl Counts {
+    fn unused(&mut self, what: String) {
+        if let Some(n) = self.unused.get_mut(&what) {
+            *n = n.saturating_add(1);
+        } else if self.unused.len() < MAX_UNUSED_NAMES {
+            self.unused.insert(what, 1);
+        } else {
+            self.unused_more = self.unused_more.saturating_add(1);
+        }
+    }
 }
 
 /// The attribute dictionary (5.1): the aperture and the object attributes in force, by name.
@@ -751,6 +785,21 @@ impl Reader {
                 }
             }
         }
+        if aperture && name == ".AperFunction" {
+            // Counted per TA command: a function may apply to apertures or to regions (G36).
+            // Outlines and pins of a component layer are noted by the component notes.
+            let first = values.first().map_or("", String::as_str);
+            if !READ_FUNCTIONS.contains(&first)
+                && first != "ComponentOutline"
+                && first != "ComponentPin"
+            {
+                self.counts.unused(format!("TA.AperFunction,{first}"));
+            }
+        } else if aperture {
+            self.counts.unused(format!("TA{name}"));
+        } else if !aperture && !READ_OBJECT.contains(&name) && !name.starts_with(".C") {
+            self.counts.unused(format!("TO{name}"));
+        }
         let dictionary = if aperture {
             &mut self.attributes.aperture
         } else {
@@ -888,7 +937,10 @@ impl Reader {
             }
             ".FilePolarity" => self.out.polarity = values.first().cloned(),
             ".ProjectId" => self.out.project = Some(values.join(",")),
-            _ => {}
+            // File bookkeeping (creation date, checksum, and the like) carries no design data
+            // and gets no note (docs/reader-loss-audit.md); other file attributes are counted.
+            _ if FILE_BOOKKEEPING.contains(&name) => {}
+            _ => self.counts.unused(format!("TF{name}")),
         }
     }
 
@@ -1429,6 +1481,21 @@ impl Reader {
                  or past the {MAX_COMPONENTS} a file may give"
             ));
         }
+        if !self.counts.unused.is_empty() {
+            let mut list: Vec<String> = self
+                .counts
+                .unused
+                .iter()
+                .map(|(name, n)| format!("{name} ({n})"))
+                .collect();
+            if self.counts.unused_more > 0 {
+                list.push(format!("{} more", self.counts.unused_more));
+            }
+            self.out.infos.push(format!(
+                "attributes with no place in the board model were not used: {}",
+                list.join(", ")
+            ));
+        }
         self.out.objects = self.objects;
         if let (Some(f), Some(unit)) = (self.format, self.unit) {
             self.out.resolution = Some(10f64.powi(-(f.decimals as i32)) * unit);
@@ -1636,6 +1703,24 @@ mod tests {
         let b = f.objects[0].areas[0].bounds().expect("bounds");
         assert!((b.min.x - 0.5).abs() < 1e-9 && (b.max.y - 2.5).abs() < 1e-9);
         assert!(f.warnings.is_empty(), "{:?}", f.warnings);
+    }
+
+    #[test]
+    fn attributes_without_a_place_in_the_model_are_counted() {
+        let f = read_text(&format!(
+            "%TF.FileFunction,Copper,L1,Top*%\n%TF.MD5,abc*%\n%TF.Part,Single*%\n{HEAD}\
+             %TA.AperFunction,Conductor*%\n%ADD10C,1.0*%\n%TA.AperFunction,SMDPad,CuDef*%\n\
+             %ADD11C,1.0*%\n%TA.Custom,1*%\n%TO.N,A*%\n%TO.Odd,1*%\nD10*\n\
+             X1000000Y2000000D03*\nM02*\n"
+        ));
+        assert_eq!(
+            f.infos,
+            vec![
+                "attributes with no place in the board model were not used: \
+                 TA.AperFunction,Conductor (1), TA.Custom (1), TO.Odd (1)"
+                    .to_string()
+            ]
+        );
     }
 
     #[test]
