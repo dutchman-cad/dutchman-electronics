@@ -195,7 +195,7 @@ fn coordinates_without_a_decimal_point_that_we_cannot_read_leave_the_file_out() 
         let out = set("board-PTH.drl", text);
         assert!(holes(&out).is_empty(), "{text}");
         assert!(
-            warned(&out, "board-PTH.drl was left out"),
+            warned(&out, "board-PTH.drl was omitted"),
             "{:#?}",
             out.notes
         );
@@ -315,7 +315,7 @@ fn a_route_that_is_not_one_straight_line_is_left_out_with_a_counted_note() {
     assert!(
         warned(
             &out,
-            "2 rout path(s) that are not one straight line were left out"
+            "2 rout path(s) that are not one straight line were omitted"
         ),
         "{:#?}",
         out.notes
@@ -369,13 +369,13 @@ fn unsupported_lines_and_toolless_holes_are_counted_in_notes() {
     assert_eq!(found.len(), 1, "{found:?}");
     round(&found[0], 1.0, 1.0, 0.8);
     assert!(
-        warned(&out, "2 line(s) not defined by XNC were skipped"),
+        warned(&out, "2 line(s) not defined by XNC were omitted"),
         "{:#?}",
         out.notes
     );
     assert!(warned(
         &out,
-        "1 hole(s) before any tool was selected were left out"
+        "1 hole(s) before any tool was selected were omitted"
     ));
 }
 
@@ -383,5 +383,5 @@ fn unsupported_lines_and_toolless_holes_are_counted_in_notes() {
 fn a_tool_that_was_never_declared_leaves_the_file_out() {
     let out = set("a.drl", "M48\nMETRIC\nT1C0.8\n%\nT2\nX1.0Y1.0\nM30\n");
     assert!(holes(&out).is_empty());
-    assert!(warned(&out, "a.drl was left out"), "{:#?}", out.notes);
+    assert!(warned(&out, "a.drl was omitted"), "{:#?}", out.notes);
 }

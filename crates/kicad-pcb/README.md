@@ -17,6 +17,16 @@ old layer numbering with canonical names and display aliases, through-hole pads,
 text, and saved zone fills whose layer is inherited from the zone. The compatibility
 test compares their complete board models against their KiCad 10 upgrades, allowing
 only item ordering to differ. This covers these syntaxes, not every historical feature.
+Compatibility notes by version: we hold test boards for six header values, `20211014`
+(KiCad 6), `20221018` (KiCad 7), `20240108` (KiCad 8), `20241229` (KiCad 9), `20250826`
+(a KiCad 10 development save), and `20260206` (KiCad 10); a test reads one board of each
+and checks its outline size and pad count against the numbers in the board's README.txt.
+Every other value inside the accepted range, such as the intermediate headers KiCad wrote
+during its 6, 7, 8, and 9 development, is accepted but has no test board of its own; we
+read it with the syntax of the nearest covered version and have not checked it.
+KiCad 6 and 7 footprints carry `tedit`, `placed`, and `autoplace_cost` tokens that we skip
+without a note, because they hold no geometry.
+
 Previously pre-9 headers returned an empty board with a Dropped note, and future headers
 were accepted without a limit.
 
@@ -34,7 +44,7 @@ were accepted without a limit.
 | copper | `segment`, `arc`, `via`, `pad` (circle, rect, oval, roundrect as a rounded rectangle; trapezoid, chamfered, and custom pads as polygon pads; drills, plating, copper layers), `filled_polygon` of zones, split into an outer contour and its holes |
 | silkscreen | `gr_*` and `fp_*` lines, arcs, circles, rectangles, polygons; `gr_text`, `fp_text`, and the reference and value `property` texts |
 
-Everything else is a note: keep-out zones, zones without a saved fill, dimensions, text boxes,
+Everything else is a note: keep-out zones, zones without a saved fill, unsupported dimension styles, text boxes,
 drawings on layers other than silkscreen, copper and `Edge.Cuts`, extra model references, model
 scales other than 1, and so on. Filled silkscreen shapes retain their fill. External 3D model
 files are named in an `Info` note, like Altium's external models.
@@ -157,3 +167,9 @@ Filled vias produce solid cylinders in the Plating part over their drilled
 spans, including blind vias. Caps and plugs are retained as metadata, with a
 note that their geometry is not modeled. We use 0.025 mm plating for open
 barrels; KiCad 10 uses a fixed 0.020 mm thickness that it never saves.
+
+Ordinary display reads dimension reference strokes and saved texts for aligned,
+orthogonal, radial, leader, and center kinds. Arrowhead wings and automatic
+radial/leader text connections and frames remain omitted with Dropped notes.
+STEP display continues to omit dimensions with Info notes, matching the CC0
+export measurements. See [dimension coverage](../../docs/kicad-dimensions-tables.md#dimension-reference-drawings).

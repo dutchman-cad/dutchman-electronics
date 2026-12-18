@@ -270,7 +270,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             }
             Err(e) => {
                 unreadable.push(f.name.clone());
-                notes.add(Severity::Warning, format!("{} was left out: {e}", f.name));
+                notes.add(Severity::Warning, format!("{} was omitted: {e}", f.name));
             }
         }
     }
@@ -415,7 +415,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         notes.add(
             Severity::Info,
             format!(
-                "left out as files of another board (their .ProjectId differs): {}",
+                "omitted as files of another board (their .ProjectId differs): {}",
                 names(&other_boards)
             ),
         );
@@ -424,7 +424,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         notes.add(
             Severity::Warning,
             format!(
-                "left out, because neither they nor the job file say what they are for: {}",
+                "omitted, because neither they nor the job file say what they are for: {}",
                 names(&no_role)
             ),
         );
@@ -443,7 +443,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         notes.add(
             Severity::Info,
             format!(
-                "not read ({what}, not part of the board model): {}",
+                "omitted ({what}, not part of the board model): {}",
                 names(list)
             ),
         );
@@ -682,7 +682,7 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
                 Severity::Dropped,
                 format!(
                     "{name}: its parts sit on the {} of copper layer L{layer}, inside the board \
-                     (embedded components), which the board model cannot place; left out",
+                     (embedded components), which the board model cannot place; omitted",
                     side_name(*side)
                 ),
             );
@@ -754,14 +754,14 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
             Ok(None) => {
                 notes.add(
                     Severity::Dropped,
-                    format!("{name} ({key}) was left out: it is drawn as what is not there, and the set has no profile to take it from"),
+                    format!("{name} ({key}) was omitted: it is drawn as what is not there, and the set has no profile to take it from"),
                 );
                 continue;
             }
             Err(_) => {
                 notes.add(
                     Severity::Dropped,
-                    format!("{name} ({key}) was left out: its dark and clear objects could not be combined"),
+                    format!("{name} ({key}) was omitted: its dark and clear objects could not be combined"),
                 );
                 continue;
             }
@@ -900,6 +900,13 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         notes.add(Severity::Dropped, "drill net matching exceeded its comparison limit; remaining drill net names left unspecified".into());
     }
 
+    if board
+        .copper
+        .iter()
+        .any(|item| matches!(item, CopperItem::Via { .. }))
+    {
+        notes.add(Severity::Info, "Via filling, capping, plugging, and covering are unavailable in the read Gerber layers and drills".into());
+    }
     let read_names: Vec<String> = by_role
         .values()
         .map(|(_, n, _)| n.to_string())
@@ -966,7 +973,7 @@ fn areas_of(
 
 /// The image of a layer's objects. A dark object that no later clear object can touch is kept
 /// with its exact arcs; the others, and the clear ones, go through the boolean operations.
-fn image(objects: &[Object]) -> Result<Vec<Area>, shape::BooleanFailed> {
+pub(crate) fn image(objects: &[Object]) -> Result<Vec<Area>, shape::BooleanFailed> {
     let bounds: Vec<Option<Bounds>> = objects
         .iter()
         .map(|o| o.areas.iter().filter_map(Area::bounds).reduce(Bounds::join))
@@ -1085,7 +1092,7 @@ fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
     if left_open > 0 {
         notes.add(
             Severity::Warning,
-            format!("{name}: {left_open} path(s) of the profile do not close; they were left out"),
+            format!("{name}: {left_open} path(s) of the profile do not close; they were omitted"),
         );
     }
     // The same contour drawn twice (as a region and as draws) counts once.
@@ -1122,7 +1129,7 @@ fn profile(file: &LayerFile, name: &str, notes: &mut Notes) -> Option<Outline> {
     if outside > 0 {
         notes.add(
             Severity::Dropped,
-            format!("{name}: {outside} closed path(s) outside the board's edge were left out"),
+            format!("{name}: {outside} closed path(s) outside the board's edge were omitted"),
         );
     }
     Some(Outline { outer, cutouts })
@@ -1273,7 +1280,7 @@ fn appearance(job: Option<&Job>, notes: &mut Notes) -> Appearance {
                 notes.add(
                     Severity::Info,
                     format!(
-                        "the job file's color {} is not one the Job Format names; left out",
+                        "the job file's color {} is not one the Job Format names; omitted",
                         m.color.as_deref().unwrap_or("")
                     ),
                 );
@@ -1398,7 +1405,7 @@ fn holes(
                 notes.add(
                     Severity::Warning,
                     format!(
-                        "{name}: a hole was left out: its tool does not say whether it is plated"
+                        "{name}: a hole was omitted: its tool does not say whether it is plated"
                     ),
                 );
                 continue;
