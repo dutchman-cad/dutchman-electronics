@@ -241,13 +241,14 @@ fn cli_escaped_names_and_duplicate_designators() -> Result<()> {
     )?;
     let out = dir.join("package");
     let (models, _) = audit(&input, &out)?;
-    assert_eq!(models, 1, "equal generated bodies share a model");
+    // Parts that share a designator cannot be told apart by their pads, so they get
+    // no standard body; their names must still be distinct.
+    assert_eq!(models, 0, "repeated designators get no standard body");
     let manifest: Value = serde_json::from_slice(&std::fs::read(out.join("manifest.json"))?)?;
     assert_eq!(manifest["name"], "R'é");
     let parts = manifest["parts"].as_array().unwrap();
     for name in ["R'é\\1", "R'é\\1 (2)"] {
-        let part = parts.iter().find(|part| part["name"] == name).unwrap();
-        assert_eq!(part["model"], "model-1");
+        assert!(parts.iter().any(|part| part["name"] == name), "{name}");
     }
     let board = std::fs::read_to_string(out.join("board.step"))?;
     assert!(board.contains("PRODUCT('R''\\X2\\00E9\\X0\\','R''\\X2\\00E9\\X0\\',"));

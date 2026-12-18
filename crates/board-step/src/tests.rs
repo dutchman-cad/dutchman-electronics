@@ -530,7 +530,7 @@ fn step_reals_and_strings() {
     assert_eq!(real(1.6), "1.6");
     assert_eq!(real(-2.5), "-2.5");
     assert_eq!(text("it's"), "'it''s'");
-    assert_eq!(text("Ü-1"), "'_-1'");
+    assert_eq!(text("Ü-1"), "'\\X2\\00DC\\X0\\-1'");
 }
 
 /// A 40 x 20 board, counter-clockwise, whose top right corner is a concave quarter circle of
