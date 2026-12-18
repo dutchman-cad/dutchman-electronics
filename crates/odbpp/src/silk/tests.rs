@@ -188,11 +188,11 @@ Q 1 1\n",
     assert!(out.board.graphics.is_empty());
     let m = messages(&out);
     let wanted = [
-        "1 silkscreen record(s) are not read: negative polarity",
-        "silkscreen record(s) are not read: a symbol that is not understood (donut_r100.0x200.0, square500.0)",
-        "1 silkscreen record(s) are not read: numbers that could not be read",
-        "1 silkscreen record(s) are not read: an arc whose direction",
-        "1 silkscreen record(s) are not read: a record that is not understood",
+        "1 silkscreen record(s) are omitted: negative polarity",
+        "silkscreen record(s) are omitted: a symbol that is not understood (donut_r100.0x200.0, square500.0)",
+        "1 silkscreen record(s) are omitted: numbers that could not be read",
+        "1 silkscreen record(s) are omitted: an arc whose direction",
+        "1 silkscreen record(s) are omitted: a record that is not understood",
     ];
     for w in wanted {
         assert!(m.iter().any(|n| n.contains(w)), "{w} in {m:?}");
