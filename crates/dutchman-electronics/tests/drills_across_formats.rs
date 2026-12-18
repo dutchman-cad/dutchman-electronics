@@ -182,7 +182,14 @@ fn drills(board: &Board) -> Vec<Drill> {
                 span,
             })
         })
-        .collect()
+        // A reader may give a through-hole pad one item per copper layer, each with the
+        // same hole (KiCad does); a drill is counted once.
+        .fold(Vec::new(), |mut drills: Vec<Drill>, drill| {
+            if !drills.iter().any(|d| agrees(d, &drill)) {
+                drills.push(drill);
+            }
+            drills
+        })
 }
 
 fn near(a: Point, b: Point) -> bool {
