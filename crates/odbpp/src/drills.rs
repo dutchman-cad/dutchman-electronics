@@ -332,6 +332,7 @@ pub(super) fn read(
             bare_vias = bare_vias.saturating_add(1);
         }
         board.copper.push(CopperItem::Via {
+            protection: Default::default(),
             net: ring.as_ref().and_then(|(_, net)| net.clone()),
             at: hit.at,
             diameter: ring.map_or(hit.drill, |(d, _)| d),
@@ -346,7 +347,9 @@ pub(super) fn read(
     if loose > 0 {
         notes.push(Note {
             severity: Severity::Dropped,
-            message: format!("ODB++: {loose} via pad(s) on copper layers match no via drill hit and are not read"),
+            message: format!(
+                "ODB++: {loose} via pad(s) on copper layers match no via drill hit and are omitted"
+            ),
         });
     }
     if bare_vias > 0 {

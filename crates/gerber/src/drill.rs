@@ -471,19 +471,19 @@ pub(crate) fn read(bytes: &[u8]) -> Result<DrillFile, String> {
     }
     if counts.undefined > 0 {
         out.warnings.push(format!(
-            "{} line(s) not defined by XNC were skipped",
+            "{} line(s) not defined by XNC were omitted",
             counts.undefined
         ));
     }
     if counts.routs > 0 {
         out.warnings.push(format!(
-            "{} rout path(s) that are not one straight line were left out",
+            "{} rout path(s) that are not one straight line were omitted",
             counts.routs
         ));
     }
     if counts.no_tool > 0 {
         out.warnings.push(format!(
-            "{} hole(s) before any tool was selected were left out",
+            "{} hole(s) before any tool was selected were omitted",
             counts.no_tool
         ));
     }

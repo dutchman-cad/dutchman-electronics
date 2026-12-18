@@ -34,7 +34,7 @@ were accepted without a limit.
 | copper | `segment`, `arc`, `via`, `pad` (circle, rect, oval, roundrect as a rounded rectangle; trapezoid, chamfered, and custom pads as polygon pads; drills, plating, copper layers), `filled_polygon` of zones, split into an outer contour and its holes |
 | silkscreen | `gr_*` and `fp_*` lines, arcs, circles, rectangles, polygons; `gr_text`, `fp_text`, and the reference and value `property` texts |
 
-Everything else is a note: keep-out zones, zones without a saved fill, dimensions, text boxes,
+Everything else is a note: keep-out zones, zones without a saved fill, unsupported dimension styles, text boxes,
 drawings on layers other than silkscreen, copper and `Edge.Cuts`, extra model references, model
 scales other than 1, and so on. Filled silkscreen shapes retain their fill. External 3D model
 files are named in an `Info` note, like Altium's external models.
@@ -144,3 +144,22 @@ itself contains dielectrics and inner copper. Each probe README records
 every measured copper Z band, checked within 0.001 mm by the package
 regression. Fabrication fields, including dielectric colors and electrical
 properties, remain in grouped Info notes when geometry cannot use them.
+
+### Via protection
+
+We read per-via `(filling)`, `(capping)`, and front/back `(plugging)` settings
+from our original `k10-via-fill` board saved by KiCad 10.0.8. Unknown or absent
+settings remain unknown. Covering remains unknown, including explicit `no`;
+we report an Info note when a via enables covering. Tenting remains separate.
+We have not established inherited board defaults for these protection settings.
+
+Filled vias produce solid cylinders in the Plating part over their drilled
+spans, including blind vias. Caps and plugs are retained as metadata, with a
+note that their geometry is not modeled. We use 0.025 mm plating for open
+barrels; KiCad 10 uses a fixed 0.020 mm thickness that it never saves.
+
+Ordinary display reads dimension reference strokes and saved texts for aligned,
+orthogonal, radial, leader, and center kinds. Arrowhead wings and automatic
+radial/leader text connections and frames remain omitted with Dropped notes.
+STEP display continues to omit dimensions with Info notes, matching the CC0
+export measurements. See [dimension coverage](../../docs/kicad-dimensions-tables.md#dimension-reference-drawings).

@@ -14,6 +14,7 @@ mod matrix;
 mod outline;
 mod parts;
 mod paste;
+mod protection;
 mod silk;
 mod stack;
 
@@ -39,6 +40,8 @@ pub const MAX_MATRIX_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_FEATURE_BYTES: usize = 32 * 1024 * 1024;
 /// The longest line we accept in either file.
 const MAX_LINE_BYTES: usize = 4096;
+/// Most archive path entries inspected while locating one job.
+const MAX_TREE_ENTRIES: usize = 100_000;
 /// The most bytes of a layer's features we look at to learn how many records it declares.
 const COUNT_HEAD_BYTES: usize = 2048;
 /// The layer of our exports that holds the board's exact outline edges.
@@ -131,7 +134,21 @@ fn key_value(line: &str) -> Option<(&str, &str)> {
 /// [`INFO_PATH`]. Returns the prefix to put before those paths: empty, or the directory with a
 /// trailing `/`. `Ok(None)` when no folder holds a job; an error when several do.
 pub fn find_root<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<Option<String>, String> {
-    let names: BTreeSet<&str> = names.into_iter().collect();
+    find_root_within(names, MAX_TREE_ENTRIES)
+}
+
+fn find_root_within<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+    limit: usize,
+) -> Result<Option<String>, String> {
+    let mut unique = BTreeSet::new();
+    for (i, name) in names.into_iter().enumerate() {
+        if i >= limit || name.len() > MAX_LINE_BYTES {
+            return Err("ODB++ tree path count or byte limit exceeded".into());
+        }
+        unique.insert(name);
+    }
+    let names = unique;
     let mut found = Vec::new();
     for name in &names {
         let prefix = if *name == MATRIX_PATH {
@@ -199,7 +216,7 @@ impl Job {
                     }
                     "COMPONENT" => "its parts are read from the component records",
                     "DIELECTRIC" => "its thickness is read into the stack",
-                    _ => "counted, not read",
+                    _ => "counted and omitted",
                 };
                 let (drawn_as, side, why) = match copper {
                     Some(k) if signals.len() > 1 => (
@@ -238,7 +255,7 @@ impl Job {
                         let side = mask::side_of(l.row, &signals);
                         let why = match side {
                             Some(_) => "its pads are the mask's openings",
-                            None => "its side is unknown, so its openings are counted, not read",
+                            None => "its side is unknown, so its openings are counted and omitted",
                         };
                         (side.map_or(DrawnAs::LeftOut, DrawnAs::Mask), side, why)
                     }
@@ -379,6 +396,7 @@ impl Job {
         let (copper_notes, via_pads) = copper::read(self, tree, &step, &mut board, &owners)?;
         notes.extend(copper_notes);
         drills::read(tree, &step, &self.matrix, &mut board, &via_pads, &mut notes)?;
+        protection::read(self, tree, &step, &mut board, &mut notes)?;
         mask::read(self, tree, &step, &mut board, &mut notes)?;
         notes.extend(silk::read(self, tree, &step, &mut board)?);
         // Last, so its layers come after all others.
@@ -455,7 +473,8 @@ impl Job {
         let mut counts: BTreeMap<&'static str, (usize, usize)> = BTreeMap::new();
         let mut unknown = 0usize;
         for l in &self.matrix.layers {
-            if l.kind == "DIELECTRIC"
+            if protection::recognized(l)
+                || l.kind == "DIELECTRIC"
                 || l.kind == "DRILL"
                 || l.kind == "SIGNAL"
                 || l.kind == "SOLDER_MASK"
@@ -494,7 +513,7 @@ impl Job {
             .map(|(what, (features, layers))| Note {
                 severity: Severity::Dropped,
                 message: format!(
-                    "ODB++: {features} {what} feature(s) on {layers} layer(s) are not read yet"
+                    "ODB++: {features} {what} feature(s) on {layers} layer(s) are omitted (not supported yet)"
                 ),
             })
             .collect();
@@ -518,7 +537,7 @@ impl Job {
                 notes.push(Note {
                     severity: Severity::Dropped,
                     message: format!(
-                        "ODB++: {count} cadnet records describing nets are not read yet"
+                        "ODB++: {count} cadnet records describing nets are omitted (not supported yet)"
                     ),
                 });
             }

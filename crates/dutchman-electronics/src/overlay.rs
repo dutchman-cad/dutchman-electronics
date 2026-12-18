@@ -1237,6 +1237,20 @@ fn cutouts_touching(cutouts: &MultiPolygon, copper: &MultiPolygon) -> MultiPolyg
     )
 }
 
+/// Centerline paths and effective pen width for a complete stroke text.
+/// Returns `None` for outline fonts, unusable geometry, missing glyphs, or truncated text.
+/// This preserves the paths before buffering so fabrication comparisons can measure length.
+pub fn stroke_text_paths(text: &board_model::Text) -> Option<(Vec<Vec<Point>>, f64)> {
+    if !matches!(text.font, board_model::TextFont::Stroke { .. }) {
+        return None;
+    }
+    let drawn = text::draw(text)?;
+    if drawn.missing != 0 || drawn.cut != 0 {
+        return None;
+    }
+    Some((drawn.strokes, drawn.pen))
+}
+
 /// The overlays of a board whose substrate is `thickness` thick (its top face at z = thickness,
 /// its bottom at z = 0, in the frame of the part named `board_part`), and notes on what was left
 /// out. `fonts` are the TrueType files the board embeds, which texts in those fonts are drawn
@@ -1700,6 +1714,7 @@ fn overlays_with_system_fonts_and_budget(
                     )
                 }
                 CopperItem::Via {
+                    protection: _,
                     net: _,
                     at,
                     diameter,

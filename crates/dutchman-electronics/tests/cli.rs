@@ -2074,7 +2074,7 @@ fn kicad_hidden_models_and_opacity_reach_the_manifest() -> Result<(), Box<dyn st
             assert_eq!(hidden[0]["severity"], "Info");
             assert_eq!(
                 hidden[0]["message"],
-                "2 hidden 3D model(s) were left out, as KiCad hides them"
+                "2 hidden 3D model(s) were omitted, as KiCad hides them"
             );
             assert!(!notes
                 .iter()

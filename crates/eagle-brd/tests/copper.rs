@@ -49,11 +49,18 @@ fn placed_pads_and_missing_package() {
         }
     }
     assert!(matches!(r.board.copper[2], CopperItem::PolygonPad { .. }));
-    // Through pads are one pad each, on the layer that stands for all copper.
-    assert_eq!(r.board.layers.len(), 3);
+    // Through pads are one pad each, on the layer that stands for all copper. The SMD pads on
+    // both sides (U2 is mirrored) add a paste layer per side.
+    assert_eq!(r.board.layers.len(), 5);
+    let all = r
+        .board
+        .layers
+        .iter()
+        .position(|l| l.name == "all copper layers")
+        .unwrap();
     assert!(matches!(
         r.board.copper[1],
-        CopperItem::Pad { layer: 2, .. }
+        CopperItem::Pad { layer, .. } if layer == all
     ));
     assert!(r
         .notes
@@ -634,4 +641,17 @@ fn overlapping_clearances_are_subtracted_once() {
     let intersection = 2.0 * 0.25_f64.acos() - 0.25 * 3.75_f64.sqrt();
     let removed = 2.0 * std::f64::consts::PI - intersection;
     assert!((pour_area(&partial) - (104.0314 - removed)).abs() < 0.03);
+}
+
+#[test]
+fn cutout_pour_is_explicitly_omitted() {
+    // Synthetic unsupported-style probe, not evidence of cutout subtraction semantics.
+    let r = Eagle
+        .read(pour_board("pour=\"cutout\"", "").as_bytes())
+        .unwrap();
+    assert_eq!(pour_area(&r), 0.0);
+    assert!(r.notes.iter().any(|n| {
+        n.severity == board_model::Severity::Dropped
+            && n.message.contains("unsupported pour style omitted")
+    }));
 }

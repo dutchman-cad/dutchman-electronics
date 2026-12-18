@@ -489,6 +489,17 @@ So, as for IPC-2581, the reader gives each part no model and no height, and one 
 says "No 3D body available for package <name>" (`k10-model-placements/`: one note, `test_Part`).
 The command supplies bodies for it as for other formats without them.
 
+## Via protection in our original export
+
+We observed `FILLING_F.CU-B.CU`, `FILLING_F.CU-IN1.CU`,
+`CAPPING_F.CU-B.CU`, `PLUGGING_FRONT`, and `PLUGGING_BACK` in
+`crates/odbpp/tests/boards/k10-via-fill.tgz`, exported from our original CC0
+KiCad 10.0.8 board. These positive DOCUMENT layers carry round `P` features
+at protected via centers. Filling and capping layers name their copper span
+in `START_NAME` and `END_NAME`. We match centers within 0.001 mm and require
+the filling or capping span to match the drill span. A feature asserts the
+corresponding property; absence leaves it unknown. Covering remains unknown.
+
 ## Solder paste, and what is still not read
 
 - A paste layer is a matrix row with `TYPE=SOLDER_PASTE` and `CONTEXT=BOARD`. Its side is by its
@@ -527,3 +538,53 @@ the part value's text (attribute `.string`, `10K`). The source `.kicad_pcb` hold
 string, height, and position, but no strokes, and we have no Gerber export of these boards, so we
 cannot check the strokes within 0.001 mm, and they stay noted.
 
+
+## Export kind audit
+
+We inventory every expanded CC0 export under `crates/odbpp/tests/boards`, including
+`k10-via-fill` (the expanded copy of `k10-via-fill.tgz`). We include `profile` surface
+records as well as layer `features`. Matrix kinds mean the layer row's `TYPE`;
+symbol families omit the numeric size suffix. Attribute names come from `attrlist`
+keys and `features` name tables, excluding component-file attributes.
+
+We mark a kind read in part when its handling depends on the layer or when some
+of its data is omitted. Noted as dropped means a counted note; skipped means the
+named data is ignored without a dedicated note. Code paths are in `crates/odbpp/src/`.
+This inventory describes the exports, not every kind the reader might accept.
+In particular, no export holds feature records `T`, `B`, or surface arcs `OC`, so
+we give them no rows. `F` is a count, and `$`, `@`, and `&` introduce tables rather
+than geometry records. The guard test compares observed kinds and rows in both
+directions, so a new kind or a stale row requires review.
+
+| Category | Kind | Status | Reader code path and limits |
+|---|---|---|---|
+| `matrix` | `SIGNAL` | read | `copper::read`, `stack::read` |
+| `matrix` | `SOLDER_MASK` | read | `mask::read`, `stack::read` |
+| `matrix` | `SOLDER_PASTE` | read | `paste::read` |
+| `matrix` | `SILK_SCREEN` | read | `silk::read` (BOARD context) |
+| `matrix` | `DRILL` | read | `drills::read` |
+| `matrix` | `DIELECTRIC` | read in part | `stack::read`; electrical properties are counted |
+| `matrix` | `COMPONENT` | read in part | `parts::read`; no body data is available |
+| `matrix` | `DOCUMENT` | read in part | `outline::parse_edges`, `protection::read`; `Job::not_read` counts other documentation |
+| `record` | `L` | read in part | `copper::parse_as`, `outline::parse_edges`, `drills::read`; mask and paste accept pads only; `Job::not_read` counts documentation |
+| `record` | `A` | read in part | `copper::parse_as`, `outline::parse_edges`, `drills::read`; mask and paste accept pads only; `Job::not_read` counts documentation |
+| `record` | `P` | read in part | `copper::parse_as`, `outline::parse_edges`, `drills::read`; mask and paste accept pads only; `Job::not_read` counts documentation |
+| `record` | `S` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste do not read surfaces |
+| `record` | `OB` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste do not read surfaces |
+| `record` | `OS` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste do not read surfaces |
+| `record` | `OE` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste do not read surfaces |
+| `record` | `SE` | read in part | `outline::parse_profile`, `copper::parse_as`; mask and paste do not read surfaces |
+| `symbol` | `r` | read in part | `copper::symbol`; `drills::read` accepts round symbols; documentation is counted by `Job::not_read` |
+| `symbol` | `rect` | read in part | `copper::symbol`; `drills::read` accepts round symbols; documentation is counted by `Job::not_read` |
+| `symbol` | `oval` | read in part | `copper::symbol`; `drills::read` accepts round symbols; documentation is counted by `Job::not_read` |
+| `symbol` | `donut_r` | read in part | `outline::donut_radius`, `copper::ring_symbol` through `silk::read` |
+| `attrlist` | `.layer_dielectric` | read | `stack::read_thickness` on stack rows |
+| `attrlist` | `.copper_weight` | noted as dropped | `stack::read_thickness`, `stack::measured_stack` count unused stack attributes; non-stack attrlists are skipped |
+| `attrlist` | `.dielectric_constant` | noted as dropped | `stack::read_thickness`, `stack::measured_stack` count unused stack attributes; non-stack attrlists are skipped |
+| `attrlist` | `.loss_tangent` | noted as dropped | `stack::read_thickness`, `stack::measured_stack` count unused stack attributes; non-stack attrlists are skipped |
+| `attrlist` | `.material` | noted as dropped | `stack::read_thickness`, `stack::measured_stack` count unused stack attributes; non-stack attrlists are skipped |
+| `attribute` | `.pad_usage` | read in part | `copper::parse_as` identifies vias and surface-mount pads; other layer uses are skipped |
+| `attribute` | `.smd` | read in part | `copper::parse_as` identifies vias and surface-mount pads; other layer uses are skipped |
+| `attribute` | `.string` | read in part | `copper::parse_as`, `silk::read` retain strokes and match references; `Job::not_read` counts fab features |
+| `attribute` | `.drill` | skipped | `copper::parse_as` ignores these names; `drills::read` uses tools and hits instead |
+| `attribute` | `.geometry` | skipped | `copper::parse_as` ignores these names; `drills::read` uses tools and hits instead |
