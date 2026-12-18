@@ -194,8 +194,10 @@ pub fn ends(s: &Segment) -> (Point, Point) {
     }
 }
 
-/// The box a piece lies in: (min x, min y, max x, max y). An arc counts as its whole circle,
-/// which is only used to compare sizes and to test containment roughly.
+/// The box a piece lies in: (min x, min y, max x, max y). An arc's box holds its two ends and
+/// each of the circle's left, right, top and bottom points that the arc passes; a whole
+/// circle would make a gently curved edge look far bigger than it is (savitar-v2's sensor
+/// board then seemed to hold the main board).
 pub fn bounds(s: &Segment) -> (f64, f64, f64, f64) {
     match *s {
         Segment::Line { from, to } => (
@@ -204,12 +206,38 @@ pub fn bounds(s: &Segment) -> (f64, f64, f64, f64) {
             from.x.max(to.x),
             from.y.max(to.y),
         ),
-        Segment::Arc { center, radius, .. } => (
-            center.x - radius,
-            center.y - radius,
-            center.x + radius,
-            center.y + radius,
-        ),
+        Segment::Arc {
+            center,
+            radius,
+            start_deg,
+            end_deg,
+            clockwise,
+        } => {
+            let (a, b) = (
+                arc_point(center, radius, start_deg),
+                arc_point(center, radius, end_deg),
+            );
+            let mut out = (a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y));
+            let sweep = s.sweep_deg().unwrap_or(360.0);
+            // Walk the arc counterclockwise from whichever end it starts at that way.
+            let from = if clockwise { end_deg } else { start_deg };
+            for (k, extreme) in [
+                (0.0, (center.x + radius, center.y)),
+                (90.0, (center.x, center.y + radius)),
+                (180.0, (center.x - radius, center.y)),
+                (270.0, (center.x, center.y - radius)),
+            ] {
+                if (k - from).rem_euclid(360.0) <= sweep {
+                    out = (
+                        out.0.min(extreme.0),
+                        out.1.min(extreme.1),
+                        out.2.max(extreme.0),
+                        out.3.max(extreme.1),
+                    );
+                }
+            }
+            out
+        }
     }
 }
 
