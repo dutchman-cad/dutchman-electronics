@@ -17,9 +17,11 @@ fn read(root: &Path, source: &str, out: &str, mapping: Option<&str>) -> Value {
         command.args(["--layer", mapping]);
     }
     let output = command.output().unwrap();
+    // With --json, a failure is reported on stdout.
     assert!(
         output.status.success(),
-        "{}",
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     let manifest: Value = serde_json::from_slice(&output.stdout).unwrap();
