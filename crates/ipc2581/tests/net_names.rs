@@ -1,4 +1,10 @@
 //! Compare only our CC0 exports and their recorded source boards.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic
+)]
 use board_model::{Board, CopperItem, InputFormat, Point, Segment};
 use ipc2581::Ipc2581;
 use kicad_pcb::KiCad;
@@ -98,9 +104,12 @@ fn every_export_preserves_source_net_names_counts_and_positions() {
                         let attr = attr.unwrap();
                         if attr.key.as_ref() == b"net" {
                             names.insert(
-                                attr.decode_and_unescape_value(reader.decoder())
-                                    .unwrap()
-                                    .into_owned(),
+                                attr.decoded_and_normalized_value(
+                                    quick_xml::XmlVersion::Implicit1_0,
+                                    reader.decoder(),
+                                )
+                                .unwrap()
+                                .into_owned(),
                             );
                         }
                     }
