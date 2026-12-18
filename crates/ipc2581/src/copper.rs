@@ -166,6 +166,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                     LayerKind::Copper
                                         | LayerKind::Silkscreen
                                         | LayerKind::SolderMask
+                                        | LayerKind::Paste
                                 )
                         });
                     }
@@ -476,6 +477,32 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             .layers
             .get(layer)
             .is_some_and(|l| l.kind != LayerKind::Copper);
+        if out
+            .board
+            .layers
+            .get(layer)
+            .is_some_and(|l| l.kind == LayerKind::Paste)
+        {
+            let contour = if let Some(contour) = polygons.get(&p.shape) {
+                let mut contour = contour.clone();
+                move_contour(&mut contour, p.at, p.rotation);
+                contour
+            } else if let Some((shape, x, y)) = shapes.get(&p.shape).copied() {
+                pad_outline(shape, x, y, p.at, p.rotation)
+            } else {
+                *losses
+                    .entry(format!("unsupported paste shape ({})", p.shape))
+                    .or_default() += 1;
+                continue;
+            };
+            out.board.graphics.push(Graphic::Area {
+                layer,
+                contour,
+                holes: vec![],
+                owner: p.owner,
+            });
+            continue;
+        }
         if noncopper {
             if let Some(side) = out.board.layers.get(layer).and_then(|l| l.side) {
                 let bucket = (side == Side::Bottom, cell(p.at.x), cell(p.at.y));
@@ -647,7 +674,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     for (kind, count) in losses {
         out.notes.push(Note {
             severity: Severity::Dropped,
-            message: format!("{count} {kind} not read"),
+            message: format!("{count} {kind} omitted"),
         });
     }
     let mut silk = Vec::new();
