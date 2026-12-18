@@ -142,10 +142,7 @@ impl InputFormat for Gerber {
 
     fn detect(&self, head: &[u8], extension: Option<&str>) -> Detection {
         let looks = assemble::looks(head);
-        if matches!(
-            looks,
-            assemble::Looks::Job | assemble::Looks::Layer | assemble::Looks::Drill
-        ) {
+        if looks == assemble::Looks::Job || looks == assemble::Looks::Layer {
             return Detection::Yes;
         }
         match extension.map(str::to_ascii_lowercase).as_deref() {
