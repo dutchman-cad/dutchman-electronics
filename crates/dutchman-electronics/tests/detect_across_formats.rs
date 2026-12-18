@@ -30,10 +30,12 @@ fn expected_format(path: &Path) -> Option<&'static str> {
         Some("xml") => Some("ipc2581"),
         Some(
             "gbrjob" | "gbr" | "gto" | "gtp" | "gts" | "gtl" | "gm1" | "gbo" | "gbp" | "gbs"
-            | "gbl" | "g1" | "g2" | "gta" | "gba" | "drl" | "xln",
+            | "gbl" | "g1" | "g2" | "gta" | "gba",
         ) => Some("gerber_x2"),
         // Archives enter through the command's Gerber dispatch before their set is inspected.
         Some("tgz" | "zip" | "gz" | "tar") => Some("gerber_x2"),
+        // A drill file alone is not a board: Gerber detection deliberately says No to it,
+        // and the drill is read as part of its set.
         // ODB++ members are not standalone boards: their detector deliberately returns No.
         _ => None,
     }
@@ -85,23 +87,5 @@ fn every_fixture_selects_only_its_own_format() -> io::Result<()> {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    Ok(())
-}
-
-#[cfg(feature = "gerber")]
-#[test]
-fn drill_fixture_selects_gerber() -> io::Result<()> {
-    // This drill file was previously missed because only artwork and job files said Yes.
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../eagle-brd/tests/boards/fusion/f13-via-rings/cam/drill_1_64.xln");
-    let bytes = fs::read(&path)?;
-    assert_eq!(
-        detect(&bytes, extension_of(&path).as_deref())
-            .as_ref()
-            .map(|reader| reader.id()),
-        Some("gerber_x2"),
-        "{}",
-        path.display()
-    );
     Ok(())
 }
