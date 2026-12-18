@@ -42,5 +42,5 @@ fn unknown_footprint_children_are_counted() {
     );
     let read = KiCad.read(changed.as_bytes()).unwrap();
     assert!(read.notes.iter().any(|n| n.severity == Severity::Dropped
-        && n.message == "2 footprint item(s) of kind \"future_setting\" (not read)"));
+        && n.message == "2 footprint item(s) of kind \"future_setting\" (omitted)"));
 }
