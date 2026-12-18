@@ -10,7 +10,7 @@
 //!
 //! What is read: the board outline (rectangle or polygon) and thickness, holes and cutouts,
 //! plated holes, vias, SMT pads, traces, copper pours, silkscreen text, and component
-//! placements. We map the exact names returned by `layers`, after board selection, using
+//! placements. A layer mapping also reads part courtyards. We map the exact names returned by `layers`, after board selection, using
 //! the shared layer roles and validation. Empty mappings preserve the original output.
 //! Everything else is counted in a [`Note`]; nothing is dropped silently.
 
@@ -25,6 +25,7 @@ use board_model::{
 use serde_json::Value;
 
 mod alphabet;
+mod courtyard;
 mod layer_list;
 mod loss;
 mod mapping;
@@ -161,7 +162,12 @@ impl CircuitJson {
         let mut result = self.read_board(bytes, board)?;
         if !mapping.0.is_empty() {
             let listed = self.layers_of_board(bytes, board)?;
+            let all = parse(bytes)?;
+            let (elements, _) = board_elements(&all, board)?;
+            let (courtyards, total) = courtyard::read(&elements);
+            courtyard::add(&mut result.board, &courtyards);
             mapping::apply(&mut result, &listed, mapping)?;
+            courtyard::recount(&mut result, &courtyards, total);
         }
         Ok(result)
     }
@@ -535,7 +541,7 @@ impl Reader {
             self.notes.push(Note {
                 severity: Severity::Dropped,
                 message: format!(
-                    "{} more board(s) in this file (a panel?) were not read; only the first",
+                    "{} more board(s) in this file (a panel?) were omitted; only the first",
                     boards.len().saturating_sub(1)
                 ),
             });
@@ -880,7 +886,7 @@ impl Reader {
                 | "pcb_courtyard_outline"
                 | "pcb_courtyard_circle"
                 | "pcb_courtyard_polygon"
-                | "pcb_courtyard_pill" => self.skip("courtyards (not part of the board model)"),
+                | "pcb_courtyard_pill" => self.skip(courtyard::LEFT_OUT),
                 k if k.starts_with("pcb_fabrication_note") => {
                     self.skip("fabrication notes (not part of the board model)")
                 }
@@ -900,7 +906,9 @@ impl Reader {
                         self.skip("more errors tscircuit reported");
                     }
                 }
-                k if k.starts_with("pcb_") => self.skip(&format!("{k} elements (not read yet)")),
+                k if k.starts_with("pcb_") => {
+                    self.skip(&format!("{k} elements omitted (not supported yet)"));
+                }
                 k if k == "cad_component"
                     || k.starts_with("source_")
                     || k.starts_with("schematic_") => {}
@@ -1143,7 +1151,7 @@ impl Reader {
             self.notes.push(Note {
                 severity: Severity::Dropped,
                 message: format!(
-                    "{count} {kind} element(s) with a missing or unusable field were not read"
+                    "{count} {kind} element(s) with a missing or unusable field were omitted"
                 ),
             });
         }
