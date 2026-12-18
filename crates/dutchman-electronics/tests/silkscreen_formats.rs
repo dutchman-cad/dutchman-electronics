@@ -190,6 +190,27 @@ fn drawing(board: &Board, side: Side, keep: impl Fn(Point) -> bool) -> Drawing {
     out
 }
 
+/// Gerber keeps silkscreen as its drawn image: each stroke is read as the filled outline of
+/// its ink, not as a centerline, so stroke counts and lengths do not carry over. The ink must
+/// still cover the centerline bounds and reach past them by no more than half a stroke width
+/// (KiCad silkscreen strokes on these boards are under 1 mm wide).
+fn compare_ink_bounds(reference: &Drawing, export: &Drawing, label: &str) {
+    let (Some([a0, b0, a1, b1]), Some([x0, y0, x1, y1])) = (reference.bounds, export.bounds) else {
+        assert_eq!(
+            reference.bounds.is_some(),
+            export.bounds.is_some(),
+            "{label}: empty side"
+        );
+        return;
+    };
+    for outward in [a0 - x0, b0 - y0, x1 - a1, y1 - b1] {
+        assert!(
+            (-0.001..=0.5).contains(&outward),
+            "{label}: ink bounds {export:?} vs centerline {reference:?}"
+        );
+    }
+}
+
 fn compare(reference: &Drawing, export: &Drawing, label: &str) {
     assert_eq!(reference.strokes, export.strokes, "{label}: stroke count");
     assert!(
@@ -263,7 +284,7 @@ fn k10_gerber_drawn_outlines_agree() -> Result<(), Failure> {
     for side in [Side::Top, Side::Bottom] {
         let expected = drawing(&reference, side, outlines);
         assert_eq!(expected.strokes, if side == Side::Top { 11 } else { 0 });
-        compare(&expected, &drawing(&export, side, outlines), "Gerber");
+        compare_ink_bounds(&expected, &drawing(&export, side, outlines), "Gerber");
     }
     Ok(())
 }
@@ -320,7 +341,7 @@ fn in_box(p: Point, bounds: [f64; 4]) -> bool {
     p.x >= bounds[0] && p.y >= bounds[1] && p.x <= bounds[2] && p.y <= bounds[3]
 }
 
-fn check_text(reference: &Board, export: &Board, content: &str, side: Side) {
+fn check_text(reference: &Board, export: &Board, content: &str, side: Side, image: bool) {
     let native = text_board(reference, content);
     let expected = drawing(&native, side, |_| true);
     assert!(expected.length > 0.0);
@@ -328,11 +349,12 @@ fn check_text(reference: &Board, export: &Board, content: &str, side: Side) {
     let window = [x0 - 0.5, y0 - 0.5, x1 + 0.5, y1 + 0.5];
     // Native KiCad text retains its string, font, and anchor. These exports discard those
     // editable properties but keep the same centerline segments (polylines may be split).
-    compare(
-        &expected,
-        &drawing(export, side, |p| in_box(p, window)),
-        content,
-    );
+    let actual = drawing(export, side, |p| in_box(p, window));
+    if image {
+        compare_ink_bounds(&expected, &actual, content);
+    } else {
+        compare(&expected, &actual, content);
+    }
     let other = if side == Side::Top {
         Side::Bottom
     } else {
@@ -353,8 +375,14 @@ fn k10_lettering_keeps_centerline_length_and_bounds() -> Result<(), Failure> {
             boards("ipc2581").join("k10-silkscreen.xml"),
         )?)?
         .board;
-    check_text(&reference, &ipc, "HELLO", Side::Top);
-    check_text(&reference, &odb("k10-silkscreen")?, "HELLO", Side::Top);
+    check_text(&reference, &ipc, "HELLO", Side::Top, false);
+    check_text(
+        &reference,
+        &odb("k10-silkscreen")?,
+        "HELLO",
+        Side::Top,
+        false,
+    );
     let variables = kicad_pcb::Variables {
         project: kicad_pcb::project_variables(&std::fs::read(
             boards("kicad-pcb").join("k10-all-features.kicad_pro"),
@@ -380,6 +408,7 @@ fn k10_lettering_keeps_centerline_length_and_bounds() -> Result<(), Failure> {
                 &export,
                 &text.content,
                 layer.side.expect("text side"),
+                true,
             );
             checked += 1;
         }
