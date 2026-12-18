@@ -102,6 +102,35 @@ Cloud bodies and binary boards remain unsupported. The [Fusion regressions](../.
 
 The [CAM cross-check status](../eagle/crosscheck.md) says what the withdrawn comparison covered and what we know from reading the files. The unmeasured qualifications above still apply.
 
+## Design-rule evidence audit
+
+We compared the current reader with the twelve committed CC0 Fusion
+XML boards, f01–f06 and f08–f13. We use only the published boards and their
+exports, as required by the [source register](../eagle/sources.md). A parameter
+name or a saved value alone does not establish its effect on geometry.
+
+| Saved parameters | Values in the CC0 XML | Current behavior and evidence limit |
+|---|---|---|
+| `rvPadTop`, `rlMinPadTop`, `rlMaxPadTop` | Ratio 0.25; limits 10mil/20mil, except f12: 0.2mm/0.2mm | Unused, named in the rule omission Note. Automatic pad restring is unsourced: every saved through-hole pad has an explicit, positive diameter. f12 changes limits but supplies no automatic pad for comparison. |
+| `rvPadInner`, `rlMinPadInner`, `rlMaxPadInner` | 0.25, 10mil, 20mil | Unused, named in the rule omission Note. Inner pad restring is unsourced; the model represents a through pad with one shape across copper layers. |
+| `rvPadBottom`, `rlMinPadBottom`, `rlMaxPadBottom` | 0.25, 10mil, 20mil | Unused, named in the rule omission Note. Bottom pad restring and mirrored rule selection are unsourced. |
+| `rvViaOuter`, `rlMinViaOuter`, `rlMaxViaOuter` | Ratio 0.25; limits 8mil/20mil, except f12: 0.15mm/0.15mm | Already used for automatic rings. f13 CAM measures the automatic 0.3 mm drill at 0.7064 mm diameter; explicit outer diameters are retained for Fusion. See [via-ring observations](../eagle/format-notes.md#via-rings). |
+| `rvViaInner`, `rlMinViaInner`, `rlMaxViaInner` | 0.25, 8mil, 20mil | Already evaluated. f13 CAM measures 0.7064 mm inside for each 0.3 mm drill, regardless of explicit diameter. A counted warning reports differing inner rings because the model holds one via diameter. |
+| `mvStopFrame`, `mlMinStopFrame`, `mlMaxStopFrame` | Multiplier 1; equal bounds 4mil, except f12: 0.1mm | Already used for equal bounds: 0.1016 mm or 0.1 mm expansion. The multiplier's reference dimension remains unsourced. Unequal, missing, negative, or oversized bounds receive a Note; no general multiplier formula is inferred. |
+| `mlViaStopLimit` | 32mil | Already used as the via tenting drill threshold. No changed threshold in these boards establishes additional behavior. |
+| `mvCreamFrame`, `mlMinCreamFrame`, `mlMaxCreamFrame` | 0, 0mil, 0mil | Unused, named in the rule omission Note. Nonzero expansion and the multiplier's reference dimension are unsourced. f13 has no SMDs, and its paste CAM files contain no flashes or draws; they cannot establish paste sizing. Zero settings alone do not establish a general cream rule. |
+| `psTop`, `psBottom`, `psFirst` | -1 | Unused, named in the rule omission Note. Shape overrides and the meaning of other values are unsourced; no board varies these settings. We retain supported explicit pad shapes. |
+| `psElongationLong` | 100 | Already used. f04's STEP draws the explicit long pad about 0.12192 mm by 0.060959 mm for XML diameter 0.060959375 mm, consistent with twice the diameter. See [long-pad observations](../eagle/fusion.md#pour-reference-measurements). Other elongations have no independent measurement here. |
+| `psElongationOffset` | 100 | Unused, named in the rule omission Note. No saved offset pad in these boards supplies geometry to measure; offset elongation is unsourced. |
+
+We leave the reader unchanged: every additional effect above is either already
+handled within its documented limits or lacks an independent geometry reference.
+In particular, via CAM evidence does not establish automatic pad rules. We need
+a published automatic-pad board with matching copper exports, varied shape
+settings with matching exports, and nonzero cream settings with matching paste
+exports before extending those interpretations. We have not changed any board
+README or treated its intended design numbers as measured XML geometry.
+
 ## Saved XML inventory
 
 We audited all 12 CC0 Fusion `.brd` exports and all ten public boards pinned in
