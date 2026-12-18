@@ -156,3 +156,62 @@ fn mapped_mechanical_artwork_keeps_its_geometry() -> Result<(), Box<dyn std::err
     );
     Ok(())
 }
+
+#[test]
+fn mapped_courtyard_keeps_its_rectangle() -> Result<(), Box<dyn std::error::Error>> {
+    use board_model::{Graphic, LayerKind, LayerMap, LayerPurpose};
+
+    // tests/boards/README.txt, mech-layer-kinds: R1's Top Courtyard is a rectangle
+    // from (23.2, 14.0) to (26.8, 16.0), four tracks of width 0.050 mm.
+    let bytes = include_bytes!("boards/mech-layer-kinds.PcbDoc");
+    let mapping = LayerMap::parse("Top Courtyard=silkscreen-top")?;
+    let out = Altium.read_mapped(bytes, &mapping)?;
+    let (index, layer) = out
+        .board
+        .layers
+        .iter()
+        .enumerate()
+        .find(|(_, layer)| layer.name == "Top Courtyard")
+        .ok_or("missing courtyard layer")?;
+    assert_eq!(layer.kind, LayerKind::Silkscreen);
+    assert_eq!(layer.side, Some(Side::Top));
+    assert_eq!(layer.purpose, Some(LayerPurpose::Courtyard));
+    let lines: Vec<_> = out
+        .board
+        .graphics
+        .iter()
+        .filter_map(|graphic| match graphic {
+            Graphic::Line {
+                layer,
+                from,
+                to,
+                width,
+                owner,
+            } if *layer == index => {
+                assert!(near(*width, 0.050));
+                assert_eq!(owner.as_deref(), Some("R1"));
+                Some((from, to))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines.len(), 4);
+    for ((ax, ay), (bx, by)) in [
+        ((23.2, 14.0), (26.8, 14.0)),
+        ((26.8, 14.0), (26.8, 16.0)),
+        ((26.8, 16.0), (23.2, 16.0)),
+        ((23.2, 16.0), (23.2, 14.0)),
+    ] {
+        assert!(
+            lines.iter().any(|(a, b)| {
+                (near(a.x, ax) && near(a.y, ay) && near(b.x, bx) && near(b.y, by))
+                    || (near(b.x, ax) && near(b.y, ay) && near(a.x, bx) && near(a.y, by))
+            }),
+            "missing courtyard edge ({ax}, {ay}) to ({bx}, {by}): {lines:?}"
+        );
+    }
+    assert!(!dropped(&out)
+        .iter()
+        .any(|note| note.contains("Top Courtyard")));
+    Ok(())
+}

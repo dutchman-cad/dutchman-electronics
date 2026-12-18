@@ -228,8 +228,9 @@ not an independently measured manufactured opening.
 
 Qwiic Joystick saves six pads with stop="no"; LiPo Fuel Gauge saves nine
 SMDs and Artemis one with stop="no". We cover these pads (both faces of
-through pads). Cream switches describe paste and receive a separate count;
-they do not change mask. No thermals, first, or alwaysstop attributes occur
+through pads). Cream switches describe paste; they do not change mask. We retain SMD
+pad-sized openings on the corresponding Paste layer unless cream="no".
+We use the copper pad shape and placement, without CAM cream-frame expansion. No thermals, first, or alwaysstop attributes occur
 on these pads.
 
 Stop artwork occurs as Artemis wires and a circle, Edge a circle; LiPo
@@ -242,7 +243,8 @@ polygons include half their edge width beyond their boundary, as in step 6.
 A stroked shape gives several overlapping openings (its fill, and a
 round-ended stroke per edge); the drawing code unites openings, so we keep
 the pieces as they are, with exact arcs. Expansion work remains bounded. Layers 31/32 are cream artwork;
-we count them by shape and layer and do not draw them as mask.
+we retain their shapes as Paste graphics on their respective faces, separate
+from mask openings. Mirrored packages exchange those faces.
 
 ## Layer declarations and listing (step 8)
 
@@ -256,9 +258,10 @@ following numbers and names; a declaration alone does not prove fabrication use.
 | 1–16 | Top, numbered Route layers (some renamed power nets), Bottom; only layerSetup members occupy the copper stack |
 | 17–20 | Pads, Vias, Unrouted, Dimension; aggregate pad/via metadata and unrouted artwork are omitted; Dimension defines the outline |
 | 21–28 | tPlace/bPlace, tOrigins/bOrigins, tNames/bNames, tValues/bValues; origins are omitted; placement and names/values are silkscreen |
-| 29–36 | tStop/bStop, tCream/bCream, tFinish/bFinish, tGlue/bGlue; stop is mask, cream is omitted paste; finish and glue are omitted metadata |
+| 29–36 | tStop/bStop, tCream/bCream, tFinish/bFinish, tGlue/bGlue; stop is mask, cream is paste artwork; finish and glue are omitted metadata |
 | 37–44 | tTest/bTest, tKeepout/bKeepout, tRestrict/bRestrict, vRestrict, Drills; omitted test, restriction, and drill documentation |
-| 45–52 | Holes, Milling, Measures, Document, Reference, dxf, tDocu/bDocu; omitted mechanical/documentation artwork |
+| 45–50 | Holes, Milling, Measures, Document, Reference, dxf; omitted mechanical/documentation artwork |
+| 51–52 | tDocu/bDocu; assembly artwork on the top/bottom side |
 
 Odd/even face pairs 21–42 and 51/52 follow the t/b names above. Copper mirrors
 exchange 1/16, 2/15 and so on without activating unused copper. Other numbers
