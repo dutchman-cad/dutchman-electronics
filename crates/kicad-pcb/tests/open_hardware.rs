@@ -1,6 +1,6 @@
 //! The reader against openly licensed boards made by others (tests/open-hardware, one folder each
-//! with its README.txt). Every number here is the one KiCad 9.0 itself gives for the saved file
-//! (see the folder's README.txt), not one the reader gave.
+//! with its README.txt). Every number here is the one KiCad itself (9.0, or 10 for a file it wrote)
+//! gives for the file (see the folder's README.txt), not one the reader gave.
 
 #![allow(
     clippy::unwrap_used,
@@ -151,4 +151,84 @@ fn franzininho_diy_has_30_footprints_28_on_top_and_2_on_the_bottom() {
     assert!(c("X1").unwrap().footprint.contains("USB-A-H"));
     assert!(c("IC1").unwrap().footprint.contains("DIP-8"));
     assert!(c("RESET").is_some());
+}
+
+/// The copper layers of any depth: the outer two and every inner one. (The wildcard layer that
+/// through-hole pads name is left out; `copper_layers` above counts only the layers with a side,
+/// so it cannot see the inner ones.)
+fn all_copper_layers(o: &ReadOutcome) -> usize {
+    o.board
+        .layers
+        .iter()
+        .filter(|l| l.kind == LayerKind::Copper && !l.name.contains('*'))
+        .count()
+}
+
+#[test]
+fn savitar_v2_is_a_four_layer_board_1_6_thick_with_two_outlines_in_one_file() {
+    // KiCad 10 wrote this file. Its Edge.Cuts form two closed contours (a main board and a long
+    // sensor board). The reader keeps the main board, whose box is bigger, as the outline and
+    // notes that it omitted the sensor board.
+    let o = board("savitar-v2", "SAVITAR_V2");
+    let b = &o.board;
+    assert!(near(b.thickness.unwrap(), 1.6));
+    assert_eq!(all_copper_layers(&o), 4);
+    assert!(closed(&b.outline.outer));
+    assert!(
+        b.outline.cutouts.is_empty(),
+        "cutouts {:?}; notes {:?}",
+        b.outline.cutouts,
+        o.notes
+    );
+    assert!(
+        o.notes
+            .iter()
+            .any(|n| n.message.contains("outside the outline were omitted")),
+        "{:?}",
+        o.notes
+    );
+    assert!(notes_name_outside_models(&o), "{:?}", o.notes);
+}
+
+#[test]
+fn savitar_v2_has_164_footprints_148_on_top_and_16_on_the_bottom() {
+    let o = board("savitar-v2", "SAVITAR_V2");
+    assert_eq!(o.board.components.len(), 164);
+    assert_eq!(sides(&o), (148, 16));
+    let c = |d: &str| o.board.components.iter().find(|c| c.designator == d);
+    assert!(c("DEMUX1").unwrap().footprint.contains("74HC238"));
+    assert!(c("DRV1").unwrap().footprint.contains("SOP65P640X120-17N"));
+    assert!(c("FPC1").unwrap().footprint.contains("FPC-SMD_23P"));
+    assert!(c("SW1").unwrap().footprint.contains("TS1187ABAB"));
+}
+
+#[test]
+fn tux_keychain_is_a_50_by_60_freeform_outline_with_six_copper_layers() {
+    let o = board("tux-keychain", "tuxkeychain");
+    let b = &o.board;
+    assert!(near(b.thickness.unwrap(), 1.6));
+    assert_eq!(all_copper_layers(&o), 6);
+    // One closed polygon of many corners (490 in the file), no cutouts.
+    assert!(closed(&b.outline.outer));
+    assert!(b.outline.outer.segments.len() > 400);
+    assert!(b.outline.cutouts.is_empty());
+    let (x0, y0, x1, y1) = bounds(&b.outline.outer);
+    assert!(
+        near(x1 - x0, 50.0) && near(y1 - y0, 60.0),
+        "{x0} {y0} {x1} {y1}"
+    );
+    // KiCad's page runs from (88.5, 51.7) to (138.5, 111.7); the neutral model has Y up.
+    assert!(near(x0, 88.5) && near(x1, 138.5) && near(y0, -111.7) && near(y1, -51.7));
+}
+
+#[test]
+fn tux_keychain_has_56_footprints_53_on_top_and_3_on_the_bottom() {
+    let o = board("tux-keychain", "tuxkeychain");
+    assert_eq!(o.board.components.len(), 56);
+    assert_eq!(sides(&o), (53, 3));
+    let c = |d: &str| o.board.components.iter().find(|c| c.designator == d);
+    assert!(c("U4").unwrap().footprint.contains("QFN-88"));
+    assert!(c("U6").unwrap().footprint.contains("SOIC-8"));
+    assert!(c("J3").unwrap().footprint.contains("AFC07"));
+    assert!(c("Y1").unwrap().footprint.contains("Crystal_SMD_3225"));
 }
