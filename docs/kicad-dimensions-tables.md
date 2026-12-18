@@ -20,8 +20,9 @@ the board rectangle minus the exported mask sheet.
 | QR barcode and caption, bottom | 33.838628 | 33.844100 |
 | Image on top silk | 0 | 0 |
 
-We leave dimensions and images out with Info notes because the STEP export
-also leaves them out. A group is only metadata; its members are read once
+For STEP display we leave dimensions and images out with Info notes because
+the STEP export also leaves them out. The ordinary reader retains dimension
+reference strokes and saved text positions, as described below. A group is only metadata; its members are read once
 as ordinary board items. Tables become border segments and cell texts.
 Mask cell texts cut openings rather than adding ink. This rendering policy
 is confined to KiCad; the other readers retain their drawing policy.
@@ -112,3 +113,30 @@ The complete board comparison retains two passing silk faces (Hausdorff
 differences are about 0.302%; mask net area differences are below 0.006%.
 These small whole-board percentages do not conceal the local missing islands.
 We do not claim full layer-boundary parity.
+
+## Dimension reference drawings
+
+We read aligned, orthogonal, radial, leader, and center reference strokes in
+ordinary display. We use the saved points, height, extension height, extension
+offset, and line thickness. Center marks are symmetric crosses about the first
+point. Aligned strokes use the perpendicular to the measured segment;
+orthogonal strokes use the saved orientation. Radial strokes continue by the
+saved leader length. We retain each saved `gr_text` without regenerating its
+number, units, or position. The radial and leader records in this board save
+text at page (0,0); we retain that position rather than inferring a new one.
+Center records have no text or arrows.
+
+We test extension endpoints, reference strokes at arrow tips, and saved text
+positions within 0.001 mm in `tests/dimensions.rs`. The tests cite the original
+README values and the saved board fields. We also check all six columns reach
+their silk, copper, or mask destinations, while STEP display retains its measured
+omission. Malformed geometry and unsupported dimension kinds receive Dropped
+notes instead of partial strokes.
+
+We still omit arrowhead wings and their direction settings: neither the board
+nor its README establishes the default wing angle. Arrow tips are retained as
+reference-stroke endpoints; wing-end parity is not established. We also omit
+automatic radial/leader text connections and frames. Each omission receives a
+Dropped note. These are reference drawings, not complete dimension rendering;
+we need independent geometry measurements before claiming full parity. We have
+not changed the board or its README.

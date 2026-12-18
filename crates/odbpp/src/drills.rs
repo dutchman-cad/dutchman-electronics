@@ -347,7 +347,9 @@ pub(super) fn read(
     if loose > 0 {
         notes.push(Note {
             severity: Severity::Dropped,
-            message: format!("ODB++: {loose} via pad(s) on copper layers match no via drill hit and are not read"),
+            message: format!(
+                "ODB++: {loose} via pad(s) on copper layers match no via drill hit and are omitted"
+            ),
         });
     }
     if bare_vias > 0 {
