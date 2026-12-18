@@ -5997,13 +5997,12 @@ fn framed_knockout_cuts_ink_from_the_frame_instead_of_fitting_the_letters() {
 #[cfg(feature = "kicad")]
 #[test]
 fn kicad_table_text_on_mask_cuts_an_opening() {
-    use board_model::InputFormat;
-    let mut board = kicad_pcb::KiCad
-        .read(include_bytes!(
-            "../../../kicad-pcb/tests/boards/k10-dims-tables.kicad_pcb"
-        ))
-        .unwrap()
-        .board;
+    let mut board = kicad_pcb::read_for_step(
+        include_bytes!("../../../kicad-pcb/tests/boards/k10-dims-tables.kicad_pcb"),
+        &Default::default(),
+    )
+    .unwrap()
+    .board;
     board
         .texts
         .retain(|t| board.layers[t.layer].kind == LayerKind::SolderMask && t.content != "CC0");
@@ -6136,14 +6135,13 @@ fn qr_rotated_bounds_match_independent_kicad_polygon_probes() {
 #[cfg(feature = "kicad")]
 #[test]
 fn kicad_table_copper_keeps_measured_text_circles_and_boundary() {
-    use board_model::InputFormat;
     use geo::{Distance, Euclidean};
-    let board = kicad_pcb::KiCad
-        .read(include_bytes!(
-            "../../../kicad-pcb/tests/boards/k10-dims-tables.kicad_pcb"
-        ))
-        .unwrap()
-        .board;
+    let board = kicad_pcb::read_for_step(
+        include_bytes!("../../../kicad-pcb/tests/boards/k10-dims-tables.kicad_pcb"),
+        &Default::default(),
+    )
+    .unwrap()
+    .board;
     let (overlays, _) = super::kicad_overlays(
         &board,
         &[],
@@ -6201,14 +6199,13 @@ fn kicad_table_copper_keeps_measured_text_circles_and_boundary() {
 #[cfg(feature = "kicad")]
 #[test]
 fn kicad_mask_table_text_uses_the_measured_hole_boundary() {
-    use board_model::InputFormat;
     use geo::{Distance, Euclidean};
-    let board = kicad_pcb::KiCad
-        .read(include_bytes!(
-            "../../../kicad-pcb/tests/boards/k10-dims-tables.kicad_pcb"
-        ))
-        .unwrap()
-        .board;
+    let board = kicad_pcb::read_for_step(
+        include_bytes!("../../../kicad-pcb/tests/boards/k10-dims-tables.kicad_pcb"),
+        &Default::default(),
+    )
+    .unwrap()
+    .board;
     let (overlays, _) = super::kicad_overlays(
         &board,
         &[],
