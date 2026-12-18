@@ -642,3 +642,16 @@ fn overlapping_clearances_are_subtracted_once() {
     let removed = 2.0 * std::f64::consts::PI - intersection;
     assert!((pour_area(&partial) - (104.0314 - removed)).abs() < 0.03);
 }
+
+#[test]
+fn cutout_pour_is_explicitly_omitted() {
+    // Synthetic unsupported-style probe, not evidence of cutout subtraction semantics.
+    let r = Eagle
+        .read(pour_board("pour=\"cutout\"", "").as_bytes())
+        .unwrap();
+    assert_eq!(pour_area(&r), 0.0);
+    assert!(r.notes.iter().any(|n| {
+        n.severity == board_model::Severity::Dropped
+            && n.message.contains("unsupported pour style omitted")
+    }));
+}
