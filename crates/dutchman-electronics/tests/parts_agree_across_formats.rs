@@ -1,4 +1,10 @@
 //! We compare our CC0 exports with their source boards through the readers' public APIs.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic
+)]
 #![cfg(all(
     feature = "kicad",
     feature = "odbpp",
