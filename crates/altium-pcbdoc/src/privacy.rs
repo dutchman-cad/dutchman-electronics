@@ -114,6 +114,10 @@ impl Report {
 
 /// Checks every stream of an OLE container (a `.PcbDoc`).
 pub fn check(bytes: &[u8], options: &Options) -> Result<Report, ReadError> {
+    check_within(bytes, options, MAX_INPUT_BYTES as u64)
+}
+
+fn check_within(bytes: &[u8], options: &Options, stream_limit: u64) -> Result<Report, ReadError> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(ReadError::TooLarge { bytes: bytes.len() });
     }
@@ -128,11 +132,18 @@ pub fn check(bytes: &[u8], options: &Options) -> Result<Report, ReadError> {
     let mut container = cfb::CompoundFile::open(Cursor::new(bytes.as_ref()))
         .map_err(|e| ReadError::Invalid(e.to_string()))?;
     let mut paths = Vec::new();
+    let mut stream_bytes = 0u64;
     for (seen, entry) in container.walk().enumerate() {
         if seen >= MAX_ENTRIES {
             return Err(ReadError::Invalid("too many entries".into()));
         }
         if entry.is_stream() {
+            stream_bytes = stream_bytes
+                .checked_add(entry.len())
+                .filter(|n| *n <= stream_limit)
+                .ok_or_else(|| {
+                    ReadError::Invalid("compound streams exceed shared byte limit".into())
+                })?;
             paths.push(entry.path().to_path_buf());
         }
     }
@@ -140,7 +151,7 @@ pub fn check(bytes: &[u8], options: &Options) -> Result<Report, ReadError> {
     let mut report = Report::default();
     // What all packed data in the file may unpack to, together.
     let mut budget = MAX_INPUT_BYTES;
-    // The streams together can never be bigger than the file, which is already bounded.
+    // Declared stream sizes were charged before any stream was opened.
     for path in paths {
         let name = crate::container_path(&path);
         let mut data = Vec::new();
@@ -699,6 +710,24 @@ mod tests {
             .write_all(b"PCB 6.0 Binary File\x00LAYER=TOP|WIDTH=10mil")?;
         cf.flush()?;
         Ok(cf.into_inner().into_inner())
+    }
+
+    #[test]
+    fn privacy_rejects_combined_stream_sizes_before_scanning() {
+        let mut cf = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        for name in ["/A", "/B"] {
+            cf.create_stream(name)
+                .unwrap()
+                .write_all(b"12345678")
+                .unwrap();
+        }
+        cf.flush().unwrap();
+        let bytes = cf.into_inner().into_inner();
+        assert!(check_within(&bytes, &Options::default(), 16).is_ok());
+        assert!(matches!(
+            check_within(&bytes, &Options::default(), 15),
+            Err(ReadError::Invalid(message)) if message.contains("shared byte limit")
+        ));
     }
 
     #[test]

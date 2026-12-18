@@ -1579,7 +1579,9 @@ fn hostile_dense_and_chained_drills_have_bounded_work() {
         let b = board(rect(0.0, 0.0, 4010.0, 30.0), vec![], holes);
         let start = std::time::Instant::now();
         let out = write(&b, "bounded").unwrap();
-        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        // A generous wall-clock limit: debug builds on the slowest CI runner took over 10 s.
+        // The counts below are the exact check that the work stays bounded.
+        assert!(start.elapsed() < std::time::Duration::from_secs(60));
         assert!(out.holes.len() <= MAX_MERGED_HOLES);
         assert!(out.notes.iter().any(|n| n.severity == Severity::Dropped));
         assert_eq!(out.holes.len(), if spacing == 0.0 { 1 } else { 64 });
@@ -1809,9 +1811,7 @@ fn bounded_hole_filter_preserves_step_bytes_and_notes() {
 }
 
 #[test]
-fn spatial_filter_keeps_the_original_crowded_column_limit() {
-    // We accept 65 disjoint holes: the 65th sees 64 earlier X-neighbors.
-    // Each remaining hole sees 65, exceeding the limit even though Y is disjoint.
+fn spatial_filter_keeps_disjoint_columns() {
     let b = board(
         rect(0.0, 0.0, 10.0, 202.0),
         vec![],
@@ -1820,13 +1820,49 @@ fn spatial_filter_keeps_the_original_crowded_column_limit() {
             .collect(),
     );
     let step = write(&b, "column").unwrap();
-    assert_eq!(step.holes.len(), MAX_MERGED_HOLES + 1);
-    assert_eq!(step.notes.len(), 1);
-    assert_eq!(step.notes[0].severity, Severity::Dropped);
-    assert_eq!(
-        step.notes[0].message,
-        "35 drilled hole(s) exceed the bounded neighboring-hole comparison limit and were not cut"
-    );
+    assert_eq!(step.holes.len(), 100);
+    assert!(step.notes.is_empty());
+}
+
+#[test]
+fn spatial_merge_finds_overlap_beyond_64_disjoint_neighbors() {
+    let mut copper: Vec<_> = (0..100)
+        .map(|i| hole(5.0, 1.0 + f64::from(i), 0.3))
+        .collect();
+    copper.push(hole(5.0, 1.1, 0.3));
+    let b = board(rect(0.0, 0.0, 10.0, 102.0), vec![], copper);
+    let step = write(&b, "overlap").unwrap();
+    assert_eq!(step.holes.len(), 99);
+    assert_eq!(step.merged.len(), 1);
+    assert!(step
+        .notes
+        .iter()
+        .all(|note| note.severity == Severity::Info));
+}
+
+#[test]
+fn dense_grid_cuts_all_3000_vias() {
+    // Original synthetic geometry, released under CC0 1.0.
+    // We use 60 by 50 through vias, 1 mm pitch, and 0.3 mm drills.
+    let copper = (0..3000)
+        .map(|i| CopperItem::Via {
+            net: None,
+            at: p(1.0 + f64::from(i % 60), 1.0 + f64::from(i / 60)),
+            diameter: 0.6,
+            drill: 0.3,
+            tented: [None, None],
+            mask_expansion: [None, None],
+            layers: None,
+            protection: Default::default(),
+        })
+        .collect();
+    let b = board(rect(0.0, 0.0, 61.0, 51.0), vec![], copper);
+    let step = write(&b, "grid").unwrap();
+    assert_eq!(step.holes.len(), 3000);
+    assert_eq!(step.plated_holes_cut(), 3000);
+    // Each round hole is two half cylinders.
+    assert_eq!(step.text.matches("CYLINDRICAL_SURFACE(").count(), 6000);
+    assert!(step.notes.is_empty());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2442,4 +2478,64 @@ fn filled_barrel_keeps_its_blind_span() {
     assert!(!solid.text.contains("0.125"));
     let through = tubes(&[Tube { span: None, ..tube }], 0.0, 1.6, "filled").unwrap();
     assert_ne!(solid.text, through.text);
+}
+
+#[test]
+fn oversized_step_names_and_descriptions_are_errors() {
+    let name = "'".repeat(MAX_STEP_TEXT_BYTES + 1);
+    assert!(matches!(sphere(1.0, &name), Err(StepError::TooLarge(_))));
+    let b = board(rect(0.0, 0.0, 10.0, 10.0), vec![], vec![]);
+    assert!(matches!(write(&b, &name), Err(StepError::TooLarge(_))));
+    assert!(matches!(
+        prism(&rect(0.0, 0.0, 1.0, 1.0), 0.0, 1.0, &name),
+        Err(StepError::TooLarge(_))
+    ));
+    assert!(matches!(
+        tubes(&[], 0.0, 1.0, &name),
+        Err(StepError::TooLarge(_))
+    ));
+    assert!(matches!(
+        solids(&[], "name", &name),
+        Err(StepError::TooLarge(_))
+    ));
+    assert!(matches!(
+        shapes(&[], "name", &name),
+        Err(StepError::TooLarge(_))
+    ));
+    assert!(matches!(mesh(&[], &name), Err(StepError::TooLarge(_))));
+    let at_limit = "'".repeat(MAX_STEP_TEXT_BYTES);
+    let step = sphere(1.0, &at_limit).unwrap();
+    assert!(step.text.contains(&text(&at_limit)));
+}
+
+#[test]
+fn excessive_profile_and_solid_openings_are_errors() {
+    let mut b = board(rect(0.0, 0.0, 10.0, 10.0), vec![], vec![]);
+    b.outline.cutouts = vec![Contour::default(); MAX_OPENINGS + 1];
+    assert!(matches!(write(&b, "board"), Err(StepError::TooLarge(_))));
+    let solid = Solid {
+        outline: rect(0.0, 0.0, 10.0, 10.0),
+        openings: vec![Contour::default(); MAX_OPENINGS + 1],
+        axis: Axis::Z,
+        from: 0.0,
+        to: 1.0,
+    };
+    assert!(matches!(
+        solids(&[solid], "solid", "test"),
+        Err(StepError::TooLarge(_))
+    ));
+}
+
+#[test]
+fn unusable_holes_still_count_toward_the_board_input_limit() {
+    let b = board(
+        rect(0.0, 0.0, 10.0, 10.0),
+        vec![],
+        vec![hole(1.0, 1.0, 0.0), hole(2.0, 2.0, 0.0)],
+    );
+    assert!(matches!(
+        write_within(&b, "board", 1),
+        Err(StepError::TooLarge(_))
+    ));
+    assert!(write_within(&b, "board", 2).is_ok());
 }
