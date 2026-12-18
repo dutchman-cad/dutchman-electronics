@@ -1,4 +1,10 @@
 //! Compare our paired CC0 exports without constructing package overlays.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic
+)]
 #![cfg(all(feature = "ipc2581", feature = "kicad"))]
 use board_model::{Board, Contour, CopperItem, InputFormat, Segment};
 use std::{collections::BTreeMap, path::Path};
