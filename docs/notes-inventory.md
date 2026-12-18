@@ -1,0 +1,427 @@
+# Reader note inventory
+
+We inventory the reader messages and dynamic message fragments in `origin/main` (`4326e06df0f4f894d8a08da5c0bd04598c5fbfa2`). Counts, record names, reasons, and other placeholders are filled from the input. Source locations refer to that baseline; helper arguments are listed alongside direct messages so counted notes remain visible. Wording in this inventory records the baseline before normalization.
+
+We group omissions by their meaning, rather than their severity. Informational messages that describe retained data have their own group. A fragment may be combined with a count, a prefix, or a reason at its emission site.
+
+## Dropped geometry
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/altium-pcbdoc/src/board.rs:478` | /Regions6/Data: unknown record type {kind:#04x} at byte {at}; the rest of the  stream was not read |
+| `crates/altium-pcbdoc/src/board.rs:554` | /Regions6/Data: {unreadable} region(s) could not be read |
+| `crates/altium-pcbdoc/src/components.rs:267` | /Texts6/Data: unknown record type {kind:#04x} at byte {at}; designators after  it were not read |
+| `crates/altium-pcbdoc/src/copper.rs:722` | {count} {what} on plane layer {layer} are not drawn: on a plane they  mark where copper is left out (the pull-back from the board edge, split  lines), which its split-plane regions already show |
+| `crates/altium-pcbdoc/src/copper.rs:893` | /Pads6/Data: unknown record type {kind:#04x} at byte {at}; the rest of the  stream was not read |
+| `crates/altium-pcbdoc/src/copper.rs:1081` | a pad at ({:.3}, {:.3}) has shape code {other:?}, not read yet; read as a  rectangle |
+| `crates/altium-pcbdoc/src/copper.rs:1148` | {unread_slots} pad(s) have a slot hole whose length could not be read; each is  read as a round hole of the slot's width |
+| `crates/altium-pcbdoc/src/copper.rs:1658` | {count} region(s) on {layer} left out: the paste mask (the stencil) is not drawn |
+| `crates/altium-pcbdoc/src/flex.rs:126` | /BoardRegions/Data has more than {MAX_BOARD_REGIONS} records; the rest  were not read |
+| `crates/altium-pcbdoc/src/flex.rs:146` | /BoardRegions/Data: {unreadable} board region record(s) could not be read |
+| `crates/altium-pcbdoc/src/lib.rs:409` | polygon pour settings (/Polygons6/Data) are not read; the copper each  pour holds is read as regions |
+| `crates/altium-pcbdoc/src/lib.rs:472` | {what} ({} bytes in {path}) are not read yet |
+| `crates/altium-pcbdoc/src/mask.rs:52` | {narrower} solder mask expansion rule(s) for some objects only are not read;  the board-wide rule is used for every pad |
+| `crates/altium-pcbdoc/src/models.rs:253` | bodies of components that were not read |
+| `crates/altium-pcbdoc/src/models.rs:675` | model type {} not read yet |
+| `crates/altium-pcbdoc/src/models.rs:902` | /ComponentBodies6/Data: unknown record type {kind:#04x} at byte {at}; the  rest of the stream was not read |
+| `crates/altium-pcbdoc/src/planes.rs:221` | {} plane rule(s) for some objects only are not read ({}); the board-wide rule  is used for the vias and pads they name |
+| `crates/altium-pcbdoc/src/planes.rs:462` | {unreadable} split-plane region(s) have an outline that is not read |
+| `crates/altium-pcbdoc/src/texts.rs:133` | /Texts6/Data: unknown record type {kind:#04x} at byte {at}; the texts after  it were not read |
+| `crates/altium-pcbdoc/src/texts.rs:248` | {n} text(s) on {layer} not read yet |
+| `crates/altium-pcbdoc/src/texts.rs:254` | {unreadable} text(s) could not be read |
+| `crates/kicad-pcb/src/fonts.rs:67` | embedded file(s) that are neither fonts nor 3D models were not read |
+| `crates/kicad-pcb/src/reader.rs:778` | arc(s) on a mask layer whose stroke is wider than their diameter (not read) |
+| `crates/kicad-pcb/src/reader.rs:985` | barcode(s) on an unsupported layer |
+| `crates/kicad-pcb/src/reader.rs:1382` | text box border(s) on an unsupported layer |
+| `crates/kicad-pcb/src/reader.rs:1470` | track(s) with unreadable numbers |
+| `crates/kicad-pcb/src/reader.rs:1505` | track arc(s) with unreadable numbers |
+| `crates/kicad-pcb/src/reader.rs:1551` | via(s) with unreadable numbers |
+| `crates/kicad-pcb/src/reader.rs:1646` | hole(s) of a zone fill inside none of its copper pieces were left out |
+| `crates/kicad-pcb/src/reader.rs:1921` | hidden 3D model(s) were left out, as KiCad hides them |
+| `crates/kicad-pcb/src/reader.rs:2135` | custom pad primitive(s) that are curves, strokes without width, or unreadable (left out of the pad) |
+| `crates/kicad-pcb/src/reader.rs:2280` | pad(s) with unreadable numbers |
+| `crates/kicad-pcb/src/reader.rs:3064` | chain(s) of Edge.Cuts lines that do not close were left out of the outline |
+| `crates/kicad-pcb/src/reader.rs:3073` | closed Edge.Cuts shape(s) outside the outline were left out |
+| `crates/gerber/src/component.rs:171` | placed {} part(s) from the component layers {}, with no 3D models (a part whose  pads make a package the package writer knows gets its standard body); the layers'  outlines, pins, and other objects are not part of the board model and were not read |
+| `crates/gerber/src/component.rs:182` | {} ComponentMain flash(es) without a .C (reference designator) were left out: {} |
+| `crates/gerber/src/component.rs:248` | {name} on {count} part(s) was not read: the board model has no place for it |
+| `crates/gerber/src/drill.rs:480` | {} rout path(s) that are not one straight line were left out |
+| `crates/gerber/src/drill.rs:486` | {} hole(s) before any tool was selected were left out |
+| `crates/gerber/src/layer.rs:1341` | {n} draw(s) or arc(s) with an aperture that cannot draw them were left out |
+| `crates/gerber/src/layer.rs:1376` | {n} ComponentMain flash(es) were left out: inside a block or step and repeat,  or past the {MAX_COMPONENTS} a file may give |
+| `crates/tscircuit-json/src/mapping.rs:147` | A copper pour's net was omitted when its layer was mapped away from copper. |
+| `crates/eagle-brd/src/copper.rs:365` | {unreadable} signal wires with no readable shape (a zero-length arc or a full-turn sweep) |
+| `crates/eagle-brd/src/copper.rs:509` | vias omitted: invalid dimensions, unavailable annulus rules, or reversed/out-of-stack extent |
+| `crates/eagle-brd/src/copper.rs:611` | {owner}: missing saved package {}/{}; pads omitted |
+| `crates/eagle-brd/src/copper.rs:705` | {owner}: unsupported pad shape {other} |
+| `crates/eagle-brd/src/copper.rs:857` | {count} invalid {place} holes omitted |
+| `crates/eagle-brd/src/layers.rs:186` | number={id}; active={}; visible={}; omitted shapes receive counted unsupported-layer notes |
+| `crates/eagle-brd/src/lib.rs:521` | {} Dimension circles without an outline left out |
+| `crates/eagle-brd/src/lib.rs:534` | {n} {name} elements not read (unsupported graphics, holes, text, or other design data) |
+| `crates/eagle-brd/src/lib.rs:559` | {} open or unreadable outline pieces |
+| `crates/eagle-brd/src/lib.rs:607` | {outside} Dimension circles not inside the board outline left out |
+| `crates/eagle-brd/src/mapping.rs:85` | {unmapped} pads or vias omitted: their copper layer is mapped to a non-copper role |
+| `crates/eagle-brd/src/pour.rs:590` | Polygon net {net} on unavailable layer {id} omitted |
+| `crates/eagle-brd/src/pour.rs:621` | Polygon net {net}: unsupported pour style omitted |
+| `crates/eagle-brd/src/pour.rs:762` | Polygon net {net}: {} unconnected islands omitted |
+| `crates/eagle-brd/src/pour.rs:788` | Polygon net {net} on layer {id} omitted: {reason} |
+| `crates/eagle-brd/src/silk.rs:398` | {n} {kind} omitted: unsupported layer, font, or invalid geometry |
+| `crates/ipc2581/src/copper.rs:489` | unsupported {} shape ({}) |
+| `crates/odbpp/src/copper.rs:758` | ODB++: {unplaced} copper record(s) are on layers that have no place in the  stack, and are not read |
+| `crates/odbpp/src/copper.rs:776` | ODB++: {n} copper record(s) are not read: {why}{shown} |
+| `crates/odbpp/src/drills.rs:349` | ODB++: {loose} via pad(s) on copper layers match no via drill hit and are not read |
+| `crates/odbpp/src/lib.rs:365` | ODB++: {unused} record(s) of {OUTLINE_LAYER} are not part of the outline  (open, unmatched, or not understood) |
+| `crates/odbpp/src/mask.rs:374` | {NOTE} {unplaced} solder mask layer(s) have no file or lie between copper  layers (or the job has one copper layer) and are not read |
+| `crates/odbpp/src/paste.rs:100` | ODB++: {unplaced} solder paste layer(s) have no file or lie between copper  layers (or the job has one copper layer) and are not read |
+| `crates/odbpp/src/silk.rs:265` | ODB++: {} silkscreen stroke(s) spell text ({}); they are kept as strokes, and  the text's font, height, and anchor are not read |
+| `crates/odbpp/src/stack.rs:176` | ODB++: {other} stack attribute(s) (dielectric constant, loss tangent, material,  copper weight) are not read |
+
+## Assumed values
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/altium-pcbdoc/src/copper.rs:1110` | {middle_own} pad(s) have a middle size or shape of their own; inner layers are  drawn with the top size and shape |
+| `crates/altium-pcbdoc/src/copper.rs:1119` | {bottom_unread} pad(s) have a bottom shape of their own that is not read yet;  the bottom is drawn with the top size and shape |
+| `crates/altium-pcbdoc/src/mask.rs:62` | the solder mask expansion is negative ({value:.4} mm); the mask is opened  at the pad's edge instead |
+| `crates/altium-pcbdoc/src/planes.rs:212` | no board-wide {} rule: Altium's default values are used for the planes |
+| `crates/altium-pcbdoc/src/planes.rs:258` | plane connect style {style:?} is not read yet; vias and pads of a plane's net  are drawn with a thermal relief |
+| `crates/altium-pcbdoc/src/planes.rs:268` | thermal reliefs with {} spokes are not read yet; drawn with 4 |
+| `crates/altium-pcbdoc/src/planes.rs:478` | {default_pull_back} split-plane region(s) on a plane whose pull-back the stack  does not give; Altium's default of 0.508 is used around cutouts |
+| `crates/altium-pcbdoc/src/texts.rs:270` | {unknown_fonts} stroke text(s) name a stroke font other than Default, Sans Serif,  or Serif; drawn in Default |
+| `crates/kicad-pcb/src/appearance.rs:81` | Unknown {kind} color \"{value}\"; we use the default color |
+| `crates/kicad-pcb/src/reader.rs:443` | Bezier curve(s) approximated by measured STEP curvature chords (singular curves use a 0.001 mm control-hull bound) |
+| `crates/kicad-pcb/src/reader.rs:1394` | text box border(s) drawn solid instead of patterned |
+| `crates/kicad-pcb/src/reader.rs:2124` | custom pad primitive(s) with a stroke width were drawn without the half-width the stroke adds |
+| `crates/kicad-pcb/src/reader.rs:2713` | board(s) whose stack-up has no dielectric thickness: the board thickness was used instead |
+| `crates/kicad-pcb/src/reader.rs:2792` | board(s) with no stack-up: the default stack-up was assumed; inner copper layers are placed evenly through the thickness |
+| `crates/tscircuit-json/src/lib.rs:635` | Circuit JSON stack: copper depths spread evenly through the board; unspecified copper weight uses 0.035 mm copper |
+| `crates/tscircuit-json/src/lib.rs:638` | Circuit JSON board material: {material}; substrate uses the default FR4 appearance |
+| `crates/tscircuit-json/src/lib.rs:1112` | {ovals} oval element(s) approximated by pill contours; elliptical walls and copper differ from tscircuit's view |
+| `crates/tscircuit-json/src/lib.rs:1122` | {open_vias} Circuit JSON via(s) drawn with exposed drills on a face that neither the via nor the board tents, as tscircuit's view draws them |
+| `crates/eagle-brd/src/copper.rs:876` | {assumed} pads without diameter approximated as 1.5 times drill; automatic annulus rules not evaluated |
+| `crates/eagle-brd/src/lib.rs:673` | Board thickness assumed to be 1.6 mm; copper depths are evenly spaced |
+| `crates/eagle-brd/src/silk.rs:402` | We substitute Roman Simplex stroke text; glyph widths, anchors, and automatic orientation are approximate; absent ratio uses an unverified 8 percent stroke. Spin keeps the saved rotation. |
+| `crates/ipc2581/src/lib.rs:702` | no stack-up: default stack-up assumed; inner copper placed evenly |
+| `crates/ipc2581/src/lib.rs:726` | stack-up adds up to {total:.3} mm; using the sum instead of overallThickness |
+| `crates/odbpp/src/stack.rs:229` | ODB++: no stack-up ({why}): a default 1.6 mm stack-up is assumed; inner copper  is placed evenly |
+
+## Unsupported records
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/altium-pcbdoc/src/appearance.rs:280` | {unreadable} solder mask or silkscreen color(s) in 3DCONFIGURATION could not be  read; left out |
+| `crates/altium-pcbdoc/src/components.rs:118` | {label} was not read: {why} |
+| `crates/altium-pcbdoc/src/copper.rs:730` | {count} {what} on plane layer {layer} not read yet |
+| `crates/altium-pcbdoc/src/copper.rs:737` | {count} {what} on {layer} not read yet |
+| `crates/altium-pcbdoc/src/copper.rs:744` | {} {what} left out: an angle in them is not a number of degrees |
+| `crates/altium-pcbdoc/src/copper.rs:782` | {on_layer} {what} on {KEEPOUT_LAYER} left out: a keepout is a rule for placing  and routing, not part of the board |
+| `crates/altium-pcbdoc/src/copper.rs:1640` | {count} {what} not read yet |
+| `crates/altium-pcbdoc/src/copper.rs:1764` | {stream}: unknown record type {kind:#04x} at byte {at}; the rest of the  stream was not read |
+| `crates/altium-pcbdoc/src/models.rs:281` | {free_bottom} 3D bod(ies) that belong to no component and are projected onto the  bottom not read yet |
+| `crates/altium-pcbdoc/src/models.rs:335` | {} component 3D bod(ies) not read: {why}; of {} |
+| `crates/altium-pcbdoc/src/project.rs:230` | variant \"{}\" has a variation of {designator} of kind {}, not read |
+| `crates/kicad-pcb/src/reader.rs:93` | locked flag(s) (editor state is not retained) |
+| `crates/kicad-pcb/src/reader.rs:100` | net-tie pad group(s) (electrical grouping is not retained) |
+| `crates/kicad-pcb/src/reader.rs:119` | {} field(s) (source metadata is not retained) |
+| `crates/kicad-pcb/src/reader.rs:129` | {} footprint setting(s) (source metadata is not retained) |
+| `crates/kicad-pcb/src/reader.rs:469` | drawing item(s) of kind \"{kind}\" (not read) |
+| `crates/kicad-pcb/src/reader.rs:480` | drawing item(s) with unreadable numbers |
+| `crates/kicad-pcb/src/reader.rs:1101` | table(s) with unreadable cell bounds |
+| `crates/kicad-pcb/src/reader.rs:1175` | table border segment(s) with unreadable widths |
+| `crates/kicad-pcb/src/reader.rs:1632` | zone fill piece(s) with unreadable points |
+| `crates/kicad-pcb/src/reader.rs:1763` | footprint zone(s) omitted to match KiCad STEP export |
+| `crates/kicad-pcb/src/reader.rs:1791` | footprint item(s) of kind \"{other}\" (not read) |
+| `crates/kicad-pcb/src/reader.rs:1864` | footprint variant entr(ies) without a name (not read) |
+| `crates/kicad-pcb/src/reader.rs:1883` | footprint variant do-not-populate setting(s) that are neither yes  nor no (not read) |
+| `crates/kicad-pcb/src/reader.rs:1895` | footprint variant field(s) {} (not read; only the Value is) |
+| `crates/kicad-pcb/src/reader.rs:1903` | footprint variant setting(s) {other} (not read) |
+| `crates/kicad-pcb/src/reader.rs:2739` | stack-up thickness value(s) unreadable; omitted |
+| `crates/kicad-pcb/src/reader.rs:2860` | board variant(s) without a name (not read) |
+| `crates/kicad-pcb/src/reader.rs:3025` | board item(s) of kind \"{head}\" were left out; KiCad 10 STEP export leaves them out too |
+| `crates/kicad-pcb/src/reader.rs:3045` | board item(s) of kind \"{other}\" (not read) |
+| `crates/kicad-pcb/src/stackup.rs:61` | stack-up field(s) with thickness lock or metadata dropped |
+| `crates/gerber/src/aperture.rs:387` | macro word {word} is not understood |
+| `crates/gerber/src/drill.rs:474` | {} line(s) not defined by XNC were skipped |
+| `crates/gerber/src/layer.rs:519` | a negative image polarity (IPNEG) is not read yet |
+| `crates/gerber/src/layer.rs:525` | axis select AS{rest} is not read yet |
+| `crates/gerber/src/layer.rs:530` | image rotation IR{rest} is not read yet |
+| `crates/gerber/src/layer.rs:540` | {code}{rest} is not read yet |
+| `crates/gerber/src/layer.rs:561` | format FS{rest} is not understood |
+| `crates/gerber/src/layer.rs:1335` | {n} command(s) the Layer Format does not define were skipped |
+| `crates/gerber/src/layer.rs:1360` | {n} attribute command(s) were skipped: a name empty or longer than  {MAX_ATTRIBUTE_NAME} bytes, a value longer than {MAX_ATTRIBUTE_VALUE} bytes or  of more than {MAX_ATTRIBUTE_FIELDS} fields (the attribute no longer applies),  or more than {MAX_ATTRIBUTES} attributes at once |
+| `crates/tscircuit-json/src/lib.rs:306` | We omitted pcb_panel records (no panel substrate), {excluded} elements of other boards, and {unowned} unassigned PCB/CAD elements; shared source metadata is retained. |
+| `crates/tscircuit-json/src/lib.rs:538` | {} more board(s) in this file (a panel?) were not read; only the first |
+| `crates/tscircuit-json/src/lib.rs:902` | {k} elements (not read yet) |
+| `crates/tscircuit-json/src/lib.rs:1145` | {count} {kind} element(s) with a missing or unusable field were not read |
+| `crates/tscircuit-json/src/loss.rs:17` | {kind} element(s) (source or schematic data is not retained in the board model) |
+| `crates/tscircuit-json/src/loss.rs:44` | {kind} field(s) {key} (not retained in the board model) |
+| `crates/eagle-brd/src/copper.rs:563` | invalid elements omitted |
+| `crates/eagle-brd/src/copper.rs:640` | package {tag}s omitted {why} |
+| `crates/eagle-brd/src/lib.rs:614` | {panels} separate panel contours ({pieces} pieces) left out; we keep the largest contour |
+| `crates/eagle-brd/src/mapping.rs:104` | {dropped} mapped artwork objects omitted by layer role |
+| `crates/eagle-brd/src/silk.rs:23` | omitted layer role |
+| `crates/ipc2581/src/copper.rs:597` | {count} {kind} not read |
+| `crates/ipc2581/src/lib.rs:803` | {count} {kind} not read |
+| `crates/odbpp/src/copper.rs:145` | a symbol that is not understood |
+| `crates/odbpp/src/copper.rs:150` | a record that is not understood |
+| `crates/odbpp/src/copper.rs:643` | ODB++: net names are not read: {e} |
+| `crates/odbpp/src/drills.rs:300` | ODB++: {dropped} drill record(s) on {} are not understood (including any slots) |
+| `crates/odbpp/src/lib.rs:202` | counted, not read |
+| `crates/odbpp/src/lib.rs:241` | its side is unknown, so its openings are counted, not read |
+| `crates/odbpp/src/lib.rs:416` | ODB++: {unknown} key(s) or block(s) of the job information and matrix are not understood |
+| `crates/odbpp/src/lib.rs:497` | ODB++: {features} {what} feature(s) on {layers} layer(s) are not read yet |
+| `crates/odbpp/src/lib.rs:521` | ODB++: {count} cadnet records describing nets are not read yet |
+| `crates/odbpp/src/mask.rs:382` | {NOTE} {n} solder mask record(s) are not read: {why} |
+| `crates/odbpp/src/outline.rs:169` | profile: the record \`{}\` is not understood |
+| `crates/odbpp/src/parts.rs:186` | ODB++: {n} {what} are not read |
+| `crates/odbpp/src/paste.rs:93` | ODB++: {n} solder paste record(s) are not read: {why} |
+| `crates/odbpp/src/silk.rs:286` | ODB++: {n} silkscreen record(s) are not read: {why}{shown} |
+
+## Limits reached
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/altium-pcbdoc/src/fonts.rs:197` | the embedded font {face} could not be unpacked ({}; {budget} of the  {limit} bytes allowed for all fonts were left for it); {n} text(s) use  it, and their position, height, and rotation are read |
+| `crates/kicad-pcb/src/embedded_models.rs:46` | embedded file(s) past the first {MAX_FILES} of a list were not read |
+| `crates/kicad-pcb/src/fonts.rs:56` | embedded file(s) past the first {MAX_FILES} were not read |
+| `crates/kicad-pcb/src/reader.rs:2919` | number(s) beyond 100 m for a position or 10 m for a size were treated as unreadable, and the items holding them dropped |
+| `crates/kicad-pcb/src/reader.rs:3082` | Edge.Cuts piece(s) beyond the limit were not joined |
+| `crates/gerber/src/component.rs:255` | {} more attribute(s) on parts, with names past the first {MAX_UNREAD_NAMES}  named above, were not read: the board model has no place for them |
+| `crates/tscircuit-json/src/lib.rs:811` | silkscreen texts past the stroke budget |
+| `crates/eagle-brd/src/mask.rs:16` | 1 stop-frame rule assumption: equal saved minimum and maximum decide the expansion; the multiplier's reference dimension is unmeasured |
+| `crates/eagle-brd/src/mask.rs:25` | 1 missing or invalid via-stop limit; via tenting unknown |
+
+## Retained information
+
+| Source | Message or dynamic fragment |
+|---|---|
+| `crates/altium-pcbdoc/src/appearance.rs:58` | the layer stack (V9_STACKCUSTOMDATA) could not be unpacked; no surface  finish was read |
+| `crates/altium-pcbdoc/src/board.rs:188` | {unknown} edge(s) of {what} have an unknown KIND (not 0 or 1); read as straight  lines |
+| `crates/altium-pcbdoc/src/board.rs:333` | {what}: {unmatched} arc(s) do not end at their vertices; read as straight lines |
+| `crates/altium-pcbdoc/src/board.rs:414` | no V9 layer stack in /Board6/Data; the board thickness is unknown |
+| `crates/altium-pcbdoc/src/board.rs:561` | {bad_holes} copper region(s) have holes that could not be read; they are read  without holes |
+| `crates/altium-pcbdoc/src/board.rs:665` | the board's origin is at ({x:.3}, {y:.3}) mm; Altium shows positions from  there, here they are kept as stored (nothing on the board moves) |
+| `crates/altium-pcbdoc/src/components.rs:125` | {unnamed} component(s) have no designator text; left blank |
+| `crates/altium-pcbdoc/src/copper.rs:753` | {} {what} belong to a net; the board model keeps no net for them |
+| `crates/altium-pcbdoc/src/copper.rs:762` | {} {what} name a net that /Nets6/Data does not have; read without a net |
+| `crates/altium-pcbdoc/src/copper.rs:791` | {count} {what} on {layer} are keepouts (Altium's Keepout box), not copper; left  out |
+| `crates/altium-pcbdoc/src/copper.rs:1138` | {} pad(s) have a slot hole stored shorter than it is wide, read as the same slot  turned 90 degrees: at {at} |
+| `crates/altium-pcbdoc/src/copper.rs:1260` | {} pad(s) measure their solder mask expansion from the hole's edge, which  leaves the opening smaller than the pad; read as the matching negative  expansion from the pad's edge |
+| `crates/altium-pcbdoc/src/copper.rs:1271` | {} pad(s) have a paste mask expansion of their own; the paste mask is not  drawn |
+| `crates/altium-pcbdoc/src/copper.rs:1281` | {} pad(s) have their paste turned off; the paste mask is not drawn |
+| `crates/altium-pcbdoc/src/copper.rs:1439` | {spans} blind or buried via(s) read with the copper layers they join |
+| `crates/altium-pcbdoc/src/copper.rs:1447` | {partial} via(s) name a layer that is not a copper layer of the stack; read as  running through the whole board |
+| `crates/altium-pcbdoc/src/copper.rs:1634` | {poured} copper region(s) are the copper of a polygon pour |
+| `crates/altium-pcbdoc/src/copper.rs:1647` | {unresolved_nets} region(s) have a net or polygon reference that could not be  resolved; read without a net |
+| `crates/altium-pcbdoc/src/flex.rs:282` | {head}{}; regions: {} |
+| `crates/altium-pcbdoc/src/flex.rs:283` | , with no bend folded |
+| `crates/altium-pcbdoc/src/fonts.rs:141` | /EmbeddedFonts6/Data could not be read ({why}); no embedded font was read |
+| `crates/altium-pcbdoc/src/fonts.rs:217` | and {more} more TrueType font(s) that the board does not embed |
+| `crates/altium-pcbdoc/src/fonts.rs:224` | {unused} embedded font(s) that no text uses were not handed over |
+| `crates/altium-pcbdoc/src/lib.rs:213` | the file's allocation table marked {repaired} sector(s) past its end as in  use; they were treated as free (the file was written by a program other  than Altium?) |
+| `crates/altium-pcbdoc/src/lib.rs:243` | {copy} does not repeat {plain}; only {plain} was read |
+| `crates/altium-pcbdoc/src/models.rs:290` | {no_color} extruded 3D bod(ies) have a color or opacity that could not be read;  left without a color |
+| `crates/altium-pcbdoc/src/models.rs:309` | no component |
+| `crates/altium-pcbdoc/src/models.rs:323` | {o} ({n}) |
+| `crates/altium-pcbdoc/src/models.rs:330` | {} more |
+| `crates/altium-pcbdoc/src/models.rs:351` | /Models/{n} |
+| `crates/altium-pcbdoc/src/models.rs:352` | NAME |
+| `crates/altium-pcbdoc/src/models.rs:371` | CHECKSUM |
+| `crates/altium-pcbdoc/src/models.rs:453` | 3D model {} ({}) could not be unpacked: {why}; {} left without a model |
+| `crates/altium-pcbdoc/src/planes.rs:347` | the {shape} at ({:.3}, {:.3}) |
+| `crates/altium-pcbdoc/src/planes.rs:373` | a split-plane region names a net that /Nets6/Data does not have; read without a net |
+| `crates/altium-pcbdoc/src/planes.rs:445` | {} pad(s) with a slot or square hole join a plane of their own net by a round  thermal relief about the slot's length or the square's diagonal: {named} |
+| `crates/altium-pcbdoc/src/planes.rs:455` | {no_layer} split-plane region(s) name a plane that is not in the layer stack |
+| `crates/altium-pcbdoc/src/planes.rs:469` | board cutouts cut out of split-plane regions {cut} time(s), each grown by its  plane's pull-back from the board edge |
+| `crates/altium-pcbdoc/src/planes.rs:487` | {} split-plane region(s) read as plane copper, with clearances and thermal  reliefs from the plane rules |
+| `crates/altium-pcbdoc/src/project.rs:193` | variant \"{}\" sets the parameter {parameter} of {designator} to  {new_value}; only a part's Comment is read |
+| `crates/altium-pcbdoc/src/project.rs:220` | variant \"{}\" fits the alternate part {alternate} for  {designator}; alternate part not applied |
+| `crates/altium-pcbdoc/src/special_strings.rs:109` | {replaced} text(s) refer to a project parameter or to .Designator, .Comment or  .Layer_Name and show its value, as Altium does |
+| `crates/altium-pcbdoc/src/special_strings.rs:118` | {free_component_strings} text(s) read .Designator or .Comment but belong to no  component; they are drawn as written, as Altium does |
+| `crates/altium-pcbdoc/src/special_strings.rs:146` | and {more} more name(s) after a \".\" that were drawn as written, too |
+| `crates/altium-pcbdoc/src/texts.rs:261` | the inverted text {what} is drawn as plain letters: the box of an inverted  text with a border offset (or an unusable margin) is not drawn yet |
+| `crates/kicad-pcb/src/appearance.rs:110` | Unknown copper finish \"{name}\"; we draw the pads and plating gold |
+| `crates/kicad-pcb/src/embedded_models.rs:54` | the embedded 3D model {name} has no data |
+| `crates/kicad-pcb/src/embedded_models.rs:70` | the embedded 3D model {name} could not be unpacked ({why}) |
+| `crates/kicad-pcb/src/fonts.rs:75` | the embedded font {name} has no data |
+| `crates/kicad-pcb/src/fonts.rs:84` | the embedded font {name} was not used ({why}) |
+| `crates/kicad-pcb/src/fonts.rs:91` | the embedded font {name} could not be unpacked ({why}); texts in it keep the stroke font |
+| `crates/kicad-pcb/src/reader.rs:69` | the stack-up adds up to |
+| `crates/kicad-pcb/src/reader.rs:73` | {n} {what}{} |
+| `crates/kicad-pcb/src/reader.rs:77` | : {} |
+| `crates/kicad-pcb/src/reader.rs:395` | arc(s) with all three points on one line were read as lines |
+| `crates/kicad-pcb/src/reader.rs:475` | drawing item(s) without a layer |
+| `crates/kicad-pcb/src/reader.rs:498` | drawing item(s) on a layer the board does not list |
+| `crates/kicad-pcb/src/reader.rs:545` | drawing item(s) on layer {layer_name} (a mask layer of no side) |
+| `crates/kicad-pcb/src/reader.rs:551` | drawing item(s) on layer {layer_name} (only silkscreen, copper, and the outline are read) |
+| `crates/kicad-pcb/src/reader.rs:837` | hidden text(s) were not drawn |
+| `crates/kicad-pcb/src/reader.rs:842` | empty text(s) were not drawn |
+| `crates/kicad-pcb/src/reader.rs:851` | text(s) on a layer the board does not list |
+| `crates/kicad-pcb/src/reader.rs:867` | text(s) on layer {layer_name} (only silkscreen and copper texts are read) |
+| `crates/kicad-pcb/src/reader.rs:971` | barcode(s) without a layer |
+| `crates/kicad-pcb/src/reader.rs:976` | barcode(s) on an unknown layer |
+| `crates/kicad-pcb/src/reader.rs:1087` | table(s) without a layer |
+| `crates/kicad-pcb/src/reader.rs:1091` | table(s) without cells |
+| `crates/kicad-pcb/src/reader.rs:1135` | table stroke(s) with a non-solid style were drawn solid |
+| `crates/kicad-pcb/src/reader.rs:1200` | table cell(s) without readable text |
+| `crates/kicad-pcb/src/reader.rs:1263` | text(s) set in the font \"{face}\" in a style the board does not embed were drawn in the {face_name} face |
+| `crates/kicad-pcb/src/reader.rs:1269` | text(s) set in the font \"{face}\" use a synthetic oblique of the embedded upright face |
+| `crates/kicad-pcb/src/reader.rs:1293` | text box(es) with invalid corners, margins, or stroke |
+| `crates/kicad-pcb/src/reader.rs:1362` | text box fill token(s) not accepted by KiCad |
+| `crates/kicad-pcb/src/reader.rs:1476` | track(s) on a layer the board does not list |
+| `crates/kicad-pcb/src/reader.rs:1511` | track arc(s) on a layer the board does not list |
+| `crates/kicad-pcb/src/reader.rs:1560` | blind or micro via(s) whose layers are not two different copper layers of  the board were read as through vias |
+| `crates/kicad-pcb/src/reader.rs:1569` | legacy via tenting overrides drawn covered, matching KiCad 10 STEP |
+| `crates/kicad-pcb/src/reader.rs:1597` | keep-out zone(s) (they hold no copper) |
+| `crates/kicad-pcb/src/reader.rs:1609` | zone fill(s) without a layer |
+| `crates/kicad-pcb/src/reader.rs:1615` | zone fill(s) on a layer the board does not list |
+| `crates/kicad-pcb/src/reader.rs:1622` | zone fill(s) on layer {layer_name} (only copper zones are read) |
+| `crates/kicad-pcb/src/reader.rs:1639` | zone fill(s) kept as the one contour KiCad wrote, because the fill {why} (their holes are not cut out) |
+| `crates/kicad-pcb/src/reader.rs:1663` | zone(s) with no filled copper in the file (fill them in KiCad and save) |
+| `crates/kicad-pcb/src/reader.rs:1677` | footprint(s) without a readable position |
+| `crates/kicad-pcb/src/reader.rs:1818` | 3D model file(s) named by the board, not stored in it: first {file} |
+| `crates/kicad-pcb/src/reader.rs:1830` | 3D model reference(s) past the 64 read for each footprint |
+| `crates/kicad-pcb/src/reader.rs:1896` | without a name |
+| `crates/kicad-pcb/src/reader.rs:1930` | 3D model opacity value(s) outside 0..=1 were clamped |
+| `crates/kicad-pcb/src/reader.rs:1938` | 3D model opacity value(s) that are not finite numbers were ignored |
+| `crates/kicad-pcb/src/reader.rs:1962` | non-uniform 3D model scale(s) require STEP geometry rewriting |
+| `crates/kicad-pcb/src/reader.rs:1972` | the embedded 3D model {wanted} is not in the board's embedded files |
+| `crates/kicad-pcb/src/reader.rs:2051` | custom pad primitive(s) past the 256 read for each pad |
+| `crates/kicad-pcb/src/reader.rs:2202` | trapezoid pad(s) whose deltas leave no shape were read as rectangles |
+| `crates/kicad-pcb/src/reader.rs:2212` | custom pad(s) with no readable shape were read as rectangles of their anchor size |
+| `crates/kicad-pcb/src/reader.rs:2222` | pad(s) of an unknown shape were read as rectangles |
+| `crates/kicad-pcb/src/reader.rs:2258` | pad stack layer(s) with invalid size use the front shape |
+| `crates/kicad-pcb/src/reader.rs:2286` | pad(s) whose size is not a positive number |
+| `crates/kicad-pcb/src/reader.rs:2326` | oval drill(s) longer along the pad's y axis than its x axis were read as slots turned 90 degrees in the pad |
+| `crates/kicad-pcb/src/reader.rs:2392` | pad(s) whose copper is set off from the hole (a drill offset) were drawn as outlines where the copper lies; the hole stays at the pad's position |
+| `crates/kicad-pcb/src/reader.rs:2485` | pad(s) with no copper layer and no hole |
+| `crates/kicad-pcb/src/reader.rs:2770` | the stack-up adds up to {total:.3} mm but the board says {g:.3} mm; using {total:.3} mm as KiCad does |
+| `crates/kicad-pcb/src/reader.rs:2808` | F.Cu |
+| `crates/kicad-pcb/src/reader.rs:2809` | B.Cu |
+| `crates/kicad-pcb/src/reader.rs:2819` | copper layer(s) absent from the stack-up; position unknown |
+| `crates/kicad-pcb/src/reader.rs:2856` | board variant(s) listed twice (read once) |
+| `crates/kicad-pcb/src/reader.rs:2869` | footprint variant entr(ies) for {}, a variant the board does not list (not  read) |
+| `crates/kicad-pcb/src/reader.rs:3057` | board(s) with no closed outline on Edge.Cuts |
+| `crates/kicad-pcb/src/reader.rs:3092` | embedded font(s) ({}) that no text uses were not handed over |
+| `crates/kicad-pcb/src/stackup.rs:30` | stack-up field(s) not used by the geometry model |
+| `crates/kicad-pcb/src/stackup.rs:34` | stack-up field(s) with invalid numeric value; not used: {detail} |
+| `crates/kicad-pcb/src/stackup.rs:52` | stack-up field(s) with unused appearance data |
+| `crates/kicad-pcb/src/stackup.rs:53` | {name}: read {} |
+| `crates/kicad-pcb/src/stackup.rs:62` | {name}: {} |
+| `crates/kicad-pcb/src/stackup.rs:83` | fabrication: read {} |
+| `crates/kicad-pcb/src/stackup.rs:92` | stack-up layer(s) without a name; fields retained in notes |
+| `crates/kicad-pcb/src/text_vars.rs:263` | {} text(s) use KiCad text variables and show their values, as KiCad does |
+| `crates/kicad-pcb/src/text_vars.rs:273` | CURRENT_DATE |
+| `crates/kicad-pcb/src/text_vars.rs:275` | {n} text(s) use the text variable ${{{name}}}, which KiCad fills in with the  date it draws the board on; drawn as written, since a conversion should not  stamp a date onto a board |
+| `crates/kicad-pcb/src/text_vars.rs:281` | {n} text(s) use the text variable ${{{name}}}, which neither the board nor  its project defines; drawn as written |
+| `crates/kicad-pcb/src/text_vars.rs:289` | and {more} more text variable name(s) that nothing defines were drawn as written, too |
+| `crates/kicad-pcb/src/text_vars.rs:294` | {n} text(s) use the text variable ${{{name}}}, whose value leads back to itself;  drawn as written |
+| `crates/kicad-pcb/src/text_vars.rs:300` | {} text(s) hold text variables nested more than {MAX_DEPTH} deep; drawn as written |
+| `crates/kicad-pcb/src/text_vars.rs:306` | {} text(s) would grow past {MAX_LEN} bytes with their text variables filled in;  drawn as written |
+| `crates/gerber/src/component.rs:201` | designator(s) given to more than one part, all placed; their pads cannot be told  apart, so they get no standard body: {} |
+| `crates/gerber/src/component.rs:211` | part(s) without a .CRot, placed at 0 degrees: {} |
+| `crates/gerber/src/component.rs:220` | part(s) whose .CRot is not a decimal, placed at 0 degrees: {} |
+| `crates/gerber/src/component.rs:229` | part(s) whose .CHgt is not a height above 0 and up to {MAX_HEIGHT} mm, read  without a height: {} |
+| `crates/gerber/src/component.rs:239` | {} part(s) have their height from .CHgt, used as the height of a part's  standard body, when it gets one |
+| `crates/gerber/src/component.rs:283` | part(s) whose pads on their copper layer are not all flashed SMD or BGA pads  that can be taken whole (a through-hole pad, a pad drawn as a region or a draw,  a pad with a hole, a pad a later clear object touches): all their pads stay  plain copper, so they get no standard body: {} |
+| `crates/gerber/src/component.rs:295` | more than {MAX_PAD_CHECKS} pad-against-clear-object checks on copper layer  file(s) {}: none of their pads became a part's own pad, so their parts get no  standard body |
+| `crates/gerber/src/drill.rs:391` | a tool comes before the unit |
+| `crates/gerber/src/layer.rs:1042` | arcs come before any G75; they were read as multi-quadrant arcs |
+| `crates/gerber/src/layer.rs:1315` | the file ends inside a region; the region was read as it was |
+| `crates/gerber/src/layer.rs:1321` | the file ends inside a step and repeat; it was closed |
+| `crates/gerber/src/layer.rs:1330` | the file has no end (M02); it was read up to where it stops |
+| `crates/gerber/src/layer.rs:1347` | {n} arc(s) end more than {MAX_ARC_RADIUS_GAP} mm off the circle through their  start, so they have no defined shape; they were drawn as straight lines |
+| `crates/gerber/src/layer.rs:1354` | {n} region contour(s) did not end where they started; they were closed with a straight line |
+| `crates/gerber/src/layer.rs:1369` | {n} attribute field(s) have an escape that is not \\u with 4 or \\U with 8 hex  digits of a character; they were read as written |
+| `crates/gerber/src/lib.rs:347` | layer mapping: no layer on this board matches {name} |
+| `crates/gerber/src/lib.rs:445` | {name} drawn as {role} (mapping) |
+| `crates/tscircuit-json/src/layer_list.rs:55` | outline |
+| `crates/tscircuit-json/src/layer_list.rs:109` | silkscreen-{name} |
+| `crates/tscircuit-json/src/lib.rs:298` | Circuit JSON panel boards: {choices}; read board {} ({}); use --board INDEX to choose another. Coordinates retain their panel positions. |
+| `crates/tscircuit-json/src/lib.rs:300` | pcb_board_id |
+| `crates/tscircuit-json/src/lib.rs:300` | no id |
+| `crates/tscircuit-json/src/lib.rs:621` | copper_weight (no unit or field definition in the public Circuit JSON PcbBoard type) |
+| `crates/tscircuit-json/src/lib.rs:636` | Circuit JSON unspecified or unrecognized appearance uses the look of tscircuit's own 3D view: solder mask #0f4f30 (opaque, #17613b over copper), pads #ffe066, bare board #c9a26e, silkscreen #ffffff, board edge #386f50; silkscreen text in tscircuit's own stroke alphabet |
+| `crates/tscircuit-json/src/lib.rs:804` | knockout silkscreen texts (drawn as plain ink) |
+| `crates/tscircuit-json/src/lib.rs:807` | text characters tscircuit's alphabet has no glyph for (left blank) |
+| `crates/tscircuit-json/src/lib.rs:838` | pcb_silkscreen_graphic elements (their shape is not documented) |
+| `crates/tscircuit-json/src/lib.rs:844` | pcb_component elements without a named source component |
+| `crates/tscircuit-json/src/lib.rs:876` | solder paste openings (not part of the board model) |
+| `crates/tscircuit-json/src/lib.rs:882` | courtyards (not part of the board model) |
+| `crates/tscircuit-json/src/lib.rs:884` | fabrication notes (not part of the board model) |
+| `crates/tscircuit-json/src/lib.rs:896` | tscircuit reported: {message} |
+| `crates/tscircuit-json/src/lib.rs:899` | more errors tscircuit reported |
+| `crates/tscircuit-json/src/lib.rs:906` | {kind} elements (not part of the board model) |
+| `crates/tscircuit-json/src/lib.rs:1095` | {reused_vias} trace-route via reference(s) reuse an explicit pcb_via and its drill dimensions |
+| `crates/tscircuit-json/src/lib.rs:1130` | {modelled} component(s) have no 3D model in the Circuit JSON (tscircuit  builds them only when it exports); placed without models |
+| `crates/tscircuit-json/src/lib.rs:1138` | {count} {what} |
+| `crates/tscircuit-json/src/loss.rs:55` | {n} {what} |
+| `crates/tscircuit-json/src/nets.rs:55` | A copper pour's net link could not be resolved to one named source net; its net was left unset. |
+| `crates/eagle-brd/src/copper.rs:231` | content |
+| `crates/eagle-brd/src/copper.rs:282` | {count} {message} |
+| `crates/eagle-brd/src/copper.rs:373` | {count} signal wires on unstacked/noncopper layer {id} |
+| `crates/eagle-brd/src/copper.rs:583` | element {field} attributes not interpreted |
+| `crates/eagle-brd/src/copper.rs:756` | {owner}: SMD on unstacked layer {id} |
+| `crates/eagle-brd/src/copper.rs:838` | {cream} pad cream switches retained only as a count; paste is not mask |
+| `crates/eagle-brd/src/copper.rs:842` | {count} {what} |
+| `crates/eagle-brd/src/copper.rs:849` | {repeats} repeated designators; every element retained |
+| `crates/eagle-brd/src/copper.rs:866` | {} pads are listed in more than one signal; read without a net |
+| `crates/eagle-brd/src/lib.rs:339` | name |
+| `crates/eagle-brd/src/lib.rs:372` | value |
+| `crates/eagle-brd/src/lib.rs:501` | Design rules not represented: {} |
+| `crates/eagle-brd/src/lib.rs:513` | No readable Dimension outline wires |
+| `crates/eagle-brd/src/lib.rs:530` | {duplicates} repeated Dimension wires read once |
+| `crates/eagle-brd/src/lib.rs:647` | Copper layers follow the layerSetup design rule {setup}, not the layers marked active |
+| `crates/eagle-brd/src/mask.rs:18` | 1 unavailable or unmeasured stop-frame rule: missing, negative, oversized, or unequal bounds; no expansion invented |
+| `crates/eagle-brd/src/pour.rs:552` | Polygon fills could not be clipped: no board outline |
+| `crates/eagle-brd/src/pour.rs:575` | Polygon clearance conservatively uses the largest saved copper rule for every obstacle |
+| `crates/eagle-brd/src/pour.rs:615` | Polygon net {net}: hatch rendered solid; grid orientation and origin are not established by the test boards, so spacing is not drawn |
+| `crates/eagle-brd/src/pour.rs:774` | Polygon net {net}: thermal reliefs were not drawn; complete spoke geometry is not established by saved rules, so connections are solid |
+| `crates/eagle-brd/src/silk.rs:260` | {tag} on layer {} |
+| `crates/eagle-brd/src/silk.rs:261` | layer |
+| `crates/eagle-brd/src/silk.rs:261` | invalid |
+| `crates/eagle-brd/src/silk.rs:307` | content |
+| `crates/eagle-brd/src/silk.rs:405` | We draw name/value layers 25–28 as silkscreen of their side; the board does not record the fabricator's CAM selection. |
+| `crates/ipc2581/src/copper.rs:133` | negative polarity (Layer) |
+| `crates/ipc2581/src/copper.rs:141` | fromLayer |
+| `crates/ipc2581/src/copper.rs:141` | toLayer |
+| `crates/ipc2581/src/copper.rs:248` | text records retained as strokes; font and anchor unavailable |
+| `crates/ipc2581/src/copper.rs:262` | negative polarity (Set) |
+| `crates/ipc2581/src/copper.rs:305` | line ends ({}) |
+| `crates/ipc2581/src/copper.rs:305` | lineEnd |
+| `crates/ipc2581/src/copper.rs:348` | diameter |
+| `crates/ipc2581/src/copper.rs:349` | platingStatus |
+| `crates/ipc2581/src/copper.rs:374` | features with no width |
+| `crates/ipc2581/src/copper.rs:490` | mask opening |
+| `crates/ipc2581/src/copper.rs:592` | pads without a PinRef |
+| `crates/ipc2581/src/copper.rs:667` | {unknown} via tenting sides unavailable without a solder-mask layer |
+| `crates/ipc2581/src/layers.rs:49` | layerFunction |
+| `crates/ipc2581/src/layers.rs:53` | layerOrGroupRef |
+| `crates/ipc2581/src/layers.rs:54` | sequence |
+| `crates/ipc2581/src/lib.rs:289` | name |
+| `crates/ipc2581/src/lib.rs:290` | layerFunction |
+| `crates/ipc2581/src/lib.rs:417` | net assignments outside copper sets and electrical grouping |
+| `crates/ipc2581/src/lib.rs:438` | hole tolerances ({key}) |
+| `crates/ipc2581/src/lib.rs:553` | copper features |
+| `crates/ipc2581/src/lib.rs:553` | pads and padstacks |
+| `crates/ipc2581/src/lib.rs:553` | drills and holes |
+| `crates/ipc2581/src/lib.rs:555` | {category} ({name}) |
+| `crates/ipc2581/src/lib.rs:798` | unrecognized elements ({names}) |
+| `crates/ipc2581/src/parts.rs:35` | componentRef |
+| `crates/ipc2581/src/parts.rs:42` | number |
+| `crates/ipc2581/src/parts.rs:47` | name |
+| `crates/ipc2581/src/parts.rs:200` | No 3D body available for package {kind} |
+| `crates/ipc2581/src/parts.rs:220` | {count} {label} |
+| `crates/odbpp/src/copper.rs:783` | ODB++: {unmarked} pad(s) are not marked surface-mount; any hole they have comes  with the drill layers |
+| `crates/odbpp/src/copper.rs:796` | ODB++: {unowned} copper pads have no established component ownership |
+| `crates/odbpp/src/drills.rs:355` | ODB++: {bare_vias} via drill hit(s) match no round via pad; their ring diameter is the drill's, and tenting is unknown |
+| `crates/odbpp/src/drills.rs:412` | ODB++: {bare_plated} plated drill hit(s) match no copper pad; each is a round pad of the hole's size |
+| `crates/odbpp/src/lib.rs:341` | ODB++: the job has no {OUTLINE_LAYER} layer; the outline is the profile's  polygon, so any curved edge is made of straight segments |
+| `crates/odbpp/src/lib.rs:350` | ODB++: {} outline contour(s) have no exact edges in {OUTLINE_LAYER};  the profile's polygon is used, so a curve there is made of straight  segments |
+| `crates/odbpp/src/lib.rs:391` | ODB++: the job has {} steps; only the first is read |
+| `crates/odbpp/src/lib.rs:405` | ODB++: {negative} layer(s) are not of positive polarity |
+| `crates/odbpp/src/lib.rs:505` | ODB++: {unknown} layer(s) declare no feature count, so what they hold is not counted |
+| `crates/odbpp/src/mask.rs:282` | {NOTE} {unknown} via tenting sides unavailable without a solder-mask layer |
+| `crates/odbpp/src/parts.rs:200` | No 3D body available for package {package} |
+| `crates/odbpp/src/silk.rs:293` | ODB++: {} silkscreen layer(s) lie between copper layers or the job has fewer  than two, so they have no side and are not placed on a face |
+| `crates/odbpp/src/stack.rs:167` | ODB++: {outside} dielectric or mask layer(s) lie outside the outer copper layers  or are surplus, and are not part of the stack |
