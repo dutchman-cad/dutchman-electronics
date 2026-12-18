@@ -1542,7 +1542,15 @@ fn drill_bookkeeping_adds_no_note() {
 
 #[test]
 fn via_protection_is_unknown_in_export() {
-    let board = read("k10-via-fill", "k10-via-fill-job.gbrjob").board;
+    let out = read("k10-via-fill", "k10-via-fill-job.gbrjob");
+    assert_eq!(
+        out.notes
+            .iter()
+            .filter(|n| n.message.contains("Via filling, capping"))
+            .count(),
+        1
+    );
+    let board = out.board;
     let vias: Vec<_> = board
         .copper
         .iter()

@@ -56,6 +56,12 @@ path length; reject unsafe paths and damaged archives, and note skipped links,
 special files, and unsupported metadata. We refuse concatenated gzip members and
 pax size overrides.
 
+We inspected every FileFunction and AperFunction in the k10-via-fill set,
+including job entries and drill comments. We find Copper, Soldermask, ViaPad,
+and ViaDrill roles, but no filling, capping, plugging, or covering declarations.
+We preserve unknown protection values and emit one note for vias. Mask openings
+describe tenting separately; we do not infer barrel filling from them.
+
 We check shorts and isolated named copper areas in our CC0 fab sets, including alternate drill exports, in `crates/gerber/tests/sets.rs` (`cc0_sets_pin_copper_connectivity`).
 
 ## Command and attribute inventory of our CC0 sets
