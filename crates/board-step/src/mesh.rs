@@ -12,6 +12,7 @@ pub struct MeshFace {
 /// Write planar polygons as faceted solids, retaining open pieces as surface models.
 /// Returns the STEP text and number of pieces that could not close.
 pub fn mesh(faces: &[MeshFace], name: &str) -> Result<(String, usize), StepError> {
+    check_text(name)?;
     if faces.is_empty() || faces.len() > 100_000 {
         return Err(StepError::TooLarge("mesh needs 1 to 100000 faces".into()));
     }

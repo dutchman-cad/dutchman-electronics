@@ -372,14 +372,14 @@ pub(super) fn read(
             Severity::Dropped,
             format!(
                 "{NOTE} {unplaced} solder mask layer(s) have no file or lie between copper \
-                 layers (or the job has one copper layer) and are not read"
+                 layers (or the job has one copper layer) and are omitted"
             ),
         ));
     }
     for (why, n) in lost {
         notes.push(note(
             Severity::Dropped,
-            format!("{NOTE} {n} solder mask record(s) are not read: {why}"),
+            format!("{NOTE} {n} solder mask record(s) are omitted: {why}"),
         ));
     }
     Ok(())
@@ -544,15 +544,15 @@ LAYER {\nROW=4\nCONTEXT=BOARD\nTYPE=SOLDER_MASK\nNAME=B.MASK\nPOLARITY=POSITIVE\
         let text: Vec<&str> = notes.iter().map(|n| n.message.as_str()).collect();
         assert!(
             text.iter()
-                .any(|t| t.contains("2 solder mask record(s) are not read: a line")),
+                .any(|t| t.contains("2 solder mask record(s) are omitted: a line")),
             "{text:?}"
         );
         assert!(text
             .iter()
-            .any(|t| t.contains("not read: negative polarity")));
+            .any(|t| t.contains("omitted: negative polarity")));
         assert!(text
             .iter()
-            .any(|t| t.contains("not read: a symbol that is not understood")));
+            .any(|t| t.contains("omitted: a symbol that is not understood")));
         // Nothing is open, so a side with a mask layer tents the vias.
         assert_eq!(
             tented(&board),

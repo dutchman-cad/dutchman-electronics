@@ -42,6 +42,11 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     let mut declared_layer = String::new();
     let mut spans = BTreeMap::<String, (String, String)>::new();
 
+    // Protection roles measured in k10-via-fill.xml, not inferred from layer names.
+    let mut protection_layers = BTreeMap::<String, (String, String)>::new();
+    let mut protection_role = None;
+    let mut protection_stack = String::new();
+    let mut protections = BTreeMap::<(String, u64, u64), ViaProtection>::new();
     let mut net = None;
     let mut geometry = String::new();
     let mut pad: Option<Pad> = None;
@@ -128,6 +133,16 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     "Layer" => {
                         declared_layer = get(&a, "name")?.into();
+                        if matches!(
+                            a.get("layerFunction").map(String::as_str),
+                            Some("HOLEFILL" | "COATINGCOND")
+                        ) && a.get("polarity").is_some_and(|p| p == "POSITIVE")
+                        {
+                            protection_layers.insert(
+                                declared_layer.clone(),
+                                (get(&a, "layerFunction")?.into(), get(&a, "side")?.into()),
+                            );
+                        }
                         if a.get("polarity").is_some_and(|p| p != "POSITIVE") {
                             *losses
                                 .entry("negative polarity (Layer)".into())
@@ -143,6 +158,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     "LayerFeature" => {
                         layer_name = get(&a, "layerRef")?.into();
+                        protection_role = protection_layers.get(&layer_name).cloned();
                         layer = out.board.layers.iter().position(|l| {
                             l.name == layer_name
                                 && matches!(
@@ -150,8 +166,39 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                     LayerKind::Copper
                                         | LayerKind::Silkscreen
                                         | LayerKind::SolderMask
+                                        | LayerKind::Paste
                                 )
                         });
+                    }
+                    "Pad" if protection_role.is_some() => {
+                        protection_stack = get(&a, "padstackDefRef")?.into();
+                    }
+                    "Location"
+                        if protection_role.is_some() && path.last().is_some_and(|p| p == "Pad") =>
+                    {
+                        let at = point(&a, "x", "y")?;
+                        let key = (protection_stack.clone(), at.x.to_bits(), at.y.to_bits());
+                        if protections.len() >= 20_000 && !protections.contains_key(&key) {
+                            return Err(bad("via protection matching limit"));
+                        }
+                        let value = protections.entry(key).or_default();
+                        if let Some((function, side)) = &protection_role {
+                            match (
+                                function.as_str(),
+                                side.as_str(),
+                                spans.contains_key(&layer_name),
+                            ) {
+                                ("HOLEFILL", _, true) => value.filled = Some(true),
+                                ("HOLEFILL", "TOP", false) => value.plugged[0] = Some(true),
+                                ("HOLEFILL", "BOTTOM", false) => value.plugged[1] = Some(true),
+                                ("COATINGCOND", "ALL", true) => value.capped = Some(true),
+                                _ => {
+                                    *losses
+                                        .entry("unsupported via protection roles".into())
+                                        .or_default() += 1;
+                                }
+                            }
+                        }
                     }
                     "EntryLineDesc" => line_id = get(&a, "id")?.into(),
                     "LineDesc" if path.iter().any(|p| p == "EntryLineDesc") => {
@@ -255,12 +302,14 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         location = Point::default();
                         if negative_layers.contains(&layer_name) {
                             layer = None;
+                            protection_role = None;
                         }
 
                         geometry = a.get("geometry").cloned().unwrap_or_default();
                         if a.get("polarity").is_some_and(|p| p != "POSITIVE") {
                             *losses.entry("negative polarity (Set)".into()).or_default() += 1;
                             layer = None;
+                            protection_role = None;
                         }
                     }
                     "Pad" if layer.is_some() => {
@@ -335,6 +384,23 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             c.push(point(&a, "x", "y")?);
                         }
                     }
+                    "PolyStepCurve" if layer.is_some() && !contours.is_empty() => {
+                        // None of our exports holds a curved step yet, so its bulge is not
+                        // sourced: keep the copper as a straight edge to the curve's end and
+                        // say so, rather than refuse the whole board.
+                        if let Some(c) = contours.last_mut() {
+                            contour_points += 1;
+                            if contour_points > 400_000 {
+                                return Err(bad("copper point limit"));
+                            }
+                            c.push(point(&a, "x", "y")?);
+                        }
+                        *losses
+                            .entry(
+                                "curve bulges on pour edges (each kept as a straight edge)".into(),
+                            )
+                            .or_default() += 1;
+                    }
                     "Hole" => {
                         if holes.len() >= 20_000 {
                             return Err(bad("drill matching limit"));
@@ -388,17 +454,48 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                             .collect::<Result<Vec<_>, _>>()?;
                         if !cs.is_empty() {
                             let contour = cs.remove(0);
-                            out.board.copper.push(CopperItem::Region {
-                                layer: layer.ok_or_else(|| bad("region layer"))?,
-                                contour,
-                                holes: cs,
-                                net: net.clone(),
-                            });
+                            let mut pieces = split_pour(&contour)?;
+                            let mut cutout_tests = 0usize;
+                            for hole in cs {
+                                let sample = hole
+                                    .segments
+                                    .first()
+                                    .and_then(|s| match s {
+                                        Segment::Line { from, .. } => Some(*from),
+                                        _ => None,
+                                    })
+                                    .ok_or_else(|| bad("empty pour cutout"))?;
+                                let mut target = None;
+                                for (i, (outer, _)) in pieces.iter().enumerate() {
+                                    cutout_tests =
+                                        cutout_tests.saturating_add(outer.segments.len());
+                                    if cutout_tests > 40_000_000 {
+                                        return Err(bad("pour cutout containment limit"));
+                                    }
+                                    if contains(outer, sample) {
+                                        target = Some(i);
+                                        break;
+                                    }
+                                }
+                                let piece = target
+                                    .and_then(|i| pieces.get_mut(i))
+                                    .ok_or_else(|| bad("pour cutout outside copper"))?;
+                                piece.1.push(hole);
+                            }
+                            for (contour, holes) in pieces {
+                                out.board.copper.push(CopperItem::Region {
+                                    layer: layer.ok_or_else(|| bad("region layer"))?,
+                                    contour,
+                                    holes,
+                                    net: net.clone(),
+                                });
+                            }
                         }
                         contours.clear();
                     }
                     b"LayerFeature" => {
                         layer = None;
+                        protection_role = None;
                     }
                     _ => (),
                 }
@@ -427,6 +524,32 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             .layers
             .get(layer)
             .is_some_and(|l| l.kind != LayerKind::Copper);
+        if out
+            .board
+            .layers
+            .get(layer)
+            .is_some_and(|l| l.kind == LayerKind::Paste)
+        {
+            let contour = if let Some(contour) = polygons.get(&p.shape) {
+                let mut contour = contour.clone();
+                move_contour(&mut contour, p.at, p.rotation);
+                contour
+            } else if let Some((shape, x, y)) = shapes.get(&p.shape).copied() {
+                pad_outline(shape, x, y, p.at, p.rotation)
+            } else {
+                *losses
+                    .entry(format!("unsupported paste shape ({})", p.shape))
+                    .or_default() += 1;
+                continue;
+            };
+            out.board.graphics.push(Graphic::Area {
+                layer,
+                contour,
+                holes: vec![],
+                owner: p.owner,
+            });
+            continue;
+        }
         if noncopper {
             if let Some(side) = out.board.layers.get(layer).and_then(|l| l.side) {
                 let bucket = (side == Side::Bottom, cell(p.at.x), cell(p.at.y));
@@ -528,7 +651,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 return Err(bad(format!("reversed drill span {span}")));
             }
             out.board.copper.push(CopperItem::Via {
-                protection: Default::default(),
+                protection: protections.remove(&key).unwrap_or_default(),
                 net: p.net.clone(),
                 at: p.at,
                 diameter: x,
@@ -592,10 +715,13 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     if unowned > 0 {
         losses.insert("pads without a PinRef".into(), unowned);
     }
+    if !protections.is_empty() {
+        losses.insert("unmatched via protection pads".into(), protections.len());
+    }
     for (kind, count) in losses {
         out.notes.push(Note {
             severity: Severity::Dropped,
-            message: format!("{count} {kind} not read"),
+            message: format!("{count} {kind} omitted"),
         });
     }
     let mut silk = Vec::new();
@@ -1002,5 +1128,142 @@ fn move_contour(contour: &mut Contour, at: Point, turn: f64) {
                 *end_deg += turn;
             }
         }
+    }
+}
+
+/// Split repeated-vertex bridges observed in k10-one-zone.xml into copper and holes.
+/// Export coordinates have six decimal places; use that grid without merging nearby corners.
+fn split_pour(contour: &Contour) -> Result<Vec<(Contour, Vec<Contour>)>, ReadError> {
+    let key = |p: Point| ((p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64);
+    let mut stack = Vec::<Point>::new();
+    let mut positions = BTreeMap::new();
+    let mut loops = Vec::new();
+    let first = contour
+        .segments
+        .first()
+        .and_then(|s| match s {
+            Segment::Line { from, .. } => Some(*from),
+            _ => None,
+        })
+        .ok_or_else(|| bad("unsupported pour contour"))?;
+    for p in contour
+        .segments
+        .iter()
+        .filter_map(|s| match s {
+            Segment::Line { from, .. } => Some(*from),
+            _ => None,
+        })
+        .chain(std::iter::once(first))
+    {
+        let k = key(p);
+        if let Some(pos) = positions.get(&k).copied() {
+            let tail: Vec<Point> = stack.drain(pos + 1..).collect();
+            for q in &tail {
+                positions.remove(&key(*q));
+            }
+            let mut ring: Vec<Point> = stack.get(pos).copied().into_iter().collect();
+            ring.extend(tail);
+            if ring.len() >= 3 {
+                ring.push(p);
+                let c = polygon(&ring)?;
+                let area = pour_area(&c);
+                if area.abs() > 1e-9 {
+                    loops.push((c, area));
+                }
+                if loops.len() > 4096 {
+                    return Err(bad("pour loop limit"));
+                }
+            }
+        } else {
+            positions.insert(k, stack.len());
+            stack.push(p);
+        }
+    }
+    let largest = loops
+        .iter()
+        .map(|(_, a)| *a)
+        .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+        .ok_or_else(|| bad("pour has no area"))?;
+    loops.sort_by(|a, b| a.1.abs().total_cmp(&b.1.abs()));
+    let (outer, holes): (Vec<_>, Vec<_>) = loops
+        .into_iter()
+        .partition(|(_, a)| (*a > 0.0) == (largest > 0.0));
+    let mut pieces: Vec<_> = outer.into_iter().map(|(c, _)| (c, Vec::new())).collect();
+    let mut tests = 0usize;
+    for (hole, _) in holes {
+        let p = hole
+            .segments
+            .first()
+            .and_then(|s| match s {
+                Segment::Line { from, .. } => Some(*from),
+                _ => None,
+            })
+            .ok_or_else(|| bad("empty pour hole"))?;
+        let mut target = None;
+        for (i, (outer, _)) in pieces.iter().enumerate() {
+            tests = tests.saturating_add(outer.segments.len());
+            if tests > 40_000_000 {
+                return Err(bad("pour containment limit"));
+            }
+            if contains(outer, p) {
+                target = Some(i);
+                break;
+            }
+        }
+        let piece = target
+            .and_then(|i| pieces.get_mut(i))
+            .ok_or_else(|| bad("pour hole outside copper"))?;
+        piece.1.push(hole);
+    }
+    Ok(pieces)
+}
+
+fn pour_area(c: &Contour) -> f64 {
+    c.segments
+        .iter()
+        .map(|s| match s {
+            Segment::Line { from, to } => (from.x * to.y - to.x * from.y) * 0.5,
+            _ => 0.0,
+        })
+        .sum()
+}
+
+#[cfg(test)]
+mod pour_tests {
+    use super::*;
+
+    #[test]
+    fn bridged_hole_and_second_island_keep_area() {
+        // Geometry-only probe: a 10 x 10 square, a 2 x 2 hole, and a 2 x 2 island.
+        let points: Vec<_> = [
+            (0., 0.),
+            (10., 0.),
+            (10., 10.),
+            (0., 10.),
+            (0., 0.),
+            (2., 2.),
+            (2., 4.),
+            (4., 4.),
+            (4., 2.),
+            (2., 2.),
+            (0., 0.),
+            (20., 0.),
+            (22., 0.),
+            (22., 2.),
+            (20., 2.),
+            (20., 0.),
+            (0., 0.),
+        ]
+        .into_iter()
+        .map(|(x, y)| Point { x, y })
+        .collect();
+        let pieces = split_pour(&polygon(&points).unwrap()).unwrap();
+        assert_eq!(pieces.len(), 2);
+        assert_eq!(pieces.iter().map(|(_, h)| h.len()).sum::<usize>(), 1);
+        let area: f64 = pieces
+            .iter()
+            .map(|(c, h)| pour_area(c).abs() - h.iter().map(|c| pour_area(c).abs()).sum::<f64>())
+            .sum();
+        assert!((area - 100.).abs() < 0.001);
     }
 }
