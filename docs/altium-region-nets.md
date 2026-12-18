@@ -43,12 +43,6 @@ polygon and resolves that index through `/Nets6/Data`. An absent `NET` stays
 `None`. Broken references produce a note and leave the region without a net.
 A direct net takes precedence over a polygon reference.
 
-Tracks follow the same rule. A hatched or outline-only pour is poured as
-tracks with no direct net, and bytes 5..7 of each track name its polygon
-record (`pour-modes`: 2 for the 90-degree pour, 1 for 45 degrees, 0 for
-None). Those tracks therefore carry GND. A track with `ff ff` at bytes 5..7
-belongs to no pour and keeps only its direct net.
-
 Split-plane polygons already use the documented `NET` property to calculate
 clearances (`planes.rs`); that same resolved name now also stays on the region.
 Fills use the net index at bytes 3..5 already documented in `copper.rs`.

@@ -801,7 +801,6 @@ pub(crate) fn tracks(
     data: &[u8],
     layers: &mut CopperLayers,
     components: &Components,
-    polygons: &[crate::board::Properties],
     graphics: &mut Vec<Graphic>,
     mask_openings: &mut Vec<board_model::MaskOpening>,
     notes: &mut Vec<Note>,
@@ -816,19 +815,7 @@ pub(crate) fn tracks(
         let from = point(body, 13)?;
         let to = point(body, 21)?;
         let width = length(body, 29)?;
-        // A hatched or outline-only pour is poured as tracks with no net of their own; bytes
-        // 5..7 hold their pour's index in /Polygons6/Data (`pour-modes`), whose NET they carry.
-        let net = match layers.net(body) {
-            Ok(None) => match read_u16(body, 5).filter(|&i| i != u16::MAX) {
-                Some(index) => polygons
-                    .get(usize::from(index))
-                    .ok_or(())
-                    .and_then(|record| polygon_net(record, layers)),
-                None => Ok(None),
-            },
-            net => net,
-        }
-        .unwrap_or_else(|()| {
+        let net = layers.net(body).unwrap_or_else(|()| {
             skipped.unnamed_net += 1;
             None
         });
@@ -2021,7 +2008,6 @@ mod tests {
             &data,
             &mut layers,
             &Components::default(),
-            &[],
             &mut graphics,
             &mut Vec::new(),
             &mut notes,
@@ -2052,7 +2038,6 @@ mod tests {
             &data,
             &mut l,
             &none,
-            &[],
             &mut graphics,
             &mut Vec::new(),
             &mut notes
@@ -2151,7 +2136,6 @@ mod tests {
             &[TRACK_RECORD, 0xff, 0xff, 0xff, 0x7f],
             &mut m,
             &none,
-            &[],
             &mut g,
             &mut Vec::new(),
             &mut notes
@@ -2161,7 +2145,6 @@ mod tests {
             &[TRACK_RECORD, 2, 0, 0, 0, 1, 0],
             &mut m,
             &none,
-            &[],
             &mut g,
             &mut Vec::new(),
             &mut notes
@@ -2233,17 +2216,11 @@ mod tests {
             &mut notes
         )
         .is_err());
-        assert!(tracks(
-            &[0x42],
-            &mut m,
-            &none,
-            &[],
-            &mut g,
-            &mut Vec::new(),
-            &mut notes
-        )
-        .unwrap()
-        .is_empty());
+        assert!(
+            tracks(&[0x42], &mut m, &none, &mut g, &mut Vec::new(), &mut notes)
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(notes.last().map(|n| n.severity), Some(Severity::Dropped));
     }
 
@@ -2276,7 +2253,6 @@ mod tests {
                         &data,
                         &mut layers,
                         &components,
-                        &[],
                         &mut graphics,
                         &mut openings,
                         &mut notes,

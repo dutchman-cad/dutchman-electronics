@@ -56,8 +56,7 @@ fn check(name: &str) -> Result<(), Box<dyn std::error::Error>> {
             ("track", &[Some("SIG")]),
             ("region", &[Some("SIG")]),
         ],
-        // Hatched and outline-only pours are poured as tracks that carry the pour's net.
-        "pour-modes.PcbDoc" => &[("region", &[Some("GND")]), ("track", &[Some("GND")])],
+        "pour-modes.PcbDoc" => &[("region", &[Some("GND")])],
         "small-board.PcbDoc" => &[
             ("pad", &[None, Some("GND"), Some("SIG"), Some("N2")]),
             ("track", &[Some("GND"), Some("SIG"), Some("N2")]),
