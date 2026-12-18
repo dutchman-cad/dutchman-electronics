@@ -2,8 +2,8 @@
 
 We make a mechanical view of your board. Choose your file format:
 
-- [IPC-2581](ipc2581.md): measured revision C outline, cutouts, stack, and initial copper/drills, in progress.
-- [ODB++](odbpp.md): a folder or ZIP of an uncompressed export; detection and the layer listing only so far.
+- [IPC-2581](ipc2581.md): revision C millimeter exports: outline, cutouts, stack, copper, drills, placements, silkscreen, and mask.
+- [ODB++](odbpp.md): a folder, ZIP, tar, or gzip-compressed tar export: outline, stack, copper, drills, placements, silkscreen, mask, and retained paste openings.
 - [KiCad](kicad.md): `.kicad_pcb`, KiCad 6 through 10 ([header versions](../../crates/kicad-pcb/README.md)).
 - [Altium](altium.md): `.PcbDoc` and `.PrjPcb`.
 - [tscircuit](tscircuit.md): `.circuit.json` and `.tsx`.
@@ -36,7 +36,3 @@ bodies by default where applicable; `--bodies file` keeps the board's own usable
 bodies, and `--bodies none` places no bodies at all. The [standard-body description](../../README.md#standard-bodies)
 explains this choice. Check the notes and missing-model report before relying
 on a component envelope.
-
-ODB++: Started. We recognize a job folder or ZIP and list its layers; no geometry is read yet.
-
-IPC-2581: In progress. We read measured revision C millimeter exports: board profile, cutouts, and ordered physical layer thicknesses. Other elements receive counted loss notes.

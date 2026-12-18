@@ -70,12 +70,21 @@ job yet, and a note counts them.
 
 A note counts what each other kind of
 layer declares (for example "28 documentation feature(s) on 1 layer(s) are not read yet"), and says when
-the job's separate cadnet netlist is left out. A ZIP or tar reads like its folder. An archive that names a path that leaves the tree, an
+the job's separate cadnet netlist is left out. The [copper connectivity check](../connectivity.md) finds no short between nets on any of
+our eleven exports. A ZIP or tar reads like its folder. An archive that names a path that leaves the tree, an
 absolute path, a file twice, or more than 100,000 entries is refused, as is one larger than
 256 MiB once inflated or with a damaged gzip or tar frame. The files are read
 with bounded sizes, line lengths, and counts, and a name that could not be a folder name is
 never opened. This coverage is established from our eleven exports, not from general ODB++
 compliance. A layer mapping (`--layer`) does not apply to a job yet.
+
+We check geometry and stack values in the [export regressions](../../crates/odbpp/tests/exports.rs),
+mask behavior in the [mask regressions](../../crates/odbpp/tests/mask.rs),
+and paste openings on both sides in the [paste regressions](../../crates/odbpp/tests/paste.rs).
+We retain paste geometry even though the package does not draw it.
+These fixture checks do not establish a measured worst difference for arbitrary jobs.
+The default 1.6 mm stack and archive size limits above are implementation choices,
+not measured accuracy bounds.
 
 ## Neutral-model coverage
 

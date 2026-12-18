@@ -218,13 +218,14 @@ fn every_open_hardware_folder_names_an_accepted_license_its_source_and_its_attri
                 "{name}: no `- {key}` line"
             );
         }
-        // Written for the KiCad 9 file format.
+        // Written for the KiCad 9 file format (version 2024...) or the KiCad 10 one (2026...).
         let board = std::fs::read_to_string(&boards_in(&folder)[0]).unwrap();
         assert!(
-            board
-                .strip_prefix("(kicad_pcb")
-                .is_some_and(|rest| rest.trim_start().starts_with("(version 2024")),
-            "{name}: not a KiCad 9 file"
+            board.strip_prefix("(kicad_pcb").is_some_and(|rest| {
+                let rest = rest.trim_start();
+                rest.starts_with("(version 2024") || rest.starts_with("(version 2026")
+            }),
+            "{name}: not a KiCad 9 or 10 file"
         );
     }
 }
@@ -236,14 +237,21 @@ fn no_open_hardware_board_names_a_path_an_address_or_a_computer() {
         let text = std::fs::read_to_string(board).unwrap();
         for (n, line) in text.lines().enumerate() {
             let l = line.to_ascii_lowercase();
-            // An e-mail address has a word character on both sides of the @ (a footprint named
-            // "@HOLE0" does not).
+            // An e-mail address has a word character on both sides of the @ and a dotted domain
+            // after it (a footprint named "@HOLE0" does not, and neither does the language tag
+            // in "demultiplexer@en-us").
             let bytes = l.as_bytes();
             let email = bytes.iter().enumerate().any(|(i, b)| {
-                *b == b'@'
-                    && i > 0
-                    && bytes.get(i + 1).is_some_and(|c| c.is_ascii_alphanumeric())
-                    && bytes.get(i - 1).is_some_and(|c| c.is_ascii_alphanumeric())
+                if *b != b'@' || i == 0 {
+                    return false;
+                }
+                let word = |at: usize| bytes.get(at).is_some_and(|c| c.is_ascii_alphanumeric());
+                let domain: String = bytes[i + 1..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || **c == b'.' || **c == b'-')
+                    .map(|c| char::from(*c))
+                    .collect();
+                word(i - 1) && word(i + 1) && domain.trim_end_matches('.').contains('.')
             });
             let bad = email
                 || l.contains("/home/")

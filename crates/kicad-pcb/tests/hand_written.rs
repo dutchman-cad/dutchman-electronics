@@ -896,7 +896,7 @@ fn hidden_models_are_counted_once_and_the_first_shown_model_survives() {
             assert_eq!(notes[0].severity, Severity::Info);
             assert_eq!(
                 notes[0].message,
-                "2 hidden 3D model(s) were left out, as KiCad hides them"
+                "2 hidden 3D model(s) were omitted, as KiCad hides them"
             );
             assert!(!o.notes.iter().any(|n| n.message.contains("extra 3D")));
         }

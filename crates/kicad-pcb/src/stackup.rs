@@ -58,7 +58,7 @@ fn fields<'a>(
                 // Placement consumes the number; only its editor lock is lost.
                 for flag in field.args().iter().skip(1) {
                     tally.field(
-                        "stack-up field(s) with thickness lock or metadata dropped",
+                        "stack-up field(s) with thickness lock or metadata omitted",
                         format!("{name}: {}", value(flag)),
                     );
                 }
