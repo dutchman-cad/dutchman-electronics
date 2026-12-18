@@ -187,12 +187,12 @@ fn arc(path: &str, frame: Frame) -> Option<Piece> {
         return None;
     }
     let num = |t: &str| t.parse::<f64>().ok().filter(|v| v.is_finite());
-    let (rx, ry) = (num(*rx)?, num(*ry)?);
+    let (rx, ry) = (num(rx)?, num(ry)?);
     if rx <= 0.0 || (rx - ry).abs() > 1e-9 * rx.max(1.0) {
         return None;
     }
-    let from = frame.point(num(*x0)?, num(*y0)?);
-    let to = frame.point(num(*x1)?, num(*y1)?);
+    let from = frame.point(num(x0)?, num(y0)?);
+    let to = frame.point(num(x1)?, num(y1)?);
     let large = *large == "1";
     let clockwise = *sweep == "1";
     let chord = distance(from, to);
