@@ -17,7 +17,10 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Counts {
     pads: usize,
     vias: usize,
-    pours: usize,
+    // Whether the net has poured copper. Formats split one pour into different
+    // numbers of regions (a Gerber region per filled piece), so we compare only
+    // presence here; the connectivity check compares the pour islands.
+    pours: bool,
 }
 
 fn counts(board: &Board) -> BTreeMap<String, Counts> {
@@ -29,7 +32,7 @@ fn counts(board: &Board) -> BTreeMap<String, Counts> {
         match item {
             CopperItem::Pad { .. } | CopperItem::PolygonPad { .. } => count.pads += 1,
             CopperItem::Via { .. } => count.vias += 1,
-            CopperItem::Region { .. } => count.pours += 1,
+            CopperItem::Region { .. } => count.pours = true,
             CopperItem::Track { .. } | CopperItem::TrackArc { .. } => {}
         }
     }
