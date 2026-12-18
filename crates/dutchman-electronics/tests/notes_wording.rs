@@ -309,6 +309,10 @@ fn cc0_board_notes_follow_documented_wording() -> Result {
         if !dir.is_dir() || !cc0(&dir.join("set"), &root)? {
             continue;
         }
+        // A drills-only export is read together with its layers in sets.rs, not alone.
+        if dir.file_name().and_then(|n| n.to_str()) == Some("kicad-all-features-separate-drills") {
+            continue;
+        }
         let mut set = Vec::new();
         for path in files(&dir)? {
             set.push(gerber::SetFile {
@@ -320,14 +324,15 @@ fn cc0_board_notes_follow_documented_wording() -> Result {
                 bytes: std::fs::read(path)?,
             });
         }
-        // Like sets.rs, read whole job files, or the Altium top copper entry
-        // when the exporter provides no job file.
+        // Like sets.rs, read whole job files, or the top copper entry
+        // (Altium's, or KiCad's plain export) when there is no job file.
         let entry = set
             .iter()
             .find(|f| f.name.ends_with(".gbrjob"))
             .or_else(|| {
-                set.iter()
-                    .find(|f| f.name.ends_with("_Copper_Signal_Top.gbr"))
+                set.iter().find(|f| {
+                    f.name.ends_with("_Copper_Signal_Top.gbr") || f.name.ends_with("-F_Cu.gtl")
+                })
             })
             .unwrap_or_else(|| panic!("no set entry: {}", dir.display()));
         let out = gerber::read_set(&entry.name, &set)
