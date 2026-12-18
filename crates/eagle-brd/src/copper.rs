@@ -519,7 +519,6 @@ impl Saved {
                 note(&mut out.notes, severity, format!("{count} {message}"));
             }
         }
-        let mut cream = 0usize;
         let mut expanded = 0usize;
         let mut assumed = 0usize;
         let mut bad_holes = 0usize;
@@ -567,6 +566,13 @@ impl Saved {
             };
             *names.entry(owner.clone()).or_default() += 1;
             for field in el.keys().filter(|k| {
+                if k.as_str() == "smashed"
+                    && el
+                        .get(*k)
+                        .is_some_and(|v| matches!(v.as_str(), "yes" | "no"))
+                {
+                    return false;
+                }
                 !matches!(
                     k.as_str(),
                     "name"
@@ -662,9 +668,6 @@ impl Saved {
                         bad_package_holes += 1;
                     }
                     continue;
-                }
-                if a.contains_key("cream") {
-                    cream += 1;
                 }
                 let net = a
                     .get("name")
@@ -828,16 +831,45 @@ impl Saved {
                             mask_expansion: [None; 2],
                         }
                     };
+                    if !through && !a.get("cream").is_some_and(|v| v == "no") {
+                        let side = out.board.layers.get(layer).and_then(|l| l.side);
+                        if let Some(side) = side {
+                            let mut attrs = Attrs::new();
+                            attrs.insert(
+                                "layer".into(),
+                                if side == Side::Top { "31" } else { "32" }.into(),
+                            );
+                            let paste_layer = match super::silk::layer(&attrs, false, ids, out) {
+                                Ok(layer) => layer,
+                                Err(_) => {
+                                    *dropped
+                                        .entry("SMD paste openings on omitted layers".into())
+                                        .or_default() += 1;
+                                    out.board.copper.push(item);
+                                    continue;
+                                }
+                            };
+                            let radius = match shape {
+                                PadShape::RoundedRectangle { radius_ratio } => {
+                                    sx.min(sy) * radius_ratio
+                                }
+                                _ => 0.0,
+                            };
+                            out.board.graphics.push(Graphic::Area {
+                                layer: paste_layer,
+                                contour: paste_contour(at, sx, sy, radius, rotation),
+                                holes: Vec::new(),
+                                owner: Some(owner.clone()),
+                            });
+                        } else {
+                            *dropped
+                                .entry("SMD paste openings without a layer side".into())
+                                .or_default() += 1;
+                        }
+                    }
                     out.board.copper.push(item);
                 }
             }
-        }
-        if cream > 0 {
-            note(
-                &mut out.notes,
-                Severity::Dropped,
-                format!("{cream} pad cream switches retained only as a count; paste is not mask"),
-            );
         }
         for (what, count) in dropped {
             note(&mut out.notes, Severity::Dropped, format!("{count} {what}"));
@@ -1069,6 +1101,43 @@ pub(super) fn shape(
         },
     );
     Ok(out)
+}
+
+// A pad-sized stencil opening, with the same rounded corners and placement as copper.
+fn paste_contour(at: Point, sx: f64, sy: f64, radius: f64, rotation: f64) -> Contour {
+    let x = sx / 2.0;
+    let y = sy / 2.0;
+    let mut segments = Vec::new();
+    let tx = |x, y| transform(Point { x, y }, at, rotation, false);
+    for (cx, cy, start) in [
+        (x - radius, y - radius, 0.0_f64),
+        (-x + radius, y - radius, 90.0),
+        (-x + radius, -y + radius, 180.0),
+        (x - radius, -y + radius, 270.0),
+    ] {
+        if radius > 0.0 {
+            segments.push(Segment::Arc {
+                center: tx(cx, cy),
+                radius,
+                start_deg: start + rotation,
+                end_deg: start + 90.0 + rotation,
+                clockwise: false,
+            });
+        }
+        let angle = (start + 90.0).to_radians();
+        let from = tx(cx + radius * angle.cos(), cy + radius * angle.sin());
+        let (nx, ny) = match start as u16 {
+            0 => (-x + radius, y),
+            90 => (-x, -y + radius),
+            180 => (x - radius, -y),
+            _ => (x, y - radius),
+        };
+        let to = tx(nx, ny);
+        if from != to {
+            segments.push(Segment::Line { from, to });
+        }
+    }
+    Contour { segments }
 }
 
 #[cfg(test)]
