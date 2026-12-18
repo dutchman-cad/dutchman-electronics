@@ -5,9 +5,16 @@
     feature = "ipc2581",
     feature = "gerber"
 ))]
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use board_model::{Board, InputFormat, Layer, LayerKind, ReadError};
+use odbpp::Tree as _;
 use std::path::{Path, PathBuf};
 
 struct Folder(PathBuf);
