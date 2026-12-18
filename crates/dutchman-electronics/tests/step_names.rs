@@ -1,5 +1,10 @@
 //! We audit generated STEP labels through the public command on our CC0 boards.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic
+)]
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -241,14 +246,19 @@ fn cli_escaped_names_share_generated_bodies() -> Result<()> {
     )?;
     let out = dir.join("package");
     let (models, _) = audit(&input, &out)?;
-    assert_eq!(models, 1, "equal generated bodies share a model");
+    // A standard body is two model files; the second equal part reuses both.
+    assert_eq!(models, 2, "equal generated bodies share their models");
     let manifest: Value = serde_json::from_slice(&std::fs::read(out.join("manifest.json"))?)?;
     assert_eq!(manifest["name"], "R'é");
     let parts = manifest["parts"].as_array().unwrap();
-    for name in ["R'é\\1", "R'é\\2"] {
-        let part = parts.iter().find(|part| part["name"] == name).unwrap();
-        assert_eq!(part["model"], "model-1", "{name}");
-    }
+    let model = |name: &str| {
+        parts
+            .iter()
+            .find(|part| part["name"] == name)
+            .unwrap_or_else(|| panic!("{name}"))["model"]
+            .clone()
+    };
+    assert_eq!(model("R'é\\1"), model("R'é\\2"));
     let board = std::fs::read_to_string(out.join("board.step"))?;
     assert!(board.contains("PRODUCT('R''\\X2\\00E9\\X0\\','R''\\X2\\00E9\\X0\\',"));
     // The label decoder must distinguish a literal escape sequence from Unicode.
