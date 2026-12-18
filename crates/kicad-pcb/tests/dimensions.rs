@@ -2,6 +2,9 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 use board_model::{Graphic, InputFormat, Point, Severity};
+
+/// A stroke's two end points, (x, y) in mm.
+type Stroke = ((f64, f64), (f64, f64));
 use kicad_pcb::{sexpr::Node, KiCad};
 
 const BOARD: &[u8] = include_bytes!("boards/k10-dims-tables.kicad_pcb");
@@ -38,12 +41,7 @@ fn close(p: Point, expected: (f64, f64)) {
     assert!((p.y + expected.1).abs() <= 0.001, "{p:?}, {expected:?}");
 }
 
-fn check(
-    kind: &str,
-    strokes: &[((f64, f64), (f64, f64))],
-    arrows: &[(f64, f64)],
-    text: Option<(&str, (f64, f64))>,
-) {
+fn check(kind: &str, strokes: &[Stroke], arrows: &[(f64, f64)], text: Option<(&str, (f64, f64))>) {
     let read = KiCad.read(source(kind).as_bytes()).unwrap();
     assert_eq!(read.board.graphics.len(), strokes.len());
     for (graphic, (a, b)) in read.board.graphics.iter().zip(strokes) {
