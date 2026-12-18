@@ -1,4 +1,10 @@
 //! We compare our CC0 exports with their own EDA assignments and KiCad source boards.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic
+)]
 use board_model::{CopperItem, InputFormat, Point, ReadError, Segment};
 use odbpp::{read_job, Tree, INFO_PATH, MATRIX_PATH};
 use std::{collections::BTreeMap, path::PathBuf};
