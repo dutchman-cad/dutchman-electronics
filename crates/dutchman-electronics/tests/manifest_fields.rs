@@ -1,4 +1,5 @@
 //! Keep the field reference aligned with complete CLI packages and the optional-field contract.
+#![allow(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used)]
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
