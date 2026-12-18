@@ -175,11 +175,13 @@ fn every_export_keeps_its_feature_nets() -> Result<(), Box<dyn std::error::Error
                     x: words[2].parse()?,
                     y: words[3].parse()?,
                 };
+                // `$NONE$` is the netlist's name for "no net".
+                let expected = (*net != "$NONE$").then_some(*net);
                 assert!(
                     board
                         .copper
                         .iter()
-                        .any(|c| near(position(c), at) && c.net() == Some(*net)),
+                        .any(|c| near(position(c), at) && c.net() == expected),
                     "{name}: cadnet {line}"
                 );
             }
