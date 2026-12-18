@@ -2052,6 +2052,29 @@ fn components_accepting(
                 }
             }
         }
+        if all_external {
+            if let Some((recognizer, Bodies::Standard)) = standard {
+                if let Some(solid) = recognizer.footprint_box(p) {
+                    let id = format!("model-{}", placed.models.len().saturating_add(1));
+                    match board_step::solids(std::slice::from_ref(&solid), &id, "Footprint box") {
+                        Ok(step) => {
+                            placed.models.push((id.clone(), format!("{id}.step"), step.text.into_bytes()));
+                            placed.parts.push(json!({
+                                "name": name, "model": id, "model_source": "standard",
+                                "transform": part_frame(p, thickness),
+                                "group": if p.side == Side::Top { GROUP_TOP } else { GROUP_BOTTOM },
+                                "color": "#26262a", "notes": [{ "severity": "Degraded",
+                                    "message": format!("footprint box of assumed height {:.3} mm", solid.to) }],
+                            }));
+                            record_component_status(&mut placed, p, Some("standard"), false, !p.models.is_empty());
+                            continue;
+                        }
+                        Err(why) => placed.notes.push(json!({"severity": "Degraded",
+                            "message": format!("{name}: footprint box could not be written ({why})")})),
+                    }
+                }
+            }
+        }
         if p.models.is_empty() {
             no_model.push(name);
             record_component(&mut placed, p, None);
@@ -2920,6 +2943,27 @@ mod tests {
         let missing = components(&board.components, &embedded, 1.6);
         assert_eq!(missing.sources.get("missing"), Some(&1));
         assert_eq!(missing.missing_models.len(), 1);
+    }
+
+    #[test]
+    fn escaped_designators_keep_identity_with_shared_bodies() {
+        let designator = "R'é\\1";
+        let board = Board {
+            components: vec![
+                part(designator, 0.0, 0.0, 0.0, Side::Top),
+                part(designator, 2.0, 0.0, 0.0, Side::Top),
+            ],
+            ..Board::default()
+        };
+        let placed = components(&board.components, &[], 1.6);
+        let json = serde_json::to_string(&placed.parts).unwrap();
+        let parts: Vec<Value> = serde_json::from_str(&json).unwrap();
+        assert_eq!(parts[0]["name"], designator);
+        assert_eq!(parts[1]["name"], format!("{designator} (2)"));
+        assert_eq!(placed.models.len(), 1);
+        let step = std::str::from_utf8(&placed.models[0].2).unwrap();
+        assert!(step.contains("PRODUCT('model-1','model-1',"));
+        assert!(step.contains("MANIFOLD_SOLID_BREP('model-1',"));
     }
 
     /// Where a point of the model lands on the board.
@@ -5145,9 +5189,10 @@ mod tests {
 
         // `standard` also replaces R2's extruded body, with the models R1's body uses.
         let placed = all(Bodies::Standard);
+        // U1's pads are no package, so it gets a footprint box in `standard`.
         assert_eq!(
             names(&placed),
-            ["R1", "R1 leads", "R2", "R2 leads", "C1", "C1 leads"]
+            ["R1", "R1 leads", "R2", "R2 leads", "C1", "C1 leads", "U1"]
         );
         let model =
             |n: &str| placed.parts.iter().find(|p| p["name"] == n).unwrap()["model"].clone();
@@ -5182,11 +5227,8 @@ mod tests {
         assert!(r1_note.contains("no usable 3D model"), "{r1_note}");
         assert_ne!(model("R1"), model("C1"), "a capacitor is thicker");
         assert_ne!(model("R1 leads"), model("C1 leads"));
-        assert_eq!(
-            placed.models.len(),
-            4,
-            "a body and its leads for each of two heights"
-        );
+        // A body and its leads for each of two heights, and U1's footprint box.
+        assert_eq!(placed.models.len(), 5);
         for (_, file, bytes) in &placed.models {
             assert!(file.ends_with(".step"));
             assert!(bytes.starts_with(b"ISO-10303-21"));
@@ -5932,6 +5974,157 @@ mod model_resolution_tests {
     /// and a missing linked model and parts with no model at all (k10-all-features): only the
     /// board and its plating are parts, board.step is the default one, and no model was used,
     /// missed or noted as missing.
+    #[cfg(feature = "kicad")]
+    #[test]
+    fn footprint_boxes_use_fixture_extents_and_standard_mode_only() {
+        use board_model::InputFormat;
+        let bytes = include_bytes!("../../kicad-pcb/tests/boards/k10-all-features.kicad_pcb");
+        let board = kicad_pcb::KiCad.read(bytes).unwrap().board;
+        let recognizer = Recognizer::new(&board);
+        let j = board
+            .components
+            .iter()
+            .find(|p| p.designator == "J1")
+            .unwrap();
+        let solid = recognizer.footprint_box(j).unwrap();
+        let step = board_step::solids(&[solid], "box", "box").unwrap();
+        let (lo, hi) = crate::standard::tests::extent(&step.text);
+        for (actual, expected) in lo.into_iter().zip([-0.8, -0.8, 0.0]) {
+            assert!((actual - expected).abs() < 0.001);
+        }
+        for (actual, expected) in hi.into_iter().zip([0.8, 0.8, 3.0]) {
+            assert!((actual - expected).abs() < 0.001);
+        }
+        for (file, designator) in [
+            (
+                include_bytes!("../../kicad-pcb/tests/boards/one-resistor.kicad_pcb").as_slice(),
+                "R1",
+            ),
+            (
+                include_bytes!("../../kicad-pcb/tests/boards/one-bottom-resistor.kicad_pcb")
+                    .as_slice(),
+                "R1",
+            ),
+        ] {
+            let board = kicad_pcb::KiCad.read(file).unwrap().board;
+            let r = Recognizer::new(&board);
+            let p = board
+                .components
+                .iter()
+                .find(|p| p.designator == designator)
+                .unwrap();
+            let solid = r.footprint_box(p).unwrap();
+            let step = board_step::solids(&[solid], "box", "box").unwrap();
+            let (lo, hi) = crate::standard::tests::extent(&step.text);
+            for (actual, expected) in lo.into_iter().zip([-1.25, -0.475, 0.0]) {
+                assert!((actual - expected).abs() < 0.001, "{actual} != {expected}");
+            }
+            for (actual, expected) in hi.into_iter().zip([1.25, 0.475, 1.0]) {
+                assert!((actual - expected).abs() < 0.001);
+            }
+            // Recognized packages keep their detailed standard bodies.
+            let standard = components_with(
+                &board.components,
+                &[],
+                1.6,
+                &[],
+                Some((&r, Bodies::Standard)),
+            );
+            assert!(!standard
+                .parts
+                .iter()
+                .any(|p| p["notes"].to_string().contains("footprint box")));
+            // A neutral-model variation keeps the measured pads and placement, but
+            // uses an unknown package with no linked model.
+            let mut unknown = board.clone();
+            for p in &mut unknown.components {
+                p.footprint = "SOD-123".into();
+                p.designator = "X1".into();
+                p.models.clear();
+            }
+            for item in &mut unknown.copper {
+                match item {
+                    CopperItem::Pad { owner, .. } | CopperItem::PolygonPad { owner, .. } => {
+                        *owner = Some("X1".into())
+                    }
+                    _ => {}
+                }
+            }
+            let r = Recognizer::new(&unknown);
+            let placed = components_with(
+                &unknown.components,
+                &[],
+                1.6,
+                &[],
+                Some((&r, Bodies::Standard)),
+            );
+            assert_eq!(placed.parts.len(), 1);
+            assert_eq!(placed.parts[0]["name"], "X1");
+            let text = std::str::from_utf8(&placed.models[0].2).unwrap();
+            let (lo, hi) = crate::standard::tests::extent(text);
+            for (actual, expected) in lo.into_iter().zip([-1.25, -0.475, 0.0]) {
+                assert!((actual - expected).abs() < 0.001);
+            }
+            for (actual, expected) in hi.into_iter().zip([1.25, 0.475, 1.0]) {
+                assert!((actual - expected).abs() < 0.001);
+            }
+            assert_eq!(
+                placed.parts[0]["transform"],
+                json!(part_frame(&unknown.components[0], 1.6))
+            );
+        }
+        // Courtyards take precedence over larger silkscreen outlines.
+        let mut outlined = board.clone();
+        let silk = outlined
+            .layers
+            .iter()
+            .position(|l| l.kind == board_model::LayerKind::Silkscreen)
+            .unwrap();
+        let mut courtyard = outlined.layers[silk].clone();
+        courtyard.purpose = Some(board_model::LayerPurpose::Courtyard);
+        let courtyard_index = outlined.layers.len();
+        outlined.layers.push(courtyard);
+        for (layer, half) in [(silk, 10.0), (courtyard_index, 2.0)] {
+            outlined.graphics.push(board_model::Graphic::Line {
+                layer,
+                owner: Some("J1".into()),
+                width: 0.1,
+                from: board_model::Point {
+                    x: j.at.x - half,
+                    y: j.at.y - half,
+                },
+                to: board_model::Point {
+                    x: j.at.x + half,
+                    y: j.at.y + half,
+                },
+            });
+        }
+        let r = Recognizer::new(&outlined);
+        let solid = r.footprint_box(j).unwrap();
+        let step = board_step::solids(&[solid], "box", "box").unwrap();
+        let (lo, hi) = crate::standard::tests::extent(&step.text);
+        let close = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.001);
+        assert!(close(lo, [-2.0, -2.0, 0.0]));
+        assert!(close(hi, [2.0, 2.0, 3.0]));
+
+        for mode in [Bodies::Standard, Bodies::File] {
+            let placed = components_with(
+                std::slice::from_ref(j),
+                &[],
+                1.6,
+                &[],
+                Some((&recognizer, mode)),
+            );
+            assert_eq!(placed.parts.len(), usize::from(mode == Bodies::Standard));
+            if mode == Bodies::Standard {
+                assert_eq!(placed.parts[0]["name"], "J1");
+                assert!(placed.parts[0]["notes"]
+                    .to_string()
+                    .contains("footprint box of assumed height 3.000 mm"));
+            }
+        }
+    }
+
     #[test]
     fn bodies_none_places_no_body_and_reports_no_missing_model(
     ) -> Result<(), Box<dyn std::error::Error>> {

@@ -96,19 +96,31 @@ pub fn layer_project(head: &[u8]) -> Option<String> {
 /// a Gerber job file or an X2 layer file. Every other file is read when it says by its content
 /// that it is a job, layer or drill file of the same board.
 pub fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, ReadError> {
-    if files.len() > MAX_SET_FILES {
+    check_set(files)?;
+    assemble::read_set(entry, files)
+}
+
+fn check_set(files: &[SetFile]) -> Result<(), ReadError> {
+    check_set_within(files, MAX_SET_FILES, MAX_INPUT_BYTES)
+}
+
+fn check_set_within(
+    files: &[SetFile],
+    max_files: usize,
+    max_bytes: usize,
+) -> Result<(), ReadError> {
+    if files.len() > max_files {
         return Err(ReadError::Invalid(format!(
-            "more than {MAX_SET_FILES} files in the set"
+            "more than {max_files} files in the set"
         )));
     }
-    let total = files
-        .iter()
-        .map(|f| f.bytes.len())
-        .fold(0usize, usize::saturating_add);
-    if total > MAX_INPUT_BYTES {
+    let total = files.iter().fold(0usize, |n, f| {
+        n.saturating_add(f.bytes.len()).saturating_add(f.name.len())
+    });
+    if total > max_bytes {
         return Err(ReadError::TooLarge { bytes: total });
     }
-    assemble::read_set(entry, files)
+    Ok(())
 }
 
 /// Gerber X2 fab outputs, entered by the job file or one of the layer files.
@@ -170,6 +182,7 @@ pub fn set_layers_mapped(
     mapping: &board_model::LayerMap,
 ) -> Result<Vec<board_model::LayerListing>, ReadError> {
     use board_model::{DrawnAs, LayerListing, Side};
+    check_set(files)?;
     let job = files
         .iter()
         .find(|f| assemble::looks(&f.bytes) == assemble::Looks::Job)
@@ -331,6 +344,7 @@ pub fn read_set_mapped(
     files: &[SetFile],
     mapping: &board_model::LayerMap,
 ) -> Result<ReadOutcome, ReadError> {
+    check_set(files)?;
     let mut files = files.to_vec();
     // A source naming a purpose matches no Gerber file (a file has no purpose): a note, as in
     // the other formats, so one mapping file can serve boards whose layers differ.
@@ -451,6 +465,29 @@ pub fn read_set_mapped(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_set_entry_points_check_limits_before_parsing_or_cloning() {
+        let files = vec![
+            SetFile {
+                name: "a".into(),
+                bytes: vec![0],
+            };
+            MAX_SET_FILES + 1
+        ];
+        assert!(set_layers(&files).is_err());
+        assert!(read_set("a", &files).is_err());
+        assert!(read_set_mapped("a", &files, &board_model::LayerMap::default()).is_err());
+        let small = [SetFile {
+            name: "abc".into(),
+            bytes: vec![0],
+        }];
+        assert!(check_set_within(&small, 1, 4).is_ok());
+        assert!(matches!(
+            check_set_within(&small, 1, 3),
+            Err(ReadError::TooLarge { .. })
+        ));
+    }
 
     #[test]
     fn detects_by_content_and_name() {

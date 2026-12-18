@@ -9,6 +9,8 @@ use crate::shape::{self, pt, Area, Transform};
 
 /// The most words (primitives and variable definitions) one macro may have.
 const MAX_MACRO_WORDS: usize = 10_000;
+/// Most area and contour segments accumulated by one macro instantiation.
+const MAX_MACRO_SEGMENTS: usize = 1_000_000;
 /// The most nested brackets and unary signs in one macro expression.
 const MAX_EXPRESSION_DEPTH: usize = 64;
 /// The most operators one macro expression may chain. A long chain builds a deep tree that
@@ -408,6 +410,11 @@ pub(crate) fn parse_macro(words: &[&str]) -> Result<Macro, String> {
 impl Macro {
     /// The areas of an aperture made from this macro with the AD values `values`.
     pub(crate) fn instantiate(&self, values: &[f64]) -> Result<Vec<Area>, String> {
+        self.instantiate_within(values, MAX_MACRO_SEGMENTS)
+    }
+
+    fn instantiate_within(&self, values: &[f64], limit: usize) -> Result<Vec<Area>, String> {
+        let mut remaining = limit;
         let mut vars: HashMap<u32, f64> = HashMap::new();
         for (i, v) in values.iter().enumerate().take(MAX_VARIABLE as usize) {
             vars.insert(i as u32 + 1, *v);
@@ -426,7 +433,18 @@ impl Macro {
                     if values.iter().any(|v| !v.is_finite()) {
                         return Err(format!("primitive {code} has a value that is not a number"));
                     }
-                    parts.extend(primitive(*code, &values)?);
+                    let generated = primitive(*code, &values)?;
+                    let cost = generated.iter().fold(0usize, |n, (_, area)| {
+                        std::iter::once(&area.outer)
+                            .chain(&area.holes)
+                            .fold(n, |n, c| {
+                                n.saturating_add(c.segments.len().saturating_add(1))
+                            })
+                    });
+                    remaining = remaining
+                        .checked_sub(cost)
+                        .ok_or("macro geometry resource limit exceeded")?;
+                    parts.extend(generated);
                 }
             }
         }
@@ -575,7 +593,10 @@ fn primitive(code: u32, v: &[f64]) -> Result<Vec<(bool, Area)>, String> {
             need(9)?;
             let center = pt(get(0), get(1));
             let (mut d, t, gap) = (get(2), get(3), get(4));
-            let rings = count(get(5), code, "the number of rings")?.min(MAX_MOIRE_RINGS);
+            let rings = count(get(5), code, "the number of rings")?;
+            if rings > MAX_MOIRE_RINGS {
+                return Err(format!("primitive 6 has more than {MAX_MOIRE_RINGS} rings"));
+            }
             let mut out = Vec::new();
             for _ in 0..rings {
                 if d <= 0.0 || t <= 0.0 {
@@ -698,6 +719,25 @@ mod tests {
                     - a.holes.iter().map(|h| contour_area(h).abs()).sum::<f64>()
             })
             .sum()
+    }
+
+    #[test]
+    fn repeated_macro_primitives_share_one_geometry_budget() {
+        let macro_shape = parse_macro(&["1,1,2,0,0", "1,1,2,0,0"]).unwrap();
+        assert_eq!(macro_shape.instantiate_within(&[], 6).unwrap().len(), 2);
+        assert!(macro_shape
+            .instantiate_within(&[], 5)
+            .unwrap_err()
+            .contains("resource limit"));
+    }
+
+    #[test]
+    fn excessive_moire_rings_are_refused_instead_of_truncated() {
+        let m = parse_macro(&["6,0,0,10000,1,1,1000000000,0,0,0"]).unwrap();
+        let error = m.instantiate(&[]).unwrap_err();
+        assert!(error.contains("more than 1000 rings"), "{error}");
+        let m = parse_macro(&["6,0,0,10,1,1,2,0,0,0"]).unwrap();
+        assert_eq!(m.instantiate(&[]).unwrap().len(), 2);
     }
 
     #[test]

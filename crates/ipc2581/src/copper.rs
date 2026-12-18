@@ -42,6 +42,11 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     let mut declared_layer = String::new();
     let mut spans = BTreeMap::<String, (String, String)>::new();
 
+    // Protection roles measured in k10-via-fill.xml, not inferred from layer names.
+    let mut protection_layers = BTreeMap::<String, (String, String)>::new();
+    let mut protection_role = None;
+    let mut protection_stack = String::new();
+    let mut protections = BTreeMap::<(String, u64, u64), ViaProtection>::new();
     let mut net = None;
     let mut geometry = String::new();
     let mut pad: Option<Pad> = None;
@@ -128,6 +133,16 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     "Layer" => {
                         declared_layer = get(&a, "name")?.into();
+                        if matches!(
+                            a.get("layerFunction").map(String::as_str),
+                            Some("HOLEFILL" | "COATINGCOND")
+                        ) && a.get("polarity").is_some_and(|p| p == "POSITIVE")
+                        {
+                            protection_layers.insert(
+                                declared_layer.clone(),
+                                (get(&a, "layerFunction")?.into(), get(&a, "side")?.into()),
+                            );
+                        }
                         if a.get("polarity").is_some_and(|p| p != "POSITIVE") {
                             *losses
                                 .entry("negative polarity (Layer)".into())
@@ -143,6 +158,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     "LayerFeature" => {
                         layer_name = get(&a, "layerRef")?.into();
+                        protection_role = protection_layers.get(&layer_name).cloned();
                         layer = out.board.layers.iter().position(|l| {
                             l.name == layer_name
                                 && matches!(
@@ -150,8 +166,39 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                     LayerKind::Copper
                                         | LayerKind::Silkscreen
                                         | LayerKind::SolderMask
+                                        | LayerKind::Paste
                                 )
                         });
+                    }
+                    "Pad" if protection_role.is_some() => {
+                        protection_stack = get(&a, "padstackDefRef")?.into();
+                    }
+                    "Location"
+                        if protection_role.is_some() && path.last().is_some_and(|p| p == "Pad") =>
+                    {
+                        let at = point(&a, "x", "y")?;
+                        let key = (protection_stack.clone(), at.x.to_bits(), at.y.to_bits());
+                        if protections.len() >= 20_000 && !protections.contains_key(&key) {
+                            return Err(bad("via protection matching limit"));
+                        }
+                        let value = protections.entry(key).or_default();
+                        if let Some((function, side)) = &protection_role {
+                            match (
+                                function.as_str(),
+                                side.as_str(),
+                                spans.contains_key(&layer_name),
+                            ) {
+                                ("HOLEFILL", _, true) => value.filled = Some(true),
+                                ("HOLEFILL", "TOP", false) => value.plugged[0] = Some(true),
+                                ("HOLEFILL", "BOTTOM", false) => value.plugged[1] = Some(true),
+                                ("COATINGCOND", "ALL", true) => value.capped = Some(true),
+                                _ => {
+                                    *losses
+                                        .entry("unsupported via protection roles".into())
+                                        .or_default() += 1;
+                                }
+                            }
+                        }
                     }
                     "EntryLineDesc" => line_id = get(&a, "id")?.into(),
                     "LineDesc" if path.iter().any(|p| p == "EntryLineDesc") => {
@@ -255,12 +302,14 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                         location = Point::default();
                         if negative_layers.contains(&layer_name) {
                             layer = None;
+                            protection_role = None;
                         }
 
                         geometry = a.get("geometry").cloned().unwrap_or_default();
                         if a.get("polarity").is_some_and(|p| p != "POSITIVE") {
                             *losses.entry("negative polarity (Set)".into()).or_default() += 1;
                             layer = None;
+                            protection_role = None;
                         }
                     }
                     "Pad" if layer.is_some() => {
@@ -399,6 +448,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                     }
                     b"LayerFeature" => {
                         layer = None;
+                        protection_role = None;
                     }
                     _ => (),
                 }
@@ -427,6 +477,32 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
             .layers
             .get(layer)
             .is_some_and(|l| l.kind != LayerKind::Copper);
+        if out
+            .board
+            .layers
+            .get(layer)
+            .is_some_and(|l| l.kind == LayerKind::Paste)
+        {
+            let contour = if let Some(contour) = polygons.get(&p.shape) {
+                let mut contour = contour.clone();
+                move_contour(&mut contour, p.at, p.rotation);
+                contour
+            } else if let Some((shape, x, y)) = shapes.get(&p.shape).copied() {
+                pad_outline(shape, x, y, p.at, p.rotation)
+            } else {
+                *losses
+                    .entry(format!("unsupported paste shape ({})", p.shape))
+                    .or_default() += 1;
+                continue;
+            };
+            out.board.graphics.push(Graphic::Area {
+                layer,
+                contour,
+                holes: vec![],
+                owner: p.owner,
+            });
+            continue;
+        }
         if noncopper {
             if let Some(side) = out.board.layers.get(layer).and_then(|l| l.side) {
                 let bucket = (side == Side::Bottom, cell(p.at.x), cell(p.at.y));
@@ -528,7 +604,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 return Err(bad(format!("reversed drill span {span}")));
             }
             out.board.copper.push(CopperItem::Via {
-                protection: Default::default(),
+                protection: protections.remove(&key).unwrap_or_default(),
                 net: p.net.clone(),
                 at: p.at,
                 diameter: x,
@@ -592,10 +668,13 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
     if unowned > 0 {
         losses.insert("pads without a PinRef".into(), unowned);
     }
+    if !protections.is_empty() {
+        losses.insert("unmatched via protection pads".into(), protections.len());
+    }
     for (kind, count) in losses {
         out.notes.push(Note {
             severity: Severity::Dropped,
-            message: format!("{count} {kind} not read"),
+            message: format!("{count} {kind} omitted"),
         });
     }
     let mut silk = Vec::new();
