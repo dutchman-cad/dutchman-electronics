@@ -78,3 +78,24 @@ fn boards_without_components_have_none() -> Result<(), Box<dyn std::error::Error
     }
     Ok(())
 }
+
+#[test]
+fn file_units_arrive_as_millimeters_and_ccw_degrees() -> Result<(), Box<dyn std::error::Error>> {
+    // tests/boards/README.txt records EXPANSION=1.9685mil for this board.
+    let mask = read("mask-expansion-0-05.PcbDoc")?.board;
+    assert!(near(
+        mask.solder_mask_expansion.ok_or("missing expansion")?,
+        1.9685 * 0.0254
+    ));
+    // The same README records R1 at (25, 15), turned 90 degrees CCW.
+    let board = read("one-rotated-resistor.PcbDoc")?.board;
+    let part = board
+        .components
+        .iter()
+        .find(|c| c.designator == "R1")
+        .ok_or("missing R1")?;
+    assert!(near(part.at.x, 25.0));
+    assert!(near(part.at.y, 15.0));
+    assert!(near(part.rotation_deg, 90.0));
+    Ok(())
+}
