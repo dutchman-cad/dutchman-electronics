@@ -4,8 +4,8 @@ We audited every `@n` name and per-record `;n=v` list in
 `crates/odbpp/tests` at origin/main
 `df124727a15e886380529041f8b7a4b6fab78c48`. We used only our CC0 exports,
 their paired KiCad board files, and the existing reader. We did not use the
-ODB++ specification. Counts below are attribute occurrences, including flags,
-across feature and component files, rather than unique physical objects.
+ODB++ specification. Counts below are attribute occurrences in feature and
+component files, flags included, rather than unique physical objects.
 
 | Name | Occurrences | Behavior before this change | Behavior after this change |
 | --- | ---: | --- | --- |
