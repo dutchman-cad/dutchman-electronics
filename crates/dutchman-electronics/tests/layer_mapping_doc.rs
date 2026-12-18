@@ -1,5 +1,6 @@
 //! Executable examples from docs/layer-mapping.md, using existing CC0 fixtures.
 #![cfg(all(feature = "kicad", feature = "altium", feature = "gerber"))]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::Value;
 use std::path::Path;
