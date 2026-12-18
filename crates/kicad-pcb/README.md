@@ -17,6 +17,16 @@ old layer numbering with canonical names and display aliases, through-hole pads,
 text, and saved zone fills whose layer is inherited from the zone. The compatibility
 test compares their complete board models against their KiCad 10 upgrades, allowing
 only item ordering to differ. This covers these syntaxes, not every historical feature.
+Compatibility notes by version: we hold test boards for six header values, `20211014`
+(KiCad 6), `20221018` (KiCad 7), `20240108` (KiCad 8), `20241229` (KiCad 9), `20250826`
+(a KiCad 10 development save), and `20260206` (KiCad 10); a test reads one board of each
+and checks its outline size and pad count against the numbers in the board's README.txt.
+Every other value inside the accepted range, such as the intermediate headers KiCad wrote
+during its 6, 7, 8, and 9 development, is accepted but has no test board of its own; we
+read it with the syntax of the nearest covered version and have not checked it.
+KiCad 6 and 7 footprints carry `tedit`, `placed`, and `autoplace_cost` tokens that we skip
+without a note, because they hold no geometry.
+
 Previously pre-9 headers returned an empty board with a Dropped note, and future headers
 were accepted without a limit.
 
