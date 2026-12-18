@@ -305,12 +305,20 @@ impl InputFormat for Altium {
         let mut graphics = Vec::new();
         let mut drills = Vec::new();
         let mut mask_openings = Vec::new();
+        let polygons6 = read_stream(&mut container, "/Polygons6/Data")?;
+        let polygons = polygons6
+            .as_deref()
+            .map(|data| components::text_records(data, "/Polygons6/Data"))
+            .transpose()
+            .map_err(ReadError::Invalid)?
+            .unwrap_or_default();
         if let Some(data) = &tracks6 {
             copper.extend(
                 copper::tracks(
                     data,
                     &mut layers,
                     &components,
+                    &polygons,
                     &mut graphics,
                     &mut mask_openings,
                     &mut notes,
@@ -364,13 +372,6 @@ impl InputFormat for Altium {
                 .map_err(ReadError::Invalid)?,
             );
         }
-        let polygons6 = read_stream(&mut container, "/Polygons6/Data")?;
-        let polygons = polygons6
-            .as_deref()
-            .map(|data| components::text_records(data, "/Polygons6/Data"))
-            .transpose()
-            .map_err(ReadError::Invalid)?
-            .unwrap_or_default();
         copper.extend(copper::regions(
             &shape.other_regions,
             &pad_regions,
