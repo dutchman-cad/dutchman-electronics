@@ -957,7 +957,7 @@ fn paste_is_noted_and_left_out() {
         ("top.gbr", layer_file("Copper,L1,Top", MM, BLOCK)),
         ("paste.gbr", layer_file("Paste,Top", MM, BLOCK)),
     ]);
-    assert!(has_note(&out, Severity::Info, "not read (paste"));
+    assert!(has_note(&out, Severity::Info, "omitted (paste"));
     assert_eq!(regions(&out).len(), 1);
 }
 

@@ -530,7 +530,7 @@ fn step_reals_and_strings() {
     assert_eq!(real(1.6), "1.6");
     assert_eq!(real(-2.5), "-2.5");
     assert_eq!(text("it's"), "'it''s'");
-    assert_eq!(text("Ü-1"), "'_-1'");
+    assert_eq!(text("Ü-1"), "'\\X2\\00DC\\X0\\-1'");
 }
 
 /// A 40 x 20 board, counter-clockwise, whose top right corner is a concave quarter circle of
@@ -1579,7 +1579,9 @@ fn hostile_dense_and_chained_drills_have_bounded_work() {
         let b = board(rect(0.0, 0.0, 4010.0, 30.0), vec![], holes);
         let start = std::time::Instant::now();
         let out = write(&b, "bounded").unwrap();
-        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        // A generous wall-clock limit: debug builds on the slowest CI runner took over 10 s.
+        // The counts below are the exact check that the work stays bounded.
+        assert!(start.elapsed() < std::time::Duration::from_secs(60));
         assert!(out.holes.len() <= MAX_MERGED_HOLES);
         assert!(out.notes.iter().any(|n| n.severity == Severity::Dropped));
         assert_eq!(out.holes.len(), if spacing == 0.0 { 1 } else { 64 });
@@ -2476,4 +2478,128 @@ fn filled_barrel_keeps_its_blind_span() {
     assert!(!solid.text.contains("0.125"));
     let through = tubes(&[Tube { span: None, ..tube }], 0.0, 1.6, "filled").unwrap();
     assert_ne!(solid.text, through.text);
+}
+
+/// Decode the emitted Part 21 string subset independently of the writer.
+fn decoded_name(token: &str) -> String {
+    let mut input = token
+        .strip_prefix('\'')
+        .unwrap()
+        .strip_suffix('\'')
+        .unwrap();
+    let mut decoded = String::new();
+    while !input.is_empty() {
+        if let Some(rest) = input.strip_prefix("''") {
+            decoded.push('\'');
+            input = rest;
+        } else if let Some(rest) = input.strip_prefix("\\\\") {
+            decoded.push('\\');
+            input = rest;
+        } else if input.starts_with("\\X2\\") || input.starts_with("\\X4\\") {
+            let width = if input.starts_with("\\X2\\") { 4 } else { 8 };
+            let (digits, rest) = input[4..].split_once("\\X0\\").unwrap();
+            assert_eq!(digits.len(), width);
+            assert!(digits.bytes().all(|b| b.is_ascii_hexdigit()));
+            decoded.push(char::from_u32(u32::from_str_radix(digits, 16).unwrap()).unwrap());
+            input = rest;
+        } else {
+            let c = input.chars().next().unwrap();
+            assert!((' '..='~').contains(&c) && c != '\'' && c != '\\');
+            decoded.push(c);
+            input = &input[c.len_utf8()..];
+        }
+    }
+    decoded
+}
+
+#[test]
+fn part_designator_step_names_round_trip() {
+    let designator = "R'é\\𐐀";
+    let mut board = board(rect(0.0, 0.0, 10.0, 10.0), vec![], vec![]);
+    board.components.push(board_model::Placement {
+        designator: designator.into(),
+        footprint: String::new(),
+        at: p(1.0, 1.0),
+        rotation_deg: 0.0,
+        side: Side::Top,
+        models: vec![],
+        models_hidden: false,
+        source_kind: String::new(),
+        comment: String::new(),
+        fitted: true,
+        height: None,
+    });
+    let name = &board.components[0].designator;
+    let encoded = "'R''\\X2\\00E9\\X0\\\\\\\\X4\\00010400\\X0\\'";
+    let substrate = write(&board, name).unwrap();
+    let part = prism(&rect(0.0, 0.0, 1.0, 1.0), 0.0, 1.0, name).unwrap();
+    for step in [&substrate.text, &part.text] {
+        assert!(step.is_ascii());
+        assert!(step.contains(&format!("PRODUCT({encoded},{encoded},")));
+        assert!(step.contains(&format!("MANIFOLD_SOLID_BREP({encoded},")));
+        assert_eq!(decoded_name(encoded), designator);
+    }
+    for name in ["plain", "'", "\\X2\\00E9\\X0\\", "é", "𐐀", "\n"] {
+        assert_eq!(decoded_name(&text(name)), name);
+    }
+}
+
+#[test]
+fn oversized_step_names_and_descriptions_are_errors() {
+    let name = "'".repeat(MAX_STEP_TEXT_BYTES + 1);
+    assert!(matches!(sphere(1.0, &name), Err(StepError::TooLarge(_))));
+    let b = board(rect(0.0, 0.0, 10.0, 10.0), vec![], vec![]);
+    assert!(matches!(write(&b, &name), Err(StepError::TooLarge(_))));
+    assert!(matches!(
+        prism(&rect(0.0, 0.0, 1.0, 1.0), 0.0, 1.0, &name),
+        Err(StepError::TooLarge(_))
+    ));
+    assert!(matches!(
+        tubes(&[], 0.0, 1.0, &name),
+        Err(StepError::TooLarge(_))
+    ));
+    assert!(matches!(
+        solids(&[], "name", &name),
+        Err(StepError::TooLarge(_))
+    ));
+    assert!(matches!(
+        shapes(&[], "name", &name),
+        Err(StepError::TooLarge(_))
+    ));
+    assert!(matches!(mesh(&[], &name), Err(StepError::TooLarge(_))));
+    let at_limit = "'".repeat(MAX_STEP_TEXT_BYTES);
+    let step = sphere(1.0, &at_limit).unwrap();
+    assert!(step.text.contains(&text(&at_limit)));
+}
+
+#[test]
+fn excessive_profile_and_solid_openings_are_errors() {
+    let mut b = board(rect(0.0, 0.0, 10.0, 10.0), vec![], vec![]);
+    b.outline.cutouts = vec![Contour::default(); MAX_OPENINGS + 1];
+    assert!(matches!(write(&b, "board"), Err(StepError::TooLarge(_))));
+    let solid = Solid {
+        outline: rect(0.0, 0.0, 10.0, 10.0),
+        openings: vec![Contour::default(); MAX_OPENINGS + 1],
+        axis: Axis::Z,
+        from: 0.0,
+        to: 1.0,
+    };
+    assert!(matches!(
+        solids(&[solid], "solid", "test"),
+        Err(StepError::TooLarge(_))
+    ));
+}
+
+#[test]
+fn unusable_holes_still_count_toward_the_board_input_limit() {
+    let b = board(
+        rect(0.0, 0.0, 10.0, 10.0),
+        vec![],
+        vec![hole(1.0, 1.0, 0.0), hole(2.0, 2.0, 0.0)],
+    );
+    assert!(matches!(
+        write_within(&b, "board", 1),
+        Err(StepError::TooLarge(_))
+    ));
+    assert!(write_within(&b, "board", 2).is_ok());
 }
