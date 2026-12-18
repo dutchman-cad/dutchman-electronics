@@ -328,21 +328,17 @@ fn f12_design_rules_net_names() {
 }
 #[test]
 fn f13_via_rings_net_names() {
-    // Source: tests/boards/fusion/f13-via-rings/f13-via-rings.brd.
+    // Source: tests/boards/fusion/f13-via-rings/f13-via-rings.brd. Its signal wires are
+    // zero-width airwires on layer 19 (Unrouted), not copper, so only the vias carry SIG.
     check(
         "f13-via-rings",
         &[
             (2, Some("SIG"), 6.000000000, 15.000000000), // XML signal via x/y.
             (2, Some("SIG"), 12.000000000, 15.000000000), // XML signal via x/y.
-            (0, Some("SIG"), 6.000000000, 15.000000000), // XML signal wire endpoint.
             (2, Some("SIG"), 18.000000000, 15.000000000), // XML signal via x/y.
-            (0, Some("SIG"), 12.000000000, 15.000000000), // XML signal wire endpoint.
             (2, Some("SIG"), 24.000000000, 15.000000000), // XML signal via x/y.
-            (0, Some("SIG"), 18.000000000, 15.000000000), // XML signal wire endpoint.
             (2, Some("SIG"), 30.000000000, 15.000000000), // XML signal via x/y.
-            (0, Some("SIG"), 24.000000000, 15.000000000), // XML signal wire endpoint.
             (2, Some("SIG"), 36.000000000, 15.000000000), // XML signal via x/y.
-            (0, Some("SIG"), 30.000000000, 15.000000000), // XML signal wire endpoint.
         ],
     );
 }
