@@ -157,7 +157,13 @@ fn kicad_front_copper_counts_the_attributes_it_does_not_use() {
         "k10-all-features-F_Cu.gtl: attributes with no place in the board model were not used: \
          TA.AperFunction,ComponentPad (2), TA.AperFunction,Conductor (2), \
          TA.AperFunction,NonConductor (2), TA.AperFunction,ViaPad (2)"
-    ));
+        ),
+        "{:?}",
+        out.notes
+            .iter()
+            .filter(|n| n.message.contains("F_Cu.gtl"))
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]
