@@ -738,14 +738,6 @@ impl Reader {
     fn attach_function(&mut self, number: u32) {
         match self.attributes.aperture.get(".AperFunction") {
             Some(f) => {
-                let first = f.first().map_or("", String::as_str);
-                // Outlines and pins of a component layer are noted by the component notes.
-                if !READ_FUNCTIONS.contains(&first)
-                    && first != "ComponentOutline"
-                    && first != "ComponentPin"
-                {
-                    self.counts.unused(format!("TA.AperFunction,{first}"));
-                }
                 self.functions.insert(number, f.clone());
             }
             None => {
@@ -793,7 +785,17 @@ impl Reader {
                 }
             }
         }
-        if aperture && name != ".AperFunction" {
+        if aperture && name == ".AperFunction" {
+            // Counted per TA command: a function may apply to apertures or to regions (G36).
+            // Outlines and pins of a component layer are noted by the component notes.
+            let first = values.first().map_or("", String::as_str);
+            if !READ_FUNCTIONS.contains(&first)
+                && first != "ComponentOutline"
+                && first != "ComponentPin"
+            {
+                self.counts.unused(format!("TA.AperFunction,{first}"));
+            }
+        } else if aperture {
             self.counts.unused(format!("TA{name}"));
         } else if !aperture && !READ_OBJECT.contains(&name) && !name.starts_with(".C") {
             self.counts.unused(format!("TO{name}"));
