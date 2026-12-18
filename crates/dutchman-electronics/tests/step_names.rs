@@ -1,4 +1,5 @@
 //! We audit generated STEP labels through the public command on our CC0 boards.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,7 +26,9 @@ fn string(input: &str) -> (String, &str) {
             let (digits, next) = rest[4..].split_once("\\X0\\").unwrap();
             assert!(!digits.is_empty() && digits.len() % width == 0);
             for chunk in digits.as_bytes().chunks_exact(width) {
-                assert!(chunk.iter().all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(b)));
+                assert!(chunk
+                    .iter()
+                    .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(b)));
                 let scalar = u32::from_str_radix(std::str::from_utf8(chunk).unwrap(), 16).unwrap();
                 name.push(char::from_u32(scalar).unwrap());
             }
