@@ -1,7 +1,7 @@
 //! Compare saved copper surfaces in our original CC0 exports with their source filled zones.
 #![cfg(all(feature = "odbpp", feature = "kicad"))]
 
-use board_model::{Board, CopperItem, InputFormat, ReadError};
+use board_model::{Board, CopperItem, InputFormat, LayerKind, ReadError, Side};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -34,8 +34,31 @@ struct Fill {
     holes: usize,
 }
 
+/// A copper layer's place in the stack, the same in every format: readers number their
+/// layers differently (KiCad's F.Cu is not layer 0), so we compare by face, then by inner order.
+fn copper_place(board: &Board, layer: usize) -> String {
+    let Some(this) = board.layers.get(layer) else {
+        return format!("missing layer {layer}");
+    };
+    match this.side {
+        Some(Side::Top) => "top".into(),
+        Some(Side::Bottom) => "bottom".into(),
+        None => {
+            let inner = board
+                .layers
+                .iter()
+                .take(layer)
+                .filter(|l| {
+                    l.side.is_none() && matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
+                })
+                .count();
+            format!("inner {}", inner + 1)
+        }
+    }
+}
+
 // Keep layers separate as well as nets: moving a pour between layers must fail too.
-fn fills(board: &Board) -> BTreeMap<(usize, Option<String>), Fill> {
+fn fills(board: &Board) -> BTreeMap<(String, Option<String>), Fill> {
     let mut fills = BTreeMap::new();
     for item in &board.copper {
         if let CopperItem::Region {
@@ -45,7 +68,9 @@ fn fills(board: &Board) -> BTreeMap<(usize, Option<String>), Fill> {
             net,
         } = item
         {
-            let fill: &mut Fill = fills.entry((*layer, net.clone())).or_default();
+            let fill: &mut Fill = fills
+                .entry((copper_place(board, *layer), net.clone()))
+                .or_default();
             fill.area += odbpp::signed_area(contour).abs()
                 - holes
                     .iter()
