@@ -1,5 +1,11 @@
 //! Net expectations come from tests/boards/README.txt and the nested boards' README.txt.
 //! Fills, solid regions, and saved polygon pours all become neutral Region items.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic
+)]
 
 use altium_pcbdoc::Altium;
 use board_model::{CopperItem, InputFormat};
