@@ -42,6 +42,14 @@ const MAX_UNUSED_NAMES: usize = 32;
 /// Object attributes the reader takes (5.6): net, pin, and component. Those of the component
 /// family (`.C…`) are counted by the component notes.
 const READ_OBJECT: [&str; 3] = [".N", ".P", ".C"];
+/// File attributes that are bookkeeping only: never noted (docs/reader-loss-audit.md).
+const FILE_BOOKKEEPING: [&str; 5] = [
+    ".MD5",
+    ".CreationDate",
+    ".SameCoordinates",
+    ".Part",
+    ".GenerationSoftware",
+];
 /// Aperture functions (5.3) the reader uses: pads that become board pads, and the placement anchor.
 const READ_FUNCTIONS: [&str; 3] = ["SMDPad", "BGAPad", "ComponentMain"];
 /// The most `ComponentMain` flashes one file may give.
@@ -927,7 +935,9 @@ impl Reader {
             }
             ".FilePolarity" => self.out.polarity = values.first().cloned(),
             ".ProjectId" => self.out.project = Some(values.join(",")),
-            // File bookkeeping with no place in the board model: counted, not lost silently.
+            // File bookkeeping (creation date, checksum, and the like) carries no design data
+            // and gets no note (docs/reader-loss-audit.md); other file attributes are counted.
+            _ if FILE_BOOKKEEPING.contains(&name) => {}
             _ => self.counts.unused(format!("TF{name}")),
         }
     }
@@ -1705,8 +1715,7 @@ mod tests {
             f.infos,
             vec![
                 "attributes with no place in the board model were not used: \
-                 TA.AperFunction,Conductor (1), TA.Custom (1), TF.MD5 (1), TF.Part (1), \
-                 TO.Odd (1)"
+                 TA.AperFunction,Conductor (1), TA.Custom (1), TO.Odd (1)"
                     .to_string()
             ]
         );

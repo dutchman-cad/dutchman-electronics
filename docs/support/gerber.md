@@ -118,7 +118,7 @@ method names belong to `Parser` in `layer.rs` unless otherwise stated.
 | `TF.FilePolarity`: Positive, Negative | Read | `tf → assemble.rs: read`; negative copper and mask image interpretation. | `attribute:TF.FilePolarity:Positive`, `attribute:TF.FilePolarity:Negative` |
 | `TF.GenerationSoftware` | Read in part | `tf` recognizes Altium for export-specific behavior; other generator details are ignored without a note. | `attribute:TF.GenerationSoftware` |
 | `TF.ProjectId` | Read | `tf → assemble.rs: read`; project identity distinguishes sets. | `attribute:TF.ProjectId` |
-| `TF.CreationDate`, `TF.SameCoordinates`, `TF.Part`, `TF.MD5` | Read in part | `tf` accepts these bookkeeping attributes and counts them by name in one information note per file; MD5 is not validated. | `attribute:TF.CreationDate`, `attribute:TF.SameCoordinates`, `attribute:TF.Part`, `attribute:TF.MD5` |
+| `TF.CreationDate`, `TF.SameCoordinates`, `TF.Part`, `TF.MD5` | Read in part | `tf` accepts but ignores these bookkeeping attributes without a note; MD5 is not validated. | `attribute:TF.CreationDate`, `attribute:TF.SameCoordinates`, `attribute:TF.Part`, `attribute:TF.MD5` |
 | `TA.AperFunction`: SMDPad,CuDef | Read | `attach_function → flash → component.rs: pads / pad`; eligible flashes become owned component pads. | `attribute:TA.AperFunction:SMDPad` |
 | `TA.AperFunction`: ComponentPad | Read in part | Same path; copper stays, but through-hole components are refused for standard-body inference with `component.rs: pad_notes`. | `attribute:TA.AperFunction:ComponentPad` |
 | `TA.AperFunction`: ComponentMain | Read | `attach_function → flash → component.rs: read`; placement anchor. | `attribute:TA.AperFunction:ComponentMain` |
@@ -171,7 +171,9 @@ Of the X2 attributes in our CC0 sets, we read `TF.FileFunction`, `TF.FilePolarit
 `TF.ProjectId`, `TF.GenerationSoftware` (to recognize one exporter), `TO.N`, `TO.P`,
 the `TO.C` family on component layers, and the aperture functions `SMDPad`, `BGAPad`,
 and `ComponentMain`. Component-layer outlines, pins, library names, and mounting
-types are reported by the component notes. Every other file, aperture, or object
-attribute (for example `TF.CreationDate`, `TF.SameCoordinates`, `TF.Part`, `TF.MD5`,
-and the aperture functions `Conductor`, `NonConductor`, `ViaPad`, and
-`ComponentPad`) is counted by name in one information note per file.
+types are reported by the component notes. The bookkeeping file attributes
+`TF.CreationDate`, `TF.SameCoordinates`, `TF.Part`, and `TF.MD5` carry no design
+data and get no note, as the [loss audit](../reader-loss-audit.md) requires. Every
+other file, aperture, or object attribute (for example the aperture functions
+`Conductor`, `NonConductor`, `ViaPad`, and `ComponentPad`) is counted by name in one
+information note per file.

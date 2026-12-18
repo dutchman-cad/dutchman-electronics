@@ -147,17 +147,16 @@ fn copper_layers(out: &ReadOutcome) -> usize {
 
 #[test]
 fn kicad_front_copper_counts_the_attributes_it_does_not_use() {
-    // Counted in k10-all-features-F_Cu.gtl by hand: the file attributes CreationDate and
-    // SameCoordinates once each, and the aperture functions ComponentPad, Conductor,
-    // NonConductor, and ViaPad twice each. SMDPad is used, and .N and .P are read.
+    // Counted in k10-all-features-F_Cu.gtl by hand: the aperture functions ComponentPad,
+    // Conductor, NonConductor, and ViaPad twice each. SMDPad is used, .N and .P are read,
+    // and the bookkeeping attributes CreationDate and SameCoordinates get no note.
     let out = read("kicad-all-features", "k10-all-features-job.gbrjob");
     assert!(has_note(
         &out,
         Severity::Info,
         "k10-all-features-F_Cu.gtl: attributes with no place in the board model were not used: \
          TA.AperFunction,ComponentPad (2), TA.AperFunction,Conductor (2), \
-         TA.AperFunction,NonConductor (2), TA.AperFunction,ViaPad (2), TF.CreationDate (1), \
-         TF.SameCoordinates (1)"
+         TA.AperFunction,NonConductor (2), TA.AperFunction,ViaPad (2)"
     ));
 }
 
