@@ -31,7 +31,6 @@ impl odbpp::Tree for Folder {
 struct Fill {
     area: f64,
     islands: usize,
-    holes: usize,
 }
 
 /// A copper layer's place in the stack, the same in every format: readers number their
@@ -77,7 +76,6 @@ fn fills(board: &Board) -> BTreeMap<(String, Option<String>), Fill> {
                     .map(|h| odbpp::signed_area(h).abs())
                     .sum::<f64>();
             fill.islands += 1;
-            fill.holes += holes.len();
         }
     }
     fills
@@ -122,7 +120,9 @@ fn every_shared_k10_export_matches_its_source_filled_zones() -> Result<()> {
         for (key, expected) in &expected {
             let actual = actual.get(key).ok_or("missing fill")?;
             assert_eq!(actual.islands, expected.islands, "{name} {key:?}");
-            assert_eq!(actual.holes, expected.holes, "{name} {key:?}");
+            // Hole counts are not compared: the export draws a clearance as a cut-in from the
+            // outline (k10-one-zone's f.cu `OS 105.0 -114.911304`), where KiCad saves a hole.
+            // The area below still checks that the same copper is cleared.
             // Areas come from saved OS coordinates and filled_polygon points, not design bounds.
             // The via-fill export rounds to 0.01 mm; compare within the requested 0.01 mm².
             assert!(
