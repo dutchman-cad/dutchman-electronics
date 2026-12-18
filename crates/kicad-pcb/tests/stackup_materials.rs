@@ -80,7 +80,7 @@ fn unusual_stacks_preserve_geometry_appearance_and_unused_fabrication_values() {
         assert!(!o
             .notes
             .iter()
-            .any(|n| n.message.contains("weights were not read")
+            .any(|n| n.message.contains("weights were omitted")
                 || n.message.contains("assumed")
                 || n.severity == Severity::Warning));
     }

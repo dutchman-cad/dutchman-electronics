@@ -34,6 +34,56 @@ fn read_files(name: &str, entry: &str, files: Vec<SetFile>) -> ReadOutcome {
     read_set(entry, &files).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
+#[test]
+fn cc0_sets_pin_copper_connectivity() {
+    let mut findings = Vec::new();
+    for (name, entry, drills) in [
+        (
+            "altium-all-features",
+            "all-features_Copper_Signal_Top.gbr",
+            None,
+        ),
+        ("kicad-all-features", "k10-all-features-job.gbrjob", None),
+        (
+            "kicad-all-features-plain",
+            "k10-all-features-F_Cu.gtl",
+            None,
+        ),
+        (
+            "kicad-all-features-plain",
+            "k10-all-features-F_Cu.gtl",
+            Some("kicad-all-features-separate-drills"),
+        ),
+        ("kicad-oval-drills", "k10-oval-drills-job.gbrjob", None),
+        (
+            "kicad-oval-drills",
+            "k10-oval-drills-job.gbrjob",
+            Some("kicad-oval-drills/route"),
+        ),
+    ] {
+        let mut files = folder(name);
+        if let Some(drills) = drills {
+            files.retain(|f| !f.name.ends_with(".drl"));
+            files.extend(
+                folder(drills)
+                    .into_iter()
+                    .filter(|f| f.name.ends_with(".drl")),
+            );
+        }
+        let out = read_files(name, entry, files);
+        let (result, notes) = board_model::connectivity::check(&out.board);
+        // Zero is the regression target, pending verification against these exports.
+        // Missing net attributes (the plain export and N/C pads) cannot prove isolation.
+        if !result.complete || !result.shorts.is_empty() || !result.isolated.is_empty() {
+            findings.push(format!(
+                "{name} ({drills:?}): complete={}, shorts={:?}, isolated={:?}, notes={notes:?}",
+                result.complete, result.shorts, result.isolated,
+            ));
+        }
+    }
+    assert!(findings.is_empty(), "{}", findings.join("\n"));
+}
+
 /// Round plated drills of a set, counted by (drill, span).
 fn vias(out: &ReadOutcome) -> BTreeMap<(String, Option<(usize, usize)>), usize> {
     let mut found = BTreeMap::new();
@@ -103,7 +153,7 @@ fn kicad_all_features_reads_with_its_job_file() {
         "{:#?}",
         out.notes
     );
-    assert!(has_note(&out, Severity::Info, "not read (paste"));
+    assert!(has_note(&out, Severity::Info, "omitted (paste"));
     assert_eq!(copper_layers(&out), 4);
     assert_eq!(out.board.layers[1].name, "In1.Cu");
     assert_eq!(out.board.layers[2].name, "In2.Cu");
@@ -443,12 +493,12 @@ fn kicad_component_layers_place_every_part() {
     assert!(has_note(
         &out,
         Severity::Info,
-        ".CLbN on 7 part(s) was not read"
+        ".CLbN on 7 part(s) was omitted"
     ));
     assert!(has_note(
         &out,
         Severity::Info,
-        ".CMnt on 7 part(s) was not read"
+        ".CMnt on 7 part(s) was omitted"
     ));
     // The SMD pads of the parts (`.P` on F.Cu and B.Cu) are theirs: R1's and R3's on L1
     // (index 0) and R2's on L4 (index 3). U1 has 8 SMD pads and a through-hole pad 9, so all
@@ -584,7 +634,7 @@ fn heights_and_odd_attributes() {
     assert!(has_note(
         &out,
         Severity::Info,
-        ".CMfr on 1 part(s) was not read"
+        ".CMfr on 1 part(s) was omitted"
     ));
     assert!(has_note(
         &out,
@@ -619,7 +669,7 @@ fn a_part_without_a_designator_is_left_out_and_twins_are_named() {
     assert!(has_note(
         &out,
         Severity::Warning,
-        "1 ComponentMain flash(es) without a .C (reference designator) were left out: \
+        "1 ComponentMain flash(es) without a .C (reference designator) were omitted: \
          k10-all-features-top-pos.gbr at (115.0000, -128.0000)"
     ));
     assert!(has_note(
@@ -654,7 +704,7 @@ fn hostile_component_layers_are_not_a_panic() {
     assert!(has_note(
         &out,
         Severity::Warning,
-        "ComponentMain flash(es) were left out"
+        "ComponentMain flash(es) were omitted"
     ));
 }
 
@@ -788,7 +838,7 @@ fn many_unread_attribute_names_are_counted_in_one_note() {
     let named = out
         .notes
         .iter()
-        .filter(|n| n.message.contains("part(s) was not read"))
+        .filter(|n| n.message.contains("part(s) was omitted"))
         .count();
     // .CLbN, .CMnt (on R2) and 140 new names: the first 64 named, the rest counted.
     assert_eq!(named, 64);
@@ -1492,7 +1542,15 @@ fn drill_bookkeeping_adds_no_note() {
 
 #[test]
 fn via_protection_is_unknown_in_export() {
-    let board = read("k10-via-fill", "k10-via-fill-job.gbrjob").board;
+    let out = read("k10-via-fill", "k10-via-fill-job.gbrjob");
+    assert_eq!(
+        out.notes
+            .iter()
+            .filter(|n| n.message.contains("Via filling, capping"))
+            .count(),
+        1
+    );
+    let board = out.board;
     let vias: Vec<_> = board
         .copper
         .iter()

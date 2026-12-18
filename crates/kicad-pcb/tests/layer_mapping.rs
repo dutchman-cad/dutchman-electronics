@@ -175,3 +175,64 @@ fn mask_text_is_default_and_paste_artwork_needs_mapping() {
         }
     }
 }
+
+#[test]
+fn courtyard_mapping_retains_both_sides_and_part_ownership() {
+    // k10-feature-sweep.README.txt: U1 courtyard rectangles at
+    // (115,130)-(119,134) front and (121,130)-(125,134) back, stroke 0.1 mm.
+    let bytes = include_bytes!("boards/k10-feature-sweep.kicad_pcb");
+    let plain = KiCad.read(bytes).unwrap();
+    let mapping = LayerMap::parse("F.CrtYd=silkscreen-top\nB.CrtYd=silkscreen-bottom").unwrap();
+    let mapped = KiCad.read_mapped(bytes, &mapping).unwrap();
+    for (name, side, left, right) in [
+        ("F.CrtYd", Side::Top, 115.0, 119.0),
+        ("B.CrtYd", Side::Bottom, 121.0, 125.0),
+    ] {
+        assert!(plain
+            .notes
+            .iter()
+            .any(|n| { n.severity == board_model::Severity::Dropped && n.message.contains(name) }));
+        assert!(!mapped
+            .notes
+            .iter()
+            .any(|n| { n.severity == board_model::Severity::Dropped && n.message.contains(name) }));
+        let layer = mapped
+            .board
+            .layers
+            .iter()
+            .position(|l| l.name == name)
+            .unwrap();
+        assert_eq!(mapped.board.layers[layer].side, Some(side));
+        let lines: Vec<_> = mapped
+            .board
+            .graphics
+            .iter()
+            .filter_map(|g| match g {
+                Graphic::Line {
+                    layer: index,
+                    from,
+                    to,
+                    width,
+                    owner,
+                } if *index == layer => {
+                    assert_eq!(owner.as_deref(), Some("U1"));
+                    assert!((*width - 0.1).abs() < 0.001);
+                    Some((*from, *to))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines.len(), 4);
+        // The neutral model flips KiCad's Y axis.
+        for (x, y) in [
+            (left, -130.0),
+            (right, -130.0),
+            (right, -134.0),
+            (left, -134.0),
+        ] {
+            assert!(lines.iter().any(|(a, b)| [a, b]
+                .iter()
+                .any(|p| (p.x - x).abs() < 0.001 && (p.y - y).abs() < 0.001)));
+        }
+    }
+}
