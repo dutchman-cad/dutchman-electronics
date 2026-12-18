@@ -47,7 +47,13 @@ fn copper(board: &Board) -> Vec<&Layer> {
     board
         .layers
         .iter()
-        .filter(|l| matches!(l.kind, LayerKind::Copper | LayerKind::Plane) && l.name != "*.Cu")
+        // A layer standing for all copper at once (KiCad's `*.Cu`, or a reader's layer for
+        // through-board items) has neither a face nor a place in the stack.
+        .filter(|l| {
+            matches!(l.kind, LayerKind::Copper | LayerKind::Plane)
+                && l.name != "*.Cu"
+                && (l.side.is_some() || l.position.is_some())
+        })
         .collect()
 }
 
@@ -61,7 +67,14 @@ fn near(actual: f64, expected: f64, context: &str) {
 fn compare(reference: &Board, actual: &Board, context: &str, rounded: bool, gerber: bool) {
     let a = copper(actual);
     let r = copper(reference);
-    assert_eq!(a.len(), r.len(), "{context}: copper count");
+    let names = |l: &[&Layer]| l.iter().map(|l| l.name.clone()).collect::<Vec<_>>();
+    assert_eq!(
+        a.len(),
+        r.len(),
+        "{context}: copper count {:?} versus {:?}",
+        names(&a),
+        names(&r)
+    );
     for (i, (a, r)) in a.iter().zip(&r).enumerate() {
         assert_eq!(a.side, r.side, "{context}: copper side {i}");
         // Gerber outer layers use file names; inner names still identify their order.
