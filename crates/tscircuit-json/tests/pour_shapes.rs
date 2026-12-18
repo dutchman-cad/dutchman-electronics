@@ -1,5 +1,10 @@
 //! Saved pour geometry and controlled changes to our CC0 feature-sweep board.
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic
+)]
 use board_model::{Contour, CopperItem, InputFormat, Segment};
 use serde_json::{json, Value};
 use tscircuit_json::CircuitJson;
