@@ -1,18 +1,17 @@
 # Dimension annotations
 
-We describe the behavior at `origin/main` (`df124727`), rather than proposed
-reader changes. “None” means no dimension lines, arrows, or text are emitted;
+We describe the current reader behavior, not proposed reader changes. “None” means no dimension lines, arrows, or text are emitted;
 it does not mean the source drawing has no annotation. We distinguish dimension
 annotations from ordinary artwork, and Eagle's Dimension outline layer from
 Eagle dimension elements. We use only the evidence linked below.
 
 | Format and dimension kind | Lines, arrows, and text drawn | Output layer and saved-layer evidence | Test function |
 |---|---|---|---|
-| KiCad aligned | None; counted in an Info note | None; fixture uses F.SilkS, B.SilkS, F.Cu, B.Cu, F.Mask, and B.Mask | [`tables_keep_cell_text_and_dimensions_and_images_are_info`](../crates/kicad-pcb/tests/dims_tables.rs) |
-| KiCad orthogonal | None; counted in an Info note | None; same six fixture layers | [`tables_keep_cell_text_and_dimensions_and_images_are_info`](../crates/kicad-pcb/tests/dims_tables.rs) |
-| KiCad radial | None; counted in an Info note | None; same six fixture layers | [`tables_keep_cell_text_and_dimensions_and_images_are_info`](../crates/kicad-pcb/tests/dims_tables.rs) |
-| KiCad leader | None; counted in an Info note | None; same six fixture layers | [`tables_keep_cell_text_and_dimensions_and_images_are_info`](../crates/kicad-pcb/tests/dims_tables.rs) |
-| KiCad center | None; counted in an Info note | None; same six fixture layers | [`tables_keep_cell_text_and_dimensions_and_images_are_info`](../crates/kicad-pcb/tests/dims_tables.rs) |
+| KiCad aligned | Extension lines, the dimension line, and saved text in ordinary display; arrowhead wings omitted with a Dropped note; none in STEP display | The dimension's saved layer; the fixture uses F.SilkS, B.SilkS, F.Cu, B.Cu, F.Mask, and B.Mask | [`aligned_extensions_arrow_tips_and_saved_text`](../crates/kicad-pcb/tests/dimensions.rs) |
+| KiCad orthogonal | Extension lines, the dimension line, and saved text in ordinary display; arrowhead wings omitted with a Dropped note; none in STEP display | The dimension's saved layer; the fixture uses F.SilkS, B.SilkS, F.Cu, B.Cu, F.Mask, and B.Mask | [`orthogonal_extensions_arrow_tips_and_saved_text`](../crates/kicad-pcb/tests/dimensions.rs) |
+| KiCad radial | Radius line, extension, and saved text in ordinary display; automatic text connection and arrowhead wings omitted with Dropped notes; none in STEP display | The dimension's saved layer; the fixture uses F.SilkS, B.SilkS, F.Cu, B.Cu, F.Mask, and B.Mask | [`radial_radius_extension_arrow_tip_and_saved_text`](../crates/kicad-pcb/tests/dimensions.rs) |
+| KiCad leader | Reference line and saved text in ordinary display; automatic text connection, frame, and arrowhead wings omitted with Dropped notes; none in STEP display | The dimension's saved layer; the fixture uses F.SilkS, B.SilkS, F.Cu, B.Cu, F.Mask, and B.Mask | [`leader_reference_line_arrow_tip_and_saved_text`](../crates/kicad-pcb/tests/dimensions.rs) |
+| KiCad center | Center cross in ordinary display, with no arrows or text; none in STEP display | The dimension's saved layer; the fixture uses F.SilkS, B.SilkS, F.Cu, B.Cu, F.Mask, and B.Mask | [`center_cross_has_no_arrows_or_text`](../crates/kicad-pcb/tests/dimensions.rs) |
 | Eagle dimension element (`dtype` values not established by our local evidence) | None; generic unsupported-element Dropped note | None; note retains the supplied layer number | None: no dimension-element regression yet |
 | Altium `/Dimensions6/Data` (record kinds not characterized) | None; populated stream receives a Dropped note | None; stream contents and layers are not decoded | None: no characterized CC0 dimension record regression |
 | Gerber: no dimension object as such | No semantic dimension rendering; exported artwork follows ordinary graphic handling | Artwork file's mapped layer, if supported | None: no semantic dimension object to test |
