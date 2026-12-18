@@ -150,7 +150,33 @@ fn area(c: &Contour) -> f64 {
         .abs()
 }
 
+/// A contour that is one full circle, however many arcs store it: its center and radius.
+fn circle(c: &Contour) -> Option<(Point, f64)> {
+    let mut sweep = 0.0;
+    let mut found: Option<(Point, f64)> = None;
+    for s in &c.segments {
+        let Segment::Arc { center, radius, .. } = s else {
+            return None;
+        };
+        if let Some((c0, r0)) = found {
+            if !near(c0.x, center.x, 0.001)
+                || !near(c0.y, center.y, 0.001)
+                || !near(r0, *radius, 0.001)
+            {
+                return None;
+            }
+        }
+        found = Some((*center, *radius));
+        sweep += s.sweep_deg()?.abs();
+    }
+    found.filter(|_| near(sweep, 360.0, 0.001))
+}
+
 fn same_contour(a: &Contour, b: &Contour) -> bool {
+    // A full circle may be saved as one arc or as several (two half arcs in Gerber).
+    if let (Some((c0, r0)), Some((c1, r1))) = (circle(a), circle(b)) {
+        return near(c0.x, c1.x, 0.001) && near(c0.y, c1.y, 0.001) && near(r0, r1, 0.001);
+    }
     if a.segments.len() != b.segments.len() || !near(area(a), area(b), 0.01) {
         return false;
     }
@@ -203,7 +229,9 @@ fn compare(reference: &Board, export: &Board, label: &str) {
             export.thickness.unwrap(),
             0.001
         ),
-        "{label}: thickness"
+        "{label}: thickness {:?} versus {:?}",
+        reference.thickness,
+        export.thickness
     );
 }
 
