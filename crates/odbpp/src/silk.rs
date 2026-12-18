@@ -263,7 +263,7 @@ fn notes(left: Left) -> Vec<Note> {
             Severity::Dropped,
             format!(
                 "ODB++: {} silkscreen stroke(s) spell text ({}); they are kept as strokes, and \
-                 the text's font, height, and anchor are not read",
+                 the text's font, height, and anchor are omitted",
                 left.strokes,
                 texts.join(", ")
             ),
@@ -283,7 +283,7 @@ fn notes(left: Left) -> Vec<Note> {
         };
         out.push(note(
             Severity::Dropped,
-            format!("ODB++: {n} silkscreen record(s) are not read: {why}{shown}"),
+            format!("ODB++: {n} silkscreen record(s) are omitted: {why}{shown}"),
         ));
     }
     if left.unsided > 0 {

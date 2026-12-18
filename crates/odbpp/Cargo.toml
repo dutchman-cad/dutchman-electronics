@@ -11,5 +11,8 @@ publish = false
 [dependencies]
 board-model = { path = "../board-model" }
 
+[dev-dependencies]
+kicad-pcb = { path = "../kicad-pcb" }
+
 [lints]
 workspace = true

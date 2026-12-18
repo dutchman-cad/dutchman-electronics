@@ -64,6 +64,7 @@ fn text(v: &Value) -> Option<String> {
 
 /// Reads a job file.
 pub(crate) fn read(bytes: &[u8]) -> Result<Job, String> {
+    board_model::input_limits::check_json(bytes).map_err(|e| e.to_string())?;
     let v: Value =
         serde_json::from_slice(bytes).map_err(|e| format!("not a JSON job file: {e}"))?;
     if !v.get("Header").is_some_and(Value::is_object) {
@@ -178,6 +179,25 @@ pub(crate) fn color(text: &str) -> Option<(u8, u8, u8)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deeply_nested_job_is_refused_before_building_a_tree() {
+        let nested = format!(
+            "{{\"Header\":{{}},\"extra\":{}0{}}}",
+            "[".repeat(65),
+            "]".repeat(65),
+        );
+        let error = read(nested.as_bytes()).unwrap_err();
+        assert!(error.contains("nesting"), "{error}");
+        let files = [crate::SetFile {
+            name: "hostile.gbrjob".into(),
+            bytes: nested.into_bytes(),
+        }];
+        assert!(matches!(
+            crate::read_set("hostile.gbrjob", &files),
+            Err(board_model::ReadError::Invalid(_))
+        ));
+    }
 
     #[test]
     fn reads_kicads_job_file() {
