@@ -1,3 +1,10 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
 #![cfg(feature = "easyeda")]
 //! The command detects and reads an EasyEDA Standard board (an openly licensed one, see
 //! `crates/easyeda/tests/boards`).
