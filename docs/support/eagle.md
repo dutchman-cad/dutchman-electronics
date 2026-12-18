@@ -1,6 +1,29 @@
 # Eagle / Fusion Electronics support
 
 We read UTF-8 Eagle XML boards (versions 6–9), not binary pre-6 boards.
+
+## Versions
+
+We accept any `version` on the `eagle` element whose major number is 6, 7, 8, or 9;
+anything else is refused by name. That covers binary boards from before 6, boards from
+version 10 on, and boards whose version is missing or unreadable. Boards saved before 9.7 have their via rings raised to the design-rule
+ring; from 9.7 on, saved diameters are kept.
+
+| Version | Test board | Checked |
+|---|---|---|
+| 6.4 | RedBot (pinned public board) | Outline against its Dimension wires, copper layers |
+| 6.5.0, 6.6.0 | Tiny AVR Programmer, WS2812 Breakout (pinned public boards) | Same |
+| 7.3.0, 7.5.0 | Pro Micro, OpenLog (pinned public boards) | Same |
+| 9.0.1, 9.2.0, 9.2.2, 9.6.2 | Qwiic Joystick, Artemis, Edge, LiPo Fuel Gauge, MicroMod ESP32 (pinned public boards) | Same |
+| 9.7.0 | The committed Fusion boards (`tests/boards/fusion`) | Outline size and plated pad drill count from each README.txt, within 0.001 mm; every other feature against `expected.json` |
+
+The pinned public boards are fetched, not committed, and carry no README.txt with
+recorded numbers, so their outline is checked against their own Dimension wires.
+Accepted without a test board: 6.0 to 6.3, 7.0 to 7.2, 7.4, 7.6 and later 7.x, all of 8.x,
+9.1, 9.3 to 9.5, and 9.7.1 and later. We have no board saved by those versions, so we do
+not know that they read correctly.
+Version-specific blocks that carry no design data, such as the `compatibility` warnings older
+boards save, are counted in a Dropped note.
 Our CAM cross-check of the reader against published Gerbers was withdrawn, because the tool that ran it depended on OpenCascade and Shapely, which this project no longer uses. Independent checks will return later using SolidCraft's own tools. We have no general measured accuracy bound. The [pour tests](../../crates/eagle-brd/tests/fusion.rs) compare computed pours with the saved STEP references for the tested Fusion boards; this does not establish a bound for other boards.
 We retain straight and circular Dimension wires as closed outlines, enclosed
 cutouts, copper layer names, and order from the layer setup, and design-rule stack thickness.
