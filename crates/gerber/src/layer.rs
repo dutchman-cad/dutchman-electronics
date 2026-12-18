@@ -17,6 +17,10 @@ use crate::shape::{self, pt, Area, Transform};
 pub(crate) const MAX_OBJECTS: usize = 2_000_000;
 /// The most contour segments one file's objects may hold together.
 pub(crate) const MAX_SEGMENTS: usize = 8_000_000;
+/// Most stored geometry units across all aperture definitions, including redefinitions.
+const MAX_APERTURE_SEGMENTS: usize = 1_000_000;
+/// Most sampled points all objects of a layer may require, before any point cache is built.
+const MAX_FLATTENED_POINTS: usize = 8_000_000;
 /// The longest extended command (between two `%`), in bytes.
 const MAX_EXTENDED: usize = 4 << 20;
 /// The deepest nesting of step-and-repeat and block statements.
@@ -250,6 +254,8 @@ struct Reader {
     objects: Vec<Object>,
     total_objects: usize,
     total_segments: usize,
+    aperture_budget: usize,
+    flattened_budget: usize,
     out: LayerFile,
     counts: Counts,
     ended: bool,
@@ -257,6 +263,14 @@ struct Reader {
 
 /// Reads a Gerber layer file. An error says why the file as a whole cannot be read.
 pub(crate) fn read(bytes: &[u8]) -> Result<LayerFile, String> {
+    read_within(bytes, MAX_APERTURE_SEGMENTS, MAX_FLATTENED_POINTS)
+}
+
+fn read_within(
+    bytes: &[u8],
+    aperture_budget: usize,
+    flattened_budget: usize,
+) -> Result<LayerFile, String> {
     let mut r = Reader {
         format: None,
         unit: None,
@@ -283,6 +297,8 @@ pub(crate) fn read(bytes: &[u8]) -> Result<LayerFile, String> {
         objects: Vec::new(),
         total_objects: 0,
         total_segments: 0,
+        aperture_budget,
+        flattened_budget,
         out: LayerFile::default(),
         counts: Counts::default(),
         ended: false,
@@ -429,6 +445,17 @@ impl Reader {
     }
 
     fn push(&mut self, object: Object) -> Result<(), String> {
+        let points = object.areas.iter().fold(0usize, |n, area| {
+            std::iter::once(&area.outer)
+                .chain(&area.holes)
+                .fold(n, |n, c| {
+                    n.saturating_add(shape::flattened_points(c).saturating_add(1))
+                })
+        });
+        self.flattened_budget = self
+            .flattened_budget
+            .checked_sub(points)
+            .ok_or("layer tessellation resource limit exceeded")?;
         self.total_objects += 1;
         self.total_segments += object.segments();
         if self.total_objects > MAX_OBJECTS {
@@ -650,6 +677,24 @@ impl Reader {
                 "the file defines more than {MAX_APERTURES} apertures"
             ));
         }
+        let geometry = |areas: &[Area]| {
+            areas.iter().fold(0usize, |n, area| {
+                std::iter::once(&area.outer)
+                    .chain(&area.holes)
+                    .fold(n, |n, c| {
+                        n.saturating_add(c.segments.len().saturating_add(1))
+                    })
+            })
+        };
+        let cost = match &ap {
+            Aperture::Macro(areas) => geometry(areas),
+            Aperture::Block(_) => 0,
+            _ => geometry(&ap.areas().unwrap_or_default()),
+        };
+        self.aperture_budget = self
+            .aperture_budget
+            .checked_sub(cost)
+            .ok_or("aperture geometry resource limit exceeded")?;
         self.apertures.insert(number, ap);
         self.attach_function(number);
         Ok(())
@@ -1486,6 +1531,20 @@ mod tests {
     }
 
     const HEAD: &str = "%FSLAX46Y46*%\n%MOMM*%\n";
+
+    #[test]
+    fn aperture_calls_and_object_tessellation_share_layer_budgets() {
+        let macros = format!("{HEAD}%AMm*1,1,2,0,0*%%ADD10m*%%ADD11m*%M02*");
+        assert!(read_within(macros.as_bytes(), 6, 100).is_ok());
+        assert!(read_within(macros.as_bytes(), 5, 100)
+            .unwrap_err()
+            .contains("aperture geometry resource limit"));
+        let flash = format!("{HEAD}%ADD10R,2X2*%D10*X0Y0D03*M02*");
+        assert!(read_within(flash.as_bytes(), 100, 5).is_ok());
+        assert!(read_within(flash.as_bytes(), 100, 4)
+            .unwrap_err()
+            .contains("tessellation resource limit"));
+    }
 
     #[test]
     fn an_arc_ending_off_its_circle_is_a_counted_straight_line() {
