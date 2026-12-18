@@ -147,37 +147,85 @@ fn near(a: f64, b: f64) -> bool {
 fn angle_near(a: f64, b: f64) -> bool {
     ((a - b + 180.0).rem_euclid(360.0) - 180.0).abs() <= 0.001
 }
-fn same(a: &Segment, b: &Segment) -> bool {
-    match (a, b) {
-        (
-            Segment::Arc {
-                center: a,
-                radius: ar,
-                start_deg: sa,
-                end_deg: ea,
-                clockwise: ca,
-            },
-            Segment::Arc {
-                center: b,
-                radius: br,
-                start_deg: sb,
-                end_deg: eb,
-                clockwise: cb,
-            },
-        ) => {
-            near(a.x, b.x)
-                && near(a.y, b.y)
-                && near(*ar, *br)
-                && angle_near(*sa, *sb)
-                && angle_near(*ea, *eb)
-                && ca == cb
+/// An arc as a counterclockwise span: center, radius, start angle, and sweep.
+/// Formats may store the same arc in either direction, or split it where a
+/// file's drawing commands stop, so we compare spans and join touching pieces.
+#[derive(Clone, Copy, Debug)]
+struct Span {
+    x: f64,
+    y: f64,
+    r: f64,
+    start: f64,
+    sweep: f64,
+}
+
+fn span(s: &Segment) -> Option<Span> {
+    let Segment::Arc {
+        center,
+        radius,
+        start_deg,
+        end_deg,
+        clockwise,
+    } = s
+    else {
+        return None;
+    };
+    let sweep = s.sweep_deg()?.abs();
+    let start = if *clockwise { *end_deg } else { *start_deg };
+    Some(Span {
+        x: center.x,
+        y: center.y,
+        r: *radius,
+        start: start.rem_euclid(360.0),
+        sweep,
+    })
+}
+
+fn same_circle(a: &Span, b: &Span) -> bool {
+    near(a.x, b.x) && near(a.y, b.y) && near(a.r, b.r)
+}
+
+fn joined(segments: &[Segment]) -> Vec<Span> {
+    let mut spans: Vec<Span> = segments.iter().filter_map(span).collect();
+    loop {
+        let mut merged = false;
+        'outer: for i in 0..spans.len() {
+            for j in 0..spans.len() {
+                let (a, b) = (spans[i], spans[j]);
+                if i != j
+                    && same_circle(&a, &b)
+                    && a.sweep + b.sweep <= 360.0 + 0.001
+                    && angle_near(a.start + a.sweep, b.start)
+                {
+                    spans[i].sweep = a.sweep + b.sweep;
+                    spans.remove(j);
+                    merged = true;
+                    break 'outer;
+                }
+            }
         }
-        _ => false,
+        if !merged {
+            return spans;
+        }
     }
 }
-fn compare(expected: Vec<Segment>, mut actual: Vec<Segment>, context: &str) {
+
+fn same(a: &Span, b: &Span) -> bool {
+    let full = |s: &Span| (s.sweep - 360.0).abs() <= 0.001;
+    same_circle(a, b)
+        && (a.sweep - b.sweep).abs() <= 0.001
+        && (full(a) && full(b) || angle_near(a.start, b.start))
+}
+
+fn compare(expected: Vec<Segment>, actual: Vec<Segment>, context: &str) {
+    let expected = joined(&expected);
+    let mut actual = joined(&actual);
     assert!(!expected.is_empty(), "{context}: no reference arcs");
-    assert_eq!(expected.len(), actual.len(), "{context}: arc count");
+    assert_eq!(
+        expected.len(),
+        actual.len(),
+        "{context}: arc count\nexpected {expected:?}\nactual {actual:?}"
+    );
     for arc in expected {
         let index = actual
             .iter()
