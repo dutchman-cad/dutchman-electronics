@@ -90,7 +90,7 @@ pub(super) fn read(
         .into_iter()
         .map(|(why, n)| Note {
             severity: Severity::Dropped,
-            message: format!("ODB++: {n} solder paste record(s) are not read: {why}"),
+            message: format!("ODB++: {n} solder paste record(s) are omitted: {why}"),
         })
         .collect();
     if unplaced > 0 {
@@ -98,7 +98,7 @@ pub(super) fn read(
             severity: Severity::Dropped,
             message: format!(
                 "ODB++: {unplaced} solder paste layer(s) have no file or lie between copper \
-                 layers (or the job has one copper layer) and are not read"
+                 layers (or the job has one copper layer) and are omitted"
             ),
         });
     }

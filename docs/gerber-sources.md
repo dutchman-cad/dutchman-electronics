@@ -246,3 +246,12 @@ We also accept `.tar`, `.tar.gz` and `.tgz` Gerber sets by content. See
 and sections. The same set selection and file-role rules apply as for ZIP.
 Inflated archive size, entry size, entry count, and path length are bounded;
 concatenated gzip members are refused. Only regular files are read.
+
+## Via protection audit of k10-via-fill
+
+We inspected the set's X2 file and aperture attributes, job FileFunction entries,
+and both drill files. The through drill declares MixedPlating,1,4 and
+Plated,PTH,ViaDrill; the blind drill declares Plated,1,2,Blind and
+Plated,Buried,ViaDrill. Copper apertures declare ViaPad. None of these files
+declares filling, plugging, capping, or covering. We leave those values unknown
+and emit a note; we derive no new protection command layout from this set.
