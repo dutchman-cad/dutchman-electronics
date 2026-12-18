@@ -3082,7 +3082,8 @@ pub fn read(
         r.tally.counts.insert(
             (
                 0,
-                "chain(s) of Edge.Cuts lines that do not close were omitted from the outline".into(),
+                "chain(s) of Edge.Cuts lines that do not close were omitted from the outline"
+                    .into(),
             ),
             joined.open_chains,
         );

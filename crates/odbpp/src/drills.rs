@@ -297,7 +297,7 @@ pub(super) fn read(
             }
         }
         if dropped > 0 {
-            notes.push(Note { severity: Severity::Dropped, message: format!("ODB++: {omitted} drill record(s) on {} are not understood (including any slots)", layer.name) });
+            notes.push(Note { severity: Severity::Dropped, message: format!("ODB++: {dropped} drill record(s) on {} are not understood (including any slots)", layer.name) });
         }
     }
     // Vias: the ring comes from the round via pads at the hit.
@@ -347,7 +347,9 @@ pub(super) fn read(
     if loose > 0 {
         notes.push(Note {
             severity: Severity::Dropped,
-            message: format!("ODB++: {loose} via pad(s) on copper layers match no via drill hit and are omitted"),
+            message: format!(
+                "ODB++: {loose} via pad(s) on copper layers match no via drill hit and are omitted"
+            ),
         });
     }
     if bare_vias > 0 {

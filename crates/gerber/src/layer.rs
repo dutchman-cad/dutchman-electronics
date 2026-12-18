@@ -516,18 +516,24 @@ impl Reader {
             // Deprecated commands (8.1): read when they leave the image as it is.
             "IP" => {
                 if rest != "POS" {
-                    return Err("a negative image polarity (IPNEG) is omitted (not supported yet)".into());
+                    return Err(
+                        "a negative image polarity (IPNEG) is omitted (not supported yet)".into(),
+                    );
                 }
             }
             "IN" | "LN" => {}
             "AS" => {
                 if rest != "AXBY" {
-                    return Err(format!("axis select AS{rest} is omitted (not supported yet)"));
+                    return Err(format!(
+                        "axis select AS{rest} is omitted (not supported yet)"
+                    ));
                 }
             }
             "IR" => {
                 if parse_decimal(rest).ok() != Some(0.0) {
-                    return Err(format!("image rotation IR{rest} is omitted (not supported yet)"));
+                    return Err(format!(
+                        "image rotation IR{rest} is omitted (not supported yet)"
+                    ));
                 }
             }
             "MI" | "OF" | "SF" => {
