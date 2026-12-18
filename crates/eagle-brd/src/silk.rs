@@ -4,7 +4,12 @@ use copper::{point, rot, transform, Attrs};
 type Shape = (String, Attrs, Vec<Attrs>);
 // Names and values are useful in a mechanical view; the board does not save CAM selection.
 const DRAW_NAMES_VALUES: bool = true;
-fn layer(a: &Attrs, mirror: bool, ids: &[u8], out: &mut ReadOutcome) -> Result<usize, ReadError> {
+pub(super) fn layer(
+    a: &Attrs,
+    mirror: bool,
+    ids: &[u8],
+    out: &mut ReadOutcome,
+) -> Result<usize, ReadError> {
     let mut id: u8 = a
         .get("layer")
         .ok_or_else(|| invalid("missing layer"))?
@@ -15,10 +20,9 @@ fn layer(a: &Attrs, mirror: bool, ids: &[u8], out: &mut ReadOutcome) -> Result<u
     }
     if let Some(i) = ids.iter().position(|v| *v == id) {
         if out.board.layers.get(i).is_some_and(|l| {
-            matches!(
-                l.kind,
-                LayerKind::Other | LayerKind::Paste | LayerKind::Outline
-            ) || (l.kind == LayerKind::Copper && l.position.is_none())
+            (l.kind == LayerKind::Other && l.purpose != Some(LayerPurpose::Assembly))
+                || l.kind == LayerKind::Outline
+                || (l.kind == LayerKind::Copper && l.position.is_none())
         }) {
             return Err(invalid("omitted layer role"));
         }
@@ -31,10 +35,14 @@ fn layer(a: &Attrs, mirror: bool, ids: &[u8], out: &mut ReadOutcome) -> Result<u
         26 | 28 if DRAW_NAMES_VALUES => Side::Bottom,
         29 => Side::Top,
         30 => Side::Bottom,
+        31 => Side::Top,
+        32 => Side::Bottom,
         _ => return Err(invalid("unsupported layer")),
     };
     let kind = if matches!(id, 29 | 30) {
         LayerKind::SolderMask
+    } else if matches!(id, 31 | 32) {
+        LayerKind::Paste
     } else {
         LayerKind::Silkscreen
     };
@@ -49,6 +57,8 @@ fn layer(a: &Attrs, mirror: bool, ids: &[u8], out: &mut ReadOutcome) -> Result<u
     out.board.layers.push(Layer {
         name: if kind == LayerKind::SolderMask {
             format!("{side:?} solder mask")
+        } else if kind == LayerKind::Paste {
+            format!("{side:?} solder paste")
         } else {
             format!("{side:?} silkscreen")
         },

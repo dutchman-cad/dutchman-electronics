@@ -293,3 +293,38 @@ fn a_repeated_wire_is_read_once() {
     assert_eq!(r.board.outline.outer.segments.len(), 4);
     assert!(r.notes.iter().any(|n| n.message.contains("1 repeated")));
 }
+
+#[test]
+fn dimension_reference_points_are_noted() {
+    // Saved points from the first dimension in pinned Artemis.brd (boards.tsv).
+    // These are file observations, not independently measured dimension values.
+    let dimension = r#"<dimension x1="0.4" y1="0.4" x2="0.4" y2="9.6" x3="-1.5" y3="5" textsize="0.5" textratio="15" layer="50" dtype="vertical" width="0.05"/>"#;
+    let result = Eagle.read(xml(&dimension.repeat(2)).as_bytes()).unwrap();
+    let notes: Vec<_> = result
+        .notes
+        .iter()
+        .filter(|n| n.message.contains("dimension annotation"))
+        .collect();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].severity, board_model::Severity::Dropped);
+    assert!(notes[0]
+        .message
+        .starts_with("2 occurrences: 1 dimension annotation on layer 50"));
+    let points = notes[0]
+        .message
+        .split('[')
+        .nth(1)
+        .unwrap()
+        .split(']')
+        .next()
+        .unwrap();
+    for (saved, expected) in points.split(',').zip([0.4, 0.4, 0.4, 9.6, -1.5, 5.0]) {
+        assert!((saved.trim().parse::<f64>().unwrap() - expected).abs() <= 0.001);
+    }
+    for bad in [
+        dimension.replace("9.6", "NaN"),
+        dimension.replace(" x3=\"-1.5\"", ""),
+    ] {
+        assert!(Eagle.read(xml(&bad).as_bytes()).is_err());
+    }
+}
