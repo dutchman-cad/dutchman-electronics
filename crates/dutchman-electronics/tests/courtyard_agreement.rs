@@ -219,8 +219,10 @@ fn the_gerber_courtyard_files_of_k10_via_fill_draw_no_outline() -> Result<()> {
     // objects, so they carry no purpose and `purpose:Courtyard...` finds nothing; a mapping by
     // file name reads them and draws nothing, the same count (none) as the KiCad reading.
     let files = gerber_set("k10-via-fill")?;
+    // Two files cannot share one role, so the legend files that hold it are left out first.
     let mapping = LayerMap::parse(
-        "k10-via-fill-F_Courtyard.gbr=silkscreen-top\nk10-via-fill-B_Courtyard.gbr=silkscreen-bottom",
+        "k10-via-fill-F_Silkscreen.gto=none\nk10-via-fill-B_Silkscreen.gbo=none\n\
+         k10-via-fill-F_Courtyard.gbr=silkscreen-top\nk10-via-fill-B_Courtyard.gbr=silkscreen-bottom",
     )?;
     let out = read_set_mapped("k10-via-fill-job.gbrjob", &files, &mapping)?;
     assert!(courtyards(&out.board).is_empty());
