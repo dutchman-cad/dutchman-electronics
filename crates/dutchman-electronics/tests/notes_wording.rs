@@ -8,7 +8,13 @@
     feature = "ipc2581",
     feature = "odbpp"
 ))]
-#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use board_model::{InputFormat, Note, ReadError};
 use std::path::{Path, PathBuf};
@@ -100,6 +106,15 @@ const ALTIUM_EXCEPTIONS: &[&str] = &[
     "{replaced} text(s) refer to a project parameter or to .Designator, .Comment or  .Layer_Name and show its value, as Altium does",
     "{free_component_strings} text(s) read .Designator or .Comment but belong to no  component; they are drawn as written, as Altium does",
     "and {more} more name(s) after a \".\" that were drawn as written, too",
+    // Dynamic layer labels (crates/altium-pcbdoc/src/copper.rs `off_copper_label`,
+    // `kind_label`) and fragments the inventory lists only in part.
+    "{count} {what} on {layer} (not a copper or overlay layer) not read yet",
+    "{count} {what} on {layer} ({kind}, top) not read yet",
+    "{count} {what} on {layer} ({kind}, bottom) not read yet",
+    "{count} region(s) of KIND {kind} on {layer} not read yet",
+    "{n} text(s) use the TrueType font {face}, which the board does not embed; their position, height, and rotation are read",
+    "the board is read as one flat rigid board{}; regions: {}",
+    "the board is read as one flat rigid board at {}'s thickness {}{}; regions: {}",
     "the inverted text {what} is drawn as plain letters: the box of an inverted  text with a border offset (or an unusable margin) is not drawn yet",
 ];
 
@@ -128,7 +143,13 @@ fn matches_template(message: &str, template: &str) -> bool {
         }
     }
     phrases.push(fixed);
-    if phrases.iter().map(String::len).sum::<usize>() < 25 {
+    let fixed_len: usize = phrases.iter().map(String::len).sum();
+    // A template that opens with fixed text may be a little shorter when the
+    // message must start with that text too.
+    let anchored = phrases
+        .first()
+        .is_some_and(|p| !p.is_empty() && message.starts_with(p.as_str()));
+    if fixed_len < 25 && !(anchored && fixed_len >= 20) {
         return false;
     }
     let mut rest = message;
@@ -388,6 +409,35 @@ fn wording_matcher_rejects_unagreed_notes() {
         "{n} text(s) could not be read"
     ));
     assert!(!matches_template("an unrelated note", "{n} {what}"));
+    // A short template matches only at the start of a message.
+    assert!(matches_template(
+        "read the Gerber set: a.gtl, b.gbl",
+        "read the Gerber set: {}"
+    ));
+    assert!(!matches_template(
+        "3 files were read the Gerber set: a.gtl",
+        "read the Gerber set: {}"
+    ));
+}
+
+#[test]
+fn new_wording_outside_every_kind_fails_the_check() {
+    // Wording in none of the kinds, for a reader other than Altium, is reported,
+    // even when it is close to an agreed note.
+    let notes = [
+        "read the Gerber layers: a.gtl",
+        "2 vias drawn differently",
+        "the job file's 3 widgets are ignored",
+    ]
+    .map(|message| Note {
+        severity: board_model::Severity::Info,
+        message: message.into(),
+    });
+    let mut failures = Vec::new();
+    check(Path::new("set"), &notes, false, &mut failures);
+    assert_eq!(failures.len(), notes.len());
+    check(Path::new("board.PcbDoc"), &notes, true, &mut failures);
+    assert_eq!(failures.len(), 2 * notes.len());
 }
 
 #[test]

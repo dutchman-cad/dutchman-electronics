@@ -1,6 +1,6 @@
 # Reader note inventory
 
-We inventory the reader messages and dynamic message fragments in `origin/main` (`4326e06df0f4f894d8a08da5c0bd04598c5fbfa2`). Counts, record names, reasons, and other placeholders are filled from the input. Source locations refer to that baseline; helper arguments are listed alongside direct messages so counted notes remain visible. Wording in this inventory records the baseline before normalization.
+We inventory the reader messages and dynamic message fragments in `origin/main` (`4326e06df0f4f894d8a08da5c0bd04598c5fbfa2`). Rows for the Eagle, Gerber, and ODB++ messages that our CC0 boards emit were added afterward, with current source locations. Counts, record names, reasons, and other placeholders are filled from the input. Source locations refer to that baseline, except for the added rows; helper arguments are listed alongside direct messages so counted notes remain visible. Wording in this inventory records the baseline before normalization.
 
 We group omissions by their meaning, rather than their severity. Informational messages that describe retained data have their own group. A fragment may be combined with a count, a prefix, or a reason at its emission site.
 
@@ -104,6 +104,13 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/ipc2581/src/lib.rs:702` | no stack-up: default stack-up assumed; inner copper placed evenly |
 | `crates/ipc2581/src/lib.rs:726` | stack-up adds up to {total:.3} mm; using the sum instead of overallThickness |
 | `crates/odbpp/src/stack.rs:229` | ODB++: no stack-up ({why}): a default 1.6 mm stack-up is assumed; inner copper  is placed evenly |
+| `crates/eagle-brd/src/copper.rs:492` | via diameters taken from annulus rules (no saved diameter, or a buried via); microvia rules not evaluated |
+| `crates/eagle-brd/src/copper.rs:494` | via diameters taken from outer annulus rules (missing or smaller saved diameter); inner/microvia rules not evaluated |
+| `crates/eagle-brd/src/copper.rs:500` | vias drawn with their outer ring on inner layers too; the design rules set another size there |
+| `crates/eagle-brd/src/copper.rs:505` | vias saved with a ring smaller than their hole, drawn without a ring |
+| `crates/gerber/src/assemble.rs:411` | role from file name, no X2 attribute: {} |
+| `crates/gerber/src/assemble.rs:1248` | no job file: the board is taken as {DEFAULT_THICKNESS} mm thick |
+| `crates/gerber/src/assemble.rs:1561` | the set has no drill file in Gerber form: the holes are as the drill files give them, so a square hole is read as a round one |
 
 ## Unsupported records
 
@@ -176,6 +183,9 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/odbpp/src/parts.rs:186` | ODB++: {n} {what} are not read |
 | `crates/odbpp/src/paste.rs:93` | ODB++: {n} solder paste record(s) are not read: {why} |
 | `crates/odbpp/src/silk.rs:286` | ODB++: {n} silkscreen record(s) are not read: {why}{shown} |
+| `crates/gerber/src/assemble.rs:475` | the job file's {} design rule entr(ies) (DesignRules: spacing and minimum line width) are not kept |
+| `crates/gerber/src/assemble.rs:485` | the job file marks the board {}; this is not kept |
+| `crates/gerber/src/assemble.rs:494` | the job file's stack-up gives {} for its materials; not kept |
 
 ## Limits reached
 
@@ -425,3 +435,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/odbpp/src/parts.rs:200` | No 3D body available for package {package} |
 | `crates/odbpp/src/silk.rs:293` | ODB++: {} silkscreen layer(s) lie between copper layers or the job has fewer  than two, so they have no side and are not placed on a face |
 | `crates/odbpp/src/stack.rs:167` | ODB++: {outside} dielectric or mask layer(s) lie outside the outer copper layers  or are surplus, and are not part of the stack |
+| `crates/gerber/src/assemble.rs:462` | {} net name(s) on the copper layers (.N attributes): one net per copper area or pad is kept from draws, flashes, and regions; missing, N/C, or multiple names are unspecified |
+| `crates/gerber/src/assemble.rs:531` | read although the job file does not name them: {} |
+| `crates/gerber/src/assemble.rs:904` | read the Gerber set: {} |
+| `crates/odbpp/src/mask.rs:343` | {NOTE} {} solder mask opening(s) are read as drawn ({top} top, {bottom} bottom) |
