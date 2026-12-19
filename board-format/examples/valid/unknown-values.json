@@ -1,0 +1,80 @@
+{
+  "format": "name.pcb",
+  "format_version": "1.0",
+  "project": { "id": "unknown-values", "name": "What the source does not say stays unknown" },
+  "resources": {
+    "res_linked": {
+      "media_type": "model/step",
+      "byte_length": 1048576,
+      "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "data": { "storage": "linked", "uri": "models/part.step" }
+    }
+  },
+  "boards": {
+    "b1": {
+      "layers": {
+        "top_cu": { "kind": "copper", "side": "top" },
+        "bot_cu": { "kind": "copper", "side": "bottom" },
+        "mystery": { "kind": "unclassified", "side": "none", "source_id": "Layer 31", "mapping_origin": { "origin": "unmapped" } },
+        "silk": { "kind": "silkscreen", "side": "top" }
+      },
+      "footprints": {
+        "fp": {
+          "pads": {
+            "p1": {
+              "number": "1",
+              "position": { "x": 0, "y": 0 },
+              "padstack": {
+                "layers": { "top_cu": { "state": "shape", "shape": { "type": "circle", "diameter": 1.2 } } },
+                "margins": {},
+                "thermal": { "top_cu": { "mode": "inherit" } }
+              },
+              "drills": [
+                { "id": "drl_p1", "profile": { "type": "round", "diameter": 0.6 }, "span": { "type": "unknown" } }
+              ]
+            }
+          }
+        }
+      },
+      "components": {
+        "c1": {
+          "footprint": "fp",
+          "designator": "U1",
+          "placement": { "position": { "x": 5, "y": 5 }, "side": "top" },
+          "body_mode": "unknown"
+        }
+      },
+      "vias": {
+        "v1": {
+          "position": { "x": 8, "y": 8 },
+          "via_type": "unknown",
+          "padstack": { "layers": { "top_cu": { "state": "shape", "shape": { "type": "circle", "diameter": 0.8 } } } }
+        }
+      },
+      "zones": {
+        "z1": {
+          "layers": ["top_cu"],
+          "boundary": [
+            { "outer": [
+              { "curve": { "type": "line", "start": { "x": 0, "y": 0 }, "end": { "x": 10, "y": 0 } } },
+              { "curve": { "type": "line", "start": { "x": 10, "y": 0 }, "end": { "x": 10, "y": 10 } } },
+              { "curve": { "type": "line", "start": { "x": 10, "y": 10 }, "end": { "x": 0, "y": 10 } } },
+              { "curve": { "type": "line", "start": { "x": 0, "y": 10 }, "end": { "x": 0, "y": 0 } } }
+            ] }
+          ],
+          "fill": { "validity": "unknown" }
+        }
+      },
+      "texts": {
+        "t1": {
+          "text": "${REVISION}",
+          "expression": { "expression": "${REVISION}", "scope": "project" },
+          "layer": "silk",
+          "anchor": "center",
+          "position": { "x": 5, "y": 1 },
+          "size": 1
+        }
+      }
+    }
+  }
+}
