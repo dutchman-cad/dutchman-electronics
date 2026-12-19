@@ -52,7 +52,11 @@ pub struct BudgetExceeded {
 
 impl std::fmt::Display for BudgetExceeded {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "limit {} is {}, input needs {}", self.limit, self.allowed, self.requested)
+        write!(
+            f,
+            "limit {} is {}, input needs {}",
+            self.limit, self.allowed, self.requested
+        )
     }
 }
 
@@ -62,7 +66,11 @@ impl Budget {
     /// Checks one measured quantity against one named limit.
     pub fn check(&self, limit: &str, allowed: u64, requested: u64) -> Result<(), BudgetExceeded> {
         if requested > allowed {
-            Err(BudgetExceeded { limit: limit.to_string(), allowed, requested })
+            Err(BudgetExceeded {
+                limit: limit.to_string(),
+                allowed,
+                requested,
+            })
         } else {
             Ok(())
         }
@@ -78,7 +86,10 @@ pub struct WorkMeter {
 
 impl WorkMeter {
     pub fn new(budget: &Budget) -> WorkMeter {
-        WorkMeter { allowed: budget.max_work_units, used: 0 }
+        WorkMeter {
+            allowed: budget.max_work_units,
+            used: 0,
+        }
     }
 
     /// Spends `units`; fails once the total passes the limit.

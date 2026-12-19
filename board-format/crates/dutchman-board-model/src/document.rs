@@ -7,13 +7,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::annotations::{Barcode, Dimension, Frame, Graphic, Table, Text};
+use crate::common::Transform3;
 use crate::common::{Id, ObjectRef};
 use crate::design::{Body, Component, Footprint, Group, Net, NetClass, Resource, Rule, Variant};
 use crate::geometry::{Point, Region};
 use crate::layers::{Appearance, Layer, Stackup};
 use crate::pads::{Drill, Via};
 use crate::routing::{CopperRegion, Keepout, Route, Zone};
-use crate::common::Transform3;
 
 /// The format name every document carries.
 pub const FORMAT: &str = "name.pcb";
@@ -36,7 +36,10 @@ pub struct Units {
 
 impl Default for Units {
     fn default() -> Self {
-        Units { length: "millimeter".into(), angle: "degree".into() }
+        Units {
+            length: "millimeter".into(),
+            angle: "degree".into(),
+        }
     }
 }
 
@@ -52,7 +55,10 @@ pub struct Tolerances {
 
 impl Default for Tolerances {
     fn default() -> Self {
-        Tolerances { linear: 0.000_001, angular: 0.000_000_001 }
+        Tolerances {
+            linear: 0.000_001,
+            angular: 0.000_000_001,
+        }
     }
 }
 
@@ -120,7 +126,8 @@ pub struct Board {
     pub copper_regions: BTreeMap<Id, CopperRegion>,
     #[serde(default)]
     pub keepouts: BTreeMap<Id, Keepout>,
-    /// Stand-alone drill operations (not owned by a pad or via).
+    /// Stand-alone drill operations (not owned by a pad or via). A stand-alone drill's `offset`
+    /// is its position in the board frame, millimeters.
     #[serde(default)]
     pub drills: Vec<Drill>,
     #[serde(default)]
@@ -239,7 +246,11 @@ impl Document {
             format_version: FORMAT_VERSION.to_string(),
             units: Units::default(),
             tolerances: Tolerances::default(),
-            project: Project { id: project_id.to_string(), name: None, attributes: BTreeMap::new() },
+            project: Project {
+                id: project_id.to_string(),
+                name: None,
+                attributes: BTreeMap::new(),
+            },
             boards: BTreeMap::new(),
             resources: BTreeMap::new(),
             source_fidelity: Vec::new(),

@@ -16,42 +16,65 @@ pub struct Encoded {
 }
 
 fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn refuse_findings(findings: &[Finding]) -> Refusal {
-    let first = findings.first().map_or_else(String::new, |f| format!("{} at {}", f.code, f.path));
+    let first = findings
+        .first()
+        .map_or_else(String::new, |f| format!("{} at {}", f.code, f.path));
     Refusal::new(
         RefusalKind::Invalid,
         "encode.invalid_document",
-        format!("the document has {} validation finding(s); first: {first}", findings.len()),
+        format!(
+            "the document has {} validation finding(s); first: {first}",
+            findings.len()
+        ),
     )
 }
 
-/// The document as a JSON value tree, refusing numbers that have no JSON form.
-fn to_value(doc: &Document, budget: &Budget) -> Result<Value, Refusal> {
-    let findings = validate(doc, budget).map_err(Refusal::from)?;
-    if let Some(bad) = findings.iter().find(|f| f.code == "number.not_finite") {
-        return Err(Refusal::new(RefusalKind::Invalid, "encode.not_finite", format!("number at {} is not finite", bad.path)));
+/// Refuses a number that has no JSON form; a non-finite value must never be written as `null`.
+fn refuse_not_finite(findings: &[Finding]) -> Result<(), Refusal> {
+    match findings.iter().find(|f| f.code == "number.not_finite") {
+        Some(bad) => Err(Refusal::new(
+            RefusalKind::Invalid,
+            "encode.not_finite",
+            format!("number at {} is not finite", bad.path),
+        )),
+        None => Ok(()),
     }
-    serde_json::to_value(doc).map_err(|e| Refusal::new(RefusalKind::Internal, "encode.internal", e.to_string()))
+}
+
+/// Canonical bytes of a document whose findings are already known.
+fn canonical(doc: &Document, findings: &[Finding], budget: &Budget) -> Result<Encoded, Refusal> {
+    refuse_not_finite(findings)?;
+    let value: Value = serde_json::to_value(doc)
+        .map_err(|e| Refusal::new(RefusalKind::Internal, "encode.internal", e.to_string()))?;
+    let bytes = canonical_bytes(&value, budget.max_output_bytes)?;
+    Ok(Encoded {
+        sha256: digest(&bytes),
+        bytes,
+    })
 }
 
 /// Canonical bytes of any document that has only finite numbers. This is the inspection path
 /// (`dump`): it does not require semantic validity.
 pub fn dump(doc: &Document, budget: &Budget) -> Result<Encoded, Refusal> {
-    let value = to_value(doc, budget)?;
-    let bytes = canonical_bytes(&value, budget.max_output_bytes)?;
-    Ok(Encoded { sha256: digest(&bytes), bytes })
+    let findings = validate(doc, budget).map_err(Refusal::from)?;
+    canonical(doc, &findings, budget)
 }
 
 /// Canonical bytes of a valid document. Invalid structure refuses.
 pub fn encode(doc: &Document, budget: &Budget) -> Result<Encoded, Refusal> {
     let findings = validate(doc, budget).map_err(Refusal::from)?;
+    refuse_not_finite(&findings)?;
     if !findings.is_empty() {
         return Err(refuse_findings(&findings));
     }
-    dump(doc, budget)
+    canonical(doc, &findings, budget)
 }
 
 /// SHA-256 of canonical bytes, lowercase hexadecimal.

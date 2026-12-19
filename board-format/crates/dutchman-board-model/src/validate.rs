@@ -52,7 +52,9 @@ pub fn check(doc: &Document, budget: &Budget) -> Result<CheckReport, BudgetExcee
     }
     v.findings.sort();
     v.findings.dedup();
-    v.notes.sort_by(|a, b| (&a.code, &a.objects, &a.field_paths).cmp(&(&b.code, &b.objects, &b.field_paths)));
+    v.notes.sort_by(|a, b| {
+        (&a.code, &a.objects, &a.field_paths).cmp(&(&b.code, &b.objects, &b.field_paths))
+    });
     Ok(CheckReport {
         report_version: dutchman_board_core::REPORT_VERSION.to_string(),
         findings: v.findings,
@@ -81,7 +83,9 @@ fn ji(base: &str, index: usize) -> String {
 }
 
 fn is_hex_digest(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 #[derive(Clone, Copy)]
@@ -118,7 +122,11 @@ impl V<'_> {
 
     fn pos(&mut self, path: &str, v: f64) {
         if self.fin(path, v) && v <= 0.0 {
-            self.err("dimension.not_positive", path, "dimension must be greater than zero");
+            self.err(
+                "dimension.not_positive",
+                path,
+                "dimension must be greater than zero",
+            );
         }
     }
 
@@ -165,24 +173,47 @@ impl V<'_> {
 
     fn digest(&mut self, path: &str, d: &str) {
         if !is_hex_digest(d) {
-            self.err("resource.digest_format", path, "digest must be 64 lowercase hexadecimal digits");
+            self.err(
+                "resource.digest_format",
+                path,
+                "digest must be 64 lowercase hexadecimal digits",
+            );
         }
     }
 
     // ----- document -----
     fn document(&mut self, doc: &Document) {
         if doc.format != FORMAT {
-            self.err("document.format", "/format", format!("format must be {FORMAT}"));
+            self.err(
+                "document.format",
+                "/format",
+                format!("format must be {FORMAT}"),
+            );
         }
         if doc.format_version != FORMAT_VERSION {
-            self.err("document.version", "/format_version", format!("only version {FORMAT_VERSION} is supported"));
+            self.err(
+                "document.version",
+                "/format_version",
+                format!("only version {FORMAT_VERSION} is supported"),
+            );
         }
         if doc.units != Units::default() {
-            self.err("document.units", "/units", "units must be millimeter and degree");
+            self.err(
+                "document.units",
+                "/units",
+                "units must be millimeter and degree",
+            );
         }
-        for (name, v) in [("linear", doc.tolerances.linear), ("angular", doc.tolerances.angular)] {
+        for (name, v) in [
+            ("linear", doc.tolerances.linear),
+            ("angular", doc.tolerances.angular),
+        ] {
             if !(v.is_finite() && v > 0.0) {
-                self.err("document.tolerance", &j("/tolerances", name), "tolerance must be finite and positive");
+                self.err(
+                    "document.tolerance",
+                    &j("/tolerances", name),
+                    "tolerance must be finite and positive",
+                );
             }
         }
         self.id("/project/id", &doc.project.id);
@@ -190,16 +221,31 @@ impl V<'_> {
             let path = j("/extensions", key);
             let ok = key.split('.').count() >= 2
                 && key.split('.').all(|p| {
-                    !p.is_empty() && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+                    !p.is_empty()
+                        && p.bytes().all(|b| {
+                            b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-'
+                        })
                 });
             if !ok {
-                self.err("extension.name", &path, "extension key must be namespaced, like vendor.feature");
+                self.err(
+                    "extension.name",
+                    &path,
+                    "extension key must be namespaced, like vendor.feature",
+                );
             }
             if ext.version.is_empty() {
-                self.err("extension.name", &j(&path, "version"), "extension must declare its version");
+                self.err(
+                    "extension.name",
+                    &j(&path, "version"),
+                    "extension must declare its version",
+                );
             }
             if ext.required {
-                self.err("extension.required_unknown", &path, "a required extension is not understood");
+                self.err(
+                    "extension.required_unknown",
+                    &path,
+                    "a required extension is not understood",
+                );
             }
         }
         let registry = Registry::core();
@@ -217,7 +263,11 @@ impl V<'_> {
         let mut seen = BTreeSet::new();
         for (i, rec) in doc.source_fidelity.iter().enumerate() {
             if !seen.insert(rec.id.as_str()) {
-                self.err("id.duplicate", &j(&ji("/source_fidelity", i), "id"), "duplicate source-fidelity ID");
+                self.err(
+                    "id.duplicate",
+                    &j(&ji("/source_fidelity", i), "id"),
+                    "duplicate source-fidelity ID",
+                );
             }
         }
         for (id, board) in &doc.boards {
@@ -234,7 +284,11 @@ impl V<'_> {
         let path = j("/resources", id);
         self.id(&path, id);
         if res.media_type.is_empty() {
-            self.err("id.empty", &j(&path, "media_type"), "media type must not be empty");
+            self.err(
+                "id.empty",
+                &j(&path, "media_type"),
+                "media type must not be empty",
+            );
         }
         self.digest(&j(&path, "sha256"), &res.sha256);
         match &res.data {
@@ -242,21 +296,37 @@ impl V<'_> {
                 let dpath = j(&j(&path, "data"), "base64");
                 if let Some(raw) = self.decode_bytes(&dpath, base64, res.byte_length) {
                     if raw.len() as u64 != res.byte_length {
-                        self.err("resource.length", &dpath, "embedded bytes do not have the declared length");
+                        self.err(
+                            "resource.length",
+                            &dpath,
+                            "embedded bytes do not have the declared length",
+                        );
                     }
                     if is_hex_digest(&res.sha256) && hex(&Sha256::digest(&raw)) != res.sha256 {
-                        self.err("resource.digest", &dpath, "embedded bytes do not have the declared SHA-256");
+                        self.err(
+                            "resource.digest",
+                            &dpath,
+                            "embedded bytes do not have the declared SHA-256",
+                        );
                     }
                 }
             }
             ResourceData::Linked { uri } => {
                 if uri.is_empty() {
-                    self.err("id.empty", &j(&j(&path, "data"), "uri"), "link must not be empty");
+                    self.err(
+                        "id.empty",
+                        &j(&j(&path, "data"), "uri"),
+                        "link must not be empty",
+                    );
                 }
                 self.notes.push(
-                    Note::new("resource.unresolved", Stage::Check, "resource is linked, not embedded; nothing was fetched")
-                        .with_object(id)
-                        .with_path(path.clone()),
+                    Note::new(
+                        "resource.unresolved",
+                        Stage::Check,
+                        "resource is linked, not embedded; nothing was fetched",
+                    )
+                    .with_object(id)
+                    .with_path(path.clone()),
                 );
             }
         }
@@ -288,7 +358,11 @@ impl V<'_> {
         match base64::engine::general_purpose::STANDARD.decode(text) {
             Ok(raw) => Some(raw),
             Err(_) => {
-                self.err("resource.encoding", path, "bytes are not canonical padded base64");
+                self.err(
+                    "resource.encoding",
+                    path,
+                    "bytes are not canonical padded base64",
+                );
                 None
             }
         }
@@ -302,7 +376,11 @@ impl V<'_> {
         }
         if let (Some(o), Some(l)) = (rec.offset, rec.length) {
             if o.checked_add(l).is_none() {
-                self.err("number.out_of_range", &j(&path, "offset"), "offset plus length overflows");
+                self.err(
+                    "number.out_of_range",
+                    &j(&path, "offset"),
+                    "offset plus length overflows",
+                );
             }
         }
         if let Some(r) = &rec.retained {
@@ -311,22 +389,41 @@ impl V<'_> {
             let declared = rec.length.unwrap_or(0);
             if let Some(raw) = self.decode_bytes(&j(&rpath, "base64"), &r.base64, declared) {
                 if is_hex_digest(&r.sha256) && hex(&Sha256::digest(&raw)) != r.sha256 {
-                    self.err("resource.digest", &j(&rpath, "base64"), "retained bytes do not have the declared SHA-256");
+                    self.err(
+                        "resource.digest",
+                        &j(&rpath, "base64"),
+                        "retained bytes do not have the declared SHA-256",
+                    );
                 }
                 if rec.length.is_some_and(|l| l != raw.len() as u64) {
-                    self.err("resource.length", &j(&rpath, "base64"), "retained bytes do not have the recorded length");
+                    self.err(
+                        "resource.length",
+                        &j(&rpath, "base64"),
+                        "retained bytes do not have the recorded length",
+                    );
                 }
             }
             self.notes.push(
-                Note::new("source.opaque_retained", Stage::Check, "source bytes are retained without interpretation")
-                    .with_object(rec.id.clone())
-                    .with_path(path.clone()),
+                Note::new(
+                    "source.opaque_retained",
+                    Stage::Check,
+                    "source bytes are retained without interpretation",
+                )
+                .with_object(rec.id.clone())
+                .with_path(path.clone()),
             );
         }
         for link in &rec.links {
-            let ok = doc.boards.get(&link.board).is_some_and(|b| object_exists(b, &link.object));
+            let ok = match doc.boards.get(&link.board) {
+                Some(b) => self.exists(b, &link.object),
+                None => false,
+            };
             if !ok {
-                self.err("fidelity.link", &path, "link names no existing board object");
+                self.err(
+                    "fidelity.link",
+                    &path,
+                    "link names no existing board object",
+                );
             }
         }
     }
@@ -380,7 +477,11 @@ impl V<'_> {
             self.layer_ref(&j(&p, "layer"), b, &c.layer, Some(LayerKind::Copper));
             self.net_ref(&j(&p, "net"), b, &c.net);
             if c.regions.is_empty() {
-                self.err("path.empty", &j(&p, "regions"), "copper region has no boundary");
+                self.err(
+                    "path.empty",
+                    &j(&p, "regions"),
+                    "copper region has no boundary",
+                );
             }
             for (i, r) in c.regions.iter().enumerate() {
                 self.region(&ji(&j(&p, "regions"), i), r);
@@ -409,7 +510,11 @@ impl V<'_> {
         let refs = std::mem::take(&mut self.backdrill_refs);
         for (p, own, bore) in refs {
             if !self.drill_ids.contains(&bore) {
-                self.err("ref.missing", &p, "back-drill bore names no drill operation");
+                self.err(
+                    "ref.missing",
+                    &p,
+                    "back-drill bore names no drill operation",
+                );
             } else if bore == own {
                 self.err("drill.invalid", &p, "a back-drill cannot refer to itself");
             }
@@ -422,7 +527,11 @@ impl V<'_> {
             Some(l) => {
                 if let Some(k) = kind {
                     if l.kind != k {
-                        self.err("layer.kind_mismatch", path, format!("layer {id:?} must be of kind {k:?}"));
+                        self.err(
+                            "layer.kind_mismatch",
+                            path,
+                            format!("layer {id:?} must be of kind {k:?}"),
+                        );
                     }
                 }
             }
@@ -437,9 +546,22 @@ impl V<'_> {
         }
     }
 
+    /// Whether a board has the object a reference names. Finding a drill scans the drill list,
+    /// so that scan is metered.
+    fn exists(&mut self, b: &Board, r: &ObjectRef) -> bool {
+        if r.kind == ObjectKind::Drill && !self.spend(b.drills.len() as u64) {
+            return true;
+        }
+        object_exists(b, r)
+    }
+
     fn object_ref(&mut self, path: &str, b: &Board, r: &ObjectRef) {
-        if !object_exists(b, r) {
-            self.err("ref.missing", path, format!("{:?} {:?} does not exist", r.kind, r.id));
+        if !self.exists(b, r) {
+            self.err(
+                "ref.missing",
+                path,
+                format!("{:?} {:?} does not exist", r.kind, r.id),
+            );
         }
     }
 
@@ -449,25 +571,47 @@ impl V<'_> {
             self.id(&p, id);
             if let Some(pair) = &l.paired_layer {
                 match b.layers.get(pair) {
-                    None => self.err("ref.missing", &j(&p, "paired_layer"), "paired layer does not exist"),
+                    None => self.err(
+                        "ref.missing",
+                        &j(&p, "paired_layer"),
+                        "paired layer does not exist",
+                    ),
                     Some(other) => {
                         if other.paired_layer.as_deref() != Some(id.as_str()) {
-                            self.err("layer.pair", &j(&p, "paired_layer"), "pairing is not mutual");
+                            self.err(
+                                "layer.pair",
+                                &j(&p, "paired_layer"),
+                                "pairing is not mutual",
+                            );
                         }
                         if pair == id {
-                            self.err("layer.pair", &j(&p, "paired_layer"), "a layer cannot pair with itself");
+                            self.err(
+                                "layer.pair",
+                                &j(&p, "paired_layer"),
+                                "a layer cannot pair with itself",
+                            );
                         }
                     }
                 }
             }
             if (l.copper_type.is_some() || l.polarity.is_some()) && l.kind != LayerKind::Copper {
-                self.err("layer.kind_mismatch", &p, "copper type and polarity belong to copper layers");
+                self.err(
+                    "layer.kind_mismatch",
+                    &p,
+                    "copper type and polarity belong to copper layers",
+                );
             }
-            if l.kind == LayerKind::Unclassified || l.mapping_origin == Some(MappingOrigin::Unmapped) {
+            if l.kind == LayerKind::Unclassified
+                || l.mapping_origin == Some(MappingOrigin::Unmapped)
+            {
                 self.notes.push(
-                    Note::new("layer.unmapped", Stage::Check, "layer identity is retained but its role is unresolved")
-                        .with_object(id.clone())
-                        .with_path(p.clone()),
+                    Note::new(
+                        "layer.unmapped",
+                        Stage::Check,
+                        "layer identity is retained but its role is unresolved",
+                    )
+                    .with_object(id.clone())
+                    .with_path(p.clone()),
                 );
             }
         }
@@ -477,7 +621,11 @@ impl V<'_> {
     }
 
     fn stack_index(b: &Board, layer: &str) -> Option<usize> {
-        b.stackup.as_ref()?.strata.iter().position(|s| s.layer.as_deref() == Some(layer))
+        b.stackup
+            .as_ref()?
+            .strata
+            .iter()
+            .position(|s| s.layer.as_deref() == Some(layer))
     }
 
     fn stackup(&mut self, path: &str, b: &Board, s: &Stackup) {
@@ -526,15 +674,26 @@ impl V<'_> {
             }
             if let Some(e) = st.dielectric_constant {
                 if self.fin(&j(&p, "dielectric_constant"), e) && e < 1.0 {
-                    self.err("number.out_of_range", &j(&p, "dielectric_constant"), "dielectric constant is at least 1");
+                    self.err(
+                        "number.out_of_range",
+                        &j(&p, "dielectric_constant"),
+                        "dielectric constant is at least 1",
+                    );
                 }
             }
             self.opt_nonneg(&j(&p, "loss_tangent"), st.loss_tangent);
             self.opt_pos(&j(&p, "copper_weight_oz"), st.copper_weight_oz);
         }
-        if let (Some(nominal), true, false) = (s.nominal_thickness, all_thick, s.strata.is_empty()) {
-            if nominal.is_finite() && (nominal - sum).abs() > self.tol.max(1e-9) * s.strata.len() as f64 {
-                self.err("stack.thickness_mismatch", &j(&sp, "nominal_thickness"), "nominal thickness and summed strata disagree");
+        if let (Some(nominal), true, false) = (s.nominal_thickness, all_thick, s.strata.is_empty())
+        {
+            if nominal.is_finite()
+                && (nominal - sum).abs() > self.tol.max(1e-9) * s.strata.len() as f64
+            {
+                self.err(
+                    "stack.thickness_mismatch",
+                    &j(&sp, "nominal_thickness"),
+                    "nominal thickness and summed strata disagree",
+                );
             }
         }
     }
@@ -543,10 +702,16 @@ impl V<'_> {
         let ap = j(path, "appearance");
         let mut colors: Vec<(String, &Color)> = Vec::new();
         for (side, c) in &b.appearance.solder_mask {
-            colors.push((j(&j(&ap, "solder_mask"), &format!("{side:?}").to_lowercase()), c));
+            colors.push((
+                j(&j(&ap, "solder_mask"), &format!("{side:?}").to_lowercase()),
+                c,
+            ));
         }
         for (side, c) in &b.appearance.silkscreen {
-            colors.push((j(&j(&ap, "silkscreen"), &format!("{side:?}").to_lowercase()), c));
+            colors.push((
+                j(&j(&ap, "silkscreen"), &format!("{side:?}").to_lowercase()),
+                c,
+            ));
         }
         if let Some(c) = &b.appearance.surface_finish {
             colors.push((j(&ap, "surface_finish"), c));
@@ -584,19 +749,36 @@ impl V<'_> {
                 self.point(&j(path, "center"), center);
                 self.pos(&j(path, "radius"), *radius);
             }
-            Curve::Arc { center, radius, start_angle, sweep } => {
+            Curve::Arc {
+                center,
+                radius,
+                start_angle,
+                sweep,
+            } => {
                 self.point(&j(path, "center"), center);
                 self.pos(&j(path, "radius"), *radius);
                 self.fin(&j(path, "start_angle"), *start_angle);
                 self.sweep(&j(path, "sweep"), *sweep);
             }
-            Curve::Ellipse { center, rx, ry, rotation } => {
+            Curve::Ellipse {
+                center,
+                rx,
+                ry,
+                rotation,
+            } => {
                 self.point(&j(path, "center"), center);
                 self.pos(&j(path, "rx"), *rx);
                 self.pos(&j(path, "ry"), *ry);
                 self.fin(&j(path, "rotation"), *rotation);
             }
-            Curve::EllipticalArc { center, rx, ry, rotation, start_angle, sweep } => {
+            Curve::EllipticalArc {
+                center,
+                rx,
+                ry,
+                rotation,
+                start_angle,
+                sweep,
+            } => {
                 self.point(&j(path, "center"), center);
                 self.pos(&j(path, "rx"), *rx);
                 self.pos(&j(path, "ry"), *ry);
@@ -614,31 +796,64 @@ impl V<'_> {
                     self.point(&j(path, n), p);
                 }
             }
-            Curve::Spline { degree, control_points, weights, knots, interval } => {
-                self.spline(path, *degree, control_points, weights.as_deref(), knots, *interval);
+            Curve::Spline {
+                degree,
+                control_points,
+                weights,
+                knots,
+                interval,
+            } => {
+                self.spline(
+                    path,
+                    *degree,
+                    control_points,
+                    weights.as_deref(),
+                    knots,
+                    *interval,
+                );
             }
         }
     }
 
     fn sweep(&mut self, path: &str, sweep: f64) {
         if self.fin(path, sweep) && (sweep == 0.0 || sweep.abs() > 360.0) {
-            self.err("curve.sweep", path, "sweep must be nonzero and within [-360, 360] degrees");
+            self.err(
+                "curve.sweep",
+                path,
+                "sweep must be nonzero and within [-360, 360] degrees",
+            );
         }
     }
 
-    fn spline(&mut self, path: &str, degree: u32, pts: &[Point], weights: Option<&[f64]>, knots: &[f64], interval: Option<[f64; 2]>) {
+    fn spline(
+        &mut self,
+        path: &str,
+        degree: u32,
+        pts: &[Point],
+        weights: Option<&[f64]>,
+        knots: &[f64],
+        interval: Option<[f64; 2]>,
+    ) {
         let n = pts.len();
         let p = degree as usize;
         if !self.spend((n + knots.len()) as u64) {
             return;
         }
         let mut ok = true;
-        if degree == 0 || degree > 32 {
-            self.err("spline.invalid", &j(path, "degree"), "degree must be within 1 to 32");
+        if degree == 0 || p > MAX_SPLINE_DEGREE {
+            self.err(
+                "spline.invalid",
+                &j(path, "degree"),
+                format!("degree must be within 1 to {MAX_SPLINE_DEGREE}"),
+            );
             ok = false;
         }
         if n <= p {
-            self.err("spline.invalid", &j(path, "control_points"), "a spline needs more control points than its degree");
+            self.err(
+                "spline.invalid",
+                &j(path, "control_points"),
+                "a spline needs more control points than its degree",
+            );
             ok = false;
         }
         for (i, pt) in pts.iter().enumerate() {
@@ -646,28 +861,51 @@ impl V<'_> {
         }
         if let Some(w) = weights {
             if w.len() != n {
-                self.err("spline.invalid", &j(path, "weights"), "one weight per control point");
+                self.err(
+                    "spline.invalid",
+                    &j(path, "weights"),
+                    "one weight per control point",
+                );
                 ok = false;
             }
             for (i, v) in w.iter().enumerate() {
                 if !(v.is_finite() && *v > 0.0) {
-                    self.err("spline.invalid", &ji(&j(path, "weights"), i), "weights must be finite and positive");
+                    self.err(
+                        "spline.invalid",
+                        &ji(&j(path, "weights"), i),
+                        "weights must be finite and positive",
+                    );
                     ok = false;
                 }
             }
         }
         if n.checked_add(p).and_then(|v| v.checked_add(1)) != Some(knots.len()) {
-            self.err("spline.invalid", &j(path, "knots"), "knot count must be control points plus degree plus one");
+            self.err(
+                "spline.invalid",
+                &j(path, "knots"),
+                "knot count must be control points plus degree plus one",
+            );
             ok = false;
         }
         if knots.iter().any(|k| !k.is_finite()) || knots.windows(2).any(|w| w.first() > w.get(1)) {
-            self.err("spline.invalid", &j(path, "knots"), "knots must be finite and nondecreasing");
+            self.err(
+                "spline.invalid",
+                &j(path, "knots"),
+                "knots must be finite and nondecreasing",
+            );
             ok = false;
         }
         if ok {
-            let (lo, hi) = (knots.get(p).copied().unwrap_or(0.0), knots.get(n).copied().unwrap_or(0.0));
+            let (lo, hi) = (
+                knots.get(p).copied().unwrap_or(0.0),
+                knots.get(n).copied().unwrap_or(0.0),
+            );
             if hi <= lo {
-                self.err("spline.invalid", &j(path, "knots"), "the parameter domain is empty");
+                self.err(
+                    "spline.invalid",
+                    &j(path, "knots"),
+                    "the parameter domain is empty",
+                );
             }
         }
     }
@@ -679,9 +917,17 @@ impl V<'_> {
         };
         if let Some([a, b]) = u.interval {
             if !(a.is_finite() && b.is_finite()) {
-                self.err("number.not_finite", &j(path, "interval"), "interval is not finite");
+                self.err(
+                    "number.not_finite",
+                    &j(path, "interval"),
+                    "interval is not finite",
+                );
             } else if a >= b || a < lo - 1e-12 || b > hi + 1e-12 {
-                self.err("curve.interval", &j(path, "interval"), "interval must be increasing and within the curve domain");
+                self.err(
+                    "curve.interval",
+                    &j(path, "interval"),
+                    "interval must be increasing and within the curve domain",
+                );
             }
         }
     }
@@ -695,13 +941,18 @@ impl V<'_> {
             self.curve_use(&ji(path, i), u);
         }
         let ends: Vec<Option<(Point, Point)>> = uses.iter().map(CurveUse::endpoints).collect();
-        let mut check = |a: Option<(Point, Point)>, b: Option<(Point, Point)>, at: String, v: &mut V<'_>| {
-            if let (Some((_, e)), Some((s, _))) = (a, b) {
-                if e.distance(s) > v.tol {
-                    v.err("path.not_continuous", &at, "curves do not meet within the tolerance");
+        let check =
+            |a: Option<(Point, Point)>, b: Option<(Point, Point)>, at: String, v: &mut V<'_>| {
+                if let (Some((_, e)), Some((s, _))) = (a, b) {
+                    if e.distance(s) > v.tol {
+                        v.err(
+                            "path.not_continuous",
+                            &at,
+                            "curves do not meet within the tolerance",
+                        );
+                    }
                 }
-            }
-        };
+            };
         for (i, pair) in ends.windows(2).enumerate() {
             if let (Some(a), Some(b)) = (pair.first(), pair.get(1)) {
                 check(*a, *b, ji(path, i + 1), self);
@@ -734,11 +985,19 @@ impl V<'_> {
         if r.fill_rule.is_none() {
             let area = signed_area(&outer);
             if !outer.is_empty() && area <= 0.0 {
-                self.err("region.winding", &j(path, "outer"), "outer contour must be counterclockwise with area");
+                self.err(
+                    "region.winding",
+                    &j(path, "outer"),
+                    "outer contour must be counterclockwise with area",
+                );
             }
             for (hp, pts) in &hole_points {
                 if !pts.is_empty() && signed_area(pts) >= 0.0 {
-                    self.err("region.winding", hp, "hole contour must be clockwise with area");
+                    self.err(
+                        "region.winding",
+                        hp,
+                        "hole contour must be clockwise with area",
+                    );
                 }
             }
             let mut all: Vec<(&str, &Vec<Point>)> = vec![(path, &outer)];
@@ -748,14 +1007,25 @@ impl V<'_> {
                     return;
                 }
                 if polygon_self_intersects(pts) {
-                    self.err("region.self_intersecting", p, "contour crosses itself and no fill rule is given");
+                    self.err(
+                        "region.self_intersecting",
+                        p,
+                        "contour crosses itself and no fill rule is given",
+                    );
                 }
             }
         }
         for (hp, pts) in &hole_points {
             if let Some(first) = pts.first() {
+                if !self.spend(outer.len() as u64) {
+                    return;
+                }
                 if !outer.is_empty() && !point_in_polygon(*first, &outer) {
-                    self.err("region.hole_outside", hp, "hole is not inside the outer contour");
+                    self.err(
+                        "region.hole_outside",
+                        hp,
+                        "hole is not inside the outer contour",
+                    );
                 }
             }
         }
@@ -779,53 +1049,96 @@ impl V<'_> {
                 self.pos(&j(path, "width"), *width);
                 self.pos(&j(path, "height"), *height);
             }
-            Shape::RoundedRectangle { width, height, corner_radius, corner_radius_ratio, .. } => {
+            Shape::RoundedRectangle {
+                width,
+                height,
+                corner_radius,
+                corner_radius_ratio,
+                ..
+            } => {
                 self.pos(&j(path, "width"), *width);
                 self.pos(&j(path, "height"), *height);
                 self.opt_nonneg(&j(path, "corner_radius"), *corner_radius);
                 if let Some(r) = corner_radius {
                     if r.is_finite() && *r > width.min(*height) / 2.0 {
-                        self.err("number.out_of_range", &j(path, "corner_radius"), "radius exceeds half the shorter side");
+                        self.err(
+                            "number.out_of_range",
+                            &j(path, "corner_radius"),
+                            "radius exceeds half the shorter side",
+                        );
                     }
                 }
                 if let Some(r) = corner_radius_ratio {
                     if self.fin(&j(path, "corner_radius_ratio"), *r) && !(0.0..=0.5).contains(r) {
-                        self.err("number.out_of_range", &j(path, "corner_radius_ratio"), "ratio must be within [0, 0.5]");
+                        self.err(
+                            "number.out_of_range",
+                            &j(path, "corner_radius_ratio"),
+                            "ratio must be within [0, 0.5]",
+                        );
                     }
                 }
             }
-            Shape::ChamferedRectangle { width, height, chamfer, .. } => {
+            Shape::ChamferedRectangle {
+                width,
+                height,
+                chamfer,
+                ..
+            } => {
                 self.pos(&j(path, "width"), *width);
                 self.pos(&j(path, "height"), *height);
                 self.pos(&j(path, "chamfer"), *chamfer);
                 if chamfer.is_finite() && *chamfer >= width.min(*height) {
-                    self.err("number.out_of_range", &j(path, "chamfer"), "chamfer must be smaller than the shorter side");
+                    self.err(
+                        "number.out_of_range",
+                        &j(path, "chamfer"),
+                        "chamfer must be smaller than the shorter side",
+                    );
                 }
             }
-            Shape::Trapezoid { width, top_width, height } => {
+            Shape::Trapezoid {
+                width,
+                top_width,
+                height,
+            } => {
                 self.pos(&j(path, "width"), *width);
                 self.pos(&j(path, "top_width"), *top_width);
                 self.pos(&j(path, "height"), *height);
             }
             Shape::Polygon { points } => {
                 if points.len() < 3 {
-                    self.err("shape.invalid", &j(path, "points"), "a polygon needs at least three points");
+                    self.err(
+                        "shape.invalid",
+                        &j(path, "points"),
+                        "a polygon needs at least three points",
+                    );
                 }
                 for (i, p) in points.iter().enumerate() {
                     self.point(&ji(&j(path, "points"), i), p);
                 }
                 if self.spend((points.len() as u64).saturating_mul(points.len() as u64)) {
                     if points.len() >= 3 && signed_area(points) <= 0.0 {
-                        self.err("region.winding", &j(path, "points"), "polygon must be counterclockwise with area");
+                        self.err(
+                            "region.winding",
+                            &j(path, "points"),
+                            "polygon must be counterclockwise with area",
+                        );
                     }
                     if polygon_self_intersects(points) {
-                        self.err("region.self_intersecting", &j(path, "points"), "polygon crosses itself");
+                        self.err(
+                            "region.self_intersecting",
+                            &j(path, "points"),
+                            "polygon crosses itself",
+                        );
                     }
                 }
             }
             Shape::Custom { operations } => {
                 if operations.first().map(|o| o.op) != Some(ShapeOp::Union) {
-                    self.err("shape.invalid", &j(path, "operations"), "a custom shape starts with a union");
+                    self.err(
+                        "shape.invalid",
+                        &j(path, "operations"),
+                        "a custom shape starts with a union",
+                    );
                 }
                 for (i, o) in operations.iter().enumerate() {
                     self.region(&j(&ji(&j(path, "operations"), i), "region"), &o.region);
@@ -836,12 +1149,21 @@ impl V<'_> {
 
     fn padstack(&mut self, path: &str, b: &Board, ps: &Padstack) {
         if ps.layers.is_empty() {
-            self.err("padstack.empty", &j(path, "layers"), "a padstack must state at least one layer");
+            self.err(
+                "padstack.empty",
+                &j(path, "layers"),
+                "a padstack must state at least one layer",
+            );
         }
         for (id, ls) in &ps.layers {
             let p = j(&j(path, "layers"), id);
             self.layer_ref(&p, b, id, None);
-            if let LayerShape::Shape { shape, offset, rotation } = ls {
+            if let LayerShape::Shape {
+                shape,
+                offset,
+                rotation,
+            } = ls
+            {
                 self.shape(&j(&p, "shape"), shape);
                 self.point(&j(&p, "offset"), offset);
                 self.fin(&j(&p, "rotation"), *rotation);
@@ -856,7 +1178,11 @@ impl V<'_> {
                 self.fin(&j(&p, "spoke_angle"), a);
             }
             if t.spoke_count == Some(0) {
-                self.err("number.out_of_range", &j(&p, "spoke_count"), "spoke count must be at least 1");
+                self.err(
+                    "number.out_of_range",
+                    &j(&p, "spoke_count"),
+                    "spoke count must be at least 1",
+                );
             }
         }
         self.opt_nonneg(&j(path, "clearance"), ps.clearance);
@@ -865,7 +1191,11 @@ impl V<'_> {
             match b.layers.get(id) {
                 None => self.err("ref.missing", &p, format!("layer {id:?} does not exist")),
                 Some(l) if !matches!(l.kind, LayerKind::SolderMask | LayerKind::Paste) => {
-                    self.err("layer.kind_mismatch", &p, "margins belong to mask or paste layers");
+                    self.err(
+                        "layer.kind_mismatch",
+                        &p,
+                        "margins belong to mask or paste layers",
+                    );
                 }
                 Some(_) => {}
             }
@@ -890,7 +1220,11 @@ impl V<'_> {
         let pp = j(path, "profile");
         match &d.profile {
             DrillProfile::Round { diameter } => self.pos(&j(&pp, "diameter"), *diameter),
-            DrillProfile::Slot { width, length, rotation } => {
+            DrillProfile::Slot {
+                width,
+                length,
+                rotation,
+            } => {
                 self.pos(&j(&pp, "width"), *width);
                 self.pos(&j(&pp, "length"), *length);
                 self.fin(&j(&pp, "rotation"), *rotation);
@@ -907,7 +1241,11 @@ impl V<'_> {
         self.point(&j(path, "offset"), &d.offset);
         self.opt_pos(&j(path, "plating_thickness"), d.plating_thickness);
         if d.plating_thickness.is_some() && d.plating != Plating::Plated {
-            self.err("drill.invalid", &j(path, "plating_thickness"), "only a plated hole has a plating thickness");
+            self.err(
+                "drill.invalid",
+                &j(path, "plating_thickness"),
+                "only a plated hole has a plating thickness",
+            );
         }
         let sp = j(path, "span");
         match &d.span {
@@ -924,23 +1262,38 @@ impl V<'_> {
         }
         if let Some(bd) = &d.backdrill {
             let bp = j(path, "backdrill");
-            self.backdrill_refs.push((j(&bp, "bore"), d.id.clone(), bd.bore.clone()));
+            self.backdrill_refs
+                .push((j(&bp, "bore"), d.id.clone(), bd.bore.clone()));
             self.pos(&j(&bp, "tool_diameter"), bd.tool_diameter);
             self.opt_nonneg(&j(&bp, "max_stub"), bd.max_stub);
             match &bd.stop {
-                BackdrillStop::Layer { layer } => self.layer_ref(&j(&j(&bp, "stop"), "layer"), b, layer, None),
+                BackdrillStop::Layer { layer } => {
+                    self.layer_ref(&j(&j(&bp, "stop"), "layer"), b, layer, None)
+                }
                 BackdrillStop::Depth { depth } => self.pos(&j(&j(&bp, "stop"), "depth"), *depth),
             }
             if !matches!(bd.entry_side, Side::Top | Side::Bottom) {
-                self.err("drill.invalid", &j(&bp, "entry_side"), "a back-drill enters from the top or the bottom");
+                self.err(
+                    "drill.invalid",
+                    &j(&bp, "entry_side"),
+                    "a back-drill enters from the top or the bottom",
+                );
             }
         }
     }
 
     fn span_order(&mut self, path: &str, b: &Board, start: &str, end: &str) {
+        let strata = b.stackup.as_ref().map_or(0, |s| s.strata.len() as u64);
+        if !self.spend(strata.saturating_mul(2)) {
+            return;
+        }
         if let (Some(s), Some(e)) = (Self::stack_index(b, start), Self::stack_index(b, end)) {
             if s > e {
-                self.err("stack.span", path, "span start is below its end in the stack");
+                self.err(
+                    "stack.span",
+                    path,
+                    "span start is below its end in the stack",
+                );
             }
         }
     }
@@ -955,16 +1308,32 @@ impl V<'_> {
                 match b.components.get(&pin.component) {
                     None => self.err("ref.missing", &pp, "pin names a missing component"),
                     Some(c) => {
-                        if !b.footprints.get(&c.footprint).is_some_and(|f| f.pads.contains_key(&pin.pad)) {
-                            self.err("ref.missing", &pp, "pin names a pad its footprint does not have");
+                        if !b
+                            .footprints
+                            .get(&c.footprint)
+                            .is_some_and(|f| f.pads.contains_key(&pin.pad))
+                        {
+                            self.err(
+                                "ref.missing",
+                                &pp,
+                                "pin names a pad its footprint does not have",
+                            );
                         }
                         if let Some(NetRef::Net { id: other }) = c.pad_nets.get(&pin.pad) {
                             if other != id {
-                                self.err("net.membership", &pp, "the component places this pad on another net");
+                                self.err(
+                                    "net.membership",
+                                    &pp,
+                                    "the component places this pad on another net",
+                                );
                             }
                         } else if let Some(other) = c.pad_nets.get(&pin.pad) {
                             if *other != NetRef::Unknown {
-                                self.err("net.membership", &pp, "the component places this pad on no net");
+                                self.err(
+                                    "net.membership",
+                                    &pp,
+                                    "the component places this pad on no net",
+                                );
                             }
                         }
                     }
@@ -990,7 +1359,11 @@ impl V<'_> {
             let p = j(&j(path, "rules"), id);
             self.id(&p, id);
             if r.scope.is_empty() {
-                self.err("rule.selector", &j(&p, "scope"), "a rule needs at least one selector");
+                self.err(
+                    "rule.selector",
+                    &j(&p, "scope"),
+                    "a rule needs at least one selector",
+                );
             }
             for s in &r.scope {
                 let ok = match s {
@@ -1001,7 +1374,11 @@ impl V<'_> {
                     Selector::Component { id } => b.components.contains_key(id),
                 };
                 if !ok {
-                    self.err("rule.selector", &j(&p, "scope"), "selector names no existing object");
+                    self.err(
+                        "rule.selector",
+                        &j(&p, "scope"),
+                        "selector names no existing object",
+                    );
                 }
             }
             let cp = j(&p, "constraint");
@@ -1016,7 +1393,11 @@ impl V<'_> {
             };
             match &r.constraint {
                 Constraint::Clearance { min } => self.nonneg(&j(&cp, "min"), *min),
-                Constraint::TrackWidth { min, preferred, max } => {
+                Constraint::TrackWidth {
+                    min,
+                    preferred,
+                    max,
+                } => {
                     range(self, "min", *min, *max);
                     self.opt_nonneg(&j(&cp, "preferred"), *preferred);
                 }
@@ -1024,7 +1405,12 @@ impl V<'_> {
                     self.opt_pos(&j(&cp, "diameter"), *diameter);
                     self.opt_pos(&j(&cp, "drill"), *drill);
                 }
-                Constraint::DifferentialPair { gap, width, max_length, max_skew } => {
+                Constraint::DifferentialPair {
+                    gap,
+                    width,
+                    max_length,
+                    max_skew,
+                } => {
                     self.opt_nonneg(&j(&cp, "gap"), *gap);
                     self.opt_pos(&j(&cp, "width"), *width);
                     self.opt_nonneg(&j(&cp, "max_length"), *max_length);
@@ -1032,9 +1418,13 @@ impl V<'_> {
                 }
                 Constraint::Length { min, max } => range(self, "min", *min, *max),
                 Constraint::Opaque { .. } => self.notes.push(
-                    Note::new("rule.opaque_retained", Stage::Check, "rule expression is retained without executable semantics")
-                        .with_object(id.clone())
-                        .with_path(p.clone()),
+                    Note::new(
+                        "rule.opaque_retained",
+                        Stage::Check,
+                        "rule expression is retained without executable semantics",
+                    )
+                    .with_object(id.clone())
+                    .with_path(p.clone()),
                 ),
             }
         }
@@ -1048,7 +1438,11 @@ impl V<'_> {
             let pp = j(&j(&p, "pads"), pid);
             self.id(&pp, pid);
             if pad.number.is_empty() {
-                self.err("id.empty", &j(&pp, "number"), "pad number must not be empty");
+                self.err(
+                    "id.empty",
+                    &j(&pp, "number"),
+                    "pad number must not be empty",
+                );
             }
             self.point(&j(&pp, "position"), &pad.position);
             self.fin(&j(&pp, "rotation"), pad.rotation);
@@ -1077,10 +1471,17 @@ impl V<'_> {
         for (id, c) in &b.components {
             let p = j(&j(path, "components"), id);
             self.id(&p, id);
-            designators.entry(c.designator.as_str()).or_default().push(id.as_str());
+            designators
+                .entry(c.designator.as_str())
+                .or_default()
+                .push(id.as_str());
             let fp = b.footprints.get(&c.footprint);
             if fp.is_none() {
-                self.err("ref.missing", &j(&p, "footprint"), "footprint does not exist");
+                self.err(
+                    "ref.missing",
+                    &j(&p, "footprint"),
+                    "footprint does not exist",
+                );
             }
             self.placement(&j(&p, "placement"), &c.placement);
             if let Some(s) = &c.schematic {
@@ -1095,10 +1496,18 @@ impl V<'_> {
             }
             match c.body_mode {
                 BodyMode::Shown if c.models.is_empty() => {
-                    self.err("component.body_mode", &j(&p, "models"), "a shown body needs at least one model instance");
+                    self.err(
+                        "component.body_mode",
+                        &j(&p, "models"),
+                        "a shown body needs at least one model instance",
+                    );
                 }
                 BodyMode::Hidden | BodyMode::Unknown if !c.models.is_empty() => {
-                    self.err("component.body_mode", &j(&p, "models"), "model instances need the body mode shown");
+                    self.err(
+                        "component.body_mode",
+                        &j(&p, "models"),
+                        "model instances need the body mode shown",
+                    );
                 }
                 _ => {}
             }
@@ -1109,7 +1518,11 @@ impl V<'_> {
         for (name, ids) in designators {
             if !name.is_empty() && ids.len() > 1 {
                 for id in ids {
-                    self.err("designator.duplicate", &j(&j(&j(path, "components"), id), "designator"), format!("designator {name:?} is used twice"));
+                    self.err(
+                        "designator.duplicate",
+                        &j(&j(&j(path, "components"), id), "designator"),
+                        format!("designator {name:?} is used twice"),
+                    );
                 }
             }
         }
@@ -1123,16 +1536,32 @@ impl V<'_> {
             self.transform(&j(path, "transform"), t);
             let want = pl.derived_transform();
             let tol = self.tol.max(1e-9);
-            let finite = pl.position.x.is_finite() && pl.position.y.is_finite() && pl.z.is_finite() && pl.rotation.is_finite();
-            if finite && t.matrix.iter().zip(want.matrix.iter()).any(|(a, b)| a.is_finite() && (a - b).abs() > tol) {
-                self.err("transform.inconsistent", &j(path, "transform"), "the stored transform contradicts position, rotation, side, and mirror");
+            let finite = pl.position.x.is_finite()
+                && pl.position.y.is_finite()
+                && pl.z.is_finite()
+                && pl.rotation.is_finite();
+            if finite
+                && t.matrix
+                    .iter()
+                    .zip(want.matrix.iter())
+                    .any(|(a, b)| a.is_finite() && (a - b).abs() > tol)
+            {
+                self.err(
+                    "transform.inconsistent",
+                    &j(path, "transform"),
+                    "the stored transform contradicts position, rotation, side, and mirror",
+                );
             }
         }
     }
 
     fn model(&mut self, doc: &Document, path: &str, m: &ModelInstance) {
         if !doc.resources.contains_key(&m.resource) {
-            self.err("ref.missing", &j(path, "resource"), "model resource does not exist");
+            self.err(
+                "ref.missing",
+                &j(path, "resource"),
+                "model resource does not exist",
+            );
         }
         self.transform(&j(path, "transform"), &m.transform);
         self.opt_pos(&j(path, "unit_scale"), m.unit_scale);
@@ -1152,7 +1581,11 @@ impl V<'_> {
                 }
                 if let Some(f) = &o.footprint {
                     if !b.footprints.contains_key(f) {
-                        self.err("ref.missing", &j(&op, "footprint"), "replacement footprint does not exist");
+                        self.err(
+                            "ref.missing",
+                            &j(&op, "footprint"),
+                            "replacement footprint does not exist",
+                        );
                     }
                 }
                 for (i, m) in o.models.iter().flatten().enumerate() {
@@ -1223,7 +1656,11 @@ impl V<'_> {
                     self.unit_range(&j(&sp, "position"), s.position);
                     self.pos(&j(&sp, "width"), s.width);
                     if s.position < last {
-                        self.err("number.out_of_range", &j(&sp, "position"), "stations must be in order");
+                        self.err(
+                            "number.out_of_range",
+                            &j(&sp, "position"),
+                            "stations must be in order",
+                        );
                     }
                     last = s.position;
                 }
@@ -1260,7 +1697,11 @@ impl V<'_> {
         self.id(&p, id);
         self.net_ref(&j(&p, "net"), b, &z.net);
         if z.layers.is_empty() {
-            self.err("path.empty", &j(&p, "layers"), "a zone needs at least one layer");
+            self.err(
+                "path.empty",
+                &j(&p, "layers"),
+                "a zone needs at least one layer",
+            );
         }
         for l in &z.layers {
             self.layer_ref(&j(&p, "layers"), b, l, Some(LayerKind::Copper));
@@ -1294,7 +1735,11 @@ impl V<'_> {
             for (layer, regions) in &f.regions {
                 let lp = j(&j(&fp, "regions"), layer);
                 if !z.layers.contains(layer) {
-                    self.err("ref.missing", &lp, "the saved fill is on a layer the zone is not on");
+                    self.err(
+                        "ref.missing",
+                        &lp,
+                        "the saved fill is on a layer the zone is not on",
+                    );
                 }
                 for (i, r) in regions.iter().enumerate() {
                     self.region(&ji(&lp, i), r);
@@ -1302,9 +1747,13 @@ impl V<'_> {
             }
             if f.validity != FillValidity::Current {
                 self.notes.push(
-                    Note::new("zone.fill_stale", Stage::Check, "the saved fill cannot be established as current")
-                        .with_object(id)
-                        .with_path(fp),
+                    Note::new(
+                        "zone.fill_stale",
+                        Stage::Check,
+                        "the saved fill cannot be established as current",
+                    )
+                    .with_object(id)
+                    .with_path(fp),
                 );
             }
         }
@@ -1316,17 +1765,29 @@ impl V<'_> {
             self.layer_ref(&j(path, "layers"), b, l, None);
         }
         if k.regions.is_empty() {
-            self.err("path.empty", &j(path, "regions"), "a keepout needs a region");
+            self.err(
+                "path.empty",
+                &j(path, "regions"),
+                "a keepout needs a region",
+            );
         }
         for (i, r) in k.regions.iter().enumerate() {
             self.region(&ji(&j(path, "regions"), i), r);
         }
         if k.affects.is_empty() {
-            self.err("rule.selector", &j(path, "affects"), "a keepout must name the object classes it affects");
+            self.err(
+                "rule.selector",
+                &j(path, "affects"),
+                "a keepout must name the object classes it affects",
+            );
         }
         for r in &k.rule_overrides {
             if !b.rules.contains_key(r) {
-                self.err("ref.missing", &j(path, "rule_overrides"), "rule override does not exist");
+                self.err(
+                    "ref.missing",
+                    &j(path, "rule_overrides"),
+                    "rule override does not exist",
+                );
             }
         }
     }
@@ -1347,18 +1808,33 @@ impl V<'_> {
         if let Some(e) = &t.expression {
             if e.resolved.is_none() {
                 self.notes.push(
-                    Note::new("text.variable_unresolved", Stage::Check, "the expression is kept without a reliable value")
-                        .with_object(id)
-                        .with_path(path.to_string()),
+                    Note::new(
+                        "text.variable_unresolved",
+                        Stage::Check,
+                        "the expression is kept without a reliable value",
+                    )
+                    .with_object(id)
+                    .with_path(path.to_string()),
                 );
             }
         }
         if let Some(FontRef::TrueType { resource, .. }) = &t.font {
             match resource {
-                None => self.err("font.unresolved", &j(path, "font"), "the TrueType font names no resource"),
+                None => self.err(
+                    "font.unresolved",
+                    &j(path, "font"),
+                    "the TrueType font names no resource",
+                ),
                 Some(r) => match doc.resources.get(r) {
-                    None => self.err("ref.missing", &j(path, "font"), "font resource does not exist"),
-                    Some(res) if !res.media_type.starts_with("font/") && !res.media_type.contains("font") => {
+                    None => self.err(
+                        "ref.missing",
+                        &j(path, "font"),
+                        "font resource does not exist",
+                    ),
+                    Some(res)
+                        if !res.media_type.starts_with("font/")
+                            && !res.media_type.contains("font") =>
+                    {
                         self.err("ref.kind", &j(path, "font"), "the resource is not a font");
                     }
                     Some(_) => {}
@@ -1382,8 +1858,12 @@ impl V<'_> {
             }
         }
         match &g.geometry {
-            GraphicGeometry::Path { path: pth } => self.path_(&j(&j(path, "geometry"), "path"), pth, Closure::Open),
-            GraphicGeometry::Area { region } => self.region(&j(&j(path, "geometry"), "region"), region),
+            GraphicGeometry::Path { path: pth } => {
+                self.path_(&j(&j(path, "geometry"), "path"), pth, Closure::Open)
+            }
+            GraphicGeometry::Area { region } => {
+                self.region(&j(&j(path, "geometry"), "region"), region)
+            }
         }
         self.stroke(&j(path, "stroke"), &g.stroke);
     }
@@ -1396,7 +1876,11 @@ impl V<'_> {
             self.point(&j(&p, "min"), &f.min);
             self.point(&j(&p, "max"), &f.max);
             if f.min.x >= f.max.x || f.min.y >= f.max.y {
-                self.err("dimension.not_positive", &p, "frame minimum must be below its maximum");
+                self.err(
+                    "dimension.not_positive",
+                    &p,
+                    "frame minimum must be below its maximum",
+                );
             }
             self.opt_nonneg(&j(&p, "padding"), f.padding);
             self.stroke(&j(&p, "border"), &f.border);
@@ -1413,19 +1897,34 @@ impl V<'_> {
                 self.pos(&ji(&j(&p, "row_heights"), i), *h);
             }
             if t.rows.len() != t.row_heights.len() {
-                self.err("number.out_of_range", &j(&p, "rows"), "one row height per row");
+                self.err(
+                    "number.out_of_range",
+                    &j(&p, "rows"),
+                    "one row height per row",
+                );
             }
             for (ri, row) in t.rows.iter().enumerate() {
                 let mut cols: u64 = 0;
                 for (ci, c) in row.iter().enumerate() {
                     let cp = ji(&j(&ji(&j(&p, "rows"), ri), "cells"), ci);
-                    if c.row_span == 0 || c.col_span == 0 || ri as u64 + u64::from(c.row_span) > t.rows.len() as u64 {
-                        self.err("number.out_of_range", &cp, "spans must be at least 1 and stay in the table");
+                    if c.row_span == 0
+                        || c.col_span == 0
+                        || ri as u64 + u64::from(c.row_span) > t.rows.len() as u64
+                    {
+                        self.err(
+                            "number.out_of_range",
+                            &cp,
+                            "spans must be at least 1 and stay in the table",
+                        );
                     }
                     cols += u64::from(c.col_span);
                 }
                 if cols > t.column_widths.len() as u64 {
-                    self.err("number.out_of_range", &ji(&j(&p, "rows"), ri), "row has more columns than the table");
+                    self.err(
+                        "number.out_of_range",
+                        &ji(&j(&p, "rows"), ri),
+                        "row has more columns than the table",
+                    );
                 }
             }
             self.stroke(&j(&p, "border"), &t.border);
@@ -1449,17 +1948,27 @@ impl V<'_> {
             self.id(&p, id);
             self.layer_ref(&j(&p, "layer"), b, &d.layer, None);
             if d.references.is_empty() {
-                self.err("path.empty", &j(&p, "references"), "a dimension needs measured references");
+                self.err(
+                    "path.empty",
+                    &j(&p, "references"),
+                    "a dimension needs measured references",
+                );
             }
             for (i, r) in d.references.iter().enumerate() {
                 let rp = ji(&j(&p, "references"), i);
                 match r {
                     DimensionTarget::Point { point } => self.point(&j(&rp, "point"), point),
-                    DimensionTarget::Object { object } => self.object_ref(&j(&rp, "object"), b, object),
+                    DimensionTarget::Object { object } => {
+                        self.object_ref(&j(&rp, "object"), b, object)
+                    }
                 }
             }
             if d.precision > 12 {
-                self.err("number.out_of_range", &j(&p, "precision"), "precision is at most 12 digits");
+                self.err(
+                    "number.out_of_range",
+                    &j(&p, "precision"),
+                    "precision is at most 12 digits",
+                );
             }
             self.opt_nonneg(&j(&p, "tolerance"), d.tolerance);
             if d.units.is_empty() {
@@ -1485,7 +1994,11 @@ impl V<'_> {
             }
             BodyShape::Mesh { resource } => {
                 if !doc.resources.contains_key(resource) {
-                    self.err("ref.missing", &j(&sp, "resource"), "mesh resource does not exist");
+                    self.err(
+                        "ref.missing",
+                        &j(&sp, "resource"),
+                        "mesh resource does not exist",
+                    );
                 }
             }
         }
@@ -1498,7 +2011,13 @@ impl V<'_> {
 fn children<'a>(b: &'a Board, id: &str) -> Vec<&'a str> {
     b.groups
         .get(id)
-        .map(|g| g.members.iter().filter(|m| m.kind == ObjectKind::Group).map(|m| m.id.as_str()).collect())
+        .map(|g| {
+            g.members
+                .iter()
+                .filter(|m| m.kind == ObjectKind::Group)
+                .map(|m| m.id.as_str())
+                .collect()
+        })
         .unwrap_or_default()
 }
 

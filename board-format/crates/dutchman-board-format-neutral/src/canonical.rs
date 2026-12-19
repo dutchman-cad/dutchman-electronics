@@ -13,7 +13,11 @@ impl Out {
     fn push(&mut self, s: &str) -> Result<(), Refusal> {
         self.bytes.extend_from_slice(s.as_bytes());
         if self.bytes.len() as u64 > self.limit {
-            return Err(Refusal::new(RefusalKind::Budget, "budget.max_output_bytes", "output is larger than the output limit"));
+            return Err(Refusal::new(
+                RefusalKind::Budget,
+                "budget.max_output_bytes",
+                "output is larger than the output limit",
+            ));
         }
         Ok(())
     }
@@ -45,7 +49,11 @@ pub fn format_f64(v: f64) -> Option<String> {
         format!("0.{}{digits}", "0".repeat(usize::try_from(-n).ok()?))
     } else {
         let e = n - 1;
-        let es = if e < 0 { format!("-{}", -e) } else { format!("+{e}") };
+        let es = if e < 0 {
+            format!("-{}", -e)
+        } else {
+            format!("+{e}")
+        };
         if k == 1 {
             format!("{digits}e{es}")
         } else {
@@ -88,7 +96,11 @@ fn string(out: &mut Out, s: &str) -> Result<(), Refusal> {
 
 fn value(out: &mut Out, v: &Value, depth: u32, indent: usize) -> Result<(), Refusal> {
     if depth > 256 {
-        return Err(Refusal::new(RefusalKind::Budget, "budget.max_depth", "value is nested too deeply"));
+        return Err(Refusal::new(
+            RefusalKind::Budget,
+            "budget.max_depth",
+            "value is nested too deeply",
+        ));
     }
     let nl = |out: &mut Out, level: usize| -> Result<(), Refusal> {
         if out.pretty {
@@ -102,7 +114,11 @@ fn value(out: &mut Out, v: &Value, depth: u32, indent: usize) -> Result<(), Refu
         Value::Bool(b) => out.push(if *b { "true" } else { "false" }),
         Value::Number(n) => match number(n) {
             Some(s) => out.push(&s),
-            None => Err(Refusal::new(RefusalKind::Invalid, "encode.not_finite", "a number is not finite")),
+            None => Err(Refusal::new(
+                RefusalKind::Invalid,
+                "encode.not_finite",
+                "a number is not finite",
+            )),
         },
         Value::String(s) => string(out, s),
         Value::Array(items) => {
@@ -145,7 +161,11 @@ fn value(out: &mut Out, v: &Value, depth: u32, indent: usize) -> Result<(), Refu
 
 /// Canonical bytes: RFC 8785, UTF-8, no BOM, no insignificant whitespace.
 pub fn canonical_bytes(v: &Value, max_output_bytes: u64) -> Result<Vec<u8>, Refusal> {
-    let mut out = Out { bytes: Vec::new(), limit: max_output_bytes, pretty: false };
+    let mut out = Out {
+        bytes: Vec::new(),
+        limit: max_output_bytes,
+        pretty: false,
+    };
     value(&mut out, v, 0, 0)?;
     Ok(out.bytes)
 }
@@ -153,7 +173,11 @@ pub fn canonical_bytes(v: &Value, max_output_bytes: u64) -> Result<Vec<u8>, Refu
 /// The same canonical key order and number form, indented for people (used for the checked-in
 /// schema). Not a canonical form.
 pub fn pretty_bytes(v: &Value, max_output_bytes: u64) -> Result<Vec<u8>, Refusal> {
-    let mut out = Out { bytes: Vec::new(), limit: max_output_bytes, pretty: true };
+    let mut out = Out {
+        bytes: Vec::new(),
+        limit: max_output_bytes,
+        pretty: true,
+    };
     value(&mut out, v, 0, 0)?;
     out.bytes.push(b'\n');
     Ok(out.bytes)

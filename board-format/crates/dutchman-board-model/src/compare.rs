@@ -24,7 +24,10 @@ pub struct CompareOptions {
 
 impl Default for CompareOptions {
     fn default() -> Self {
-        CompareOptions { tolerance: 0.0, max_differences: 100 }
+        CompareOptions {
+            tolerance: 0.0,
+            max_differences: 100,
+        }
     }
 }
 
@@ -72,7 +75,11 @@ struct Walk<'a> {
 impl Walk<'_> {
     fn diff(&mut self, path: &str, kind: DifferenceKind, detail: impl Into<String>) {
         if self.out.len() < self.opts.max_differences {
-            self.out.push(Difference { path: path.to_string(), kind, detail: detail.into() });
+            self.out.push(Difference {
+                path: path.to_string(),
+                kind,
+                detail: detail.into(),
+            });
         } else {
             self.omitted = self.omitted.saturating_add(1);
         }
@@ -81,7 +88,11 @@ impl Walk<'_> {
     fn walk(&mut self, path: &str, a: &Value, b: &Value, depth: u32) -> Result<(), BudgetExceeded> {
         self.meter.spend(1)?;
         if depth > self.depth_limit {
-            return Err(BudgetExceeded { limit: "max_depth".into(), allowed: u64::from(self.depth_limit), requested: u64::from(depth) });
+            return Err(BudgetExceeded {
+                limit: "max_depth".into(),
+                allowed: u64::from(self.depth_limit),
+                requested: u64::from(depth),
+            });
         }
         match (a, b) {
             (Value::Object(x), Value::Object(y)) => {
@@ -89,7 +100,9 @@ impl Walk<'_> {
                     let p = format!("{path}/{}", k.replace('~', "~0").replace('/', "~1"));
                     match y.get(k) {
                         Some(vb) => self.walk(&p, va, vb, depth + 1)?,
-                        None => self.diff(&p, DifferenceKind::Presence, "only in the first document"),
+                        None => {
+                            self.diff(&p, DifferenceKind::Presence, "only in the first document")
+                        }
                     }
                 }
                 for k in y.keys().filter(|k| !x.contains_key(*k)) {
@@ -99,14 +112,21 @@ impl Walk<'_> {
             }
             (Value::Array(x), Value::Array(y)) => {
                 if x.len() != y.len() {
-                    self.diff(path, DifferenceKind::Length, format!("{} entries against {}", x.len(), y.len()));
+                    self.diff(
+                        path,
+                        DifferenceKind::Length,
+                        format!("{} entries against {}", x.len(), y.len()),
+                    );
                 }
                 for (i, (va, vb)) in x.iter().zip(y.iter()).enumerate() {
                     self.walk(&format!("{path}/{i}"), va, vb, depth + 1)?;
                 }
             }
             (Value::Number(x), Value::Number(y)) => {
-                let (fx, fy) = (x.as_f64().unwrap_or(f64::NAN), y.as_f64().unwrap_or(f64::NAN));
+                let (fx, fy) = (
+                    x.as_f64().unwrap_or(f64::NAN),
+                    y.as_f64().unwrap_or(f64::NAN),
+                );
                 let same = if x.is_f64() || y.is_f64() {
                     fx == fy || (fx - fy).abs() <= self.opts.tolerance
                 } else {
@@ -128,7 +148,15 @@ impl Walk<'_> {
     }
 }
 
-fn note_keys(notes: &[Note]) -> Vec<(String, dutchman_board_core::Severity, dutchman_board_core::Stage, dutchman_board_core::Disposition, u64)> {
+fn note_keys(
+    notes: &[Note],
+) -> Vec<(
+    String,
+    dutchman_board_core::Severity,
+    dutchman_board_core::Stage,
+    dutchman_board_core::Disposition,
+    u64,
+)> {
     let mut keys: Vec<_> = notes.iter().map(Note::key).collect();
     keys.sort();
     keys
@@ -136,7 +164,12 @@ fn note_keys(notes: &[Note]) -> Vec<(String, dutchman_board_core::Severity, dutc
 
 /// Compares two documents. Fails only when a budget is exceeded. Both documents must be valid
 /// (a NaN has no JSON form and compares as null).
-pub fn compare(a: &Document, b: &Document, opts: &CompareOptions, budget: &Budget) -> Result<Comparison, BudgetExceeded> {
+pub fn compare(
+    a: &Document,
+    b: &Document,
+    opts: &CompareOptions,
+    budget: &Budget,
+) -> Result<Comparison, BudgetExceeded> {
     let to_value = |d: &Document| {
         let mut v = serde_json::to_value(d).unwrap_or(Value::Null);
         if let Value::Object(m) = &mut v {
@@ -154,8 +187,16 @@ pub fn compare(a: &Document, b: &Document, opts: &CompareOptions, budget: &Budge
     };
     walk.walk("", &va, &vb, 0)?;
     if note_keys(&a.notes) != note_keys(&b.notes) {
-        walk.diff("/notes", DifferenceKind::Notes, "notes differ in code, severity, stage, disposition, or count");
+        walk.diff(
+            "/notes",
+            DifferenceKind::Notes,
+            "notes differ in code, severity, stage, disposition, or count",
+        );
     }
     let equal = walk.out.is_empty() && walk.omitted == 0;
-    Ok(Comparison { equal, differences: walk.out, omitted: walk.omitted })
+    Ok(Comparison {
+        equal,
+        differences: walk.out,
+        omitted: walk.omitted,
+    })
 }

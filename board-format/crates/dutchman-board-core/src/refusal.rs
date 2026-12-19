@@ -61,7 +61,11 @@ pub struct Refusal {
 
 impl Refusal {
     pub fn new(kind: RefusalKind, code: &str, message: impl Into<String>) -> Refusal {
-        Refusal { kind, code: code.to_string(), message: message.into() }
+        Refusal {
+            kind,
+            code: code.to_string(),
+            message: message.into(),
+        }
     }
 }
 

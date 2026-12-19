@@ -34,7 +34,10 @@ fn zero(v: &f64) -> bool {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Curve {
     /// A straight segment.
-    Line { start: Point, end: Point },
+    Line {
+        start: Point,
+        end: Point,
+    },
     /// A full circle. Equal endpoints alone never imply one: a full circle is explicit.
     Circle {
         center: Point,
@@ -51,7 +54,13 @@ pub enum Curve {
         sweep: f64,
     },
     /// A full ellipse. `rotation` turns the x semi-axis counterclockwise, in degrees.
-    Ellipse { center: Point, rx: f64, ry: f64, #[serde(default, skip_serializing_if = "zero")] rotation: f64 },
+    Ellipse {
+        center: Point,
+        rx: f64,
+        ry: f64,
+        #[serde(default, skip_serializing_if = "zero")]
+        rotation: f64,
+    },
     /// An elliptical arc, parameterized by the ellipse parameter angle in degrees.
     EllipticalArc {
         center: Point,
@@ -62,8 +71,17 @@ pub enum Curve {
         start_angle: f64,
         sweep: f64,
     },
-    QuadraticBezier { p0: Point, p1: Point, p2: Point },
-    CubicBezier { p0: Point, p1: Point, p2: Point, p3: Point },
+    QuadraticBezier {
+        p0: Point,
+        p1: Point,
+        p2: Point,
+    },
+    CubicBezier {
+        p0: Point,
+        p1: Point,
+        p2: Point,
+        p3: Point,
+    },
     /// A (rational) B-spline. `weights` are absent for a non-rational spline. The knot vector
     /// has `control_points.len() + degree + 1` nondecreasing entries. `interval` is the
     /// parameter interval used; absent means the whole knot domain.
@@ -78,6 +96,10 @@ pub enum Curve {
     },
 }
 
+/// The highest spline degree accepted. Evaluation costs the square of the degree, so the bound
+/// keeps one evaluation cheap however many control points a hostile document carries.
+pub const MAX_SPLINE_DEGREE: usize = 32;
+
 fn at(values: &[f64], i: usize) -> f64 {
     values.get(i).copied().unwrap_or(0.0)
 }
@@ -91,10 +113,19 @@ impl Curve {
     /// The parameter domain. `None` for a spline that cannot be evaluated.
     pub fn domain(&self) -> Option<(f64, f64)> {
         match self {
-            Curve::Spline { degree, control_points, knots, .. } => {
+            Curve::Spline {
+                degree,
+                control_points,
+                knots,
+                ..
+            } => {
                 let p = *degree as usize;
                 let n = control_points.len();
-                if p == 0 || n <= p || knots.len() != n.checked_add(p)?.checked_add(1)? {
+                if p == 0
+                    || p > MAX_SPLINE_DEGREE
+                    || n <= p
+                    || knots.len() != n.checked_add(p)?.checked_add(1)?
+                {
                     return None;
                 }
                 Some((*knots.get(p)?, *knots.get(n)?))
@@ -106,27 +137,50 @@ impl Curve {
     /// The point at parameter `t` (see the type's description). `None` for an invalid spline.
     pub fn point_at(&self, t: f64) -> Option<Point> {
         match self {
-            Curve::Line { start, end } => {
-                Some(Point::new(start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t))
-            }
+            Curve::Line { start, end } => Some(Point::new(
+                start.x + (end.x - start.x) * t,
+                start.y + (end.y - start.y) * t,
+            )),
             Curve::Circle { center, radius } => {
                 let (s, c) = (360.0 * t).to_radians().sin_cos();
                 Some(Point::new(center.x + radius * c, center.y + radius * s))
             }
-            Curve::Arc { center, radius, start_angle, sweep } => {
+            Curve::Arc {
+                center,
+                radius,
+                start_angle,
+                sweep,
+            } => {
                 let (s, c) = (start_angle + sweep * t).to_radians().sin_cos();
                 Some(Point::new(center.x + radius * c, center.y + radius * s))
             }
-            Curve::Ellipse { center, rx, ry, rotation } => {
-                Some(ellipse_point(*center, *rx, *ry, *rotation, 360.0 * t))
-            }
-            Curve::EllipticalArc { center, rx, ry, rotation, start_angle, sweep } => {
-                Some(ellipse_point(*center, *rx, *ry, *rotation, start_angle + sweep * t))
-            }
+            Curve::Ellipse {
+                center,
+                rx,
+                ry,
+                rotation,
+            } => Some(ellipse_point(*center, *rx, *ry, *rotation, 360.0 * t)),
+            Curve::EllipticalArc {
+                center,
+                rx,
+                ry,
+                rotation,
+                start_angle,
+                sweep,
+            } => Some(ellipse_point(
+                *center,
+                *rx,
+                *ry,
+                *rotation,
+                start_angle + sweep * t,
+            )),
             Curve::QuadraticBezier { p0, p1, p2 } => {
                 let u = 1.0 - t;
                 let (a, b, c) = (u * u, 2.0 * u * t, t * t);
-                Some(Point::new(a * p0.x + b * p1.x + c * p2.x, a * p0.y + b * p1.y + c * p2.y))
+                Some(Point::new(
+                    a * p0.x + b * p1.x + c * p2.x,
+                    a * p0.y + b * p1.y + c * p2.y,
+                ))
             }
             Curve::CubicBezier { p0, p1, p2, p3 } => {
                 let u = 1.0 - t;
@@ -136,9 +190,19 @@ impl Curve {
                     a * p0.y + b * p1.y + c * p2.y + d * p3.y,
                 ))
             }
-            Curve::Spline { degree, control_points, weights, knots, .. } => {
-                spline_point(*degree as usize, control_points, weights.as_deref(), knots, t)
-            }
+            Curve::Spline {
+                degree,
+                control_points,
+                weights,
+                knots,
+                ..
+            } => spline_point(
+                *degree as usize,
+                control_points,
+                weights.as_deref(),
+                knots,
+                t,
+            ),
         }
     }
 
@@ -163,7 +227,11 @@ fn spline_point(
     t: f64,
 ) -> Option<Point> {
     let n = points.len();
-    if p == 0 || n <= p || knots.len() != n.checked_add(p)?.checked_add(1)? {
+    if p == 0
+        || p > MAX_SPLINE_DEGREE
+        || n <= p
+        || knots.len() != n.checked_add(p)?.checked_add(1)?
+    {
         return None;
     }
     if let Some(w) = weights {
@@ -173,7 +241,8 @@ fn spline_point(
     }
     let lo = *knots.get(p)?;
     let hi = *knots.get(n)?;
-    let t = t.clamp(lo.min(hi), hi.max(lo));
+    // `clamp` panics on a NaN bound; `min` and `max` do not.
+    let t = t.max(lo.min(hi)).min(hi.max(lo));
     // Knot span k with knots[k] <= t < knots[k + 1], clamped to the valid range.
     let mut k = p;
     while k < n.saturating_sub(1) && at(knots, k + 1) <= t {
@@ -191,7 +260,11 @@ fn spline_point(
             let left = at(knots, (j + k).saturating_sub(p));
             let right = at(knots, (j + 1 + k).saturating_sub(r));
             let span = right - left;
-            let alpha = if span.abs() < f64::MIN_POSITIVE { 0.0 } else { (t - left) / span };
+            let alpha = if span.abs() < f64::MIN_POSITIVE {
+                0.0
+            } else {
+                (t - left) / span
+            };
             let prev = *d.get(j - 1)?;
             let cur = *d.get(j)?;
             let blended = [
@@ -229,7 +302,11 @@ fn is_false(b: &bool) -> bool {
 
 impl CurveUse {
     pub fn new(curve: Curve) -> CurveUse {
-        CurveUse { curve, reversed: false, interval: None }
+        CurveUse {
+            curve,
+            reversed: false,
+            interval: None,
+        }
     }
 
     /// The trimmed interval in curve order.
@@ -253,7 +330,11 @@ impl CurveUse {
             return Vec::new();
         };
         let (a, b) = if self.reversed { (b, a) } else { (a, b) };
-        let n = if matches!(self.curve, Curve::Line { .. }) { 1 } else { segments.max(1) };
+        let n = if matches!(self.curve, Curve::Line { .. }) {
+            1
+        } else {
+            segments.max(1)
+        };
         (0..=n)
             .filter_map(|i| self.curve.point_at(a + (b - a) * (i as f64 / n as f64)))
             .collect()
@@ -288,10 +369,18 @@ impl Region {
     /// A rectangle `[x0, x1] x [y0, y1]`, counterclockwise.
     pub fn rectangle(x0: f64, y0: f64, x1: f64, y1: f64) -> Region {
         let l = |a: (f64, f64), b: (f64, f64)| {
-            CurveUse::new(Curve::Line { start: Point::new(a.0, a.1), end: Point::new(b.0, b.1) })
+            CurveUse::new(Curve::Line {
+                start: Point::new(a.0, a.1),
+                end: Point::new(b.0, b.1),
+            })
         };
         Region {
-            outer: vec![l((x0, y0), (x1, y0)), l((x1, y0), (x1, y1)), l((x1, y1), (x0, y1)), l((x0, y1), (x0, y0))],
+            outer: vec![
+                l((x0, y0), (x1, y0)),
+                l((x1, y0), (x1, y1)),
+                l((x1, y1), (x0, y1)),
+                l((x0, y1), (x0, y0)),
+            ],
             holes: Vec::new(),
             fill_rule: None,
         }
@@ -344,7 +433,8 @@ fn segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool {
     let d2 = cross(a, b, d);
     let d3 = cross(c, d, a);
     let d4 = cross(c, d, b);
-    ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+    ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
+        && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
 }
 
 /// Whether a closed polygon crosses itself. Quadratic in `points.len()`; the caller bounds the

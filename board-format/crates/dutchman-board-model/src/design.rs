@@ -6,11 +6,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::annotations::{Graphic, Text};
+use crate::common::Color;
 use crate::common::{object, Id, ObjectRef, Placement, Transform3};
 use crate::geometry::{Point, Region};
 use crate::pads::Pad;
 use crate::routing::Keepout;
-use crate::common::Color;
 
 /// A pad of a component, named by component and pad ID.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
@@ -72,7 +72,9 @@ pub enum Selector {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Constraint {
-    Clearance { min: f64 },
+    Clearance {
+        min: f64,
+    },
     TrackWidth {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         min: Option<f64>,
@@ -104,7 +106,10 @@ pub enum Constraint {
         max: Option<f64>,
     },
     /// A rule expression retained as named source data without executable neutral semantics.
-    Opaque { language: String, expression: String },
+    Opaque {
+        language: String,
+        expression: String,
+    },
 }
 
 object! {
@@ -248,7 +253,11 @@ pub enum BodyShape {
     /// An analytic sphere.
     Sphere { center: [f64; 3], radius: f64 },
     /// An analytic extrusion of an exact profile along +Z from `z`.
-    Extrusion { profile: Region, z: f64, height: f64 },
+    Extrusion {
+        profile: Region,
+        z: f64,
+        height: f64,
+    },
     /// A mesh resource; it keeps its mesh character.
     Mesh { resource: Id },
 }

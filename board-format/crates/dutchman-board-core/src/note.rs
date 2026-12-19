@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use crate::registry::{Registry, NOTE_CODES};
 
 /// How much a note says was lost. Ordered: a loss must never be reported below its default.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 pub enum Severity {
     /// No known semantic loss, or opaque data safely retained with meaning unknown.
     Info,
@@ -17,7 +19,9 @@ pub enum Severity {
 }
 
 /// The operation that produced a note.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Stage {
     Decode,
@@ -29,7 +33,9 @@ pub enum Stage {
 }
 
 /// What happened to the content a note names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Disposition {
     Preserved,
@@ -129,7 +135,13 @@ impl Note {
 
     /// The part of a note that comparisons use: everything except wording and examples.
     pub fn key(&self) -> (String, Severity, Stage, Disposition, u64) {
-        (self.code.clone(), self.severity, self.stage, self.disposition, self.count)
+        (
+            self.code.clone(),
+            self.severity,
+            self.stage,
+            self.disposition,
+            self.count,
+        )
     }
 }
 
@@ -143,11 +155,19 @@ pub struct NoteAggregator {
 
 impl NoteAggregator {
     pub fn new(max_examples: usize) -> NoteAggregator {
-        NoteAggregator { max_examples, merged: BTreeMap::new() }
+        NoteAggregator {
+            max_examples,
+            merged: BTreeMap::new(),
+        }
     }
 
     pub fn add(&mut self, note: Note) {
-        let key = (note.code.clone(), note.severity, note.stage, note.disposition);
+        let key = (
+            note.code.clone(),
+            note.severity,
+            note.stage,
+            note.disposition,
+        );
         let max = self.max_examples;
         match self.merged.get_mut(&key) {
             None => {
@@ -178,7 +198,11 @@ impl NoteAggregator {
 
 impl Registry {
     /// Aggregates `notes` after checking that each is registered, not demoted, and allowed.
-    pub fn aggregate(&self, notes: Vec<Note>, max_examples: usize) -> Result<Vec<Note>, crate::RegistryError> {
+    pub fn aggregate(
+        &self,
+        notes: Vec<Note>,
+        max_examples: usize,
+    ) -> Result<Vec<Note>, crate::RegistryError> {
         let mut agg = NoteAggregator::new(max_examples);
         for note in notes {
             self.check_note(&note)?;

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::common::{object, Id, NetRef, Placement, Side};
+use crate::common::{object, Id, NetRef, Side};
 use crate::geometry::{Point, Region};
 
 /// How one shape of a padstack is combined in a custom pad.
@@ -17,7 +17,9 @@ pub enum ShapeOp {
 }
 
 /// A corner of a rectangle, viewed from above in the pad's local frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Corner {
     TopLeft,
@@ -30,10 +32,18 @@ pub enum Corner {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Shape {
-    Circle { diameter: f64 },
+    Circle {
+        diameter: f64,
+    },
     /// Obround: a rectangle with fully rounded short ends.
-    Oval { width: f64, height: f64 },
-    Rectangle { width: f64, height: f64 },
+    Oval {
+        width: f64,
+        height: f64,
+    },
+    Rectangle {
+        width: f64,
+        height: f64,
+    },
     /// `corner_radius` is in millimeters; `corner_radius_ratio` is a fraction of the shorter side.
     /// Give the one the source states.
     RoundedRectangle {
@@ -56,11 +66,19 @@ pub enum Shape {
         corners: Option<BTreeSet<Corner>>,
     },
     /// An isosceles trapezoid: `width` along the bottom edge, `top_width` along the top edge.
-    Trapezoid { width: f64, top_width: f64, height: f64 },
+    Trapezoid {
+        width: f64,
+        top_width: f64,
+        height: f64,
+    },
     /// A polygon of straight edges, counterclockwise, closed implicitly.
-    Polygon { points: Vec<Point> },
+    Polygon {
+        points: Vec<Point>,
+    },
     /// Ordered unions and differences of exact regions, which may carry holes.
-    Custom { operations: Vec<CustomOperation> },
+    Custom {
+        operations: Vec<CustomOperation>,
+    },
 }
 
 /// One step of a custom shape.
@@ -198,12 +216,25 @@ pub enum SizeMeaning {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DrillProfile {
-    Round { diameter: f64 },
+    Round {
+        diameter: f64,
+    },
     /// A slot with `width` across and `length` overall, rotated by `rotation` degrees.
-    Slot { width: f64, length: f64, #[serde(default)] rotation: f64 },
-    Square { size: f64, #[serde(default)] rotation: f64 },
+    Slot {
+        width: f64,
+        length: f64,
+        #[serde(default)]
+        rotation: f64,
+    },
+    Square {
+        size: f64,
+        #[serde(default)]
+        rotation: f64,
+    },
     /// An exact custom profile.
-    Custom { region: Region },
+    Custom {
+        region: Region,
+    },
 }
 
 /// The span of a drill, by explicit layer references. A partial span of unknown extent stays
@@ -213,9 +244,15 @@ pub enum DrillProfile {
 pub enum DrillSpan {
     Through,
     /// From `start` layer to `end` layer: blind or buried.
-    Layers { start: Id, end: Id },
+    Layers {
+        start: Id,
+        end: Id,
+    },
     /// A physical depth in millimeters from the `start` layer.
-    Depth { start: Id, depth: f64 },
+    Depth {
+        start: Id,
+        depth: f64,
+    },
     Unknown,
 }
 
@@ -333,4 +370,3 @@ object! {
         pub stack: Vec<Id>,
     }
 }
-

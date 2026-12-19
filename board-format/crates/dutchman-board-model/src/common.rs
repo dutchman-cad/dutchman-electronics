@@ -1,7 +1,5 @@
 //! Shared small types: identity, references, placement, transforms, colors.
 
-use std::collections::BTreeMap;
-
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +14,7 @@ pub type Id = String;
 macro_rules! object {
     ($(#[$m:meta])* pub struct $name:ident { $($(#[$fm:meta])* pub $f:ident : $t:ty,)* }) => {
         $(#[$m])*
-        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+        #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::serde::Deserialize, ::schemars::JsonSchema)]
         #[serde(deny_unknown_fields)]
         pub struct $name {
             /// Optional display name. A name is never an identity.
@@ -24,7 +22,7 @@ macro_rules! object {
             pub name: Option<String>,
             /// Free-form string attributes, ordered by key.
             #[serde(default)]
-            pub attributes: BTreeMap<String, String>,
+            pub attributes: ::std::collections::BTreeMap<String, String>,
             /// Where the object came from in its source, such as a source ID or record location.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             pub source_ref: Option<String>,
@@ -38,7 +36,9 @@ macro_rules! object {
 pub(crate) use object;
 
 /// The kind of object an [`ObjectRef`] names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ObjectKind {
     Component,
@@ -61,7 +61,9 @@ pub enum ObjectKind {
 }
 
 /// A reference to a board object by kind and ID, within the same board.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectRef {
     pub kind: ObjectKind,
@@ -69,7 +71,9 @@ pub struct ObjectRef {
 }
 
 /// The side of the board an object is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     Top,
@@ -101,8 +105,9 @@ pub struct Transform3 {
 }
 
 impl Transform3 {
-    pub const IDENTITY: Transform3 =
-        Transform3 { matrix: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0] };
+    pub const IDENTITY: Transform3 = Transform3 {
+        matrix: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+    };
 
     pub fn apply(&self, p: [f64; 3]) -> [f64; 3] {
         let m = &self.matrix;
@@ -155,13 +160,26 @@ impl Placement {
     pub fn derived_transform(&self) -> Transform3 {
         let (s, c) = self.rotation.to_radians().sin_cos();
         let mx = if self.mirror == Some(true) { -1.0 } else { 1.0 };
-        let (by, bz) = if self.side == Side::Bottom { (-1.0, -1.0) } else { (1.0, 1.0) };
+        let (by, bz) = if self.side == Side::Bottom {
+            (-1.0, -1.0)
+        } else {
+            (1.0, 1.0)
+        };
         // R = Rz(rotation) * diag(1, by, bz) * diag(mx, 1, 1)
         Transform3 {
             matrix: [
-                c * mx, -s * by, 0.0, self.position.x,
-                s * mx, c * by, 0.0, self.position.y,
-                0.0, 0.0, bz, self.z,
+                c * mx,
+                -s * by,
+                0.0,
+                self.position.x,
+                s * mx,
+                c * by,
+                0.0,
+                self.position.y,
+                0.0,
+                0.0,
+                bz,
+                self.z,
             ],
         }
     }

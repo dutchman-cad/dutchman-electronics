@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use crate::common::{object, Color, Id, Side};
 
 /// The physical or documentary kind of a layer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum LayerKind {
     Copper,
@@ -25,7 +27,9 @@ pub enum LayerKind {
 }
 
 /// A purpose of a layer, independent of its display name.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum LayerRole {
     Assembly,

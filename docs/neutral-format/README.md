@@ -1,7 +1,9 @@
 # Neutral PCB design format
 
-**Status: approved specification (2026-12-17). Nothing described here has been built
-by this change;** milestone 1 of [the plan](plan.md) follows in its own pull request.
+**Status: approved specification (2026-12-17).** Milestone 1 of [the plan](plan.md) is
+built in [board-format](../../board-format/README.md): the model, validator, canonical JSON
+with its schema, the code registry, comparison, and a small command. The rest is still to
+build, one milestone at a time.
 We specify a neutral PCB design format, a converter library, and a command-line
 interface. We preserve editable design intent as well as physical geometry.
 We can use the same document for board editing, manufacturing exports, and 3D

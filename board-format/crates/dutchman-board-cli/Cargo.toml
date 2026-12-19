@@ -19,8 +19,5 @@ dutchman-board-format-neutral = { path = "../dutchman-board-format-neutral" }
 # Prints the one JSON report object; MIT or Apache-2.0.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
-[dev-dependencies]
-tempfile = "3"
-
 [lints]
 workspace = true

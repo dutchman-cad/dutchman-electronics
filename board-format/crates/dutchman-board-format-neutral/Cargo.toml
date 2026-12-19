@@ -14,7 +14,7 @@ dutchman-board-model = { path = "../dutchman-board-model" }
 # Parses and builds the JSON value tree; MIT or Apache-2.0.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 # Generates the JSON Schema from the model types; MIT or Apache-2.0.
-schemars = { version = "1", default-features = false, features = ["derive"] }
+schemars = { version = "1", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 # Digest of the canonical bytes; MIT or Apache-2.0.
 sha2 = { version = "0.10", default-features = false }
