@@ -40,3 +40,20 @@ fn excluded_fields_are_reported() {
         .any(|n| n.field_paths.iter().any(|p| p.ends_with("/vias"))));
     assert!(!std::str::from_utf8(&output.bytes).unwrap().contains("(via"));
 }
+
+#[test]
+fn unknown_stratum_thickness_does_not_invent_a_stack() {
+    let mut doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
+    let board = doc.boards.values_mut().next().unwrap();
+    let stratum = board.stackup.as_mut().unwrap().strata.first_mut().unwrap();
+    stratum.thickness = None;
+    let output = encode(&doc, &Budget::default(), false).unwrap();
+    let text = std::str::from_utf8(&output.bytes).unwrap();
+    assert!(text.contains("(general (thickness 1.6))"));
+    assert!(!text.contains("(stackup"));
+    assert!(output
+        .notes
+        .iter()
+        .any(|n| n.field_paths.iter().any(|p| p.ends_with("/stackup"))));
+}

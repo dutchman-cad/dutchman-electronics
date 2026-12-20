@@ -76,6 +76,98 @@ fn curve(c: &CurveUse) -> Option<Vec<String>> {
     }
 }
 
+// Layer order comes from physical strata, never from map key order.
+fn stack(board: &dutchman_board_model::Board, notes: &mut Vec<Note>, path: &str) -> String {
+    use dutchman_board_model::{LayerKind, Side};
+    let mut out = String::new();
+    let Some(stack) = &board.stackup else {
+        return out;
+    };
+    if let Some(thickness) = stack.nominal_thickness {
+        out.push_str(&format!("(general (thickness {thickness}))\n"));
+    }
+    let copper: Vec<_> = stack
+        .strata
+        .iter()
+        .filter_map(|s| {
+            let id = s.layer.as_ref()?;
+            let layer = board.layers.get(id)?;
+            (layer.kind == LayerKind::Copper).then_some((id, layer))
+        })
+        .collect();
+    let supported = stack.strata.iter().all(|s| s.thickness.is_some())
+        && matches!(copper.len(), 2 | 4)
+        && copper.first().is_some_and(|(_, l)| l.side == Side::Top)
+        && copper.last().is_some_and(|(_, l)| l.side == Side::Bottom)
+        && copper
+            .iter()
+            .skip(1)
+            .take(copper.len().saturating_sub(2))
+            .all(|(_, l)| l.side == Side::Internal);
+    if !supported {
+        return out;
+    }
+    let mut names = std::collections::BTreeMap::new();
+    out.push_str("(layers ");
+    for (i, (id, _)) in copper.iter().enumerate() {
+        let (number, name) = if i == 0 {
+            (0, "F.Cu".to_string())
+        } else if i + 1 == copper.len() {
+            (2, "B.Cu".to_string())
+        } else {
+            (2 * i + 2, format!("In{i}.Cu"))
+        };
+        names.insert((*id).clone(), name.clone());
+        out.push_str(&format!("({number} \"{name}\" signal) "));
+    }
+    for (id, layer) in &board.layers {
+        if layer.kind == LayerKind::SolderMask {
+            let entry = match layer.side {
+                Side::Top => Some((1, "F.Mask")),
+                Side::Bottom => Some((3, "B.Mask")),
+                _ => None,
+            };
+            if let Some((number, name)) = entry {
+                names.insert(id.clone(), name.to_string());
+                out.push_str(&format!("({number} \"{name}\" user) "));
+            }
+        }
+    }
+    out.push_str("(25 \"Edge.Cuts\" user))\n(setup (stackup\n");
+    let mut dielectric = 0;
+    for (i, stratum) in stack.strata.iter().enumerate() {
+        let name = stratum.layer.as_ref().and_then(|id| names.get(id)).cloned();
+        let name = match name {
+            Some(name) => name,
+            None if stratum.layer.is_none()
+                || stratum
+                    .layer
+                    .as_ref()
+                    .and_then(|id| board.layers.get(id))
+                    .is_some_and(|l| l.kind == LayerKind::Dielectric) =>
+            {
+                dielectric += 1;
+                format!("dielectric {dielectric}")
+            }
+            None => {
+                dropped(notes, &format!("{path}/strata/{i}"));
+                continue;
+            }
+        };
+        out.push_str(&format!("(layer \"{name}\""));
+        // The neutral model does not distinguish core from prepreg. Leave type absent.
+        if name.ends_with(".Cu") {
+            out.push_str(" (type \"copper\")");
+        }
+        if let Some(t) = stratum.thickness {
+            out.push_str(&format!(" (thickness {t})"));
+        }
+        out.push_str(")\n");
+    }
+    out.push_str("))\n");
+    out
+}
+
 /// Validates and stages one board. Strict mode refuses any inherited or additional loss.
 /// No project file, resource loading, or destination I/O is performed.
 pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Encoded, Refusal> {
@@ -117,7 +209,13 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
             }
         }
     }
-    let mut output=String::from("(kicad_pcb (version 20260206) (generator \"neutral\")\n(layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user))\n");
+    let stack_output = stack(board, &mut notes, &format!("/boards/{id}/stackup"));
+    let mut output = String::from("(kicad_pcb (version 20260206) (generator \"neutral\")\n");
+    if !stack_output.contains("(layers") {
+        output
+            .push_str("(layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user))\n");
+    }
+    output.push_str(&stack_output);
     for (i, region) in board.boundary.iter().enumerate() {
         let contours = std::iter::once(&region.outer).chain(region.holes.iter());
         let mut geometry = Vec::new();
