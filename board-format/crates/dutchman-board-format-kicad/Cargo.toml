@@ -1,0 +1,17 @@
+[package]
+name = "dutchman-board-format-kicad"
+description = "Bounded editable KiCad board writer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+dutchman-board-core = { path = "../dutchman-board-core" }
+dutchman-board-model = { path = "../dutchman-board-model" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[lints]
+workspace = true
