@@ -146,6 +146,28 @@ fn copper_layers(out: &ReadOutcome) -> usize {
 }
 
 #[test]
+fn kicad_front_copper_counts_the_attributes_it_does_not_use() {
+    // Counted in k10-all-features-F_Cu.gtl by hand: the aperture functions ComponentPad,
+    // Conductor, NonConductor, and ViaPad twice each (Conductor and NonConductor once on an
+    // aperture and once on a region). SMDPad is used, .N and .P are read,
+    // and the bookkeeping attributes CreationDate and SameCoordinates get no note.
+    let out = read("kicad-all-features", "k10-all-features-job.gbrjob");
+    assert!(has_note(
+        &out,
+        Severity::Info,
+        "k10-all-features-F_Cu.gtl: attributes with no place in the board model were not used: \
+         TA.AperFunction,ComponentPad (2), TA.AperFunction,Conductor (2), \
+         TA.AperFunction,NonConductor (2), TA.AperFunction,ViaPad (2)"
+        ),
+        "{:?}",
+        out.notes
+            .iter()
+            .filter(|n| n.message.contains("F_Cu.gtl"))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn kicad_all_features_reads_with_its_job_file() {
     let out = read("kicad-all-features", "k10-all-features-job.gbrjob");
     assert!(
@@ -1542,7 +1564,15 @@ fn drill_bookkeeping_adds_no_note() {
 
 #[test]
 fn via_protection_is_unknown_in_export() {
-    let board = read("k10-via-fill", "k10-via-fill-job.gbrjob").board;
+    let out = read("k10-via-fill", "k10-via-fill-job.gbrjob");
+    assert_eq!(
+        out.notes
+            .iter()
+            .filter(|n| n.message.contains("Via filling, capping"))
+            .count(),
+        1
+    );
+    let board = out.board;
     let vias: Vec<_> = board
         .copper
         .iter()
@@ -1617,4 +1647,24 @@ fn copper_draws_and_drills_keep_explicit_net_names() {
         .copper
         .iter()
         .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "GND" || n == "SIG")));
+}
+
+#[test]
+fn file_units_arrive_as_millimeters_and_ccw_degrees() {
+    // kicad-all-features/README.txt records R2 (135, -158), bottom, 90 degrees;
+    // its component layer writes .CRot -90 and millimeter fixed-point coordinates.
+    let board = read("kicad-all-features", "k10-all-features-job.gbrjob").board;
+    let part = board
+        .components
+        .iter()
+        .find(|c| c.designator == "R2")
+        .unwrap();
+    for (actual, expected) in [
+        (part.at.x, 135.0),
+        (part.at.y, -158.0),
+        (part.rotation_deg, 90.0),
+    ] {
+        assert!((actual - expected).abs() <= 0.001, "{actual} != {expected}");
+    }
+    assert_eq!(part.side, Side::Bottom);
 }

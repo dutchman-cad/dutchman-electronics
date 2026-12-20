@@ -34,6 +34,16 @@ Our comparisons with those references were withdrawn, because the tool that ran 
 | Assembly variants | Not read | We make no claim of reading selectable assembly variants from Circuit JSON. The documented [input modes][linking] select one compiled board; the [fixture inventory][boards] establishes no variant measurement. Export the intended assembly as its own board for comparison. |
 | Unsupported model features | Noted and left out | We report unsupported nodes, mesh features, opacity, and texture options as described in the [model limits][modelrules]. Some unsupported models use the documented body fallback instead. |
 
+The [pour shape tests][pourshapes] check saved feature-sweep BREP vertices at
+0.001 mm, including the exporter’s 0.2 mm clearance. Those CC0 exports contain
+only BREP pours with empty hole lists. We test rectangles and polygons by
+expressing the same saved bounds in those forms, and test a hole by adding an
+explicit inner ring in memory. We preserve the saved contours and holes; we do
+not calculate a fill, restore cleared copper, or create a pour when no saved
+pour element exists.
+
+[pourshapes]: ../../crates/tscircuit-json/tests/pour_shapes.rs
+
 ## Element types on our test boards
 
 These are all the `type` values in the Circuit JSON boards under
@@ -93,3 +103,32 @@ them.
 [textures]: ../tscircuit.md#texture-colors
 [pits]: ../tscircuit.md#reference-geometry-and-remaining-differences
 [native]: ../../crates/dutchman-electronics/tests/fixtures/tsc-pits/README.txt
+
+## Neutral-model coverage
+
+We use the [coverage labels](coverage.md) for this compact inventory.
+The descriptions above give the supported cases and limits.
+
+| Neutral-model item | Coverage |
+|---|---|
+| Outline | read |
+| Cutouts | read |
+| Thickness | read |
+| Stack | read |
+| Track | read |
+| TrackArc | noted |
+| Via | read |
+| Pad | read |
+| PolygonPad | read |
+| Region | read |
+| Pours | read |
+| Holes | read |
+| Slots | read |
+| Mask | read |
+| Paste | noted |
+| Silkscreen | read |
+| Courtyards | noted |
+| Components | read |
+| Nets | read |
+| Text | read |
+| Dimensions | noted |

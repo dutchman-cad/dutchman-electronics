@@ -142,6 +142,12 @@ for board in "${boards[@]}"; do
       read -r width height thickness <<< "$size" ;;
     open-GB-CARTPP-XC) width=80; height=55; thickness=0.91 ;;
     open-Franzininho-DIY) width=51.0675; height=30.03; thickness=1.51 ;;
+    # SAVITAR V2 draws two outlines; the board body is the one with the bigger box (83.602 x
+    # 45.9903 from its lines and arcs). Four layers with a stack-up: 0.1 + 0.035 + 1.24 + 0.035 + 0.1.
+    open-SAVITAR_V2) width=83.602; height=45.9903; thickness=1.51 ;;
+    # Six copper layers with a stack-up: five dielectrics (0.1, 0.535, 0.1, 0.535, 0.1) and four
+    # inner copper layers of 0.035.
+    open-tuxkeychain) width=50; height=60; thickness=1.51 ;;
     open-*) echo "::error::no expected size for $name"; failed=1; continue ;;
     *) width=50; height=30; thickness=1.6 ;;
   esac

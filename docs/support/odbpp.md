@@ -85,3 +85,32 @@ We retain paste geometry even though the package does not draw it.
 These fixture checks do not establish a measured worst difference for arbitrary jobs.
 The default 1.6 mm stack and archive size limits above are implementation choices,
 not measured accuracy bounds.
+
+## Neutral-model coverage
+
+We use the [coverage labels](coverage.md) for this compact inventory.
+The descriptions above give the supported cases and limits.
+
+| Neutral-model item | Coverage |
+|---|---|
+| Outline | read |
+| Cutouts | read |
+| Thickness | read |
+| Stack | read |
+| Track | read |
+| TrackArc | read |
+| Via | read |
+| Pad | read |
+| PolygonPad | read |
+| Region | read |
+| Pours | read |
+| Holes | read |
+| Slots | noted |
+| Mask | read |
+| Paste | read |
+| Silkscreen | read |
+| Courtyards | noted |
+| Components | read |
+| Nets | read |
+| Text | noted |
+| Dimensions | noted |

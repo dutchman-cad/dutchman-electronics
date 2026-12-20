@@ -828,3 +828,14 @@ P 12 5 2 P 0 8 0.0\nP 15 5 0 P 0 8 0.0\n"
         "{notes:?}"
     );
 }
+
+#[test]
+fn root_search_bounds_duplicate_paths_and_path_bytes() {
+    assert!(find_root_within(["a", "a", "a"], 2).is_err());
+    assert!(find_root_within([MATRIX_PATH, INFO_PATH], 2)
+        .unwrap()
+        .is_some());
+    let long = "x".repeat(MAX_LINE_BYTES + 1);
+    assert!(find_root([long.as_str()]).is_err());
+    assert!(find_root(std::iter::repeat("a")).is_err());
+}

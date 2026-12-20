@@ -56,7 +56,42 @@ path length; reject unsafe paths and damaged archives, and note skipped links,
 special files, and unsupported metadata. We refuse concatenated gzip members and
 pax size overrides.
 
+We inspected every FileFunction and AperFunction in the k10-via-fill set,
+including job entries and drill comments. We find Copper, Soldermask, ViaPad,
+and ViaDrill roles, but no filling, capping, plugging, or covering declarations.
+We preserve unknown protection values and emit one note for vias. Mask openings
+describe tenting separately; we do not infer barrel filling from them.
+
 We check shorts and isolated named copper areas in our CC0 fab sets, including alternate drill exports, in `crates/gerber/tests/sets.rs` (`cc0_sets_pin_copper_connectivity`).
+
+## Neutral-model coverage
+
+We use the [coverage labels](coverage.md) for this compact inventory.
+The descriptions above give the supported cases and limits.
+
+| Neutral-model item | Coverage |
+|---|---|
+| Outline | read |
+| Cutouts | read |
+| Thickness | read |
+| Stack | read |
+| Track | read |
+| TrackArc | read |
+| Via | read |
+| Pad | read |
+| PolygonPad | read |
+| Region | read |
+| Pours | read |
+| Holes | read |
+| Slots | read |
+| Mask | read |
+| Paste | noted |
+| Silkscreen | read |
+| Courtyards | not in the format |
+| Components | read |
+| Nets | read |
+| Text | not in the format |
+| Dimensions | not in the format |
 
 ## Command and attribute inventory of our CC0 sets
 
@@ -117,7 +152,7 @@ method names belong to `Parser` in `layer.rs` unless otherwise stated.
 | `TA.AperFunction`: ComponentPad | Read in part | Same path; copper stays, but through-hole components are refused for standard-body inference with `component.rs: pad_notes`. | `attribute:TA.AperFunction:ComponentPad` |
 | `TA.AperFunction`: ComponentMain | Read | `attach_function → flash → component.rs: read`; placement anchor. | `attribute:TA.AperFunction:ComponentMain` |
 | `TA.AperFunction`: ComponentOutline,Footprint; ComponentPin | Noted as dropped | Geometry is decoded in `layer.rs`, but `component.rs: notes` reports that component-layer outlines and pins are excluded. | `attribute:TA.AperFunction:ComponentOutline`, `attribute:TA.AperFunction:ComponentPin` |
-| `TA.AperFunction`: Conductor, NonConductor, ViaPad, Profile | Read in part | `attribute → attach_function`; aperture geometry is read; these labels do not change its interpretation or survive as model metadata, without a separate note. | `attribute:TA.AperFunction:Conductor`, `attribute:TA.AperFunction:NonConductor`, `attribute:TA.AperFunction:ViaPad`, `attribute:TA.AperFunction:Profile` |
+| `TA.AperFunction`: Conductor, NonConductor, ViaPad, Profile | Read in part | `attribute → attach_function`; aperture geometry is read; these labels do not change its interpretation or survive as model metadata, and are counted by name in one information note per file. | `attribute:TA.AperFunction:Conductor`, `attribute:TA.AperFunction:NonConductor`, `attribute:TA.AperFunction:ViaPad`, `attribute:TA.AperFunction:Profile` |
 | `TA.AperFunction`: ComponentDrill; ViaDrill,NotFilled; OtherDrill with a Pad Free description | Read in part | `attribute → attach_function`; drill-map geometry reaches `assemble.rs: Squares`. Descriptions and filling metadata are not retained; the square-holes-only note reports the map restriction. | `attribute:TA.AperFunction:ComponentDrill`, `attribute:TA.AperFunction:ViaDrill`, `attribute:TA.AperFunction:OtherDrill` |
 | `TO.N` | Read in part | `attribute → region_net → draw / flash / end_region`; exactly one nonempty name other than N/C is retained. Missing, N/C, and multiple names remain unspecified. | `attribute:TO.N` |
 | `TO.P` | Read in part | `pad_owner → component.rs: pads`; designator associates copper with a part. Pin identifiers are not retained. Component-layer pins are noted as excluded. | `attribute:TO.P` |
@@ -158,3 +193,16 @@ The audit identifiers are checked against every CC0 set by
 attribute payloads other than function and polarity categories, and macro
 parameters are values rather than kinds. Drill tool parameters retain their
 letter sequence; layer function categories retain their first field.
+
+## Attributes the board model has no place for
+
+Of the X2 attributes in our CC0 sets, we read `TF.FileFunction`, `TF.FilePolarity`,
+`TF.ProjectId`, `TF.GenerationSoftware` (to recognize one exporter), `TO.N`, `TO.P`,
+the `TO.C` family on component layers, and the aperture functions `SMDPad`, `BGAPad`,
+and `ComponentMain`. Component-layer outlines, pins, library names, and mounting
+types are reported by the component notes. The bookkeeping file attributes
+`TF.CreationDate`, `TF.SameCoordinates`, `TF.Part`, and `TF.MD5` carry no design
+data and get no note, as the [loss audit](../reader-loss-audit.md) requires. Every
+other file, aperture, or object attribute (for example the aperture functions
+`Conductor`, `NonConductor`, `ViaPad`, and `ComponentPad`) is counted by name in one
+information note per file.

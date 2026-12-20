@@ -218,6 +218,8 @@ lies on such a layer stays out of the board, with a Dropped note per layer and
 object type, until a mapping draws it. Gerber sets and tscircuit boards give their
 layers no purpose, no pair, and no counts.
 
+For default layer roles and three tested mapping examples, see [Layer mapping](docs/layer-mapping.md).
+
 To draw artwork stored on Altium mechanical layers or KiCad user layers as silkscreen:
 
 ```sh
@@ -559,3 +561,6 @@ Gerber exports do not supply protection in our reference board.
 
 We assume 0.025 mm plating for open barrels. KiCad 10 uses a fixed 0.020 mm
 plating thickness that it never saves; we keep our 0.025 mm assumption.
+
+We list every package field, its type, its units, and its meaning in the
+[manifest field reference](docs/manifest.md).

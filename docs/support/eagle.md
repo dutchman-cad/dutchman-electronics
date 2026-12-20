@@ -1,6 +1,29 @@
 # Eagle / Fusion Electronics support
 
 We read UTF-8 Eagle XML boards (versions 6–9), not binary pre-6 boards.
+
+## Versions
+
+We accept any `version` on the `eagle` element whose major number is 6, 7, 8, or 9;
+anything else is refused by name. That covers binary boards from before 6, boards from
+version 10 on, and boards whose version is missing or unreadable. Boards saved before 9.7 have their via rings raised to the design-rule
+ring; from 9.7 on, saved diameters are kept.
+
+| Version | Test board | Checked |
+|---|---|---|
+| 6.4 | RedBot (pinned public board) | Outline against its Dimension wires, copper layers |
+| 6.5.0, 6.6.0 | Tiny AVR Programmer, WS2812 Breakout (pinned public boards) | Same |
+| 7.3.0, 7.5.0 | Pro Micro, OpenLog (pinned public boards) | Same |
+| 9.0.1, 9.2.0, 9.2.2, 9.6.2 | Qwiic Joystick, Artemis, Edge, LiPo Fuel Gauge, MicroMod ESP32 (pinned public boards) | Same |
+| 9.7.0 | The committed Fusion boards (`tests/boards/fusion`) | Outline size and plated pad drill count from each README.txt, within 0.001 mm; every other feature against `expected.json` |
+
+The pinned public boards are fetched, not committed, and carry no README.txt with
+recorded numbers, so their outline is checked against their own Dimension wires.
+Accepted without a test board: 6.0 to 6.3, 7.0 to 7.2, 7.4, 7.6 and later 7.x, all of 8.x,
+9.1, 9.3 to 9.5, and 9.7.1 and later. We have no board saved by those versions, so we do
+not know that they read correctly.
+Version-specific blocks that carry no design data, such as the `compatibility` warnings older
+boards save, are counted in a Dropped note.
 Our CAM cross-check of the reader against published Gerbers was withdrawn, because the tool that ran it depended on OpenCascade and Shapely, which this project no longer uses. Independent checks will return later using SolidCraft's own tools. We have no general measured accuracy bound. The [pour tests](../../crates/eagle-brd/tests/fusion.rs) compare computed pours with the saved STEP references for the tested Fusion boards; this does not establish a bound for other boards.
 We retain straight and circular Dimension wires as closed outlines, enclosed
 cutouts, copper layer names, and order from the layer setup, and design-rule stack thickness.
@@ -20,7 +43,7 @@ We approximate missing pad diameters as 1.5 times drill and report the count.
 Rounded corners and octagon dimensions follow our saved-file interpretations;
 independent physical measurements remain pending. Mirrored (bottom-side) parts
 are checked against the track ends their pads connect to. We compute signal polygon fills from their saved boundaries, widths, ranks,
-isolation, and supported clearance rules. We conservatively use the largest saved
+isolation, and supported clearance rules, as described below. We conservatively use the largest saved
 copper clearance for obstacles, with a note. Hatch pours become solid fills, and
 thermal contacts become solid connections with warnings; their complete geometry
 is unmeasured. Unsupported styles and failed fills receive omission notes.
@@ -53,7 +76,6 @@ stroke ratio are retained; absent ratio uses an unverified 8 percent approximati
 The nine anchors use the neutral model's text box, so glyph metrics, spin, and
 readability orientation have no measured Eagle accuracy bound.
 
-
 We draw explicit stop-layer 29/30 wires, circles, rectangles, and polygons on
 their saved face, exchanging faces for mirrored packages. Polygon edge widths
 are included; Boolean unions tessellate arcs within 0.001 mm. We use the equal
@@ -66,6 +88,41 @@ on both faces. Vias at or below the saved via-stop drill limit are covered,
 and larger vias are open on the faces their spans reach. Missing via-stop
 limits leave tenting unknown with a note. Cream switches and cream-layer
 31/32 shapes are counted as omitted paste, never drawn as mask.
+
+## Signal polygon pours
+
+We compute copper from signal polygon outlines, retaining the enclosing signal's
+net and the saved copper layer. We compare the outline reader's segment ends
+with the saved vertices within 0.001 mm, before width expansion or clearances.
+The always-run CC0 checks cover f06-polygon and f08–f12; optional pinned public
+board checks also compare signed curved edges. These checks measure XML outline
+reading, not agreement with the complete Eagle pour engine.
+
+All six CC0 boards save `pour="solid"`, `width="0.2"`, `isolate="0.5"`,
+`spacing="1.27"`, and `thermals="yes"` on layer 1. Their four saved vertices are
+(28.1,16.1), (39.9,16.1), (39.9,25.9), and (28.1,25.9). These numbers come from
+the `.brd` files; f06's unchanged README distinguishes them from the scripted
+outer copper edge. None saves vertex curves, rank, orphan switches, hatch,
+cutout pours, or a separate computed fill. We use only the sources allowed by
+[the source register](../eagle/sources.md).
+
+| Attribute or kind | Applied behavior and notes |
+|---|---|
+| Vertex `x`, `y`, and optional `curve` | We close the outline and use the signed curve on the outgoing edge. Circular edges are sampled within 0.001 mm for fill operations. |
+| `width` | We expand the outline by half the width; the CC0 rectangle reaches (28,16) through (40,26). |
+| `isolate` | We clear other-net copper by at least this distance. We use the largest saved copper clearance rule if larger, with an Info note explaining the conservative policy. Board outlines and cutouts clip the result, with saved copper-to-Dimension clearance. |
+| `pour="solid"` or absent | We reconstruct solid copper regions. The absent-value policy is not a measured application default. |
+| `pour="hatch"`, `spacing` | We draw solid copper with a Warning because grid origin and orientation are unestablished. Spacing is validated but does not produce a grid. Solid pours need no spacing warning. |
+| `pour="cutout"` and other styles | We omit the polygon with a Dropped note. We do not subtract it from neighboring pours; the current boards do not establish cutout-pour semantics. Physical board cutouts are handled separately. |
+| `thermals` | Connections are solid. For enabled or absent thermals, a Warning reports missing reliefs when same-net pads or vias touch the final fill. The six CC0 pours have no such contacts, so their enabled switch does not verify relief geometry. `no` keeps solid connections. |
+| `rank` | Smaller ranks (1–6) take priority over other-net pours; equal ranks do not clear each other. Absent rank uses 1. Synthetic tests cover this policy; the CC0 boards do not measure it. |
+| `orphans` | Explicit `no` removes islands without same-net copper contact, with a counted Dropped note. Otherwise islands remain. This policy is tested synthetically. |
+| Saved computed fill | No separate fill record occurs in these CC0 exports. We reconstruct their outlines; we do not claim support for unobserved Fusion fill records. Unsupported elements receive counted Dropped notes. |
+
+Unavailable layers and failed or over-budget pour operations receive omission
+notes. A missing board outline receives a Warning because clipping is unavailable.
+See [the geometry evidence and limits](../eagle/format-notes.md#computed-signal-polygon-copper)
+for rule details and the separate STEP area comparison.
 
 ## Layer listing and mapping
 
@@ -101,6 +158,64 @@ recognized placed pads/package under the command's default `--bodies standard`.
 Cloud bodies and binary boards remain unsupported. The [Fusion regressions](../../crates/eagle-brd/tests/fusion.rs) cover the saved CC0 exports; completing the plan does not establish every Fusion feature.
 
 The [CAM cross-check status](../eagle/crosscheck.md) says what the withdrawn comparison covered and what we know from reading the files. The unmeasured qualifications above still apply.
+
+## Neutral-model coverage
+
+We use the [coverage labels](coverage.md) for this compact inventory.
+The descriptions above give the supported cases and limits.
+
+| Neutral-model item | Coverage |
+|---|---|
+| Outline | read |
+| Cutouts | read |
+| Thickness | read |
+| Stack | read |
+| Track | read |
+| TrackArc | read |
+| Via | read |
+| Pad | read |
+| PolygonPad | read |
+| Region | read |
+| Pours | noted |
+| Holes | read |
+| Slots | noted |
+| Mask | read |
+| Paste | noted |
+| Silkscreen | read |
+| Courtyards | noted |
+| Components | read |
+| Nets | read |
+| Text | read |
+| Dimensions | noted |
+
+## Design-rule evidence audit
+
+We compared the current reader with the twelve committed CC0 Fusion
+XML boards, f01–f06 and f08–f13. We use only the published boards and their
+exports, as required by the [source register](../eagle/sources.md). A parameter
+name or a saved value alone does not establish its effect on geometry.
+
+| Saved parameters | Values in the CC0 XML | Current behavior and evidence limit |
+|---|---|---|
+| `rvPadTop`, `rlMinPadTop`, `rlMaxPadTop` | Ratio 0.25; limits 10mil/20mil, except f12: 0.2mm/0.2mm | Unused, named in the rule omission Note. Automatic pad restring is unsourced: every saved through-hole pad has an explicit, positive diameter. f12 changes limits but supplies no automatic pad for comparison. |
+| `rvPadInner`, `rlMinPadInner`, `rlMaxPadInner` | 0.25, 10mil, 20mil | Unused, named in the rule omission Note. Inner pad restring is unsourced; the model represents a through pad with one shape across copper layers. |
+| `rvPadBottom`, `rlMinPadBottom`, `rlMaxPadBottom` | 0.25, 10mil, 20mil | Unused, named in the rule omission Note. Bottom pad restring and mirrored rule selection are unsourced. |
+| `rvViaOuter`, `rlMinViaOuter`, `rlMaxViaOuter` | Ratio 0.25; limits 8mil/20mil, except f12: 0.15mm/0.15mm | Already used for automatic rings. f13 CAM measures the automatic 0.3 mm drill at 0.7064 mm diameter; explicit outer diameters are retained for Fusion. See [via-ring observations](../eagle/format-notes.md#via-rings). |
+| `rvViaInner`, `rlMinViaInner`, `rlMaxViaInner` | 0.25, 8mil, 20mil | Already evaluated. f13 CAM measures 0.7064 mm inside for each 0.3 mm drill, regardless of explicit diameter. A counted warning reports differing inner rings because the model holds one via diameter. |
+| `mvStopFrame`, `mlMinStopFrame`, `mlMaxStopFrame` | Multiplier 1; equal bounds 4mil, except f12: 0.1mm | Already used for equal bounds: 0.1016 mm or 0.1 mm expansion. The multiplier's reference dimension remains unsourced. Unequal, missing, negative, or oversized bounds receive a Note; no general multiplier formula is inferred. |
+| `mlViaStopLimit` | 32mil | Already used as the via tenting drill threshold. No changed threshold in these boards establishes additional behavior. |
+| `mvCreamFrame`, `mlMinCreamFrame`, `mlMaxCreamFrame` | 0, 0mil, 0mil | Unused, named in the rule omission Note. Nonzero expansion and the multiplier's reference dimension are unsourced. f13 has no SMDs, and its paste CAM files contain no flashes or draws; they cannot establish paste sizing. Zero settings alone do not establish a general cream rule. |
+| `psTop`, `psBottom`, `psFirst` | -1 | Unused, named in the rule omission Note. Shape overrides and the meaning of other values are unsourced; no board varies these settings. We retain supported explicit pad shapes. |
+| `psElongationLong` | 100 | Already used. f04's STEP draws the explicit long pad about 0.12192 mm by 0.060959 mm for XML diameter 0.060959375 mm, consistent with twice the diameter. See [long-pad observations](../eagle/fusion.md#pour-reference-measurements). Other elongations have no independent measurement here. |
+| `psElongationOffset` | 100 | Unused, named in the rule omission Note. No saved offset pad in these boards supplies geometry to measure; offset elongation is unsourced. |
+
+We leave the reader unchanged: every additional effect above is either already
+handled within its documented limits or lacks an independent geometry reference.
+In particular, via CAM evidence does not establish automatic pad rules. We need
+a published automatic-pad board with matching copper exports, varied shape
+settings with matching exports, and nonzero cream settings with matching paste
+exports before extending those interpretations. We have not changed any board
+README or treated its intended design numbers as measured XML geometry.
 
 ## Saved XML inventory
 

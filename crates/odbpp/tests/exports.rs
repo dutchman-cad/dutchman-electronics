@@ -1022,3 +1022,69 @@ fn tracks_and_matched_vias_keep_their_feature_net() -> Result<(), Box<dyn std::e
         .any(|c| matches!(c, CopperItem::Pad { net: None, .. })));
     Ok(())
 }
+
+#[test]
+fn file_units_arrive_as_millimeters_and_ccw_degrees() -> Result<(), Box<dyn std::error::Error>> {
+    // k10-model-placements.README.txt records UNITS=MM and refers to the source README.
+    // U4 is (38, 25) relative to page (100, 100); the export stores (138, -125), Y up.
+    let board = read("k10-model-placements")?.board;
+    let part = board
+        .components
+        .iter()
+        .find(|c| c.designator == "U4")
+        .ok_or("missing U4")?;
+    close(part.at.x, 138.0);
+    close(part.at.y, -125.0);
+    close(part.rotation_deg, 90.0);
+    Ok(())
+}
+
+#[test]
+fn geometry_labels_are_counted_without_losing_the_via() {
+    let out = read("k10-one-track-arc-via").unwrap();
+    // The export names VIA_ROUNDD800000 through attribute 1=0 on F.CU,
+    // B.CU, and the drill layer; the paired source places a 0.8/0.4 mm via.
+    for layer in ["F.CU", "B.CU", "DRILL_PLATED_F.CU-B.CU"] {
+        assert!(out.notes.iter().any(|n| n.severity == Severity::Dropped
+            && n.message == format!("ODB++: 1 occurrence(s) of feature attribute .geometry on {layer} (features) are not read")));
+    }
+    assert!(out.board.copper.iter().any(|c| matches!(c,
+        CopperItem::Via { diameter, drill, .. }
+        if (*diameter - 0.8).abs() < 0.001 && (*drill - 0.4).abs() < 0.001)));
+}
+
+#[test]
+fn drill_classification_attributes_are_counted() {
+    let out = read("k10-one-thru-hole-pads").unwrap();
+    // In the export, the two plated pad drills carry .drill=0 and the bare
+    // unplated hole carries .drill=1. Geometry still comes from the drill records.
+    for (layer, count) in [
+        ("DRILL_PLATED_F.CU-B.CU", 2),
+        ("DRILL_NON-PLATED_F.CU-B.CU", 1),
+    ] {
+        assert!(out.notes.iter().any(|n| n.severity == Severity::Dropped
+            && n.message == format!("ODB++: {count} occurrence(s) of feature attribute .drill on {layer} (features) are not read")));
+    }
+}
+
+#[test]
+fn component_mount_type_is_counted() {
+    let out = read("k10-one-resistor").unwrap();
+    // The exported CMP for R1 carries ;0=0 with @0 .comp_mount_type.
+    assert!(out.notes.iter().any(|n| n.severity == Severity::Dropped
+        && n.message == "ODB++: 1 occurrence(s) of feature attribute .comp_mount_type on COMP_+_TOP (components) are not read"));
+    assert_eq!(out.board.components.len(), 1);
+    assert_eq!(out.board.components[0].designator, "R1");
+}
+
+#[test]
+fn fabrication_text_attributes_are_counted_but_silkscreen_text_is_read() {
+    let out = read("k10-one-resistor").unwrap();
+    // The export repeats .string=0 on 28 F.FAB stroke records and 16
+    // F.SILKSCREEN stroke records. Only silkscreen reconstructs text labels.
+    assert!(out.notes.iter().any(|n| n.severity == Severity::Dropped
+        && n.message == "ODB++: 28 occurrence(s) of feature attribute .string on F.FAB (features) are not read"));
+    assert!(!out.notes.iter().any(|n| n
+        .message
+        .contains("feature attribute .string on F.SILKSCREEN")));
+}

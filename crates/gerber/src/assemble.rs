@@ -670,6 +670,9 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         for w in &file.warnings {
             notes.add(Severity::Warning, format!("{name}: {w}"));
         }
+        for i in &file.infos {
+            notes.add(Severity::Info, format!("{name}: {i}"));
+        }
         let outer = match side {
             Side::Top => *layer == 1,
             Side::Bottom => *layer == count,
@@ -765,6 +768,9 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         };
         for w in &file.warnings {
             notes.add(Severity::Warning, format!("{name}: {w}"));
+        }
+        for i in &file.infos {
+            notes.add(Severity::Info, format!("{name}: {i}"));
         }
         match role {
             Role::Copper { number, .. } => {
@@ -894,6 +900,13 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         notes.add(Severity::Dropped, "drill net matching exceeded its comparison limit; remaining drill net names left unspecified".into());
     }
 
+    if board
+        .copper
+        .iter()
+        .any(|item| matches!(item, CopperItem::Via { .. }))
+    {
+        notes.add(Severity::Info, "Via filling, capping, plugging, and covering are unavailable in the read Gerber layers and drills".into());
+    }
     let read_names: Vec<String> = by_role
         .values()
         .map(|(_, n, _)| n.to_string())
@@ -960,7 +973,7 @@ fn areas_of(
 
 /// The image of a layer's objects. A dark object that no later clear object can touch is kept
 /// with its exact arcs; the others, and the clear ones, go through the boolean operations.
-fn image(objects: &[Object]) -> Result<Vec<Area>, shape::BooleanFailed> {
+pub(crate) fn image(objects: &[Object]) -> Result<Vec<Area>, shape::BooleanFailed> {
     let bounds: Vec<Option<Bounds>> = objects
         .iter()
         .map(|o| o.areas.iter().filter_map(Area::bounds).reduce(Bounds::join))
