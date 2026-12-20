@@ -18,7 +18,7 @@ A reader, or a written description of a format, may be derived only from:
 - **Files you are legally entitled to possess**, above all boards you designed yourself, or files whose terms allow inspection and sharing what you learn from them.
 - **Observing those files' bytes**: hex views, structure listings, and comparing files you made with one controlled change between them.
 - **Public information**: open standards, published papers, and public vendor documentation with no restriction on use.
-- **Open-source code under a permissive license** (MIT, BSD, Apache-2.0), with attribution: name the source in the pull request, and keep its license and copyright notice wherever code is reused.
+- **Open-source code under a permissive license** (MIT, ISC, BSD, Apache-2.0), with attribution: name the source in the pull request, and keep its license and copyright notice wherever code is reused. ISC is allowed for the same reason as MIT: it asks only for the copyright and permission notice to be kept, with no copyleft.
 
 ### KiCad
 
