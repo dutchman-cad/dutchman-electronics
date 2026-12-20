@@ -121,11 +121,10 @@ fn track(points: &str, origin: Point, out: &mut Vec<Piece>) -> Result<(), ReadEr
         ));
     }
     let pts: Vec<Point> = numbers
-        .chunks_exact(2)
-        .filter_map(|c| match c {
-            [x, y] => Some(to_mm(*x, *y, origin)),
-            _ => None,
-        })
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[x, y]| to_mm(*x, *y, origin))
         .collect();
     for pair in pts.windows(2) {
         if let [a, b] = pair {
