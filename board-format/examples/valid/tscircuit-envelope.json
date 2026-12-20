@@ -204,7 +204,7 @@
           },
           "drills": [
             {
-              "id": "d",
+              "id": "via-drill",
               "profile": {
                 "type": "round",
                 "diameter": 0.3
