@@ -124,17 +124,13 @@ fn parse(args: &[String]) -> Result<Options, Refusal> {
         }
     }
     match o.command.as_str() {
-        "decode" => {
-            if o.out.is_none() || o.out.as_deref() == Some("-") {
-                return Err(usage("decode needs --out FILE; use dump to print"));
-            }
+        "decode" if o.out.is_none() || o.out.as_deref() == Some("-") => {
+            return Err(usage("decode needs --out FILE; use dump to print"));
         }
-        "check" => {
-            if o.out.is_some() {
-                return Err(usage(
-                    "check writes no artifact; use --report FILE for a saved report",
-                ));
-            }
+        "check" if o.out.is_some() => {
+            return Err(usage(
+                "check writes no artifact; use --report FILE for a saved report",
+            ));
         }
         _ => {}
     }

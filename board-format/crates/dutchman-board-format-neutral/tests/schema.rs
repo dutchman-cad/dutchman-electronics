@@ -92,19 +92,16 @@ fn validate(root: &Value, schema: &Value, value: &Value, path: &str) -> Result<(
         }
     }
     match schema.get("type") {
-        Some(Value::String(name)) => {
-            if !type_matches(name, value) {
-                return Err(format!("{path}: expected {name}"));
-            }
+        Some(Value::String(name)) if !type_matches(name, value) => {
+            return Err(format!("{path}: expected {name}"));
         }
-        Some(Value::Array(names)) => {
+        Some(Value::Array(names))
             if !names
                 .iter()
                 .filter_map(Value::as_str)
-                .any(|name| type_matches(name, value))
-            {
-                return Err(format!("{path}: expected one of {names:?}"));
-            }
+                .any(|name| type_matches(name, value)) =>
+        {
+            return Err(format!("{path}: expected one of {names:?}"));
         }
         _ => {}
     }
