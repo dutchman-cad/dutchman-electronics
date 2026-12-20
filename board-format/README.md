@@ -14,13 +14,13 @@ other part of it. The code is Apache-2.0 ([LICENSE](LICENSE)).
 | `dutchman-board-core` | Notes and the stable code registry, validation findings, typed refusals, command reports, and resource budgets |
 | `dutchman-board-model` | The document: every object family, exact curves, units, the semantic validator, and semantic comparison |
 | `dutchman-board-format-neutral` | Bounded, strict decoding of canonical JSON (RFC 8785), its encoding, and the generated JSON Schema |
-| `dutchman-board-cli` | The `dutchman-board` command: `decode`, `dump`, `check`, and `schema` |
+| `dutchman-board-format-tscircuit` | Circuit JSON geometry writer with explicit encode loss notes |
+| `dutchman-board-cli` | The `dutchman-board` command: `decode`, `dump`, `check`, `schema`, and `write-tscircuit` |
 
 ## What this milestone covers, and what it does not
 
-It covers the neutral document only. No reader, writer, or format adapter is part of it:
-Altium, KiCad, Gerber, and the other readers keep their own crates until milestone 2 moves them
-over. Every example in [examples](examples/README.md) is hand-written for this format.
+We now include the milestone 2 [Circuit JSON writer](../docs/neutral-format/tscircuit-writer.md).
+Altium, KiCad, Gerber, and the other readers keep their own crates. Every example in [examples](examples/README.md) is hand-written for this format.
 
 Units are millimeters and degrees, Y up, counterclockwise. A curve stays the curve the source
 had: a circle stays a circle, an arc an arc, and a Bézier or spline keeps its control points,

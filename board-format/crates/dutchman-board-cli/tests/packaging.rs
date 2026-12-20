@@ -14,12 +14,13 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-const FORMAT_CRATES: [&str; 5] = [
+const FORMAT_CRATES: [&str; 6] = [
     "dutchman-board-format-kicad",
     "dutchman-board-core",
     "dutchman-board-model",
     "dutchman-board-format-neutral",
     "dutchman-board-cli",
+    "dutchman-board-format-tscircuit",
 ];
 
 /// The other crates of this repository, which the format crates must never depend on.
