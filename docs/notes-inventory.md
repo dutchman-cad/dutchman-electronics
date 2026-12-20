@@ -75,6 +75,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/odbpp/src/paste.rs:100` | ODB++: {unplaced} solder paste layer(s) have no file or lie between copper  layers (or the job has one copper layer) and are not read |
 | `crates/odbpp/src/silk.rs:265` | ODB++: {} silkscreen stroke(s) spell text ({}); they are kept as strokes, and  the text's font, height, and anchor are not read |
 | `crates/odbpp/src/stack.rs:176` | ODB++: {other} stack attribute(s) (dielectric constant, loss tangent, material,  copper weight) are not read |
+| `crates/kicad-pcb/src/reader.rs:1173` | dimension arrowhead wings and arrow directions were left out; the saved board does not specify the default wing angle |
+| `crates/kicad-pcb/src/reader.rs:1180` | radial/leader dimension automatic text connections and frames were left out; saved text positions were retained |
 
 ## Assumed values
 
@@ -188,6 +190,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/gerber/src/assemble.rs:475` | the job file's {} design rule entr(ies) (DesignRules: spacing and minimum line width) are not kept |
 | `crates/gerber/src/assemble.rs:485` | the job file marks the board {}; this is not kept |
 | `crates/gerber/src/assemble.rs:494` | the job file's stack-up gives {} for its materials; not kept |
+| `crates/gerber/src/layer.rs:1495` | attributes with no place in the board model were not used: {} |
+| `crates/kicad-pcb/src/reader.rs:1988` | footprint(s) marked out of the bill of materials, the position files, or the schematic (the marks are not retained) |
 
 ## Limits reached
 
@@ -441,3 +445,5 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/gerber/src/assemble.rs:531` | read although the job file does not name them: {} |
 | `crates/gerber/src/assemble.rs:904` | read the Gerber set: {} |
 | `crates/odbpp/src/mask.rs:343` | {NOTE} {} solder mask opening(s) are read as drawn ({top} top, {bottom} bottom) |
+| `crates/gerber/src/assemble.rs:908` | Via filling, capping, plugging, and covering are unavailable in the read Gerber layers and drills |
+| `crates/ipc2581/src/lib.rs:822` | Via protection values absent from the export remain unknown |
