@@ -64,6 +64,35 @@ describe tenting separately; we do not infer barrel filling from them.
 
 We check shorts and isolated named copper areas in our CC0 fab sets, including alternate drill exports, in `crates/gerber/tests/sets.rs` (`cc0_sets_pin_copper_connectivity`).
 
+## Neutral-model coverage
+
+We use the [coverage labels](coverage.md) for this compact inventory.
+The descriptions above give the supported cases and limits.
+
+| Neutral-model item | Coverage |
+|---|---|
+| Outline | read |
+| Cutouts | read |
+| Thickness | read |
+| Stack | read |
+| Track | read |
+| TrackArc | read |
+| Via | read |
+| Pad | read |
+| PolygonPad | read |
+| Region | read |
+| Pours | read |
+| Holes | read |
+| Slots | read |
+| Mask | read |
+| Paste | noted |
+| Silkscreen | read |
+| Courtyards | not in the format |
+| Components | read |
+| Nets | read |
+| Text | not in the format |
+| Dimensions | not in the format |
+
 ## Command and attribute inventory of our CC0 sets
 
 We audited every layer and drill file under

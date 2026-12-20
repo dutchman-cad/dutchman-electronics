@@ -72,6 +72,35 @@ hole and a stroked circle with a 2.8 mm hole, both with a 3.5 mm outer rim.
 Copper outside the outer board outline retains its existing behavior; we have no comparison
 with a reference STEP export for that case.
 
+## Neutral-model coverage
+
+We use the [coverage labels](coverage.md) for this compact inventory.
+The descriptions above give the supported cases and limits.
+
+| Neutral-model item | Coverage |
+|---|---|
+| Outline | read |
+| Cutouts | read |
+| Thickness | read |
+| Stack | read |
+| Track | read |
+| TrackArc | read |
+| Via | read |
+| Pad | read |
+| PolygonPad | read |
+| Region | read |
+| Pours | read |
+| Holes | read |
+| Slots | read |
+| Mask | read |
+| Paste | noted |
+| Silkscreen | read |
+| Courtyards | noted |
+| Components | read |
+| Nets | read |
+| Text | read |
+| Dimensions | noted |
+
 ## Token audit
 
 This lists every token at the top level of a board and directly inside a

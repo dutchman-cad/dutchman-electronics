@@ -76,7 +76,6 @@ stroke ratio are retained; absent ratio uses an unverified 8 percent approximati
 The nine anchors use the neutral model's text box, so glyph metrics, spin, and
 readability orientation have no measured Eagle accuracy bound.
 
-
 We draw explicit stop-layer 29/30 wires, circles, rectangles, and polygons on
 their saved face, exchanging faces for mirrored packages. Polygon edge widths
 are included; Boolean unions tessellate arcs within 0.001 mm. We use the equal
@@ -159,6 +158,35 @@ recognized placed pads/package under the command's default `--bodies standard`.
 Cloud bodies and binary boards remain unsupported. The [Fusion regressions](../../crates/eagle-brd/tests/fusion.rs) cover the saved CC0 exports; completing the plan does not establish every Fusion feature.
 
 The [CAM cross-check status](../eagle/crosscheck.md) says what the withdrawn comparison covered and what we know from reading the files. The unmeasured qualifications above still apply.
+
+## Neutral-model coverage
+
+We use the [coverage labels](coverage.md) for this compact inventory.
+The descriptions above give the supported cases and limits.
+
+| Neutral-model item | Coverage |
+|---|---|
+| Outline | read |
+| Cutouts | read |
+| Thickness | read |
+| Stack | read |
+| Track | read |
+| TrackArc | read |
+| Via | read |
+| Pad | read |
+| PolygonPad | read |
+| Region | read |
+| Pours | noted |
+| Holes | read |
+| Slots | noted |
+| Mask | read |
+| Paste | noted |
+| Silkscreen | read |
+| Courtyards | noted |
+| Components | read |
+| Nets | read |
+| Text | read |
+| Dimensions | noted |
 
 ## Design-rule evidence audit
 

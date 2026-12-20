@@ -1648,3 +1648,23 @@ fn copper_draws_and_drills_keep_explicit_net_names() {
         .iter()
         .any(|c| matches!(c, CopperItem::Via { net: Some(n), .. } if n == "GND" || n == "SIG")));
 }
+
+#[test]
+fn file_units_arrive_as_millimeters_and_ccw_degrees() {
+    // kicad-all-features/README.txt records R2 (135, -158), bottom, 90 degrees;
+    // its component layer writes .CRot -90 and millimeter fixed-point coordinates.
+    let board = read("kicad-all-features", "k10-all-features-job.gbrjob").board;
+    let part = board
+        .components
+        .iter()
+        .find(|c| c.designator == "R2")
+        .unwrap();
+    for (actual, expected) in [
+        (part.at.x, 135.0),
+        (part.at.y, -158.0),
+        (part.rotation_deg, 90.0),
+    ] {
+        assert!((actual - expected).abs() <= 0.001, "{actual} != {expected}");
+    }
+    assert_eq!(part.side, Side::Bottom);
+}
