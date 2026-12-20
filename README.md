@@ -72,6 +72,7 @@ The "neutral board model" is plain Rust types in `crates/board-model`: outline, 
 | `crates/kicad-pcb` | Reads KiCad `.kicad_pcb` into the board model. No Dutchman dependencies |
 | `crates/gerber` | Reads a Gerber X2 set (layers, job file, Excellon drills, and X3 component layers for the parts) into the board model. No Dutchman dependencies and no file access: the command gathers the folder or archive |
 | `crates/dutchman-electronics` | The `dutchman-electronics` command; gathers the formats |
+| `board-format/` | The neutral PCB design format (specification: [docs/neutral-format](docs/neutral-format/README.md)): model, validator, canonical JSON with a generated schema, and the `dutchman-board` command. It depends on none of the crates above |
 
 Each further format is one new crate that fills the same model.
 

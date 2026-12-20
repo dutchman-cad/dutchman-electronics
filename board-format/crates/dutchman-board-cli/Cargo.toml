@@ -1,0 +1,23 @@
+[package]
+name = "dutchman-board-cli"
+description = "The dutchman-board command: decode, dump, and check neutral PCB documents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "dutchman-board"
+path = "src/main.rs"
+
+[dependencies]
+dutchman-board-core = { path = "../dutchman-board-core" }
+dutchman-board-model = { path = "../dutchman-board-model" }
+dutchman-board-format-neutral = { path = "../dutchman-board-format-neutral" }
+# Prints the one JSON report object; MIT or Apache-2.0.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[lints]
+workspace = true
