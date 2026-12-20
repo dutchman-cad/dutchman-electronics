@@ -75,3 +75,9 @@ Decided by the owner on 2026-12-17:
 - Scope and order: the design-format scope and the milestone order in [the plan](plan.md) are approved as written. We start milestone 1.
 - License: Apache-2.0 for new code and specification text, the same as the repository.
 - Name: no new repository and no public name yet. The format lives in this repository as crates named `dutchman-board-*`; it gets its public name when we first publish it outside the repository.
+
+Decided by the owner on 2026-12-20:
+
+- Order: the first conversion a user can run is an Altium board read into the neutral document and written out as a KiCad board and as a tscircuit board, end to end. Milestone 1 stays its base; the KiCad writer moves forward and a tscircuit writer is added. Other reader adapters and outputs follow. [The plan](plan.md) records the new order.
+- Fusion Electronics: added as a reader through `eagle-brd`, since it saves the Eagle XML board format; [the plan](plan.md#fusion-electronics-reader) lists what it still needs.
+- Name: "PCB-NF" is proposed and not yet adopted; nothing is renamed.
