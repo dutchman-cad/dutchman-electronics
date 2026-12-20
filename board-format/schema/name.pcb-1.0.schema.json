@@ -1,0 +1,5211 @@
+{
+  "$defs": {
+    "Anchor": {
+      "description": "The anchor of text within its box.",
+      "enum": [
+        "top_left",
+        "top_center",
+        "top_right",
+        "middle_left",
+        "center",
+        "middle_right",
+        "bottom_left",
+        "bottom_center",
+        "bottom_right"
+      ],
+      "type": "string"
+    },
+    "Appearance": {
+      "additionalProperties": false,
+      "description": "Appearance of the board, separate from stack materials. Each part is absent when the source\ndoes not say.",
+      "properties": {
+        "board_edge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The color of the board edge (the substrate)."
+        },
+        "silkscreen": {
+          "additionalProperties": false,
+          "default": {},
+          "description": "Silkscreen color by side.",
+          "properties": {
+            "bottom": {
+              "$ref": "#/$defs/Color"
+            },
+            "internal": {
+              "$ref": "#/$defs/Color"
+            },
+            "none": {
+              "$ref": "#/$defs/Color"
+            },
+            "top": {
+              "$ref": "#/$defs/Color"
+            }
+          },
+          "type": "object"
+        },
+        "solder_mask": {
+          "additionalProperties": false,
+          "default": {},
+          "description": "Solder mask color by side (`top`, `bottom`).",
+          "properties": {
+            "bottom": {
+              "$ref": "#/$defs/Color"
+            },
+            "internal": {
+              "$ref": "#/$defs/Color"
+            },
+            "none": {
+              "$ref": "#/$defs/Color"
+            },
+            "top": {
+              "$ref": "#/$defs/Color"
+            }
+          },
+          "type": "object"
+        },
+        "surface_finish": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Backdrill": {
+      "additionalProperties": false,
+      "description": "A back-drill of an original bore.",
+      "properties": {
+        "bore": {
+          "description": "The drill ID of the original bore.",
+          "type": "string"
+        },
+        "entry_side": {
+          "$ref": "#/$defs/Side"
+        },
+        "max_stub": {
+          "description": "The remaining stub the design allows, millimeters.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "stop": {
+          "$ref": "#/$defs/BackdrillStop"
+        },
+        "tool_diameter": {
+          "description": "Tool diameter, millimeters.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "bore",
+        "entry_side",
+        "tool_diameter",
+        "stop"
+      ],
+      "type": "object"
+    },
+    "BackdrillStop": {
+      "description": "What a back-drill stops at.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "layer": {
+              "type": "string"
+            },
+            "type": {
+              "const": "layer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "layer"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "depth": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "depth",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "depth"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Barcode": {
+      "additionalProperties": false,
+      "description": "A barcode: symbology and content, with optional rendered geometry.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "content": {
+          "type": "string"
+        },
+        "layer": {
+          "type": "string"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "options": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "position": {
+          "$ref": "#/$defs/Point"
+        },
+        "rendered": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Region"
+          },
+          "type": "array"
+        },
+        "rotation": {
+          "default": 0,
+          "description": "Degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Point"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Overall width and height, millimeters."
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "symbology": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer",
+        "symbology",
+        "content",
+        "position"
+      ],
+      "type": "object"
+    },
+    "Board": {
+      "additionalProperties": false,
+      "description": "One board. Every collection is an ID-keyed map.",
+      "properties": {
+        "appearance": {
+          "$ref": "#/$defs/Appearance",
+          "default": {
+            "silkscreen": {},
+            "solder_mask": {}
+          }
+        },
+        "barcodes": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Barcode"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "bodies": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Body"
+          },
+          "default": {},
+          "description": "Free 3D bodies in the board frame.",
+          "type": "object"
+        },
+        "boundary": {
+          "default": [],
+          "description": "The board boundary: material regions with cutouts, independent of outline artwork.",
+          "items": {
+            "$ref": "#/$defs/Region"
+          },
+          "type": "array"
+        },
+        "components": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Component"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "copper_regions": {
+          "additionalProperties": {
+            "$ref": "#/$defs/CopperRegion"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "dimensions": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "drills": {
+          "default": [],
+          "description": "Stand-alone drill operations (not owned by a pad or via). A stand-alone drill's `offset`\nis its position in the board frame, millimeters.",
+          "items": {
+            "$ref": "#/$defs/Drill"
+          },
+          "type": "array"
+        },
+        "footprints": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Footprint"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "frame": {
+          "$ref": "#/$defs/BoardFrame",
+          "default": {
+            "origin": {
+              "x": 0,
+              "y": 0
+            }
+          }
+        },
+        "frames": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Frame"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "graphics": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Graphic"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "groups": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Group"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "keepouts": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Keepout"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "layers": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Layer"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "netclasses": {
+          "additionalProperties": {
+            "$ref": "#/$defs/NetClass"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "nets": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Net"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "routes": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Route"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "rules": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Rule"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "stackup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Stackup"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tables": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Table"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "texts": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "variants": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Variant"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "vias": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Via"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "zones": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Zone"
+          },
+          "default": {},
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "BoardFrame": {
+      "additionalProperties": false,
+      "description": "The board's frame: its origin and the transform from the source frame.",
+      "properties": {
+        "origin": {
+          "$ref": "#/$defs/Point",
+          "default": {
+            "x": 0,
+            "y": 0
+          },
+          "description": "Board origin in the source frame, millimeters. We never recenter by bounds."
+        },
+        "source_transform": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Transform3"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The source-to-board transform, when the source frame differs."
+        }
+      },
+      "type": "object"
+    },
+    "Body": {
+      "additionalProperties": false,
+      "properties": {
+        "appearance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shape": {
+          "$ref": "#/$defs/BodyShape"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "visible": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "shape"
+      ],
+      "type": "object"
+    },
+    "BodyMode": {
+      "description": "Whether a component's 3D body is shown.",
+      "oneOf": [
+        {
+          "const": "shown",
+          "description": "The instances are listed.",
+          "type": "string"
+        },
+        {
+          "const": "hidden",
+          "description": "The source deliberately shows no body; a writer must not substitute one.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "No model is known. An empty instance list alone does not say which.",
+          "type": "string"
+        }
+      ]
+    },
+    "BodyShape": {
+      "description": "A free-standing 3D body in the board frame, with no invented component owner.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A model file placed in the board frame.",
+          "properties": {
+            "appearance": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Color"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "resource": {
+              "description": "Resource ID of the model file. A STEP file is a resource, not the electrical design.",
+              "type": "string"
+            },
+            "transform": {
+              "$ref": "#/$defs/Transform3",
+              "description": "Model-local to parent transform, applied first."
+            },
+            "type": {
+              "const": "model",
+              "type": "string"
+            },
+            "unit_scale": {
+              "description": "Unit of the model file's lengths in millimeters per unit (for example 25.4 for inches).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "visible": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "resource",
+            "transform"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An analytic sphere.",
+          "properties": {
+            "center": {
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "radius": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "sphere",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "center",
+            "radius"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An analytic extrusion of an exact profile along +Z from `z`.",
+          "properties": {
+            "height": {
+              "format": "double",
+              "type": "number"
+            },
+            "profile": {
+              "$ref": "#/$defs/Region"
+            },
+            "type": {
+              "const": "extrusion",
+              "type": "string"
+            },
+            "z": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "profile",
+            "z",
+            "height"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A mesh resource; it keeps its mesh character.",
+          "properties": {
+            "resource": {
+              "type": "string"
+            },
+            "type": {
+              "const": "mesh",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "resource"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Cap": {
+      "enum": [
+        "round",
+        "flat",
+        "square"
+      ],
+      "type": "string"
+    },
+    "Cell": {
+      "additionalProperties": false,
+      "description": "One cell of a table.",
+      "properties": {
+        "col_span": {
+          "default": 1,
+          "description": "Columns this cell spans; at least 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "row_span": {
+          "default": 1,
+          "description": "Rows this cell spans; at least 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "Color": {
+      "additionalProperties": false,
+      "description": "A color as the source states it and as RGBA. Each part is absent when the source does not say.",
+      "properties": {
+        "rgba": {
+          "description": "Resolved red, green, blue, alpha, each in `[0, 1]`.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "source": {
+          "description": "The source's own description, such as a named color.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Component": {
+      "additionalProperties": false,
+      "description": "A component occurrence.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "body_mode": {
+          "$ref": "#/$defs/BodyMode"
+        },
+        "designator": {
+          "description": "The reference designator: a human label, never identity.",
+          "type": "string"
+        },
+        "fitted": {
+          "description": "Whether the part is fitted. Absent means unknown.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "footprint": {
+          "description": "Footprint definition ID.",
+          "type": "string"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "models": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ModelInstance"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pad_nets": {
+          "additionalProperties": {
+            "$ref": "#/$defs/NetRef"
+          },
+          "default": {},
+          "description": "Net of each pad, by footprint pad ID. A missing pad is unknown.",
+          "type": "object"
+        },
+        "placement": {
+          "$ref": "#/$defs/Placement"
+        },
+        "properties": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "schematic": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SchematicIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "footprint",
+        "designator",
+        "placement",
+        "body_mode"
+      ],
+      "type": "object"
+    },
+    "Constraint": {
+      "description": "A typed constraint. Lengths are millimeters.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "min": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "clearance",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "min"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "max": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "min": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "preferred": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "track_width",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "diameter": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "drill": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "via",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "gap": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "max_length": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "max_skew": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "differential_pair",
+              "type": "string"
+            },
+            "width": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "max": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "min": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "length",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A rule expression retained as named source data without executable neutral semantics.",
+          "properties": {
+            "expression": {
+              "type": "string"
+            },
+            "language": {
+              "type": "string"
+            },
+            "type": {
+              "const": "opaque",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "language",
+            "expression"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "CopperRegion": {
+      "additionalProperties": false,
+      "description": "A plain copper shape (a solid fill or polygon on a copper layer). It is not a pour: it\nhas no fill rules, engine, or validity, and must not be turned into one.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "layer": {
+          "type": "string"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "net": {
+          "$ref": "#/$defs/NetRef",
+          "default": {
+            "state": "unknown"
+          }
+        },
+        "regions": {
+          "items": {
+            "$ref": "#/$defs/Region"
+          },
+          "type": "array"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "layer",
+        "regions"
+      ],
+      "type": "object"
+    },
+    "CopperType": {
+      "description": "What a copper layer carries.",
+      "enum": [
+        "signal",
+        "plane",
+        "mixed"
+      ],
+      "type": "string"
+    },
+    "Corner": {
+      "description": "A corner of a rectangle, viewed from above in the pad's local frame.",
+      "enum": [
+        "top_left",
+        "top_right",
+        "bottom_right",
+        "bottom_left"
+      ],
+      "type": "string"
+    },
+    "Curve": {
+      "description": "A curve with its exact mathematical carrier.\n\nEvery curve has a parameter domain. Lines, arcs, ellipses, and Béziers use `t` in `[0, 1]`\nfrom start to end. A circle or ellipse uses `t` in `[0, 1]` for one full turn from its\nlocal +X axis. A spline uses its knot domain `[knots[degree], knots[n]]`.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A straight segment.",
+          "properties": {
+            "end": {
+              "$ref": "#/$defs/Point"
+            },
+            "start": {
+              "$ref": "#/$defs/Point"
+            },
+            "type": {
+              "const": "line",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "start",
+            "end"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A full circle. Equal endpoints alone never imply one: a full circle is explicit.",
+          "properties": {
+            "center": {
+              "$ref": "#/$defs/Point"
+            },
+            "radius": {
+              "description": "Radius in millimeters; positive.",
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "circle",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "center",
+            "radius"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A circular arc. `sweep` is signed, nonzero, within [-360, 360] degrees.",
+          "properties": {
+            "center": {
+              "$ref": "#/$defs/Point"
+            },
+            "radius": {
+              "format": "double",
+              "type": "number"
+            },
+            "start_angle": {
+              "description": "Degrees counterclockwise from +X.",
+              "format": "double",
+              "type": "number"
+            },
+            "sweep": {
+              "description": "Degrees; positive is counterclockwise.",
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "arc",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "center",
+            "radius",
+            "start_angle",
+            "sweep"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A full ellipse. `rotation` turns the x semi-axis counterclockwise, in degrees.",
+          "properties": {
+            "center": {
+              "$ref": "#/$defs/Point"
+            },
+            "rotation": {
+              "format": "double",
+              "type": "number"
+            },
+            "rx": {
+              "format": "double",
+              "type": "number"
+            },
+            "ry": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "ellipse",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "center",
+            "rx",
+            "ry"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An elliptical arc, parameterized by the ellipse parameter angle in degrees.",
+          "properties": {
+            "center": {
+              "$ref": "#/$defs/Point"
+            },
+            "rotation": {
+              "format": "double",
+              "type": "number"
+            },
+            "rx": {
+              "format": "double",
+              "type": "number"
+            },
+            "ry": {
+              "format": "double",
+              "type": "number"
+            },
+            "start_angle": {
+              "format": "double",
+              "type": "number"
+            },
+            "sweep": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "elliptical_arc",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "center",
+            "rx",
+            "ry",
+            "start_angle",
+            "sweep"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "p0": {
+              "$ref": "#/$defs/Point"
+            },
+            "p1": {
+              "$ref": "#/$defs/Point"
+            },
+            "p2": {
+              "$ref": "#/$defs/Point"
+            },
+            "type": {
+              "const": "quadratic_bezier",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "p0",
+            "p1",
+            "p2"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "p0": {
+              "$ref": "#/$defs/Point"
+            },
+            "p1": {
+              "$ref": "#/$defs/Point"
+            },
+            "p2": {
+              "$ref": "#/$defs/Point"
+            },
+            "p3": {
+              "$ref": "#/$defs/Point"
+            },
+            "type": {
+              "const": "cubic_bezier",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "p0",
+            "p1",
+            "p2",
+            "p3"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A (rational) B-spline. `weights` are absent for a non-rational spline. The knot vector\nhas `control_points.len() + degree + 1` nondecreasing entries. `interval` is the\nparameter interval used; absent means the whole knot domain.",
+          "properties": {
+            "control_points": {
+              "items": {
+                "$ref": "#/$defs/Point"
+              },
+              "type": "array"
+            },
+            "degree": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "interval": {
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "knots": {
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "spline",
+              "type": "string"
+            },
+            "weights": {
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "degree",
+            "control_points",
+            "knots"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "CurveUse": {
+      "additionalProperties": false,
+      "description": "One use of a curve within a path: direction and trimmed parameter interval.",
+      "properties": {
+        "curve": {
+          "$ref": "#/$defs/Curve"
+        },
+        "interval": {
+          "description": "Trimmed parameter interval `[t0, t1]` with `t0 < t1`, within the curve domain. Absent\nmeans the whole curve (for a spline, its whole knot domain).",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "reversed": {
+          "description": "Traverse from the end of the interval to its start.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "curve"
+      ],
+      "type": "object"
+    },
+    "CustomOperation": {
+      "additionalProperties": false,
+      "description": "One step of a custom shape.",
+      "properties": {
+        "op": {
+          "$ref": "#/$defs/ShapeOp"
+        },
+        "region": {
+          "$ref": "#/$defs/Region"
+        }
+      },
+      "required": [
+        "op",
+        "region"
+      ],
+      "type": "object"
+    },
+    "Dimension": {
+      "additionalProperties": false,
+      "description": "A dimension with its measured references and display.",
+      "properties": {
+        "arrow_style": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "dimension_type": {
+          "$ref": "#/$defs/DimensionType"
+        },
+        "layer": {
+          "type": "string"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "precision": {
+          "description": "Digits after the decimal point.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "references": {
+          "items": {
+            "$ref": "#/$defs/DimensionTarget"
+          },
+          "type": "array"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text_override": {
+          "description": "A displayed text that replaces the measured value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tolerance": {
+          "description": "Tolerance in the display unit.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "units": {
+          "description": "Display unit, such as `mm`, `mil`, or `deg`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer",
+        "dimension_type",
+        "references",
+        "units",
+        "precision"
+      ],
+      "type": "object"
+    },
+    "DimensionTarget": {
+      "description": "What a dimension measures.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "point": {
+              "$ref": "#/$defs/Point"
+            },
+            "type": {
+              "const": "point",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "point"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "object": {
+              "$ref": "#/$defs/ObjectRef"
+            },
+            "type": {
+              "const": "object",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "object"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DimensionType": {
+      "enum": [
+        "linear",
+        "aligned",
+        "radial",
+        "diameter",
+        "angular",
+        "leader"
+      ],
+      "type": "string"
+    },
+    "Disposition": {
+      "description": "What happened to the content a note names.",
+      "enum": [
+        "preserved",
+        "retained_opaque",
+        "approximated",
+        "substituted",
+        "unresolved",
+        "dropped"
+      ],
+      "type": "string"
+    },
+    "Drill": {
+      "additionalProperties": false,
+      "description": "A drill operation: a pad's or via's hole, or a stand-alone hole.",
+      "properties": {
+        "backdrill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Backdrill"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "description": "Unique among all drill operations of the board.",
+          "type": "string"
+        },
+        "offset": {
+          "$ref": "#/$defs/Point",
+          "default": {
+            "x": 0,
+            "y": 0
+          },
+          "description": "Offset from the pad or via center, millimeters."
+        },
+        "plating": {
+          "$ref": "#/$defs/Plating",
+          "default": "unknown"
+        },
+        "plating_thickness": {
+          "description": "Plating thickness, millimeters.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "profile": {
+          "$ref": "#/$defs/DrillProfile"
+        },
+        "size_meaning": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SizeMeaning"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the diameter is the finished hole or the tool, when known."
+        },
+        "span": {
+          "$ref": "#/$defs/DrillSpan"
+        }
+      },
+      "required": [
+        "id",
+        "profile",
+        "span"
+      ],
+      "type": "object"
+    },
+    "DrillProfile": {
+      "description": "The cross-section of a drill operation, millimeters.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "diameter": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "round",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "diameter"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A slot with `width` across and `length` overall, rotated by `rotation` degrees.",
+          "properties": {
+            "length": {
+              "format": "double",
+              "type": "number"
+            },
+            "rotation": {
+              "default": 0,
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "slot",
+              "type": "string"
+            },
+            "width": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "width",
+            "length"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "rotation": {
+              "default": 0,
+              "format": "double",
+              "type": "number"
+            },
+            "size": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "square",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "size"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An exact custom profile.",
+          "properties": {
+            "region": {
+              "$ref": "#/$defs/Region"
+            },
+            "type": {
+              "const": "custom",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "region"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DrillSpan": {
+      "description": "The span of a drill, by explicit layer references. A partial span of unknown extent stays\n`unknown`; it is never turned into a through hole.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "through",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "From `start` layer to `end` layer: blind or buried.",
+          "properties": {
+            "end": {
+              "type": "string"
+            },
+            "start": {
+              "type": "string"
+            },
+            "type": {
+              "const": "layers",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "start",
+            "end"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A physical depth in millimeters from the `start` layer.",
+          "properties": {
+            "depth": {
+              "format": "double",
+              "type": "number"
+            },
+            "start": {
+              "type": "string"
+            },
+            "type": {
+              "const": "depth",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "start",
+            "depth"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "EditValidity": {
+      "description": "Whether retained native data stays valid.",
+      "oneOf": [
+        {
+          "enum": [
+            "unknown"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "valid_while_unchanged",
+          "description": "Valid only while the linked objects are unchanged.",
+          "type": "string"
+        },
+        {
+          "const": "not_reusable",
+          "description": "Never safe to write back into a changed file.",
+          "type": "string"
+        }
+      ]
+    },
+    "Extension": {
+      "additionalProperties": false,
+      "description": "A namespaced extension. It must not override core semantics.",
+      "properties": {
+        "required": {
+          "description": "Whether the document cannot be interpreted without understanding it.",
+          "type": "boolean"
+        },
+        "value": true,
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "required",
+        "value"
+      ],
+      "type": "object"
+    },
+    "FillRule": {
+      "description": "How a self-intersecting contour is filled.",
+      "enum": [
+        "even_odd",
+        "non_zero"
+      ],
+      "type": "string"
+    },
+    "FillStyle": {
+      "enum": [
+        "solid",
+        "hatched",
+        "outline"
+      ],
+      "type": "string"
+    },
+    "FillValidity": {
+      "description": "Whether a saved fill matches the zone intent.",
+      "enum": [
+        "current",
+        "stale",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "FilledResult": {
+      "additionalProperties": false,
+      "description": "A saved fill result. It never replaces the zone intent; refilling changes it and is reported.",
+      "properties": {
+        "engine": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "engine_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "input_digest": {
+          "description": "SHA-256 of the fill input, lowercase hexadecimal, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "regions": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/Region"
+            },
+            "type": "array"
+          },
+          "default": {},
+          "description": "Exact filled regions by layer ID.",
+          "type": "object"
+        },
+        "validity": {
+          "$ref": "#/$defs/FillValidity"
+        }
+      },
+      "required": [
+        "validity"
+      ],
+      "type": "object"
+    },
+    "FontRef": {
+      "description": "A named stroke font or an embedded TrueType resource.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "namespace": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "stroke",
+              "type": "string"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A TrueType font in `resources`. A missing font stays unresolved; it is never replaced\nby a similar-looking one in the document.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "resource": {
+              "description": "Resource ID; absent when the named font is not available.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "true_type",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "name"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Footprint": {
+      "additionalProperties": false,
+      "description": "A footprint definition. All geometry is local: origin at (0, 0), +X reference direction.",
+      "properties": {
+        "anchors": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FootprintAnchor"
+          },
+          "type": "array"
+        },
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "graphics": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Graphic"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pads": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Pad"
+          },
+          "type": "object"
+        },
+        "rule_areas": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Keepout"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "texts": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "default": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "pads"
+      ],
+      "type": "object"
+    },
+    "FootprintAnchor": {
+      "additionalProperties": false,
+      "description": "An anchor point of a footprint.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "position": {
+          "$ref": "#/$defs/Point"
+        }
+      },
+      "required": [
+        "name",
+        "position"
+      ],
+      "type": "object"
+    },
+    "Frame": {
+      "additionalProperties": false,
+      "description": "A rectangular frame or box.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "border": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Stroke"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "layer": {
+          "type": "string"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "max": {
+          "$ref": "#/$defs/Point"
+        },
+        "min": {
+          "$ref": "#/$defs/Point"
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "padding": {
+          "description": "Inner padding, millimeters.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "layer",
+        "min",
+        "max"
+      ],
+      "type": "object"
+    },
+    "Graphic": {
+      "additionalProperties": false,
+      "description": "A line, curve, or area on a documentation or artwork layer.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "filled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "geometry": {
+          "$ref": "#/$defs/GraphicGeometry"
+        },
+        "layer": {
+          "type": "string"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ObjectRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stroke": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Stroke"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "layer",
+        "geometry"
+      ],
+      "type": "object"
+    },
+    "GraphicGeometry": {
+      "description": "The geometry of a graphic.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "An open or closed line or curve.",
+          "properties": {
+            "path": {
+              "items": {
+                "$ref": "#/$defs/CurveUse"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "path",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An area.",
+          "properties": {
+            "region": {
+              "$ref": "#/$defs/Region"
+            },
+            "type": {
+              "const": "area",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "region"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Group": {
+      "additionalProperties": false,
+      "description": "A group of objects. Groups nest without cycles and keep their own name and lock.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "members": {
+          "description": "Members, a sorted unique set.",
+          "items": {
+            "$ref": "#/$defs/ObjectRef"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "members"
+      ],
+      "type": "object"
+    },
+    "Hatch": {
+      "additionalProperties": false,
+      "properties": {
+        "angle": {
+          "description": "Degrees.",
+          "format": "double",
+          "type": "number"
+        },
+        "pitch": {
+          "description": "Pitch, millimeters.",
+          "format": "double",
+          "type": "number"
+        },
+        "width": {
+          "description": "Line width, millimeters.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "pitch",
+        "angle",
+        "width"
+      ],
+      "type": "object"
+    },
+    "Inheritance": {
+      "description": "Where an inherited value comes from.",
+      "enum": [
+        "instance",
+        "footprint",
+        "board_rule"
+      ],
+      "type": "string"
+    },
+    "IslandRemoval": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "min_area": {
+          "description": "Smallest island area kept, square millimeters.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "Join": {
+      "enum": [
+        "round",
+        "miter",
+        "bevel"
+      ],
+      "type": "string"
+    },
+    "Keepout": {
+      "additionalProperties": false,
+      "description": "A spatial rule area. It holds no copper.",
+      "properties": {
+        "affects": {
+          "description": "Affected object classes, a sorted unique set.",
+          "items": {
+            "$ref": "#/$defs/ObjectClass"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "layers": {
+          "default": [],
+          "description": "Layer scope, a sorted unique set. Empty means every layer.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "regions": {
+          "items": {
+            "$ref": "#/$defs/Region"
+          },
+          "type": "array"
+        },
+        "restriction": {
+          "$ref": "#/$defs/Restriction"
+        },
+        "rule_overrides": {
+          "default": [],
+          "description": "Rules (by ID) that apply inside the area in place of the board rules.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "regions",
+        "affects",
+        "restriction"
+      ],
+      "type": "object"
+    },
+    "Layer": {
+      "additionalProperties": false,
+      "description": "A layer. Logical order is distinct from physical stack order.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "copper_type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CopperType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/LayerKind"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "mapping_origin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MappingOrigin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "paired_layer": {
+          "description": "The layer this one is paired with (a through-via partner, a mask for a copper layer).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "polarity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Polarity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "roles": {
+          "default": [],
+          "description": "Purpose roles, a sorted unique set.",
+          "items": {
+            "$ref": "#/$defs/LayerRole"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "side": {
+          "$ref": "#/$defs/Side"
+        },
+        "source_id": {
+          "description": "The layer's name or numeric identity in its source.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "side"
+      ],
+      "type": "object"
+    },
+    "LayerKind": {
+      "description": "The physical or documentary kind of a layer.",
+      "oneOf": [
+        {
+          "enum": [
+            "copper",
+            "dielectric",
+            "solder_mask",
+            "paste",
+            "silkscreen",
+            "fabrication",
+            "courtyard",
+            "outline",
+            "mechanical"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "unclassified",
+          "description": "The role is unresolved; the source identity and geometry are kept (note `layer.unmapped`).",
+          "type": "string"
+        }
+      ]
+    },
+    "LayerRole": {
+      "description": "A purpose of a layer, independent of its display name.",
+      "oneOf": [
+        {
+          "enum": [
+            "assembly",
+            "dimensions",
+            "adhesive",
+            "stiffener",
+            "bend",
+            "route"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A user-defined purpose.",
+          "properties": {
+            "user": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "user"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "LayerShape": {
+      "description": "A shape on one layer of a padstack, with its local offset and rotation.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Copper (or mask or paste opening) of this shape.",
+          "properties": {
+            "offset": {
+              "$ref": "#/$defs/Point",
+              "default": {
+                "x": 0,
+                "y": 0
+              },
+              "description": "Offset of the shape from the pad center, millimeters."
+            },
+            "rotation": {
+              "default": 0,
+              "description": "Degrees, counterclockwise.",
+              "format": "double",
+              "type": "number"
+            },
+            "shape": {
+              "$ref": "#/$defs/Shape"
+            },
+            "state": {
+              "const": "shape",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "shape"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The padstack deliberately has nothing on this layer.",
+          "properties": {
+            "state": {
+              "const": "no_copper",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "LayerSpan": {
+      "additionalProperties": false,
+      "description": "A connected span between two layers.",
+      "properties": {
+        "end": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "MappingOrigin": {
+      "description": "Where a layer's kind and role came from.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "The source states the semantics itself.",
+          "properties": {
+            "origin": {
+              "const": "source",
+              "type": "string"
+            }
+          },
+          "required": [
+            "origin"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An explicit user mapping.",
+          "properties": {
+            "origin": {
+              "const": "user",
+              "type": "string"
+            }
+          },
+          "required": [
+            "origin"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "No mapping; the layer is unclassified.",
+          "properties": {
+            "origin": {
+              "const": "unmapped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "origin"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Margin": {
+      "additionalProperties": false,
+      "description": "A mask or paste margin on one layer. A missing margin is unknown, not zero.",
+      "properties": {
+        "absolute": {
+          "description": "Absolute margin in millimeters (positive grows the opening).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "inherited_from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Inheritance"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the value is inherited from, when it is."
+        },
+        "order": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MarginOrder"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ratio": {
+          "description": "Ratio margin as a fraction of the pad size.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "MarginOrder": {
+      "description": "The order in which absolute and ratio paste margins apply.",
+      "oneOf": [
+        {
+          "enum": [
+            "absolute_then_ratio",
+            "ratio_then_absolute"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "unresolved",
+          "description": "The source does not define the order.",
+          "type": "string"
+        }
+      ]
+    },
+    "ModelInstance": {
+      "additionalProperties": false,
+      "description": "A 3D model placed on a component or the board.",
+      "properties": {
+        "appearance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resource": {
+          "description": "Resource ID of the model file. A STEP file is a resource, not the electrical design.",
+          "type": "string"
+        },
+        "transform": {
+          "$ref": "#/$defs/Transform3",
+          "description": "Model-local to parent transform, applied first."
+        },
+        "unit_scale": {
+          "description": "Unit of the model file's lengths in millimeters per unit (for example 25.4 for inches).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "visible": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "resource",
+        "transform"
+      ],
+      "type": "object"
+    },
+    "NativeChecksum": {
+      "additionalProperties": false,
+      "description": "A checksum in the source's own algorithm.",
+      "properties": {
+        "algorithm": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "algorithm",
+        "value"
+      ],
+      "type": "object"
+    },
+    "Net": {
+      "additionalProperties": false,
+      "description": "A net. Pad and via nets are first-class; they are not inferred from touching copper.",
+      "properties": {
+        "aliases": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "classes": {
+          "default": [],
+          "description": "Netclass IDs, a sorted unique set.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "net_name": {
+          "description": "The net's name; names may change and are not identity.",
+          "type": "string"
+        },
+        "pins": {
+          "default": [],
+          "description": "Pin membership, a sorted unique set.",
+          "items": {
+            "$ref": "#/$defs/PinRef"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ties": {
+          "default": [],
+          "description": "Nets this net is tied to (net ties), a sorted unique set of net IDs.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "net_name"
+      ],
+      "type": "object"
+    },
+    "NetClass": {
+      "additionalProperties": false,
+      "description": "A netclass: defaults for its member nets. Millimeters.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "clearance": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "diff_pair_gap": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "diff_pair_width": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "track_width": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "via_diameter": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "via_drill": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "NetRef": {
+      "description": "Where a pad, via, or track connects. Unconnected and unknown are distinct, and a connection\nis never inferred from touching copper.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Connected to the net with this ID.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "state": {
+              "const": "net",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Deliberately connected to no net.",
+          "properties": {
+            "state": {
+              "const": "unconnected",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The source does not say.",
+          "properties": {
+            "state": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Note": {
+      "additionalProperties": false,
+      "description": "One accounted-for fact about a transfer. The `code` identifies the fact; the `message` is\nEnglish for people and is never compared.",
+      "properties": {
+        "code": {
+          "description": "Stable registered code, such as `layer.unmapped`.",
+          "type": "string"
+        },
+        "count": {
+          "description": "Exact number of occurrences, which may exceed `objects.len()`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "disposition": {
+          "$ref": "#/$defs/Disposition"
+        },
+        "error_bound": {
+          "description": "For an approximation: the measured or proven error bound, in the unit of the field.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "field_paths": {
+          "default": [],
+          "description": "JSON-pointer field paths the note is about.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "message": {
+          "type": "string"
+        },
+        "method": {
+          "description": "For an approximation: the method used.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "objects": {
+          "default": [],
+          "description": "Object IDs (or source locations) the note is about. A bounded list of examples.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "omitted_examples": {
+          "description": "Occurrences whose object IDs were left out of `objects` to bound the list.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "requested_tolerance": {
+          "description": "For an approximation: the tolerance that was requested, in the unit of the field.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "source_format": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_release": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stage": {
+          "$ref": "#/$defs/Stage"
+        },
+        "target_format": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_release": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "severity",
+        "stage",
+        "count",
+        "message",
+        "disposition"
+      ],
+      "type": "object"
+    },
+    "ObjectClass": {
+      "description": "A class of object a keepout or rule can affect.",
+      "enum": [
+        "track",
+        "via",
+        "pad",
+        "pour",
+        "component"
+      ],
+      "type": "string"
+    },
+    "ObjectKind": {
+      "description": "The kind of object an [`ObjectRef`] names.",
+      "enum": [
+        "component",
+        "footprint",
+        "route",
+        "via",
+        "zone",
+        "copper_region",
+        "keepout",
+        "text",
+        "graphic",
+        "frame",
+        "table",
+        "barcode",
+        "dimension",
+        "net",
+        "group",
+        "drill",
+        "body"
+      ],
+      "type": "string"
+    },
+    "ObjectRef": {
+      "additionalProperties": false,
+      "description": "A reference to a board object by kind and ID, within the same board.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ObjectKind"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "Pad": {
+      "additionalProperties": false,
+      "description": "A pad of a footprint, in the footprint's local frame. Its net belongs to the component\nthat places the footprint.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "drills": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Drill"
+          },
+          "type": "array"
+        },
+        "function": {
+          "description": "Pin function, when the source states it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "number": {
+          "description": "The pad number or pin name that the schematic and nets use.",
+          "type": "string"
+        },
+        "padstack": {
+          "$ref": "#/$defs/Padstack"
+        },
+        "position": {
+          "$ref": "#/$defs/Point",
+          "description": "Local position, millimeters, and rotation in degrees."
+        },
+        "rotation": {
+          "default": 0,
+          "format": "double",
+          "type": "number"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "number",
+        "position",
+        "padstack"
+      ],
+      "type": "object"
+    },
+    "Padstack": {
+      "additionalProperties": false,
+      "description": "A per-layer description of a pad or via. A layer missing from `layers` is unknown, not\nautomatically the top shape. Paste-only and mask-only pads are legal.",
+      "properties": {
+        "clearance": {
+          "description": "Clearance override in millimeters.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "layers": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LayerShape"
+          },
+          "default": {},
+          "description": "Shape or no-copper state by layer ID.",
+          "type": "object"
+        },
+        "margins": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Margin"
+          },
+          "default": {},
+          "description": "Mask and paste margins by mask or paste layer ID.",
+          "type": "object"
+        },
+        "tenting": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "default": {},
+          "description": "Whether the mask covers the pad, by mask layer ID. A drawn opening in `layers` is\ndistinct from a computed expansion.",
+          "type": "object"
+        },
+        "thermal": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Thermal"
+          },
+          "default": {},
+          "description": "Thermal connection by copper layer ID.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "PinRef": {
+      "additionalProperties": false,
+      "description": "A pad of a component, named by component and pad ID.",
+      "properties": {
+        "component": {
+          "type": "string"
+        },
+        "pad": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "pad"
+      ],
+      "type": "object"
+    },
+    "Placement": {
+      "additionalProperties": false,
+      "description": "How a footprint-local or component-local object sits on the board.\n\nFor a local point `(x, y)`: an explicit `mirror` applies `(-x, y)`, then bottom-side\nplacement applies `(x, -y)`, then `rotation` (degrees, counterclockwise) applies, then\n`position` translates. Side and explicit mirror are separate fields; apply neither twice.\nIn 3D the bottom side flips local Y and Z (a proper 180-degree rotation about X).",
+      "properties": {
+        "mirror": {
+          "description": "Explicit local mirror (`x -> -x`). Absent means unknown, which validation treats as none.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "position": {
+          "$ref": "#/$defs/Point",
+          "description": "Board position of the local origin, millimeters."
+        },
+        "rotation": {
+          "default": 0,
+          "description": "Rotation in degrees, counterclockwise viewed from above.",
+          "format": "double",
+          "type": "number"
+        },
+        "side": {
+          "$ref": "#/$defs/Side"
+        },
+        "transform": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Transform3"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The resulting local-to-board affine transform. When present it must agree with the\ndecomposed fields above within the document tolerance."
+        },
+        "z": {
+          "default": 0,
+          "description": "Signed Z of the seating plane, millimeters; 0 is the top laminate datum.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "position",
+        "side"
+      ],
+      "type": "object"
+    },
+    "Plating": {
+      "description": "Whether a hole is plated.",
+      "enum": [
+        "plated",
+        "unplated",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "Point": {
+      "additionalProperties": false,
+      "description": "A point in millimeters. Absolute value of each coordinate is at most 100,000.",
+      "properties": {
+        "x": {
+          "format": "double",
+          "type": "number"
+        },
+        "y": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
+    "Polarity": {
+      "description": "The drawing polarity of a plane layer. Negative polarity is not a different material.",
+      "enum": [
+        "positive",
+        "negative"
+      ],
+      "type": "string"
+    },
+    "Project": {
+      "additionalProperties": false,
+      "description": "The project.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Region": {
+      "additionalProperties": false,
+      "description": "A material region: an outer contour (counterclockwise) with hole contours (clockwise), in\nthe local XY frame of the owner. Islands are separate regions.",
+      "properties": {
+        "fill_rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FillRule"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Required when a contour crosses itself; absent otherwise."
+        },
+        "holes": {
+          "default": [],
+          "items": {
+            "items": {
+              "$ref": "#/$defs/CurveUse"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "outer": {
+          "items": {
+            "$ref": "#/$defs/CurveUse"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "outer"
+      ],
+      "type": "object"
+    },
+    "Resource": {
+      "additionalProperties": false,
+      "description": "A resource: a model, font, or image.",
+      "properties": {
+        "byte_length": {
+          "description": "Length of the raw bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "data": {
+          "$ref": "#/$defs/ResourceData"
+        },
+        "license": {
+          "description": "License notice for embedded fonts and models, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "native_checksum": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NativeChecksum"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "original_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sha256": {
+          "description": "SHA-256 of the raw bytes (not of the base64), lowercase hexadecimal.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "media_type",
+        "byte_length",
+        "sha256",
+        "data"
+      ],
+      "type": "object"
+    },
+    "ResourceData": {
+      "description": "Where a resource's bytes are.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "RFC 4648 base64 with padding and no line breaks.",
+          "properties": {
+            "base64": {
+              "type": "string"
+            },
+            "storage": {
+              "const": "embedded",
+              "type": "string"
+            }
+          },
+          "required": [
+            "storage",
+            "base64"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An unresolved link; nothing is fetched.",
+          "properties": {
+            "storage": {
+              "const": "linked",
+              "type": "string"
+            },
+            "uri": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "storage",
+            "uri"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Restriction": {
+      "enum": [
+        "prohibit",
+        "allow"
+      ],
+      "type": "string"
+    },
+    "RetainedBytes": {
+      "additionalProperties": false,
+      "description": "Retained source bytes: bounded location, optional bytes with a digest.",
+      "properties": {
+        "base64": {
+          "description": "RFC 4648 base64 with padding.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA-256 of the raw bytes, lowercase hexadecimal.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "base64",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "Route": {
+      "additionalProperties": false,
+      "description": "A track: an ordered path with a net, a layer, and a width. True lines, arcs, and Béziers\nstay exact.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "cap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cap"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "join": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Join"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "layer": {
+          "type": "string"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "net": {
+          "$ref": "#/$defs/NetRef",
+          "default": {
+            "state": "unknown"
+          }
+        },
+        "path": {
+          "items": {
+            "$ref": "#/$defs/CurveUse"
+          },
+          "type": "array"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "width": {
+          "$ref": "#/$defs/Width"
+        }
+      },
+      "required": [
+        "layer",
+        "path",
+        "width"
+      ],
+      "type": "object"
+    },
+    "Rule": {
+      "additionalProperties": false,
+      "description": "A design rule. Storing a rule does not run a design-rule checker.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "constraint": {
+          "$ref": "#/$defs/Constraint"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "priority": {
+          "description": "Higher wins; absent means unknown.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "scope": {
+          "items": {
+            "$ref": "#/$defs/Selector"
+          },
+          "type": "array"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "scope",
+        "constraint"
+      ],
+      "type": "object"
+    },
+    "SchematicIdentity": {
+      "additionalProperties": false,
+      "description": "A link to the schematic.",
+      "properties": {
+        "id": {
+          "description": "The stable symbol identity in the schematic; reference designators are only labels.",
+          "type": "string"
+        },
+        "sheet": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Selector": {
+      "description": "What a rule applies to. An empty selector list is invalid.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "all",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "net",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "net_class",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "layer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "component",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Severity": {
+      "description": "How much a note says was lost. Ordered: a loss must never be reported below its default.",
+      "oneOf": [
+        {
+          "const": "Info",
+          "description": "No known semantic loss, or opaque data safely retained with meaning unknown.",
+          "type": "string"
+        },
+        {
+          "const": "Degraded",
+          "description": "Content changed, approximated, substituted, unresolved, or possibly incorrect.",
+          "type": "string"
+        },
+        {
+          "const": "Dropped",
+          "description": "Named content absent from the result.",
+          "type": "string"
+        }
+      ]
+    },
+    "Shape": {
+      "description": "A pad shape in its local frame, millimeters.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "diameter": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "circle",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "diameter"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Obround: a rectangle with fully rounded short ends.",
+          "properties": {
+            "height": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "oval",
+              "type": "string"
+            },
+            "width": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "width",
+            "height"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "height": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "rectangle",
+              "type": "string"
+            },
+            "width": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "width",
+            "height"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`corner_radius` is in millimeters; `corner_radius_ratio` is a fraction of the shorter side.\nGive the one the source states.",
+          "properties": {
+            "corner_radius": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "corner_radius_ratio": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "corners": {
+              "description": "Which corners are rounded; absent means all four.",
+              "items": {
+                "$ref": "#/$defs/Corner"
+              },
+              "type": [
+                "array",
+                "null"
+              ],
+              "uniqueItems": true
+            },
+            "height": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "rounded_rectangle",
+              "type": "string"
+            },
+            "width": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "width",
+            "height"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "chamfer": {
+              "description": "Chamfer size in millimeters.",
+              "format": "double",
+              "type": "number"
+            },
+            "corners": {
+              "items": {
+                "$ref": "#/$defs/Corner"
+              },
+              "type": [
+                "array",
+                "null"
+              ],
+              "uniqueItems": true
+            },
+            "height": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "chamfered_rectangle",
+              "type": "string"
+            },
+            "width": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "width",
+            "height",
+            "chamfer"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An isosceles trapezoid: `width` along the bottom edge, `top_width` along the top edge.",
+          "properties": {
+            "height": {
+              "format": "double",
+              "type": "number"
+            },
+            "top_width": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": {
+              "const": "trapezoid",
+              "type": "string"
+            },
+            "width": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "width",
+            "top_width",
+            "height"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A polygon of straight edges, counterclockwise, closed implicitly.",
+          "properties": {
+            "points": {
+              "items": {
+                "$ref": "#/$defs/Point"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "polygon",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "points"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Ordered unions and differences of exact regions, which may carry holes.",
+          "properties": {
+            "operations": {
+              "items": {
+                "$ref": "#/$defs/CustomOperation"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "custom",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "operations"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ShapeOp": {
+      "description": "How one shape of a padstack is combined in a custom pad.",
+      "enum": [
+        "union",
+        "difference"
+      ],
+      "type": "string"
+    },
+    "Side": {
+      "description": "The side of the board an object is on.",
+      "enum": [
+        "top",
+        "bottom",
+        "internal",
+        "none"
+      ],
+      "type": "string"
+    },
+    "SizeMeaning": {
+      "description": "Whether a diameter is the finished hole or the drill tool.",
+      "enum": [
+        "finished",
+        "tool"
+      ],
+      "type": "string"
+    },
+    "SourceFidelity": {
+      "additionalProperties": false,
+      "description": "A source-fidelity record. Retention is separate from neutral objects and from claims about\nmeaning: an arbitrary blob is not an editable feature.",
+      "properties": {
+        "edit_validity": {
+          "$ref": "#/$defs/EditValidity"
+        },
+        "id": {
+          "type": "string"
+        },
+        "input_digest": {
+          "description": "SHA-256 of the whole source input, lowercase hexadecimal.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "length": {
+          "description": "Length of the retained record in the source, bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "links": {
+          "default": [],
+          "description": "Neutral objects this record relates to, a sorted unique set.",
+          "items": {
+            "$ref": "#/$defs/SourceLink"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "offset": {
+          "description": "Offset of the retained record in the source, bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "retained": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RetainedBytes"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_format": {
+          "type": "string"
+        },
+        "source_release": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "source_format",
+        "edit_validity"
+      ],
+      "type": "object"
+    },
+    "SourceLink": {
+      "additionalProperties": false,
+      "description": "A link from a source record to a neutral object of a board.",
+      "properties": {
+        "board": {
+          "type": "string"
+        },
+        "object": {
+          "$ref": "#/$defs/ObjectRef"
+        }
+      },
+      "required": [
+        "board",
+        "object"
+      ],
+      "type": "object"
+    },
+    "Stackup": {
+      "additionalProperties": false,
+      "description": "The physical stack, top to bottom.",
+      "properties": {
+        "nominal_thickness": {
+          "description": "The nominal board thickness the source declares, millimeters. Kept apart from the sum of\nthe strata; disagreement is a finding.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "strata": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Stratum"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Stage": {
+      "description": "The operation that produced a note.",
+      "enum": [
+        "decode",
+        "migrate",
+        "check",
+        "encode",
+        "resolve",
+        "render"
+      ],
+      "type": "string"
+    },
+    "Stratum": {
+      "additionalProperties": false,
+      "description": "One physical stratum of the stack. Strata are listed top to bottom. Unknown fields stay\nabsent; nothing is invented.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "copper_weight_oz": {
+          "description": "Copper weight in ounces per square foot.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "dielectric_constant": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "finish": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Unique within the stackup.",
+          "type": "string"
+        },
+        "layer": {
+          "description": "The layer this stratum realizes, when it has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "loss_tangent": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "material": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thickness": {
+          "description": "Thickness in millimeters; positive.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "z_bottom": {
+          "description": "Signed Z of its lower face, millimeters.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "z_top": {
+          "description": "Signed Z of its upper face, millimeters; 0 is the top laminate datum.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Stroke": {
+      "additionalProperties": false,
+      "description": "How a line is drawn.",
+      "properties": {
+        "style": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrokeStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "description": "Width, millimeters; positive.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "width"
+      ],
+      "type": "object"
+    },
+    "StrokeStyle": {
+      "enum": [
+        "solid",
+        "dashed",
+        "dotted"
+      ],
+      "type": "string"
+    },
+    "Table": {
+      "additionalProperties": false,
+      "description": "A table. Rows keep their order; cell merges are explicit spans.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "border": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Stroke"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "column_widths": {
+          "description": "Column widths, millimeters.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "layer": {
+          "type": "string"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "position": {
+          "$ref": "#/$defs/Point"
+        },
+        "row_heights": {
+          "description": "Row heights, millimeters.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/Cell"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "layer",
+        "position",
+        "column_widths",
+        "row_heights",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "Text": {
+      "additionalProperties": false,
+      "description": "Editable text. Flattening it to artwork is a named degradation.",
+      "properties": {
+        "anchor": {
+          "$ref": "#/$defs/Anchor"
+        },
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "bold": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "expression": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextExpression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "font": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FontRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "italic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "knockout": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "layer": {
+          "type": "string"
+        },
+        "line_spacing": {
+          "description": "Line spacing as a multiple of the size.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "mirror": {
+          "description": "Local mirror of the text itself.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ObjectRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pen_width": {
+          "description": "Pen width, millimeters.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "position": {
+          "$ref": "#/$defs/Point"
+        },
+        "rotation": {
+          "default": 0,
+          "description": "Degrees, counterclockwise.",
+          "format": "double",
+          "type": "number"
+        },
+        "size": {
+          "description": "Character height, millimeters; positive.",
+          "format": "double",
+          "type": "number"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "The literal text as authored.",
+          "type": "string"
+        },
+        "visible": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "wrap_width": {
+          "description": "Wrap width, millimeters.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "text",
+        "layer",
+        "anchor",
+        "position",
+        "size"
+      ],
+      "type": "object"
+    },
+    "TextExpression": {
+      "additionalProperties": false,
+      "description": "A variable expression in text, with its scope and an optional resolved snapshot.",
+      "properties": {
+        "expression": {
+          "type": "string"
+        },
+        "resolved": {
+          "description": "The value when the source resolved it. Absent means unresolved.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "description": "The scope that gives the expression meaning, such as `component` or `project`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "expression",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "Thermal": {
+      "additionalProperties": false,
+      "description": "Thermal connection on one layer. Absent fields are unknown.",
+      "properties": {
+        "gap": {
+          "description": "Millimeters.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/ThermalMode"
+        },
+        "spoke_angle": {
+          "description": "Degrees.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "spoke_count": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "spoke_width": {
+          "description": "Millimeters.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "type": "object"
+    },
+    "ThermalMode": {
+      "description": "How a pad connects to a pour on one layer.",
+      "enum": [
+        "inherit",
+        "solid",
+        "relief",
+        "none"
+      ],
+      "type": "string"
+    },
+    "TieBehavior": {
+      "description": "How equal-priority zones resolve. Preserved from the source; never guessed.",
+      "oneOf": [
+        {
+          "const": "source_order",
+          "description": "The source says the order of equal priorities is its file order.",
+          "type": "string"
+        },
+        {
+          "const": "undefined",
+          "description": "The source says an equal priority has no defined winner.",
+          "type": "string"
+        }
+      ]
+    },
+    "Tolerances": {
+      "additionalProperties": false,
+      "description": "Comparison tolerances. They compare derived geometry and never snap authored coordinates.",
+      "properties": {
+        "angular": {
+          "description": "Degrees, default 0.000000001.",
+          "format": "double",
+          "type": "number"
+        },
+        "linear": {
+          "description": "Millimeters, default 0.000001.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "linear",
+        "angular"
+      ],
+      "type": "object"
+    },
+    "Transform3": {
+      "additionalProperties": false,
+      "description": "A 3x4 affine transform, row-major: `[r00 r01 r02 tx, r10 r11 r12 ty, r20 r21 r22 tz]`.\nA local point `p` maps to `R p + t`, in millimeters.",
+      "properties": {
+        "matrix": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 12,
+          "minItems": 12,
+          "type": "array"
+        }
+      },
+      "required": [
+        "matrix"
+      ],
+      "type": "object"
+    },
+    "Units": {
+      "additionalProperties": false,
+      "description": "The units. Only millimeters and degrees exist in version 1.",
+      "properties": {
+        "angle": {
+          "description": "Always `degree`.",
+          "type": "string"
+        },
+        "length": {
+          "description": "Always `millimeter`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "length",
+        "angle"
+      ],
+      "type": "object"
+    },
+    "Variant": {
+      "additionalProperties": false,
+      "description": "An assembly variant. It overrides components without deleting the base design.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "overrides": {
+          "additionalProperties": {
+            "$ref": "#/$defs/VariantOverride"
+          },
+          "description": "Overrides by component ID.",
+          "type": "object"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "overrides"
+      ],
+      "type": "object"
+    },
+    "VariantOverride": {
+      "additionalProperties": false,
+      "description": "What a variant changes about one component.",
+      "properties": {
+        "fitted": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "footprint": {
+          "description": "A replacement footprint ID.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "models": {
+          "description": "A replacement model assignment.",
+          "items": {
+            "$ref": "#/$defs/ModelInstance"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Via": {
+      "additionalProperties": false,
+      "description": "A via.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "drills": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Drill"
+          },
+          "type": "array"
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ViaFill"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "net": {
+          "$ref": "#/$defs/NetRef",
+          "default": {
+            "state": "unknown"
+          }
+        },
+        "padstack": {
+          "$ref": "#/$defs/Padstack"
+        },
+        "position": {
+          "$ref": "#/$defs/Point"
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "span": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LayerSpan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The layers the via connects. Absent means unknown, not through."
+        },
+        "stack": {
+          "default": [],
+          "description": "Via IDs of an explicit stack of microvias, bottom to top, when this via is one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "via_type": {
+          "$ref": "#/$defs/ViaType"
+        }
+      },
+      "required": [
+        "position",
+        "via_type",
+        "padstack"
+      ],
+      "type": "object"
+    },
+    "ViaFill": {
+      "description": "How a via is filled.",
+      "enum": [
+        "plugged",
+        "filled",
+        "capped"
+      ],
+      "type": "string"
+    },
+    "ViaType": {
+      "description": "The type of a via.",
+      "enum": [
+        "through",
+        "blind",
+        "buried",
+        "micro",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "Width": {
+      "description": "The width of a route.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "One width in millimeters.",
+          "properties": {
+            "type": {
+              "const": "fixed",
+              "type": "string"
+            },
+            "width": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "width"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Widths at normalized positions `[0, 1]` along the path, in order.",
+          "properties": {
+            "stations": {
+              "items": {
+                "$ref": "#/$defs/WidthStation"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "profile",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "stations"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WidthStation": {
+      "additionalProperties": false,
+      "properties": {
+        "position": {
+          "format": "double",
+          "type": "number"
+        },
+        "width": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "position",
+        "width"
+      ],
+      "type": "object"
+    },
+    "Zone": {
+      "additionalProperties": false,
+      "description": "A copper pour: the as-designed boundary and rules, plus an optional saved fill.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Free-form string attributes, ordered by key.",
+          "type": "object"
+        },
+        "boundary": {
+          "description": "The as-designed outer boundary and holes, local to the board.",
+          "items": {
+            "$ref": "#/$defs/Region"
+          },
+          "type": "array"
+        },
+        "clearance": {
+          "description": "Clearance, millimeters.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilledResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fill_style": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FillStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hatch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "island_removal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IslandRemoval"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "layers": {
+          "description": "Layers the pour is on, a sorted unique set.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "locked": {
+          "description": "Whether the object is locked. Absent means unknown, not unlocked.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "min_width": {
+          "description": "Minimum feature width, millimeters.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Optional display name. A name is never an identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "net": {
+          "$ref": "#/$defs/NetRef",
+          "default": {
+            "state": "unknown"
+          }
+        },
+        "priority": {
+          "description": "Explicit precedence. Absent means unknown; equal values use `tie`.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "source_ref": {
+          "description": "Where the object came from in its source, such as a source ID or record location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thermal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Thermal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tie": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TieBehavior"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "layers",
+        "boundary"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://schemas.dutchman.invalid/name.pcb/1.0/schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The document: a project, boards, shared resources, and notes.",
+  "properties": {
+    "boards": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Board"
+      },
+      "default": {},
+      "type": "object"
+    },
+    "extensions": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Extension"
+      },
+      "default": {},
+      "description": "Extensions by namespaced key (`namespace.name`).",
+      "type": "object"
+    },
+    "format": {
+      "description": "Always `name.pcb`.",
+      "type": "string"
+    },
+    "format_version": {
+      "description": "Always `1.0` for this schema.",
+      "type": "string"
+    },
+    "notes": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Note"
+      },
+      "type": "array"
+    },
+    "project": {
+      "$ref": "#/$defs/Project"
+    },
+    "resources": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Resource"
+      },
+      "default": {},
+      "type": "object"
+    },
+    "source_fidelity": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/SourceFidelity"
+      },
+      "type": "array"
+    },
+    "tolerances": {
+      "$ref": "#/$defs/Tolerances",
+      "default": {
+        "angular": 1e-9,
+        "linear": 0.000001
+      }
+    },
+    "units": {
+      "$ref": "#/$defs/Units",
+      "default": {
+        "angle": "degree",
+        "length": "millimeter"
+      }
+    }
+  },
+  "required": [
+    "format",
+    "format_version",
+    "project"
+  ],
+  "title": "name.pcb document, version 1.0",
+  "type": "object"
+}

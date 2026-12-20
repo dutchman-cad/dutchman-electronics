@@ -1,0 +1,25 @@
+[package]
+name = "dutchman-board-model"
+description = "The neutral PCB design document: typed objects, exact curves, units, and the semantic validator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+dutchman-board-core = { path = "../dutchman-board-core" }
+# Derive (de)serialization of the document; MIT or Apache-2.0.
+serde = { version = "1", features = ["derive"] }
+# Extension values and the generic value used by comparison; MIT or Apache-2.0.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# Generates the JSON Schema from these same types; MIT or Apache-2.0.
+schemars = { version = "1", features = ["derive"] }
+# Checks resource digests; MIT or Apache-2.0.
+sha2 = { version = "0.10", default-features = false }
+# Checks embedded bytes (RFC 4648, padded); MIT or Apache-2.0.
+base64 = "0.22"
+
+[lints]
+workspace = true

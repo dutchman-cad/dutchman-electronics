@@ -1,0 +1,50 @@
+{
+  "format": "name.pcb",
+  "format_version": "1.0",
+  "project": { "id": "curves", "name": "Every curve family, kept exact" },
+  "boards": {
+    "b1": {
+      "layers": {
+        "fab": { "kind": "fabrication", "side": "top", "roles": ["assembly"] }
+      },
+      "graphics": {
+        "g_line": { "layer": "fab", "geometry": { "type": "path", "path": [
+          { "curve": { "type": "line", "start": { "x": 0, "y": 0 }, "end": { "x": 4, "y": 0 } } }
+        ] } },
+        "g_circle": { "layer": "fab", "geometry": { "type": "path", "path": [
+          { "curve": { "type": "circle", "center": { "x": 10, "y": 0 }, "radius": 2 } }
+        ] } },
+        "g_arc": { "layer": "fab", "geometry": { "type": "path", "path": [
+          { "curve": { "type": "arc", "center": { "x": 20, "y": 0 }, "radius": 2, "start_angle": 30, "sweep": -120 } }
+        ] } },
+        "g_ellipse": { "layer": "fab", "geometry": { "type": "path", "path": [
+          { "curve": { "type": "ellipse", "center": { "x": 30, "y": 0 }, "rx": 3, "ry": 1.5, "rotation": 20 } }
+        ] } },
+        "g_elliptical_arc": { "layer": "fab", "geometry": { "type": "path", "path": [
+          { "curve": { "type": "elliptical_arc", "center": { "x": 40, "y": 0 }, "rx": 3, "ry": 1.5, "rotation": 20, "start_angle": 10, "sweep": 200 } }
+        ] } },
+        "g_quadratic": { "layer": "fab", "geometry": { "type": "path", "path": [
+          { "curve": { "type": "quadratic_bezier", "p0": { "x": 0, "y": 10 }, "p1": { "x": 1, "y": 12 }, "p2": { "x": 2, "y": 10 } } }
+        ] } },
+        "g_cubic": { "layer": "fab", "geometry": { "type": "path", "path": [
+          { "curve": { "type": "cubic_bezier", "p0": { "x": 10, "y": 10 }, "p1": { "x": 10, "y": 11 }, "p2": { "x": 11, "y": 11 }, "p3": { "x": 11, "y": 10 } } }
+        ] } },
+        "g_spline": { "layer": "fab", "geometry": { "type": "path", "path": [
+          { "curve": { "type": "spline", "degree": 3,
+            "control_points": [ { "x": 20, "y": 10 }, { "x": 21, "y": 12 }, { "x": 22, "y": 11 }, { "x": 23, "y": 12 }, { "x": 24, "y": 10 } ],
+            "weights": [1, 1, 2, 1, 1],
+            "knots": [0, 0, 0, 0, 0.5, 1, 1, 1, 1] },
+            "interval": [0.2, 0.8] }
+        ] } },
+        "g_trimmed_reversed": { "layer": "fab", "geometry": { "type": "path", "path": [
+          { "curve": { "type": "arc", "center": { "x": 30, "y": 10 }, "radius": 2, "start_angle": 0, "sweep": 180 }, "reversed": true, "interval": [0.25, 0.75] }
+        ] } },
+        "g_joined": { "layer": "fab", "geometry": { "type": "path", "path": [
+          { "curve": { "type": "line", "start": { "x": 0, "y": 20 }, "end": { "x": 3, "y": 20 } } },
+          { "curve": { "type": "arc", "center": { "x": 3, "y": 21 }, "radius": 1, "start_angle": -90, "sweep": 180 } },
+          { "curve": { "type": "line", "start": { "x": 3, "y": 22 }, "end": { "x": 0, "y": 22 } } }
+        ] } }
+      }
+    }
+  }
+}

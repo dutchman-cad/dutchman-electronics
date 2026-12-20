@@ -1,0 +1,26 @@
+//! The neutral PCB design document: typed objects, exact curves, units, and the validator.
+//!
+//! Units are millimeters and degrees, Y up, counterclockwise. The model knows no source
+//! format and no CAD application.
+
+mod annotations;
+mod common;
+mod compare;
+mod design;
+mod document;
+mod geometry;
+mod layers;
+mod pads;
+mod routing;
+mod validate;
+
+pub use annotations::*;
+pub use common::*;
+pub use compare::{compare, CompareOptions, Comparison, Difference, DifferenceKind};
+pub use design::*;
+pub use document::*;
+pub use geometry::*;
+pub use layers::*;
+pub use pads::*;
+pub use routing::*;
+pub use validate::{check, validate, CheckReport};
