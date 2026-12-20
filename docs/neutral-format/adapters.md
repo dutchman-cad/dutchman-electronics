@@ -16,10 +16,13 @@ The command is unchanged. This is an initial, limited milestone 2 envelope.
 | Vias | Position, circular copper, plated drill, and explicit span; unknown via type |
 | Via protection, tenting, and mask expansion | `target.feature_dropped` at the copper item path |
 | Filled copper regions | Plain copper regions with exact boundaries and holes; no invented zone intent |
-| Pads and polygon pads, including attached holes | Outside this initial envelope: `target.feature_dropped` per item |
-| Physical stack planes | Outside this initial envelope: `target.feature_dropped` |
-| Mask openings, graphics, and text | Outside this initial envelope: `target.feature_dropped` per populated collection |
-| Components, placements, and variants | Outside this initial envelope: `target.feature_dropped` per populated collection |
+| Pad and polygon-pad holes | Stand-alone through drills preserving position, rotation, profile, and plating; copper and ownership get `target.feature_dropped` per item |
+| Pad copper | Outside this envelope: the reader has no pad numbers, which neutral pads require. We do not invent pin identities |
+| Physical stack | Explicit copper layer positions and thicknesses become ordered strata; an unresolved interior stratum keeps dielectric thickness unknown. Body planes and mask coat thickness remain encode losses |
+| Graphics | Exact paths and filled regions on their original layers; ownership gets an encode-loss note |
+| Mask openings and text | Outside this envelope: `target.feature_dropped` per populated collection |
+| Components | Designator, nonempty value, footprint name, position, rotation, and side; bodies, height, source kind, and fitted state get encode-loss notes when present |
+| Variants | Outside this envelope: `target.feature_dropped` |
 | Free models, appearance, and board mask expansion | Outside this initial envelope: `target.feature_dropped` per populated field |
 | Reader notes | Decode notes: `source.unsupported_dropped` for dropped data; `legacy.unclassified` for other diagnostics |
 
@@ -33,8 +36,8 @@ pad numbers, and reusable padstack definitions absent from the reader remain unk
 We test all committed Altium boards for conversion, validation, route counts,
 and via counts. The one-track board supplies independent README.txt checks for
 outline size, thickness, track endpoints, and width, plus repeatable canonical
-JSON bytes. The wider README measurement matrix and Fusion coverage remain to
-be added before expanding this envelope. This adapter makes no lossless claim.
+JSON bytes. Fusion f03-smd and f04-tht add expected.json placement and unplated-hole checks.
+The wider Altium pad and component README measurement matrix remains outside this envelope. This adapter makes no lossless claim.
 
 ## Tolerance
 
