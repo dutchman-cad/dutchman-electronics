@@ -168,6 +168,111 @@ fn stack(board: &dutchman_board_model::Board, notes: &mut Vec<Note>, path: &str)
     out
 }
 
+// Quoting follows the existing KiCad reader's string escape vocabulary.
+fn quoted(text: &str) -> String {
+    format!(
+        "\"{}\"",
+        text.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+            .replace('\t', "\\t")
+    )
+}
+
+fn routes(
+    board: &dutchman_board_model::Board,
+    stack_output: &str,
+    output: &mut String,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Result<(), Refusal> {
+    use dutchman_board_model::{LayerKind, NetRef, Side, Width};
+    for net in board.nets.values() {
+        output.push_str(&format!("(net {})\n", quoted(&net.net_name)));
+    }
+    for (id, route) in &board.routes {
+        let field = format!("{path}/routes/{id}");
+        let layer = board
+            .layers
+            .get(&route.layer)
+            .filter(|l| l.kind == LayerKind::Copper);
+        let name = layer.and_then(|l| match l.side {
+            Side::Top => Some("F.Cu".to_string()),
+            Side::Bottom => Some("B.Cu".to_string()),
+            Side::Internal if stack_output.contains("(stackup") => {
+                let copper: Vec<_> = board
+                    .stackup
+                    .as_ref()?
+                    .strata
+                    .iter()
+                    .filter_map(|s| s.layer.as_ref())
+                    .filter(|id| {
+                        board
+                            .layers
+                            .get(*id)
+                            .is_some_and(|l| l.kind == LayerKind::Copper)
+                    })
+                    .collect();
+                let i = copper.iter().position(|id| **id == route.layer)?;
+                Some(format!("In{i}.Cu"))
+            }
+            _ => None,
+        });
+        let net = match &route.net {
+            NetRef::Net { id } => board
+                .nets
+                .get(id)
+                .map(|n| format!(" (net {})", quoted(&n.net_name))),
+            // Unknown and deliberately unconnected are distinct neutral states.
+            _ => None,
+        };
+        let (Some(name), Some(net), Width::Fixed { width }) = (name, net, &route.width) else {
+            dropped(notes, &field);
+            continue;
+        };
+        let mut geometry = Vec::new();
+        let mut supported = true;
+        for c in &route.path {
+            // Full circles use two exact arcs rather than a drawing circle.
+            let mut c = c.clone();
+            if matches!(c.curve, Curve::Circle { .. }) && c.interval.is_none() {
+                c.interval = Some([0.0, 1.0]);
+            }
+            match curve(&c) {
+                Some(parts) => geometry.extend(parts),
+                None => supported = false,
+            }
+        }
+        if !supported {
+            dropped(notes, &field);
+            continue;
+        }
+        for part in geometry {
+            let part = part
+                .replacen("gr_line", "segment", 1)
+                .replacen("gr_arc", "arc", 1);
+            output.push_str(&format!(
+                "{part} (width {width}) (layer {}){net})\n",
+                quoted(&name)
+            ));
+        }
+        // Report metadata and stroke semantics separately from preserved geometry.
+        let mut value = serde_json::to_value(route).map_err(|_| refuse("Cannot inspect route"))?;
+        if let Some(fields) = value.as_object_mut() {
+            for key in ["net", "layer", "path", "width"] {
+                fields.remove(key);
+            }
+            for (key, value) in fields {
+                if meaningful(value) {
+                    dropped(notes, &format!("{field}/{key}"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Validates and stages one board. Strict mode refuses any inherited or additional loss.
 /// No project file, resource loading, or destination I/O is performed.
 pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Encoded, Refusal> {
@@ -204,7 +309,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
     let value = serde_json::to_value(board).map_err(|_| refuse("Cannot inspect board"))?;
     if let Some(fields) = value.as_object() {
         for (key, v) in fields {
-            if key != "boundary" && meaningful(v) {
+            if !matches!(key.as_str(), "boundary" | "routes") && meaningful(v) {
                 dropped(&mut notes, &format!("/boards/{id}/{key}"));
             }
         }
@@ -216,6 +321,13 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
             .push_str("(layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user))\n");
     }
     output.push_str(&stack_output);
+    routes(
+        board,
+        &stack_output,
+        &mut output,
+        &mut notes,
+        &format!("/boards/{id}"),
+    )?;
     for (i, region) in board.boundary.iter().enumerate() {
         let contours = std::iter::once(&region.outer).chain(region.holes.iter());
         let mut geometry = Vec::new();
