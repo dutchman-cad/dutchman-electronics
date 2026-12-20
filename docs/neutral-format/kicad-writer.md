@@ -8,12 +8,20 @@ entire material region if any of its contours has unsupported geometry or a fill
 rule, rather than publishing an open outline. Multiple material islands are
 written, although the existing reader selects only the largest as its outline.
 
-We write no `.kicad_pro`. We do not yet write copper stackup or thickness, nets,
+We also write nominal thickness and ordered two- and four-layer copper stacks
+when every stratum has a known thickness and copper sides follow top, internal,
+and bottom order. We preserve dielectric and outer solder mask thicknesses.
+Copper table entries use canonical names and signal declarations; other copper
+purposes remain reported as losses. We leave dielectric type absent because the
+neutral model does not distinguish core from prepreg. Independent application
+acceptance of this incomplete fabrication description remains to verify.
+
+We write no `.kicad_pro`. We do not yet write nets,
 tracks, vias, footprints, pads, reference, or value. These are deferred envelope
 extensions, not claimed limitations of KiCad. Unknown values receive no invented
 electrical or mechanical defaults. KiCad may apply its own application defaults
 when opening a file whose settings are absent; those are not authored values.
-The two copper layer table entries are structural declarations only.
+Without a supported stack, the two copper layer table entries are structural declarations only.
 
 ## Loss accounting
 
@@ -36,6 +44,7 @@ pages already cited in `crates/kicad-pcb/README.md` are:
 |---|---|
 | Parentheses, quoted strings, and decimal numbers | https://dev-docs.kicad.org/en/file-formats/sexpr-intro/ |
 | `kicad_pcb`, `version`, `generator`, and `layers` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
+| `general`, `thickness`, `setup`, `stackup`, and stack `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `gr_line`, `gr_arc`, `gr_circle`, `start`, `mid`, `end`, `center`, `stroke`, `width`, `type`, and `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 
 We follow the forms in `k10-outline-shapes.kicad_pcb` and its README, plus the
@@ -43,4 +52,10 @@ reader's published-document-based token handling. Edge stroke width 0.1 is a
 rendering choice, not a substrate dimension. No footprint tokens are written.
 Tests use the CC0 neutral examples, parse the output as S-expressions, compare
 known line coordinates and arc radii, and require identical bytes across runs.
-Opening the output in KiCad remains to verify.
+Stack tests also use the exact dimensions in `k10-four-layer-stackup.README.txt`
+and `four-layer-stackup.README.txt`, comparing copper thickness and depth from the
+laminate datum within 0.001 mm. The two-layer neutral example supplies its own
+known dimensions. We keep aggregate layer and stackup loss notes because source
+identities, materials, electrical properties, Z metadata, pairing, and fabrication
+semantics are not fully mapped. Unknown stratum thickness leaves the stack
+unwritten. Opening the output in KiCad remains to verify.

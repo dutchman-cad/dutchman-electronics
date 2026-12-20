@@ -74,3 +74,60 @@ fn outline_coordinates_survive_sexpressions() {
         .iter()
         .all(|n| n.stage == dutchman_board_core::Stage::Encode));
 }
+
+#[test]
+fn physical_stack_survives_readback() {
+    // Authored neutral example: 0.035 + 1.53 + 0.035 = 1.6 mm.
+    let mut value: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../board-format/examples/valid/two-layer-board.json"
+    ))
+    .unwrap();
+    for four in [false, true] {
+        if four {
+            // k10-four-layer-stackup.README.txt gives these exact strata.
+            value["boards"]["b1"]["layers"]["inner1"] =
+                serde_json::json!({"kind":"copper","side":"internal"});
+            value["boards"]["b1"]["layers"]["inner2"] =
+                serde_json::json!({"kind":"copper","side":"internal"});
+            value["boards"]["b1"]["layers"]["bottom_mask"] =
+                serde_json::json!({"kind":"solder_mask","side":"bottom"});
+            value["boards"]["b1"]["stackup"]["strata"] = serde_json::json!([
+                {"id":"m1","layer":"top_mask","thickness":0.01},
+                {"id":"s1","layer":"top_cu","thickness":0.035},
+                {"id":"d1","thickness":0.2},
+                {"id":"s2","layer":"inner1","thickness":0.0175},
+                {"id":"d2","thickness":1.075},
+                {"id":"s3","layer":"inner2","thickness":0.0175},
+                {"id":"d3","thickness":0.2},
+                {"id":"s4","layer":"bot_cu","thickness":0.035},
+                {"id":"m2","layer":"bottom_mask","thickness":0.01}
+            ]);
+        }
+        let doc: Document = serde_json::from_value(value.clone()).unwrap();
+        let encoded = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+        let read = kicad_pcb::read_with(&encoded.bytes, &Default::default()).unwrap();
+        assert!((read.board.thickness.unwrap() - 1.6).abs() < 0.001);
+        let copper: Vec<_> = read
+            .board
+            .layers
+            .iter()
+            .filter(|l| l.kind == board_model::LayerKind::Copper)
+            .collect();
+        assert_eq!(copper.len(), if four { 4 } else { 2 });
+        let expected = if four {
+            vec![
+                (-0.035, 0.035),
+                (0.2, 0.0175),
+                (1.2925, 0.0175),
+                (1.51, 0.035),
+            ]
+        } else {
+            vec![(-0.035, 0.035), (1.53, 0.035)]
+        };
+        for (layer, (depth, thickness)) in copper.iter().zip(expected) {
+            let position = layer.position.unwrap();
+            assert!((position.depth - depth).abs() < 0.001);
+            assert!((position.thickness - thickness).abs() < 0.001);
+        }
+    }
+}
