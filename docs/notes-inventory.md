@@ -147,6 +147,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/kicad-pcb/src/reader.rs:3025` | board item(s) of kind \"{head}\" were left out; KiCad 10 STEP export leaves them out too |
 | `crates/kicad-pcb/src/reader.rs:3045` | board item(s) of kind \"{other}\" (not read) |
 | `crates/kicad-pcb/src/stackup.rs:61` | stack-up field(s) with thickness lock or metadata dropped |
+| `crates/kicad-pcb/src/reader.rs:121` | zone setting(s) (how KiCad made the fill; the saved fill is read) |
+| `crates/kicad-pcb/src/reader.rs:135` | board default(s) that turn on via protection (only each via's own settings are read) |
 | `crates/gerber/src/aperture.rs:387` | macro word {word} is not understood |
 | `crates/gerber/src/drill.rs:474` | {} line(s) not defined by XNC were skipped |
 | `crates/gerber/src/layer.rs:519` | a negative image polarity (IPNEG) is not read yet |
