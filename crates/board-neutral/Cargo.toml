@@ -1,0 +1,21 @@
+[package]
+name = "board-neutral"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+board-model = { path = "../board-model" }
+dutchman-board-core = { path = "../../board-format/crates/dutchman-board-core" }
+dutchman-board-model = { path = "../../board-format/crates/dutchman-board-model" }
+# Builds typed objects with optional fields left unknown; MIT or Apache-2.0.
+serde_json = "1"
+
+[dev-dependencies]
+altium-pcbdoc = { path = "../altium-pcbdoc" }
+dutchman-board-format-neutral = { path = "../../board-format/crates/dutchman-board-format-neutral" }
+
+[lints]
+workspace = true
