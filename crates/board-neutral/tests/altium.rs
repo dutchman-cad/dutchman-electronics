@@ -53,10 +53,10 @@ fn known_outline_and_track_numbers_and_deterministic_bytes() {
     near(start.y, 15.0);
     near(end.x, 20.0);
     near(end.y, 15.0);
-    assert_eq!(
-        route.width,
-        dutchman_board_model::Width::Fixed { width: 0.5 }
-    );
+    let dutchman_board_model::Width::Fixed { width } = route.width else {
+        panic!("{:?}", route.width)
+    };
+    near(width, 0.5);
 }
 fn visit(dir: &Path) {
     let mut paths: Vec<_> = std::fs::read_dir(dir)
@@ -140,10 +140,10 @@ fn known_via_numbers() {
     let via = board.vias.values().next().unwrap();
     near(via.position.x, 25.0);
     near(via.position.y, 15.0);
-    assert_eq!(
-        via.drills[0].profile,
-        dutchman_board_model::DrillProfile::Round { diameter: 0.5 }
-    );
+    let dutchman_board_model::DrillProfile::Round { diameter } = via.drills[0].profile else {
+        panic!("{:?}", via.drills[0].profile)
+    };
+    near(diameter, 0.5);
     assert!(via.span.is_some());
     for shape in via.padstack.layers.values() {
         let dutchman_board_model::LayerShape::Shape {

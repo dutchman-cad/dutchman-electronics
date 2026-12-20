@@ -35,3 +35,7 @@ and via counts. The one-track board supplies independent README.txt checks for
 outline size, thickness, track endpoints, and width, plus repeatable canonical
 JSON bytes. The wider README measurement matrix and Fusion coverage remain to
 be added before expanding this envelope. This adapter makes no lossless claim.
+
+## Tolerance
+
+The converted document sets its linear tolerance to 0.001 mm: the readers join outline pieces whose ends meet within that distance, so a finer tolerance would report their joins as gaps.

@@ -4,6 +4,9 @@ use dutchman_board_core::{Budget, Note, Stage};
 use dutchman_board_model as n;
 use serde_json::json;
 
+/// Millimeters: the distance within which the readers treat two outline ends as one point.
+pub const READER_JOIN_TOLERANCE: f64 = 0.001;
+
 fn point(p: b::Point) -> n::Point {
     n::Point::new(p.x, p.y)
 }
@@ -60,6 +63,9 @@ fn dropped(doc: &mut n::Document, field: &str, message: impl Into<String>) {
 /// no invalid or partially converted document is returned.
 pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::ReadError> {
     let mut doc = n::Document::new("project");
+    // The readers join outline pieces whose ends meet within 0.001 mm (the repository's
+    // measurement tolerance), so a converted document cannot claim a finer one.
+    doc.tolerances.linear = READER_JOIN_TOLERANCE;
     let mut out = n::Board {
         name: Some(board.name.clone()),
         ..n::Board::default()
