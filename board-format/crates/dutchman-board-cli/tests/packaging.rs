@@ -71,8 +71,10 @@ fn the_format_carries_its_own_license_and_readme() {
     let readme = std::fs::read_to_string(root().join("README.md")).unwrap();
     assert!(readme.contains("dutchman-board"));
     for name in FORMAT_CRATES {
-        let manifest =
-            std::fs::read_to_string(root().join("crates").join(name).join("Cargo.toml")).unwrap();
+        // A Windows checkout may have CRLF line ends.
+        let manifest = std::fs::read_to_string(root().join("crates").join(name).join("Cargo.toml"))
+            .unwrap()
+            .replace("\r\n", "\n");
         assert!(manifest.contains("license.workspace = true"), "{name}");
         assert!(manifest.contains("[lints]\nworkspace = true"), "{name}");
         assert!(
