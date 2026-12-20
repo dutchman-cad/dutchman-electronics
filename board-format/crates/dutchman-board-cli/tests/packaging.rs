@@ -40,7 +40,17 @@ fn no_format_crate_depends_on_a_repository_crate() {
     for name in FORMAT_CRATES {
         let manifest =
             std::fs::read_to_string(root().join("crates").join(name).join("Cargo.toml")).unwrap();
+        // Only dependency tables name dependencies; `[[bin]]` and `[lib]` also have a `path` key.
+        let mut in_dependencies = false;
         for line in manifest.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') {
+                in_dependencies = trimmed.contains("dependencies");
+                continue;
+            }
+            if !in_dependencies {
+                continue;
+            }
             let key = line.split('=').next().unwrap_or("").trim();
             assert!(!REPOSITORY_CRATES.contains(&key), "{name} depends on {key}");
             if let Some((_, path)) = line.split_once("path = \"") {

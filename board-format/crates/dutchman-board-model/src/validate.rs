@@ -906,6 +906,20 @@ impl V<'_> {
                     &j(path, "knots"),
                     "the parameter domain is empty",
                 );
+            } else if let Some([a, b]) = interval {
+                if !(a.is_finite() && b.is_finite()) {
+                    self.err(
+                        "number.not_finite",
+                        &j(path, "interval"),
+                        "interval is not finite",
+                    );
+                } else if a >= b || a < lo - 1e-12 || b > hi + 1e-12 {
+                    self.err(
+                        "curve.interval",
+                        &j(path, "interval"),
+                        "interval must be increasing and within the knot domain",
+                    );
+                }
             }
         }
     }
@@ -1607,7 +1621,7 @@ impl V<'_> {
         let mut state: BTreeMap<&str, u8> = BTreeMap::new();
         for start in b.groups.keys() {
             let mut stack: Vec<(&str, Vec<&str>)> = Vec::new();
-            if state.get(start.as_str()).is_some() {
+            if state.contains_key(start.as_str()) {
                 continue;
             }
             state.insert(start, 1);

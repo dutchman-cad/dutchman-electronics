@@ -212,12 +212,18 @@ fn the_checked_in_schema_is_the_generated_schema() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, &generated).unwrap();
     }
-    let checked_in = std::fs::read(&path).unwrap_or_else(|e| {
-        panic!(
-            "{} is missing ({e}); write it with `UPDATE_NEUTRAL_SCHEMA=1 cargo test -p dutchman-board-format-neutral the_checked_in`",
-            path.display()
-        )
-    });
+    let checked_in = std::fs::read(&path).unwrap_or_default();
+    if checked_in != generated {
+        // Lets a machine without a Rust toolchain take the schema from the CI log.
+        eprintln!("---- generated schema begin ----");
+        eprintln!("{}", String::from_utf8_lossy(&generated));
+        eprintln!("---- generated schema end ----");
+    }
+    assert!(
+        !checked_in.is_empty(),
+        "{} is missing; write it with `UPDATE_NEUTRAL_SCHEMA=1 cargo test -p dutchman-board-format-neutral the_checked_in`, or copy it from this test's output",
+        path.display()
+    );
     assert!(
         checked_in == generated,
         "the checked-in schema is stale; regenerate it with UPDATE_NEUTRAL_SCHEMA=1 and review the change"
