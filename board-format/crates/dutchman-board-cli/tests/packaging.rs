@@ -14,7 +14,8 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-const FORMAT_CRATES: [&str; 5] = [
+const FORMAT_CRATES: [&str; 6] = [
+    "dutchman-board-format-kicad",
     "dutchman-board-core",
     "dutchman-board-model",
     "dutchman-board-format-neutral",

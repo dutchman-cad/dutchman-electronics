@@ -23,6 +23,7 @@ commands:
   decode INPUT --out FILE   read a neutral document and write its canonical form
   dump INPUT [--out FILE]   print the canonical form (standard output by default)
   check INPUT               validate a neutral document and list findings and notes
+  write-kicad INPUT --out FILE  write the supported KiCad 10 board envelope
   schema [--out FILE]       print the generated JSON Schema (standard output by default)
 
 INPUT is a file, or - for standard input.
@@ -75,7 +76,7 @@ fn parse(args: &[String]) -> Result<Options, Refusal> {
         .clone();
     if !matches!(
         command.as_str(),
-        "decode" | "dump" | "check" | "schema" | "write-tscircuit"
+        "decode" | "dump" | "check" | "schema" | "write-tscircuit" | "write-kicad"
     ) {
         return Err(usage(format!(
             "unknown command {command:?}; use decode, dump, check, or schema"
@@ -128,7 +129,9 @@ fn parse(args: &[String]) -> Result<Options, Refusal> {
         }
     }
     match o.command.as_str() {
-        "decode" | "write-tscircuit" if o.out.is_none() || o.out.as_deref() == Some("-") => {
+        "decode" | "write-tscircuit" | "write-kicad"
+            if o.out.is_none() || o.out.as_deref() == Some("-") =>
+        {
             return Err(usage("decode needs --out FILE; use dump to print"));
         }
         "check" if o.out.is_some() => {
@@ -267,6 +270,13 @@ fn run_decode_or_dump(o: &Options, report: &mut CommandReport) -> Result<Option<
             }
         }
         return publish(o, report, encoded.bytes, encoded.sha256);
+    }
+    if o.command == "write-kicad" {
+        let encoded = dutchman_board_format_kicad::encode(&decoded.document, &budget, o.strict)?;
+        report.target = Some("KiCad 10 (20260206)".into());
+        report.notes.extend(encoded.notes);
+        let digest = neutral::sha256_hex(&encoded.bytes);
+        return publish(o, report, encoded.bytes, digest);
     }
     let encoded = neutral::dump(&decoded.document, &budget)?;
     publish(o, report, encoded.bytes, encoded.sha256)

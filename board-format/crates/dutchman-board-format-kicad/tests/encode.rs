@@ -1,0 +1,42 @@
+//! Exact CC0 neutral outline examples and refusal contracts.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
+use dutchman_board_core::Budget;
+use dutchman_board_format_kicad::encode;
+use dutchman_board_model::Document;
+#[test]
+fn exact_outline_and_budget() {
+    let doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/outline-arcs.json")).unwrap();
+    let a = encode(&doc, &Budget::default(), false).unwrap();
+    assert_eq!(
+        a.bytes,
+        encode(&doc, &Budget::default(), false).unwrap().bytes
+    );
+    let s = std::str::from_utf8(&a.bytes).unwrap();
+    assert!(s.contains("(start 2 0) (end 38 0)"));
+    assert!(s.contains("(center 20 -15) (end 23 -15)"));
+    assert_eq!(s.matches("gr_arc").count(), 4);
+    let budget = Budget {
+        max_output_bytes: 10,
+        ..Budget::default()
+    };
+    assert!(encode(&doc, &budget, false).is_err());
+    assert!(encode(&doc, &Budget::default(), true).is_err());
+}
+#[test]
+fn excluded_fields_are_reported() {
+    let doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/unknown-values.json")).unwrap();
+    let output = encode(&doc, &Budget::default(), false).unwrap();
+    assert!(output
+        .notes
+        .iter()
+        .any(|n| n.field_paths.iter().any(|p| p.ends_with("/vias"))));
+    assert!(!std::str::from_utf8(&output.bytes).unwrap().contains("(via"));
+}

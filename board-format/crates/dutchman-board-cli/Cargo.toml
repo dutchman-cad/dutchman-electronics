@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 dutchman-board-format-tscircuit = { path = "../dutchman-board-format-tscircuit" }
+dutchman-board-format-kicad = { path = "../dutchman-board-format-kicad" }
 dutchman-board-core = { path = "../dutchman-board-core" }
 dutchman-board-model = { path = "../dutchman-board-model" }
 dutchman-board-format-neutral = { path = "../dutchman-board-format-neutral" }
