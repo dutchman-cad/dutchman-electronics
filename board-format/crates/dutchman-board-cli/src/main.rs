@@ -19,6 +19,7 @@ const USAGE: &str = "\
 usage: dutchman-board <command> [options]
 
 commands:
+  write-tscircuit INPUT --out FILE   write Circuit JSON geometry
   decode INPUT --out FILE   read a neutral document and write its canonical form
   dump INPUT [--out FILE]   print the canonical form (standard output by default)
   check INPUT               validate a neutral document and list findings and notes
@@ -72,7 +73,10 @@ fn parse(args: &[String]) -> Result<Options, Refusal> {
         .next()
         .ok_or_else(|| usage("no command; use decode, dump, check, or schema"))?
         .clone();
-    if !matches!(command.as_str(), "decode" | "dump" | "check" | "schema") {
+    if !matches!(
+        command.as_str(),
+        "decode" | "dump" | "check" | "schema" | "write-tscircuit"
+    ) {
         return Err(usage(format!(
             "unknown command {command:?}; use decode, dump, check, or schema"
         )));
@@ -124,7 +128,7 @@ fn parse(args: &[String]) -> Result<Options, Refusal> {
         }
     }
     match o.command.as_str() {
-        "decode" if o.out.is_none() || o.out.as_deref() == Some("-") => {
+        "decode" | "write-tscircuit" if o.out.is_none() || o.out.as_deref() == Some("-") => {
             return Err(usage("decode needs --out FILE; use dump to print"));
         }
         "check" if o.out.is_some() => {
@@ -251,6 +255,18 @@ fn run_decode_or_dump(o: &Options, report: &mut CommandReport) -> Result<Option<
         if let Some(refusal) = strict_refusal(report) {
             return Err(refusal);
         }
+    }
+    if o.command == "write-tscircuit" {
+        report.target =
+            Some("tscircuit Circuit JSON 878683fc6c22e787b35c9257f05a0a62e7a43417".into());
+        let encoded = dutchman_board_format_tscircuit::encode(&decoded.document, &budget, false)?;
+        report.notes = encoded.notes;
+        if o.strict {
+            if let Some(refusal) = strict_refusal(report) {
+                return Err(refusal);
+            }
+        }
+        return publish(o, report, encoded.bytes, encoded.sha256);
     }
     let encoded = neutral::dump(&decoded.document, &budget)?;
     publish(o, report, encoded.bytes, encoded.sha256)
