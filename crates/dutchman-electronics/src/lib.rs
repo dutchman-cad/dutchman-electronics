@@ -98,6 +98,14 @@ fn ipc2581() -> Option<Box<dyn InputFormat>> {
     None
 }
 
+/// The EasyEDA Standard PCB document, when this build includes it.
+fn easyeda() -> Option<Box<dyn InputFormat>> {
+    #[cfg(feature = "easyeda")]
+    return Some(Box::new(::easyeda::EasyEda));
+    #[cfg(not(feature = "easyeda"))]
+    None
+}
+
 pub fn formats() -> Vec<Box<dyn InputFormat>> {
     [
         altium(),
@@ -107,6 +115,7 @@ pub fn formats() -> Vec<Box<dyn InputFormat>> {
         eagle(),
         ipc2581(),
         odbpp(),
+        easyeda(),
     ]
     .into_iter()
     .flatten()
@@ -202,7 +211,8 @@ mod tests {
         feature = "gerber",
         feature = "eagle",
         feature = "ipc2581",
-        feature = "odbpp"
+        feature = "odbpp",
+        feature = "easyeda"
     ))]
     #[test]
     fn both_formats_are_listed_and_picked_by_name() {
@@ -216,7 +226,8 @@ mod tests {
                 "gerber_x2",
                 "eagle_brd",
                 "ipc2581",
-                "odbpp"
+                "odbpp",
+                "easyeda_std"
             ]
         );
         let picked = detect(b"not ole", Some("PcbDoc")).map(|f| f.id());
