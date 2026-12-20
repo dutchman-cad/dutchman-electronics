@@ -127,6 +127,7 @@ fn built_ids() -> Vec<&'static str> {
         ("eagle_brd", cfg!(feature = "eagle")),
         ("ipc2581", cfg!(feature = "ipc2581")),
         ("odbpp", cfg!(feature = "odbpp")),
+        ("easyeda_std", cfg!(feature = "easyeda")),
         ("altium_prjpcb", cfg!(feature = "altium")),
     ]
     .into_iter()
