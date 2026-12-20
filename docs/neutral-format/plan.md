@@ -1,7 +1,8 @@
 # Delivery and acceptance
 
-We build one milestone at a time. This change delivers only the review draft.
-No new reader, writer, schema implementation, CLI, or crate rename is included.
+We build one milestone at a time. On 2026-12-20 the owner reordered the milestones
+so that the first conversion a user can run is an Altium board written out as a
+KiCad board and as a tscircuit board. The table below is the current order.
 
 ## Milestones and exit criteria
 
@@ -9,18 +10,39 @@ No new reader, writer, schema implementation, CLI, or crate rename is included.
 |---|---|---|
 | 0: Review | Approve model, precision/frame, notes, legal boundaries, and target order | Owner decisions recorded for the questions in the overview; required semantics have no conflicting definitions |
 | 1: Neutral foundation | Model types, validator, canonical JSON with a generated schema, notes/code registry, semantic comparison; a small library/CLI for neutral decode/dump/check | Valid and invalid examples cover every object family, exact curves, unknown values, and references; schema and semantic validation agree on their separate responsibilities; neutral write/read is semantically equal and canonical reserialization is byte-identical; hostile inputs refuse safely |
-| 2: Existing-reader adapters | Altium, KiCad, Circuit JSON; retain current 3D output through the parts adapter | Per-reader feature/release matrix and loss ledger; controlled fixtures compare against their README numbers; unknown design intent remains unknown with notes; current package and STEP regression comparisons remain within their existing limits |
-| 3: First editable writer | One documented KiCad project target; preserve design features in a declared envelope | Read -> neutral -> KiCad write -> read equality passes for every supported element; target application opens, saves, and exports our projects; unsupported features have exact encode notes; `.kicad_pro` source terms and field coverage cleared before writing its fields |
-| 4: Design coverage | Fill connectivity/rules, padstacks, designed pours, annotations, variants, groups, and layer roles in bounded reader steps | Each added feature has one-change fixtures and independent expected values, successful edit/write/read checks where representable, and failure/loss checks where not; no silent metadata omissions |
+| 2: First conversion: Altium in; KiCad and tscircuit out | Altium reader adapter into the neutral document; an editable KiCad writer (`.kicad_pcb` and `.kicad_pro`, one named release); a tscircuit Circuit JSON writer; reading the written files back through the existing `kicad-pcb` and `tscircuit-json` readers, adapted only for the declared envelope | Altium test boards compare against their README numbers after reading. Altium → neutral → KiCad → read and Altium → neutral → tscircuit → read are equal over each target's declared envelope; every feature outside it carries a named encode note. KiCad opens, saves, and exports our written projects; tscircuit's own tooling loads our Circuit JSON. `.kicad_pro` source terms and field coverage are cleared before we write its fields. Unknown design intent remains unknown |
+| 3: More reader adapters | KiCad and tscircuit as full sources; Fusion Electronics through `eagle-brd` (see below); retain current 3D output through the parts adapter | Per-reader feature/release matrix and loss ledger; controlled fixtures compare against their README numbers; unknown design intent remains unknown |
+| 4: Design coverage | Fill connectivity/rules, padstacks, designed pours, annotations, variants, groups, and layer roles in bounded reader steps | Each added feature has one-change fixtures and independent expected values, successful edit/write/read checks for both writers where representable, and failure/loss checks where not; no silent metadata omissions |
 | 5: Other outputs | Optional CBOR; IPC-2581 after clearance; Gerber X2/Excellon; extended STEP and parts output | Binary/JSON semantic equality and deterministic bytes; manufacturing schema/viewer checks and source export comparisons; every output publishes its retained and lost domains |
 | 6: More formats | Select one candidate only after source clearance | Published source/terms register, version envelope, controlled fixture series, full transfer accounting, independent application checks, and the same round-trip bar |
 | 7: Schematic phase | Linked sheets, symbols, pins, nets, and electrical intent | Stable cross-links across reference renaming and PCB/schematic revisions; dedicated spec review and acceptance suite before claiming schematic interoperability |
 
-What we build first after review is milestone 1, with hand-sized neutral examples,
-not another proprietary decoder. Milestone 2 exposes present losses honestly before
-we expand the reader envelope. Milestone 3 initially supports a small, explicit
-editable envelope; it must refuse or name features outside it. Later milestones
-do not justify claiming complete conversion early.
+Milestone 1 comes first, with hand-sized neutral examples, not another
+proprietary decoder. Milestone 2 is the first conversion a user can run; it
+supports a small and explicit editable envelope, and it must refuse or name features
+outside it. Reading the written KiCad and tscircuit files back is part of its
+round-trip check, not a claim that those readers are complete sources; that is
+milestone 3. Later milestones do not justify claiming complete conversion early.
+
+## Fusion Electronics reader
+
+Fusion Electronics saves the Eagle XML board format, so its `.brd` export is read
+by `eagle-brd`. [The Fusion page](../eagle/fusion.md) measures that reader on our
+CC0 Fusion test boards, one feature apart. It already reads the outline with arcs
+and cut-outs, copper layer count, tracks, vias (position, drill, span), parts,
+pads, unplated holes, and net names on tracks. What a Fusion source adapter
+still needs:
+
+- an adapter from `eagle-brd` into the neutral document, with Fusion's version
+  envelope recorded per board;
+- polygon pours drawn as copper, via diameters, plated pad drills, and nets
+  carried only by a via, which the Fusion page lists as not yet read;
+- the design-rule and autorouter sections, now counted as not read;
+- named losses for what the XML export does not carry: Fusion's 3D package
+  links, cloud library links, and the separate `.sch` schematic.
+
+We do not assume that Fusion's native design storage equals the XML export, and
+the [candidate register](formats.md) limits still apply.
 
 ## Round-trip protocol
 
