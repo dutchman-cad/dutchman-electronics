@@ -1,0 +1,507 @@
+{
+  "format": "name.pcb",
+  "format_version": "1.0",
+  "project": {
+    "id": "tscircuit-envelope"
+  },
+  "boards": {
+    "b": {
+      "boundary": [
+        {
+          "outer": [
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": -25,
+                  "y": -15
+                },
+                "end": {
+                  "x": 25,
+                  "y": -15
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 25,
+                  "y": -15
+                },
+                "end": {
+                  "x": 25,
+                  "y": 15
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 25,
+                  "y": 15
+                },
+                "end": {
+                  "x": -25,
+                  "y": 15
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": -25,
+                  "y": 15
+                },
+                "end": {
+                  "x": -25,
+                  "y": -15
+                }
+              }
+            }
+          ],
+          "holes": [
+            [
+              {
+                "curve": {
+                  "type": "circle",
+                  "center": {
+                    "x": 10,
+                    "y": 0
+                  },
+                  "radius": 2
+                },
+                "reversed": true
+              }
+            ]
+          ]
+        }
+      ],
+      "stackup": {
+        "nominal_thickness": 1.6
+      },
+      "layers": {
+        "top": {
+          "kind": "copper",
+          "side": "top"
+        },
+        "bottom": {
+          "kind": "copper",
+          "side": "bottom"
+        },
+        "silk": {
+          "kind": "silkscreen",
+          "side": "top"
+        }
+      },
+      "footprints": {
+        "fp": {
+          "pads": {
+            "p": {
+              "number": "1",
+              "position": {
+                "x": 1,
+                "y": 0
+              },
+              "padstack": {
+                "layers": {
+                  "top": {
+                    "state": "shape",
+                    "shape": {
+                      "type": "rectangle",
+                      "width": 1,
+                      "height": 0.8
+                    }
+                  }
+                }
+              }
+            },
+            "plated": {
+              "number": "2",
+              "position": {
+                "x": 3,
+                "y": 0
+              },
+              "padstack": {
+                "layers": {
+                  "top": {
+                    "state": "shape",
+                    "shape": {
+                      "type": "circle",
+                      "diameter": 0.6
+                    }
+                  },
+                  "bottom": {
+                    "state": "shape",
+                    "shape": {
+                      "type": "circle",
+                      "diameter": 0.6
+                    }
+                  }
+                }
+              },
+              "drills": [
+                {
+                  "id": "d",
+                  "profile": {
+                    "type": "round",
+                    "diameter": 0.3
+                  },
+                  "plating": "plated",
+                  "span": {
+                    "type": "through"
+                  }
+                }
+              ]
+            },
+            "rounded": {
+              "number": "rounded",
+              "position": {
+                "x": 8,
+                "y": 3
+              },
+              "padstack": {
+                "layers": {
+                  "top": {
+                    "state": "shape",
+                    "shape": {
+                      "type": "rounded_rectangle",
+                      "width": 2,
+                      "height": 1,
+                      "corner_radius": 0.2
+                    }
+                  }
+                }
+              }
+            },
+            "polygon": {
+              "number": "polygon",
+              "position": {
+                "x": 10,
+                "y": 3
+              },
+              "padstack": {
+                "layers": {
+                  "top": {
+                    "state": "shape",
+                    "shape": {
+                      "type": "polygon",
+                      "points": [
+                        {
+                          "x": -1,
+                          "y": -1
+                        },
+                        {
+                          "x": 1,
+                          "y": -1
+                        },
+                        {
+                          "x": 0,
+                          "y": 1
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "rect-hole": {
+              "number": "rect-hole",
+              "position": {
+                "x": 12,
+                "y": 3
+              },
+              "padstack": {
+                "layers": {
+                  "top": {
+                    "state": "shape",
+                    "shape": {
+                      "type": "rectangle",
+                      "width": 2,
+                      "height": 1
+                    }
+                  },
+                  "bottom": {
+                    "state": "shape",
+                    "shape": {
+                      "type": "rectangle",
+                      "width": 2,
+                      "height": 1
+                    }
+                  }
+                }
+              },
+              "drills": [
+                {
+                  "id": "rect-hole-drill",
+                  "profile": {
+                    "type": "round",
+                    "diameter": 0.3
+                  },
+                  "plating": "plated",
+                  "span": {
+                    "type": "through"
+                  }
+                }
+              ]
+            },
+            "oval-hole": {
+              "number": "oval-hole",
+              "position": {
+                "x": 14,
+                "y": 3
+              },
+              "padstack": {
+                "layers": {
+                  "top": {
+                    "state": "shape",
+                    "shape": {
+                      "type": "oval",
+                      "width": 3,
+                      "height": 1.5
+                    }
+                  },
+                  "bottom": {
+                    "state": "shape",
+                    "shape": {
+                      "type": "oval",
+                      "width": 3,
+                      "height": 1.5
+                    }
+                  }
+                }
+              },
+              "drills": [
+                {
+                  "id": "oval-hole-drill",
+                  "profile": {
+                    "type": "slot",
+                    "width": 0.5,
+                    "length": 2,
+                    "rotation": 0
+                  },
+                  "plating": "plated",
+                  "span": {
+                    "type": "through"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "components": {
+        "c": {
+          "footprint": "fp",
+          "designator": "R1",
+          "body_mode": "unknown",
+          "placement": {
+            "position": {
+              "x": -12,
+              "y": 0
+            },
+            "side": "top"
+          }
+        }
+      },
+      "vias": {
+        "v": {
+          "position": {
+            "x": 0,
+            "y": 8
+          },
+          "via_type": "through",
+          "padstack": {
+            "layers": {
+              "top": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.6
+                }
+              },
+              "bottom": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.6
+                }
+              }
+            }
+          },
+          "span": {
+            "start": "top",
+            "end": "bottom"
+          },
+          "drills": [
+            {
+              "id": "via-drill",
+              "profile": {
+                "type": "round",
+                "diameter": 0.3
+              },
+              "plating": "plated",
+              "span": {
+                "type": "through"
+              }
+            }
+          ]
+        }
+      },
+      "routes": {
+        "r": {
+          "layer": "top",
+          "path": [
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": -11,
+                  "y": 0
+                },
+                "end": {
+                  "x": 11,
+                  "y": 0
+                }
+              }
+            }
+          ],
+          "width": {
+            "type": "fixed",
+            "width": 0.15
+          }
+        },
+        "arc": {
+          "layer": "top",
+          "path": [
+            {
+              "curve": {
+                "type": "arc",
+                "center": {
+                  "x": 0,
+                  "y": 0
+                },
+                "radius": 5,
+                "start_angle": 0,
+                "sweep": 270
+              }
+            }
+          ],
+          "width": {
+            "type": "fixed",
+            "width": 0.2
+          }
+        }
+      },
+      "drills": [
+        {
+          "id": "mount",
+          "profile": {
+            "type": "round",
+            "diameter": 3
+          },
+          "offset": {
+            "x": -20,
+            "y": 0
+          },
+          "plating": "unplated",
+          "span": {
+            "type": "through"
+          }
+        }
+      ],
+      "graphics": {
+        "line": {
+          "layer": "silk",
+          "geometry": {
+            "type": "path",
+            "path": [
+              {
+                "curve": {
+                  "type": "line",
+                  "start": {
+                    "x": -5,
+                    "y": -10
+                  },
+                  "end": {
+                    "x": 5,
+                    "y": -10
+                  }
+                }
+              }
+            ]
+          },
+          "stroke": {
+            "width": 0.1,
+            "style": "solid"
+          }
+        }
+      },
+      "copper_regions": {
+        "pour": {
+          "layer": "top",
+          "regions": [
+            {
+              "outer": [
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 15,
+                      "y": 5
+                    },
+                    "end": {
+                      "x": 20,
+                      "y": 5
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 20,
+                      "y": 5
+                    },
+                    "end": {
+                      "x": 20,
+                      "y": 10
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 20,
+                      "y": 10
+                    },
+                    "end": {
+                      "x": 15,
+                      "y": 10
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 15,
+                      "y": 10
+                    },
+                    "end": {
+                      "x": 15,
+                      "y": 5
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}
