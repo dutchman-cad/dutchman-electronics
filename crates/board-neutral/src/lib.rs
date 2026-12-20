@@ -1,0 +1,266 @@
+//! Conversion from reader geometry to a validated neutral document.
+use board_model as b;
+use dutchman_board_core::{Budget, Note, Stage};
+use dutchman_board_model as n;
+use serde_json::json;
+
+fn point(p: b::Point) -> n::Point {
+    n::Point::new(p.x, p.y)
+}
+fn path(c: &b::Contour, ccw: Option<bool>) -> n::Path {
+    let mut out = Vec::new();
+    for s in &c.segments {
+        match *s {
+            b::Segment::Line { from, to } => out.push(n::CurveUse::new(n::Curve::Line {
+                start: point(from),
+                end: point(to),
+            })),
+            b::Segment::Arc {
+                center,
+                radius,
+                start_deg,
+                ..
+            } => {
+                let sweep = s.sweep_deg().unwrap_or(0.0);
+                let parts = if sweep.abs() > 180.0 { 2 } else { 1 };
+                for i in 0..parts {
+                    out.push(n::CurveUse::new(n::Curve::Arc {
+                        center: point(center),
+                        radius,
+                        start_angle: start_deg + f64::from(i) * sweep / f64::from(parts),
+                        sweep: sweep / f64::from(parts),
+                    }));
+                }
+            }
+        }
+    }
+    if let Some(ccw) = ccw {
+        if (n::signed_area(&n::sample_path(&out, 32)) > 0.0) != ccw {
+            out.reverse();
+            for c in &mut out {
+                c.reversed = !c.reversed;
+            }
+        }
+    }
+    out
+}
+fn region(c: &b::Contour, holes: &[b::Contour]) -> n::Region {
+    n::Region {
+        outer: path(c, Some(true)),
+        holes: holes.iter().map(|h| path(h, Some(false))).collect(),
+        fill_rule: None,
+    }
+}
+fn dropped(doc: &mut n::Document, field: &str, message: impl Into<String>) {
+    doc.notes
+        .push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(field));
+}
+
+/// Converts a reader board and its decode notes. Invalid geometry returns an error;
+/// no invalid or partially converted document is returned.
+pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::ReadError> {
+    let mut doc = n::Document::new("project");
+    let mut out = n::Board {
+        name: Some(board.name.clone()),
+        ..n::Board::default()
+    };
+    if !board.outline.outer.segments.is_empty() {
+        out.boundary
+            .push(region(&board.outline.outer, &board.outline.cutouts));
+    }
+    out.stackup = Some(n::Stackup {
+        nominal_thickness: board.thickness,
+        strata: Vec::new(),
+    });
+    for (i, l) in board.layers.iter().enumerate() {
+        let kind = match l.kind {
+            b::LayerKind::Copper | b::LayerKind::Plane => "copper",
+            b::LayerKind::Silkscreen => "silkscreen",
+            b::LayerKind::SolderMask => "solder_mask",
+            b::LayerKind::Paste => "paste",
+            b::LayerKind::Outline => "outline",
+            b::LayerKind::Other => "mechanical",
+        };
+        let side = match l.side {
+            Some(b::Side::Top) => "top",
+            Some(b::Side::Bottom) => "bottom",
+            None => "none",
+        };
+        out.layers.insert(format!("layer-{i}"), serde_json::from_value(json!({"name":l.name,"kind":kind,"side":side,"mapping_origin":{"origin":"source"},"attributes":{}})).map_err(|e| b::ReadError::Invalid(e.to_string()))?);
+        if l.position.is_some() || l.purpose.is_some() || l.pair.is_some() || l.counts.is_some() {
+            dropped(&mut doc, &format!("/layers/{i}"), "Physical position, purpose, pairing, and source counts are outside this adapter envelope.");
+        }
+    }
+    for (i, item) in board.copper.iter().enumerate() {
+        let id = format!("copper-{i}");
+        let net = if let Some(name) = item.net() {
+            let nid = format!("net-{}", name);
+            out.nets.insert(
+                nid.clone(),
+                serde_json::from_value(json!({"net_name":name,"attributes":{}}))
+                    .map_err(|e| b::ReadError::Invalid(e.to_string()))?,
+            );
+            n::NetRef::Net { id: nid }
+        } else {
+            n::NetRef::Unknown
+        };
+        let route = match item {
+            b::CopperItem::Track {
+                layer,
+                from,
+                to,
+                width,
+                ..
+            } => Some((
+                *layer,
+                b::Segment::Line {
+                    from: *from,
+                    to: *to,
+                },
+                *width,
+            )),
+            b::CopperItem::TrackArc {
+                layer,
+                center,
+                radius,
+                start_deg,
+                end_deg,
+                width,
+                ..
+            } => Some((
+                *layer,
+                b::Segment::Arc {
+                    center: *center,
+                    radius: *radius,
+                    start_deg: *start_deg,
+                    end_deg: *end_deg,
+                    clockwise: false,
+                },
+                *width,
+            )),
+            _ => None,
+        };
+        if let Some((layer, segment, width)) = route {
+            out.routes.insert(
+                id,
+                n::Route {
+                    name: None,
+                    attributes: Default::default(),
+                    source_ref: None,
+                    locked: None,
+                    net,
+                    layer: format!("layer-{layer}"),
+                    path: path(
+                        &b::Contour {
+                            segments: vec![segment],
+                        },
+                        None,
+                    ),
+                    width: n::Width::Fixed { width },
+                    cap: None,
+                    join: None,
+                },
+            );
+            continue;
+        }
+        match item {
+            b::CopperItem::Region {
+                layer,
+                contour,
+                holes,
+                ..
+            } => {
+                out.copper_regions.insert(
+                    id,
+                    n::CopperRegion {
+                        name: None,
+                        attributes: Default::default(),
+                        source_ref: None,
+                        locked: None,
+                        net,
+                        layer: format!("layer-{layer}"),
+                        regions: vec![region(contour, holes)],
+                    },
+                );
+            }
+            b::CopperItem::Via {
+                at,
+                diameter,
+                drill,
+                layers,
+                ..
+            } => {
+                let copper: Vec<_> = board
+                    .layers
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, l)| matches!(l.kind, b::LayerKind::Copper | b::LayerKind::Plane))
+                    .map(|(i, _)| i)
+                    .collect();
+                let ends = layers.or_else(|| Some((*copper.first()?, *copper.last()?)));
+                let span = ends
+                    .map(|(a, z)| json!({"start":format!("layer-{a}"),"end":format!("layer-{z}")}));
+                let mut shapes = serde_json::Map::new();
+                for l in copper {
+                    if ends.is_some_and(|(a, z)| l >= a && l <= z) {
+                        shapes.insert(
+                            format!("layer-{l}"),
+                            json!({"state":"shape","shape":{"type":"circle","diameter":diameter}}),
+                        );
+                    }
+                }
+                let v: n::Via = serde_json::from_value(json!({"attributes":{},"net":net,"position":point(*at),"via_type":"unknown","span":span,"padstack":{"layers":shapes},"drills":[{"id":format!("drill-{i}"),"profile":{"type":"round","diameter":drill},"plating":"plated","span": if layers.is_none() {json!({"type":"through"})} else if let Some((a,z))=ends {json!({"type":"layers","start":format!("layer-{a}"),"end":format!("layer-{z}")})} else {json!({"type":"unknown"})}}]})).map_err(|e| b::ReadError::Invalid(e.to_string()))?;
+                out.vias.insert(id, v);
+                dropped(&mut doc, &format!("/copper/{i}"), "Via protection, tenting, and mask expansion are outside this adapter envelope.");
+            }
+            _ => dropped(
+                &mut doc,
+                &format!("/copper/{i}"),
+                "Pad geometry and attached holes are outside this adapter envelope.",
+            ),
+        }
+    }
+    for (field, present) in [
+        ("stack", board.stack.is_some()),
+        ("mask_openings", !board.mask_openings.is_empty()),
+        ("graphics", !board.graphics.is_empty()),
+        ("texts", !board.texts.is_empty()),
+        ("components", !board.components.is_empty()),
+        ("variants", !board.variants.is_empty()),
+        ("free_models", !board.free_models.is_empty()),
+        ("appearance", board.appearance != b::Appearance::default()),
+        (
+            "solder_mask_expansion",
+            board.solder_mask_expansion.is_some(),
+        ),
+    ] {
+        if present {
+            dropped(
+                &mut doc,
+                &format!("/{field}"),
+                format!("{field} is outside this adapter envelope."),
+            );
+        }
+    }
+    for note in notes {
+        let code = match note.severity {
+            b::Severity::Dropped => "source.unsupported_dropped",
+            _ => "legacy.unclassified",
+        };
+        let mut converted = Note::new(code, Stage::Decode, note.message.clone());
+        if note.severity == b::Severity::Warning {
+            converted.severity = dutchman_board_core::Severity::Degraded;
+            converted.disposition = dutchman_board_core::Disposition::Unresolved;
+        }
+        doc.notes.push(converted);
+    }
+    doc.boards.insert("board".into(), out);
+    let findings =
+        n::validate(&doc, &Budget::default()).map_err(|e| b::ReadError::Invalid(e.to_string()))?;
+    if !findings.is_empty() {
+        return Err(b::ReadError::Invalid(format!(
+            "neutral adapter validation: {findings:?}"
+        )));
+    }
+    Ok(doc)
+}

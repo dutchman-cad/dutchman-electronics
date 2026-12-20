@@ -1,0 +1,158 @@
+//! Adapter checks against the original CC0 Altium boards and their README.txt numbers.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
+use board_model::InputFormat;
+use dutchman_board_core::Budget;
+use std::path::Path;
+
+fn read(name: &str) -> board_model::ReadOutcome {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../altium-pcbdoc/tests/boards");
+    altium_pcbdoc::Altium
+        .read(&std::fs::read(root.join(name)).unwrap())
+        .unwrap()
+}
+fn near(a: f64, b: f64) {
+    assert!((a - b).abs() <= 0.001, "{a} != {b}");
+}
+#[test]
+fn known_outline_and_track_numbers_and_deterministic_bytes() {
+    let source = read("one-track.PcbDoc");
+    let a = board_neutral::convert(&source.board, &source.notes).unwrap();
+    let b = board_neutral::convert(&source.board, &source.notes).unwrap();
+    assert_eq!(
+        dutchman_board_format_neutral::encode(&a, &Budget::default())
+            .unwrap()
+            .bytes,
+        dutchman_board_format_neutral::encode(&b, &Budget::default())
+            .unwrap()
+            .bytes
+    );
+    let board = &a.boards["board"];
+    near(
+        board.stackup.as_ref().unwrap().nominal_thickness.unwrap(),
+        1.6,
+    );
+    let points = dutchman_board_model::sample_path(&board.boundary[0].outer, 32);
+    near(
+        points.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max),
+        50.0,
+    );
+    near(
+        points.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max),
+        30.0,
+    );
+    assert_eq!(board.routes.len(), 1);
+    let route = board.routes.values().next().unwrap();
+    let (start, end) = route.path[0].endpoints().unwrap();
+    near(start.x, 10.0);
+    near(start.y, 15.0);
+    near(end.x, 20.0);
+    near(end.y, 15.0);
+    assert_eq!(
+        route.width,
+        dutchman_board_model::Width::Fixed { width: 0.5 }
+    );
+}
+fn visit(dir: &Path) {
+    let mut paths: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    paths.sort();
+    for p in paths {
+        if p.is_dir() {
+            visit(&p);
+        } else if p
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("PcbDoc"))
+        {
+            let source = altium_pcbdoc::Altium
+                .read(&std::fs::read(&p).unwrap())
+                .unwrap();
+            let doc = board_neutral::convert(&source.board, &source.notes)
+                .unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+            assert!(dutchman_board_model::validate(&doc, &Budget::default())
+                .unwrap()
+                .is_empty());
+            let out = &doc.boards["board"];
+            assert_eq!(
+                out.routes.len(),
+                source
+                    .board
+                    .copper
+                    .iter()
+                    .filter(|c| matches!(
+                        c,
+                        board_model::CopperItem::Track { .. }
+                            | board_model::CopperItem::TrackArc { .. }
+                    ))
+                    .count()
+            );
+            assert_eq!(
+                out.vias.len(),
+                source
+                    .board
+                    .copper
+                    .iter()
+                    .filter(|c| matches!(c, board_model::CopperItem::Via { .. }))
+                    .count()
+            );
+        }
+    }
+}
+#[test]
+fn every_altium_board_converts_and_validates() {
+    visit(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../altium-pcbdoc/tests/boards"));
+}
+#[test]
+fn invalid_references_return_an_error() {
+    let mut source = read("one-track.PcbDoc");
+    source.board.layers.clear();
+    assert!(board_neutral::convert(&source.board, &source.notes).is_err());
+}
+#[test]
+fn decode_notes_remain_separate_from_encode_losses() {
+    let source = read("one-track.PcbDoc");
+    let notes = vec![board_model::Note {
+        severity: board_model::Severity::Warning,
+        message: "Source diagnostic".into(),
+    }];
+    let doc = board_neutral::convert(&source.board, &notes).unwrap();
+    assert!(
+        doc.notes
+            .iter()
+            .any(|n| n.stage == dutchman_board_core::Stage::Decode
+                && n.message == "Source diagnostic")
+    );
+}
+
+#[test]
+fn known_via_numbers() {
+    let source = read("one-via.PcbDoc");
+    let doc = board_neutral::convert(&source.board, &source.notes).unwrap();
+    let board = &doc.boards["board"];
+    assert_eq!(board.vias.len(), 1);
+    let via = board.vias.values().next().unwrap();
+    near(via.position.x, 25.0);
+    near(via.position.y, 15.0);
+    assert_eq!(
+        via.drills[0].profile,
+        dutchman_board_model::DrillProfile::Round { diameter: 0.5 }
+    );
+    assert!(via.span.is_some());
+    for shape in via.padstack.layers.values() {
+        let dutchman_board_model::LayerShape::Shape {
+            shape: dutchman_board_model::Shape::Circle { diameter },
+            ..
+        } = shape
+        else {
+            panic!("expected circular copper");
+        };
+        near(*diameter, 1.0);
+    }
+}
