@@ -31,6 +31,7 @@ fn the_valid_examples_are_the_expected_set() {
             "minimal",
             "outline-arcs",
             "tscircuit-envelope",
+            "tscircuit-shapes",
             "two-layer-board",
             "unknown-values"
         ]
