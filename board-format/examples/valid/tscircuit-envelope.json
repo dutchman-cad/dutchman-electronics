@@ -100,6 +100,7 @@
         "fp": {
           "pads": {
             "p": {
+              "number": "1",
               "position": {
                 "x": 1,
                 "y": 0
@@ -118,6 +119,7 @@
               }
             },
             "plated": {
+              "number": "2",
               "position": {
                 "x": 3,
                 "y": 0
