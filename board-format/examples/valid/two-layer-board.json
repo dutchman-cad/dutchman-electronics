@@ -1,0 +1,431 @@
+{
+  "format": "name.pcb",
+  "format_version": "1.0",
+  "units": { "length": "millimeter", "angle": "degree" },
+  "tolerances": { "linear": 0.000001, "angular": 0.000000001 },
+  "project": { "id": "two-layer-board", "name": "A small two-layer board that uses every object family", "attributes": { "revision": "A" } },
+  "resources": {
+    "res_model": {
+      "media_type": "model/step",
+      "byte_length": 3,
+      "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "original_name": "part.step",
+      "data": { "storage": "embedded", "base64": "YWJj" },
+      "native_checksum": { "algorithm": "crc32", "value": "352441c2" }
+    },
+    "res_font": {
+      "media_type": "font/ttf",
+      "byte_length": 3,
+      "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "data": { "storage": "embedded", "base64": "YWJj" },
+      "license": "OFL-1.1"
+    }
+  },
+  "boards": {
+    "b1": {
+      "name": "main",
+      "frame": { "origin": { "x": 0, "y": 0 } },
+      "boundary": [
+        {
+          "outer": [
+            { "curve": { "type": "line", "start": { "x": 2, "y": 0 }, "end": { "x": 38, "y": 0 } } },
+            { "curve": { "type": "arc", "center": { "x": 38, "y": 2 }, "radius": 2, "start_angle": -90, "sweep": 90 } },
+            { "curve": { "type": "line", "start": { "x": 40, "y": 2 }, "end": { "x": 40, "y": 28 } } },
+            { "curve": { "type": "arc", "center": { "x": 38, "y": 28 }, "radius": 2, "start_angle": 0, "sweep": 90 } },
+            { "curve": { "type": "line", "start": { "x": 38, "y": 30 }, "end": { "x": 2, "y": 30 } } },
+            { "curve": { "type": "arc", "center": { "x": 2, "y": 28 }, "radius": 2, "start_angle": 90, "sweep": 90 } },
+            { "curve": { "type": "line", "start": { "x": 0, "y": 28 }, "end": { "x": 0, "y": 2 } } },
+            { "curve": { "type": "arc", "center": { "x": 2, "y": 2 }, "radius": 2, "start_angle": 180, "sweep": 90 } }
+          ],
+          "holes": [
+            [ { "curve": { "type": "circle", "center": { "x": 20, "y": 15 }, "radius": 3 }, "reversed": true } ]
+          ]
+        }
+      ],
+      "layers": {
+        "top_cu": { "kind": "copper", "side": "top", "source_id": "Top Layer", "copper_type": "signal", "paired_layer": "bot_cu", "mapping_origin": { "origin": "source" } },
+        "bot_cu": { "kind": "copper", "side": "bottom", "source_id": "Bottom Layer", "copper_type": "mixed", "polarity": "positive", "paired_layer": "top_cu" },
+        "top_mask": { "kind": "solder_mask", "side": "top" },
+        "top_paste": { "kind": "paste", "side": "top" },
+        "top_silk": { "kind": "silkscreen", "side": "top" },
+        "outline": { "kind": "outline", "side": "none" },
+        "fab": { "kind": "fabrication", "side": "top", "roles": ["assembly", { "user": "panel" }], "locked": true },
+        "unk": { "kind": "unclassified", "side": "none", "source_id": "Layer 42", "mapping_origin": { "origin": "unmapped" } }
+      },
+      "stackup": {
+        "nominal_thickness": 1.6,
+        "strata": [
+          { "id": "s1", "layer": "top_cu", "z_top": 0, "z_bottom": -0.035, "thickness": 0.035, "material": "copper", "copper_weight_oz": 1 },
+          { "id": "s2", "z_top": -0.035, "z_bottom": -1.565, "thickness": 1.53, "material": "FR4", "dielectric_constant": 4.5, "loss_tangent": 0.02 },
+          { "id": "s3", "layer": "bot_cu", "z_top": -1.565, "z_bottom": -1.6, "thickness": 0.035, "material": "copper", "finish": "ENIG" }
+        ]
+      },
+      "appearance": {
+        "solder_mask": { "top": { "source": "Green", "rgba": [0, 0.4, 0.1, 0.9] } },
+        "silkscreen": { "top": { "source": "White", "rgba": [1, 1, 1, 1] } },
+        "surface_finish": { "source": "ENIG" },
+        "board_edge": { "source": "FR4" }
+      },
+      "nets": {
+        "n_gnd": { "net_name": "GND", "classes": ["nc_default"], "ties": ["n_agnd"], "pins": [ { "component": "c_r1", "pad": "p2" } ] },
+        "n_agnd": { "net_name": "AGND" },
+        "n_vcc": { "net_name": "VCC", "aliases": ["3V3"], "classes": ["nc_default"], "pins": [ { "component": "c_r1", "pad": "p1" } ] }
+      },
+      "netclasses": {
+        "nc_default": { "name": "Default", "clearance": 0.2, "track_width": 0.25, "via_diameter": 0.8, "via_drill": 0.4, "diff_pair_gap": 0.15, "diff_pair_width": 0.2 }
+      },
+      "rules": {
+        "r_clear": { "scope": [ { "type": "all" } ], "priority": 1, "constraint": { "type": "clearance", "min": 0.2 } },
+        "r_width": { "scope": [ { "type": "net", "id": "n_vcc" } ], "constraint": { "type": "track_width", "min": 0.2, "preferred": 0.3, "max": 1 } },
+        "r_via": { "scope": [ { "type": "net_class", "id": "nc_default" } ], "constraint": { "type": "via", "diameter": 0.8, "drill": 0.4 } },
+        "r_pair": { "scope": [ { "type": "component", "id": "c_u1" } ], "constraint": { "type": "differential_pair", "gap": 0.15, "width": 0.2, "max_length": 100, "max_skew": 0.5 } },
+        "r_length": { "scope": [ { "type": "layer", "id": "top_cu" } ], "constraint": { "type": "length", "min": 1, "max": 50 } },
+        "r_opaque": { "scope": [ { "type": "all" } ], "constraint": { "type": "opaque", "language": "source-query", "expression": "InNet('GND')" } }
+      },
+      "footprints": {
+        "fp_r0603": {
+          "pads": {
+            "p1": {
+              "number": "1",
+              "function": "A",
+              "position": { "x": -0.8, "y": 0 },
+              "padstack": {
+                "layers": {
+                  "top_cu": { "state": "shape", "shape": { "type": "rectangle", "width": 0.9, "height": 0.95 } },
+                  "bot_cu": { "state": "no_copper" },
+                  "top_mask": { "state": "shape", "shape": { "type": "rectangle", "width": 1, "height": 1.05 }, "offset": { "x": 0.01, "y": 0 }, "rotation": 0 },
+                  "top_paste": { "state": "shape", "shape": { "type": "rectangle", "width": 0.8, "height": 0.85 } }
+                },
+                "thermal": { "top_cu": { "mode": "relief", "spoke_count": 4, "spoke_angle": 45, "spoke_width": 0.25, "gap": 0.2 } },
+                "clearance": 0.15,
+                "margins": {
+                  "top_mask": { "absolute": 0.05, "inherited_from": "board_rule" },
+                  "top_paste": { "absolute": -0.02, "ratio": 0.9, "order": "absolute_then_ratio", "inherited_from": "footprint" }
+                },
+                "tenting": { "top_mask": false }
+              }
+            },
+            "p2": {
+              "number": "2",
+              "position": { "x": 0.8, "y": 0 },
+              "padstack": { "layers": { "top_cu": { "state": "shape", "shape": { "type": "rectangle", "width": 0.9, "height": 0.95 } } } }
+            }
+          },
+          "graphics": {
+            "g1": { "layer": "top_silk", "geometry": { "type": "path", "path": [ { "curve": { "type": "line", "start": { "x": -0.3, "y": 0.6 }, "end": { "x": 0.3, "y": 0.6 } } } ] }, "stroke": { "width": 0.12, "style": "solid" } }
+          },
+          "texts": {
+            "t1": { "text": "REF**", "layer": "top_silk", "anchor": "center", "position": { "x": 0, "y": -1.2 }, "size": 0.8, "pen_width": 0.1 }
+          },
+          "rule_areas": {
+            "k1": {
+              "regions": [ { "outer": [
+                { "curve": { "type": "line", "start": { "x": -1.5, "y": -0.7 }, "end": { "x": 1.5, "y": -0.7 } } },
+                { "curve": { "type": "line", "start": { "x": 1.5, "y": -0.7 }, "end": { "x": 1.5, "y": 0.7 } } },
+                { "curve": { "type": "line", "start": { "x": 1.5, "y": 0.7 }, "end": { "x": -1.5, "y": 0.7 } } },
+                { "curve": { "type": "line", "start": { "x": -1.5, "y": 0.7 }, "end": { "x": -1.5, "y": -0.7 } } }
+              ] } ],
+              "affects": ["via"],
+              "restriction": "prohibit"
+            }
+          },
+          "anchors": [ { "name": "origin", "position": { "x": 0, "y": 0 } } ]
+        },
+        "fp_zoo": {
+          "pads": {
+            "a": { "number": "1", "position": { "x": 0, "y": 0 }, "padstack": { "layers": { "top_cu": { "state": "shape", "shape": { "type": "circle", "diameter": 1.6 } } } } },
+            "b": { "number": "2", "position": { "x": 3, "y": 0 }, "padstack": { "layers": { "top_cu": { "state": "shape", "shape": { "type": "oval", "width": 2, "height": 1 } } } } },
+            "c": { "number": "3", "position": { "x": 6, "y": 0 }, "padstack": { "layers": { "top_cu": { "state": "shape", "shape": { "type": "rounded_rectangle", "width": 1.5, "height": 1, "corner_radius": 0.2 } } } } },
+            "d": { "number": "4", "position": { "x": 9, "y": 0 }, "padstack": { "layers": { "top_cu": { "state": "shape", "shape": { "type": "rounded_rectangle", "width": 1.5, "height": 1, "corner_radius_ratio": 0.25, "corners": ["top_left", "bottom_right"] } } } } },
+            "e": { "number": "5", "position": { "x": 12, "y": 0 }, "padstack": { "layers": { "top_cu": { "state": "shape", "shape": { "type": "chamfered_rectangle", "width": 1.5, "height": 1, "chamfer": 0.2, "corners": ["top_right"] } } } } },
+            "f": { "number": "6", "position": { "x": 15, "y": 0 }, "padstack": { "layers": { "top_cu": { "state": "shape", "shape": { "type": "trapezoid", "width": 2, "top_width": 1, "height": 1 } } } } },
+            "g": { "number": "7", "position": { "x": 18, "y": 0 }, "padstack": { "layers": { "top_cu": { "state": "shape", "shape": { "type": "polygon", "points": [ { "x": 0, "y": 0 }, { "x": 1, "y": 0 }, { "x": 0.5, "y": 1 } ] } } } } },
+            "h": {
+              "number": "8",
+              "position": { "x": 21, "y": 0 },
+              "padstack": { "layers": { "top_cu": { "state": "shape", "shape": { "type": "custom", "operations": [
+                { "op": "union", "region": {
+                  "outer": [
+                    { "curve": { "type": "line", "start": { "x": 0, "y": 0 }, "end": { "x": 2, "y": 0 } } },
+                    { "curve": { "type": "line", "start": { "x": 2, "y": 0 }, "end": { "x": 2, "y": 1 } } },
+                    { "curve": { "type": "line", "start": { "x": 2, "y": 1 }, "end": { "x": 0, "y": 1 } } },
+                    { "curve": { "type": "line", "start": { "x": 0, "y": 1 }, "end": { "x": 0, "y": 0 } } }
+                  ],
+                  "holes": [ [ { "curve": { "type": "circle", "center": { "x": 1, "y": 0.5 }, "radius": 0.25 }, "reversed": true } ] ]
+                } },
+                { "op": "difference", "region": {
+                  "outer": [
+                    { "curve": { "type": "line", "start": { "x": 1.5, "y": 0.1 }, "end": { "x": 1.9, "y": 0.1 } } },
+                    { "curve": { "type": "line", "start": { "x": 1.9, "y": 0.1 }, "end": { "x": 1.9, "y": 0.3 } } },
+                    { "curve": { "type": "line", "start": { "x": 1.9, "y": 0.3 }, "end": { "x": 1.5, "y": 0.3 } } },
+                    { "curve": { "type": "line", "start": { "x": 1.5, "y": 0.3 }, "end": { "x": 1.5, "y": 0.1 } } }
+                  ]
+                } }
+              ] } } } }
+            },
+            "i": {
+              "number": "9",
+              "position": { "x": 24, "y": 0 },
+              "padstack": { "layers": { "top_cu": { "state": "shape", "shape": { "type": "circle", "diameter": 1.6 } }, "bot_cu": { "state": "shape", "shape": { "type": "circle", "diameter": 1.6 } } } },
+              "drills": [ { "id": "drl_round", "profile": { "type": "round", "diameter": 0.8 }, "plating": "plated", "plating_thickness": 0.025, "size_meaning": "finished", "span": { "type": "through" } } ]
+            },
+            "j": {
+              "number": "10",
+              "position": { "x": 27, "y": 0 },
+              "padstack": { "layers": { "top_cu": { "state": "shape", "shape": { "type": "oval", "width": 1.6, "height": 2.4 } } } },
+              "drills": [ { "id": "drl_slot", "profile": { "type": "slot", "width": 0.6, "length": 1.6, "rotation": 90 }, "offset": { "x": 0, "y": 0.1 }, "plating": "unplated", "size_meaning": "tool", "span": { "type": "layers", "start": "top_cu", "end": "bot_cu" } } ]
+            },
+            "k": {
+              "number": "11",
+              "position": { "x": 30, "y": 0 },
+              "padstack": { "layers": { "top_cu": { "state": "shape", "shape": { "type": "rectangle", "width": 1.6, "height": 1.6 } } } },
+              "drills": [ { "id": "drl_square", "profile": { "type": "square", "size": 0.9, "rotation": 45 }, "span": { "type": "depth", "start": "top_cu", "depth": 0.8 } } ]
+            }
+          }
+        }
+      },
+      "components": {
+        "c_r1": {
+          "name": "resistor",
+          "footprint": "fp_r0603",
+          "designator": "R1",
+          "value": "10k",
+          "properties": { "manufacturer_part": "EXAMPLE-0603-10K" },
+          "placement": {
+            "position": { "x": 10, "y": 20 },
+            "z": 0,
+            "rotation": 90,
+            "side": "bottom",
+            "mirror": false,
+            "transform": { "matrix": [0, 1, 0, 10, 1, 0, 0, 20, 0, 0, -1, 0] }
+          },
+          "fitted": true,
+          "schematic": { "id": "symbol-0001", "sheet": "sheet-1" },
+          "pad_nets": { "p1": { "state": "net", "id": "n_vcc" }, "p2": { "state": "net", "id": "n_gnd" } },
+          "body_mode": "shown",
+          "models": [ { "resource": "res_model", "transform": { "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] }, "unit_scale": 1, "visible": true, "appearance": { "source": "Black" } } ]
+        },
+        "c_u1": {
+          "footprint": "fp_zoo",
+          "designator": "U1",
+          "placement": { "position": { "x": 8, "y": 6 }, "side": "top" },
+          "pad_nets": { "a": { "state": "unknown" }, "b": { "state": "unconnected" } },
+          "body_mode": "hidden"
+        }
+      },
+      "variants": {
+        "v_dnp": { "name": "No resistor", "overrides": { "c_r1": { "fitted": false, "value": "0R", "footprint": "fp_r0603" } } }
+      },
+      "groups": {
+        "g_inner": { "name": "power", "members": [ { "kind": "route", "id": "r1" } ] },
+        "g_outer": { "members": [ { "kind": "group", "id": "g_inner" }, { "kind": "component", "id": "c_u1" } ], "locked": false }
+      },
+      "routes": {
+        "r1": {
+          "net": { "state": "net", "id": "n_vcc" },
+          "layer": "top_cu",
+          "path": [
+            { "curve": { "type": "line", "start": { "x": 0, "y": 0 }, "end": { "x": 5, "y": 0 } } },
+            { "curve": { "type": "arc", "center": { "x": 5, "y": 1 }, "radius": 1, "start_angle": -90, "sweep": 90 } },
+            { "curve": { "type": "cubic_bezier", "p0": { "x": 6, "y": 1 }, "p1": { "x": 7, "y": 1 }, "p2": { "x": 8, "y": 3 }, "p3": { "x": 9, "y": 4 } } }
+          ],
+          "width": { "type": "fixed", "width": 0.25 },
+          "cap": "round",
+          "join": "round"
+        },
+        "r2": {
+          "net": { "state": "unconnected" },
+          "layer": "bot_cu",
+          "path": [ { "curve": { "type": "line", "start": { "x": 1, "y": 1 }, "end": { "x": 4, "y": 1 } } } ],
+          "width": { "type": "profile", "stations": [ { "position": 0, "width": 0.2 }, { "position": 1, "width": 0.4 } ] },
+          "cap": "flat",
+          "join": "miter",
+          "locked": true
+        }
+      },
+      "vias": {
+        "via1": {
+          "net": { "state": "net", "id": "n_gnd" },
+          "position": { "x": 12, "y": 12 },
+          "via_type": "through",
+          "padstack": { "layers": {
+            "top_cu": { "state": "shape", "shape": { "type": "circle", "diameter": 0.8 } },
+            "bot_cu": { "state": "shape", "shape": { "type": "circle", "diameter": 0.8 } }
+          } },
+          "drills": [ { "id": "drl_v1", "profile": { "type": "round", "diameter": 0.4 }, "plating": "plated", "span": { "type": "through" } } ],
+          "span": { "start": "top_cu", "end": "bot_cu" },
+          "fill": "plugged"
+        },
+        "via2": {
+          "position": { "x": 14, "y": 12 },
+          "via_type": "micro",
+          "padstack": { "layers": { "top_cu": { "state": "shape", "shape": { "type": "circle", "diameter": 0.5 } } } },
+          "drills": [
+            { "id": "drl_bd", "profile": { "type": "round", "diameter": 0.6 }, "span": { "type": "depth", "start": "bot_cu", "depth": 0.5 },
+              "backdrill": { "bore": "drl_v1", "entry_side": "bottom", "tool_diameter": 0.6, "stop": { "type": "layer", "layer": "bot_cu" }, "max_stub": 0.1 } }
+          ],
+          "span": { "start": "top_cu", "end": "bot_cu" },
+          "fill": "capped",
+          "stack": ["via1"]
+        }
+      },
+      "zones": {
+        "z1": {
+          "net": { "state": "net", "id": "n_gnd" },
+          "layers": ["bot_cu"],
+          "boundary": [ { "outer": [
+            { "curve": { "type": "line", "start": { "x": 0, "y": 0 }, "end": { "x": 40, "y": 0 } } },
+            { "curve": { "type": "line", "start": { "x": 40, "y": 0 }, "end": { "x": 40, "y": 30 } } },
+            { "curve": { "type": "line", "start": { "x": 40, "y": 30 }, "end": { "x": 0, "y": 30 } } },
+            { "curve": { "type": "line", "start": { "x": 0, "y": 30 }, "end": { "x": 0, "y": 0 } } }
+          ] } ],
+          "priority": 1,
+          "tie": "source_order",
+          "clearance": 0.3,
+          "min_width": 0.2,
+          "thermal": { "mode": "relief", "spoke_count": 4, "spoke_angle": 45, "spoke_width": 0.3, "gap": 0.25 },
+          "island_removal": { "enabled": true, "min_area": 0.5 },
+          "hatch": { "pitch": 1, "angle": 45, "width": 0.2 },
+          "fill_style": "hatched",
+          "fill": {
+            "validity": "stale",
+            "engine": "example-fill",
+            "engine_version": "1",
+            "input_digest": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            "regions": { "bot_cu": [ { "outer": [
+              { "curve": { "type": "line", "start": { "x": 0.5, "y": 0.5 }, "end": { "x": 39.5, "y": 0.5 } } },
+              { "curve": { "type": "line", "start": { "x": 39.5, "y": 0.5 }, "end": { "x": 39.5, "y": 29.5 } } },
+              { "curve": { "type": "line", "start": { "x": 39.5, "y": 29.5 }, "end": { "x": 0.5, "y": 29.5 } } },
+              { "curve": { "type": "line", "start": { "x": 0.5, "y": 29.5 }, "end": { "x": 0.5, "y": 0.5 } } }
+            ] } ] }
+          }
+        }
+      },
+      "copper_regions": {
+        "cr1": {
+          "net": { "state": "net", "id": "n_gnd" },
+          "layer": "top_cu",
+          "regions": [ { "outer": [
+            { "curve": { "type": "line", "start": { "x": 2, "y": 2 }, "end": { "x": 4, "y": 2 } } },
+            { "curve": { "type": "line", "start": { "x": 4, "y": 2 }, "end": { "x": 4, "y": 4 } } },
+            { "curve": { "type": "line", "start": { "x": 4, "y": 4 }, "end": { "x": 2, "y": 4 } } },
+            { "curve": { "type": "line", "start": { "x": 2, "y": 4 }, "end": { "x": 2, "y": 2 } } }
+          ] } ]
+        }
+      },
+      "keepouts": {
+        "ko1": {
+          "layers": ["top_cu"],
+          "regions": [ { "outer": [
+            { "curve": { "type": "line", "start": { "x": 30, "y": 20 }, "end": { "x": 35, "y": 20 } } },
+            { "curve": { "type": "line", "start": { "x": 35, "y": 20 }, "end": { "x": 35, "y": 25 } } },
+            { "curve": { "type": "line", "start": { "x": 35, "y": 25 }, "end": { "x": 30, "y": 25 } } },
+            { "curve": { "type": "line", "start": { "x": 30, "y": 25 }, "end": { "x": 30, "y": 20 } } }
+          ] } ],
+          "affects": ["track", "via"],
+          "restriction": "prohibit",
+          "rule_overrides": ["r_clear"]
+        }
+      },
+      "drills": [
+        { "id": "drl_mount", "profile": { "type": "round", "diameter": 3.2 }, "offset": { "x": 4, "y": 26 }, "plating": "unplated", "span": { "type": "through" } }
+      ],
+      "texts": {
+        "t_title": {
+          "text": "Rev ${REVISION}",
+          "expression": { "expression": "${REVISION}", "scope": "project" },
+          "layer": "top_silk",
+          "owner": { "kind": "component", "id": "c_u1" },
+          "visible": true,
+          "mirror": false,
+          "anchor": "bottom_left",
+          "position": { "x": 5, "y": 5 },
+          "size": 1,
+          "pen_width": 0.15,
+          "rotation": 0,
+          "line_spacing": 1.2,
+          "wrap_width": 20,
+          "bold": true,
+          "italic": false,
+          "knockout": false,
+          "font": { "type": "stroke", "name": "newstroke", "namespace": "stroke", "version": "1" }
+        },
+        "t_ttf": {
+          "text": "Hello",
+          "layer": "top_silk",
+          "anchor": "center",
+          "position": { "x": 25, "y": 25 },
+          "size": 1.5,
+          "font": { "type": "true_type", "resource": "res_font", "name": "Example Sans" }
+        }
+      },
+      "graphics": {
+        "gr1": { "layer": "fab", "geometry": { "type": "path", "path": [ { "curve": { "type": "line", "start": { "x": 1, "y": 1 }, "end": { "x": 9, "y": 1 } } } ] }, "stroke": { "width": 0.1, "style": "dashed" } },
+        "gr2": {
+          "layer": "top_silk",
+          "geometry": { "type": "area", "region": { "outer": [ { "curve": { "type": "circle", "center": { "x": 30, "y": 8 }, "radius": 1 } } ] } },
+          "filled": true,
+          "owner": { "kind": "zone", "id": "z1" }
+        }
+      },
+      "frames": {
+        "fr1": { "layer": "fab", "min": { "x": 0, "y": 0 }, "max": { "x": 10, "y": 5 }, "border": { "width": 0.1 }, "padding": 0.5 }
+      },
+      "tables": {
+        "tb1": {
+          "layer": "fab",
+          "position": { "x": 1, "y": 1 },
+          "column_widths": [10, 20],
+          "row_heights": [5, 5],
+          "rows": [ [ { "text": "A" }, { "text": "B" } ], [ { "text": "merged", "col_span": 2 } ] ],
+          "border": { "width": 0.1, "style": "dotted" }
+        }
+      },
+      "barcodes": {
+        "bc1": { "layer": "top_silk", "symbology": "qr", "content": "https://example.invalid/board/1", "options": { "ecc": "M" }, "position": { "x": 30, "y": 5 }, "rotation": 0, "size": { "x": 8, "y": 8 } }
+      },
+      "dimensions": {
+        "dm1": {
+          "layer": "fab",
+          "dimension_type": "linear",
+          "references": [ { "type": "point", "point": { "x": 0, "y": 0 } }, { "type": "object", "object": { "kind": "component", "id": "c_u1" } } ],
+          "units": "mm",
+          "precision": 3,
+          "tolerance": 0.05,
+          "arrow_style": "closed",
+          "text_override": "40 mm"
+        }
+      },
+      "bodies": {
+        "bd_sphere": { "shape": { "type": "sphere", "center": [1, 2, 3], "radius": 0.5 }, "visible": true, "appearance": { "rgba": [0.5, 0.5, 0.5, 1] } },
+        "bd_extrusion": { "shape": { "type": "extrusion", "profile": { "outer": [
+          { "curve": { "type": "line", "start": { "x": 0, "y": 0 }, "end": { "x": 2, "y": 0 } } },
+          { "curve": { "type": "line", "start": { "x": 2, "y": 0 }, "end": { "x": 2, "y": 2 } } },
+          { "curve": { "type": "line", "start": { "x": 2, "y": 2 }, "end": { "x": 0, "y": 2 } } },
+          { "curve": { "type": "line", "start": { "x": 0, "y": 2 }, "end": { "x": 0, "y": 0 } } }
+        ] }, "z": 0, "height": 1.2 } },
+        "bd_mesh": { "shape": { "type": "mesh", "resource": "res_model" } },
+        "bd_model": { "shape": { "type": "model", "resource": "res_model", "transform": { "matrix": [1, 0, 0, 5, 0, 1, 0, 5, 0, 0, 1, 0] } } }
+      }
+    }
+  },
+  "source_fidelity": [
+    {
+      "id": "sf1",
+      "source_format": "example-source",
+      "source_release": "1",
+      "input_digest": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "offset": 0,
+      "length": 3,
+      "retained": { "base64": "YWJj", "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" },
+      "links": [ { "board": "b1", "object": { "kind": "component", "id": "c_u1" } } ],
+      "edit_validity": "not_reusable"
+    }
+  ],
+  "extensions": {
+    "acme.example": { "version": "1", "required": false, "value": { "list": [1, 2, 3], "nothing": null } }
+  },
+  "notes": [
+    { "code": "legacy.unclassified", "severity": "Info", "stage": "decode", "count": 2, "message": "An older diagnostic kept as written", "disposition": "preserved" }
+  ]
+}

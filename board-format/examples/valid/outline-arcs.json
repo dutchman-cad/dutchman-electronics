@@ -1,0 +1,36 @@
+{
+  "format": "name.pcb",
+  "format_version": "1.0",
+  "project": { "id": "outline-arcs", "name": "A board edge made of exact lines and arcs" },
+  "boards": {
+    "b1": {
+      "boundary": [
+        {
+          "outer": [
+            { "curve": { "type": "line", "start": { "x": 2, "y": 0 }, "end": { "x": 38, "y": 0 } } },
+            { "curve": { "type": "arc", "center": { "x": 38, "y": 2 }, "radius": 2, "start_angle": -90, "sweep": 90 } },
+            { "curve": { "type": "line", "start": { "x": 40, "y": 2 }, "end": { "x": 40, "y": 28 } } },
+            { "curve": { "type": "arc", "center": { "x": 38, "y": 28 }, "radius": 2, "start_angle": 0, "sweep": 90 } },
+            { "curve": { "type": "line", "start": { "x": 38, "y": 30 }, "end": { "x": 2, "y": 30 } } },
+            { "curve": { "type": "arc", "center": { "x": 2, "y": 28 }, "radius": 2, "start_angle": 90, "sweep": 90 } },
+            { "curve": { "type": "line", "start": { "x": 0, "y": 28 }, "end": { "x": 0, "y": 2 } } },
+            { "curve": { "type": "arc", "center": { "x": 2, "y": 2 }, "radius": 2, "start_angle": 180, "sweep": 90 } }
+          ],
+          "holes": [
+            [
+              { "curve": { "type": "circle", "center": { "x": 20, "y": 15 }, "radius": 3 }, "reversed": true }
+            ]
+          ]
+        },
+        {
+          "outer": [
+            { "curve": { "type": "line", "start": { "x": 45, "y": 0 }, "end": { "x": 50, "y": 0 } } },
+            { "curve": { "type": "line", "start": { "x": 50, "y": 0 }, "end": { "x": 50, "y": 5 } } },
+            { "curve": { "type": "line", "start": { "x": 50, "y": 5 }, "end": { "x": 45, "y": 5 } } },
+            { "curve": { "type": "line", "start": { "x": 45, "y": 5 }, "end": { "x": 45, "y": 0 } } }
+          ]
+        }
+      ]
+    }
+  }
+}
