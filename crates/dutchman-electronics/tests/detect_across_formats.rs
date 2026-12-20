@@ -22,6 +22,17 @@ fn collect_files(directory: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
 // Expected formats come from fixture names, independently of the detectors. Export folders
 // also contain source boards, models, scripts, licenses, and expected-value JSON files.
 fn expected_format(path: &Path) -> Option<&'static str> {
+    // ".json" alone names no format: EasyEDA Standard boards are the JSON files of the
+    // EasyEDA test-board folders, and every other JSON file is expected to select nothing.
+    let in_easyeda_boards = path
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .windows(3)
+        .any(|w| w == ["easyeda", "tests", "boards"]);
+    if in_easyeda_boards && extension_of(path).as_deref() == Some("json") {
+        return Some("easyeda_std");
+    }
     match extension_of(path).as_deref() {
         Some("pcbdoc") => Some("altium_pcbdoc"),
         Some("kicad_pcb") => Some("kicad_pcb"),

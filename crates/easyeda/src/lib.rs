@@ -40,17 +40,18 @@ impl InputFormat for EasyEda {
         &["json"]
     }
 
-    fn detect(&self, head: &[u8], extension: Option<&str>) -> Detection {
-        let named = extension.is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    fn detect(&self, head: &[u8], _extension: Option<&str>) -> Detection {
+        // ".json" is shared by many formats and by plain data files, so the name alone
+        // never claims a file: only the document's own head does.
         let text = String::from_utf8_lossy(head);
         let looks = text.trim_start().starts_with('{')
             && text.contains("\"head\"")
             && text.contains("\"docType\"")
             && text.contains("\"editorVersion\"");
-        match (looks, named) {
-            (true, _) => Detection::Yes,
-            (false, true) => Detection::MaybeByName,
-            (false, false) => Detection::No,
+        if looks {
+            Detection::Yes
+        } else {
+            Detection::No
         }
     }
 

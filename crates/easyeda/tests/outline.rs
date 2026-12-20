@@ -205,10 +205,9 @@ fn the_boards_are_detected_by_content() {
         let head = &bytes[..4096.min(bytes.len())];
         assert_eq!(EasyEda.detect(head, None), Detection::Yes, "{name}");
     }
-    assert_eq!(
-        EasyEda.detect(b"[1,2]", Some("json")),
-        Detection::MaybeByName
-    );
+    // Other JSON files (expected values, package manifests) are not claimed by name.
+    assert_eq!(EasyEda.detect(b"[1,2]", Some("json")), Detection::No);
+    assert_eq!(EasyEda.detect(b"{\"a\": 1}", Some("json")), Detection::No);
     assert_eq!(EasyEda.detect(b"[1,2]", Some("txt")), Detection::No);
 }
 
