@@ -3,7 +3,8 @@
 Dutchman Electronics draws the generic 3D bodies of tscircuit parts (`crates/dutchman-electronics/src/tsc_bodies.rs`
 and `tsc_bodies/`) as a port, to Rust and to exact STEP solids, of the body generator of jscad-electronics, and takes
 the default sizes of footprint strings (pin pitch, lead length, body width of `soic8`, `qfp44`, ...) from tscircuit's
-footprinter. Both are MIT licensed. Their notices follow, as the licenses require.
+footprinter. Both are MIT licensed. The Circuit JSON element definitions kept in `third_party/circuit-json/`
+are ISC licensed. Their notices follow, as the licenses require.
 
 ## ATTRIBUTION
 
@@ -13,6 +14,7 @@ footprinter. Both are MIT licensed. Their notices follow, as the licenses requir
 | circuit-json-to-gltf | https://github.com/tscircuit/circuit-json-to-gltf | 0.0.169 (CAD-to-scene rotations, model origin registration, OBJ preference, and inline material dialect) | MIT, Copyright (c) 2024 tscircuit Inc. |
 | footprinter | https://github.com/tscircuit/footprinter | 0.0.451 (default sizes of the footprint strings, read as data) | MIT, Copyright (c) 2024 tscircuit Inc. |
 | alphabet | https://github.com/tscircuit/alphabet | 0.0.25 (the silkscreen font's stroke glyphs and metrics, `crates/tscircuit-json/src/alphabet.rs`) | MIT, Copyright (c) 2024 tscircuit Inc. |
+| circuit-json | https://github.com/tscircuit/circuit-json | commit `878683fc6c22e787b35c9257f05a0a62e7a43417` (the element definitions in `third_party/circuit-json/`, kept as the reference for the tscircuit writer; not compiled) | ISC, Copyright (c) 2024 tscircuit Inc. |
 
 What comes from them: the dimensions and construction of the chip bodies (01005 to 2512), SOIC, TSSOP, MSOP, SOT-23,
 SOT-23-5, SOT-223, SOD-123 (including its flat variants), DIP, QFN, QFP, TQFP, LQFP, pin headers, female headers, and
@@ -102,3 +104,21 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+### circuit-json
+
+ISC License
+
+Copyright (c) 2024 tscircuit Inc.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
