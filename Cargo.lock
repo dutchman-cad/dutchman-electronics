@@ -188,6 +188,7 @@ dependencies = [
 name = "dutchman-board-cli"
 version = "0.4.0"
 dependencies = [
+ "dutchman-board-format-kicad",
  "dutchman-board-core",
  "dutchman-board-format-neutral",
  "dutchman-board-model",
@@ -200,6 +201,15 @@ version = "0.4.0"
 dependencies = [
  "schemars",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "dutchman-board-format-kicad"
+version = "0.4.0"
+dependencies = [
+ "dutchman-board-core",
+ "dutchman-board-model",
  "serde_json",
 ]
 
@@ -231,6 +241,9 @@ dependencies = [
 name = "dutchman-electronics"
 version = "0.4.0"
 dependencies = [
+ "dutchman-board-core",
+ "dutchman-board-format-kicad",
+ "dutchman-board-model",
  "altium-pcbdoc",
  "board-model",
  "board-step",
