@@ -63,6 +63,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "board-neutral"
+version = "0.4.0"
+dependencies = [
+ "altium-pcbdoc",
+ "board-model",
+ "dutchman-board-core",
+ "dutchman-board-format-neutral",
+ "dutchman-board-model",
+ "serde_json",
+]
+
+[[package]]
 name = "board-step"
 version = "0.4.0"
 dependencies = [
