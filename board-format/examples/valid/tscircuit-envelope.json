@@ -161,6 +161,7 @@
         "c": {
           "footprint": "fp",
           "designator": "R1",
+          "body_mode": "unknown",
           "placement": {
             "position": {
               "x": -12,
