@@ -1451,7 +1451,7 @@ impl V<'_> {
         for (pid, pad) in &fp.pads {
             let pp = j(&j(&p, "pads"), pid);
             self.id(&pp, pid);
-            if pad.number.is_empty() {
+            if pad.number.as_ref().is_some_and(|number| number.is_empty()) {
                 self.err(
                     "id.empty",
                     &j(&pp, "number"),

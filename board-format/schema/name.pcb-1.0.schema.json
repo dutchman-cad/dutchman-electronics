@@ -3201,8 +3201,11 @@
           ]
         },
         "number": {
-          "description": "The pad number or pin name that the schematic and nets use.",
-          "type": "string"
+          "description": "The pad number or pin name; absent when the source does not supply it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "padstack": {
           "$ref": "#/$defs/Padstack"
@@ -3225,7 +3228,6 @@
         }
       },
       "required": [
-        "number",
         "position",
         "padstack"
       ],

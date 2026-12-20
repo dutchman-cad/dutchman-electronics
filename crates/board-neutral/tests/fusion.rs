@@ -36,9 +36,55 @@ fn fusion_placements_and_unplated_holes() {
             assert!((c.placement.rotation - part["rot"].as_f64().unwrap()).abs() <= 0.001);
             assert_eq!(c.value.as_deref(), part["value"].as_str());
         }
+        let pads: Vec<_> = board
+            .footprints
+            .values()
+            .flat_map(|f| f.pads.values())
+            .collect();
+        assert_eq!(
+            pads.len(),
+            source
+                .board
+                .copper
+                .iter()
+                .filter(|p| matches!(
+                    p,
+                    board_model::CopperItem::Pad { .. }
+                        | board_model::CopperItem::PolygonPad { .. }
+                ))
+                .count()
+        );
+        let plated: Vec<_> = pads
+            .iter()
+            .flat_map(|p| p.drills.iter())
+            .filter(|d| d.plating == dutchman_board_model::Plating::Plated)
+            .collect();
+        assert_eq!(
+            plated.len(),
+            expected["holes"]["plated_pad_drills"]["count"]
+                .as_u64()
+                .unwrap() as usize
+        );
+        for (d, e) in plated.iter().zip(
+            expected["holes"]["plated_pad_drills"]["diameters"]
+                .as_array()
+                .unwrap(),
+        ) {
+            let dutchman_board_model::DrillProfile::Round { diameter } = d.profile else {
+                panic!("round hole expected")
+            };
+            assert!((diameter - e.as_f64().unwrap()).abs() <= 0.001);
+        }
         let holes: Vec<_> = board
             .drills
             .iter()
+            .chain(
+                board
+                    .footprints
+                    .values()
+                    .flat_map(|f| f.pads.values())
+                    .flat_map(|p| p.drills.iter()),
+            )
             .filter(|d| d.plating == dutchman_board_model::Plating::Unplated)
             .collect();
         assert_eq!(

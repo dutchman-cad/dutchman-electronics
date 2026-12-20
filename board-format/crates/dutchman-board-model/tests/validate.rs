@@ -202,3 +202,22 @@ fn a_layer_cannot_be_paired_with_itself_or_across_a_missing_partner() {
     });
     assert!(codes(&doc).contains(&"layer.pair".to_string()));
 }
+
+#[test]
+fn unknown_pad_number_is_distinct_from_an_empty_number() {
+    let mut doc = with_board(|b| {
+        b.footprints.insert("fp".into(), serde_json::from_value(json!({"pads":{"p":{"position":{"x":0,"y":0},"padstack":{"layers":{"top":{"state":"shape","shape":{"type":"circle","diameter":1}}}}}}})).unwrap());
+    });
+    assert!(codes(&doc).is_empty());
+    doc.boards
+        .get_mut("b")
+        .unwrap()
+        .footprints
+        .get_mut("fp")
+        .unwrap()
+        .pads
+        .get_mut("p")
+        .unwrap()
+        .number = Some(String::new());
+    assert!(codes(&doc).contains(&"id.empty".to_string()));
+}
