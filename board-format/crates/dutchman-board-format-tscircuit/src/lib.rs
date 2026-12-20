@@ -110,7 +110,9 @@ fn round_drill(v: &Value) -> Option<f64> {
         || text(get(get(d, "span"), "type")) != "through"
         || text(get(d, "plating")) != "plated"
         || d.get("backdrill").is_some()
-        || d.get("offset").is_some()
+        // The model always writes an offset; only a nonzero one moves the hole off the pad.
+        || number(get(get(d, "offset"), "x")) != 0.0
+        || number(get(get(d, "offset"), "y")) != 0.0
     {
         return None;
     }

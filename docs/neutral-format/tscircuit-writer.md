@@ -56,7 +56,7 @@ Canonical JSON serialization and ordered neutral maps provide identical bytes
 on repeated encoding. The format crate depends only on other format crates.
 The cross-boundary reader comparison lives under the repository command tests.
 The CC0 neutral fixture's known numbers are in
-[examples/README.txt](../../board-format/examples/README.txt). Tests check JSON
+[examples/README.md](../../board-format/examples/README.md). Tests check JSON
 shape, numeric geometry within 0.001 mm, deterministic bytes, strict refusal,
 output budgets, and existing-reader recovery. Independent application loading
 remains unverified.
