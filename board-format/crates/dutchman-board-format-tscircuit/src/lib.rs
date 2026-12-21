@@ -104,11 +104,12 @@ fn transform(p: Point, place: &Placement) -> Point {
 fn pads(
     board: &Board,
     fp: &Footprint,
-    place: &Placement,
+    component: &Component,
     owner: &str,
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
 ) {
+    let place = &component.placement;
     for (id, p) in &fp.pads {
         let path = format!("{owner}/pads/{id}");
         if p.padstack.layers.values().any(|l| matches!(l, LayerShape::Shape {offset,rotation,..} if *offset != Point::default() || *rotation != 0.0)) {loss(notes,&path);continue;}
@@ -238,12 +239,13 @@ fn pads(
         }
         out.push(e);
         loss(notes, &format!("{path}/padstack"));
-        extras(
-            &serialized(p),
-            &["position", "rotation", "padstack", "drills"],
-            &path,
-            notes,
-        );
+        let mut written = vec!["position", "rotation", "padstack", "drills"];
+        // A pad on a net gets a port that carries its number.
+        if matches!(component.pad_nets.get(id), Some(NetRef::Net { id }) if board.nets.contains_key(id))
+        {
+            written.push("number");
+        }
+        extras(&serialized(p), &written, &path, notes);
         extras(&serialized(&p.padstack), &["layers"], &path, notes);
         loss(notes, &format!("{path}/drills"));
     }
@@ -472,7 +474,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             out.push(json!({"type":"source_component","source_component_id":owner,"name":c.designator,"ftype":"simple_chip"}));
             out.push(json!({"type":"pcb_component","pcb_component_id":owner,"source_component_id":owner,"center":p.position,"rotation":p.rotation,"layer":l,"width":0,"height":0}));
             if let Some(fp) = b.footprints.get(&c.footprint) {
-                pads(b, fp, p, &owner, &mut out, &mut notes);
+                pads(b, fp, c, &owner, &mut out, &mut notes);
                 extras(
                     &serialized(fp),
                     &["pads"],
