@@ -1451,6 +1451,13 @@ impl V<'_> {
         for (pid, pad) in &fp.pads {
             let pp = j(&j(&p, "pads"), pid);
             self.id(&pp, pid);
+            if pad.number.is_empty() {
+                self.err(
+                    "id.empty",
+                    &j(&pp, "number"),
+                    "pad number must not be empty",
+                );
+            }
             self.point(&j(&pp, "position"), &pad.position);
             self.fin(&j(&pp, "rotation"), pad.rotation);
             self.padstack(&j(&pp, "padstack"), b, &pad.padstack);

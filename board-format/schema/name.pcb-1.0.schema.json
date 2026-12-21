@@ -3202,7 +3202,6 @@
         },
         "number": {
           "description": "The pad number or pin name that the schematic and nets use.",
-          "default": "",
           "type": "string"
         },
         "padstack": {
@@ -3226,6 +3225,7 @@
         }
       },
       "required": [
+        "number",
         "position",
         "padstack"
       ],

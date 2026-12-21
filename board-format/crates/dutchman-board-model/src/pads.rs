@@ -307,7 +307,6 @@ object! {
     /// that places the footprint.
     pub struct Pad {
         /// The pad number or pin name that the schematic and nets use.
-        #[serde(default)]
         pub number: String,
         /// Pin function, when the source states it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
