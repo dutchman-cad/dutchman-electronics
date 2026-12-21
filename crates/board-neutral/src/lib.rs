@@ -92,6 +92,294 @@ fn drill(hole: b::Hole, id: String, at: b::Point, rotation: f64, plated: bool) -
     }
 }
 
+fn shape(s: b::PadShape, x: f64, y: f64) -> n::Shape {
+    match s {
+        b::PadShape::Round if (x - y).abs() <= f64::EPSILON => n::Shape::Circle { diameter: x },
+        b::PadShape::Round | b::PadShape::Oval => n::Shape::Oval {
+            width: x,
+            height: y,
+        },
+        b::PadShape::Rectangle => n::Shape::Rectangle {
+            width: x,
+            height: y,
+        },
+        b::PadShape::RoundedRectangle { radius_ratio } => n::Shape::RoundedRectangle {
+            width: x,
+            height: y,
+            corner_radius: None,
+            corner_radius_ratio: Some(radius_ratio),
+            corners: None,
+        },
+    }
+}
+fn local(p: b::Point, origin: b::Point, angle: f64, flip: bool) -> b::Point {
+    let (s, c) = angle.to_radians().sin_cos();
+    let x = p.x - origin.x;
+    let y = p.y - origin.y;
+    b::Point {
+        x: c * x + s * y,
+        y: (-s * x + c * y) * if flip { -1.0 } else { 1.0 },
+    }
+}
+fn custom(shapes: &[b::Contour], at: b::Point, angle: f64, flip: bool) -> n::Shape {
+    let operations = shapes
+        .iter()
+        .map(|contour| {
+            let mut c = contour.clone();
+            for segment in &mut c.segments {
+                match segment {
+                    b::Segment::Line { from, to } => {
+                        *from = local(*from, at, angle, flip);
+                        *to = local(*to, at, angle, flip);
+                    }
+                    b::Segment::Arc {
+                        center,
+                        start_deg,
+                        end_deg,
+                        clockwise,
+                        ..
+                    } => {
+                        *center = local(*center, at, angle, flip);
+                        *start_deg -= angle;
+                        *end_deg -= angle;
+                        if flip {
+                            *start_deg = -*start_deg;
+                            *end_deg = -*end_deg;
+                            *clockwise = !*clockwise;
+                        }
+                    }
+                }
+            }
+            n::CustomOperation {
+                op: n::ShapeOp::Union,
+                region: region(&c, &[]),
+            }
+        })
+        .collect();
+    n::Shape::Custom { operations }
+}
+fn pad(
+    board: &b::Board,
+    out: &mut n::Board,
+    doc: &mut n::Document,
+    item: &b::CopperItem,
+    i: usize,
+    net: n::NetRef,
+) -> Result<(), b::ReadError> {
+    let (layer, at, owner, hole, plated, rotation, inner, tented, expansion) = match item {
+        b::CopperItem::Pad {
+            layer,
+            at,
+            owner,
+            hole,
+            plated,
+            rotation_deg,
+            inner,
+            tented,
+            mask_expansion,
+            ..
+        } => (
+            *layer,
+            *at,
+            owner,
+            *hole,
+            *plated,
+            *rotation_deg,
+            inner,
+            tented,
+            mask_expansion,
+        ),
+        b::CopperItem::PolygonPad {
+            layer,
+            at,
+            owner,
+            hole,
+            plated,
+            inner,
+            tented,
+            mask_expansion,
+            ..
+        } => (
+            *layer,
+            *at,
+            owner,
+            *hole,
+            *plated,
+            0.0,
+            inner,
+            tented,
+            mask_expansion,
+        ),
+        _ => return Ok(()),
+    };
+    let component = owner.as_ref().and_then(|o| {
+        board
+            .components
+            .iter()
+            .enumerate()
+            .find(|(_, c)| &c.designator == o)
+    });
+    let (fid, cid, position, angle, flip) = if let Some((j, c)) = component {
+        (
+            format!("footprint-{j}"),
+            format!("component-{j}"),
+            local(at, c.at, c.rotation_deg, c.side == b::Side::Bottom),
+            c.rotation_deg,
+            c.side == b::Side::Bottom,
+        )
+    } else {
+        let fid = format!("loose-footprint-{i}");
+        let cid = format!("loose-component-{i}");
+        out.footprints.insert(
+            fid.clone(),
+            serde_json::from_value(json!({"attributes":{},"pads":{}}))
+                .map_err(|e| b::ReadError::Invalid(e.to_string()))?,
+        );
+        out.components.insert(cid.clone(),serde_json::from_value(json!({"attributes":{},"footprint":fid,"designator":format!("loose-pad-{i}"),"placement":{"position":{"x":0.0,"y":0.0},"side":"top"},"body_mode":"unknown"})).map_err(|e| b::ReadError::Invalid(e.to_string()))?);
+        dropped(
+            doc,
+            &format!("/copper/{i}/owner"),
+            "A pad without a resolved component owner uses a generated carrier component.",
+        );
+        (fid, cid, at, 0.0, false)
+    };
+    let source = board
+        .layers
+        .get(layer)
+        .ok_or_else(|| b::ReadError::Invalid("Pad layer is missing".into()))?;
+    let all = source.side.is_none() && source.position.is_none();
+    let mut ps = n::Padstack::default();
+    for (j, l) in board.layers.iter().enumerate() {
+        if !(j == layer
+            || all
+                && matches!(l.kind, b::LayerKind::Copper | b::LayerKind::Plane)
+                && (l.side.is_some() || l.position.is_some()))
+        {
+            continue;
+        }
+        let copper = if let Some((_, contours)) = inner.iter().find(|(k, _)| *k == j) {
+            if contours.is_empty() {
+                ps.layers
+                    .insert(format!("layer-{j}"), n::LayerShape::NoCopper);
+                continue;
+            }
+            custom(contours, at, angle, flip)
+        } else {
+            match item {
+                b::CopperItem::Pad {
+                    shape: s,
+                    size_x,
+                    size_y,
+                    bottom,
+                    ..
+                } => {
+                    let (s, x, y) = if all && l.side == Some(b::Side::Bottom) {
+                        bottom.unwrap_or((*s, *size_x, *size_y))
+                    } else {
+                        (*s, *size_x, *size_y)
+                    };
+                    shape(s, x, y)
+                }
+                b::CopperItem::PolygonPad { shapes, bottom, .. } => custom(
+                    if all && l.side == Some(b::Side::Bottom) {
+                        bottom.as_deref().unwrap_or(shapes)
+                    } else {
+                        shapes
+                    },
+                    at,
+                    angle,
+                    flip,
+                ),
+                _ => continue,
+            }
+        };
+        let turn = if matches!(copper, n::Shape::Custom { .. }) {
+            0.0
+        } else {
+            (rotation - angle) * if flip { -1.0 } else { 1.0 }
+        };
+        ps.layers.insert(
+            format!("layer-{j}"),
+            n::LayerShape::Shape {
+                shape: copper,
+                offset: n::Point::default(),
+                rotation: turn,
+            },
+        );
+    }
+    for (j, l) in board
+        .layers
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.kind == b::LayerKind::SolderMask)
+    {
+        let index = match l.side {
+            Some(b::Side::Top) => 0,
+            Some(b::Side::Bottom) => 1,
+            None => continue,
+        };
+        if let Some(t) = tented.get(index).copied().flatten() {
+            ps.tenting.insert(format!("layer-{j}"), t);
+        }
+        if let Some(e) = expansion
+            .get(index)
+            .copied()
+            .flatten()
+            .or(board.solder_mask_expansion)
+        {
+            ps.margins.insert(
+                format!("layer-{j}"),
+                n::Margin {
+                    absolute: Some(e),
+                    ratio: None,
+                    order: None,
+                    inherited_from: None,
+                },
+            );
+        }
+    }
+    let drills = hole
+        .map(|h| {
+            let mut d = drill(
+                h,
+                format!("pad-drill-{i}"),
+                b::Point::default(),
+                rotation,
+                plated,
+            );
+            match &mut d.profile {
+                n::DrillProfile::Slot { rotation, .. }
+                | n::DrillProfile::Square { rotation, .. } => {
+                    *rotation = (*rotation - angle) * if flip { -1.0 } else { 1.0 }
+                }
+                _ => {}
+            }
+            d
+        })
+        .into_iter()
+        .collect::<Vec<_>>();
+    if tented.iter().any(Option::is_some) || expansion.iter().any(Option::is_some) {
+        dropped(doc, &format!("/copper/{i}/mask"), "Mask settings without a corresponding mask layer and margin inheritance are outside this envelope.");
+    }
+    let pid = format!("pad-{i}");
+    let p = serde_json::from_value(
+        json!({"attributes":{},"position":point(position),"padstack":ps,"drills":drills}),
+    )
+    .map_err(|e| b::ReadError::Invalid(e.to_string()))?;
+    if let Some(f) = out.footprints.get_mut(&fid) {
+        f.pads.insert(pid.clone(), p);
+    }
+    if let Some(c) = out.components.get_mut(&cid) {
+        c.pad_nets.insert(pid, net);
+    }
+    dropped(
+        doc,
+        &format!("/copper/{i}/number"),
+        "The reader model does not supply pad numbers; the pad number remains unknown.",
+    );
+    Ok(())
+}
+
 /// Converts a reader board and its decode notes. Invalid geometry returns an error;
 /// no invalid or partially converted document is returned.
 pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::ReadError> {
@@ -323,32 +611,8 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
             continue;
         }
         match item {
-            b::CopperItem::Pad {
-                at,
-                hole,
-                plated,
-                rotation_deg,
-                ..
-            } => {
-                if let Some(h) = hole {
-                    out.drills.push(drill(
-                        *h,
-                        format!("pad-drill-{i}"),
-                        *at,
-                        *rotation_deg,
-                        *plated,
-                    ));
-                }
-                dropped(&mut doc, &format!("/copper/{i}"), "Pad copper, ownership, and mask settings are outside this envelope; pad numbers are unavailable.");
-            }
-            b::CopperItem::PolygonPad {
-                at, hole, plated, ..
-            } => {
-                if let Some(h) = hole {
-                    out.drills
-                        .push(drill(*h, format!("pad-drill-{i}"), *at, 0.0, *plated));
-                }
-                dropped(&mut doc, &format!("/copper/{i}"), "Custom pad copper, ownership, and mask settings are outside this envelope; pad numbers are unavailable.");
+            b::CopperItem::Pad { .. } | b::CopperItem::PolygonPad { .. } => {
+                pad(board, &mut out, &mut doc, item, i, net)?;
             }
             b::CopperItem::Region {
                 layer,
@@ -406,10 +670,38 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
             ),
         }
     }
+    for (i, m) in board.mask_openings.iter().enumerate() {
+        let lid = if let Some((j, _)) = board
+            .layers
+            .iter()
+            .enumerate()
+            .find(|(_, l)| l.kind == b::LayerKind::SolderMask && l.side == Some(m.side))
+        {
+            format!("layer-{j}")
+        } else {
+            let id = format!("mask-{:?}", m.side);
+            out.layers.insert(id.clone(),serde_json::from_value(json!({"attributes":{},"kind":"solder_mask","side":if m.side==b::Side::Top {"top"}else{"bottom"}})).map_err(|e|b::ReadError::Invalid(e.to_string()))?);
+            id
+        };
+        out.graphics.insert(format!("mask-opening-{i}"),serde_json::from_value(json!({"attributes":{},"layer":lid,"filled":true,"geometry":{"type":"area","region":region(&m.contour,&m.holes)}})).map_err(|e|b::ReadError::Invalid(e.to_string()))?);
+    }
+    for (i, t) in board.texts.iter().enumerate() {
+        let anchor = match (t.anchor.horizontal, t.anchor.vertical) {
+            (b::HorizontalAnchor::Left, b::VerticalAnchor::Top) => "top_left",
+            (b::HorizontalAnchor::Center, b::VerticalAnchor::Top) => "top_center",
+            (b::HorizontalAnchor::Right, b::VerticalAnchor::Top) => "top_right",
+            (b::HorizontalAnchor::Left, b::VerticalAnchor::Center) => "middle_left",
+            (b::HorizontalAnchor::Center, b::VerticalAnchor::Center) => "center",
+            (b::HorizontalAnchor::Right, b::VerticalAnchor::Center) => "middle_right",
+            (b::HorizontalAnchor::Left, _) => "bottom_left",
+            (b::HorizontalAnchor::Center, _) => "bottom_center",
+            (b::HorizontalAnchor::Right, _) => "bottom_right",
+        };
+        out.texts.insert(format!("text-{i}"),serde_json::from_value(json!({"attributes":{},"text":t.content,"layer":format!("layer-{}",t.layer),"position":point(t.at),"rotation":t.rotation_deg,"size":t.height,"mirror":t.mirrored,"anchor":anchor,"line_spacing":t.line_pitch,"wrap_width":t.wrap_width,"knockout":t.knockout})).map_err(|e|b::ReadError::Invalid(e.to_string()))?);
+        dropped(&mut doc,&format!("/texts/{i}"),"Font metrics, baseline anchoring, ownership, and knockout geometry are outside this text envelope.");
+    }
     for (field, present) in [
         ("stack", board.stack.is_some()),
-        ("mask_openings", !board.mask_openings.is_empty()),
-        ("texts", !board.texts.is_empty()),
         ("variants", !board.variants.is_empty()),
         ("free_models", !board.free_models.is_empty()),
         ("appearance", board.appearance != b::Appearance::default()),

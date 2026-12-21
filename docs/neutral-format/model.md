@@ -115,7 +115,8 @@ model assignment without deleting the base design. We do not flatten all variant
 into the selected 3D assembly. Groups reference IDs, allow nesting without cycles,
 and preserve names and locks independently of footprint ownership.
 
-Pads have pad number/pin mapping, optional component owner, net ID, local placement,
+Pads have a pad number or pin name (absent when the source does not supply it, never
+guessed), optional component owner, net ID, local placement,
 and a padstack. A padstack explicitly associates each physical layer with copper
 shape or no copper. Shared definitions may be referenced; missing is unknown,
 not automatically the top shape. Shapes include circle, oval/obround, rectangle,
