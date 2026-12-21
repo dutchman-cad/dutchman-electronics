@@ -273,6 +273,90 @@ fn routes(
     Ok(())
 }
 
+// Through vias require known, equal circular copper on every physical copper layer.
+fn vias(
+    board: &dutchman_board_model::Board,
+    output: &mut String,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Result<(), Refusal> {
+    use dutchman_board_model::{
+        DrillProfile, DrillSpan, LayerKind, LayerShape, NetRef, Plating, Shape, Side, ViaType,
+    };
+    let copper: Vec<_> = board
+        .layers
+        .iter()
+        .filter(|(_, l)| l.kind == LayerKind::Copper)
+        .collect();
+    for (id, via) in &board.vias {
+        let field = format!("{path}/vias/{id}");
+        let geometry = (|| {
+            if via.via_type != ViaType::Through || copper.len() != 2 {
+                return None;
+            }
+            let span = via.span.as_ref()?;
+            if board.layers.get(&span.start)?.side != Side::Top
+                || board.layers.get(&span.end)?.side != Side::Bottom
+            {
+                return None;
+            }
+            let mut size = None;
+            for (layer, _) in &copper {
+                let LayerShape::Shape {
+                    shape: Shape::Circle { diameter },
+                    offset,
+                    ..
+                } = via.padstack.layers.get(*layer)?
+                else {
+                    return None;
+                };
+                if *offset != Point::default() || size.is_some_and(|s| s != *diameter) {
+                    return None;
+                }
+                size = Some(*diameter);
+            }
+            let [drill] = via.drills.as_slice() else {
+                return None;
+            };
+            let DrillProfile::Round { diameter } = &drill.profile else {
+                return None;
+            };
+            if drill.plating != Plating::Plated
+                || drill.offset != Point::default()
+                || !matches!(drill.span, DrillSpan::Through)
+            {
+                return None;
+            }
+            let NetRef::Net { id } = &via.net else {
+                return None;
+            };
+            Some((size?, *diameter, &board.nets.get(id)?.net_name))
+        })();
+        let Some((size, drill, net)) = geometry else {
+            dropped(notes, &field);
+            continue;
+        };
+        output.push_str(&format!(
+            "(via (at {}) (size {size}) (drill {drill}) (layers \"F.Cu\" \"B.Cu\") (net {}))\n",
+            point(via.position),
+            quoted(net)
+        ));
+        // Preserve geometry while explicitly accounting for all remaining semantics.
+        let mut value = serde_json::to_value(via).map_err(|_| refuse("Cannot inspect via"))?;
+        if let Some(fields) = value.as_object_mut() {
+            for key in ["net", "position", "via_type", "span"] {
+                fields.remove(key);
+            }
+            for (key, value) in fields {
+                if meaningful(value) {
+                    dropped(notes, &format!("{field}/{key}"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Validates and stages one board. Strict mode refuses any inherited or additional loss.
 /// No project file, resource loading, or destination I/O is performed.
 pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Encoded, Refusal> {
@@ -309,7 +393,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
     let value = serde_json::to_value(board).map_err(|_| refuse("Cannot inspect board"))?;
     if let Some(fields) = value.as_object() {
         for (key, v) in fields {
-            if !matches!(key.as_str(), "boundary" | "routes") && meaningful(v) {
+            if !matches!(key.as_str(), "boundary" | "routes" | "vias") && meaningful(v) {
                 dropped(&mut notes, &format!("/boards/{id}/{key}"));
             }
         }
@@ -328,6 +412,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         &mut notes,
         &format!("/boards/{id}"),
     )?;
+    vias(board, &mut output, &mut notes, &format!("/boards/{id}"))?;
     for (i, region) in board.boundary.iter().enumerate() {
         let contours = std::iter::once(&region.outer).chain(region.holes.iter());
         let mut geometry = Vec::new();

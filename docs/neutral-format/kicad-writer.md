@@ -24,8 +24,15 @@ and unsupported curves omit the entire route with an encode note. Route metadata
 cap, and join fields receive separate loss notes. Net aliases, classes, ties,
 pin membership, and identity remain covered by the aggregate net loss note.
 
+We write through vias on two-copper-layer boards with known top-to-bottom spans,
+matching centered circular copper shapes, one centered plated round through drill,
+and a named net. We preserve position, diameter, drill diameter, layers, and net.
+Unknown spans, unknown nets, blind vias, buried vias, microvias, unequal shapes,
+and multilayer via stacks remain outside this envelope and receive encode notes.
+Padstack process fields, drill metadata, fill, and identity receive loss notes.
+
 We write no `.kicad_pro`. We do not yet write
-vias, footprints, pads, reference, or value. These are deferred envelope
+footprints, pads, reference, or value. These are deferred envelope
 extensions, not claimed limitations of KiCad. Unknown values receive no invented
 electrical or mechanical defaults. KiCad may apply its own application defaults
 when opening a file whose settings are absent; those are not authored values.
@@ -52,6 +59,7 @@ pages already cited in `crates/kicad-pcb/README.md` are:
 |---|---|
 | Parentheses, quoted strings, and decimal numbers | https://dev-docs.kicad.org/en/file-formats/sexpr-intro/ |
 | `kicad_pcb`, `version`, `generator`, and `layers` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
+| `via`, `at`, `size`, `drill`, `layers`, and via `net` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `net`, `segment`, `arc`, `start`, `mid`, `end`, `width`, and `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `general`, `thickness`, `setup`, `stackup`, and stack `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `gr_line`, `gr_arc`, `gr_circle`, `start`, `mid`, `end`, `center`, `stroke`, `width`, `type`, and `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
@@ -75,3 +83,10 @@ radius, widths, and net names within 0.001 mm. The existing neutral examples
 also exercise deterministic source-less output. Major arcs have a separate exact
 splitting test. We have not verified application opening and saving for these
 electrical objects; independent application acceptance remains pending.
+
+Through-via evidence is `k10-one-track-arc-via.kicad_pcb` and its README:
+page position (140, 120), diameter 0.8 mm, drill 0.4 mm, F.Cu to B.Cu,
+and GND. We test neutral output by reading it back and comparing those numbers
+within 0.001 mm, plus layer names and net names. Negative tests require omission
+and encode notes for missing span, net, drill, or copper shape. Footprints and
+pads remain deferred; no footprint or pad tokens are claimed in this step.
