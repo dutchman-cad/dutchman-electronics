@@ -37,7 +37,7 @@ fn excluded_fields_are_reported() {
     assert!(output
         .notes
         .iter()
-        .any(|n| n.field_paths.iter().any(|p| p.ends_with("/vias"))));
+        .any(|n| n.field_paths.iter().any(|p| p.contains("/vias/"))));
     assert!(!std::str::from_utf8(&output.bytes).unwrap().contains("(via"));
 }
 
@@ -84,4 +84,30 @@ fn route_envelope_and_exact_major_arcs() {
         result.bytes,
         encode(&doc, &Budget::default(), false).unwrap().bytes
     );
+}
+
+#[test]
+fn through_via_requires_known_geometry_and_connectivity() {
+    let doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
+    for case in 0..5 {
+        let mut doc = doc.clone();
+        let board = doc.boards.values_mut().next().unwrap();
+        board.vias.remove("via2");
+        let via = board.vias.get_mut("via1").unwrap();
+        match case {
+            1 => via.span = None,
+            2 => via.net = dutchman_board_model::NetRef::Unknown,
+            3 => via.drills.clear(),
+            4 => via.padstack.layers.clear(),
+            _ => {}
+        }
+        let encoded = encode(&doc, &Budget::default(), false).unwrap();
+        let text = std::str::from_utf8(&encoded.bytes).unwrap();
+        assert_eq!(text.contains("(via "), case == 0);
+        assert!(encoded.notes.iter().any(|n| n
+            .field_paths
+            .iter()
+            .any(|p| p.starts_with("/boards/b1/vias/via1"))));
+    }
 }

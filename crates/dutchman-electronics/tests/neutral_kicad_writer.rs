@@ -188,3 +188,64 @@ fn named_routes_survive_readback() {
         }
     }
 }
+
+#[test]
+fn through_via_survives_readback() {
+    // Known dimensions from k10-one-track-arc-via.README.txt.
+    let mut value: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../board-format/examples/valid/two-layer-board.json"
+    ))
+    .unwrap();
+    value["boards"]["b1"]["vias"] = serde_json::json!({
+        "through": {
+            "net":{"state":"net","id":"n_gnd"},
+            "position":{"x":140,"y":-120}, "via_type":"through",
+            "span":{"start":"top_cu","end":"bot_cu"},
+            "padstack":{"layers":{
+                "top_cu":{"state":"shape","shape":{"type":"circle","diameter":0.8}},
+                "bot_cu":{"state":"shape","shape":{"type":"circle","diameter":0.8}}
+            }},
+            "drills":[{"id":"via_bore","profile":{"type":"round","diameter":0.4},"plating":"plated","span":{"type":"through"}}]
+        }
+    });
+    let doc: Document = serde_json::from_value(value).unwrap();
+    let result = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+    let read = kicad_pcb::read_with(&result.bytes, &Default::default()).unwrap();
+    let vias: Vec<_> = read
+        .board
+        .copper
+        .iter()
+        .filter_map(|item| {
+            if let board_model::CopperItem::Via {
+                at,
+                diameter,
+                drill,
+                net,
+                layers,
+                ..
+            } = item
+            {
+                Some((at, diameter, drill, net, layers))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(vias.len(), 1);
+    let (at, size, drill, net, layers) = vias[0];
+    assert!((at.x - 140.0).abs() < 0.001);
+    assert!((at.y + 120.0).abs() < 0.001);
+    assert!((size - 0.8).abs() < 0.001);
+    assert!((drill - 0.4).abs() < 0.001);
+    assert_eq!(net.as_deref(), Some("GND"));
+    assert!(layers.is_none()); // The reader uses None for a through span.
+    assert!(std::str::from_utf8(&result.bytes)
+        .unwrap()
+        .contains("(layers \"F.Cu\" \"B.Cu\")"));
+    assert_eq!(
+        result.bytes,
+        dutchman_board_format_kicad::encode(&doc, &Budget::default(), false)
+            .unwrap()
+            .bytes
+    );
+}
