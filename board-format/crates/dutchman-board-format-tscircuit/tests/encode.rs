@@ -125,7 +125,7 @@ fn extended_shapes_and_arc_loss() {
 }
 
 #[test]
-fn unvendored_connectivity_and_text_have_loss_notes() {
+fn unwritten_net_and_text_fields_have_loss_notes() {
     let budget = Budget::default();
     let decoded = dutchman_board_format_neutral::decode(
         include_bytes!("../../../examples/valid/two-layer-board.json"),
@@ -133,11 +133,49 @@ fn unvendored_connectivity_and_text_have_loss_notes() {
     )
     .unwrap();
     let encoded = encode(&decoded.document, &budget, false).unwrap();
-    for suffix in ["/nets", "/texts"] {
+    // The net and the text are written; the alias and the font have no place in the target.
+    for suffix in ["/nets/n_vcc/aliases", "/texts/t_ttf/font"] {
         assert!(encoded
             .notes
             .iter()
             .any(|n| n.field_paths.iter().any(|p| p.ends_with(suffix))
                 && n.code == "target.feature_dropped"));
     }
+}
+#[test]
+fn absent_pad_number_makes_no_port() {
+    let budget = Budget::default();
+    let mut document = dutchman_board_format_neutral::decode(
+        include_bytes!("../../../examples/valid/tscircuit-connectivity.json"),
+        &budget,
+    )
+    .unwrap()
+    .document;
+    let ports = |document: &dutchman_board_model::Document| {
+        let encoded = encode(document, &budget, false).unwrap();
+        let elements: Vec<serde_json::Value> = serde_json::from_slice(&encoded.bytes).unwrap();
+        let noted = encoded
+            .notes
+            .iter()
+            .any(|n| n.field_paths.iter().any(|p| p.ends_with("/pads/p/number")));
+        let count = elements
+            .iter()
+            .filter(|e| e["type"] == "source_port")
+            .count();
+        (count, noted)
+    };
+    assert_eq!(ports(&document), (2, false));
+    document
+        .boards
+        .get_mut("b")
+        .unwrap()
+        .footprints
+        .get_mut("fp")
+        .unwrap()
+        .pads
+        .get_mut("p")
+        .unwrap()
+        .number = None;
+    // The pad stays, but no port name is made up for it.
+    assert_eq!(ports(&document), (1, true));
 }
