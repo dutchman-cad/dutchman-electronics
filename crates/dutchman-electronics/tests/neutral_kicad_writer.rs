@@ -111,7 +111,8 @@ fn physical_stack_survives_readback() {
             .board
             .layers
             .iter()
-            .filter(|l| l.kind == board_model::LayerKind::Copper)
+            // The reader lists through-hole pads on a "*.Cu" layer of its own.
+            .filter(|l| l.kind == board_model::LayerKind::Copper && l.name != "*.Cu")
             .collect();
         assert_eq!(copper.len(), if four { 4 } else { 2 });
         let expected = if four {
@@ -151,7 +152,17 @@ fn named_routes_survive_readback() {
     let doc: Document = serde_json::from_value(value).unwrap();
     let result = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
     let read = kicad_pcb::read_with(&result.bytes, &Default::default()).unwrap();
-    assert_eq!(read.board.copper.len(), 3);
+    assert_eq!(
+        read.board
+            .copper
+            .iter()
+            .filter(|c| matches!(
+                c,
+                board_model::CopperItem::Track { .. } | board_model::CopperItem::TrackArc { .. }
+            ))
+            .count(),
+        3
+    );
     for item in &read.board.copper {
         match item {
             board_model::CopperItem::Track {
@@ -186,7 +197,7 @@ fn named_routes_survive_readback() {
                 assert!((width - 0.3).abs() < 0.001);
                 assert_eq!(net.as_deref(), Some("SIG"));
             }
-            _ => panic!("unexpected copper"),
+            _ => {}
         }
     }
 }
@@ -250,4 +261,129 @@ fn through_via_survives_readback() {
             .unwrap()
             .bytes
     );
+}
+
+#[test]
+fn footprint_pads_survive_readback() {
+    // CC0 one-resistor: local pads +/-0.8, rectangle 0.9 x 0.95.
+    // CC0 k10-oval-drills: oval 3 x 1.6, slot 2 x 0.8.
+    for side in ["top", "bottom"] {
+        for shape in ["rectangle", "rounded_rectangle", "circle", "oval"] {
+            for drilled in [false, true] {
+                let mut value: serde_json::Value = serde_json::from_str(include_str!(
+                    "../../../board-format/examples/valid/two-layer-board.json"
+                ))
+                .unwrap();
+                let b = &mut value["boards"]["b1"];
+                b.as_object_mut().unwrap().retain(|k, _| {
+                    matches!(
+                        k.as_str(),
+                        "boundary" | "layers" | "stackup" | "nets" | "netclasses"
+                    )
+                });
+                b["groups"] = serde_json::json!({});
+                b["variants"] = serde_json::json!({});
+                // The example's source-fidelity links name board objects removed above.
+                value["source_fidelity"] = serde_json::json!([]);
+                let b = &mut value["boards"]["b1"];
+                b["components"] = serde_json::json!({"r": {
+                    "footprint":"f", "designator":"R1", "value":"10k", "body_mode":"unknown",
+                    "placement":{"position":{"x":120,"y":-110},"rotation":30,"side":side},
+                    "pad_nets":{"p":{"state":"net","id":"n_gnd"}}
+                }});
+                for net in b["nets"].as_object_mut().unwrap().values_mut() {
+                    net["pins"] = serde_json::json!([]);
+                }
+                let geometry = match shape {
+                    "circle" => serde_json::json!({"type":shape,"diameter":1.6}),
+                    "rounded_rectangle" => {
+                        serde_json::json!({"type":shape,"width":0.9,"height":0.95,"corner_radius_ratio":0.25})
+                    }
+                    "oval" => serde_json::json!({"type":shape,"width":3,"height":1.6}),
+                    _ => serde_json::json!({"type":shape,"width":0.9,"height":0.95}),
+                };
+                let mut pad = serde_json::json!({"number":"1","position":{"x":0.8,"y":0.3},
+                    "padstack":{"layers":{"top_cu":{"state":"shape","shape":geometry}}}});
+                if drilled {
+                    pad["padstack"]["layers"]["bot_cu"] =
+                        pad["padstack"]["layers"]["top_cu"].clone();
+                    pad["drills"] = serde_json::json!([{"id":"hole", "profile": if shape == "oval" {
+                        serde_json::json!({"type":"slot","width":0.8,"length":2})
+                    } else { serde_json::json!({"type":"round","diameter":0.4}) },
+                        "plating":"plated","span":{"type":"through"}}]);
+                }
+                b["footprints"] = serde_json::json!({"f":{"pads":{"p":pad}}});
+                let doc: Document = serde_json::from_value(value).unwrap();
+                let findings = dutchman_board_model::validate(&doc, &Budget::default()).unwrap();
+                assert!(
+                    findings.is_empty(),
+                    "{side} {shape} {drilled}: {findings:?}"
+                );
+                let encoded =
+                    dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+                let read = kicad_pcb::read_with(&encoded.bytes, &Default::default()).unwrap();
+                let part = read
+                    .board
+                    .components
+                    .iter()
+                    .find(|c| c.designator == "R1")
+                    .unwrap();
+                assert!((part.rotation_deg - 30.0).abs() < 0.001);
+                assert!((part.at.x - 120.0).abs() < 0.001 && (part.at.y + 110.0).abs() < 0.001);
+                assert_eq!(part.comment, "10k");
+                assert_eq!(
+                    part.side,
+                    if side == "top" {
+                        board_model::Side::Top
+                    } else {
+                        board_model::Side::Bottom
+                    }
+                );
+                let placement = &doc.boards["b1"].components["r"].placement;
+                let expected = placement.apply_point(dutchman_board_model::Point::new(0.8, 0.3));
+                let pads: Vec<_> = read
+                    .board
+                    .copper
+                    .iter()
+                    .filter_map(|c| match c {
+                        board_model::CopperItem::Pad {
+                            at,
+                            size_x,
+                            size_y,
+                            hole,
+                            net,
+                            owner,
+                            ..
+                        } if owner.as_deref() == Some("R1") => {
+                            Some((at, size_x, size_y, hole, net))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert!(!pads.is_empty());
+                for (at, x, y, hole, net) in pads {
+                    assert!((at.x - expected.x).abs() < 0.001);
+                    assert!((at.y - expected.y).abs() < 0.001);
+                    let (w, h) = match shape {
+                        "circle" => (1.6, 1.6),
+                        "oval" => (3.0, 1.6),
+                        _ => (0.9, 0.95),
+                    };
+                    assert!((x - w).abs() < 0.001 && (y - h).abs() < 0.001);
+                    assert_eq!(net.as_deref(), Some("GND"));
+                    assert_eq!(hole.is_some(), drilled);
+                    match hole {
+                        Some(board_model::Hole::Round { diameter }) => {
+                            assert!((diameter - 0.4).abs() < 0.001)
+                        }
+                        Some(board_model::Hole::Slot { width, length, .. }) => {
+                            assert!((width - 0.8).abs() < 0.001 && (length - 2.0).abs() < 0.001)
+                        }
+                        None => {}
+                        _ => panic!("unexpected drill"),
+                    }
+                }
+            }
+        }
+    }
 }

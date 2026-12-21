@@ -120,3 +120,23 @@ fn through_via_requires_known_geometry_and_connectivity() {
             .any(|p| p.starts_with("/boards/b1/vias/via1"))));
     }
 }
+
+#[test]
+fn unknown_pad_shape_is_not_written() {
+    // An absent pad number is tested once the format allows one; today it is required.
+    let mut doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
+    let board = doc.boards.get_mut("b1").unwrap();
+    board
+        .footprints
+        .get_mut("fp_r0603")
+        .unwrap()
+        .pads
+        .get_mut("p1")
+        .unwrap()
+        .padstack
+        .layers
+        .clear();
+    // Empty stacks are invalid and are refused before any artifact is returned.
+    assert!(encode(&doc, &Budget::default(), false).is_err());
+}
