@@ -141,6 +141,8 @@ fn named_routes_survive_readback() {
     .unwrap();
     value["boards"]["b1"]["nets"]["sig"] = serde_json::json!({"net_name":"SIG"});
     value["boards"]["b1"]["groups"] = serde_json::json!({});
+    // Only the routes are compared here; vias have their own readback test.
+    value["boards"]["b1"]["vias"] = serde_json::json!({});
     value["boards"]["b1"]["routes"] = serde_json::json!({
         "front": {"net":{"state":"net","id":"sig"},"layer":"top_cu","width":{"type":"fixed","width":0.5},"path":[{"curve":{"type":"line","start":{"x":110,"y":-110},"end":{"x":120,"y":-110}}}]},
         "back": {"net":{"state":"net","id":"n_gnd"},"layer":"bot_cu","width":{"type":"fixed","width":0.4},"path":[{"curve":{"type":"line","start":{"x":110,"y":-120},"end":{"x":130,"y":-120}}}]},

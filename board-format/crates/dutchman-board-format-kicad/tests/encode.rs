@@ -102,7 +102,16 @@ fn through_via_requires_known_geometry_and_connectivity() {
             4 => via.padstack.layers.clear(),
             _ => {}
         }
-        let encoded = encode(&doc, &Budget::default(), false).unwrap();
+        // A via without drills or padstack layers is refused by the validator before the
+        // writer sees it; that also keeps it out of the board.
+        let encoded = match encode(&doc, &Budget::default(), false) {
+            Ok(encoded) => encoded,
+            Err(refusal) => {
+                assert_ne!(case, 0, "{refusal:?}");
+                assert_eq!(refusal.code, "check.invalid");
+                continue;
+            }
+        };
         let text = std::str::from_utf8(&encoded.bytes).unwrap();
         assert_eq!(text.contains("(via "), case == 0);
         assert!(encoded.notes.iter().any(|n| n
