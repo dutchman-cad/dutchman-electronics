@@ -228,7 +228,7 @@
           },
           "drills": [
             {
-              "id": "bore",
+              "id": "blind-bore",
               "profile": {
                 "type": "round",
                 "diameter": 0.4
@@ -276,7 +276,7 @@
           },
           "drills": [
             {
-              "id": "bore",
+              "id": "buried-bore",
               "profile": {
                 "type": "round",
                 "diameter": 0.4
@@ -324,7 +324,7 @@
           },
           "drills": [
             {
-              "id": "bore",
+              "id": "micro-bore",
               "profile": {
                 "type": "round",
                 "diameter": 0.2
