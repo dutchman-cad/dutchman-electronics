@@ -1,0 +1,344 @@
+{
+  "format": "name.pcb",
+  "format_version": "1.0",
+  "project": {
+    "id": "four-layer-vias"
+  },
+  "boards": {
+    "b1": {
+      "boundary": [
+        {
+          "outer": [
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 2,
+                  "y": 0
+                },
+                "end": {
+                  "x": 38,
+                  "y": 0
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "arc",
+                "center": {
+                  "x": 38,
+                  "y": 2
+                },
+                "radius": 2,
+                "start_angle": -90,
+                "sweep": 90
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 40,
+                  "y": 2
+                },
+                "end": {
+                  "x": 40,
+                  "y": 28
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "arc",
+                "center": {
+                  "x": 38,
+                  "y": 28
+                },
+                "radius": 2,
+                "start_angle": 0,
+                "sweep": 90
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 38,
+                  "y": 30
+                },
+                "end": {
+                  "x": 2,
+                  "y": 30
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "arc",
+                "center": {
+                  "x": 2,
+                  "y": 28
+                },
+                "radius": 2,
+                "start_angle": 90,
+                "sweep": 90
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 0,
+                  "y": 28
+                },
+                "end": {
+                  "x": 0,
+                  "y": 2
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "arc",
+                "center": {
+                  "x": 2,
+                  "y": 2
+                },
+                "radius": 2,
+                "start_angle": 180,
+                "sweep": 90
+              }
+            }
+          ],
+          "holes": [
+            [
+              {
+                "curve": {
+                  "type": "circle",
+                  "center": {
+                    "x": 20,
+                    "y": 15
+                  },
+                  "radius": 3
+                },
+                "reversed": true
+              }
+            ]
+          ]
+        }
+      ],
+      "frame": {
+        "origin": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      "layers": {
+        "top_cu": {
+          "kind": "copper",
+          "side": "top"
+        },
+        "in1": {
+          "kind": "copper",
+          "side": "internal"
+        },
+        "in2": {
+          "kind": "copper",
+          "side": "internal"
+        },
+        "bot_cu": {
+          "kind": "copper",
+          "side": "bottom"
+        }
+      },
+      "stackup": {
+        "nominal_thickness": 1.6,
+        "strata": [
+          {
+            "id": "cu0",
+            "layer": "top_cu",
+            "thickness": 0.035
+          },
+          {
+            "id": "d0",
+            "thickness": 0.48666666666666664
+          },
+          {
+            "id": "cu1",
+            "layer": "in1",
+            "thickness": 0.035
+          },
+          {
+            "id": "d1",
+            "thickness": 0.48666666666666664
+          },
+          {
+            "id": "cu2",
+            "layer": "in2",
+            "thickness": 0.035
+          },
+          {
+            "id": "d2",
+            "thickness": 0.48666666666666664
+          },
+          {
+            "id": "cu3",
+            "layer": "bot_cu",
+            "thickness": 0.035
+          }
+        ]
+      },
+      "nets": {
+        "sig": {
+          "net_name": "SIG"
+        }
+      },
+      "vias": {
+        "blind": {
+          "position": {
+            "x": 130,
+            "y": -115
+          },
+          "via_type": "blind",
+          "net": {
+            "state": "net",
+            "id": "sig"
+          },
+          "span": {
+            "start": "top_cu",
+            "end": "in1"
+          },
+          "padstack": {
+            "layers": {
+              "top_cu": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.8
+                }
+              },
+              "in1": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.8
+                }
+              }
+            }
+          },
+          "drills": [
+            {
+              "id": "blind-bore",
+              "profile": {
+                "type": "round",
+                "diameter": 0.4
+              },
+              "plating": "plated",
+              "span": {
+                "type": "layers",
+                "start": "top_cu",
+                "end": "in1"
+              }
+            }
+          ]
+        },
+        "buried": {
+          "position": {
+            "x": 135,
+            "y": -115
+          },
+          "via_type": "buried",
+          "net": {
+            "state": "net",
+            "id": "sig"
+          },
+          "span": {
+            "start": "in1",
+            "end": "in2"
+          },
+          "padstack": {
+            "layers": {
+              "in1": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.8
+                }
+              },
+              "in2": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.8
+                }
+              }
+            }
+          },
+          "drills": [
+            {
+              "id": "buried-bore",
+              "profile": {
+                "type": "round",
+                "diameter": 0.4
+              },
+              "plating": "plated",
+              "span": {
+                "type": "layers",
+                "start": "in1",
+                "end": "in2"
+              }
+            }
+          ]
+        },
+        "micro": {
+          "position": {
+            "x": 130,
+            "y": -150
+          },
+          "via_type": "micro",
+          "net": {
+            "state": "net",
+            "id": "sig"
+          },
+          "span": {
+            "start": "top_cu",
+            "end": "in1"
+          },
+          "padstack": {
+            "layers": {
+              "top_cu": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.5
+                }
+              },
+              "in1": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.5
+                }
+              }
+            }
+          },
+          "drills": [
+            {
+              "id": "micro-bore",
+              "profile": {
+                "type": "round",
+                "diameter": 0.2
+              },
+              "plating": "plated",
+              "span": {
+                "type": "layers",
+                "start": "top_cu",
+                "end": "in1"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

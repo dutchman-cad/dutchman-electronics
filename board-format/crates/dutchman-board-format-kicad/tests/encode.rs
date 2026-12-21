@@ -140,3 +140,30 @@ fn unknown_pad_shape_is_not_written() {
     // Empty stacks are invalid and are refused before any artifact is returned.
     assert!(encode(&doc, &Budget::default(), false).is_err());
 }
+
+#[test]
+fn partial_vias_require_a_written_stack() {
+    let doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/four-layer-vias.json")).unwrap();
+    let result = encode(&doc, &Budget::default(), false).unwrap();
+    let text = std::str::from_utf8(&result.bytes).unwrap();
+    assert_eq!(text.matches("(via blind ").count(), 2);
+    assert_eq!(text.matches("(via micro ").count(), 1);
+    assert!(text.contains("(layers \"In1.Cu\" \"In2.Cu\")"));
+    assert_eq!(
+        result.bytes,
+        encode(&doc, &Budget::default(), false).unwrap().bytes
+    );
+    let mut missing = doc.clone();
+    missing.boards.get_mut("b1").unwrap().stackup = None;
+    let result = encode(&missing, &Budget::default(), false).unwrap();
+    assert!(!std::str::from_utf8(&result.bytes)
+        .unwrap()
+        .contains("(via "));
+    for id in ["blind", "buried", "micro"] {
+        assert!(result
+            .notes
+            .iter()
+            .any(|n| n.field_paths.contains(&format!("/boards/b1/vias/{id}"))));
+    }
+}

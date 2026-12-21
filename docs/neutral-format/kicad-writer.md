@@ -24,12 +24,13 @@ and unsupported curves omit the entire route with an encode note. Route metadata
 cap, and join fields receive separate loss notes. Net aliases, classes, ties,
 pin membership, and identity remain covered by the aggregate net loss note.
 
-We write through vias on two-copper-layer boards with known top-to-bottom spans,
-matching centered circular copper shapes, one centered plated round through drill,
-and a named net. We preserve position, diameter, drill diameter, layers, and net.
-Unknown spans, unknown nets, blind vias, buried vias, microvias, unequal shapes,
-and multilayer via stacks remain outside this envelope and receive encode notes.
-Padstack process fields, drill metadata, fill, and identity receive loss notes.
+We write circular through vias and partial-span vias on supported physical stacks.
+Blind and buried vias use `blind`; top-to-first-internal microvias use `micro`.
+We preserve position, diameter, round plated drill, layer span, and named net.
+Copper shapes must match on every spanned layer, and the drill span must agree.
+Absent written layers, unknown spans, unknown nets, unequal shapes, depth drills, and
+other microvia spans receive encode loss notes. Process fields and identity
+remain covered by loss notes.
 
 We write footprint occurrences with reference, value, position, rotation, and side.
 Centered rectangle, round rectangle (all corners), circle, and oval pads preserve
@@ -40,7 +41,7 @@ Offsets, differing layer shapes, partial drill spans, and independently rotated
 slots omit the pad with a note. Mask, paste, process settings, and other metadata
 remain covered by aggregate footprint and component loss notes. We reflect local
 coordinates for bottom placement and explicit mirrors; pad angles are absolute.
-Blind and buried vias remain deferred with encode notes. We write no `.kicad_pro`. Unknown values receive no invented
+We write no `.kicad_pro`. Unknown values receive no invented
 electrical or mechanical defaults. KiCad may apply its own application defaults
 when opening a file whose settings are absent; those are not authored values.
 Without a supported stack, the two copper layer table entries are structural declarations only.
@@ -49,8 +50,8 @@ Without a supported stack, the two copper layer table entries are structural dec
 
 We use `target.feature_dropped`, stage `encode`, with field paths for each excluded
 nonempty board field and each excluded document field. This includes stackup,
-layers, nets, netclasses, rules, footprints, components, variants, groups, routes,
-vias, zones, copper regions, keepouts, drills, annotations, bodies, appearance,
+layer metadata, net metadata, netclasses, rules, footprint metadata, component metadata, variants, groups,
+zones, copper regions, keepouts, drills, annotations, bodies, appearance,
 frame, project metadata, resources, extensions, and source fidelity. Unsupported
 boundary regions receive a separate path. Identity and project metadata are not
 mapped, so even an outline-only document has a project loss. Strict mode refuses
@@ -67,7 +68,7 @@ pages already cited in `crates/kicad-pcb/README.md` are:
 | Parentheses, quoted strings, and decimal numbers | https://dev-docs.kicad.org/en/file-formats/sexpr-intro/ |
 | `kicad_pcb`, `version`, `generator`, and `layers` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `footprint`, `property`, `Reference`, `Value`, `pad`, `smd`, `thru_hole`, `np_thru_hole`, `rect`, `roundrect`, `roundrect_rratio`, `circle`, `oval`, `at`, `size`, `layers`, and `drill` | https://dev-docs.kicad.org/en/file-formats/sexpr-intro/ |
-| `via`, `at`, `size`, `drill`, `layers`, and via `net` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
+| `via`, `blind`, `micro`, `at`, `size`, `drill`, `layers`, and via `net` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `net`, `segment`, `arc`, `start`, `mid`, `end`, `width`, and `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `general`, `thickness`, `setup`, `stackup`, and stack `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `gr_line`, `gr_arc`, `gr_circle`, `start`, `mid`, `end`, `center`, `stroke`, `width`, `type`, and `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
@@ -99,3 +100,12 @@ and GND. We test neutral output by reading it back and comparing those numbers
 within 0.001 mm, plus layer names and net names. Negative tests require omission
 and encode notes for missing span, net, drill, or copper shape. Footprint readback tests compare both sides, rotated local placement, pad sizes,
 round drills, slot drills, and named nets within 0.001 mm.
+
+Partial-span evidence comes from the CC0 `k10-via-tenting-spans` and
+`k10-via-fill` boards: both blind and buried spans use `blind`.
+The CC0 `k10-all-features` board supplies `micro` at (130, 150),
+diameter 0.5 mm, drill 0.2 mm, F.Cu to In1.Cu, on SIG.
+The neutral `four-layer-vias.json` example records these dimensions and the
+blind and buried dimensions from `via-tenting-spans.README.txt`.
+Readback tests compare positions, diameters, drills, layer names, and nets
+within 0.001 mm. Other microvia spans remain outside the tested envelope.

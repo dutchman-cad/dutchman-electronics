@@ -387,3 +387,51 @@ fn footprint_pads_survive_readback() {
         }
     }
 }
+
+#[test]
+fn partial_vias_survive_readback() {
+    let doc: Document = serde_json::from_str(include_str!(
+        "../../../board-format/examples/valid/four-layer-vias.json"
+    ))
+    .unwrap();
+    let result = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+    let read = kicad_pcb::read_with(&result.bytes, &Default::default()).unwrap();
+    let vias: Vec<_> = read
+        .board
+        .copper
+        .iter()
+        .filter_map(|item| {
+            if let board_model::CopperItem::Via {
+                at,
+                diameter,
+                drill,
+                net,
+                layers,
+                ..
+            } = item
+            {
+                Some((at, diameter, drill, net, layers))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(vias.len(), 3);
+    for (x, y, size, bore, start, end) in [
+        (130.0, -115.0, 0.8, 0.4, "F.Cu", "In1.Cu"),
+        (135.0, -115.0, 0.8, 0.4, "In1.Cu", "In2.Cu"),
+        (130.0, -150.0, 0.5, 0.2, "F.Cu", "In1.Cu"),
+    ] {
+        let (at, diameter, drill, net, layers) = vias
+            .iter()
+            .find(|(at, ..)| (at.x - x).abs() < 0.001 && (at.y - y).abs() < 0.001)
+            .unwrap();
+        assert!((at.x - x).abs() < 0.001 && (at.y - y).abs() < 0.001);
+        assert!((*diameter - size).abs() < 0.001);
+        assert!((*drill - bore).abs() < 0.001);
+        assert_eq!(net.as_deref(), Some("SIG"));
+        let (a, b) = layers.unwrap();
+        assert_eq!(read.board.layers[a].name, start);
+        assert_eq!(read.board.layers[b].name, end);
+    }
+}

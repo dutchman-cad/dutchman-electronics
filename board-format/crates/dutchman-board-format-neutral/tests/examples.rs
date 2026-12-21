@@ -28,6 +28,7 @@ fn the_valid_examples_are_the_expected_set() {
         valid_names(),
         [
             "curves",
+            "four-layer-vias",
             "minimal",
             "outline-arcs",
             "tscircuit-envelope",
