@@ -173,11 +173,11 @@
           },
           "pad_nets": {
             "p": {
-              "type": "net",
+              "state": "net",
               "id": "signal"
             },
             "plated": {
-              "type": "net",
+              "state": "net",
               "id": "signal"
             }
           }
@@ -226,7 +226,7 @@
             }
           ],
           "net": {
-            "type": "net",
+            "state": "net",
             "id": "signal"
           }
         }
@@ -254,7 +254,7 @@
             "width": 0.15
           },
           "net": {
-            "type": "net",
+            "state": "net",
             "id": "signal"
           }
         }
