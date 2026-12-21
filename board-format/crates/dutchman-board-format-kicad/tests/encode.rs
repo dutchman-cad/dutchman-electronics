@@ -122,8 +122,40 @@ fn through_via_requires_known_geometry_and_connectivity() {
 }
 
 #[test]
+fn absent_pad_number_is_written_empty_with_a_note() {
+    let mut doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
+    let empty_pads = |doc: &Document| {
+        let encoded = encode(doc, &Budget::default(), false).unwrap();
+        let noted = encoded
+            .notes
+            .iter()
+            .any(|n| n.field_paths.iter().any(|p| p.ends_with("/pads/p1/number")));
+        let text = String::from_utf8(encoded.bytes).unwrap();
+        (text.matches("(pad \"\" ").count(), noted)
+    };
+    assert_eq!(empty_pads(&doc), (0, false));
+    let board = doc.boards.get_mut("b1").unwrap();
+    let users = board
+        .components
+        .values()
+        .filter(|c| c.footprint == "fp_r0603")
+        .count();
+    assert!(users > 0);
+    board
+        .footprints
+        .get_mut("fp_r0603")
+        .unwrap()
+        .pads
+        .get_mut("p1")
+        .unwrap()
+        .number = None;
+    // Each component that uses the footprint writes the pad once, without a made-up number.
+    assert_eq!(empty_pads(&doc), (users, true));
+}
+
+#[test]
 fn unknown_pad_shape_is_not_written() {
-    // An absent pad number is tested once the format allows one; today it is required.
     let mut doc: Document =
         serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
     let board = doc.boards.get_mut("b1").unwrap();
