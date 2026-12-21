@@ -273,35 +273,68 @@ fn routes(
     Ok(())
 }
 
-// Through vias require known, equal circular copper on every physical copper layer.
+// Vias require known, equal circular copper over their physical span.
 fn vias(
     board: &dutchman_board_model::Board,
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
+    stack_output: &str,
 ) -> Result<(), Refusal> {
     use dutchman_board_model::{
-        DrillProfile, DrillSpan, LayerKind, LayerShape, NetRef, Plating, Shape, Side, ViaType,
+        DrillProfile, DrillSpan, LayerKind, LayerShape, NetRef, Plating, Shape, ViaType,
     };
     let copper: Vec<_> = board
-        .layers
-        .iter()
-        .filter(|(_, l)| l.kind == LayerKind::Copper)
-        .collect();
+        .stackup
+        .as_ref()
+        .map(|stack| {
+            stack
+                .strata
+                .iter()
+                .filter_map(|s| s.layer.as_ref())
+                .filter(|id| {
+                    board
+                        .layers
+                        .get(*id)
+                        .is_some_and(|l| l.kind == LayerKind::Copper)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     for (id, via) in &board.vias {
         let field = format!("{path}/vias/{id}");
         let geometry = (|| {
-            if via.via_type != ViaType::Through || copper.len() != 2 {
+            if !stack_output.contains("(stackup") {
                 return None;
             }
             let span = via.span.as_ref()?;
-            if board.layers.get(&span.start)?.side != Side::Top
-                || board.layers.get(&span.end)?.side != Side::Bottom
-            {
+            let start = copper.iter().position(|id| **id == span.start)?;
+            let end = copper.iter().position(|id| **id == span.end)?;
+            if start >= end {
+                return None;
+            }
+            let full = start == 0 && end + 1 == copper.len();
+            let token = match via.via_type {
+                ViaType::Through if full => "",
+                ViaType::Blind if !full && (start == 0 || end + 1 == copper.len()) => "blind ",
+                ViaType::Buried if start > 0 && end + 1 < copper.len() => "blind ",
+                ViaType::Micro if start == 0 && end == 1 => "micro ",
+                _ => return None,
+            };
+            let name = |i: usize| {
+                if i == 0 {
+                    "F.Cu".to_string()
+                } else if i + 1 == copper.len() {
+                    "B.Cu".to_string()
+                } else {
+                    format!("In{i}.Cu")
+                }
+            };
+            if via.padstack.layers.len() != end - start + 1 {
                 return None;
             }
             let mut size = None;
-            for (layer, _) in &copper {
+            for layer in copper.iter().skip(start).take(end - start + 1) {
                 let LayerShape::Shape {
                     shape: Shape::Circle { diameter },
                     offset,
@@ -323,21 +356,32 @@ fn vias(
             };
             if drill.plating != Plating::Plated
                 || drill.offset != Point::default()
-                || !matches!(drill.span, DrillSpan::Through)
+                || !match &drill.span {
+                    DrillSpan::Through => full,
+                    DrillSpan::Layers { start, end } => *start == span.start && *end == span.end,
+                    _ => false,
+                }
             {
                 return None;
             }
             let NetRef::Net { id } = &via.net else {
                 return None;
             };
-            Some((size?, *diameter, &board.nets.get(id)?.net_name))
+            Some((
+                size?,
+                *diameter,
+                &board.nets.get(id)?.net_name,
+                token,
+                name(start),
+                name(end),
+            ))
         })();
-        let Some((size, drill, net)) = geometry else {
+        let Some((size, drill, net, token, start, end)) = geometry else {
             dropped(notes, &field);
             continue;
         };
         output.push_str(&format!(
-            "(via (at {}) (size {size}) (drill {drill}) (layers \"F.Cu\" \"B.Cu\") (net {}))\n",
+            "(via {token}(at {}) (size {size}) (drill {drill}) (layers \"{start}\" \"{end}\") (net {}))\n",
             point(via.position),
             quoted(net)
         ));
@@ -620,7 +664,13 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         &format!("/boards/{id}"),
     )?;
     footprints(board, &mut output, &mut notes, &format!("/boards/{id}"));
-    vias(board, &mut output, &mut notes, &format!("/boards/{id}"))?;
+    vias(
+        board,
+        &mut output,
+        &mut notes,
+        &format!("/boards/{id}"),
+        &stack_output,
+    )?;
     for (i, region) in board.boundary.iter().enumerate() {
         let contours = std::iter::once(&region.outer).chain(region.holes.iter());
         let mut geometry = Vec::new();
