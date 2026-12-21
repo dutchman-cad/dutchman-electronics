@@ -111,7 +111,8 @@ fn physical_stack_survives_readback() {
             .board
             .layers
             .iter()
-            .filter(|l| l.kind == board_model::LayerKind::Copper)
+            // The reader lists through-hole pads on a "*.Cu" layer of its own.
+            .filter(|l| l.kind == board_model::LayerKind::Copper && l.name != "*.Cu")
             .collect();
         assert_eq!(copper.len(), if four { 4 } else { 2 });
         let expected = if four {
@@ -310,6 +311,11 @@ fn footprint_pads_survive_readback() {
                 }
                 b["footprints"] = serde_json::json!({"f":{"pads":{"p":pad}}});
                 let doc: Document = serde_json::from_value(value).unwrap();
+                let findings = dutchman_board_model::validate(&doc, &Budget::default()).unwrap();
+                assert!(
+                    findings.is_empty(),
+                    "{side} {shape} {drilled}: {findings:?}"
+                );
                 let encoded =
                     dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
                 let read = kicad_pcb::read_with(&encoded.bytes, &Default::default()).unwrap();
