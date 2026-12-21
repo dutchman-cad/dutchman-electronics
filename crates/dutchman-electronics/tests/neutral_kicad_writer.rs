@@ -131,3 +131,60 @@ fn physical_stack_survives_readback() {
         }
     }
 }
+
+#[test]
+fn named_routes_survive_readback() {
+    // Exact dimensions from k10-one-track-arc-via.README.txt and its referenced README.
+    let mut value: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../board-format/examples/valid/two-layer-board.json"
+    ))
+    .unwrap();
+    value["boards"]["b1"]["nets"]["sig"] = serde_json::json!({"net_name":"SIG"});
+    value["boards"]["b1"]["groups"] = serde_json::json!({});
+    value["boards"]["b1"]["routes"] = serde_json::json!({
+        "front": {"net":{"state":"net","id":"sig"},"layer":"top_cu","width":{"type":"fixed","width":0.5},"path":[{"curve":{"type":"line","start":{"x":110,"y":-110},"end":{"x":120,"y":-110}}}]},
+        "back": {"net":{"state":"net","id":"n_gnd"},"layer":"bot_cu","width":{"type":"fixed","width":0.4},"path":[{"curve":{"type":"line","start":{"x":110,"y":-120},"end":{"x":130,"y":-120}}}]},
+        "arc": {"net":{"state":"net","id":"sig"},"layer":"top_cu","width":{"type":"fixed","width":0.3},"path":[{"curve":{"type":"arc","center":{"x":130,"y":-115},"radius":5,"start_angle":90,"sweep":-90}}]}
+    });
+    let doc: Document = serde_json::from_value(value).unwrap();
+    let result = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+    let read = kicad_pcb::read_with(&result.bytes, &Default::default()).unwrap();
+    assert_eq!(read.board.copper.len(), 3);
+    for item in &read.board.copper {
+        match item {
+            board_model::CopperItem::Track {
+                layer,
+                from,
+                to,
+                width,
+                net,
+            } => {
+                let front = net.as_deref() == Some("SIG");
+                assert_eq!(net.as_deref(), Some(if front { "SIG" } else { "GND" }));
+                assert_eq!(
+                    read.board.layers[*layer].name,
+                    if front { "F.Cu" } else { "B.Cu" }
+                );
+                assert!((from.x - 110.0).abs() < 0.001);
+                assert!((from.y - if front { -110.0 } else { -120.0 }).abs() < 0.001);
+                assert!((to.x - if front { 120.0 } else { 130.0 }).abs() < 0.001);
+                assert!((to.y - from.y).abs() < 0.001);
+                assert!((width - if front { 0.5 } else { 0.4 }).abs() < 0.001);
+            }
+            board_model::CopperItem::TrackArc {
+                center,
+                radius,
+                width,
+                net,
+                ..
+            } => {
+                assert!((center.x - 130.0).abs() < 0.001);
+                assert!((center.y + 115.0).abs() < 0.001);
+                assert!((radius - 5.0).abs() < 0.001);
+                assert!((width - 0.3).abs() < 0.001);
+                assert_eq!(net.as_deref(), Some("SIG"));
+            }
+            _ => panic!("unexpected copper"),
+        }
+    }
+}

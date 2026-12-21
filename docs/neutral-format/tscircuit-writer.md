@@ -46,7 +46,8 @@ stage, with its path. Layer definitions, padstack process intent, drill intent,
 footprint definitions, project metadata, rules, connectivity, resources,
 appearance, and other semantics are outside this geometry projection even when
 geometry survives. Strict mode therefore commonly refuses populated designs.
-Unsupported curves remain omitted with notes; we never replace arcs with lines.
+Unsupported curves remain omitted with notes; trace arc point runs are reported
+as approximations as described below.
 Unknown drill spans and plating never become through holes. Missing nominal
 thickness refuses a polygon board. Multiple boards refuse rather than becoming
 an ambiguous array. This scope makes no claim that Circuit JSON cannot express
@@ -60,3 +61,33 @@ The CC0 neutral fixture's known numbers are in
 shape, numeric geometry within 0.001 mm, deterministic bytes, strict refusal,
 output budgets, and existing-reader recovery. Independent application loading
 remains unverified.
+
+## Second-step envelope
+
+We read geometry through typed neutral fields and enums. JSON serialization is
+used only to account for omitted fields and to construct output elements. We
+freeze the initial example's canonical bytes in a regression fixture.
+
+We additionally write rectangular plated pads with centered round holes and
+oval plated pads with centered, unrotated local slots. Plated shapes must agree
+across represented layers. Rounded rectangular SMT pads support all four corners,
+with an explicit radius or a radius ratio; polygons become board-coordinate
+point arrays, including placement and pad rotation. Selectively rounded corners,
+nonzero padstack layer offsets, nonzero padstack layer rotations, other bore profiles, and custom
+pad operations remain outside this envelope and receive encode loss notes.
+Drill process intent and padstack settings still receive loss notes.
+
+We render circular trace arcs, including trimmed and reversed uses, as point
+runs. Each chord has sagitta at most 0.0001 mm; we report
+`geometry.approximated`. We refuse arcs requiring more than 50,000 segments.
+Other trace curves remain omitted. We never label point runs as exact arcs.
+
+We cannot write silkscreen text or named connectivity from the present vendored
+subset: it has no `pcb_silkscreen_text`, `source_net`, `source_trace`, or
+`pcb_port` definition. Although the via definition has a `source_net_id` link,
+we cannot define the named net or connect pads and traces using these files
+alone. Nets, component pad-net assignments, route nets, and via nets retain
+encode loss notes. We need those definitions before expanding this envelope.
+We use no unvendored definitions. The shape-extension example records exact
+numbers in the examples README; the cross-boundary test reads the result back
+with the existing Circuit JSON reader and checks coordinates within 0.001 mm.

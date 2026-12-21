@@ -1,7 +1,7 @@
 //! Deterministic Circuit JSON geometry projection, derived from the vendored ISC definitions.
 use dutchman_board_core::{Budget, Note, Refusal, RefusalKind, Stage};
 use dutchman_board_format_neutral::{canonical_bytes, sha256_hex};
-use dutchman_board_model::Document;
+use dutchman_board_model::*;
 use serde_json::{json, Value};
 
 /// Completed artifact and inherited and additional loss accounting.
@@ -11,20 +11,8 @@ pub struct Encoded {
     pub sha256: String,
     pub notes: Vec<Note>,
 }
-fn get<'a>(v: &'a Value, key: &str) -> &'a Value {
-    v.get(key).unwrap_or(&Value::Null)
-}
-fn text(v: &Value) -> &str {
-    v.as_str().unwrap_or("")
-}
-fn number(v: &Value) -> f64 {
-    v.as_f64().unwrap_or(0.0)
-}
 fn entries(v: &Value) -> impl Iterator<Item = (&String, &Value)> {
     v.as_object().into_iter().flat_map(|m| m.iter())
-}
-fn items(v: &Value) -> impl Iterator<Item = &Value> {
-    v.as_array().into_iter().flatten()
 }
 fn loss(notes: &mut Vec<Note>, path: &str) {
     notes.push(
@@ -46,126 +34,186 @@ fn extras(v: &Value, allowed: &[&str], path: &str, notes: &mut Vec<Note>) {
         }
     }
 }
-fn polygon(path: &Value) -> Option<Vec<Value>> {
+fn polygon(path: &[CurveUse]) -> Option<Vec<Point>> {
     let mut points = Vec::new();
-    for segment in items(path) {
-        let c = get(segment, "curve");
-        if text(get(c, "type")) != "line" {
+    for segment in path {
+        if !matches!(segment.curve, Curve::Line { .. }) {
             return None;
         }
-        points.push(
-            get(
-                c,
-                if get(segment, "reversed").as_bool() == Some(true) {
-                    "end"
-                } else {
-                    "start"
-                },
-            )
-            .clone(),
-        );
+        points.push(segment.endpoints()?.0);
     }
     (points.len() >= 3).then_some(points)
 }
-fn layer(board: &Value, id: &Value) -> Option<String> {
-    let l = get(get(board, "layers"), text(id));
-    match text(get(l, "side")) {
-        "top" => Some("top".into()),
-        "bottom" => Some("bottom".into()),
+fn layer(board: &Board, id: &str) -> Option<&'static str> {
+    side(board.layers.get(id)?.side)
+}
+fn side(s: Side) -> Option<&'static str> {
+    match s {
+        Side::Top => Some("top"),
+        Side::Bottom => Some("bottom"),
         _ => None,
     }
 }
-fn opening(path: &Value, id: &str) -> Option<Value> {
+fn opening(path: &[CurveUse], id: &str) -> Option<Value> {
     if let Some(points) = polygon(path) {
         return Some(
             json!({"type":"pcb_cutout","pcb_cutout_id":id,"shape":"polygon","points":points}),
         );
     }
-    let first = items(path).next()?;
-    let c = get(first, "curve");
-    if items(path).count() == 1 && text(get(c, "type")) == "circle" {
-        return Some(
-            json!({"type":"pcb_cutout","pcb_cutout_id":id,"shape":"circle","center":get(c,"center"),"radius":get(c,"radius")}),
-        );
+    let first = path.first()?;
+    if path.len() == 1 && first.interval.is_none() {
+        if let Curve::Circle { center, radius } = first.curve {
+            return Some(
+                json!({"type":"pcb_cutout","pcb_cutout_id":id,"shape":"circle","center":center,"radius":radius}),
+            );
+        }
     }
     None
 }
-fn transform(p: &Value, placement: &Value) -> Value {
-    let a = number(get(placement, "rotation")).to_radians();
-    let sign = if text(get(placement, "side")) == "bottom" {
-        -1.0
-    } else {
-        1.0
-    };
-    let x = number(get(p, "x")) * sign;
-    let y = number(get(p, "y"));
-    let origin = get(placement, "position");
-    json!({"x":number(get(origin,"x"))+x*a.cos()-y*a.sin(),"y":number(get(origin,"y"))+x*a.sin()+y*a.cos()})
+fn drill(ds: &[Drill]) -> Option<&Drill> {
+    let d = ds.first()?;
+    (ds.len() == 1
+        && d.span == DrillSpan::Through
+        && d.plating == Plating::Plated
+        && d.backdrill.is_none()
+        && d.offset == Point::default())
+    .then_some(d)
 }
-fn round_drill(v: &Value) -> Option<f64> {
-    let ds: Vec<_> = items(get(v, "drills")).collect();
-    let d = *ds.first()?;
-    if ds.len() != 1
-        || text(get(get(d, "profile"), "type")) != "round"
-        || text(get(get(d, "span"), "type")) != "through"
-        || text(get(d, "plating")) != "plated"
-        || d.get("backdrill").is_some()
-        // The model always writes an offset; only a nonzero one moves the hole off the pad.
-        || number(get(get(d, "offset"), "x")) != 0.0
-        || number(get(get(d, "offset"), "y")) != 0.0
-    {
-        return None;
+fn round_drill(ds: &[Drill]) -> Option<f64> {
+    match drill(ds)?.profile {
+        DrillProfile::Round { diameter } => Some(diameter),
+        _ => None,
     }
-    get(get(d, "profile"), "diameter").as_f64()
+}
+fn serialized<T: serde::Serialize>(v: &T) -> Value {
+    // Serialization is used only for loss accounting, never for geometry.
+    serde_json::to_value(v).unwrap_or(Value::Null)
+}
+fn transform(p: Point, place: &Placement) -> Point {
+    let (sn, cs) = place.rotation.to_radians().sin_cos();
+    let x = if place.side == Side::Bottom {
+        -p.x
+    } else {
+        p.x
+    };
+    Point::new(
+        place.position.x + x * cs - p.y * sn,
+        place.position.y + x * sn + p.y * cs,
+    )
 }
 fn pads(
-    board: &Value,
-    fp: &Value,
-    place: &Value,
+    board: &Board,
+    fp: &Footprint,
+    place: &Placement,
     owner: &str,
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
 ) {
-    for (id, p) in entries(get(fp, "pads")) {
+    for (id, p) in &fp.pads {
         let path = format!("{owner}/pads/{id}");
-        let pos = transform(get(p, "position"), place);
-        let ls: Vec<_> = entries(get(get(p, "padstack"), "layers"))
-            .filter(|(_, l)| text(get(l, "state")) == "shape")
+        if p.padstack.layers.values().any(|l| matches!(l, LayerShape::Shape {offset,rotation,..} if *offset != Point::default() || *rotation != 0.0)) {loss(notes,&path);continue;}
+        let ls: Vec<_> = p
+            .padstack
+            .layers
+            .iter()
+            .filter_map(|(id, l)| match l {
+                LayerShape::Shape {
+                    shape,
+                    offset,
+                    rotation,
+                } if *offset == Point::default() && *rotation == 0.0 => Some((id, shape)),
+                _ => None,
+            })
             .collect();
-        let Some((lid, l)) = ls.first() else {
+        let Some((lid, s)) = ls.first() else {
             loss(notes, &path);
             continue;
         };
-        let Some(mut side) = layer(board, &json!(lid)) else {
+        let Some(mut l) = layer(board, lid) else {
             loss(notes, &path);
             continue;
         };
-        if text(get(place, "side")) == "bottom" {
-            side = if side == "top" { "bottom" } else { "top" }.into();
+        let sign = if place.side == Side::Bottom {
+            -1.0
+        } else {
+            1.0
+        };
+        if sign < 0.0 {
+            l = if l == "top" { "bottom" } else { "top" };
         }
-        let s = get(l, "shape");
-        let kind = text(get(s, "type"));
-        let mut elem = if items(get(p, "drills")).next().is_some() {
-            let Some(hole) = round_drill(p) else {
-                loss(notes, &path);
-                continue;
-            };
-            if kind != "circle" || ls.iter().any(|(_, l)| get(l, "shape") != s) {
+        let angle = place.rotation + sign * p.rotation;
+        let pos = transform(p.position, place);
+        let mut e = if !p.drills.is_empty() {
+            if ls.iter().any(|(_, other)| other != s) {
                 loss(notes, &path);
                 continue;
             }
-            json!({"type":"pcb_plated_hole","pcb_plated_hole_id":path,"shape":"circle","outer_diameter":get(s,"diameter"),"hole_diameter":hole,"layers":["top","bottom"]})
+            let Some(d) = drill(&p.drills) else {
+                loss(notes, &path);
+                continue;
+            };
+            match (s, &d.profile) {
+                (Shape::Circle { diameter }, DrillProfile::Round { diameter: hole }) => {
+                    json!({"type":"pcb_plated_hole","shape":"circle","outer_diameter":diameter,"hole_diameter":hole})
+                }
+                (Shape::Rectangle { width, height }, DrillProfile::Round { diameter }) => {
+                    json!({"type":"pcb_plated_hole","shape":"circular_hole_with_rect_pad","hole_shape":"circle","pad_shape":"rect","rect_pad_width":width,"rect_pad_height":height,"hole_diameter":diameter,"hole_offset_x":0,"hole_offset_y":0,"rect_ccw_rotation":angle})
+                }
+                (
+                    Shape::Oval { width, height },
+                    DrillProfile::Slot {
+                        width: hw,
+                        length,
+                        rotation,
+                    },
+                ) if *rotation == 0.0 => {
+                    json!({"type":"pcb_plated_hole","shape":"pill","outer_width":width,"outer_height":height,"hole_width":length,"hole_height":hw,"ccw_rotation":angle})
+                }
+                _ => {
+                    loss(notes, &path);
+                    continue;
+                }
+            }
         } else {
             if ls.len() != 1 {
                 loss(notes, &path);
                 continue;
             }
-            match kind {
-                "circle" => {
-                    json!({"type":"pcb_smtpad","shape":"circle","radius":number(get(s,"diameter"))/2.0})
+            match s {
+                Shape::Circle { diameter } => {
+                    json!({"type":"pcb_smtpad","shape":"circle","radius":diameter/2.0})
                 }
-                "rectangle" => {
-                    json!({"type":"pcb_smtpad","shape":"rotated_rect","width":get(s,"width"),"height":get(s,"height"),"ccw_rotation":number(get(place,"rotation"))+number(get(p,"rotation"))})
+                Shape::Rectangle { width, height } => {
+                    json!({"type":"pcb_smtpad","shape":"rotated_rect","width":width,"height":height,"ccw_rotation":angle})
+                }
+                Shape::RoundedRectangle {
+                    width,
+                    height,
+                    corner_radius,
+                    corner_radius_ratio,
+                    corners,
+                } if corners.is_none()
+                    && (corner_radius.is_some() || corner_radius_ratio.is_some()) =>
+                {
+                    let radius = corner_radius
+                        .or_else(|| corner_radius_ratio.map(|r| r * width.min(*height)));
+                    json!({"type":"pcb_smtpad","shape":"rotated_rect","width":width,"height":height,"ccw_rotation":angle,"corner_radius":radius})
+                }
+                Shape::Polygon { points } => {
+                    let (sn, cs) = p.rotation.to_radians().sin_cos();
+                    let points: Vec<_> = points
+                        .iter()
+                        .map(|pt| {
+                            transform(
+                                Point::new(
+                                    p.position.x + pt.x * cs - pt.y * sn,
+                                    p.position.y + pt.x * sn + pt.y * cs,
+                                ),
+                                place,
+                            )
+                        })
+                        .collect();
+                    json!({"type":"pcb_smtpad","shape":"polygon","points":points})
                 }
                 _ => {
                     loss(notes, &path);
@@ -173,28 +221,31 @@ fn pads(
                 }
             }
         };
-        if let Some(m) = elem.as_object_mut() {
-            if text(get(&Value::Object(m.clone()), "type")) == "pcb_smtpad" {
+        if let Some(m) = e.as_object_mut() {
+            if p.drills.is_empty() {
                 m.insert("pcb_smtpad_id".into(), json!(path));
-                m.insert("layer".into(), json!(side));
+                m.insert("layer".into(), json!(l));
+            } else {
+                m.insert("pcb_plated_hole_id".into(), json!(path));
+                m.insert("layers".into(), json!(["top", "bottom"]));
             }
             m.insert("pcb_component_id".into(), json!(owner));
-            m.insert("x".into(), get(&pos, "x").clone());
-            m.insert("y".into(), get(&pos, "y").clone());
+            // Polygon coordinates are absolute; the schema has no center fields.
+            if !matches!(s, Shape::Polygon { .. }) {
+                m.insert("x".into(), json!(pos.x));
+                m.insert("y".into(), json!(pos.y));
+            }
         }
-        out.push(elem);
+        out.push(e);
         loss(notes, &format!("{path}/padstack"));
         extras(
-            p,
+            &serialized(p),
             &["position", "rotation", "padstack", "drills"],
             &path,
             notes,
         );
-        extras(get(p, "padstack"), &["layers"], &path, notes);
-        // Padstack process fields and drill operation intent are outside this projection.
-        if !get(p, "drills").is_null() {
-            loss(notes, &format!("{path}/drills"));
-        }
+        extras(&serialized(&p.padstack), &["layers"], &path, notes);
+        loss(notes, &format!("{path}/drills"));
     }
 }
 /// Validates, plans losses, and encodes one array. Strict mode refuses any inherited or new loss.
@@ -207,13 +258,12 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             "the document has validation findings",
         ));
     }
-    let value = serde_json::to_value(doc)
-        .map_err(|e| Refusal::new(RefusalKind::Internal, "encode.internal", e.to_string()))?;
     let mut notes = doc.notes.clone();
     notes.extend(checked.notes);
     let mut out = Vec::new();
+    let mut work = dutchman_board_core::WorkMeter::new(budget);
     extras(
-        &value,
+        &serialized(doc),
         &[
             "format",
             "format_version",
@@ -225,17 +275,17 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         "",
         &mut notes,
     );
-    if entries(get(&value, "boards")).count() > 1 {
+    if doc.boards.len() > 1 {
         return Err(Refusal::new(
             RefusalKind::Unsupported,
             "encode.multiple_boards",
             "the writer accepts at most one board",
         ));
     }
-    for (bid, b) in entries(get(&value, "boards")) {
+    for (bid, b) in &doc.boards {
         let bp = format!("/boards/{bid}");
         extras(
-            b,
+            &serialized(b),
             &[
                 "boundary",
                 "stackup",
@@ -251,29 +301,30 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             &bp,
             &mut notes,
         );
-        if let Some(region) = items(get(b, "boundary")).next() {
-            if items(get(b, "boundary")).count() != 1 {
+        if let Some(region) = b.boundary.first() {
+            if b.boundary.len() != 1 {
                 loss(&mut notes, &format!("{bp}/boundary"));
             }
-            if let Some(points) = polygon(get(region, "outer")) {
-                let xs: Vec<_> = points.iter().map(|p| number(get(p, "x"))).collect();
-                let ys: Vec<_> = points.iter().map(|p| number(get(p, "y"))).collect();
-                let minx = xs.iter().copied().fold(f64::INFINITY, f64::min);
-                let maxx = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                let miny = ys.iter().copied().fold(f64::INFINITY, f64::min);
-                let maxy = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                let thickness = get(get(b, "stackup"), "nominal_thickness");
-                if thickness.is_null() {
-                    return Err(Refusal::new(
-                        RefusalKind::Unsupported,
-                        "encode.thickness",
-                        "board thickness must be known",
-                    ));
-                }
-                out.push(json!({"type":"pcb_board","pcb_board_id":bid,"shape":"polygon","outline":points,"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"thickness":thickness,"num_layers":entries(get(b,"layers")).filter(|(_,l)|text(get(l,"kind"))=="copper").count()}));
-                for (i, h) in items(get(region, "holes")).enumerate() {
+            if let Some(points) = polygon(&region.outer) {
+                let minx = points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+                let maxx = points.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
+                let miny = points.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
+                let maxy = points.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
+                let thickness = b
+                    .stackup
+                    .as_ref()
+                    .and_then(|s| s.nominal_thickness)
+                    .ok_or_else(|| {
+                        Refusal::new(
+                            RefusalKind::Unsupported,
+                            "encode.thickness",
+                            "board thickness must be known",
+                        )
+                    })?;
+                out.push(json!({"type":"pcb_board","pcb_board_id":bid,"shape":"polygon","outline":points,"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"thickness":thickness,"num_layers":b.layers.values().filter(|l|l.kind==LayerKind::Copper).count()}));
+                for (i, h) in region.holes.iter().enumerate() {
                     if let Some(e) = opening(h, &format!("{bid}/cutout/{i}")) {
-                        out.push(e)
+                        out.push(e);
                     } else {
                         loss(&mut notes, &format!("{bp}/boundary/holes/{i}"));
                     }
@@ -283,153 +334,181 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             }
         }
         extras(
-            get(b, "stackup"),
+            &serialized(&b.stackup),
             &["nominal_thickness"],
             &format!("{bp}/stackup"),
             &mut notes,
         );
-        if entries(get(b, "layers")).next().is_some() {
+        if !b.layers.is_empty() {
             loss(&mut notes, &format!("{bp}/layers"));
         }
-        if entries(get(b, "footprints")).next().is_some() {
+        if !b.footprints.is_empty() {
             loss(&mut notes, &format!("{bp}/footprints"));
         }
-        for (id, c) in entries(get(b, "components")) {
+        for (id, c) in &b.components {
             let owner = format!("{bid}/{id}");
-            let p = get(c, "placement");
-            if get(p, "transform").is_object() || get(p, "mirror").as_bool() == Some(true) {
+            let p = &c.placement;
+            if p.transform.is_some() || p.mirror == Some(true) {
                 loss(&mut notes, &owner);
                 continue;
             }
-            let side = text(get(p, "side"));
-            if !matches!(side, "top" | "bottom") {
+            let Some(l) = side(p.side) else {
                 loss(&mut notes, &owner);
                 continue;
-            }
+            };
             loss(&mut notes, &format!("{owner}/package_bounds_and_kind"));
-            out.push(json!({"type":"source_component","source_component_id":owner,"name":get(c,"designator"),"ftype":"simple_chip"}));
-            out.push(json!({"type":"pcb_component","pcb_component_id":owner,"source_component_id":owner,"center":get(p,"position"),"rotation":number(get(p,"rotation")),"layer":side,"width":0,"height":0}));
-            let fp = get(get(b, "footprints"), text(get(c, "footprint")));
-            pads(b, fp, p, &owner, &mut out, &mut notes);
+            out.push(json!({"type":"source_component","source_component_id":owner,"name":c.designator,"ftype":"simple_chip"}));
+            out.push(json!({"type":"pcb_component","pcb_component_id":owner,"source_component_id":owner,"center":p.position,"rotation":p.rotation,"layer":l,"width":0,"height":0}));
+            if let Some(fp) = b.footprints.get(&c.footprint) {
+                pads(b, fp, p, &owner, &mut out, &mut notes);
+                extras(
+                    &serialized(fp),
+                    &["pads"],
+                    &format!("{owner}/footprint"),
+                    &mut notes,
+                );
+            }
             extras(
-                p,
+                &serialized(p),
                 &["position", "rotation", "side"],
                 &format!("{owner}/placement"),
                 &mut notes,
             );
             extras(
-                c,
+                &serialized(c),
                 &["placement", "designator", "footprint"],
                 &owner,
                 &mut notes,
             );
-            extras(fp, &["pads"], &format!("{owner}/footprint"), &mut notes);
         }
-        for (id, v) in entries(get(b, "vias")) {
+        for (id, v) in &b.vias {
             let path = format!("{bp}/vias/{id}");
-            let Some(hole) = round_drill(v) else {
-                loss(&mut notes, &path);
-                continue;
-            };
-            let shapes: Vec<_> = entries(get(get(v, "padstack"), "layers"))
-                .map(|(_, l)| get(l, "shape"))
+            let shapes: Vec<_> = v
+                .padstack
+                .layers
+                .values()
+                .filter_map(|l| match l {
+                    LayerShape::Shape {
+                        shape,
+                        offset,
+                        rotation,
+                    } if *offset == Point::default() && *rotation == 0.0 => Some(shape),
+                    _ => None,
+                })
                 .collect();
-            let Some(s) = shapes.first() else {
-                loss(&mut notes, &path);
-                continue;
-            };
-            if text(get(s, "type")) != "circle"
-                || shapes.iter().any(|other| other != s)
-                || text(get(v, "via_type")) != "through"
+            if let (Some(hole), Some(Shape::Circle { diameter })) =
+                (round_drill(&v.drills), shapes.first().copied())
             {
-                loss(&mut notes, &path);
-                continue;
+                if v.via_type == ViaType::Through
+                    && shapes.iter().all(|s| Some(*s) == shapes.first().copied())
+                {
+                    out.push(json!({"type":"pcb_via","pcb_via_id":path,"x":v.position.x,"y":v.position.y,"outer_diameter":diameter,"hole_diameter":hole,"layers":["top","bottom"],"through_hole":true}));
+                }
             }
-            out.push(json!({"type":"pcb_via","pcb_via_id":path,"x":get(get(v,"position"),"x"),"y":get(get(v,"position"),"y"),"outer_diameter":get(s,"diameter"),"hole_diameter":hole,"layers":["top","bottom"],"through_hole":true}));
-            extras(
-                v,
-                &["position", "padstack", "drills", "via_type", "span"],
-                &path,
-                &mut notes,
-            );
-            loss(&mut notes, &format!("{path}/drills"));
-            loss(&mut notes, &format!("{path}/padstack"));
-            loss(&mut notes, &format!("{path}/span"));
+            loss(&mut notes, &path);
         }
-        for (id, r) in entries(get(b, "routes")) {
+        for (id, r) in &b.routes {
             let path = format!("{bp}/routes/{id}");
-            let Some(l) = layer(b, get(r, "layer")) else {
+            let (Some(l), Width::Fixed { width }) = (layer(b, &r.layer), &r.width) else {
                 loss(&mut notes, &path);
                 continue;
             };
-            if text(get(get(r, "width"), "type")) != "fixed"
-                || items(get(r, "path")).any(|s| text(get(get(s, "curve"), "type")) != "line")
+            if r.path
+                .iter()
+                .any(|s| !matches!(s.curve, Curve::Line { .. } | Curve::Arc { .. }))
             {
                 loss(&mut notes, &path);
                 continue;
             }
             let mut route = Vec::new();
-            for s in items(get(r, "path")) {
-                let c = get(s, "curve");
-                let (start, end) = if get(s, "reversed").as_bool() == Some(true) {
-                    ("end", "start")
+            for s in &r.path {
+                let points = if let Curve::Arc { radius, sweep, .. } = s.curve {
+                    // Chord sagitta <= 0.0001 mm. Bound work before allocating.
+                    let (a, b) = s.effective_interval().ok_or_else(|| {
+                        Refusal::new(RefusalKind::Invalid, "encode.curve", "invalid arc interval")
+                    })?;
+                    let angle = 2.0 * (1.0 - 0.0001 / radius).clamp(-1.0, 1.0).acos();
+                    let count = (sweep.to_radians().abs() * (b - a) / angle).ceil().max(1.0);
+                    if !count.is_finite() || count > 50_000.0 {
+                        return Err(Refusal::new(
+                            RefusalKind::Unsupported,
+                            "encode.arc_budget",
+                            "arc point budget exceeded",
+                        ));
+                    }
+                    let mut note = Note::new(
+                        "geometry.approximated",
+                        Stage::Encode,
+                        "Arc rendered as chords with sagitta at most 0.0001 mm",
+                    )
+                    .with_path(&path);
+                    note.method = Some("Uniform angular chords".into());
+                    note.error_bound = Some(0.0001);
+                    notes.push(note);
+                    work.spend(count as u64 + 1).map_err(|e| {
+                        Refusal::new(RefusalKind::Budget, "encode.arc_budget", e.to_string())
+                    })?;
+                    s.sample(count as usize)
                 } else {
-                    ("start", "end")
+                    s.sample(1)
                 };
-                for key in [start, end] {
-                    let p = get(c, key);
-                    route.push(json!({"route_type":"wire","x":get(p,"x"),"y":get(p,"y"),"width":get(get(r,"width"),"width"),"layer":l}));
+                for p in points {
+                    route
+                        .push(json!({"route_type":"wire","x":p.x,"y":p.y,"width":width,"layer":l}));
                 }
             }
             out.push(json!({"type":"pcb_trace","pcb_trace_id":path,"route":route}));
-            extras(r, &["path", "layer", "width"], &path, &mut notes);
+            extras(
+                &serialized(r),
+                &["path", "layer", "width"],
+                &path,
+                &mut notes,
+            );
         }
-        for (i, d) in items(get(b, "drills")).enumerate() {
+        for (i, d) in b.drills.iter().enumerate() {
             let path = format!("{bp}/drills/{i}");
-            if text(get(get(d, "profile"), "type")) == "round"
-                && text(get(d, "plating")) == "unplated"
-                && text(get(get(d, "span"), "type")) == "through"
-                && d.get("backdrill").is_none()
-            {
-                out.push(json!({"type":"pcb_hole","pcb_hole_id":path,"hole_shape":"circle","hole_diameter":get(get(d,"profile"),"diameter"),"x":number(get(get(d,"offset"),"x")),"y":number(get(get(d,"offset"),"y"))}));
+            if let DrillProfile::Round { diameter } = d.profile {
+                if d.plating == Plating::Unplated
+                    && d.span == DrillSpan::Through
+                    && d.backdrill.is_none()
+                {
+                    out.push(json!({"type":"pcb_hole","pcb_hole_id":path,"hole_shape":"circle","hole_diameter":diameter,"x":d.offset.x,"y":d.offset.y}));
+                }
             }
             loss(&mut notes, &path);
         }
-        for (id, c) in entries(get(b, "copper_regions")) {
+        for (id, c) in &b.copper_regions {
             let path = format!("{bp}/copper_regions/{id}");
-            for (i, r) in items(get(c, "regions")).enumerate() {
-                if let (Some(points), Some(l)) =
-                    (polygon(get(r, "outer")), layer(b, get(c, "layer")))
-                {
-                    if items(get(r, "holes")).next().is_some() {
+            for (i, r) in c.regions.iter().enumerate() {
+                if let (Some(points), Some(l)) = (polygon(&r.outer), layer(b, &c.layer)) {
+                    if r.holes.is_empty() {
+                        out.push(json!({"type":"pcb_copper_pour","pcb_copper_pour_id":format!("{path}/{i}"),"shape":"polygon","points":points,"layer":l}));
+                    } else {
                         loss(&mut notes, &path);
-                        continue;
                     }
-                    out.push(json!({"type":"pcb_copper_pour","pcb_copper_pour_id":format!("{path}/{i}"),"shape":"polygon","points":points,"layer":l}));
                 } else {
                     loss(&mut notes, &path);
                 }
             }
-            extras(c, &["layer", "regions"], &path, &mut notes);
+            extras(&serialized(c), &["layer", "regions"], &path, &mut notes);
         }
-        for (id, g) in entries(get(b, "graphics")) {
+        for (id, g) in &b.graphics {
             let path = format!("{bp}/graphics/{id}");
-            let ldef = get(get(b, "layers"), text(get(g, "layer")));
-            if text(get(ldef, "kind")) != "silkscreen" {
-                loss(&mut notes, &path);
-                continue;
-            }
-            let Some(l) = layer(b, get(g, "layer")) else {
-                loss(&mut notes, &path);
-                continue;
-            };
-            for (i, s) in items(get(get(g, "geometry"), "path")).enumerate() {
-                let c = get(s, "curve");
-                if text(get(c, "type")) != "line" {
-                    loss(&mut notes, &path);
-                    continue;
+            if b.layers
+                .get(&g.layer)
+                .is_some_and(|l| l.kind == LayerKind::Silkscreen)
+            {
+                if let (Some(l), GraphicGeometry::Path { path: segments }, Some(stroke)) =
+                    (layer(b, &g.layer), &g.geometry, &g.stroke)
+                {
+                    for (i, s) in segments.iter().enumerate() {
+                        if matches!(s.curve, Curve::Line { .. }) {
+                            if let Some((a, b)) = s.endpoints() {
+                                out.push(json!({"type":"pcb_silkscreen_line","pcb_silkscreen_line_id":format!("{path}/{i}"),"pcb_component_id":"","layer":l,"stroke_width":stroke.width,"x1":a.x,"y1":a.y,"x2":b.x,"y2":b.y}));
+                            }
+                        }
+                    }
                 }
-                out.push(json!({"type":"pcb_silkscreen_line","pcb_silkscreen_line_id":format!("{path}/{i}"),"pcb_component_id":"","layer":l,"stroke_width":get(get(g,"stroke"),"width"),"x1":get(get(c,"start"),"x"),"y1":get(get(c,"start"),"y"),"x2":get(get(c,"end"),"x"),"y2":get(get(c,"end"),"y")}));
             }
             loss(&mut notes, &path);
         }

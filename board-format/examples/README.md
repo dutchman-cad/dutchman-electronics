@@ -38,3 +38,16 @@ JSON document can reach, in every object family. The few that need a value JSON 
 ## The tscircuit writer example
 
 The numbers the writer tests check in `valid/tscircuit-envelope.json`: the polygon is a 50 x 30 mm rectangle centered at (0, 0), thickness 1.6 mm. R1 is at (-12, 0), top side, with a 1 x 0.8 mm rectangular pad at local (1, 0). The pad's board position is (-11, 0). The through via is at (0, 8), outer diameter 0.6 mm, drill diameter 0.3 mm. The top route goes from (-11, 0) to (11, 0), width 0.15 mm. All rotations are zero degrees. The circular cutout is centered at (10, 0), radius 2 mm. The unplated mounting hole is at (-20, 0), diameter 3 mm. A circular plated pad is at local (3, 0), board (-9, 0), outer diameter 0.6 mm, drill 0.3 mm. The top silkscreen line is from (-5, -10) to (5, -10), width 0.1 mm. The copper polygon corners are (15, 5), (20, 5), (20, 10), and (15, 10).
+
+### Circuit JSON shape extension
+
+We constructed `valid/tscircuit-shapes.json` from `tscircuit-envelope.json` with
+these additional local pads, all at Y = 3 mm: a 2 by 1 mm rounded rectangle
+(radius 0.2 mm) at X = 8 mm, a triangle at X = 10 mm with vertices
+(-1, -1), (1, -1), and (0, 1) mm, a 2 by 1 mm rectangular plated pad
+at X = 12 mm with a 0.3 mm round hole, and a 3 by 1.5 mm oval plated pad
+at X = 14 mm with a 2 by 0.5 mm slot along X. The component translates
+X by -12 mm, so the board pad centers are -4, -2, 0, and 2 mm.
+A top trace of width 0.2 mm follows a 270 degree counterclockwise arc
+about (0, 0), radius 5 mm, from (5, 0) to (0, -5).
+We use the same CC0 dedication as the other original examples.

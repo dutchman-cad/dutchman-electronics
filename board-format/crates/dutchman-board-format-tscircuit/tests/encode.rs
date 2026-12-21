@@ -80,3 +80,64 @@ fn valid_examples_and_envelope_numbers() {
         }
     }
 }
+
+#[test]
+fn existing_example_bytes_are_unchanged() {
+    let budget = Budget::default();
+    let decoded = dutchman_board_format_neutral::decode(
+        include_bytes!("../../../examples/valid/tscircuit-envelope.json"),
+        &budget,
+    )
+    .unwrap();
+    assert_eq!(
+        encode(&decoded.document, &budget, false).unwrap().bytes,
+        include_bytes!("boards/envelope.circuit.json")
+    );
+}
+
+#[test]
+fn extended_shapes_and_arc_loss() {
+    let budget = Budget::default();
+    let decoded = dutchman_board_format_neutral::decode(
+        include_bytes!("../../../examples/valid/tscircuit-shapes.json"),
+        &budget,
+    )
+    .unwrap();
+    let encoded = encode(&decoded.document, &budget, false).unwrap();
+    let elements: serde_json::Value = serde_json::from_slice(&encoded.bytes).unwrap();
+    for shape in ["polygon", "pill", "circular_hole_with_rect_pad"] {
+        assert!(elements
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["shape"] == shape));
+    }
+    assert!(elements
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["corner_radius"] == 0.2));
+    assert!(encoded
+        .notes
+        .iter()
+        .any(|n| n.code == "geometry.approximated"));
+    assert!(encode(&decoded.document, &budget, true).is_err());
+}
+
+#[test]
+fn unvendored_connectivity_and_text_have_loss_notes() {
+    let budget = Budget::default();
+    let decoded = dutchman_board_format_neutral::decode(
+        include_bytes!("../../../examples/valid/two-layer-board.json"),
+        &budget,
+    )
+    .unwrap();
+    let encoded = encode(&decoded.document, &budget, false).unwrap();
+    for suffix in ["/nets", "/texts"] {
+        assert!(encoded
+            .notes
+            .iter()
+            .any(|n| n.field_paths.iter().any(|p| p.ends_with(suffix))
+                && n.code == "target.feature_dropped"));
+    }
+}

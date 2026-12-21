@@ -246,6 +246,7 @@ dependencies = [
  "dutchman-board-core",
  "dutchman-board-format-neutral",
  "dutchman-board-model",
+ "serde",
  "serde_json",
 ]
 

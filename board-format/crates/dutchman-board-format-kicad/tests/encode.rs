@@ -57,3 +57,31 @@ fn unknown_stratum_thickness_does_not_invent_a_stack() {
         .iter()
         .any(|n| n.field_paths.iter().any(|p| p.ends_with("/stackup"))));
 }
+
+#[test]
+fn route_envelope_and_exact_major_arcs() {
+    let mut value: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
+    value["boards"]["b1"]["groups"] = serde_json::json!({});
+    value["boards"]["b1"]["routes"] = serde_json::json!({
+        "major": {"net":{"state":"net","id":"n_gnd"},"layer":"top_cu","width":{"type":"fixed","width":0.3},"path":[{"curve":{"type":"arc","center":{"x":20,"y":15},"radius":5,"start_angle":0,"sweep":270}}]},
+        "unknown": {"layer":"top_cu","width":{"type":"fixed","width":0.3},"path":[{"curve":{"type":"line","start":{"x":0,"y":0},"end":{"x":1,"y":0}}}]}
+    });
+    let doc: Document = serde_json::from_value(value).unwrap();
+    let result = encode(&doc, &Budget::default(), false).unwrap();
+    let text = std::str::from_utf8(&result.bytes).unwrap();
+    assert_eq!(text.matches("(arc ").count(), 2);
+    assert!(!text.contains("(segment"));
+    assert!(result
+        .notes
+        .iter()
+        .any(|n| n.field_paths.iter().any(|p| p.ends_with("/routes/unknown"))));
+    assert!(!result
+        .notes
+        .iter()
+        .any(|n| n.field_paths.iter().any(|p| p.ends_with("/routes/major"))));
+    assert_eq!(
+        result.bytes,
+        encode(&doc, &Budget::default(), false).unwrap().bytes
+    );
+}
