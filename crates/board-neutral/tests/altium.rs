@@ -81,6 +81,28 @@ fn visit(dir: &Path) {
                 .is_empty());
             let out = &doc.boards["board"];
             assert_eq!(
+                out.footprints.values().map(|f| f.pads.len()).sum::<usize>(),
+                source
+                    .board
+                    .copper
+                    .iter()
+                    .filter(|c| matches!(
+                        c,
+                        board_model::CopperItem::Pad { .. }
+                            | board_model::CopperItem::PolygonPad { .. }
+                    ))
+                    .count()
+            );
+            assert_eq!(out.texts.len(), source.board.texts.len());
+            for (i, text) in source.board.texts.iter().enumerate() {
+                let converted = &out.texts[&format!("text-{i}")];
+                assert_eq!(converted.text, text.content);
+                near(converted.position.x, text.at.x);
+                near(converted.position.y, text.at.y);
+                near(converted.rotation, text.rotation_deg);
+                near(converted.size, text.height);
+            }
+            assert_eq!(
                 out.routes.len(),
                 source
                     .board
@@ -154,5 +176,67 @@ fn known_via_numbers() {
             panic!("expected circular copper");
         };
         near(*diameter, 1.0);
+    }
+}
+
+#[test]
+fn pad_geometry_and_component_ownership_keep_readme_measurements() {
+    for name in [
+        "one-resistor.PcbDoc",
+        "one-rotated-resistor.PcbDoc",
+        "one-bottom-resistor.PcbDoc",
+    ] {
+        let source = read(name);
+        let doc = board_neutral::convert(&source.board, &source.notes).unwrap();
+        let board = &doc.boards["board"];
+        let c = board
+            .components
+            .values()
+            .find(|c| c.designator == "R1")
+            .unwrap();
+        let fp = &board.footprints[&c.footprint];
+        assert_eq!(fp.pads.len(), 2);
+        for p in fp.pads.values() {
+            near(p.position.x.abs(), 0.8);
+            near(p.position.y, 0.0);
+            assert!(p.number.is_none());
+            for l in p.padstack.layers.values() {
+                let dutchman_board_model::LayerShape::Shape {
+                    shape: dutchman_board_model::Shape::Rectangle { width, height },
+                    ..
+                } = l
+                else {
+                    panic!("rectangle expected")
+                };
+                near(*width, 0.8);
+                near(*height, 1.0);
+            }
+        }
+    }
+    let source = read("one-plated-pad.PcbDoc");
+    let doc = board_neutral::convert(&source.board, &source.notes).unwrap();
+    let board = &doc.boards["board"];
+    let p = board
+        .footprints
+        .values()
+        .flat_map(|f| f.pads.values())
+        .next()
+        .unwrap();
+    near(p.position.x, 25.0);
+    near(p.position.y, 15.0);
+    assert_eq!(p.drills.len(), 1);
+    let dutchman_board_model::DrillProfile::Round { diameter } = p.drills[0].profile else {
+        panic!("round hole expected")
+    };
+    near(diameter, 1.0);
+    for l in p.padstack.layers.values() {
+        let dutchman_board_model::LayerShape::Shape {
+            shape: dutchman_board_model::Shape::Circle { diameter },
+            ..
+        } = l
+        else {
+            panic!("circle expected")
+        };
+        near(*diameter, 2.0);
     }
 }
