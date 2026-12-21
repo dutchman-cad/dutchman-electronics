@@ -141,3 +141,42 @@ fn unvendored_connectivity_and_text_have_loss_notes() {
                 && n.code == "target.feature_dropped"));
     }
 }
+#[test]
+fn absent_pad_number_makes_no_port() {
+    let budget = Budget::default();
+    let mut document = dutchman_board_format_neutral::decode(
+        include_bytes!("../../../examples/valid/two-layer-board.json"),
+        &budget,
+    )
+    .unwrap()
+    .document;
+    let ports = |document: &dutchman_board_model::Document| {
+        let encoded = encode(document, &budget, false).unwrap();
+        let elements: Vec<serde_json::Value> = serde_json::from_slice(&encoded.bytes).unwrap();
+        let noted = encoded
+            .notes
+            .iter()
+            .any(|n| n.field_paths.iter().any(|p| p.ends_with("/pads/p1/number")));
+        let count = elements
+            .iter()
+            .filter(|e| e["type"] == "source_port")
+            .count();
+        (count, noted)
+    };
+    let (before, noted) = ports(&document);
+    assert!(before > 0 && !noted);
+    document
+        .boards
+        .get_mut("b1")
+        .unwrap()
+        .footprints
+        .get_mut("fp_r0603")
+        .unwrap()
+        .pads
+        .get_mut("p1")
+        .unwrap()
+        .number = None;
+    // The pad stays, but no port name is made up for it.
+    let (after, noted) = ports(&document);
+    assert!(after < before && noted);
+}

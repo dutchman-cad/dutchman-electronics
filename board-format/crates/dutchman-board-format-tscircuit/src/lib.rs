@@ -262,10 +262,10 @@ fn connectivity(b: &Board, bid: &str, out: &mut Vec<Value>, notes: &mut Vec<Note
                 let Some(pad) = b.footprints.get(&c.footprint).and_then(|f| f.pads.get(pid)) else {
                     continue;
                 };
-                if pad.number.is_empty() {
+                let Some(number) = &pad.number else {
                     loss(notes, &format!("{pad_id}/number"));
                     continue;
-                }
+                };
                 let Some(element) = out.iter_mut().find(|e| {
                     e.get("pcb_smtpad_id")
                         .or_else(|| e.get("pcb_plated_hole_id"))
@@ -282,7 +282,7 @@ fn connectivity(b: &Board, bid: &str, out: &mut Vec<Value>, notes: &mut Vec<Note
                     .cloned()
                     .unwrap_or_else(|| json!([element.get("layer")]));
                 let pos = transform(pad.position, &c.placement);
-                out.push(json!({"type":"source_port","source_port_id":port_id,"source_component_id":format!("{bid}/{cid}"),"name":pad.number}));
+                out.push(json!({"type":"source_port","source_port_id":port_id,"source_component_id":format!("{bid}/{cid}"),"name":number}));
                 out.push(json!({"type":"pcb_port","pcb_port_id":port_id,"source_port_id":port_id,"pcb_component_id":format!("{bid}/{cid}"),"x":pos.x,"y":pos.y,"layers":layers}));
                 ports.push(port_id);
             }
