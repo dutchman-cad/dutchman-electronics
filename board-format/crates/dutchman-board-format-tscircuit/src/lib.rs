@@ -248,6 +248,114 @@ fn pads(
         loss(notes, &format!("{path}/drills"));
     }
 }
+fn connectivity(b: &Board, bid: &str, out: &mut Vec<Value>, notes: &mut Vec<Note>) {
+    for (nid, net) in &b.nets {
+        let net_id = format!("{bid}/nets/{nid}");
+        let trace_id = format!("{net_id}/trace");
+        let mut ports = Vec::new();
+        for (cid, c) in &b.components {
+            for (pid, reference) in &c.pad_nets {
+                if !matches!(reference, NetRef::Net { id } if id == nid) {
+                    continue;
+                }
+                let pad_id = format!("{bid}/{cid}/pads/{pid}");
+                let Some(pad) = b.footprints.get(&c.footprint).and_then(|f| f.pads.get(pid)) else {
+                    continue;
+                };
+                if pad.number.is_empty() {
+                    loss(notes, &format!("{pad_id}/number"));
+                    continue;
+                }
+                let Some(element) = out.iter_mut().find(|e| {
+                    e.get("pcb_smtpad_id")
+                        .or_else(|| e.get("pcb_plated_hole_id"))
+                        .and_then(Value::as_str)
+                        == Some(pad_id.as_str())
+                }) else {
+                    loss(notes, &pad_id);
+                    continue;
+                };
+                let port_id = format!("{pad_id}/port");
+                element["pcb_port_id"] = json!(port_id);
+                let layers = element
+                    .get("layers")
+                    .cloned()
+                    .unwrap_or_else(|| json!([element.get("layer")]));
+                let pos = transform(pad.position, &c.placement);
+                out.push(json!({"type":"source_port","source_port_id":port_id,"source_component_id":format!("{bid}/{cid}"),"name":pad.number}));
+                out.push(json!({"type":"pcb_port","pcb_port_id":port_id,"source_port_id":port_id,"pcb_component_id":format!("{bid}/{cid}"),"x":pos.x,"y":pos.y,"layers":layers}));
+                ports.push(port_id);
+            }
+        }
+        out.push(json!({"type":"source_net","source_net_id":net_id,"name":net.net_name,"member_source_group_ids":[]}));
+        out.push(json!({"type":"source_trace","source_trace_id":trace_id,"connected_source_net_ids":[net_id],"connected_source_port_ids":ports}));
+        extras(&serialized(net), &["net_name", "pins"], &net_id, notes);
+        for (id, route) in &b.routes {
+            if matches!(&route.net, NetRef::Net { id } if id == nid) {
+                let path = format!("/boards/{bid}/routes/{id}");
+                if let Some(e) = out
+                    .iter_mut()
+                    .find(|e| e.get("pcb_trace_id").and_then(Value::as_str) == Some(path.as_str()))
+                {
+                    e["source_trace_id"] = json!(trace_id);
+                }
+            }
+        }
+        for (id, via) in &b.vias {
+            if matches!(&via.net, NetRef::Net { id } if id == nid) {
+                let path = format!("/boards/{bid}/vias/{id}");
+                if let Some(e) = out
+                    .iter_mut()
+                    .find(|e| e.get("pcb_via_id").and_then(Value::as_str) == Some(path.as_str()))
+                {
+                    e["source_net_id"] = json!(net_id);
+                    e["source_trace_id"] = json!(trace_id);
+                }
+            }
+        }
+    }
+}
+fn text_elements(b: &Board, bp: &str, out: &mut Vec<Value>, notes: &mut Vec<Note>) {
+    for (id, t) in &b.texts {
+        let path = format!("{bp}/texts/{id}");
+        let kind = match b.layers.get(&t.layer).map(|l| l.kind) {
+            Some(LayerKind::Silkscreen) => "pcb_silkscreen_text",
+            Some(LayerKind::Copper) => "pcb_copper_text",
+            _ => {
+                loss(notes, &path);
+                continue;
+            }
+        };
+        let Some(l) = layer(b, &t.layer) else {
+            loss(notes, &path);
+            continue;
+        };
+        let anchor = match t.anchor {
+            Anchor::TopLeft => "top_left",
+            Anchor::TopCenter => "top_center",
+            Anchor::TopRight => "top_right",
+            Anchor::MiddleLeft => "center_left",
+            Anchor::Center => "center",
+            Anchor::MiddleRight => "center_right",
+            Anchor::BottomLeft => "bottom_left",
+            Anchor::BottomCenter => "bottom_center",
+            Anchor::BottomRight => "bottom_right",
+        };
+        let mut e = json!({"type":kind,"pcb_component_id":"","font":"tscircuit2024","text":t.text,"font_size":t.size,"layer":l,"anchor_position":t.position,"anchor_alignment":anchor,"ccw_rotation":t.rotation,"is_mirrored":t.mirror.unwrap_or(false),"is_knockout":t.knockout.unwrap_or(false)});
+        e[format!("{kind}_id")] = json!(path);
+        out.push(e);
+        extras(
+            &serialized(t),
+            &[
+                "text", "size", "layer", "anchor", "position", "rotation", "mirror", "knockout",
+            ],
+            &path,
+            notes,
+        );
+        // The target font is fixed, even when the source leaves its font unknown.
+        loss(notes, &format!("{path}/font"));
+    }
+}
 /// Validates, plans losses, and encodes one array. Strict mode refuses any inherited or new loss.
 pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, Refusal> {
     let checked = dutchman_board_model::check(doc, budget)?;
@@ -297,6 +405,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 "drills",
                 "copper_regions",
                 "graphics",
+                "texts",
+                "nets",
             ],
             &bp,
             &mut notes,
@@ -374,9 +484,14 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 &format!("{owner}/placement"),
                 &mut notes,
             );
+            for (pad, reference) in &c.pad_nets {
+                if !matches!(reference, NetRef::Net { .. }) {
+                    loss(&mut notes, &format!("{owner}/pad_nets/{pad}"));
+                }
+            }
             extras(
                 &serialized(c),
-                &["placement", "designator", "footprint"],
+                &["placement", "designator", "footprint", "pad_nets"],
                 &owner,
                 &mut notes,
             );
@@ -458,9 +573,12 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 }
             }
             out.push(json!({"type":"pcb_trace","pcb_trace_id":path,"route":route}));
+            if !matches!(r.net, NetRef::Net { .. }) {
+                loss(&mut notes, &format!("{path}/net"));
+            }
             extras(
                 &serialized(r),
-                &["path", "layer", "width"],
+                &["path", "layer", "width", "net"],
                 &path,
                 &mut notes,
             );
@@ -498,6 +616,53 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 .get(&g.layer)
                 .is_some_and(|l| l.kind == LayerKind::Silkscreen)
             {
+                if let Some(l) = layer(b, &g.layer) {
+                    let segments = match &g.geometry {
+                        GraphicGeometry::Path { path } => path,
+                        GraphicGeometry::Area { region } if region.holes.is_empty() => {
+                            &region.outer
+                        }
+                        _ => {
+                            loss(&mut notes, &path);
+                            continue;
+                        }
+                    };
+                    let width = g.stroke.as_ref().map_or(0.0, |s| s.width);
+                    if let Some(CurveUse {
+                        curve: Curve::Circle { center, radius },
+                        interval: None,
+                        ..
+                    }) = segments.first().filter(|_| segments.len() == 1)
+                    {
+                        out.push(json!({"type":"pcb_silkscreen_circle","pcb_silkscreen_circle_id":path,"pcb_component_id":"","layer":l,"center":center,"radius":radius,"stroke_width":width,"is_filled":g.filled.unwrap_or(false)}));
+                    } else if let Some(points) = polygon(segments).filter(|p| {
+                        p.len() == 4 && matches!(g.geometry, GraphicGeometry::Area { .. })
+                    }) {
+                        let minx = points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+                        let maxx = points.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
+                        let miny = points.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
+                        let maxy = points.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
+                        if points
+                            .iter()
+                            .all(|p| (p.x == minx || p.x == maxx) && (p.y == miny || p.y == maxy))
+                        {
+                            out.push(json!({"type":"pcb_silkscreen_rect","pcb_silkscreen_rect_id":path,"pcb_component_id":"","layer":l,"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"stroke_width":width,"has_stroke":g.stroke.is_some(),"is_filled":g.filled.unwrap_or(false)}));
+                        }
+                    } else if segments.len() > 1
+                        && segments
+                            .iter()
+                            .all(|s| matches!(s.curve, Curve::Line { .. }))
+                    {
+                        // Separate runs preserve disconnected paths without inventing joins.
+                        for (i, s) in segments.iter().enumerate() {
+                            if let Some((a, b)) = s.endpoints() {
+                                out.push(json!({"type":"pcb_silkscreen_path","pcb_silkscreen_path_id":format!("{path}/{i}"),"pcb_component_id":"","layer":l,"route":[a,b],"stroke_width":width}));
+                            }
+                        }
+                        loss(&mut notes, &path);
+                        continue;
+                    }
+                }
                 if let (Some(l), GraphicGeometry::Path { path: segments }, Some(stroke)) =
                     (layer(b, &g.layer), &g.geometry, &g.stroke)
                 {
@@ -512,6 +677,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             }
             loss(&mut notes, &path);
         }
+        connectivity(b, bid, &mut out, &mut notes);
+        text_elements(b, &bp, &mut out, &mut notes);
     }
     if strict
         && notes

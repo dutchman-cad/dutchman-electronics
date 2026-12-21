@@ -52,3 +52,13 @@ X by -12 mm, so the board pad centers are -4, -2, 0, and 2 mm.
 A top trace of width 0.2 mm follows a 270 degree counterclockwise arc
 about (0, 0), radius 5 mm, from (5, 0) to (0, -5).
 We use the same CC0 dedication as the other original examples.
+
+### Circuit JSON connectivity and annotations
+
+We release `valid/tscircuit-connectivity.json` under CC0 1.0. We use the
+envelope board's dimensions, pads, route, and via, assigning them to SIGNAL.
+Nine labels have anchors in reading order, at (0 through 8, 4) mm, height
+1 mm; the last label is copper. The silk circle is centered at (3, 6) mm
+with radius 2 mm. The unfilled silk rectangle follows the 50 by 30 mm
+boundary, centered at (0, 0); the additional path follows its first two edges.
+All strokes are 0.1 mm. The explicit original font and bold style test loss.

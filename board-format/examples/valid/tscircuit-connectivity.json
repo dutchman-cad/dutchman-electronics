@@ -1,0 +1,647 @@
+{
+  "format": "name.pcb",
+  "format_version": "1.0",
+  "project": {
+    "id": "tscircuit-connectivity"
+  },
+  "boards": {
+    "b": {
+      "boundary": [
+        {
+          "outer": [
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": -25,
+                  "y": -15
+                },
+                "end": {
+                  "x": 25,
+                  "y": -15
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 25,
+                  "y": -15
+                },
+                "end": {
+                  "x": 25,
+                  "y": 15
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 25,
+                  "y": 15
+                },
+                "end": {
+                  "x": -25,
+                  "y": 15
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": -25,
+                  "y": 15
+                },
+                "end": {
+                  "x": -25,
+                  "y": -15
+                }
+              }
+            }
+          ],
+          "holes": [
+            [
+              {
+                "curve": {
+                  "type": "circle",
+                  "center": {
+                    "x": 10,
+                    "y": 0
+                  },
+                  "radius": 2
+                },
+                "reversed": true
+              }
+            ]
+          ]
+        }
+      ],
+      "stackup": {
+        "nominal_thickness": 1.6
+      },
+      "layers": {
+        "top": {
+          "kind": "copper",
+          "side": "top"
+        },
+        "bottom": {
+          "kind": "copper",
+          "side": "bottom"
+        },
+        "silk": {
+          "kind": "silkscreen",
+          "side": "top"
+        }
+      },
+      "footprints": {
+        "fp": {
+          "pads": {
+            "p": {
+              "number": "1",
+              "position": {
+                "x": 1,
+                "y": 0
+              },
+              "padstack": {
+                "layers": {
+                  "top": {
+                    "state": "shape",
+                    "shape": {
+                      "type": "rectangle",
+                      "width": 1,
+                      "height": 0.8
+                    }
+                  }
+                }
+              }
+            },
+            "plated": {
+              "number": "2",
+              "position": {
+                "x": 3,
+                "y": 0
+              },
+              "padstack": {
+                "layers": {
+                  "top": {
+                    "state": "shape",
+                    "shape": {
+                      "type": "circle",
+                      "diameter": 0.6
+                    }
+                  },
+                  "bottom": {
+                    "state": "shape",
+                    "shape": {
+                      "type": "circle",
+                      "diameter": 0.6
+                    }
+                  }
+                }
+              },
+              "drills": [
+                {
+                  "id": "d",
+                  "profile": {
+                    "type": "round",
+                    "diameter": 0.3
+                  },
+                  "plating": "plated",
+                  "span": {
+                    "type": "through"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "components": {
+        "c": {
+          "footprint": "fp",
+          "designator": "R1",
+          "body_mode": "unknown",
+          "placement": {
+            "position": {
+              "x": -12,
+              "y": 0
+            },
+            "side": "top"
+          },
+          "pad_nets": {
+            "p": {
+              "type": "net",
+              "id": "signal"
+            },
+            "plated": {
+              "type": "net",
+              "id": "signal"
+            }
+          }
+        }
+      },
+      "vias": {
+        "v": {
+          "position": {
+            "x": 0,
+            "y": 8
+          },
+          "via_type": "through",
+          "padstack": {
+            "layers": {
+              "top": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.6
+                }
+              },
+              "bottom": {
+                "state": "shape",
+                "shape": {
+                  "type": "circle",
+                  "diameter": 0.6
+                }
+              }
+            }
+          },
+          "span": {
+            "start": "top",
+            "end": "bottom"
+          },
+          "drills": [
+            {
+              "id": "via-drill",
+              "profile": {
+                "type": "round",
+                "diameter": 0.3
+              },
+              "plating": "plated",
+              "span": {
+                "type": "through"
+              }
+            }
+          ],
+          "net": {
+            "type": "net",
+            "id": "signal"
+          }
+        }
+      },
+      "routes": {
+        "r": {
+          "layer": "top",
+          "path": [
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": -11,
+                  "y": 0
+                },
+                "end": {
+                  "x": 11,
+                  "y": 0
+                }
+              }
+            }
+          ],
+          "width": {
+            "type": "fixed",
+            "width": 0.15
+          },
+          "net": {
+            "type": "net",
+            "id": "signal"
+          }
+        }
+      },
+      "drills": [
+        {
+          "id": "mount",
+          "profile": {
+            "type": "round",
+            "diameter": 3
+          },
+          "offset": {
+            "x": -20,
+            "y": 0
+          },
+          "plating": "unplated",
+          "span": {
+            "type": "through"
+          }
+        }
+      ],
+      "graphics": {
+        "line": {
+          "layer": "silk",
+          "geometry": {
+            "type": "path",
+            "path": [
+              {
+                "curve": {
+                  "type": "line",
+                  "start": {
+                    "x": -5,
+                    "y": -10
+                  },
+                  "end": {
+                    "x": 5,
+                    "y": -10
+                  }
+                }
+              }
+            ]
+          },
+          "stroke": {
+            "width": 0.1,
+            "style": "solid"
+          }
+        },
+        "circle": {
+          "layer": "silk",
+          "geometry": {
+            "type": "path",
+            "path": [
+              {
+                "curve": {
+                  "type": "circle",
+                  "center": {
+                    "x": 3,
+                    "y": 6
+                  },
+                  "radius": 2
+                }
+              }
+            ]
+          },
+          "stroke": {
+            "width": 0.1
+          }
+        },
+        "rect": {
+          "layer": "silk",
+          "geometry": {
+            "type": "area",
+            "region": {
+              "outer": [
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": -25,
+                      "y": -15
+                    },
+                    "end": {
+                      "x": 25,
+                      "y": -15
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 25,
+                      "y": -15
+                    },
+                    "end": {
+                      "x": 25,
+                      "y": 15
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 25,
+                      "y": 15
+                    },
+                    "end": {
+                      "x": -25,
+                      "y": 15
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": -25,
+                      "y": 15
+                    },
+                    "end": {
+                      "x": -25,
+                      "y": -15
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "stroke": {
+            "width": 0.1
+          },
+          "filled": false
+        },
+        "path": {
+          "layer": "silk",
+          "geometry": {
+            "type": "path",
+            "path": [
+              {
+                "curve": {
+                  "type": "line",
+                  "start": {
+                    "x": -25,
+                    "y": -15
+                  },
+                  "end": {
+                    "x": 25,
+                    "y": -15
+                  }
+                }
+              },
+              {
+                "curve": {
+                  "type": "line",
+                  "start": {
+                    "x": 25,
+                    "y": -15
+                  },
+                  "end": {
+                    "x": 25,
+                    "y": 15
+                  }
+                }
+              }
+            ]
+          },
+          "stroke": {
+            "width": 0.1
+          }
+        }
+      },
+      "copper_regions": {
+        "pour": {
+          "layer": "top",
+          "regions": [
+            {
+              "outer": [
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 15,
+                      "y": 5
+                    },
+                    "end": {
+                      "x": 20,
+                      "y": 5
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 20,
+                      "y": 5
+                    },
+                    "end": {
+                      "x": 20,
+                      "y": 10
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 20,
+                      "y": 10
+                    },
+                    "end": {
+                      "x": 15,
+                      "y": 10
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 15,
+                      "y": 10
+                    },
+                    "end": {
+                      "x": 15,
+                      "y": 5
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "nets": {
+        "signal": {
+          "net_name": "SIGNAL",
+          "pins": [
+            {
+              "component": "c",
+              "pad": "p"
+            },
+            {
+              "component": "c",
+              "pad": "plated"
+            }
+          ]
+        }
+      },
+      "texts": {
+        "label0": {
+          "text": "Label0",
+          "layer": "silk",
+          "anchor": "top_left",
+          "position": {
+            "x": 0,
+            "y": 4
+          },
+          "size": 1,
+          "font": {
+            "type": "stroke",
+            "name": "original"
+          },
+          "bold": true
+        },
+        "label1": {
+          "text": "Label1",
+          "layer": "silk",
+          "anchor": "top_center",
+          "position": {
+            "x": 1,
+            "y": 4
+          },
+          "size": 1,
+          "font": {
+            "type": "stroke",
+            "name": "original"
+          },
+          "bold": true
+        },
+        "label2": {
+          "text": "Label2",
+          "layer": "silk",
+          "anchor": "top_right",
+          "position": {
+            "x": 2,
+            "y": 4
+          },
+          "size": 1,
+          "font": {
+            "type": "stroke",
+            "name": "original"
+          },
+          "bold": true
+        },
+        "label3": {
+          "text": "Label3",
+          "layer": "silk",
+          "anchor": "middle_left",
+          "position": {
+            "x": 3,
+            "y": 4
+          },
+          "size": 1,
+          "font": {
+            "type": "stroke",
+            "name": "original"
+          },
+          "bold": true
+        },
+        "label4": {
+          "text": "Label4",
+          "layer": "silk",
+          "anchor": "center",
+          "position": {
+            "x": 4,
+            "y": 4
+          },
+          "size": 1,
+          "font": {
+            "type": "stroke",
+            "name": "original"
+          },
+          "bold": true
+        },
+        "label5": {
+          "text": "Label5",
+          "layer": "silk",
+          "anchor": "middle_right",
+          "position": {
+            "x": 5,
+            "y": 4
+          },
+          "size": 1,
+          "font": {
+            "type": "stroke",
+            "name": "original"
+          },
+          "bold": true
+        },
+        "label6": {
+          "text": "Label6",
+          "layer": "silk",
+          "anchor": "bottom_left",
+          "position": {
+            "x": 6,
+            "y": 4
+          },
+          "size": 1,
+          "font": {
+            "type": "stroke",
+            "name": "original"
+          },
+          "bold": true
+        },
+        "label7": {
+          "text": "Label7",
+          "layer": "silk",
+          "anchor": "bottom_center",
+          "position": {
+            "x": 7,
+            "y": 4
+          },
+          "size": 1,
+          "font": {
+            "type": "stroke",
+            "name": "original"
+          },
+          "bold": true
+        },
+        "label8": {
+          "text": "Label8",
+          "layer": "top",
+          "anchor": "bottom_right",
+          "position": {
+            "x": 8,
+            "y": 4
+          },
+          "size": 1,
+          "font": {
+            "type": "stroke",
+            "name": "original"
+          },
+          "bold": true
+        }
+      }
+    }
+  }
+}

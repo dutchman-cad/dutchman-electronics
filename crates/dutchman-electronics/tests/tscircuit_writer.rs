@@ -94,3 +94,81 @@ fn extended_shapes_round_trip() {
         .iter()
         .any(|n| n.code == "geometry.approximated"));
 }
+
+#[test]
+fn named_connectivity_and_annotations_round_trip() {
+    let budget = dutchman_board_core::Budget::default();
+    let decoded = dutchman_board_format_neutral::decode(
+        include_bytes!("../../../board-format/examples/valid/tscircuit-connectivity.json"),
+        &budget,
+    )
+    .unwrap();
+    let encoded =
+        dutchman_board_format_tscircuit::encode(&decoded.document, &budget, false).unwrap();
+    let elements: serde_json::Value = serde_json::from_slice(&encoded.bytes).unwrap();
+    let elements = elements.as_array().unwrap();
+    for kind in [
+        "source_net",
+        "source_trace",
+        "source_port",
+        "pcb_port",
+        "pcb_silkscreen_text",
+        "pcb_copper_text",
+        "pcb_silkscreen_path",
+        "pcb_silkscreen_rect",
+        "pcb_silkscreen_circle",
+    ] {
+        assert!(elements.iter().any(|e| e["type"] == kind), "missing {kind}");
+    }
+    for (i, anchor) in [
+        "top_left",
+        "top_center",
+        "top_right",
+        "center_left",
+        "center",
+        "center_right",
+        "bottom_left",
+        "bottom_center",
+        "bottom_right",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let e = elements
+            .iter()
+            .find(|e| e["text"] == format!("Label{i}"))
+            .unwrap();
+        assert_eq!(e["anchor_alignment"], *anchor);
+    }
+    let board = tscircuit_json::CircuitJson
+        .read(&encoded.bytes)
+        .unwrap()
+        .board;
+    for kind in ["pad", "via", "track"] {
+        assert!(
+            board.copper.iter().any(|c| match (kind, c) {
+                ("pad", CopperItem::Pad { net, .. })
+                | ("via", CopperItem::Via { net, .. })
+                | ("track", CopperItem::Track { net, .. }) => net.as_deref() == Some("SIGNAL"),
+                _ => false,
+            }),
+            "missing named {kind}"
+        );
+    }
+    assert!(board.graphics.iter().any(|g| matches!(g, board_model::Graphic::Line {from,to,..} if (from.x+25.0).abs()<0.001 && (from.y+15.0).abs()<0.001 && (to.x-25.0).abs()<0.001 && (to.y+15.0).abs()<0.001)));
+    assert!(board.graphics.iter().any(|g| matches!(g, board_model::Graphic::Arc {center,radius,..} if (center.x-3.0).abs()<0.001 && (center.y-6.0).abs()<0.001 && (radius-2.0).abs()<0.001)));
+    for i in 0..9 {
+        let e = elements
+            .iter()
+            .find(|e| e["text"] == format!("Label{i}"))
+            .unwrap();
+        assert!((e["anchor_position"]["x"].as_f64().unwrap() - f64::from(i)).abs() < 0.001);
+        assert!((e["anchor_position"]["y"].as_f64().unwrap() - 4.0).abs() < 0.001);
+        assert!((e["font_size"].as_f64().unwrap() - 1.0).abs() < 0.001);
+    }
+    assert!(encoded
+        .notes
+        .iter()
+        .any(|n| n.field_paths.iter().any(|p| p.ends_with("/font"))));
+    assert!(dutchman_board_format_tscircuit::encode(&decoded.document, &budget, true).is_err());
+}

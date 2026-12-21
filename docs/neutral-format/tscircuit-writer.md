@@ -43,7 +43,7 @@ placements do not supply bounding boxes; we do not infer a package body.
 
 Every omitted field or object group receives `target.feature_dropped` at encode
 stage, with its path. Layer definitions, padstack process intent, drill intent,
-footprint definitions, project metadata, rules, connectivity, resources,
+footprint definitions, project metadata, rules, resources,
 appearance, and other semantics are outside this geometry projection even when
 geometry survives. Strict mode therefore commonly refuses populated designs.
 Unsupported curves remain omitted with notes; trace arc point runs are reported
@@ -82,12 +82,27 @@ runs. Each chord has sagitta at most 0.0001 mm; we report
 `geometry.approximated`. We refuse arcs requiring more than 50,000 segments.
 Other trace curves remain omitted. We never label point runs as exact arcs.
 
-We cannot write silkscreen text or named connectivity from the present vendored
-subset: it has no `pcb_silkscreen_text`, `source_net`, `source_trace`, or
-`pcb_port` definition. Although the via definition has a `source_net_id` link,
-we cannot define the named net or connect pads and traces using these files
-alone. Nets, component pad-net assignments, route nets, and via nets retain
-encode loss notes. We need those definitions before expanding this envelope.
-We use no unvendored definitions. The shape-extension example records exact
+The shape-extension example records exact
 numbers in the examples README; the cross-boundary test reads the result back
 with the existing Circuit JSON reader and checks coordinates within 0.001 mm.
+
+## Third-step envelope
+
+| Neutral content | Circuit JSON output | Remaining loss |
+| --- | --- | --- |
+| Named nets and component pad assignments | source_net, source_trace, source_port, and pcb_port; pad port links, trace source links, and via net and source links | Aliases, ties, classes, unnamed pad ports, and nonconnected assignment intent |
+| Board text on top or bottom copper or silk | Editable copper or silkscreen text, nine anchors, position, size, rotation, mirror, and knockout | Fixed target font, pen width, bold, italic, spacing, wrapping, expressions, ownership, and visibility |
+| Silk graphics | Straight path runs, axis-aligned rectangular areas, and complete circles | Other curves, area holes, styling, ownership, and process intent |
+
+We preserve a single straight silk segment as a line for compatibility. Longer
+straight paths become individual path runs so disconnected segments never gain
+invented joins. Rectangles are recognized only as four axis-aligned corners;
+other areas remain outside the envelope. Footprint-local annotations remain
+outside the envelope and receive encode notes. Graphic notes conservatively
+retain the source object's loss accounting even when its geometry survives.
+We never invent a port name for an empty pad number. The connectivity example
+records known coordinates in the examples README and exercises reader recovery.
+
+The existing reader renders silk text as strokes and does not recover editable
+text or copper text. We check text anchor coordinates directly in the encoded
+elements; reader comparisons check silk geometry and named copper membership.
