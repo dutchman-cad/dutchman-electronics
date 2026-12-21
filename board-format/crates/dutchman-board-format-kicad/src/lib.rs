@@ -357,6 +357,213 @@ fn vias(
     Ok(())
 }
 
+// Footprint definitions are instantiated once for each component occurrence.
+fn footprints(
+    board: &dutchman_board_model::Board,
+    output: &mut String,
+    notes: &mut Vec<Note>,
+    path: &str,
+) {
+    use dutchman_board_model::{NetRef, Side};
+    for (id, component) in &board.components {
+        let field = format!("{path}/components/{id}");
+        let placement = &component.placement;
+        let layer = match placement.side {
+            Side::Top => "F.Cu",
+            Side::Bottom => "B.Cu",
+            _ => {
+                dropped(notes, &field);
+                continue;
+            }
+        };
+        let Some(footprint) = board.footprints.get(&component.footprint) else {
+            continue;
+        };
+        output.push_str(&format!(
+            "(footprint {} (layer {}) (at {} {})\n",
+            quoted(&component.footprint),
+            quoted(layer),
+            point(placement.position),
+            placement.rotation
+        ));
+        output.push_str(&format!(
+            "(property \"Reference\" {})\n",
+            quoted(&component.designator)
+        ));
+        if let Some(value) = &component.value {
+            output.push_str(&format!("(property \"Value\" {})\n", quoted(value)));
+        }
+        for (pad_id, pad) in &footprint.pads {
+            let pad_path = format!("{field}/pads/{pad_id}");
+            let Some(tokens) = pad_tokens(board, pad, placement.side) else {
+                dropped(notes, &pad_path);
+                continue;
+            };
+            let local = Point::new(
+                if placement.mirror == Some(true) {
+                    -pad.position.x
+                } else {
+                    pad.position.x
+                },
+                if placement.side == Side::Bottom {
+                    -pad.position.y
+                } else {
+                    pad.position.y
+                },
+            );
+            let turn = placement.rotation
+                + pad.rotation
+                    * if placement.side == Side::Bottom {
+                        -1.0
+                    } else {
+                        1.0
+                    }
+                    * if placement.mirror == Some(true) {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+            output.push_str(&format!(
+                "(pad {} {} (at {} {})",
+                quoted(&pad.number),
+                tokens,
+                point(local),
+                turn
+            ));
+            match component.pad_nets.get(pad_id) {
+                Some(NetRef::Net { id }) => {
+                    if let Some(net) = board.nets.get(id) {
+                        output.push_str(&format!(" (net {})", quoted(&net.net_name)));
+                    }
+                }
+                Some(NetRef::Unconnected) => {}
+                _ => dropped(notes, &format!("{pad_path}/net")),
+            }
+            if pad.number.is_empty() {
+                dropped(notes, &format!("{pad_path}/number"));
+            }
+            output.push_str(")\n");
+        }
+        output.push_str(")\n");
+    }
+}
+
+fn pad_tokens(
+    board: &dutchman_board_model::Board,
+    pad: &dutchman_board_model::Pad,
+    side: dutchman_board_model::Side,
+) -> Option<String> {
+    use dutchman_board_model::{
+        DrillProfile, DrillSpan, LayerKind, LayerShape, Plating, Shape, Side,
+    };
+    let copper: Vec<_> = pad
+        .padstack
+        .layers
+        .iter()
+        .filter(|(id, _)| {
+            board
+                .layers
+                .get(*id)
+                .is_some_and(|l| l.kind == LayerKind::Copper)
+        })
+        .filter(|(_, shape)| matches!(shape, LayerShape::Shape { .. }))
+        .collect();
+    let (_, first) = copper.first()?;
+    let LayerShape::Shape {
+        shape,
+        offset,
+        rotation,
+    } = first
+    else {
+        return None;
+    };
+    if *offset != Point::default() || *rotation != 0.0 {
+        return None;
+    }
+    if copper.iter().any(|(_, other)| *other != *first) {
+        return None;
+    }
+    let (name, w, h, extra) = match shape {
+        Shape::Circle { diameter } => ("circle", *diameter, *diameter, String::new()),
+        Shape::Rectangle { width, height } => ("rect", *width, *height, String::new()),
+        Shape::Oval { width, height } => ("oval", *width, *height, String::new()),
+        Shape::RoundedRectangle {
+            width,
+            height,
+            corner_radius,
+            corner_radius_ratio,
+            corners,
+        } if corners.is_none() => {
+            let ratio =
+                corner_radius_ratio.or_else(|| corner_radius.map(|r| r / width.min(*height)))?;
+            (
+                "roundrect",
+                *width,
+                *height,
+                format!(" (roundrect_rratio {ratio})"),
+            )
+        }
+        _ => return None,
+    };
+    let (kind, layers, drill) = match pad.drills.as_slice() {
+        [] if copper.len() == 1 => {
+            let (id, _) = copper.first()?;
+            let l = board.layers.get(*id)?;
+            // Footprint-local top copper follows the occurrence side.
+            if l.side != Side::Top {
+                return None;
+            }
+            (
+                "smd",
+                if side == Side::Bottom {
+                    "\"B.Cu\""
+                } else {
+                    "\"F.Cu\""
+                },
+                String::new(),
+            )
+        }
+        [drill]
+            if copper.len()
+                == board
+                    .layers
+                    .values()
+                    .filter(|l| l.kind == LayerKind::Copper)
+                    .count() =>
+        {
+            if drill.offset != Point::default() || !matches!(drill.span, DrillSpan::Through) {
+                return None;
+            }
+            let kind = match drill.plating {
+                Plating::Plated => "thru_hole",
+                Plating::Unplated => "np_thru_hole",
+                _ => return None,
+            };
+            let token = match drill.profile {
+                DrillProfile::Round { diameter } => format!(" (drill {diameter})"),
+                DrillProfile::Slot {
+                    width,
+                    length,
+                    rotation,
+                } if rotation.rem_euclid(180.0) == 0.0 => format!(" (drill oval {length} {width})"),
+                DrillProfile::Slot {
+                    width,
+                    length,
+                    rotation,
+                } if rotation.rem_euclid(180.0) == 90.0 => {
+                    format!(" (drill oval {width} {length})")
+                }
+                _ => return None,
+            };
+            (kind, "\"*.Cu\"", token)
+        }
+        _ => return None,
+    };
+    Some(format!(
+        "{kind} {name} (size {w} {h}) (layers {layers}){drill}{extra}"
+    ))
+}
+
 /// Validates and stages one board. Strict mode refuses any inherited or additional loss.
 /// No project file, resource loading, or destination I/O is performed.
 pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Encoded, Refusal> {
@@ -412,6 +619,7 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         &mut notes,
         &format!("/boards/{id}"),
     )?;
+    footprints(board, &mut output, &mut notes, &format!("/boards/{id}"));
     vias(board, &mut output, &mut notes, &format!("/boards/{id}"))?;
     for (i, region) in board.boundary.iter().enumerate() {
         let contours = std::iter::once(&region.outer).chain(region.holes.iter());

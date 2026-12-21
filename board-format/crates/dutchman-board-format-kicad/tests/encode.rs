@@ -120,3 +120,44 @@ fn through_via_requires_known_geometry_and_connectivity() {
             .any(|p| p.starts_with("/boards/b1/vias/via1"))));
     }
 }
+
+#[test]
+fn empty_pad_number_is_not_invented_and_unknown_shape_is_not_written() {
+    let mut doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
+    let mut value = serde_json::to_value(&doc).unwrap();
+    value["boards"]["b1"]["footprints"]["fp_r0603"]["pads"]["p1"]
+        .as_object_mut()
+        .unwrap()
+        .remove("number");
+    doc = serde_json::from_value(value).unwrap();
+    let board = doc.boards.get_mut("b1").unwrap();
+    let pad = board
+        .footprints
+        .get_mut("fp_r0603")
+        .unwrap()
+        .pads
+        .get_mut("p1")
+        .unwrap();
+    pad.number.clear();
+    let encoded = encode(&doc, &Budget::default(), false).unwrap();
+    let text = std::str::from_utf8(&encoded.bytes).unwrap();
+    assert!(text.contains("(pad \"\" smd rect"));
+    assert!(encoded
+        .notes
+        .iter()
+        .any(|n| n.field_paths.iter().any(|p| p.ends_with("/pads/p1/number"))));
+    let board = doc.boards.get_mut("b1").unwrap();
+    board
+        .footprints
+        .get_mut("fp_r0603")
+        .unwrap()
+        .pads
+        .get_mut("p1")
+        .unwrap()
+        .padstack
+        .layers
+        .clear();
+    // Empty stacks are invalid and are refused before any artifact is returned.
+    assert!(encode(&doc, &Budget::default(), false).is_err());
+}
