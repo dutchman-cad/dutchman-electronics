@@ -469,7 +469,7 @@ fn footprints(
                     };
             output.push_str(&format!(
                 "(pad {} {} (at {} {})",
-                quoted(&pad.number),
+                quoted(pad.number.as_deref().unwrap_or_default()),
                 tokens,
                 point(local),
                 turn
@@ -483,7 +483,7 @@ fn footprints(
                 Some(NetRef::Unconnected) => {}
                 _ => dropped(notes, &format!("{pad_path}/net")),
             }
-            if pad.number.is_empty() {
+            if pad.number.is_none() {
                 dropped(notes, &format!("{pad_path}/number"));
             }
             output.push_str(")\n");
