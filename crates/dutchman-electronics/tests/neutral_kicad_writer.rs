@@ -283,6 +283,9 @@ fn footprint_pads_survive_readback() {
                 });
                 b["groups"] = serde_json::json!({});
                 b["variants"] = serde_json::json!({});
+                // The example's source-fidelity links name board objects removed above.
+                value["source_fidelity"] = serde_json::json!([]);
+                let b = &mut value["boards"]["b1"];
                 b["components"] = serde_json::json!({"r": {
                     "footprint":"f", "designator":"R1", "value":"10k", "body_mode":"unknown",
                     "placement":{"position":{"x":120,"y":-110},"rotation":30,"side":side},
