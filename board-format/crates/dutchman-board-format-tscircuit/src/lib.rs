@@ -342,7 +342,9 @@ fn text_elements(b: &Board, bp: &str, out: &mut Vec<Value>, notes: &mut Vec<Note
             Anchor::BottomRight => "bottom_right",
         };
         let mut e = json!({"type":kind,"pcb_component_id":"","font":"tscircuit2024","text":t.text,"font_size":t.size,"layer":l,"anchor_position":t.position,"anchor_alignment":anchor,"ccw_rotation":t.rotation,"is_mirrored":t.mirror.unwrap_or(false),"is_knockout":t.knockout.unwrap_or(false)});
-        e[format!("{kind}_id")] = json!(path);
+        if let Some(fields) = e.as_object_mut() {
+            fields.insert(format!("{kind}_id"), json!(path));
+        }
         out.push(e);
         extras(
             &serialized(t),
