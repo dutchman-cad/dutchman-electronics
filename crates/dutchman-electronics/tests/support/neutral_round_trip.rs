@@ -294,6 +294,61 @@ fn same_hole(a: Option<Hole>, a_turn: f64, b: Option<Hole>, b_turn: f64) -> bool
     }
 }
 
+/// The outline of a plain pad on the board.
+fn plain_contour(shape: PadShape, x: f64, y: f64, at: Point, turn: f64) -> Contour {
+    let r = match shape {
+        PadShape::Rectangle => 0.0,
+        PadShape::Round | PadShape::Oval => x.min(y) / 2.0,
+        PadShape::RoundedRectangle { radius_ratio } => radius_ratio * x.min(y),
+    };
+    let on = |px: f64, py: f64| on_circle(at, px.hypot(py), py.atan2(px).to_degrees() + turn);
+    let (x, y) = (x / 2.0, y / 2.0);
+    let mut segments = Vec::new();
+    for (sx, sy, start) in [
+        (-1.0, -1.0, 180.0),
+        (1.0, -1.0, 270.0),
+        (1.0, 1.0, 0.0),
+        (-1.0, 1.0, 90.0),
+    ] {
+        let center = on(sx * (x - r), sy * (y - r));
+        let start = start + turn;
+        if r > 0.0 {
+            segments.push(Segment::Arc {
+                center,
+                radius: r,
+                start_deg: start,
+                end_deg: start + 90.0,
+                clockwise: false,
+            });
+        }
+        // The straight edge that follows this corner, counterclockwise.
+        let (nx, ny) = if sx == sy { (-sx, sy) } else { (sx, -sy) };
+        segments.push(Segment::Line {
+            from: on_circle(center, r, start + 90.0),
+            to: on_circle(on(nx * (x - r), ny * (y - r)), r, start + 90.0),
+        });
+    }
+    Contour { segments }
+}
+
+/// Whether a pad KiCad draws holds exactly these contours, besides the anchor inside them.
+fn drawn_as(wanted: &[Contour], drawn: &[Contour]) -> bool {
+    let mut left = drawn.to_vec();
+    wanted
+        .iter()
+        .all(|c| take(&mut left, |d| same_contour(c, d)))
+        && match left.as_slice() {
+            [] => true,
+            [anchor] => match anchor.segments.as_slice() {
+                [Segment::Arc { center, radius, .. }] => wanted
+                    .iter()
+                    .any(|c| c.segments.iter().all(|s| to_segment(*center, s) >= *radius)),
+                _ => false,
+            },
+            _ => false,
+        }
+}
+
 impl Trip {
     fn is_lost(&self, path: &str) -> bool {
         self.lost.contains(path)
@@ -485,9 +540,7 @@ impl Trip {
                 CopperItem::TrackArc { .. } => self.track_arc(i, item, &mut left),
                 CopperItem::Via { .. } => self.via(i, item, &mut left),
                 CopperItem::Pad { .. } => self.pad(i, item, &mut left),
-                CopperItem::PolygonPad { .. } => {
-                    self.settle(false, false, &self.pad_path(i, item), item);
-                }
+                CopperItem::PolygonPad { .. } => self.polygon_pad(i, item, &mut left),
                 CopperItem::Region { .. } => self.region(i, item, &mut left),
             }
         }
@@ -639,6 +692,68 @@ impl Trip {
         format!("/boards/board/components/{owner}/pads/pad-{i}")
     }
 
+    /// The name the written file gives the component of a pad.
+    fn owner_name(&self, i: usize, item: &CopperItem) -> String {
+        match self.owner(item) {
+            Some(j) => self.source.components[j].designator.clone(),
+            None => format!("loose-pad-{i}"),
+        }
+    }
+
+    /// Whether a surface pad lies on the side its component is on.
+    fn on_own_side(&self, item: &CopperItem, side: Option<Side>) -> bool {
+        match self.owner(item) {
+            Some(j) => side == Some(self.source.components[j].side),
+            None => side.is_some(),
+        }
+    }
+
+    /// A drawn pad: KiCad holds it as a custom pad when each layer has the same contours.
+    fn polygon_pad(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
+        let CopperItem::PolygonPad {
+            net,
+            inner,
+            layer,
+            at,
+            shapes,
+            bottom,
+            hole,
+            plated,
+            ..
+        } = item
+        else {
+            return;
+        };
+        let on: &Layer = &self.source.layers[*layer];
+        let all = on.side.is_none() && on.position.is_none();
+        let owner = self.owner_name(i, item);
+        let found = self.target == Target::Kicad
+            && take(left, |b| {
+                matches!(b, CopperItem::PolygonPad {
+                    net: n, inner: more, layer: l, at: p, shapes: s, bottom: other, hole: h,
+                    plated: metal, owner: o, ..
+                } if n == net
+                    && more.is_empty()
+                    && other.is_none()
+                    && self.back.layers[*l].side == on.side
+                    // Without a hole, the pad position is only where the anchor fits.
+                    && (hole.is_none() || close(*p, *at))
+                    && same_hole(*hole, 0.0, *h, 0.0)
+                    && metal == plated
+                    && o.as_deref() == Some(owner.as_str())
+                    && drawn_as(shapes, s))
+            });
+        let in_envelope = self.target == Target::Kicad
+            && inner.is_empty()
+            && bottom.is_none()
+            && match hole {
+                None => !all && self.on_own_side(item, on.side),
+                Some(Hole::Square { .. }) => false,
+                Some(_) => all,
+            };
+        self.settle(found, in_envelope, &self.pad_path(i, item), item);
+    }
+
     fn pad(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
         let CopperItem::Pad {
             net,
@@ -659,13 +774,12 @@ impl Trip {
         };
         let on: &Layer = &self.source.layers[*layer];
         let all = on.side.is_none() && on.position.is_none();
-        // One shape on every copper layer the pad has.
-        let uniform =
-            !all || (inner.is_empty() && bottom.is_none_or(|b| b == (*shape, *size_x, *size_y)));
-        let owner = match self.owner(item) {
-            Some(j) => self.source.components[j].designator.clone(),
-            None => format!("loose-pad-{i}"),
-        };
+        let circuit = self.target == Target::Circuit;
+        // A back shape of its own. KiCad holds it in a padstack; Circuit JSON has one shape.
+        let behind = bottom.filter(|b| all && *b != (*shape, *size_x, *size_y));
+        let uniform = !all || (inner.is_empty() && (behind.is_none() || !circuit));
+        let front = plain_contour(*shape, *size_x, *size_y, *at, *rotation_deg);
+        let owner = self.owner_name(i, item);
         // The Circuit JSON reader looks an owner up by position, so pads that share one are
         // compared without it. It takes a net from a port, and a pad without a number has none.
         let shares_place = self
@@ -680,12 +794,36 @@ impl Trip {
             })
             .count()
             > 1;
-        let circuit = self.target == Target::Circuit;
         let expected_net = net.as_ref().filter(|_| !circuit);
         let same_face = |back: Option<Side>| back == on.side && (all || back.is_some());
         let expected = outline_of(*shape, *size_x, *size_y);
         let found = uniform
             && take(left, |b| {
+                // KiCad turns a pad with its slot, so a shape turned from its slot is drawn.
+                if let CopperItem::PolygonPad {
+                    net: n,
+                    inner: more,
+                    layer: l,
+                    at: p,
+                    shapes,
+                    bottom: None,
+                    hole: h,
+                    plated: metal,
+                    owner: o,
+                    ..
+                } = b
+                {
+                    return behind.is_none()
+                        && !circuit
+                        && n == net
+                        && more.is_empty()
+                        && same_face(self.back.layers[*l].side)
+                        && close(*p, *at)
+                        && drawn_as(std::slice::from_ref(&front), shapes)
+                        && same_hole(*hole, *rotation_deg, *h, 0.0)
+                        && metal == plated
+                        && o.as_deref() == Some(owner.as_str());
+                }
                 let CopperItem::Pad {
                     net: n,
                     inner: more,
@@ -706,8 +844,18 @@ impl Trip {
                 };
                 let got = outline_of(*s, *x, *y);
                 n.as_ref() == expected_net
-                    && more.is_empty()
-                    && other.is_none()
+                    // A padstack repeats the front shape on the inner layers.
+                    && more.iter().all(|(_, c)| {
+                        behind.is_some() && matches!(c.as_slice(), [c] if same_contour(&front, c))
+                    })
+                    && match (behind, other) {
+                        (None, None) => true,
+                        (Some((s, x, y)), Some((t, w, h))) => {
+                            let (a, b) = (outline_of(s, x, y), outline_of(*t, *w, *h));
+                            a.0 == b.0 && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3)
+                        }
+                        _ => false,
+                    }
                     && same_face(self.back.layers[*l].side)
                     && close(*p, *at)
                     && got.0 == expected.0
@@ -725,13 +873,10 @@ impl Trip {
         let oval = matches!(shape, PadShape::Round | PadShape::Oval) && !round;
         let in_envelope = uniform
             && match (self.target, all, hole) {
-                (Target::Kicad, false, None) => match self.owner(item) {
-                    Some(j) => on.side == Some(self.source.components[j].side),
-                    None => on.side.is_some(),
-                },
+                (Target::Kicad, false, None) => self.on_own_side(item, on.side),
                 (Target::Kicad, true, Some(Hole::Round { .. })) => true,
                 (Target::Kicad, true, Some(Hole::Slot { rotation_deg, .. })) => {
-                    quarter(*rotation_deg)
+                    behind.is_none() || quarter(*rotation_deg)
                 }
                 (Target::Circuit, false, None) => on.side.is_some() && !oval,
                 (Target::Circuit, true, Some(Hole::Round { .. })) => {

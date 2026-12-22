@@ -82,7 +82,8 @@ fn route_envelope_and_exact_major_arcs() {
     let doc: Document = serde_json::from_value(value).unwrap();
     let result = encode(&doc, &Budget::default(), false).unwrap();
     let text = std::str::from_utf8(&result.bytes).unwrap();
-    assert_eq!(text.matches("(arc ").count(), 2);
+    // Track arcs have a line of their own; the arcs of a custom pad stand inside its line.
+    assert_eq!(text.lines().filter(|l| l.starts_with("(arc ")).count(), 2);
     assert!(!text.contains("(segment"));
     assert!(result
         .notes
@@ -144,7 +145,8 @@ fn absent_pad_number_is_written_empty_with_a_note() {
             .iter()
             .any(|n| n.field_paths.iter().any(|p| p.ends_with("/pads/p1/number")));
         let text = String::from_utf8(encoded.bytes).unwrap();
-        (text.matches("(pad \"\" ").count(), noted)
+        // The board's mounting hole is an unplated pad without a number; these are surface pads.
+        (text.matches("(pad \"\" smd ").count(), noted)
     };
     assert_eq!(empty_pads(&doc), (0, false));
     let board = doc.boards.get_mut("b1").unwrap();
@@ -255,11 +257,7 @@ fn every_object_left_out_has_a_note_at_its_own_path() {
     ))
     .unwrap();
     let result = encode(&doc, &Budget::default(), false).unwrap();
-    for path in [
-        "/boards/b/graphics/line",
-        "/boards/b/copper_regions/pour",
-        "/boards/b/drills/0",
-    ] {
+    for path in ["/boards/b/graphics/line", "/boards/b/copper_regions/pour"] {
         assert!(has_note(&result.notes, path), "{path}");
     }
 }
