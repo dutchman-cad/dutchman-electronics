@@ -549,27 +549,65 @@ fn near(a: Point, b: Point, tolerance: f64) -> bool {
 
 // ----- plain copper -----
 
+/// The entries a point list needs. Our boards show none with fewer, and our reader takes a
+/// shorter one for unreadable.
+const LEAST_ENTRIES: usize = 3;
+
 /// A region without holes as an unfinished `gr_circle` or `gr_poly`: exact, or nothing.
 pub(super) fn filled_graphic(region: &Region) -> Option<String> {
     if !region.holes.is_empty() || region.fill_rule.is_some() {
         return None;
     }
-    if let [CurveUse {
-        curve: Curve::Circle { center, radius },
-        interval: None,
-        ..
-    }] = region.outer.as_slice()
-    {
+    if let Some((center, radius)) = whole_circle(&region.outer) {
         return Some(format!(
             "(gr_circle (center {}) (end {})",
-            point(*center),
+            point(center),
             point(Point::new(center.x + radius, center.y))
         ));
     }
-    let mut out = String::from("(gr_poly (pts");
+    // An arc and its chord are two entries. Shorter arcs of the same circle make up the rest.
+    for split in 1..=LEAST_ENTRIES as u32 {
+        let (points, entries) = point_list(&region.outer, split)?;
+        if entries >= LEAST_ENTRIES {
+            return Some(format!("(gr_poly {points}"));
+        }
+    }
+    None
+}
+
+/// The center and radius of a closed contour that goes once round one circle, in one piece or in
+/// several arcs.
+fn whole_circle(path: &[CurveUse]) -> Option<(Point, f64)> {
+    let mut circle: Option<(Point, f64)> = None;
+    let mut turned = 0.0;
+    for used in path {
+        let (center, radius, sweep) = match &used.curve {
+            Curve::Circle { center, radius } => (*center, *radius, 360.0),
+            Curve::Arc {
+                center,
+                radius,
+                sweep,
+                ..
+            } => (*center, *radius, *sweep),
+            _ => return None,
+        };
+        let (first, size) = *circle.get_or_insert((center, radius));
+        if !near(first, center, 1e-9) || (size - radius).abs() > 1e-9 {
+            return None;
+        }
+        let (a, b) = used.effective_interval()?;
+        turned += sweep * if used.reversed { a - b } else { b - a };
+    }
+    circle.filter(|_| (f64::abs(turned) - 360.0).abs() <= 1e-6)
+}
+
+/// A contour of lines and circular arcs as a `pts` list, and how many entries it has. Each arc is
+/// written as `split` arcs, or twice as many when it is longer than half a turn.
+fn point_list(path: &[CurveUse], split: u32) -> Option<(String, usize)> {
+    let mut out = String::from("(pts");
     let mut last: Option<Point> = None;
-    let mut pieces = 0usize;
-    for used in &region.outer {
+    let mut entries = 0usize;
+    for used in path {
         let (a, b) = used.effective_interval()?;
         let (a, b) = if used.reversed { (b, a) } else { (a, b) };
         let sweep = match &used.curve {
@@ -578,9 +616,9 @@ pub(super) fn filled_graphic(region: &Region) -> Option<String> {
                 // An arc before this line already ends here.
                 if last.is_none_or(|p| !near(p, start, 1e-9)) {
                     out.push_str(&format!(" (xy {})", point(start)));
+                    entries += 1;
                 }
                 last = None;
-                pieces += 1;
                 continue;
             }
             Curve::Arc { sweep, .. } => sweep * (b - a),
@@ -588,7 +626,7 @@ pub(super) fn filled_graphic(region: &Region) -> Option<String> {
             _ => return None,
         };
         // No test board shows an arc of more than half a turn, so we write two shorter ones.
-        let parts = if sweep.abs() > 180.0 { 2 } else { 1 };
+        let parts = split * if sweep.abs() > 180.0 { 2 } else { 1 };
         for i in 0..parts {
             let t = a + (b - a) * f64::from(i) / f64::from(parts);
             let u = a + (b - a) * f64::from(i + 1) / f64::from(parts);
@@ -600,11 +638,11 @@ pub(super) fn filled_graphic(region: &Region) -> Option<String> {
                 point(end)
             ));
             last = Some(end);
-            pieces += 1;
+            entries += 1;
         }
     }
     out.push(')');
-    (pieces >= 2).then_some(out)
+    Some((out, entries))
 }
 
 // ----- one ring with its holes -----

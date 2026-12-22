@@ -183,6 +183,10 @@ Contours may have circular arcs and circles, with or without holes:
   point list, and so does a bridged ring. A round hole becomes two half circles. A bridge that
   meets an arc splits it there into two shorter arcs of the same circle. No board of ours
   shows such a bridge between arcs, so opening one in KiCad remains to verify.
+- A contour that goes once round one circle becomes a `gr_circle`, also when it comes in
+  several arcs. Every other point list has at least three entries, because our reader takes a
+  shorter one for unreadable. A half disc is only a line and an arc, so we divide its arc
+  into two exact ones.
 - In zone boundaries, saved fills, and keepouts our boards show only `xy`, so we write chords.
   Their corners lie on the arc, and no chord is farther than 0.0002 mm from it. A
   `target.intent_flattened` note on the region, or on the filled layer, states the largest
@@ -358,6 +362,7 @@ outline layers, on layers without a side, and on a fifth mechanical layer.
 | Knockout | `knockout` after the layer name | `text-knockout`, whose form we measured in [text metrics](../kicad-text-metrics.md) |
 | Named font | `face` in `font` | `k10-all-features` |
 
+A filled drawing without holes takes the forms of a copper region, so a filled circle stays a circle.
 A path becomes one KiCad object for each curve, and an arc of more than 180 degrees
 becomes two exact arcs. An area that is not filled is its stroke alone. A filled area with holes is
 written as one ring with zero-width bridges, as for copper regions, and its stroke follows

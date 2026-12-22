@@ -89,6 +89,32 @@ The numbers come from the README.txt of our Altium boards: 0, 0.05, 0.15, and 0.
 [Mask and paste](kicad-writer.md#mask-and-paste). No board has a bottom part with a mask
 setting of its own, so that test changes one in memory.
 
+## Inner copper of a pad
+
+The readers give the inner copper of a pad as contours, even when the source names a circle or
+a rectangle. When such a contour is a circle, an oval, a rectangle, or an evenly rounded
+rectangle that is centered on its pad and turned with it, we write that shape by name. We
+compare within 0.000000001 mm for the rounding of the turn, not to simplify a drawing. Any other
+contour stays drawn, and so does the inner copper of a pad whose front is drawn.
+
+KiCad names one shape for all inner layers of a pad, so without this step the pads of our
+`k10-padstack` board could not be written.
+
+## Repeated designators
+
+A neutral document names one component by a designator. When several parts of a board have the
+same one, as all 15 do on `k10-text-upright`, the first keeps it. Each later part keeps
+everything else and gets an empty designator, with a `target.feature_dropped` note at its own
+path, such as `/components/3/designator`. A variant that names this designator changes the first
+part. A reader gives a pad's part by designator too, so the pads of all these parts go to the
+first one, each with a note at the pad's `owner`. They stay in their place on the board.
+
+## Texts without letters
+
+The KiCad reader keeps a knockout barcode with a hidden caption as an empty text. The neutral
+text has no field for the symbol, so we leave the text out with a note at its path, such as
+`/texts/0`.
+
 ## Pad numbers
 
 A pad number is text: `1`, `A7`, or a name such as `GND`. Each reader takes it from here:
@@ -162,3 +188,33 @@ name and keeps its net. Such a Circuit JSON pad on a net gets a port with a gene
 as `unnumbered-pad-3`, that keeps the net. The conversion notes it at the pad's `number`. Every
 pad on our Altium test boards has one. A pad without a component is carried by a generated
 component named `loose-pad-` and its index, with a note at the pad's `owner`.
+
+## KiCad end to end
+
+We do the same with every KiCad 10 test board of our own, the ones whose names start with
+`k10-` (`crates/dutchman-electronics/tests/kicad_neutral_round_trip.rs`), under the same rules.
+For KiCad we also compare each silkscreen drawing, mask opening, and text one by one.
+
+| KiCad content | In KiCad | In Circuit JSON |
+|---|---|---|
+| Outline and cutouts | Lines and arcs | Lines; arcs become chords within 0.0001 mm, with a `geometry.approximated` note. Round cutouts stay exact |
+| Thickness | Kept | Kept |
+| Tracks and track arcs | Kept with their net, on outer and inner copper | Kept with their net, on outer copper and on up to eight inner layers; arcs become chords |
+| Vias | Through, blind, and buried vias with their net. A microvia comes back as the blind via of the same layers | The same |
+| Surface pads | Every shape of our boards. A trapezoid, a chamfered rectangle, and a custom shape come back as the same outline | Round, rectangular, and rounded rectangular pads. The others get a note |
+| Pads with a hole | Round holes and slots, with or without plating. The copper may be set off from the hole | Plated only: round or rectangular with a round hole, and oval with a slot along the pad. The others get a note |
+| Pads whose shape differs between layers | Kept when the front, the inner layers, and the back each have a named shape. A pad with a trapezoid on one layer only gets a note | A note |
+| Pad numbers | Kept; a pad without one stays without | Kept; a pad without one on a net gets a generated port name |
+| Net names | Kept on tracks, vias, pads, and filled copper. Our KiCad reader does not read the net of a filled shape back | Kept |
+| Components | Designator, place, turn, side, value, footprint name without its library, and fitted state | Designator, place, turn, side, and fitted state |
+| Assembly variants | Name, fitted parts, and values | A note for each variant |
+| Zones | The saved fill, as filled shapes with the zone's net. Holes join the edge through zero-width bridges. The zone's outline and settings are not kept | The saved fill, with its net and exact holes |
+| Shapes drawn on copper | Kept, without a net. A curve is kept as its short lines | Kept, without a net. A curve gets a note |
+| Silkscreen drawings | Kept. A whole circle that is only stroked comes back as two half circles | A note for each |
+| Solder mask openings | Kept as filled shapes | A note for each |
+| Texts | Text, place, height, turn, side, anchor, and knockout, on silkscreen, copper, and solder mask. The font, its pen width, and the width of a text box get notes | On silkscreen and copper, in the target's own font, with a note. A text on the solder mask gets a note |
+| QR barcodes | Each dark square is kept as a filled shape, and a shown caption as a text. The symbol of a knockout barcode is left out, with a note at its text | The squares on copper. The others get notes |
+| Bodies of parts | A note | A note |
+
+Drawings on fabrication, courtyard, and user layers do not reach the neutral document: our
+KiCad reader leaves them out with a note of its own.

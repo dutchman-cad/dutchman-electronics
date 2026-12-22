@@ -7,6 +7,7 @@ use serde_json::json;
 mod copper;
 mod fit;
 mod mask;
+mod plain;
 pub use fit::SOURCE_KIND;
 
 /// Millimeters: the distance within which the readers treat two outline ends as one point.
@@ -151,39 +152,41 @@ fn local(p: b::Point, origin: b::Point, angle: f64, flip: bool) -> b::Point {
         y: (-s * x + c * y) * if flip { -1.0 } else { 1.0 },
     }
 }
+/// A board contour in the frame of a pad at `at` that is turned by `angle`.
+fn in_frame(contour: &b::Contour, at: b::Point, angle: f64, flip: bool) -> b::Contour {
+    let mut c = contour.clone();
+    for segment in &mut c.segments {
+        match segment {
+            b::Segment::Line { from, to } => {
+                *from = local(*from, at, angle, flip);
+                *to = local(*to, at, angle, flip);
+            }
+            b::Segment::Arc {
+                center,
+                start_deg,
+                end_deg,
+                clockwise,
+                ..
+            } => {
+                *center = local(*center, at, angle, flip);
+                *start_deg -= angle;
+                *end_deg -= angle;
+                if flip {
+                    *start_deg = -*start_deg;
+                    *end_deg = -*end_deg;
+                    *clockwise = !*clockwise;
+                }
+            }
+        }
+    }
+    c
+}
 fn custom(shapes: &[b::Contour], at: b::Point, angle: f64, flip: bool) -> n::Shape {
     let operations = shapes
         .iter()
-        .map(|contour| {
-            let mut c = contour.clone();
-            for segment in &mut c.segments {
-                match segment {
-                    b::Segment::Line { from, to } => {
-                        *from = local(*from, at, angle, flip);
-                        *to = local(*to, at, angle, flip);
-                    }
-                    b::Segment::Arc {
-                        center,
-                        start_deg,
-                        end_deg,
-                        clockwise,
-                        ..
-                    } => {
-                        *center = local(*center, at, angle, flip);
-                        *start_deg -= angle;
-                        *end_deg -= angle;
-                        if flip {
-                            *start_deg = -*start_deg;
-                            *end_deg = -*end_deg;
-                            *clockwise = !*clockwise;
-                        }
-                    }
-                }
-            }
-            n::CustomOperation {
-                op: n::ShapeOp::Union,
-                region: region(&c, &[]),
-            }
+        .map(|contour| n::CustomOperation {
+            op: n::ShapeOp::Union,
+            region: region(&in_frame(contour, at, angle, flip), &[]),
         })
         .collect();
     n::Shape::Custom { operations }
@@ -299,7 +302,11 @@ fn pad(
                 ps.layers.insert(key, n::LayerShape::NoCopper);
                 continue;
             }
-            custom(contours, at, frame, flip)
+            // The front of a drawn pad stays drawn, so its other layers do too.
+            plain
+                .then(|| plain::shape(contours, at, frame, flip))
+                .flatten()
+                .unwrap_or_else(|| custom(contours, at, frame, flip))
         } else {
             match item {
                 b::CopperItem::Pad {
@@ -365,6 +372,16 @@ fn pad(
     }
     if let Some(c) = out.components.get_mut(&cid) {
         c.pad_nets.insert(pid, net);
+    }
+    if let Some(name) = owner.as_ref().filter(|_| component.is_some()) {
+        let sharing = board.components.iter().filter(|c| c.designator == *name);
+        if sharing.count() > 1 {
+            dropped(
+                doc,
+                &format!("/copper/{i}/owner"),
+                format!("Several parts are named {name:?}; the pad was given to the first."),
+            );
+        }
     }
     if number.is_none() {
         dropped(
@@ -538,14 +555,25 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
             dropped(&mut doc, &format!("/layers/{i}"), "Physical position, purpose, pairing, and source counts are outside this adapter envelope.");
         }
     }
+    let mut named = std::collections::BTreeSet::new();
     for (i, c) in board.components.iter().enumerate() {
+        // A designator names one component of the document, and the first part keeps it.
+        let repeated = !c.designator.is_empty() && !named.insert(c.designator.as_str());
+        let designator = if repeated { "" } else { c.designator.as_str() };
+        if repeated {
+            dropped(
+                &mut doc,
+                &format!("/components/{i}/designator"),
+                format!("An earlier part is already named {:?}.", c.designator),
+            );
+        }
         let fid = format!("footprint-{i}");
         out.footprints.insert(
             fid.clone(),
             serde_json::from_value(json!({"name":c.footprint,"attributes":{},"pads":{}}))
                 .map_err(|e| b::ReadError::Invalid(e.to_string()))?,
         );
-        out.components.insert(format!("component-{i}"), serde_json::from_value(json!({"attributes":{},"footprint":fid,"designator":c.designator,"value":if c.comment.is_empty() {None} else {Some(&c.comment)},"placement":{"position":point(c.at),"rotation":c.rotation_deg,"side":if c.side == b::Side::Top {"top"} else {"bottom"}},"body_mode":if c.models_hidden {"hidden"} else {"unknown"}})).map_err(|e| b::ReadError::Invalid(e.to_string()))?);
+        out.components.insert(format!("component-{i}"), serde_json::from_value(json!({"attributes":{},"footprint":fid,"designator":designator,"value":if c.comment.is_empty() {None} else {Some(&c.comment)},"placement":{"position":point(c.at),"rotation":c.rotation_deg,"side":if c.side == b::Side::Top {"top"} else {"bottom"}},"body_mode":if c.models_hidden {"hidden"} else {"unknown"}})).map_err(|e| b::ReadError::Invalid(e.to_string()))?);
         if let Some(part) = out.components.get_mut(&format!("component-{i}")) {
             fit::part(c, part);
         }
@@ -846,6 +874,16 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
         out.graphics.insert(format!("mask-opening-{i}"),serde_json::from_value(json!({"attributes":{},"layer":lid,"filled":true,"geometry":{"type":"area","region":region(&m.contour,&m.holes)}})).map_err(|e|b::ReadError::Invalid(e.to_string()))?);
     }
     for (i, t) in board.texts.iter().enumerate() {
+        // A text without letters draws nothing by itself. The readers use one to hold a knockout
+        // symbol, such as a barcode whose caption is hidden.
+        if t.content.trim().is_empty() {
+            dropped(
+                &mut doc,
+                &format!("/texts/{i}"),
+                "A text without letters, and the knockout symbol it may hold, is outside this envelope.",
+            );
+            continue;
+        }
         let anchor = match (t.anchor.horizontal, t.anchor.vertical) {
             (b::HorizontalAnchor::Left, b::VerticalAnchor::Top) => "top_left",
             (b::HorizontalAnchor::Center, b::VerticalAnchor::Top) => "top_center",

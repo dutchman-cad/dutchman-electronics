@@ -1,6 +1,6 @@
-//! Compares an Altium board with the same board after the neutral document, a writer, and that
-//! writer's reader. Every source object must come back within 0.001 mm, or a loss note must
-//! name it; an object inside the writer's documented envelope must come back.
+//! Compares an Altium or KiCad board with the same board after the neutral document, a writer,
+//! and that writer's reader. Every source object must come back within 0.001 mm, or a loss note
+//! must name it; an object inside the writer's documented envelope must come back.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -10,7 +10,7 @@
 )]
 use board_model::{
     Board, Contour, CopperItem, Graphic, Hole, InputFormat, Layer, LayerKind, PadShape, Placement,
-    Point, Segment, Side,
+    Point, ReadError, ReadOutcome, Segment, Side,
 };
 use dutchman_board_core::Budget;
 use dutchman_board_model as n;
@@ -44,33 +44,65 @@ pub struct Trip {
 }
 
 /// Every committed Altium test board, by path.
+#[allow(dead_code)]
 pub fn boards() -> Vec<PathBuf> {
-    fn visit(dir: &Path, found: &mut Vec<PathBuf>) {
+    find(&altium_root(), &|name| {
+        name.to_ascii_lowercase().ends_with(".pcbdoc")
+    })
+}
+
+/// Every committed KiCad 10 test board of our own, by path.
+#[allow(dead_code)]
+pub fn kicad_boards() -> Vec<PathBuf> {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    find(&crates, &|name| {
+        name.starts_with("k10-") && name.ends_with(".kicad_pcb")
+    })
+}
+
+/// The files below a folder whose name fits, sorted. At least one must.
+fn find(dir: &Path, fits: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
+    fn visit(dir: &Path, fits: &dyn Fn(&str) -> bool, found: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
-                visit(&path, found);
-            } else if path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("PcbDoc"))
-            {
+                visit(&path, fits, found);
+            } else if path.file_name().and_then(|n| n.to_str()).is_some_and(fits) {
                 found.push(path);
             }
         }
     }
     let mut found = Vec::new();
-    visit(&root(), &mut found);
+    visit(dir, fits, &mut found);
     found.sort();
     assert!(!found.is_empty());
     found
 }
 
-fn root() -> PathBuf {
+fn altium_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../altium-pcbdoc/tests/boards")
 }
 
+#[allow(dead_code)]
 pub fn named(name: &str, target: Target) -> Trip {
-    trip(&root().join(name), target)
+    trip(&altium_root().join(name), target)
+}
+
+/// One of our KiCad boards, by its name without the extension.
+#[allow(dead_code)]
+pub fn kicad_named(name: &str, target: Target) -> Trip {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../kicad-pcb/tests/boards");
+    trip(&root.join(format!("{name}.kicad_pcb")), target)
+}
+
+/// Reads a board with the reader of its format.
+fn read(path: &Path) -> Result<ReadOutcome, ReadError> {
+    let bytes = std::fs::read(path).unwrap();
+    if path.extension().is_some_and(|e| e == "kicad_pcb") {
+        kicad_pcb::KiCad.read(&bytes)
+    } else {
+        altium_pcbdoc::Altium.read(&bytes)
+    }
 }
 
 /// A neutral contour of lines and circular arcs as the reader model has it.
@@ -117,9 +149,7 @@ fn drawn(path: &n::Path) -> Contour {
 /// Reads, converts, writes, and reads back one board. No step may fail.
 pub fn trip(path: &Path, target: Target) -> Trip {
     let label = format!("{} to {target:?}", path.display());
-    let read = altium_pcbdoc::Altium
-        .read(&std::fs::read(path).unwrap())
-        .unwrap_or_else(|e| panic!("{label}: read: {e}"));
+    let read = read(path).unwrap_or_else(|e| panic!("{label}: read: {e}"));
     let doc = board_neutral::convert(&read.board, &read.notes)
         .unwrap_or_else(|e| panic!("{label}: convert: {e}"));
     let budget = Budget::default();
@@ -224,13 +254,13 @@ fn turn_of(s: &Segment) -> (f64, f64) {
     (start, s.sweep_deg().unwrap_or(0.0))
 }
 
-fn samples(c: &Contour) -> Vec<Point> {
+/// Sixteen points along each piece of a contour, from its start.
+fn walk(c: &Contour) -> impl Iterator<Item = Point> + '_ {
     const PARTS: u32 = 16;
-    let mut out = Vec::new();
-    for s in &c.segments {
-        for i in 0..PARTS {
+    c.segments.iter().flat_map(|s| {
+        (0..PARTS).map(move |i| {
             let t = f64::from(i) / f64::from(PARTS);
-            out.push(match s {
+            match s {
                 Segment::Line { from, to } => Point {
                     x: from.x + (to.x - from.x) * t,
                     y: from.y + (to.y - from.y) * t,
@@ -239,10 +269,13 @@ fn samples(c: &Contour) -> Vec<Point> {
                     let (start, sweep) = turn_of(s);
                     on_circle(*center, *radius, start + sweep * t)
                 }
-            });
-        }
-    }
-    out
+            }
+        })
+    })
+}
+
+fn samples(c: &Contour) -> Vec<Point> {
+    walk(c).collect()
 }
 
 /// The area inside a contour and the length of its edge, both exact.
@@ -325,11 +358,7 @@ fn to_segment(p: Point, s: &Segment) -> f64 {
 
 /// Whether each contour runs within the tolerance of the other, in any winding or splitting.
 pub fn same_contour(a: &Contour, b: &Contour) -> bool {
-    let covers = |a: &Contour, b: &Contour| {
-        samples(a)
-            .into_iter()
-            .all(|p| b.segments.iter().any(|s| to_segment(p, s) <= TOLERANCE))
-    };
+    let covers = |a: &Contour, b: &Contour| walk(a).all(|p| on_edge(p, [b]));
     !a.segments.is_empty() && !b.segments.is_empty() && covers(a, b) && covers(b, a)
 }
 
@@ -426,6 +455,117 @@ fn plain_contour(shape: PadShape, x: f64, y: f64, at: Point, turn: f64) -> Conto
         });
     }
     Contour { segments }
+}
+
+/// Whether contours are one circle, oval, rectangle, or evenly rounded rectangle that is centered
+/// on a pad and turned with it: a shape that KiCad has a name for.
+fn has_plain_name(contours: &[Contour], at: Point, turn: f64) -> bool {
+    let [contour] = contours else {
+        return false;
+    };
+    let (sin, cos) = turn.to_radians().sin_cos();
+    let (mut x, mut y) = (0.0_f64, 0.0_f64);
+    for p in walk(contour) {
+        let (dx, dy) = (p.x - at.x, p.y - at.y);
+        x = x.max((dx * cos + dy * sin).abs());
+        y = y.max((dy * cos - dx * sin).abs());
+    }
+    let corner = contour.segments.iter().find_map(|s| match s {
+        Segment::Arc { radius, .. } => Some(*radius),
+        Segment::Line { .. } => None,
+    });
+    let shape = PadShape::RoundedRectangle {
+        radius_ratio: corner.unwrap_or(0.0) / (2.0 * x.min(y)),
+    };
+    same_contour(&plain_contour(shape, 2.0 * x, 2.0 * y, at, turn), contour)
+}
+
+/// Whether one contour is this area with its holes joined to the edge through zero-width bridges:
+/// it follows every contour and covers exactly the same area.
+fn bridged(contour: &Contour, holes: &[Contour], c: &Contour) -> bool {
+    let own_area = area_and_edge(contour).0 - holes.iter().map(|h| area_and_edge(h).0).sum::<f64>();
+    // Moving an edge by the tolerance changes the area by at most its length times it.
+    let (covered, edge) = area_and_edge(c);
+    std::iter::once(contour)
+        .chain(holes)
+        .all(|part| walk(part).all(|p| on_edge(p, [c])))
+        && (covered - own_area).abs() <= edge * TOLERANCE
+}
+
+/// A filled drawing, by the path of its notes.
+#[allow(dead_code)]
+struct Filled<'a> {
+    path: String,
+    side: Option<Side>,
+    contour: &'a Contour,
+    holes: &'a [Contour],
+}
+
+#[allow(dead_code)]
+impl Filled<'_> {
+    /// The square of a 0.01 mm grid that the middle of the drawing's box falls in.
+    fn cell(&self) -> (i64, i64) {
+        let (mut low, mut high) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+        for p in walk(self.contour) {
+            low = (low.0.min(p.x), low.1.min(p.y));
+            high = (high.0.max(p.x), high.1.max(p.y));
+        }
+        let cell = |a: f64, b: f64| ((a + b) / 2.0 / 0.01).floor() as i64;
+        (cell(low.0, high.0), cell(low.1, high.1))
+    }
+}
+
+/// One stroked piece of a drawing: its side, its width, and its line or arc.
+#[allow(dead_code)]
+type Stroke = (Option<Side>, f64, Segment);
+
+/// Removes the line, or the arcs that follow each other along the whole sweep of the arc.
+#[allow(dead_code)]
+fn take_stroke((side, width, segment): &Stroke, left: &mut Vec<Stroke>) -> bool {
+    let (center, radius) = match segment {
+        Segment::Line { from, to } => {
+            return take(left, |(s, w, b)| {
+                matches!(b, Segment::Line { from: a, to: z }
+                    if s == side
+                        && near(*w, *width)
+                        && ((close(*a, *from) && close(*z, *to))
+                            || (close(*a, *to) && close(*z, *from))))
+            })
+        }
+        Segment::Arc { center, radius, .. } => (*center, *radius),
+    };
+    // Every arc as a counterclockwise one.
+    let run = |s: &Segment| {
+        let (start, sweep) = turn_of(s);
+        (if sweep < 0.0 { start + sweep } else { start }, sweep.abs())
+    };
+    let (start, whole) = run(segment);
+    let mut done = 0.0;
+    while !near((whole - done).to_radians() * radius, 0.0) {
+        let from = on_circle(center, radius, start + done);
+        let next = left.iter().position(|(s, w, b)| match b {
+            Segment::Arc {
+                center: c,
+                radius: r,
+                ..
+            } => {
+                let (a, sweep) = run(b);
+                s == side
+                    && near(*w, *width)
+                    && close(*c, center)
+                    && near(*r, radius)
+                    && close(on_circle(*c, *r, a), from)
+                    && (done + sweep - whole).to_radians() * radius <= TOLERANCE
+            }
+            Segment::Line { .. } => false,
+        });
+        let Some(i) = next else {
+            return false;
+        };
+        let (_, _, piece) = left.remove(i);
+        done += run(&piece).1;
+    }
+    true
 }
 
 /// Whether a pad KiCad draws holds exactly these contours, besides the anchor inside them.
@@ -612,8 +752,18 @@ impl Trip {
         let mut left = self.back.components.clone();
         for (j, c) in self.source.components.iter().enumerate() {
             let path = format!("/boards/board/components/component-{j}");
+            // A document names one part by a designator: the first one keeps it.
+            let earlier = &self.source.components[..j];
+            let repeated =
+                !c.designator.is_empty() && earlier.iter().any(|e| e.designator == c.designator);
+            assert_eq!(
+                self.is_lost(&format!("/components/{j}/designator")),
+                repeated,
+                "{label}: designator of component {j}"
+            );
+            let designator = if repeated { "" } else { c.designator.as_str() };
             let same = |b: &Placement| {
-                b.designator == c.designator
+                b.designator == designator
                     && close(b.at, c.at)
                     && same_angle(b.rotation_deg, c.rotation_deg, 360.0)
                     && b.side == c.side
@@ -668,11 +818,53 @@ impl Trip {
                 CopperItem::Region { .. } => self.region(i, item, &mut left),
             }
         }
+        self.copper_curves(&mut left);
         assert!(
             left.is_empty(),
             "{}: copper that is not in the source: {left:?}",
             self.label
         );
+    }
+
+    /// A curve drawn on copper is a graphic of the source. KiCad gets its pieces as lines, and
+    /// our reader gives a line on copper as a track without a net.
+    fn copper_curves(&self, left: &mut Vec<CopperItem>) {
+        for (i, graphic) in self.source.graphics.iter().enumerate() {
+            let Graphic::Path {
+                layer,
+                contour,
+                width,
+                ..
+            } = graphic
+            else {
+                continue;
+            };
+            let path = format!("/boards/board/graphics/graphic-{i}");
+            if self.source.layers[*layer].kind != LayerKind::Copper || self.is_lost(&path) {
+                continue;
+            }
+            for (k, segment) in contour.segments.iter().enumerate() {
+                let found = take(left, |b| match (segment, b) {
+                    (
+                        Segment::Line { from, to },
+                        CopperItem::Track {
+                            layer: l,
+                            from: a,
+                            to: z,
+                            width: w,
+                            net: None,
+                        },
+                    ) => {
+                        self.on_layer(*layer, *l)
+                            && ((close(*a, *from) && close(*z, *to))
+                                || (close(*a, *to) && close(*z, *from)))
+                            && near(*w, *width)
+                    }
+                    _ => false,
+                });
+                assert!(found, "{}: {path} piece {k}: {segment:?}", self.label);
+            }
+        }
     }
 
     fn track(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
@@ -835,6 +1027,7 @@ impl Trip {
     /// A drawn pad: KiCad holds it as a custom pad when each layer has the same contours.
     fn polygon_pad(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
         let CopperItem::PolygonPad {
+            number,
             net,
             inner,
             layer,
@@ -854,9 +1047,10 @@ impl Trip {
         let found = self.target == Target::Kicad
             && take(left, |b| {
                 matches!(b, CopperItem::PolygonPad {
-                    net: n, inner: more, layer: l, at: p, shapes: s, bottom: other, hole: h,
+                    number: name, net: n, inner: more, layer: l, at: p, shapes: s, bottom: other, hole: h,
                     plated: metal, owner: o, ..
                 } if n == net
+                    && name == number
                     && more.is_empty()
                     && other.is_none()
                     && self.back.layers[*l].side == on.side
@@ -902,8 +1096,37 @@ impl Trip {
         let circuit = self.target == Target::Circuit;
         // A back shape of its own. KiCad holds it in a padstack; Circuit JSON has one shape.
         let behind = bottom.filter(|b| all && *b != (*shape, *size_x, *size_y));
-        let uniform = !all || (inner.is_empty() && (behind.is_none() || !circuit));
         let front = plain_contour(*shape, *size_x, *size_y, *at, *rotation_deg);
+        // An inner layer without a shape of its own repeats the front one.
+        let stack = self.faced_stack();
+        let between = stack.get(1..stack.len().max(2) - 1).unwrap_or(&[]);
+        let front_only = std::slice::from_ref(&front);
+        let within: Vec<&[Contour]> = between
+            .iter()
+            .map(|l| {
+                let own = inner.iter().find(|(k, _)| k == l);
+                own.map_or(front_only, |(_, c)| c.as_slice())
+            })
+            .collect();
+        let alike = |a: &[Contour], b: &[Contour]| match (a, b) {
+            ([a], [b]) => same_contour(a, b),
+            _ => false,
+        };
+        // KiCad names one shape for the front, one for all inner layers, and one for the back.
+        let uniform = !all
+            || if circuit {
+                behind.is_none() && within.iter().all(|c| alike(c, front_only))
+            } else {
+                within.windows(2).all(|two| alike(two[0], two[1]))
+                    && within.iter().all(|c| has_plain_name(c, *at, *rotation_deg))
+            };
+        let inside = |more: &[(usize, Vec<Contour>)]| {
+            more.len() <= between.len()
+                && between.iter().zip(&within).all(|(l, wanted)| {
+                    let own = more.iter().find(|(k, _)| self.on_layer(*l, *k));
+                    alike(wanted, own.map_or(front_only, |(_, c)| c.as_slice()))
+                })
+        };
         let owner = self.owner_name(i, item);
         // The Circuit JSON reader looks an owner up by position, so pads that share one are
         // compared without it.
@@ -945,6 +1168,7 @@ impl Trip {
                 } = b
                 {
                     return behind.is_none()
+                        && within.iter().all(|c| alike(c, front_only))
                         && !circuit
                         && name == number
                         && n == net
@@ -978,10 +1202,7 @@ impl Trip {
                 let got = outline_of(*s, *x, *y);
                 (name == number || (circuit && number.is_none() && net.is_some()))
                     && n == net
-                    // A padstack repeats the front shape on the inner layers.
-                    && more.iter().all(|(_, c)| {
-                        behind.is_some() && matches!(c.as_slice(), [c] if same_contour(&front, c))
-                    })
+                    && (more.is_empty() || behind.is_some() || !inner.is_empty())
                     && match (behind, other) {
                         (None, None) => true,
                         (Some((s, x, y)), Some((t, w, h))) => {
@@ -1000,6 +1221,7 @@ impl Trip {
                     && same_hole(*hole, *rotation_deg, *h, *r)
                     && metal == plated
                     && ((circuit && shares_place) || o.as_deref() == Some(owner.as_str()))
+                    && inside(more)
             });
         let path = self.pad_path(i, item);
         let quarter = |turn: f64| turn.rem_euclid(90.0) == 0.0;
@@ -1119,9 +1341,7 @@ impl Trip {
             };
             let ours = name.as_ref() == Some(&self.back.layers[*l].name)
                 && std::iter::once(c).chain(h).all(|part| {
-                    samples(part)
-                        .into_iter()
-                        .all(|p| on_edge(p, std::iter::once(contour).chain(holes)))
+                    walk(part).all(|p| on_edge(p, std::iter::once(contour).chain(holes)))
                 });
             if ours {
                 parts.push((c.clone(), h.clone(), net.clone()));
@@ -1143,8 +1363,6 @@ impl Trip {
         let regions = &self.regions[&format!("copper-{i}")];
         assert!(!regions.is_empty(), "{}: {path}", self.label);
         for (k, (contour, holes)) in regions.iter().enumerate() {
-            let own_area =
-                area_and_edge(contour).0 - holes.iter().map(|h| area_and_edge(h).0).sum::<f64>();
             let found = take(left, |b| {
                 let CopperItem::Region {
                     layer: l,
@@ -1161,13 +1379,7 @@ impl Trip {
                 if holes.is_empty() {
                     return same_contour(contour, c);
                 }
-                // Moving an edge by the tolerance changes the area by at most its length times it.
-                let (covered, edge) = area_and_edge(c);
-                std::iter::once(contour).chain(holes).all(|part| {
-                    samples(part)
-                        .into_iter()
-                        .all(|p| c.segments.iter().any(|s| to_segment(p, s) <= TOLERANCE))
-                }) && (covered - own_area).abs() <= edge * TOLERANCE
+                bridged(contour, holes, c)
             });
             assert!(
                 found,
@@ -1216,6 +1428,15 @@ impl Trip {
         }
         for (i, text) in self.source.texts.iter().enumerate() {
             let path = format!("/boards/board/texts/text-{i}");
+            if text.content.trim().is_empty() {
+                // Nothing to write; the note is the one of the conversion.
+                assert!(
+                    self.is_lost(&format!("/texts/{i}")),
+                    "{}: {path}",
+                    self.label
+                );
+                continue;
+            }
             let written = match self.target {
                 // A text that is written still loses its font.
                 Target::Circuit => self.is_lost(&format!("{path}/font")),
@@ -1231,6 +1452,203 @@ impl Trip {
             };
             assert!(written || self.is_lost(&path), "{}: {path}", self.label);
         }
+    }
+
+    /// Whether each silkscreen drawing, mask opening, and text came back from KiCad as it was, or
+    /// has a note at its own path, and nothing else came back.
+    #[allow(dead_code)]
+    pub fn check_drawings_exactly(&self) {
+        assert_eq!(self.target, Target::Kicad);
+        self.filled_drawings();
+        self.stroked_drawings();
+        self.mask_openings();
+        self.texts();
+    }
+
+    /// Each filled area must come back on its side. A grid finds it: a board may have thousands.
+    fn filled(&self, what: &str, wanted: &[Filled], back: &[Filled]) {
+        let mut cells: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+        for (i, area) in back.iter().enumerate() {
+            cells.entry(area.cell()).or_default().push(i);
+        }
+        let mut used = vec![false; back.len()];
+        for area in wanted {
+            let (x, y) = area.cell();
+            let around = (x - 1..=x + 1).flat_map(|x| (y - 1..=y + 1).map(move |y| (x, y)));
+            let found = around
+                .filter_map(|cell| cells.get(&cell))
+                .flatten()
+                .copied()
+                .find(|i| {
+                    let b = &back[*i];
+                    !used[*i]
+                        && b.side == area.side
+                        && b.holes.is_empty()
+                        && if area.holes.is_empty() {
+                            same_contour(area.contour, b.contour)
+                        } else {
+                            bridged(area.contour, area.holes, b.contour)
+                        }
+                });
+            match found {
+                Some(i) => used[i] = true,
+                None => assert!(
+                    self.is_lost(&area.path),
+                    "{}: {} is missing without a note: {:?}",
+                    self.label,
+                    area.path,
+                    area.contour
+                ),
+            }
+        }
+        for (area, used) in back.iter().zip(&used) {
+            assert!(
+                *used,
+                "{}: {what} not in the source: {:?}",
+                self.label, area.contour
+            );
+        }
+    }
+
+    fn filled_drawings(&self) {
+        fn areas(board: &Board) -> Vec<Filled<'_>> {
+            let graphics = board.graphics.iter().enumerate();
+            graphics
+                .filter_map(|(i, g)| match g {
+                    Graphic::Area {
+                        layer,
+                        contour,
+                        holes,
+                        ..
+                    } => {
+                        assert_eq!(board.layers[*layer].kind, LayerKind::Silkscreen);
+                        Some(Filled {
+                            path: format!("/boards/board/graphics/graphic-{i}"),
+                            side: board.layers[*layer].side,
+                            contour,
+                            holes,
+                        })
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+        self.filled("a filled drawing", &areas(&self.source), &areas(&self.back));
+    }
+
+    fn mask_openings(&self) {
+        fn areas(board: &Board) -> Vec<Filled<'_>> {
+            let openings = board.mask_openings.iter().enumerate();
+            openings
+                .map(|(i, m)| Filled {
+                    path: format!("/boards/board/graphics/mask-opening-{i}"),
+                    side: Some(m.side),
+                    contour: &m.contour,
+                    holes: &m.holes,
+                })
+                .collect()
+        }
+        self.filled("a mask opening", &areas(&self.source), &areas(&self.back));
+    }
+
+    /// The lines and arcs of the stroked silkscreen drawings. A drawing on copper is copper.
+    fn stroked_drawings(&self) {
+        fn strokes(board: &Board, g: &Graphic) -> Vec<Stroke> {
+            let (layer, width, segments) = match g {
+                Graphic::Area { .. } => return Vec::new(),
+                Graphic::Path {
+                    layer,
+                    contour,
+                    width,
+                    ..
+                } => (*layer, *width, contour.segments.clone()),
+                Graphic::Line {
+                    layer,
+                    from,
+                    to,
+                    width,
+                    ..
+                } => {
+                    let (from, to) = (*from, *to);
+                    (*layer, *width, vec![Segment::Line { from, to }])
+                }
+                Graphic::Arc {
+                    layer,
+                    center,
+                    radius,
+                    start_deg,
+                    end_deg,
+                    width,
+                    ..
+                } => {
+                    let arc = Segment::Arc {
+                        center: *center,
+                        radius: *radius,
+                        start_deg: *start_deg,
+                        end_deg: *end_deg,
+                        clockwise: false,
+                    };
+                    (*layer, *width, vec![arc])
+                }
+            };
+            let on = &board.layers[layer];
+            if on.kind != LayerKind::Silkscreen {
+                return Vec::new();
+            }
+            let stroke = |s| (on.side, width, s);
+            segments.into_iter().map(stroke).collect()
+        }
+        let mut left: Vec<Stroke> = self
+            .back
+            .graphics
+            .iter()
+            .flat_map(|g| strokes(&self.back, g))
+            .collect();
+        for (i, graphic) in self.source.graphics.iter().enumerate() {
+            let path = format!("/boards/board/graphics/graphic-{i}");
+            for stroke in strokes(&self.source, graphic) {
+                assert!(
+                    take_stroke(&stroke, &mut left) || self.is_lost(&path),
+                    "{}: {path} is missing without a note: {stroke:?}",
+                    self.label
+                );
+            }
+        }
+        assert!(
+            left.is_empty(),
+            "{}: strokes that are not in the source: {left:?}",
+            self.label
+        );
+    }
+
+    fn texts(&self) {
+        let mut left: Vec<_> = self.back.texts.iter().collect();
+        for (i, t) in self.source.texts.iter().enumerate() {
+            if t.content.trim().is_empty() {
+                continue;
+            }
+            let path = format!("/boards/board/texts/text-{i}");
+            let found = take(&mut left, |b| {
+                self.same_drawing_layer(t.layer, b.layer)
+                    && close(b.at, t.at)
+                    && b.content == t.content
+                    && near(b.height, t.height)
+                    && same_angle(b.rotation_deg, t.rotation_deg, 360.0)
+                    && b.mirrored == t.mirrored
+                    && b.knockout == t.knockout
+                    && b.anchor == t.anchor
+            });
+            assert!(
+                found || self.is_lost(&path),
+                "{}: {path} is missing without a note: {t:?}",
+                self.label
+            );
+        }
+        assert!(
+            left.is_empty(),
+            "{}: texts that are not in the source: {left:?}",
+            self.label
+        );
     }
 
     fn drawn_in_kicad(&self, layer: usize) -> bool {

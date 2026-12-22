@@ -369,7 +369,8 @@ fn copper_regions_keep_arcs_and_circles_exact() {
     ));
     assert_eq!(text.matches("(gr_poly ").count(), 3);
     assert_eq!(text.matches("(layer \"F.Cu\") (net \"GND\"))").count(), 4);
-    assert_eq!(text.matches(" (arc (start ").count(), 3);
+    // The half disc is a line and two quarter arcs, so its list has three entries.
+    assert_eq!(text.matches(" (arc (start ").count(), 4);
     assert!(!text.contains("(zone "));
     // The square with a square hole is one bridged ring.
     assert!(flattened(&encoded, "copper_regions/ell/regions/3/holes"));
@@ -380,6 +381,59 @@ fn copper_regions_keep_arcs_and_circles_exact() {
         ));
     }
     assert!(!dropped(&encoded, "copper_regions/ell/net"));
+}
+
+/// How many entries each point list of a `gr_poly` has.
+fn entries(text: &str) -> Vec<usize> {
+    text.split("(gr_poly ")
+        .skip(1)
+        .map(|part| {
+            let shape = part.split("(stroke ").next().unwrap();
+            shape.matches("(xy ").count() + shape.matches("(arc ").count()
+        })
+        .collect()
+}
+
+#[test]
+fn arcs_that_make_a_circle_are_written_as_one() {
+    use std::f64::consts::PI;
+    let mut value = only("copper_regions");
+    let ell = &mut value["boards"]["b1"]["copper_regions"]["ell"];
+    // A disc of radius 3 as two half circles.
+    ell["regions"] = json!([
+        {"outer":[arc([36.0, 8.0], 3.0, 0.0, 180.0), arc([36.0, 8.0], 3.0, 180.0, 180.0)]}
+    ]);
+    let (text, _) = write(&value);
+    assert!(text.contains("(gr_circle (center 36 -8) (end 39 -8) "));
+    assert!(!text.contains("(gr_poly "));
+
+    // A half disc of radius 3 that starts with its arc, and a lens of two arcs of radius 5 whose
+    // centers are 6 apart: each has two edges, and its list needs three entries.
+    let half = arc([20.0, 8.0], 3.0, 90.0, 180.0);
+    let angle = 0.8_f64.asin().to_degrees();
+    let lens = json!([
+        arc([7.0, 20.0], 5.0, -angle, 2.0 * angle),
+        arc([13.0, 20.0], 5.0, 180.0 - angle, 2.0 * angle)
+    ]);
+    let ell = &mut value["boards"]["b1"]["copper_regions"]["ell"];
+    ell["regions"] = json!([
+        {"outer":[half, line([20.0, 5.0], [20.0, 11.0])]},
+        {"outer":lens}
+    ]);
+    let (text, encoded) = write(&value);
+    let counts = entries(&text);
+    assert_eq!(counts.len(), 2);
+    assert!(counts.iter().all(|n| *n >= 3), "{counts:?}");
+    let found = rings(&text, "gr_poly");
+    let turn = 2.0 * angle.to_radians();
+    for (ring, area) in found.iter().zip([4.5 * PI, 25.0 * (turn - turn.sin())]) {
+        let got = ring_area(ring);
+        assert!((got - area).abs() < 0.001, "{got} is not {area}");
+    }
+    for i in 0..2 {
+        let path = format!("copper_regions/ell/regions/{i}");
+        assert!(!dropped(&encoded, &path));
+    }
 }
 
 #[test]
