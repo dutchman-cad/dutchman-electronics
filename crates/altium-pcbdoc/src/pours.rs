@@ -151,7 +151,9 @@ pub(crate) fn read(
     let mut tests = MAX_EDGE_TESTS;
     for (index, record) in designed {
         let index = u16::try_from(index).ok();
-        let items = index.and_then(|i| saved.get(&i)).map_or(&[][..], Vec::as_slice);
+        let items = index
+            .and_then(|i| saved.get(&i))
+            .map_or(&[][..], Vec::as_slice);
         let why = 'pour: {
             if record.get("HATCHSTYLE").map(str::trim) != Some("Solid") {
                 break 'pour Left::Hatched;
