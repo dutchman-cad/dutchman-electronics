@@ -22,7 +22,7 @@ mod mask_opening;
 mod pad_mapping;
 pub use layer_list::{copper_number, copper_stack, DrawnAs, LayerCounts, LayerListing};
 pub use layer_mapping::{purpose_source_of, LayerMap};
-pub use pad_mapping::map_pad_roles;
+pub use pad_mapping::{map_pad_roles, map_pad_roles_with_unplaced};
 
 /// Resource checks for untrusted serialized input.
 pub mod input_limits;
@@ -1174,11 +1174,16 @@ impl Board {
     /// KiCad's `*.Cu`): it has no side and no position, and the reader does not name it as a
     /// layer it could not place.
     pub fn is_all_copper(&self, layer: usize) -> bool {
-        self.layers
-            .get(layer)
-            .is_some_and(|l| l.side.is_none() && l.position.is_none())
-            && !self.unplaced_copper.contains(&layer)
+        all_copper(&self.layers, &self.unplaced_copper, layer)
     }
+}
+
+/// [`Board::is_all_copper`] for code that has the board's layers but not the board.
+pub(crate) fn all_copper(layers: &[Layer], unplaced: &[usize], layer: usize) -> bool {
+    layers
+        .get(layer)
+        .is_some_and(|l| l.side.is_none() && l.position.is_none())
+        && !unplaced.contains(&layer)
 }
 
 /// A whole board, read from a file.

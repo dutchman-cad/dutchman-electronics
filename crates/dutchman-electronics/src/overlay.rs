@@ -22,9 +22,14 @@
 //! every drill cut out, at its height in the stack and its own copper thickness, extruded upward
 //! from its lower face, in plain copper color and with no mask.
 //!
+//! Copper on a layer whose place in the stack is not known ([`Board::unplaced_copper`]) is drawn on
+//! no layer, and a note names the layer; a pad's drill there is still cut. A via that ends on such
+//! a layer keeps its face rings and its drill and gets no ring on any inner layer.
+//!
 //! The default path uses the neutral board model. The KiCad STEP drawing policy
 //! uses finer polygons, raised pad copper, and planar mask and ink sheets.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -232,6 +237,26 @@ fn inner_copper_name(layers: &[board_model::Layer], index: usize, name: &str) ->
         Some(number) => format!("Copper {name} ({number})"),
         None => format!("Copper {name}"),
     }
+}
+
+/// The names of the layers at `indices`, quoted and listed for a note; past eight, the rest are
+/// counted.
+fn quoted_layers(layers: &[board_model::Layer], indices: impl Iterator<Item = usize>) -> String {
+    let mut names: Vec<String> = Vec::new();
+    let mut more = 0usize;
+    for i in indices {
+        if names.len() < 8 {
+            if let Some(l) = layers.get(i) {
+                names.push(format!("{:?}", l.name));
+            }
+        } else {
+            more = more.saturating_add(1);
+        }
+    }
+    if more > 0 {
+        names.push(format!("{more} more"));
+    }
+    board_model::english_list(&names, board_model::Conjunction::And)
 }
 
 /// Steps needed for the chord tolerance and minimum circle resolution.
@@ -1531,8 +1556,11 @@ fn overlays_with_system_fonts_and_budget(
         Face(Side),
         /// An inner copper layer whose place in the stack is known, by layer index.
         Inner(usize),
-        /// A layer that stands for all copper (Multi-Layer), or inner copper with no place.
+        /// A layer that stands for all copper (Multi-Layer).
         Through,
+        /// A copper layer whose place in the stack is not known: its copper is on no layer we
+        /// draw.
+        Unplaced,
         /// No such layer, or not a copper layer.
         Unusable,
     }
@@ -1541,11 +1569,17 @@ fn overlays_with_system_fonts_and_budget(
             match (l.side, l.position) {
                 (Some(side), _) => On::Face(side),
                 (None, Some(_)) => On::Inner(i),
-                (None, None) => On::Through,
+                (None, None) if board.is_all_copper(i) => On::Through,
+                (None, None) => On::Unplaced,
             }
         }
         _ => On::Unusable,
     };
+    // Copper items on layers with no known place, counted by layer, and the vias that end on
+    // such a layer.
+    let mut unplaced_items = BTreeMap::<usize, usize>::new();
+    let mut unplaced_ends = BTreeSet::<usize>::new();
+    let mut unplaced_vias = 0usize;
     // The inner layers that get overlays (none unless asked for), and their piles.
     let inner_layers: Vec<usize> = if copper == Copper::All {
         (0..board.layers.len())
@@ -1731,6 +1765,15 @@ fn overlays_with_system_fonts_and_budget(
                             } else {
                                 hole.clone()
                             };
+                            // Which inner layers a via with such an end joins is not known: it
+                            // gets no ring on any of them, but its drill still cuts them.
+                            let lost_end = span.and_then(|(a, b)| {
+                                [a, b].into_iter().find(|&i| matches!(on(i), On::Unplaced))
+                            });
+                            if let Some(end) = lost_end.filter(|_| !inner_layers.is_empty()) {
+                                unplaced_ends.insert(end);
+                                unplaced_vias = unplaced_vias.saturating_add(1);
+                            }
                             for (((pile, drills), takes), &layer) in inner_piles
                                 .iter_mut()
                                 .zip(&mut inner_via_drills)
@@ -1741,7 +1784,7 @@ fn overlays_with_system_fonts_and_budget(
                                     continue;
                                 }
                                 // A fabrication set's copper comes from its layer images only.
-                                if *takes && !fabrication {
+                                if *takes && !fabrication && lost_end.is_none() {
                                     pile.polygons.push(ring.clone());
                                 }
                                 drills.polygons.extend(copper_hole.clone());
@@ -2076,6 +2119,12 @@ fn overlays_with_system_fonts_and_budget(
                 inner = inner.saturating_add(1);
                 continue;
             }
+            // On no face and no inner layer. A pad's drill is still cut below.
+            (On::Unplaced, _) => {
+                let n = unplaced_items.entry(layer).or_default();
+                *n = n.saturating_add(1);
+                &[]
+            }
             (On::Unusable, _) => {
                 unusable = unusable.saturating_add(1);
                 continue;
@@ -2208,6 +2257,11 @@ fn overlays_with_system_fonts_and_budget(
     let mut budget = text_budget;
     let boolean_text = arcs::BooleanContours::new();
     for t in board.texts.iter().take(MAX_ITEMS) {
+        if matches!(on(t.layer), On::Unplaced) {
+            let n = unplaced_items.entry(t.layer).or_default();
+            *n = n.saturating_add(1);
+            continue;
+        }
         let pile = match board.layers.get(t.layer).map(|x| (x.kind, x.side)) {
             Some((LayerKind::Silkscreen, Some(Side::Top))) => &mut top.silk,
             Some((LayerKind::SolderMask, Some(Side::Top))) if kicad => &mut top.opening,
@@ -2428,6 +2482,11 @@ fn overlays_with_system_fonts_and_budget(
             | Graphic::Line { layer, .. }
             | Graphic::Arc { layer, .. } => *layer,
         };
+        if matches!(on(l), On::Unplaced) {
+            let n = unplaced_items.entry(l).or_default();
+            *n = n.saturating_add(1);
+            continue;
+        }
         let pile = match board.layers.get(l).map(|x| (x.kind, x.side)) {
             Some((LayerKind::Silkscreen, Some(Side::Top))) => &mut top.silk,
             Some((LayerKind::SolderMask, Some(Side::Top))) => &mut top.opening,
@@ -3433,6 +3492,29 @@ fn overlays_with_system_fonts_and_budget(
         if count > 0 {
             notes.push(json!({ "severity": "Dropped", "message": format!("{count} {what}") }));
         }
+    }
+    let lost = unplaced_items
+        .values()
+        .fold(0usize, |a, &n| a.saturating_add(n));
+    if lost > 0 {
+        let names = quoted_layers(&board.layers, unplaced_items.keys().copied());
+        notes.push(json!({
+            "severity": "Dropped",
+            "message": format!(
+                "{lost} copper item(s) are drawn on no layer, as the layer stack does not say \
+                 where their layers lie: {names}"
+            ),
+        }));
+    }
+    if unplaced_vias > 0 {
+        let names = quoted_layers(&board.layers, unplaced_ends.iter().copied());
+        notes.push(json!({
+            "severity": "Dropped",
+            "message": format!(
+                "{unplaced_vias} via(s) have no ring on any inner layer, as the layer stack does \
+                 not say where the layers they end on lie: {names}"
+            ),
+        }));
     }
     if texts.drawn > 0 {
         notes.push(json!({

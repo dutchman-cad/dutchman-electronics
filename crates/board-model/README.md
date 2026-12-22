@@ -23,7 +23,7 @@ Read `src/lib.rs`:
 - `ReadOutcome`, `ReadError`, `Note`, and `Severity`: what a read returns, and how a reader
   records each loss instead of dropping it silently.
 - `LayerMap` (`layer_mapping.rs`), `LayerListing` and `copper_stack` (`layer_list.rs`),
-  `map_pad_roles` (`pad_mapping.rs`) and the `input_limits` module (`MAX_INPUT_BYTES` and the
+  `map_pad_roles` and `map_pad_roles_with_unplaced` (`pad_mapping.rs`), and the `input_limits` module (`MAX_INPUT_BYTES` and the
   other limits readers share).
 
 ## Tests
