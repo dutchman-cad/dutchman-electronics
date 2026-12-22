@@ -50,8 +50,7 @@ crossing a land boundary
 withholds the check because the ring would not be a valid polygon. Empty shape
 lists describe known empty copper; an invalid or empty contour does not.
 
-Circular boundaries use chords with at most 0.003 mm radial error, the tolerance the
-overlays use. Contacts
+Circular boundaries use chords with at most 0.0001 mm radial error. Contacts
 within that distance can be sensitive to the approximation. Coordinates must be
 finite and within 10 million millimeters of the origin. Contours are expected to
 be valid areas supplied by the reader; this check does not repair polygons.

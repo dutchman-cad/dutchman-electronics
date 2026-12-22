@@ -12,8 +12,7 @@ use crate::{
 const MAX_ITEMS: usize = 200_000;
 const MAX_VERTICES: usize = 1_000_000;
 const MAX_WORK: usize = 20_000_000;
-/// The chord tolerance the overlays use, so a curve is flattened no finer than they do.
-const CHORD_ERROR: f64 = 0.003;
+const CHORD_ERROR: f64 = 0.0001;
 
 /// Counts include only named nets with copper in the model, in name order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1085,36 +1084,48 @@ mod contact_tests {
     }
 
     #[test]
-    fn fifty_thousand_pads_and_tracks_check_quickly() {
-        // 100 rows of 250 plated pads, 2 mm apart, each joined to its right neighbor by a
-        // track: 25,000 pads and 25,000 tracks, and one island per row.
+    fn many_tracks_inside_a_large_outline_check_quickly() {
+        // 100 rows of 40 tracks, joined end to end into one island per row, over one area
+        // on the same layer whose boundary has 200,000 edges: asking whether the area holds a
+        // track must not cost all of them.
         let mut copper = Vec::new();
         for row in 0..100 {
-            for column in 0..250 {
-                let x = f64::from(column) * 2.0;
-                let y = f64::from(row) * 2.0;
-                let net = Some(format!("N{row}"));
-                copper.push(CopperItem::Via {
-                    protection: Default::default(),
-                    at: Point { x, y },
-                    diameter: 1.2,
-                    drill: 0.6,
-                    layers: None,
-                    net: net.clone(),
-                    tented: [None; 2],
-                    mask_expansion: [None; 2],
+            for column in 0..40 {
+                let (x, y) = (f64::from(column) * 2.0, f64::from(row) * 2.0);
+                copper.push(CopperItem::Track {
+                    layer: 0,
+                    from: Point { x, y },
+                    to: Point { x: x + 2.0, y },
+                    width: 0.3,
+                    net: Some(format!("N{row}")),
                 });
-                if column < 249 {
-                    copper.push(CopperItem::Track {
-                        layer: 0,
-                        from: Point { x, y },
-                        to: Point { x: x + 2.0, y },
-                        width: 0.3,
-                        net,
-                    });
-                }
             }
         }
+        let corner = |i: u32| {
+            let along = f64::from(i) * 0.001;
+            // A saw edge below the tracks, then one point far above them on each side.
+            Point {
+                x: -50.0 + along,
+                y: if i % 2 == 0 { -5.0 } else { -5.1 },
+            }
+        };
+        let mut points: Vec<Point> = (0..200_000).map(corner).collect();
+        points.push(Point { x: 150.0, y: 300.0 });
+        points.push(Point { x: -50.0, y: 300.0 });
+        let segments = points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .map(|(from, to)| Segment::Line {
+                from: *from,
+                to: *to,
+            })
+            .collect();
+        copper.push(CopperItem::Region {
+            layer: 0,
+            net: None,
+            contour: Contour { segments },
+            holes: Vec::new(),
+        });
         let board = Board {
             layers: layers(),
             copper,
@@ -1124,9 +1135,10 @@ mod contact_tests {
         let (result, notes) = check(&board);
         let elapsed = start.elapsed();
         assert!(result.complete, "{notes:?}");
+        // The area joins every row, so each net is one island and all are shorted together.
         assert_eq!(result.nets.len(), 100);
         assert!(result.nets.values().all(|&n| n == 1));
-        assert!(result.shorts.is_empty());
+        assert_eq!(result.shorts.len(), 1);
         // A build without optimizations runs about ten times slower.
         let limit = if cfg!(debug_assertions) { 20.0 } else { 2.0 };
         assert!(elapsed.as_secs_f64() < limit, "took {elapsed:?}");
