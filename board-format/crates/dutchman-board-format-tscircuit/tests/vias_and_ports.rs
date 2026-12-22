@@ -111,6 +111,21 @@ fn a_via_reaching_the_bottom_is_blind_and_skips_layers_without_copper() {
     }
 }
 
+/// A via that only joins planes has no ring at all: its copper ends at its 0.4 mm hole.
+#[test]
+fn a_via_without_a_ring_is_as_wide_as_its_hole() {
+    let (elements, _) = written(VIAS, |board| {
+        let none = json!({"state":"no_copper"});
+        board["vias"]["buried"]["padstack"]["layers"] = json!({"in1": none, "in2": none});
+    });
+    let via = via(&elements, "buried").unwrap();
+    near(&via["outer_diameter"], 0.4);
+    near(&via["hole_diameter"], 0.4);
+    assert_eq!(via["topmost_drill_layer"], "inner1");
+    assert_eq!(via["bottommost_drill_layer"], "inner2");
+    assert_eq!(via["layers"], json!([]));
+}
+
 #[test]
 fn a_span_that_is_unknown_or_contradicts_itself_is_left_out() {
     type Change = fn(&mut Value);

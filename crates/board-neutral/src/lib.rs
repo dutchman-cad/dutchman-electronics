@@ -87,6 +87,13 @@ impl<'a> Lookup<'a> {
         }
     }
 
+    /// Whether the source draws only the plane on this layer, and no ring for a plated hole. The
+    /// clearance or thermal relief around the hole is already cut out of the plane.
+    fn is_plane(&self, layer: usize) -> bool {
+        let layer = self.board.layers.get(layer);
+        layer.is_some_and(|l| l.kind == b::LayerKind::Plane)
+    }
+
     /// The copper layer that takes the place of `layer` when the board is turned over.
     fn mirrored(&self, layer: usize) -> usize {
         let place = self.places.get(&layer);
@@ -362,6 +369,8 @@ fn pad(
     let mut ps = n::Padstack::default();
     let drawings = lookup.drawings.first.get(&i);
     let only_a_hole = lookup.drawings.only_a_hole(i);
+    // On a plane a plated pad has no copper of its own, unless the source draws some there.
+    let plated_through = all && plated && hole.is_some();
     let targets: Vec<usize> = match drawings {
         _ if (all || only_a_hole) && !stack.is_empty() => stack.clone(),
         Some(on_layers) => on_layers.keys().copied().collect(),
@@ -372,7 +381,7 @@ fn pad(
             continue;
         };
         let key = format!("layer-{}", placed(j));
-        if only_a_hole {
+        if only_a_hole || (plated_through && lookup.is_plane(j) && !own_shapes.contains_key(&j)) {
             ps.layers.insert(key, n::LayerShape::NoCopper);
             continue;
         }
@@ -972,12 +981,17 @@ pub fn convert_within(
                 } else {
                     json!({"type":"layers","start":joined.first(),"end":joined.last()})
                 };
-                let shapes: serde_json::Map<String, serde_json::Value> = joined
+                let shapes: serde_json::Map<String, serde_json::Value> = stack
                     .iter()
+                    .skip(from)
+                    .take(count)
                     .map(|l| {
-                        let ring =
-                            json!({"state":"shape","shape":{"type":"circle","diameter":diameter}});
-                        (l.clone(), ring)
+                        let copper = if lookup.is_plane(*l) {
+                            json!({"state":"no_copper"})
+                        } else {
+                            json!({"state":"shape","shape":{"type":"circle","diameter":diameter}})
+                        };
+                        (format!("layer-{l}"), copper)
                     })
                     .collect();
                 let mut v: n::Via = serde_json::from_value(json!({"attributes":{},"net":net,"position":point(*at),"via_type":via_type,"span":span,"padstack":{"layers":shapes},"drills":[{"id":format!("drill-{i}"),"profile":{"type":"round","diameter":drill},"plating":"plated","span":bore}]})).map_err(invalid)?;

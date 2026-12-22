@@ -115,9 +115,21 @@ impl<'a> Copper<'a> {
         self.by_id.get(id).copied()
     }
 
+    /// The inner copper layers that have a name, from the top down.
+    pub(super) fn inner(&self) -> impl Iterator<Item = Named<'a>> + '_ {
+        let names = self.names.iter().copied();
+        names.filter(|(_, name)| !matches!(*name, "top" | "bottom"))
+    }
+
     /// The layers a through pad or via has copper on. The outer ends of the barrel count unless
-    /// the padstack says they have none; an inner layer counts only when the padstack says so.
-    pub(super) fn through(&self, padstack: &Padstack, bottom: bool) -> Vec<&'static str> {
+    /// the padstack says they have none; an inner layer counts only when the padstack says so, or
+    /// when it is in `joined`: copper of the same net reaches the hole there.
+    pub(super) fn through(
+        &self,
+        padstack: &Padstack,
+        bottom: bool,
+        joined: &[&str],
+    ) -> Vec<&'static str> {
         let has = |shape: Option<&LayerShape>| matches!(shape, Some(LayerShape::Shape { .. }));
         // A copper layer without a side stands for all copper.
         let all = padstack.layers.iter().any(|(id, shape)| {
@@ -150,7 +162,8 @@ impl<'a> Copper<'a> {
             .zip(inner.iter().rev())
             .all(|(a, b)| a.1 == b.1);
         if !bottom || same {
-            outer.extend(inner.iter().filter(|(_, on)| *on).map(|(name, _)| *name));
+            let listed = |(name, on): &&(&'static str, bool)| *on || joined.contains(name);
+            outer.extend(inner.iter().filter(listed).map(|(name, _)| *name));
         }
         outer
     }

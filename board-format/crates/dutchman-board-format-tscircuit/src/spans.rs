@@ -1,12 +1,12 @@
 //! Blind, buried, and micro vias, from the drill layer fields of the vendored `pcb_via.ts`.
-use super::{areas::Copper, extras, loss, serialized};
+use super::{areas::Copper, extras, joined, loss, serialized};
 use dutchman_board_core::Note;
 use dutchman_board_model::*;
 use serde_json::{json, Value};
 
 /// The element of a via whose span stops short of an outer layer. `None` when the source does
 /// not state such a span, or when two of its statements disagree.
-fn element(copper: &Copper, via: &Via, path: &str) -> Option<Value> {
+fn element(copper: &Copper, via: &Via, joined: &[&str], path: &str) -> Option<Value> {
     let span = via.span.as_ref()?;
     let (layers, whole) = copper.between(&span.start, &span.end)?;
     let (_, from) = *layers.first()?;
@@ -58,10 +58,15 @@ fn element(copper: &Copper, via: &Via, path: &str) -> Option<Value> {
         }
         size = Some(*diameter);
     }
-    let size = size?;
+    // Without a ring on any layer, the copper of the via ends at its hole.
+    let bare = |(id, _): &(&str, &str)| via.padstack.layers.get(*id) == Some(&LayerShape::NoCopper);
+    let size = size.or_else(|| layers.iter().all(bare).then_some(hole))?;
     let on: Vec<&str> = layers
         .iter()
-        .filter(|(id, _)| matches!(via.padstack.layers.get(*id), Some(LayerShape::Shape { .. })))
+        .filter(|(id, name)| {
+            matches!(via.padstack.layers.get(*id), Some(LayerShape::Shape { .. }))
+                || joined.contains(name)
+        })
         .map(|(_, name)| *name)
         .collect();
     // The older pair of layer fields is deprecated, but it is what our tscircuit exports hold.
@@ -85,15 +90,16 @@ fn element(copper: &Copper, via: &Via, path: &str) -> Option<Value> {
 /// writes nothing, for any other via.
 pub(super) fn via(
     copper: &Copper,
-    via: &Via,
+    (via, joined): (&Via, &[&str]),
     path: &str,
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
 ) -> bool {
-    let Some(element) = element(copper, via, path) else {
+    let Some(element) = element(copper, via, joined, path) else {
         return false;
     };
     out.push(element);
+    joined::note(joined, path, notes);
     if matches!(via.net, NetRef::Unknown) {
         loss(notes, &format!("{path}/net"));
     }

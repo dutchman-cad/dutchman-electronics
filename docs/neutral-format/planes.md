@@ -40,10 +40,38 @@ cut them where they meet. A hole across the outline becomes a notch, and copper 
 cut off becomes a region of its own in the same object. The same holds for every filled copper
 region. If contours cannot be joined, the region stays as it was read.
 
+## Vias and plated pads on a plane
+
+A via or plated pad has no ring of its own on an internal plane. Altium's own Gerber files of
+our planes show this for each kind of joint. Those files are negative, so what they draw is where
+copper is missing.
+
+| Hole | Where our boards have one | What the plane file draws | Ring |
+|---|---|---|---|
+| Via, not joined | `all-features` and `plane-polygon-connect` | One solid disc, wider than the hole | None |
+| Via, thermal relief | `all-features` and `plane-polygon-connect` | A ring-shaped gap with four spokes; the copper inside it is the plane's own, up to the hole | None |
+| Plated pad, not joined | `N` of `plane-polygon-connect`; `OCT`, `RND`, and `SQH` of `all-features` | One solid shape, wider than the hole | None |
+| Plated pad, thermal relief | `R` of `plane-polygon-connect`; the header of `all-features` | As for the via | None |
+| Plated pad, joined directly | `D` of `plane-polygon-connect`; `DIR` of `all-features` | Nothing: the plane runs up to the hole | None |
+
+So the neutral padstack says `no_copper` on each plane that the hole passes. Position, span,
+hole, net, and the rings on signal layers stay. A pad for which the source draws copper on the
+plane keeps it. The plane's region already has the clearance or relief cut out, and it touches the
+hole where the plane joins it.
+
+Three cases are on no board of ours: a via that a plane joins directly, a partial-span via that
+ends on a plane, and an unplated hole with copper through a plane. A directly joined via and one that ends on
+a plane follow the rule above; an unplated pad keeps the copper our reader gives it.
+
 ## In Circuit JSON
 
 Each plane is a saved `brep` pour on `inner1` to `inner8`, named by the order of the strata,
 with its net. Arcs stay exact as bulged edges. See [the writer](tscircuit-writer.md).
+
+A via or plated pad lists the plane in its `layers` when the plane's copper covers its hole and
+has its net. A plane that keeps away from the hole is not listed. The format has one ring size for
+all listed layers and cannot say that a ring is absent, so a `target.intent_flattened` note at
+`padstack/layers` says where we list a layer without one.
 
 ## In KiCad
 
@@ -51,3 +79,11 @@ Each region is a filled polygon with its net on its inner layer, on a four-layer
 join the edge through zero-width bridges, and arcs stay exact, so the covered area is the same.
 A `target.intent_flattened` note reports the bridges. A plane is not a zone, because the source
 gives us final copper. See [the writer](kicad-writer.md).
+
+Vias and plated pads say that KiCad removes the rings of layers that nothing joins. We ran KiCad
+10.0.9 on our three boards with and without this. With rings, its design rule check found vias
+and pads too close to a plane or shorted to it: 4 on `four-layer-planes`, 2 on
+`plane-polygon-connect`, and 29 on `all-features`. Without rings it found none of these. Holes
+that a plane joins stay connected. Pad `N` of `plane-polygon-connect` is now open, as in the
+source; its ring had joined it to the plane. See
+[rings on some layers](kicad-writer.md#rings-on-some-layers-only).

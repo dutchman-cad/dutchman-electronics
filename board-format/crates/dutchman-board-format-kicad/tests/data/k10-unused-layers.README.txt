@@ -1,0 +1,26 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-unused-layers: vias and plated pads without a ring on some copper layers
+
+KiCad version: 10.0.9 (file version 20260206), made with KiCad's own Python scripting by
+fixtures/kicad/build_k10_unused_layers.py, which holds the same numbers.
+All coordinates are page coordinates in millimeters, Y down.
+
+Board: 30 x 20 mm, outline from (100, 100) to (130, 120), line width 0.1 mm. Thickness 1.6 mm.
+Copper layers, top to bottom: F.Cu, In1.Cu, In2.Cu, In3.Cu, In4.Cu, and B.Cu.
+One net, GND, on every via and pad. No tracks, zones, or filled shapes, so nothing joins a ring.
+
+Vias and pads. The scripting set which rings to remove and which layers to name; the last column
+is where KiCad draws a ring after opening the saved file, and where its Gerber export flashes one.
+
+  Object      Position    Diameter  Hole  Layers            Removed          Named           Rings
+  through via (105, 105)  0.6       0.3   F.Cu to B.Cu      all but the ends none            F.Cu, B.Cu
+  through via (110, 105)  0.7       0.35  F.Cu to B.Cu      all but the ends In2.Cu, In3.Cu  F.Cu, In2.Cu, In3.Cu, B.Cu
+  blind via   (115, 105)  0.8       0.4   F.Cu to In1.Cu    all              F.Cu            F.Cu
+  buried via  (120, 105)  0.9       0.45  In1.Cu to In4.Cu  all              none            none
+  J1 pad 1    (105, 115)  1.6       0.9   *.Cu              all but the ends none            F.Cu, B.Cu
+  J1 pad 2    (110, 115)  1.6       0.9   *.Cu              all but the ends In2.Cu, In3.Cu  F.Cu, In2.Cu, In3.Cu, B.Cu
+
+How the file says it: "all but the ends" is (remove_unused_layers yes) (keep_end_layers yes), "all"
+is (remove_unused_layers yes) (keep_end_layers no), and the named layers stand in
+(zone_layer_connections ...), which is empty when none is named.
