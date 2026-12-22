@@ -133,12 +133,14 @@ class ComparisonTests(unittest.TestCase):
         found = cells(source(), written())
         self.assertEqual({name: c['result'] for name, c in found.items()},
                          {**dict.fromkeys(check.COLUMNS, 'right'), **dict.fromkeys(
-                             ('tracks', 'silkscreen', 'drawings', 'paste', 'parts'),
+                             ('tracks', 'silkscreen', 'drawings', 'paste', 'parts', 'mask',
+                              'connections'),
                              'nothing to compare')},
                          found)
         self.assertEqual({name: c['compared'] for name, c in found.items()},
                          {'nets': 3, 'drills': 3, 'pads': 3, 'areas': 1, 'outline': 2, 'tracks': 0,
-                          'silkscreen': 0, 'drawings': 0, 'paste': 0, 'parts': 0})
+                          'silkscreen': 0, 'drawings': 0, 'paste': 0, 'parts': 0, 'mask': 0,
+                          'connections': 0})
 
     def test_nothing_to_compare_is_not_right(self):
         board, elements = source(), written()
@@ -147,7 +149,9 @@ class ComparisonTests(unittest.TestCase):
             'nets': 'nothing to compare', 'drills': 'nothing to compare',
             'pads': 'nothing to compare', 'areas': 'nothing to compare', 'outline': 'right',
             'tracks': 'nothing to compare', 'silkscreen': 'nothing to compare',
-            'drawings': 'nothing to compare', 'paste': 'nothing to compare', 'parts': 'nothing to compare'})
+            'drawings': 'nothing to compare', 'paste': 'nothing to compare',
+            'parts': 'nothing to compare',
+            'mask': 'nothing to compare', 'connections': 'nothing to compare'})
 
     def test_each_fault_is_wrong_in_its_own_columns(self):
         def change(kind, **fields):
@@ -1041,6 +1045,233 @@ class HandWrittenTests(unittest.TestCase):
         self.assertEqual(
             [(t['text'], t['at'], t['height'], t['side']) for t in found['silk_texts']],
             [(f'Label{i}', (i, 4), 1, 'top') for i in range(8)])
+
+
+def xy(x, y):
+    return {'x': x, 'y': y}
+
+
+def disc(diameter):
+    return {'state': 'shape', 'shape': {'type': 'circle', 'diameter': diameter}}
+
+
+ON_GND = {'state': 'net', 'id': 'gnd'}
+BOARD = '/boards/b'
+SMT = f'{BOARD}/components/c/pads/smt'
+THROUGH = f'{BOARD}/components/c/pads/through'
+VIA = f'{BOARD}/vias/v'
+
+
+def line_on(layer, start, end):
+    return {'layer': layer, 'width': {'type': 'fixed', 'width': 0.2}, 'net': ON_GND,
+            'path': [{'curve': {'type': 'line', 'start': xy(*start), 'end': xy(*end)}}]}
+
+
+def neutral_board():
+    """A surface pad of 1 mm at (0, 0) and a plated pad of 1 mm with a 0.5 mm hole at (5, 0),
+    both with a mask margin of 0.1 mm, joined on top. A tented via of 0.6 mm at (8, 0) is joined
+    to the plated pad on the bottom. All are on GND."""
+    drill = {'profile': {'type': 'round', 'diameter': 0.5}, 'span': {'type': 'through'},
+             'plating': 'plated'}
+    margin = {'absolute': 0.1}
+    pads = {
+        'smt': {'number': '1', 'position': xy(0, 0), 'drills': [], 'padstack': {
+            'layers': {'top': disc(1.0)}, 'margins': {'mask_top': margin}}},
+        'through': {'number': '2', 'position': xy(5, 0), 'drills': [drill], 'padstack': {
+            'layers': {'top': disc(1.0), 'bottom': disc(1.0)},
+            'margins': {'mask_top': margin, 'mask_bottom': margin}}}}
+    via = {'position': xy(8, 0), 'via_type': 'through', 'net': ON_GND, 'drills': [drill],
+           'padstack': {'layers': {'top': disc(0.6), 'bottom': disc(0.6)},
+                        'tenting': {'mask_top': True, 'mask_bottom': True}}}
+    board = {
+        'layers': {'top': {'kind': 'copper', 'side': 'top'},
+                   'bottom': {'kind': 'copper', 'side': 'bottom'},
+                   'mask_top': {'kind': 'solder_mask', 'side': 'top'},
+                   'mask_bottom': {'kind': 'solder_mask', 'side': 'bottom'}},
+        'stackup': {'strata': [{'layer': 'top'}, {'layer': 'bottom'}]},
+        'nets': {'gnd': {'net_name': 'GND'}},
+        'footprints': {'fp': {'pads': pads}},
+        'components': {'c': {'designator': 'U1', 'footprint': 'fp',
+                             'placement': {'position': xy(0, 0), 'side': 'top'},
+                             'pad_nets': {'smt': ON_GND, 'through': ON_GND}}},
+        'routes': {'r1': line_on('top', (0, 0), (5, 0)), 'r2': line_on('bottom', (5, 0), (8, 0))},
+        'vias': {'v': via}}
+    return {'boards': {'b': board}}
+
+
+def wire(layer, start, end):
+    return {'type': 'pcb_trace', 'source_trace_id': 't', 'route': [
+        {'route_type': 'wire', 'layer': layer, 'width': 0.2, **xy(*point)}
+        for point in (start, end)]}
+
+
+def circuit():
+    """The elements of `neutral_board`: the surface pad, the plated pad, the via, two traces."""
+    covered = {'is_covered_with_solder_mask': True, 'soldermask_margin': 0.1}
+    elements = [
+        {'type': 'pcb_smtpad', 'shape': 'circle', 'radius': 0.5, 'layer': 'top',
+         'pcb_port_id': 'p1', **xy(0, 0), **covered},
+        {'type': 'pcb_plated_hole', 'shape': 'circle', 'outer_diameter': 1.0,
+         'hole_diameter': 0.5, 'layers': ['top', 'bottom'], 'pcb_port_id': 'p2', **xy(5, 0),
+         **covered},
+        {'type': 'pcb_via', 'outer_diameter': 0.6, 'hole_diameter': 0.5, 'source_net_id': 'gnd',
+         'layers': ['top', 'bottom'], 'tented_on_top': True, 'tented_on_bottom': True,
+         **xy(8, 0)},
+        wire('top', (0, 0), (5, 0)), wire('bottom', (5, 0), (8, 0)),
+        {'type': 'source_net', 'source_net_id': 'gnd', 'name': 'GND'},
+        {'type': 'source_trace', 'source_trace_id': 't', 'connected_source_net_ids': ['gnd'],
+         'connected_source_port_ids': ['s1', 's2']}]
+    for port, x in (('1', 0), ('2', 5)):
+        elements += [{'type': 'source_port', 'source_port_id': f's{port}'},
+                     {'type': 'pcb_port', 'pcb_port_id': f'p{port}',
+                      'source_port_id': f's{port}', **xy(x, 0)}]
+    return elements
+
+
+def noted(*paths):
+    return check.Notes([('target.feature_dropped', path) for path in paths], False)
+
+
+class MaskTests(unittest.TestCase):
+    def cell(self, change=lambda elements: None, notes=(), document=None):
+        elements = circuit()
+        change(elements)
+        return check.compare_mask(document or neutral_board(), elements,
+                                  noted(*notes)).result()
+
+    def test_every_opening_agrees(self):
+        cell = self.cell()
+        # The surface pad has no side below, so it is three pads' faces less one.
+        self.assertEqual((cell['result'], cell['compared']), ('right', 5), cell)
+
+    def test_each_wrong_opening_needs_its_note(self):
+        def margin(value):
+            return lambda e: e[0].update(soldermask_margin=value)
+        cases = [
+            (margin(0.102), 1, f'{SMT}/padstack/margins'),
+            (lambda e: e[0].pop('soldermask_margin'), 1, f'{SMT}/padstack/margins/mask_top'),
+            (lambda e: e[1].update(is_covered_with_solder_mask=False), 2,
+             f'{THROUGH}/padstack/margins'),
+            (lambda e: e[2].update(tented_on_top=False), 1, f'{VIA}/padstack/tenting'),
+        ]
+        for change, faces, path in cases:
+            cell = self.cell(change)
+            self.assertEqual((cell['result'], len(cell['wrong'])), ('wrong', faces), cell)
+            self.assertEqual(self.cell(change, [path])['result'], 'noted', path)
+        # A note about another pad explains nothing.
+        self.assertEqual(self.cell(margin(0.2), [f'{THROUGH}/padstack/margins'])['result'],
+                         'wrong')
+
+    def test_a_margin_within_the_tolerance_is_right(self):
+        cell = self.cell(lambda e: e[0].update(soldermask_margin=0.1004))
+        self.assertEqual(cell['result'], 'right', cell)
+
+    def test_an_opening_on_a_hole_without_copper(self):
+        document = neutral_board()
+        pad = document['boards']['b']['footprints']['fp']['pads']['through']
+        pad['padstack']['layers'] = {}
+        pad['drills'][0]['plating'] = 'unplated'
+        hole = {'type': 'pcb_hole', 'hole_shape': 'circle', 'hole_diameter': 0.5, **xy(5, 0)}
+
+        def bare(elements):
+            elements[1] = dict(hole)
+
+        def covered(elements):
+            elements[1] = {**hole, 'is_covered_with_solder_mask': True, 'soldermask_margin': 0.1}
+        self.assertEqual(len(self.cell(bare, document=document)['wrong']), 2)
+        self.assertEqual(self.cell(covered, document=document)['result'], 'right')
+        # Copper of 0.2 mm with a margin of 0.1 mm ends inside the hole of 0.5 mm.
+        pad['padstack']['layers'] = {'top': disc(0.2), 'bottom': disc(0.2)}
+        self.assertEqual(self.cell(bare, document=document)['result'], 'right')
+        self.assertEqual(len(self.cell(covered, document=document)['wrong']), 2)
+
+
+class ConnectionTests(unittest.TestCase):
+    def cell(self, change=lambda elements: None, notes=(), document=None):
+        elements = circuit()
+        change(elements)
+        return check.compare_connections(document or neutral_board(), elements,
+                                         noted(*notes)).result()
+
+    def test_the_copper_of_each_net_is_as_connected(self):
+        cell = self.cell()
+        self.assertEqual((cell['result'], cell['compared']), ('right', 1), cell)
+
+    def test_a_cut_is_wrong_and_no_note_excuses_it(self):
+        def cut(elements):
+            elements[3] = wire('top', (0, 0), (3, 0))
+        cell = self.cell(cut, [f'{BOARD}/routes/r1', SMT, f'{SMT}/padstack/layers'])
+        self.assertEqual(cell['wrong'], ['net GND: 1 open, 0 in the source'])
+
+    def test_a_join_that_the_source_does_not_have_is_wrong(self):
+        document = neutral_board()
+        del document['boards']['b']['routes']['r1']
+        self.assertEqual(self.cell(document=document)['wrong'],
+                         ['net GND: 0 open, 1 in the source'])
+
+    def test_a_pour_with_a_gap_around_a_pad_does_not_join_it(self):
+        def poured(radius):
+            def change(elements):
+                corners = [(-2, -2), (2, -2), (2, 2), (-2, 2)]
+                gap = [{'x': radius, 'y': 0, 'bulge': 1}, {'x': -radius, 'y': 0, 'bulge': 1}]
+                elements[3] = {'type': 'pcb_copper_pour', 'shape': 'brep', 'layer': 'top',
+                               'source_net_id': 'gnd', 'brep_shape': {
+                                   'outer_ring': {'vertices': [xy(*p) for p in corners[::-1]]},
+                                   'inner_rings': [{'vertices': gap}]}}
+                elements.append(wire('top', (1.5, 0), (5, 0)))
+            return change
+        self.assertEqual(self.cell(poured(0.4))['result'], 'right')
+        self.assertEqual(self.cell(poured(0.8))['wrong'],
+                         ['net GND: 1 open, 0 in the source'])
+
+    def test_each_port_is_on_the_net_of_its_pad(self):
+        def other(elements):
+            elements.append({'type': 'source_net', 'source_net_id': 'x', 'name': 'X'})
+            elements[6]['connected_source_port_ids'] = ['s2']
+            elements.append({'type': 'source_trace', 'source_trace_id': 'u',
+                             'connected_source_net_ids': ['x'],
+                             'connected_source_port_ids': ['s1']})
+        self.assertIn('port at (0, 0): on net X, not the net of its pad',
+                      [t.replace('.000', '') for t in self.cell(other)['wrong']])
+
+        def none(elements):
+            elements[0].pop('pcb_port_id')
+        cell = self.cell(none)
+        self.assertEqual((cell['result'], len(cell['wrong'])), ('wrong', 1), cell)
+        self.assertEqual(self.cell(none, [f'{SMT}/net'])['result'], 'right')
+
+    def test_a_pad_in_pieces_needs_its_note(self):
+        document = neutral_board()
+        stack = document['boards']['b']['footprints']['fp']['pads']['smt']['padstack']
+
+        def square(x):
+            corners = [(x, -0.2), (x + 0.4, -0.2), (x + 0.4, 0.2), (x, 0.2)]
+            return {'op': 'union', 'region': {'outer': [
+                {'curve': {'type': 'line', 'start': xy(*a), 'end': xy(*b)}}
+                for a, b in zip(corners, corners[1:] + corners[:1])]}}
+        stack['layers']['top'] = {'state': 'shape', 'shape': {
+            'type': 'custom', 'operations': [square(-1.0), square(0.0)]}}
+
+        def pieces(elements):
+            elements[0:1] = [
+                {'type': 'pcb_smtpad', 'shape': 'polygon', 'layer': 'top', 'pcb_port_id': 'p1',
+                 'points': [xy(x, -0.2), xy(x + 0.4, -0.2), xy(x + 0.4, 0.2), xy(x, 0.2)]}
+                for x in (-1.0, 0.0)]
+        self.assertEqual(self.cell(pieces, document=document)['result'], 'wrong')
+        cell = self.cell(pieces, [f'{SMT}/padstack/layers'], document)
+        self.assertEqual(cell['result'], 'noted', cell)
+
+    def test_a_pad_that_no_element_holds_needs_its_note(self):
+        document = neutral_board()
+        pad = document['boards']['b']['footprints']['fp']['pads']['through']
+        pad['drills'][0]['profile'] = {'type': 'square', 'size': 0.5}
+
+        def gone(elements):
+            del elements[1]
+        # Without the pad, the two traces on its two layers do not meet.
+        self.assertEqual(self.cell(gone, document=document)['result'], 'wrong')
+        cell = self.cell(gone, [THROUGH], document)
+        self.assertEqual(cell['result'], 'noted', cell)
 
 
 class ReportTests(unittest.TestCase):

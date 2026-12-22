@@ -939,6 +939,7 @@ pub(super) fn copperless_pad(
         .filter(|(id, _)| copper.is_copper(id))
         .map(|(_, shape)| shape)
         .peekable();
+    let first = out.len();
     if stated.peek().is_none()
         || !stated.all(|s| no_copper_left(s, &pad.drills))
         || !drill_holes(pad, place, (owner, path), out, notes)
@@ -951,7 +952,8 @@ pub(super) fn copperless_pad(
             loss(notes, &format!("{path}/padstack/layers/{id}"));
         }
     }
-    mask::bare_hole(copper.board, &pad.padstack, path, notes);
+    let holes = out.get_mut(first..).unwrap_or_default();
+    mask::bare_hole(copper.board, pad, path, holes, notes);
     extras(
         &serialized(&pad.padstack),
         &["layers", "margins", "tenting"],

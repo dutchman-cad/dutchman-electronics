@@ -43,6 +43,12 @@ does not see it. The tests of each reader compare it with the numbers in the boa
 | drawings | See [Other drawings](#other-drawings) |
 | paste | See [Solder paste](#solder-paste) |
 | parts | For each part, matched by side and place: its value, its manufacturer part number, its footprint name, its kind, and the number of a resistor or capacitor |
+| mask | For each pad and via, on each face of which the source says something: the solder mask opening. See [Solder mask](#solder-mask) |
+| connections | For each net: how many connections its copper still needs, and the net of each port. See [Connections](#connections) |
+
+The last two columns compare with `NAME.neutral.json`, the neutral document, also for the test
+boards, and reuse what [the KiCad check](kicad-acceptance.md) works out from it. Without that file
+they have nothing to compare.
 
 Lengths must agree within 0.001 mm. We draw arcs as chords at most 0.0001 mm off, and allow twice
 that more where we compare drawn edges. An edge of a copper area may move by 0.001 mm, so two areas
@@ -76,6 +82,47 @@ read a note narrowly:
 | Any other wrong net, size, place, or turn, and any wrong hole | None. It is always wrong |
 
 An unplated hole with copper around it is compared as a hole and one surface pad for each layer.
+
+## Solder mask
+
+The opening of each element comes from its fields. A `pcb_smtpad`, `pcb_plated_hole`, or `pcb_hole`
+that is not covered opens at its edge. A covered one is closed, or, with a `soldermask_margin`, open
+by that margin around it. An opening that ends inside a `pcb_hole` is the hole, since there is nothing
+to cover there. A plated hole and a hole have one setting for both faces. A via is closed on
+a face that it is tented on, by its own field or the default of the board, and else opens at its edge.
+
+The bounds of the opening must agree within 0.001 mm. The definitions give a margin and do not say
+whether it rounds a sharp corner, so the area may lie anywhere between the two. A difference needs a
+note at the pad, or at the mask field, mask layer, or copper layer of its padstack that the opening
+comes from. A margin for each side of a rectangle (`soldermask_margin_left` and so on) breaks the
+check; our writer writes none.
+
+| Fields | Vendored evidence |
+|---|---|
+| Pads | Documented: `pcb/pcb_smtpad.ts` lines 20 and 21, `is_covered_with_solder_mask: z.boolean().optional(),` and `soldermask_margin: z.number().optional(),`; `pcb/pcb_plated_hole.ts` line 14, `is_covered_with_solder_mask: z.boolean().optional(),`, and line 22, `soldermask_margin: z.number().optional(),`; `pcb/pcb_hole.ts` lines 16 and 17, the same two |
+| Vias | Documented: `pcb/pcb_via.ts` lines 36 and 37, `tented_on_top: z.boolean().optional(),` and `tented_on_bottom: z.boolean().optional(),`; `pcb/pcb_board.ts` line 26, `default_via_tented_on_top: z.boolean().optional(),` |
+
+The definitions name these fields and do not say what an opening looks like. We read them as
+[the writer](tscircuit-writer.md) does, so this check cannot confirm that meaning.
+
+## Connections
+
+We put the copper of each net into groups that touch, within 0.001 mm on one layer: the wires of
+`pcb_trace`, `pcb_via` with its hole on each layer of its span, `pcb_plated_hole` with its hole on
+every layer, `pcb_smtpad`, and `pcb_copper_pour` with its holes. A net needs as many connections as
+it has groups, less one. The number must be the one of the source: more means that the file lost a
+join, and fewer that it made one. No note excuses that, except for two things that Circuit JSON
+cannot hold, and only with a note at them:
+
+- A pad in separate pieces, noted at its `padstack/layers`. An element of `pcb_smtpad.ts` has one
+  outline, so the pieces are several elements. They count as one when they share a port.
+- A pad with a square plated hole, several plated holes, or a hole that does not go through, noted
+  at the pad. No element of `pcb_plated_hole.ts` has those, and `pcb_hole.ts` has no copper.
+
+Each `pcb_port` must have a `source_port` on exactly one net, which is the net of the pad at its
+place. A pad element of a pad on a net must have a port.
+
+Copper text has no net and joins nothing here. An unknown net of the source is not counted.
 
 ## Known differences
 

@@ -1,5 +1,5 @@
-//! Solder mask settings of pads and vias, from the vendored `pcb_via.ts`, `pcb_smtpad.ts`, and
-//! `pcb_plated_hole.ts`.
+//! Solder mask settings of pads and vias, from the vendored `pcb_via.ts`, `pcb_smtpad.ts`,
+//! `pcb_plated_hole.ts`, and `pcb_hole.ts`.
 use super::{areas::set, loss, SAME_POINT};
 use dutchman_board_core::{Note, Stage};
 use dutchman_board_model::*;
@@ -376,14 +376,85 @@ pub(super) fn without_openings(board: &Board, padstack: &Padstack) -> Option<Pad
     Some(without)
 }
 
-/// Notes the mask settings of a pad that is written as a hole without copper. An open mask with
-/// no margin says nothing about a hole.
-pub(super) fn bare_hole(board: &Board, padstack: &Padstack, path: &str, notes: &mut Vec<Note>) {
-    let faces = faces(board, padstack, path, notes);
-    if faces.iter().any(|f| f.tented == Some(true)) {
+/// How far the copper of a pad without copper left reaches past the edge of its hole: zero when it
+/// has none, negative when it lies inside the hole, and `None` when that is not one distance all
+/// around.
+fn past_hole(board: &Board, pad: &Pad) -> Option<f64> {
+    let mut drawn = pad
+        .padstack
+        .layers
+        .iter()
+        .filter(|(id, shape)| {
+            matches!(shape, LayerShape::Shape { .. })
+                && board
+                    .layers
+                    .get(*id)
+                    .is_some_and(|l| l.kind == LayerKind::Copper)
+        })
+        .peekable();
+    if drawn.peek().is_none() {
+        return Some(0.0);
+    }
+    let [Drill {
+        profile: DrillProfile::Round { diameter: hole },
+        offset: at,
+        ..
+    }] = pad.drills.as_slice()
+    else {
+        return None;
+    };
+    let mut width: Option<f64> = None;
+    for (_, copper) in drawn {
+        let LayerShape::Shape {
+            shape: Shape::Circle { diameter },
+            offset,
+            ..
+        } = copper
+        else {
+            return None;
+        };
+        if offset.distance(*at) > SAME_POINT
+            || width.is_some_and(|w| (w - diameter).abs() > SAME_POINT)
+        {
+            return None;
+        }
+        width = Some(*diameter);
+    }
+    width.map(|w| (w - hole) / 2.0)
+}
+
+/// Sets the mask of a pad that is written as holes without copper. An open mask with no margin says
+/// nothing about a hole. A margin is around the copper, or around the hole of a pad that has none,
+/// and `pcb_hole.ts` has one around the hole for both faces. So an opening that reaches past the
+/// hole, alike on both faces, is written on each hole. One inside the hole changes nothing. A tented
+/// side, or another margin on each face, gets a note.
+pub(super) fn bare_hole(
+    board: &Board,
+    pad: &Pad,
+    path: &str,
+    holes: &mut [Value],
+    notes: &mut Vec<Note>,
+) {
+    let [top, bottom] = faces(board, &pad.padstack, path, notes);
+    let tented = [top, bottom].iter().any(|f| f.tented == Some(true));
+    if tented {
         loss(notes, &format!("{path}/padstack/tenting"));
     }
-    if faces.iter().any(Face::grows) {
-        loss(notes, &format!("{path}/padstack/margins"));
+    if !top.grows() && !bottom.grows() {
+        return;
     }
+    if let Some(past) = past_hole(board, pad) {
+        let reach = |face: Face| face.margin.unwrap_or(0.0) + past;
+        if reach(top) <= NO_MARGIN && reach(bottom) <= NO_MARGIN {
+            return;
+        }
+        if !tented && top.margin.is_some() && top.margin == bottom.margin {
+            for hole in holes {
+                set(hole, "is_covered_with_solder_mask", json!(true));
+                set(hole, "soldermask_margin", json!(reach(top)));
+            }
+            return;
+        }
+    }
+    loss(notes, &format!("{path}/padstack/margins"));
 }
