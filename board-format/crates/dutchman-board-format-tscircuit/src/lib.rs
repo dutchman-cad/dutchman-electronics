@@ -4,6 +4,8 @@ use dutchman_board_format_neutral::{canonical_bytes, sha256_hex};
 use dutchman_board_model::*;
 use serde_json::{json, Value};
 
+mod pours;
+
 /// Completed artifact and inherited and additional loss accounting.
 #[derive(Debug)]
 pub struct Encoded {
@@ -682,21 +684,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             }
             loss(&mut notes, &path);
         }
-        for (id, c) in &b.copper_regions {
-            let path = format!("{bp}/copper_regions/{id}");
-            for (i, r) in c.regions.iter().enumerate() {
-                if let (Some(points), Some(l)) = (polygon(&r.outer), layer(b, &c.layer)) {
-                    if r.holes.is_empty() {
-                        out.push(json!({"type":"pcb_copper_pour","pcb_copper_pour_id":format!("{path}/{i}"),"shape":"polygon","points":points,"layer":l}));
-                    } else {
-                        loss(&mut notes, &path);
-                    }
-                } else {
-                    loss(&mut notes, &path);
-                }
-            }
-            extras(&serialized(c), &["layer", "regions"], &path, &mut notes);
-        }
+        pours::write(bid, b, &mut out, &mut notes, &mut work)?;
         for (id, g) in &b.graphics {
             let path = format!("{bp}/graphics/{id}");
             if b.layers

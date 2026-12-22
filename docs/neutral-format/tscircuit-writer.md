@@ -36,10 +36,10 @@ outline or cutout become chords with sagitta at most 0.0001 mm and a
 `geometry.approximated` note at the boundary path. Circular and polygon boundary
 holes become cutouts; a hole drawn as arcs of one full circle stays an exact circle. Stand-alone unplated round through
 drills become holes. Circular plated through pads, circular through vias,
-SMT pads with circular or rectangular shapes, fixed-width straight traces, polygon copper
-regions without holes, board silkscreen line paths, and named component
+SMT pads with circular or rectangular shapes, fixed-width straight traces, copper
+regions, board silkscreen line paths, and named component
 placements are the initial geometry envelope. Copper and silk use top or bottom
-layers. Element fields follow their corresponding vendored `src/pcb/pcb_*.ts`
+layers; [copper regions](#copper-regions) may also lie on inner layers. Element fields follow their corresponding vendored `src/pcb/pcb_*.ts`
 definitions. Names use the `source_component` link demonstrated by our CC0
 component fixtures. Component width and height are zero because neutral
 placements do not supply bounding boxes; we do not infer a package body.
@@ -109,6 +109,26 @@ records known coordinates in the examples README and exercises reader recovery.
 The existing reader renders silk text as strokes and does not recover editable
 text or copper text. We check text anchor coordinates directly in the encoded
 elements; reader comparisons check silk geometry and named copper membership.
+
+## Copper regions
+
+Each region of a neutral copper region becomes one `pcb_copper_pour`. The fields follow
+`src/pcb/pcb_copper_pour.ts` and `src/pcb/properties/brep.ts` in the vendored definitions.
+
+- Straight lines without holes are a `polygon` pour.
+- Lines and circular arcs, with or without holes, are a `brep` pour: an outer ring that runs
+  clockwise and inner rings that run counterclockwise. An arc is a `bulge` on the vertex it
+  starts from, the tangent of a quarter of its sweep, counterclockwise when positive, as our
+  reader takes it. We split arcs into edges of at most 90 degrees. This is exact.
+- `layer` is `top`, `bottom`, or `inner1` to `inner8`, the names in
+  `src/pcb/properties/layer_ref.ts`. Inner names follow the strata, which must list every copper
+  layer from top to bottom.
+- `source_net_id` names the net. A region whose net is unknown or unconnected has none, with a
+  loss note at its `net`.
+
+A region with a fill rule, another curve, contours that cross, or no named layer is left out
+with a note. We do not state whether solder mask covers a pour, so the definition's default
+applies. [Internal planes](planes.md) lists the planes of our boards with their areas.
 
 ## Paths and counts
 

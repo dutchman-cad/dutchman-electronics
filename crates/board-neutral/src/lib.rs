@@ -4,6 +4,8 @@ use dutchman_board_core::{Budget, Note, Stage};
 use dutchman_board_model as n;
 use serde_json::json;
 
+mod copper;
+
 /// Millimeters: the distance within which the readers treat two outline ends as one point.
 pub const READER_JOIN_TOLERANCE: f64 = 0.001;
 
@@ -668,6 +670,10 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                 holes,
                 ..
             } => {
+                let regions = match copper::separate(contour, holes) {
+                    Some(areas) => areas.iter().map(|(c, h)| region(c, h)).collect(),
+                    None => vec![region(contour, holes)],
+                };
                 out.copper_regions.insert(
                     id,
                     n::CopperRegion {
@@ -677,7 +683,7 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                         locked: None,
                         net,
                         layer: format!("layer-{layer}"),
-                        regions: vec![region(contour, holes)],
+                        regions,
                     },
                 );
             }

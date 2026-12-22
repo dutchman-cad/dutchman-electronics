@@ -15,7 +15,7 @@ The command is unchanged. This is a limited milestone 2 envelope.
 | Tracks and track arcs | Routes with fixed widths and explicit nets; absent nets stay unknown |
 | Vias | Position, circular copper on each layer of the span, plated drill, and explicit span. The type (through, blind, or buried) follows from the span in stack order; the reader does not mark microvias, so one reads as blind, with a note |
 | Via protection, tenting, and mask expansion | `target.feature_dropped` at the copper item path |
-| Filled copper regions | Plain copper regions with exact boundaries and holes; no invented zone intent |
+| Filled copper regions, internal planes included | Plain copper regions with exact boundaries and holes; no invented zone intent. Holes that touch or overlap become one, and copper they cut off becomes a region of its own; see [Internal planes](planes.md) |
 | Pad and polygon-pad holes | Attached through drills preserving local position, rotation, profile, and plating |
 | Pad copper and ownership | Component footprint pads with local positions, explicit nets, and per-layer padstacks: circles, rectangles, rounded rectangles, ovals, and exact custom unions. A plain pad carries its own turn, and its hole turns with it; a bottom-side footprint is described as if placed on top. Bottom and inner overrides survive. Missing pad numbers stay absent with an encode note |
 | Physical stack | Explicit copper layer positions and thicknesses become ordered strata; an unresolved interior stratum keeps dielectric thickness unknown. Body planes and mask coat thickness remain encode losses |
@@ -73,12 +73,12 @@ the boards' README.txt are also checked directly on the final read.
 | Vias | Through, blind, and buried vias with a net, on a two- or four-layer stack | Through vias, with or without a net |
 | Surface pads | Round, oval, rectangular, and rounded rectangular pads on the part's own face | Round, rectangular, and rounded rectangular pads |
 | Through-hole pads | One shape on all copper, with a round hole or a slot along either pad axis, plated or not | Plated only: round or rectangular with a round hole, and oval with a slot along the pad |
-| Net names | Kept, including the nets of pads | Kept for tracks and vias |
+| Net names | Kept, including the nets of pads | Kept for tracks, vias, and filled copper |
 | Components | Designator, place, turn, side, value, and footprint name | Designator, place, turn, and side |
-| Filled copper regions | Filled shapes with their net, on outer copper and on inner copper of a two- or four-layer stack. Straight holes join the edge through zero-width bridges, with a `target.intent_flattened` note. A region with holes and an arc in any contour is not written | Straight-sided regions without holes, on outer copper, without their net |
+| Filled copper regions | Filled shapes with their net, on outer copper and on inner copper of a two- or four-layer stack. Straight holes join the edge through zero-width bridges, with a `target.intent_flattened` note. A region with holes and an arc in any contour is not written | Lines, arcs, and holes, with their net, on outer copper and on up to eight inner layers |
 
 Everything else in these rows is left out with a `target.feature_dropped` note at the
-object's path, such as `/boards/board/routes/copper-3`. That covers inner copper in Circuit
+object's path, such as `/boards/board/routes/copper-3`. That covers inner tracks in Circuit
 JSON, tracks and vias without a net in KiCad, square holes, polygon pads, and pads whose
 shape differs between layers. Graphics, mask openings, and texts also carry a note each.
 

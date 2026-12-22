@@ -375,3 +375,46 @@ fn bottom_side_footprints_are_described_from_the_top() {
         assert_eq!(board.layers[id].side, Side::Top);
     }
 }
+
+/// `all-features` clears vias that lie close together, such as (10.9, 17) and (10.6, 18), 1.316
+/// across each. In the neutral document those holes are one, and each plane is one region.
+#[test]
+fn touching_plane_clearances_arrive_as_one_hole() {
+    let source = read("all-features.PcbDoc");
+    let doc = board_neutral::convert(&source.board, &source.notes).unwrap();
+    let board = &doc.boards["board"];
+    for (name, net) in [("Layer 1", "net-GND"), ("Layer 2", "net-+3V3")] {
+        let (id, layer) = board
+            .layers
+            .iter()
+            .find(|(_, l)| l.name.as_deref() == Some(name))
+            .unwrap();
+        assert_eq!(layer.side, dutchman_board_model::Side::Internal);
+        let planes: Vec<_> = board
+            .copper_regions
+            .values()
+            .filter(|r| &r.layer == id)
+            .collect();
+        let [plane] = planes.as_slice() else {
+            panic!("{name}: {} regions", planes.len())
+        };
+        assert_eq!(
+            plane.net,
+            dutchman_board_model::NetRef::Net { id: net.into() }
+        );
+        assert_eq!(plane.regions.len(), 1, "{name}");
+        let near_center = |c: &dutchman_board_model::CurveUse, x: f64, y: f64| match c.curve {
+            dutchman_board_model::Curve::Arc { center, radius, .. } => {
+                (center.x - x).abs() <= 0.001
+                    && (center.y - y).abs() <= 0.001
+                    && (radius - 0.658).abs() <= 0.001
+            }
+            _ => false,
+        };
+        let joined = plane.regions[0].holes.iter().filter(|hole| {
+            hole.iter().any(|c| near_center(c, 10.9, 17.0))
+                && hole.iter().any(|c| near_center(c, 10.6, 18.0))
+        });
+        assert_eq!(joined.count(), 1, "{name}");
+    }
+}

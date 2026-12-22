@@ -193,17 +193,51 @@ fn samples(c: &Contour) -> Vec<Point> {
     out
 }
 
-/// The area inside a contour and the length of its edge. An arc counts as sixteen chords.
-fn area_and_edge(c: &Contour) -> (f64, f64) {
+/// The area inside a contour and the length of its edge, both exact.
+pub fn area_and_edge(c: &Contour) -> (f64, f64) {
+    let (mut twice, mut edge) = (0.0, 0.0);
+    for s in &c.segments {
+        let (a, b) = match s {
+            Segment::Line { from, to } => {
+                edge += distance(*from, *to);
+                (*from, *to)
+            }
+            Segment::Arc { center, radius, .. } => {
+                let (start, sweep) = turn_of(s);
+                let turn = sweep.to_radians();
+                edge += radius * turn.abs();
+                twice += radius * radius * (turn - turn.sin());
+                (
+                    on_circle(*center, *radius, start),
+                    on_circle(*center, *radius, start + sweep),
+                )
+            }
+        };
+        twice += a.x * b.y - b.x * a.y;
+    }
+    (f64::abs(twice / 2.0), edge)
+}
+
+/// Whether a point lies on the edge of one of the contours.
+fn on_edge<'a>(p: Point, contours: impl IntoIterator<Item = &'a Contour>) -> bool {
+    contours
+        .into_iter()
+        .flat_map(|c| &c.segments)
+        .any(|s| to_segment(p, s) <= TOLERANCE)
+}
+
+/// Whether a point lies inside a contour, or so close to its edge that chords cannot tell.
+fn within(p: Point, c: &Contour) -> bool {
     let points = samples(c);
     let next = points.iter().cycle().skip(1);
-    let (twice, edge) = points
+    let crossings = points
         .iter()
         .zip(next)
-        .fold((0.0, 0.0), |(twice, edge), (a, b)| {
-            (twice + a.x * b.y - b.x * a.y, edge + distance(*a, *b))
-        });
-    (f64::abs(twice / 2.0), edge)
+        .filter(|(a, b)| {
+            (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
+        })
+        .count();
+    crossings % 2 == 1 || c.segments.iter().any(|s| to_segment(p, s) <= 0.02)
 }
 
 fn to_segment(p: Point, s: &Segment) -> f64 {
@@ -295,7 +329,7 @@ fn same_hole(a: Option<Hole>, a_turn: f64, b: Option<Hole>, b_turn: f64) -> bool
 }
 
 impl Trip {
-    fn is_lost(&self, path: &str) -> bool {
+    pub fn is_lost(&self, path: &str) -> bool {
         self.lost.contains(path)
     }
 
@@ -361,6 +395,21 @@ impl Trip {
             (Target::Circuit, Some(Side::Bottom)) => Some("bottom".into()),
             (Target::Circuit, None) => None,
         }
+    }
+
+    /// What the target calls a source copper layer that holds a filled region. Circuit JSON
+    /// names up to eight inner layers, in the order of the stack.
+    pub fn region_layer(&self, layer: usize) -> Option<String> {
+        if self.target == Target::Kicad || self.source.layers[layer].side.is_some() {
+            return self.target_layer(layer);
+        }
+        let stack = self.stack();
+        let side = |i: Option<&usize>| i.and_then(|i| self.source.layers[*i].side);
+        let rank = stack.iter().position(|i| *i == layer)?;
+        (stack.len() <= 10
+            && side(stack.first()) == Some(Side::Top)
+            && side(stack.last()) == Some(Side::Bottom))
+        .then(|| format!("inner{rank}"))
     }
 
     fn on_layer(&self, layer: usize, back: usize) -> bool {
@@ -759,7 +808,7 @@ impl Trip {
             layer,
             contour,
             holes,
-            ..
+            net,
         } = item
         else {
             return;
@@ -769,27 +818,74 @@ impl Trip {
             self.kicad_region(&path, *layer, contour, holes, left);
             return;
         }
-        let found = take(left, |b| {
-            matches!(b, CopperItem::Region { layer: l, contour: c, holes: h, .. }
-                if self.on_layer(*layer, *l)
-                    && holes.is_empty()
-                    && h.is_empty()
-                    && same_contour(contour, c))
-        });
-        let straight = contour
-            .segments
+        // Holes that touch come back as one, and copper they cut off as a region of its own.
+        let parts = self.region_parts(*layer, contour, holes, left);
+        let name = self.region_layer(*layer);
+        self.settle(!parts.is_empty(), name.is_some(), &path, item);
+        if parts.is_empty() {
+            return;
+        }
+        let label = &self.label;
+        let written: Vec<&Contour> = parts
             .iter()
-            .all(|s| matches!(s, Segment::Line { .. }));
-        let in_envelope = self.target_layer(*layer).is_some()
-            && holes.is_empty()
-            && straight
-            && contour.segments.len() >= 3;
-        self.settle(found, in_envelope, &path, item);
-        assert!(
-            !found || self.is_lost(&format!("{path}/net")),
-            "{}: {path}/net",
-            self.label
+            .flat_map(|(c, h, _)| std::iter::once(c).chain(h))
+            .collect();
+        for (k, part) in std::iter::once(contour).chain(holes).enumerate() {
+            for p in samples(part) {
+                // A point that another hole cuts away borders no copper.
+                let cut = holes
+                    .iter()
+                    .enumerate()
+                    .any(|(j, h)| j + 1 != k && within(p, h));
+                let outside = k > 0 && !within(p, contour);
+                assert!(
+                    on_edge(p, written.iter().copied()) || cut || outside,
+                    "{label}: {path} has no edge at {p:?}"
+                );
+            }
+        }
+        for (_, _, n) in &parts {
+            assert_eq!(n, net, "{label}: {path}");
+        }
+        assert_eq!(
+            self.is_lost(&format!("{path}/net")),
+            net.is_none(),
+            "{label}: {path}/net"
         );
+    }
+
+    /// Takes the regions that came back on this layer with every edge on an edge of the source.
+    fn region_parts(
+        &self,
+        layer: usize,
+        contour: &Contour,
+        holes: &[Contour],
+        left: &mut Vec<CopperItem>,
+    ) -> Vec<(Contour, Vec<Contour>, Option<String>)> {
+        let name = self.region_layer(layer);
+        let mut parts = Vec::new();
+        left.retain(|b| {
+            let CopperItem::Region {
+                layer: l,
+                contour: c,
+                holes: h,
+                net,
+            } = b
+            else {
+                return true;
+            };
+            let ours = name.as_ref() == Some(&self.back.layers[*l].name)
+                && std::iter::once(c).chain(h).all(|part| {
+                    samples(part)
+                        .into_iter()
+                        .all(|p| on_edge(p, std::iter::once(contour).chain(holes)))
+                });
+            if ours {
+                parts.push((c.clone(), h.clone(), net.clone()));
+            }
+            !ours
+        });
+        parts
     }
 
     /// A region is one filled KiCad shape. Straight holes join its edge through zero-width
@@ -837,6 +933,9 @@ impl Trip {
             assert!(found, "{}: {path} did not come back", self.label);
             return;
         }
+        // Copper that the holes cut off has no hole of its own, so it is written.
+        let parts = self.region_parts(layer, contour, holes, left);
+        assert!(parts.iter().all(|(_, h, _)| h.is_empty()));
         // A layer without a KiCad name loses the region; curved holes lose its one shape.
         let lost = if written {
             format!("{path}/regions/0")
