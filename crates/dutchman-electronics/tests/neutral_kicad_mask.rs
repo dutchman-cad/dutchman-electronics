@@ -1,0 +1,233 @@
+//! Solder mask settings from Altium boards to a KiCad file and back: tenting and margins against
+//! the numbers in the boards' README.txt, within 0.001 mm.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
+#![cfg(all(feature = "altium", feature = "kicad"))]
+use board_model::{Board, CopperItem, InputFormat};
+use dutchman_board_core::{Budget, Note};
+use kicad_pcb::sexpr::{parse, Node};
+use std::path::Path;
+
+/// One board as it was written to KiCad.
+struct Written {
+    tree: Node,
+    back: Board,
+    /// The notes of the conversion and of the writer.
+    notes: Vec<Note>,
+}
+
+fn source(name: &str) -> board_model::ReadOutcome {
+    let boards = Path::new(env!("CARGO_MANIFEST_DIR")).join("../altium-pcbdoc/tests/boards");
+    altium_pcbdoc::Altium
+        .read(&std::fs::read(boards.join(name)).unwrap())
+        .unwrap()
+}
+
+fn write(source: &board_model::ReadOutcome) -> Written {
+    let doc = board_neutral::convert(&source.board, &source.notes).unwrap();
+    let written = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
+    let mut notes = doc.notes;
+    notes.extend(written.notes);
+    Written {
+        tree: parse(std::str::from_utf8(&written.bytes).unwrap()).unwrap(),
+        back: kicad_pcb::read_with(&written.bytes, &Default::default())
+            .unwrap()
+            .board,
+        notes,
+    }
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 0.001
+}
+
+impl Written {
+    fn lost(&self, end: &str) -> usize {
+        self.notes
+            .iter()
+            .filter(|n| n.code == "target.feature_dropped")
+            .filter(|n| n.field_paths.iter().any(|p| p.ends_with(end)))
+            .count()
+    }
+
+    /// The mask layers a pad names in the file, and the margin our reader takes from it.
+    fn pad(&self, number: &str) -> (Vec<String>, Option<f64>) {
+        let token = self
+            .tree
+            .children("footprint")
+            .flat_map(|f| f.children("pad"))
+            .find(|p| p.str_at(0) == Some(number))
+            .unwrap();
+        let layers = token.child("layers").unwrap().args().iter();
+        let masks = layers
+            .filter_map(Node::text)
+            .filter(|l| l.ends_with(".Mask"))
+            .map(str::to_string)
+            .collect();
+        let margin = self
+            .back
+            .copper
+            .iter()
+            .find_map(|c| match c {
+                CopperItem::Pad {
+                    number: Some(n),
+                    mask_expansion,
+                    ..
+                } if n == number => Some(*mask_expansion),
+                _ => None,
+            })
+            .unwrap();
+        // One KiCad value serves both sides.
+        assert_eq!(margin[0], margin[1], "{number}");
+        (masks, margin[0])
+    }
+}
+
+fn same(a: Option<f64>, b: Option<f64>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => near(a, b),
+        (a, b) => a.is_none() && b.is_none(),
+    }
+}
+
+#[test]
+fn the_board_expansion_comes_back_on_each_pad() {
+    for (name, expansion) in [
+        ("mask-expansion-0.PcbDoc", 0.0),
+        ("mask-expansion-0-05.PcbDoc", 0.05),
+        ("mask-expansion-0-15.PcbDoc", 0.15),
+        ("mask-expansion-0-2.PcbDoc", 0.2),
+    ] {
+        let written = write(&source(name));
+        for number in ["1", "2"] {
+            let (masks, margin) = written.pad(number);
+            assert_eq!(masks, ["F.Mask"], "{name} pad {number}");
+            assert!(
+                same(margin, Some(expansion)),
+                "{name} pad {number}: {margin:?}"
+            );
+        }
+        assert_eq!(written.lost("/mask/top"), 0, "{name}");
+        // The reader model has no paste margin, so each pad still says that its paste is unknown.
+        assert_eq!(written.lost("/paste"), 2, "{name}");
+    }
+}
+
+#[test]
+fn pad_overrides_come_back_or_are_named() {
+    let written = write(&source("pad-mask-overrides.PcbDoc"));
+    // README.txt, "Pad mask overrides". P5 has 0.2 on top and 0.05 on the bottom, and KiCad holds
+    // one value for both.
+    for (number, wanted, expansion) in [
+        ("P1", vec!["F.Mask"], Some(0.1)),
+        ("P2", vec!["F.Mask"], Some(0.0)),
+        ("P3", vec!["F.Mask"], Some(0.2)),
+        ("P4", vec![], None),
+        ("P5", vec!["*.Mask"], None),
+        ("P6", vec!["F.Mask"], Some(0.1)),
+        ("P7", vec!["F.Mask"], Some(0.1)),
+        ("P8", vec!["*.Mask"], Some(-0.4)),
+    ] {
+        let (masks, margin) = written.pad(number);
+        assert_eq!(masks, wanted, "{number}");
+        assert!(same(margin, expansion), "{number}: {margin:?}");
+    }
+    // P5 loses both values, and tented P4 and P6 each lose the value under the mask.
+    assert_eq!(written.lost("/padstack/margins/mask-Top/absolute"), 1);
+    assert_eq!(written.lost("/padstack/margins/mask-Bottom/absolute"), 1);
+    assert_eq!(written.lost("/padstack/margins/mask-Top"), 1);
+    assert_eq!(written.lost("/padstack/margins/mask-Bottom"), 1);
+}
+
+/// A via as it came back: x, diameter, drill, and tenting.
+type Via = (f64, f64, f64, [Option<bool>; 2]);
+
+/// The vias of a board, from left to right. The Altium vias have no net, and no KiCad 10 board of
+/// ours shows such a via, so the writer leaves them out. Here each gets a net first.
+fn vias(name: &str) -> (Written, Vec<Via>) {
+    let mut source = source(name);
+    let bare = write(&source);
+    assert!(!bare
+        .back
+        .copper
+        .iter()
+        .any(|c| matches!(c, CopperItem::Via { .. })));
+    for (i, item) in source.board.copper.iter_mut().enumerate() {
+        if let CopperItem::Via { net, .. } = item {
+            assert_eq!(bare.lost(&format!("/vias/copper-{i}")), 1);
+            assert!(net.is_none());
+            *net = Some("GND".into());
+        }
+    }
+    let written = write(&source);
+    let mut found: Vec<_> = written
+        .back
+        .copper
+        .iter()
+        .filter_map(|c| match c {
+            CopperItem::Via {
+                at,
+                diameter,
+                drill,
+                tented,
+                ..
+            } => {
+                assert!(near(at.y, 15.0));
+                Some((at.x, *diameter, *drill, *tented))
+            }
+            _ => None,
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    (written, found)
+}
+
+fn check(name: &str, found: &[Via], wanted: &[(f64, f64, f64, [bool; 2])]) {
+    assert_eq!(found.len(), wanted.len(), "{name}");
+    for (got, want) in found.iter().zip(wanted) {
+        assert!(
+            near(got.0, want.0) && near(got.1, want.1) && near(got.2, want.2),
+            "{name}: {got:?} is not {want:?}"
+        );
+        assert_eq!(got.3, want.3.map(Some), "{name} at {}", want.0);
+    }
+}
+
+#[test]
+fn via_tenting_comes_back_on_each_side() {
+    let (written, found) = vias("vias-tenting.PcbDoc");
+    check(
+        "vias-tenting",
+        &found,
+        &[
+            (8.0, 0.6, 0.3, [false, false]),
+            (16.0, 0.6, 0.3, [true, false]),
+            (24.0, 0.6, 0.3, [false, true]),
+            (32.0, 0.6, 0.3, [true, true]),
+            (40.0, 0.6, 0.3, [false, false]),
+        ],
+    );
+    // The expansions stay behind: one note for each side of the five vias.
+    assert_eq!(written.lost("/padstack/margins/mask-Top"), 5);
+    assert_eq!(written.lost("/padstack/margins/mask-Bottom"), 5);
+
+    let (written, found) = vias("vias-tented-rule.PcbDoc");
+    let both = [true, true];
+    check(
+        "vias-tented-rule",
+        &found,
+        &[
+            (8.0, 0.4, 0.2, both),
+            (16.0, 0.6, 0.3, both),
+            (24.0, 0.8, 0.4, both),
+            (32.0, 1.0, 0.5, both),
+            (41.0, 1.5, 0.8, both),
+        ],
+    );
+    assert_eq!(written.lost("/padstack/margins/mask-Top"), 0);
+}

@@ -5,6 +5,7 @@ use serde_json::Value;
 
 mod annotations;
 mod copper_areas;
+mod mask_settings;
 mod pad_shapes;
 
 /// A staged artifact and the additional encode losses.
@@ -376,8 +377,9 @@ fn vias(
             dropped(notes, &field);
             continue;
         };
+        let tenting = mask_settings::via_tenting(board, via, notes, &field);
         output.push_str(&format!(
-            "(via {token}(at {}) (size {size}) (drill {drill}) (layers \"{start}\" \"{end}\") (net {}))\n",
+            "(via {token}(at {}) (size {size}) (drill {drill}) (layers \"{start}\" \"{end}\"){tenting} (net {}))\n",
             point(via.position),
             quoted(net)
         ));

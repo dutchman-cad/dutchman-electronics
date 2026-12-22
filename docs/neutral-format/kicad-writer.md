@@ -246,6 +246,27 @@ write the pads of `k10-padstack`, `k10-oval-drills`, and part of `k10-pad-shapes
 their README numbers and compare them with the files KiCad saved. The mask drawings on the
 board itself are written with the [text and graphics](#text-and-graphics).
 
+### Mask settings of vias
+
+| Neutral value | Written form | Board that shows it |
+|---|---|---|
+| Tenting known on both sides of a through via | `tenting` with `front` and `back`, each `yes` or `no`, after `layers` | `k10-via-tenting-spans` |
+| The same on a blind via | The same token | `k10-via-fill` |
+
+Everything else gets a note at its own path in the padstack: a mask margin, since none of our boards
+shows one on a via; tenting known on one side only; and tenting of buried vias and microvias.
+Without the token KiCad applies the board's own default.
+
+The Altium boards `vias-tenting` and `vias-tented-rule` have vias without a net. None of our
+KiCad 10 boards has such a via, so the writer leaves them out with a note, and the round-trip test
+gives them a net before it compares position, size, and tenting.
+
+### Mask on the side without copper
+
+A surface pad has a mask opening on its own side only. If the pad itself says something
+different about the other side, a note names that setting. An equal value, or one that comes from
+the board, is not a loss.
+
 ## Text and graphics
 
 We write the board's own text and graphics, and those of each footprint occurrence.
