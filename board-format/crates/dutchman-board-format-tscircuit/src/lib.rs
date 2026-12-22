@@ -155,6 +155,23 @@ fn contour_points(
     }
     Ok((points.len() >= 3).then_some(points))
 }
+/// The corners of a polygon pad: a polygon, or one custom contour of straight edges.
+fn corners(shape: &Shape) -> Option<Vec<Point>> {
+    match shape {
+        Shape::Polygon { points } => Some(points.clone()),
+        Shape::Custom { operations } => match operations.as_slice() {
+            [only]
+                if only.op == ShapeOp::Union
+                    && only.region.holes.is_empty()
+                    && only.region.fill_rule.is_none() =>
+            {
+                polygon(&only.region.outer)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
 fn drill(ds: &[Drill]) -> Option<&Drill> {
     let d = ds.first()?;
     (ds.len() == 1
@@ -238,6 +255,16 @@ fn pads(
         }
         let angle = place.rotation + sign * p.rotation;
         let pos = transform(p.position, place);
+        let on_board = |pt: &Point| {
+            let (sn, cs) = p.rotation.to_radians().sin_cos();
+            transform(
+                Point::new(
+                    p.position.x + pt.x * cs - pt.y * sn,
+                    p.position.y + pt.x * sn + pt.y * cs,
+                ),
+                place,
+            )
+        };
         let mut e = if !p.drills.is_empty() {
             if ls.iter().any(|(_, other)| other != s) {
                 loss(notes, &path);
@@ -261,8 +288,37 @@ fn pads(
                         length,
                         rotation,
                     },
-                ) if *rotation == 0.0 => {
-                    json!({"type":"pcb_plated_hole","shape":"pill","outer_width":width,"outer_height":height,"hole_width":length,"hole_height":hw,"ccw_rotation":angle})
+                ) if areas::odd_quarter(*rotation).is_some() => {
+                    // The slot has no turn of its own here, only a width and a height.
+                    let (w, h) = if areas::odd_quarter(*rotation) == Some(true) {
+                        (hw, length)
+                    } else {
+                        (length, hw)
+                    };
+                    json!({"type":"pcb_plated_hole","shape":"pill","outer_width":width,"outer_height":height,"hole_width":w,"hole_height":h,"ccw_rotation":angle})
+                }
+                (
+                    Shape::Rectangle { width, height },
+                    DrillProfile::Slot {
+                        width: hw,
+                        length,
+                        rotation,
+                    },
+                ) => {
+                    json!({"type":"pcb_plated_hole","shape":"rotated_pill_hole_with_rect_pad","hole_shape":"rotated_pill","pad_shape":"rect","rect_pad_width":width,"rect_pad_height":height,"rect_ccw_rotation":angle,"hole_width":length,"hole_height":hw,"hole_ccw_rotation":angle + sign * rotation,"hole_offset_x":0,"hole_offset_y":0})
+                }
+                (shape, DrillProfile::Round { diameter }) => {
+                    let Some(points) = corners(shape) else {
+                        loss(notes, &path);
+                        continue;
+                    };
+                    // The outline is given from the pad's own position, along the board's axes.
+                    let outline: Vec<_> = points
+                        .iter()
+                        .map(on_board)
+                        .map(|c| Point::new(c.x - pos.x, c.y - pos.y))
+                        .collect();
+                    json!({"type":"pcb_plated_hole","shape":"hole_with_polygon_pad","hole_shape":"circle","hole_diameter":diameter,"pad_outline":outline,"hole_offset_x":0,"hole_offset_y":0,"ccw_rotation":0})
                 }
                 _ => {
                     loss(notes, &path);
@@ -294,25 +350,16 @@ fn pads(
                         .or_else(|| corner_radius_ratio.map(|r| r * width.min(*height)));
                     json!({"type":"pcb_smtpad","shape":"rotated_rect","width":width,"height":height,"ccw_rotation":angle,"corner_radius":radius})
                 }
-                Shape::Polygon { points } => {
-                    let (sn, cs) = p.rotation.to_radians().sin_cos();
-                    let points: Vec<_> = points
-                        .iter()
-                        .map(|pt| {
-                            transform(
-                                Point::new(
-                                    p.position.x + pt.x * cs - pt.y * sn,
-                                    p.position.y + pt.x * sn + pt.y * cs,
-                                ),
-                                place,
-                            )
-                        })
-                        .collect();
-                    json!({"type":"pcb_smtpad","shape":"polygon","points":points})
+                Shape::Oval { width, height } => {
+                    json!({"type":"pcb_smtpad","shape":"rotated_pill","width":width,"height":height,"radius":width.min(*height)/2.0,"ccw_rotation":angle})
                 }
-                _ => {
-                    loss(notes, &path);
-                    continue;
+                other => {
+                    let Some(points) = corners(other) else {
+                        loss(notes, &path);
+                        continue;
+                    };
+                    let points: Vec<_> = points.iter().map(on_board).collect();
+                    json!({"type":"pcb_smtpad","shape":"polygon","points":points})
                 }
             }
         };
@@ -329,8 +376,8 @@ fn pads(
             if let Some(number) = &p.number {
                 m.insert("port_hints".into(), json!([number]));
             }
-            // Polygon coordinates are absolute; the schema has no center fields.
-            if !matches!(s, Shape::Polygon { .. }) {
+            // A polygon surface pad has absolute coordinates; the schema has no center fields.
+            if !p.drills.is_empty() || corners(s).is_none() {
                 m.insert("x".into(), json!(pos.x));
                 m.insert("y".into(), json!(pos.y));
             }
@@ -719,13 +766,10 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                         }
                     };
                     let width = g.stroke.as_ref().map_or(0.0, |s| s.width);
-                    if let Some(CurveUse {
-                        curve: Curve::Circle { center, radius },
-                        interval: None,
-                        ..
-                    }) = segments.first().filter(|_| segments.len() == 1)
-                    {
+                    if let Some((center, radius)) = full_circle(segments) {
                         out.push(json!({"type":"pcb_silkscreen_circle","pcb_silkscreen_circle_id":path,"pcb_component_id":"","layer":l,"center":center,"radius":radius,"stroke_width":width,"is_filled":g.filled.unwrap_or(false)}));
+                        loss(&mut notes, &path);
+                        continue;
                     } else if let Some(points) = polygon(segments).filter(|p| {
                         p.len() == 4 && matches!(g.geometry, GraphicGeometry::Area { .. })
                     }) {
@@ -761,6 +805,13 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                         if matches!(s.curve, Curve::Line { .. }) {
                             if let Some((a, b)) = s.endpoints() {
                                 out.push(json!({"type":"pcb_silkscreen_line","pcb_silkscreen_line_id":format!("{path}/{i}"),"pcb_component_id":"","layer":l,"stroke_width":stroke.width,"x1":a.x,"y1":a.y,"x2":b.x,"y2":b.y}));
+                            }
+                        } else if let Curve::Arc { radius, sweep, .. } = s.curve {
+                            match arc_points(s, radius, sweep, &path, &mut notes, &mut work) {
+                                Ok(route) => out.push(json!({"type":"pcb_silkscreen_path","pcb_silkscreen_path_id":format!("{path}/{i}"),"pcb_component_id":"","layer":l,"route":route,"stroke_width":stroke.width})),
+                                // Too many chords for one drawing: only this arc is left out.
+                                Err(e) if e.kind == RefusalKind::Unsupported => {}
+                                Err(e) => return Err(e),
                             }
                         }
                     }

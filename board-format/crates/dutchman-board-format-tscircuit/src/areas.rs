@@ -384,7 +384,7 @@ pub(super) fn pours(
 }
 
 /// Whether an angle is an odd number of quarter turns; `None` when it is no quarter turn.
-fn odd_quarter(angle: f64) -> Option<bool> {
+pub(super) fn odd_quarter(angle: f64) -> Option<bool> {
     let quarters = (angle / 90.0).round();
     ((angle - quarters * 90.0).abs() <= SAME_POINT).then_some(quarters.rem_euclid(2.0) == 1.0)
 }

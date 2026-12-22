@@ -9,15 +9,35 @@
     clippy::unreachable
 )]
 #![cfg(all(feature = "altium", feature = "kicad", feature = "tscircuit"))]
-use board_model::{Board, CopperItem, Hole, PadShape, Point, Segment, Side};
+use board_model::{Board, CopperItem, Hole, InputFormat, PadShape, Point, Segment, Side};
+use std::path::{Path, PathBuf};
 
 #[path = "support/neutral_round_trip.rs"]
 mod neutral_round_trip;
-use neutral_round_trip::{
-    area_and_edge, boards, close, named, near, same_angle, trip, Target, Trip,
-};
+use neutral_round_trip::{area_and_edge, close, files, near, same_angle, Target, Trip};
 
 const BOTH: [Target; 2] = [Target::Kicad, Target::Circuit];
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../altium-pcbdoc/tests/boards")
+}
+
+/// Every committed Altium test board, by path.
+fn boards() -> Vec<PathBuf> {
+    files(&root(), ".PcbDoc")
+}
+
+fn named(name: &str, target: Target) -> Trip {
+    trip(&root().join(name), target)
+}
+
+fn trip(path: &Path, target: Target) -> Trip {
+    let label = path.display().to_string();
+    let read = altium_pcbdoc::Altium
+        .read(&std::fs::read(path).unwrap())
+        .unwrap_or_else(|e| panic!("{label}: read: {e}"));
+    neutral_round_trip::trip(&label, read, target)
+}
 
 fn at(x: f64, y: f64) -> Point {
     Point { x, y }

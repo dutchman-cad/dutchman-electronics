@@ -1,5 +1,5 @@
-//! Compares an Altium board with the same board after the neutral document, a writer, and that
-//! writer's reader. Every source object must come back within 0.001 mm, or a loss note must
+//! Compares a board as its reader gives it with the same board after the neutral document, a
+//! writer, and that writer's reader. Every source object must come back within 0.001 mm, or a loss note must
 //! name it; an object inside the writer's documented envelope must come back.
 #![allow(
     clippy::unwrap_used,
@@ -10,7 +10,7 @@
 )]
 use board_model::{
     Board, Contour, CopperItem, Graphic, Hole, InputFormat, Layer, LayerKind, PadShape, Placement,
-    Point, Segment, Side,
+    Point, ReadOutcome, Segment, Side,
 };
 use dutchman_board_core::Budget;
 use dutchman_board_model as n;
@@ -28,7 +28,7 @@ pub enum Target {
 
 /// One board before and after its trip through one target format.
 pub struct Trip {
-    label: String,
+    pub label: String,
     target: Target,
     pub source: Board,
     pub back: Board,
@@ -43,34 +43,24 @@ pub struct Trip {
     regions: BTreeMap<String, Vec<(Contour, Vec<Contour>)>>,
 }
 
-/// Every committed Altium test board, by path.
-pub fn boards() -> Vec<PathBuf> {
-    fn visit(dir: &Path, found: &mut Vec<PathBuf>) {
-        for entry in std::fs::read_dir(dir).unwrap() {
+/// Every file under a folder whose name ends in `ending`, in any case, by path.
+pub fn files(root: &Path, ending: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
             let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_lowercase();
             if path.is_dir() {
-                visit(&path, found);
-            } else if path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("PcbDoc"))
-            {
+                folders.push(path);
+            } else if name.ends_with(&ending.to_lowercase()) {
                 found.push(path);
             }
         }
     }
-    let mut found = Vec::new();
-    visit(&root(), &mut found);
     found.sort();
-    assert!(!found.is_empty());
+    assert!(!found.is_empty(), "{}: no {ending}", root.display());
     found
-}
-
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../altium-pcbdoc/tests/boards")
-}
-
-pub fn named(name: &str, target: Target) -> Trip {
-    trip(&root().join(name), target)
 }
 
 /// A neutral contour of lines and circular arcs as the reader model has it.
@@ -114,12 +104,9 @@ fn drawn(path: &n::Path) -> Contour {
     }
 }
 
-/// Reads, converts, writes, and reads back one board. No step may fail.
-pub fn trip(path: &Path, target: Target) -> Trip {
-    let label = format!("{} to {target:?}", path.display());
-    let read = altium_pcbdoc::Altium
-        .read(&std::fs::read(path).unwrap())
-        .unwrap_or_else(|e| panic!("{label}: read: {e}"));
+/// Converts, writes, and reads back one board that was read. No step may fail.
+pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
+    let label = format!("{name} to {target:?}");
     let doc = board_neutral::convert(&read.board, &read.notes)
         .unwrap_or_else(|e| panic!("{label}: convert: {e}"));
     let budget = Budget::default();
@@ -292,7 +279,7 @@ fn within(p: Point, c: &Contour) -> bool {
     crossings % 2 == 1 || c.segments.iter().any(|s| to_segment(p, s) <= 0.02)
 }
 
-fn to_segment(p: Point, s: &Segment) -> f64 {
+pub fn to_segment(p: Point, s: &Segment) -> f64 {
     match s {
         Segment::Line { from, to } => {
             let (dx, dy) = (to.x - from.x, to.y - from.y);
@@ -832,9 +819,11 @@ impl Trip {
         }
     }
 
-    /// A drawn pad: KiCad holds it as a custom pad when each layer has the same contours.
+    /// A drawn pad: KiCad holds it as a custom pad when each layer has the same contours, and
+    /// Circuit JSON as a polygon when that is one contour of straight edges.
     fn polygon_pad(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
         let CopperItem::PolygonPad {
+            number,
             net,
             inner,
             layer,
@@ -851,12 +840,13 @@ impl Trip {
         let on: &Layer = &self.source.layers[*layer];
         let all = on.side.is_none() && on.position.is_none();
         let owner = self.owner_name(i, item);
-        let found = self.target == Target::Kicad
-            && take(left, |b| {
-                matches!(b, CopperItem::PolygonPad {
-                    net: n, inner: more, layer: l, at: p, shapes: s, bottom: other, hole: h,
-                    plated: metal, owner: o, ..
-                } if n == net
+        let circuit = self.target == Target::Circuit;
+        let found = take(left, |b| {
+            matches!(b, CopperItem::PolygonPad {
+                    number: name, net: n, inner: more, layer: l, at: p, shapes: s, bottom: other,
+                    hole: h, plated: metal, owner: o, ..
+                } if (name == number || (circuit && number.is_none() && net.is_some()))
+                    && n == net
                     && more.is_empty()
                     && other.is_none()
                     && self.back.layers[*l].side == on.side
@@ -866,14 +856,18 @@ impl Trip {
                     && metal == plated
                     && o.as_deref() == Some(owner.as_str())
                     && drawn_as(shapes, s))
-            });
-        let in_envelope = self.target == Target::Kicad
-            && inner.is_empty()
+        });
+        let straight = matches!(shapes.as_slice(), [only]
+            if only.segments.iter().all(|s| matches!(s, Segment::Line { .. })));
+        let in_envelope = inner.is_empty()
             && bottom.is_none()
-            && match hole {
-                None => !all && self.on_own_side(item, on.side),
-                Some(Hole::Square { .. }) => false,
-                Some(_) => all,
+            && match (self.target, hole) {
+                (Target::Kicad, None) => !all && self.on_own_side(item, on.side),
+                (Target::Kicad, Some(Hole::Square { .. })) => false,
+                (Target::Kicad, Some(_)) => all,
+                (Target::Circuit, None) => straight && on.side.is_some(),
+                (Target::Circuit, Some(Hole::Round { .. })) => straight && all && *plated,
+                (Target::Circuit, Some(_)) => false,
             };
         self.settle(found, in_envelope, &self.pad_path(i, item), item);
     }
@@ -905,20 +899,6 @@ impl Trip {
         let uniform = !all || (inner.is_empty() && (behind.is_none() || !circuit));
         let front = plain_contour(*shape, *size_x, *size_y, *at, *rotation_deg);
         let owner = self.owner_name(i, item);
-        // The Circuit JSON reader looks an owner up by position, so pads that share one are
-        // compared without it.
-        let shares_place = self
-            .source
-            .copper
-            .iter()
-            .filter(|c| match c {
-                CopperItem::Pad { at: p, .. } | CopperItem::PolygonPad { at: p, .. } => {
-                    close(*p, *at)
-                }
-                _ => false,
-            })
-            .count()
-            > 1;
         let same_layer = |back: usize| {
             if all {
                 self.back.layers[back].side.is_none()
@@ -999,7 +979,7 @@ impl Trip {
                     && (got.0 == "round" || same_angle(*r, *rotation_deg, 180.0))
                     && same_hole(*hole, *rotation_deg, *h, *r)
                     && metal == plated
-                    && ((circuit && shares_place) || o.as_deref() == Some(owner.as_str()))
+                    && o.as_deref() == Some(owner.as_str())
             });
         let path = self.pad_path(i, item);
         let quarter = |turn: f64| turn.rem_euclid(90.0) == 0.0;
@@ -1012,12 +992,12 @@ impl Trip {
                 (Target::Kicad, true, Some(Hole::Slot { rotation_deg, .. })) => {
                     behind.is_none() || quarter(*rotation_deg)
                 }
-                (Target::Circuit, false, None) => on.side.is_some() && !oval,
+                (Target::Circuit, false, None) => on.side.is_some(),
                 (Target::Circuit, true, Some(Hole::Round { .. })) => {
                     *plated && (round || *shape == PadShape::Rectangle)
                 }
                 (Target::Circuit, true, Some(Hole::Slot { rotation_deg, .. })) => {
-                    *plated && oval && *rotation_deg == 0.0
+                    *plated && (*shape == PadShape::Rectangle || oval && quarter(*rotation_deg))
                 }
                 _ => false,
             };

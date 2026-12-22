@@ -579,6 +579,15 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
         });
     }
     for (i, g) in board.graphics.iter().enumerate() {
+        // The document has no line without a length. tscircuit's own glyphs hold some.
+        if matches!(g, b::Graphic::Line { from, to, .. } if from == to) {
+            dropped(
+                &mut doc,
+                &format!("/graphics/{i}"),
+                "A line that ends where it starts is left out.",
+            );
+            continue;
+        }
         let (layer, geometry, width, owner) = match g {
             b::Graphic::Area {
                 layer,
@@ -667,6 +676,14 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
     }
     let mut masks = mask::Masks::new(board, &mut out)?;
     for (i, item) in board.copper.iter().enumerate() {
+        if matches!(item, b::CopperItem::Track { from, to, .. } if from == to) {
+            dropped(
+                &mut doc,
+                &format!("/copper/{i}"),
+                "A track that ends where it starts is left out.",
+            );
+            continue;
+        }
         let id = format!("copper-{i}");
         let net = if let Some(name) = item.net() {
             let nid = format!("net-{}", name);

@@ -73,8 +73,8 @@ used only to account for omitted fields and to construct output elements. We
 freeze the initial example's canonical bytes in a regression fixture.
 
 We additionally write rectangular plated pads with centered round holes and
-oval plated pads with centered, unrotated local slots. Plated shapes must agree
-across represented layers. Rounded rectangular SMT pads support all four corners,
+oval plated pads with centered slots along either axis of the pad. Plated shapes must agree
+across represented layers. The [last section](#more-pad-shapes-and-curved-silkscreen) adds more. Rounded rectangular SMT pads support all four corners,
 with an explicit radius or a radius ratio; polygons become board-coordinate
 point arrays, including placement and pad rotation. Selectively rounded corners,
 nonzero padstack layer offsets, nonzero padstack layer rotations, other bore profiles, and custom
@@ -96,7 +96,7 @@ with the existing Circuit JSON reader and checks coordinates within 0.001 mm.
 | --- | --- | --- |
 | Named nets and component pad assignments | source_net, source_trace, source_port, and pcb_port; pad port links, trace source links, and via net and source links | Aliases, ties, classes, and nonconnected assignment intent |
 | Board text on top or bottom copper or silk | Editable copper or silkscreen text, nine anchors, position, size, rotation, mirror, and knockout | Fixed target font, pen width, bold, italic, spacing, wrapping, expressions, ownership, and visibility |
-| Silk graphics | Straight path runs, axis-aligned rectangular areas, and complete circles | Other curves, area holes, styling, ownership, and process intent |
+| Silk graphics | Straight path runs, axis-aligned rectangular areas, complete circles, and circular arcs as chords | Other curves, area holes, styling, ownership, and process intent |
 
 We preserve a single straight silk segment as a line for compatibility. Longer
 straight paths become individual path runs so disconnected segments never gain
@@ -213,3 +213,25 @@ until none does. A known number is always used. A pad without a net gets no port
 
 Tests write `examples/valid/four-layer-vias.json` and read it back with our reader, comparing
 position, diameters, span, and net within 0.001 mm.
+
+## More pad shapes and curved silkscreen
+
+The fields come from the vendored `src/pcb/pcb_smtpad.ts`, `src/pcb/pcb_plated_hole.ts`,
+`src/pcb/pcb_silkscreen_circle.ts`, and `src/pcb/pcb_silkscreen_path.ts`. Our feature-sweep export
+has each of these pad shapes.
+
+| Neutral content | Circuit JSON output |
+|---|---|
+| Oval surface pad | `rotated_pill`, with half the shorter side as its radius |
+| Surface pad of one contour with straight edges | `polygon`, in board coordinates |
+| Oval plated pad with a slot along or across it | `pill`. A slot across the pad exchanges the width and height of the hole |
+| Rectangular plated pad with a slot at any angle | `rotated_pill_hole_with_rect_pad`, with one angle for the pad and one for the hole |
+| Plated pad of one contour with straight edges and a round hole | `hole_with_polygon_pad`. The outline is given from the hole, so its offset is zero |
+| Silkscreen circle, also when it is drawn as arcs that go round once | `pcb_silkscreen_circle` |
+| Other silkscreen arcs | `pcb_silkscreen_path` with chords, sagitta at most 0.0001 mm, and a `geometry.approximated` note |
+
+An oval pad with a slot at another angle, a contour with arcs, and a pad of several contours stay
+outside the envelope, each with a note at the pad.
+
+Our reader finds the part of a pad through the `pcb_component_id` of the pad itself. A polygon surface
+pad has no position to look it up by, and two pads may share one.

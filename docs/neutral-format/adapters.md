@@ -143,8 +143,8 @@ the boards' README.txt are also checked directly on the final read.
 | Thickness | Kept | Kept |
 | Tracks and track arcs | Kept on outer copper, and on inner copper of a stack with an even number of copper layers up to 32, with or without a net | Kept on outer copper, and on up to eight inner layers, with or without a net; arcs become chords |
 | Vias | Through, blind, and buried vias, with or without a net, on a stack with an even number of copper layers up to 32 | Through, blind, and buried vias, with or without a net |
-| Surface pads | Round, oval, rectangular, and rounded rectangular pads on the part's own face | Round, rectangular, and rounded rectangular pads |
-| Through-hole pads | One shape on all copper, with a round hole or a slot along either pad axis, plated or not | Plated only: round or rectangular with a round hole, and oval with a slot along the pad |
+| Surface pads | Round, oval, rectangular, and rounded rectangular pads on the part's own face | Round, oval, rectangular, and rounded rectangular pads, and polygon pads of one contour with straight edges |
+| Through-hole pads | One shape on all copper, with a round hole or a slot along either pad axis, plated or not | Plated only: round, rectangular, or one polygon with straight edges around a round hole; rectangular with a slot at any angle; and oval with a slot along either pad axis |
 | Pad numbers | Kept | Kept as the pad's port hint, and as the name of its port when it has a net |
 | Solder mask settings | Pads: the tented side, and one margin for both sides. Vias: tenting on both sides, without a margin | Left out |
 | Net names | Kept, including the nets of pads | Kept, including the nets of pads |
@@ -154,7 +154,7 @@ the boards' README.txt are also checked directly on the final read.
 
 Everything else in these rows is left out with a `target.feature_dropped` note at the
 object's path, such as `/boards/board/routes/copper-3`. That covers square holes, polygon
-pads, and pads whose shape differs between layers. In KiCad, graphics, mask openings, and
+pads outside the rows above, and pads whose shape differs between layers. In KiCad, graphics, mask openings, and
 texts are written on the layer of the same kind and side; one without such a layer gets a note. In Circuit JSON each carries a note.
 
 We do not make up a pad number that a source does not give. Such a KiCad pad gets an empty
@@ -162,3 +162,37 @@ name and keeps its net. Such a Circuit JSON pad on a net gets a port with a gene
 as `unnumbered-pad-3`, that keeps the net. The conversion notes it at the pad's `number`. Every
 pad on our Altium test boards has one. A pad without a component is carried by a generated
 component named `loose-pad-` and its index, with a note at the pad's `owner`.
+
+## Circuit JSON end to end
+
+We do the same with every Circuit JSON test board of ours, and with both boards of the panel
+(`crates/dutchman-electronics/tests/tscircuit_neutral_round_trip.rs`). The checks are those of the
+Altium boards, with one more: every silkscreen stroke and filled area must come back within
+0.001 mm, whatever the notes say, and no other ink may appear.
+
+| Circuit JSON content | In KiCad | In Circuit JSON |
+|---|---|---|
+| Outline and thickness | Kept | Kept |
+| Cutouts | Kept, as lines and arcs | Kept. Round ones stay exact; other arcs become chords within 0.0001 mm, with a `geometry.approximated` note |
+| Unplated holes | The opening is kept, as a cutout in the board edge. That it was drilled is not | The same: a cutout, no longer a `pcb_hole` |
+| Traces | Kept, with layer, width, and net | Kept, with layer, width, and net. A trace that changes sides becomes one trace for each straight piece |
+| Vias | Kept | Kept |
+| Surface pads | Rectangles, turned rectangles, pills, turned pills, and polygons | The same |
+| Plated holes | Round, pill, and rectangular pads at any angle, with round holes or slots. Also a polygon pad with a hole off its middle. An `oval` is read as a pill | The same. An `oval` is written as a pill |
+| Pad numbers | Kept. A pad without one gets an empty name, with a note | Kept. A pad without one stays without one, with a note |
+| Net names | Kept. A connection without a named net uses the name the file shows for it, such as `.R1 > .pin2 to .R2 > .pin1` | The same |
+| Components | Designator, place, turn, side, footprint name, and fitted state. The kind of part, such as `simple_resistor`, becomes a hidden field | Designator, place, turn, side, and fitted state. Every part is written as `simple_chip`, with a note for its own kind |
+| Pads without a component | Each is carried by a generated component named `loose-pad-` and its index, with a note | The same |
+| Copper pours | Filled shapes with their net, inner layers included. Our KiCad reader does not read that net back | Kept with their net |
+| Silkscreen lines, rectangles, and circles | Kept | Kept. Rounded corners become chords within 0.0001 mm, with a note |
+| Silkscreen text | Kept as the pen strokes we draw for it, no longer editable | The same |
+| 3D models | Left out, with a note | Left out, with a note |
+
+Our reader leaves out solder paste, fabrication notes, and courtyards, and counts them in its own
+notes, which stay on the converted document. The board that holds the panel is left out as well: each
+board of a panel is converted on its own and keeps its place.
+
+A stroke or a trace that ends where it starts has no length, so it is left out with a note.
+tscircuit's glyphs for `<` and `>` hold such strokes.
+
+A trace, a pad, or a filled area that the source ties to no net gets a note at its `net`.
