@@ -150,7 +150,7 @@ fn any_two_edges_cross(points: &[Point]) -> bool {
 fn crossing_polygons_are_found_as_by_testing_every_pair() {
     let mut numbers = Numbers(4);
     let mut crossing = 0;
-    for i in 0..300 {
+    for i in 0..600 {
         let mut points = star(24, 45.0);
         // Moving a few corners makes some of the stars cross themselves.
         for _ in 0..i % 4 {
@@ -161,7 +161,7 @@ fn crossing_polygons_are_found_as_by_testing_every_pair() {
         assert_eq!(polygon_self_intersects(&points), expected, "{points:?}");
         crossing += usize::from(expected);
     }
-    assert!((30..270).contains(&crossing), "{crossing}");
+    assert!((30..570).contains(&crossing), "{crossing}");
 }
 
 fn line(a: [f64; 2], b: [f64; 2]) -> Value {

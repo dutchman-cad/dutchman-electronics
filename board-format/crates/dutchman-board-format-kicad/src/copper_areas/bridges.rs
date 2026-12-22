@@ -403,7 +403,9 @@ mod tests {
             .iter()
             .try_fold(ring.to_vec(), |ring, hole| joined_simply(&ring, hole));
         let mut meter = WorkMeter::new(&Budget::default());
-        let found = join(ring, &holes, &mut meter).unwrap();
+        let found = join(ring, &holes, &mut meter);
+        assert!(found.is_ok(), "the work limit is far away");
+        let found = found.ok().flatten();
         assert_eq!(found, expected);
         found
     }
@@ -428,7 +430,7 @@ mod tests {
             (|x, y| rectangle(x, y, 1.0, 1.0)) as fn(f64, f64) -> Vec<Corner>,
             |x, y| circle(x, y, 0.5),
         ] {
-            let ring = compare(&outer(), grid(shape)).unwrap();
+            let ring = compare(&outer(), grid(shape)).unwrap_or_default();
             assert!(ring.len() > 225 * 4);
         }
     }
@@ -454,7 +456,7 @@ mod tests {
                     }
                 })
                 .collect();
-            compare(&outer(), holes).unwrap();
+            assert!(compare(&outer(), holes).is_some());
         }
     }
 
@@ -477,7 +479,7 @@ mod tests {
             circle(20.0, 20.0, 1.0),
             circle(24.0, 20.0, 1.0),
         ];
-        compare(&ring, holes).unwrap();
+        assert!(compare(&ring, holes).is_some());
     }
 
     #[test]
