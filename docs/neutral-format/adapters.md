@@ -362,7 +362,7 @@ the boards' README.txt are also checked directly on the final read.
 |---|---|---|
 | Outline and cutouts | Lines and arcs | Lines; arcs become chords within 0.0001 mm, with a `geometry.approximated` note. Round cutouts stay exact |
 | Thickness | Kept | Kept |
-| Sheets of the stack | Order and thickness of copper, dielectric, and solder mask. Names, materials, and dielectric constants are left out | Left out, with a note at `/boards/board/stackup/strata` |
+| Sheets of the stack | Order and thickness of copper, dielectric, and solder mask. Names, materials, and dielectric constants are left out | Left out, with a note at each field of a sheet under `/boards/board/stackup/strata`. A substrate of one material that Circuit JSON names, such as FR-4, is written as the board's `material` |
 | Tracks and track arcs | Kept on outer copper, and on inner copper of a stack with an even number of copper layers up to 32, with or without a net | Kept on outer copper, and on up to eight inner layers, with or without a net; arcs become chords |
 | Vias | Through, blind, and buried vias, with or without a net, on a stack with an even number of copper layers up to 32. No ring on internal planes | Through, blind, and buried vias, with or without a net. A plane is listed where it joins the hole |
 | Surface pads | Every shape on our boards: round, oval, rectangular, and rounded rectangular; octagonal, chamfered, and custom ones as custom pads with the same outline | The same shapes. What is not round, oval, rectangular, or rounded rectangular becomes [polygons](tscircuit-writer.md#surface-pads-that-no-plain-shape-holds) |
