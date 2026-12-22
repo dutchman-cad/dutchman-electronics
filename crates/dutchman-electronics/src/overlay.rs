@@ -119,14 +119,14 @@ impl Mask {
 }
 
 /// The most an arc's polyline strays from the true arc, in mm.
-pub const CHORD: f64 = 0.02;
+pub const CHORD: f64 = board_text::CHORD;
 /// The chord tolerance of Altium overlay arcs: every chord, and every corner of a polygon drawn
 /// round the outside of an arc (which strays `1 / cos(5.625 deg)` farther), stays within
 /// 0.005 mm of the true circle. Circles up to about 1 mm in radius keep the
 /// [`MIN_CIRCLE_SIDES`] they already had.
 const ALTIUM_CHORD: f64 = 0.004975;
 /// KiCad layer comparison needs sub-micron chords on small copper rings.
-const KICAD_CHORD: f64 = 0.0005;
+const KICAD_CHORD: f64 = board_text::KICAD_CHORD;
 /// Keep narrow KiCad ink and copper boundaries below the comparison's area bound.
 const KICAD_THIN: f64 = 0.0001;
 /// How thick copper is, in mm (35 um, 1 oz): bare pads and copper under the mask are each
@@ -181,7 +181,7 @@ pub const MAX_SOLID_FACES: usize = 250_000;
 /// [`MAX_COORDINATE`] allows.
 const MAX_ARC_POINTS: usize = 4096;
 /// The farthest from the board origin, in mm, an overlay point may be (25 m, the reader's limit).
-const MAX_COORDINATE: f64 = 25_000.0;
+const MAX_COORDINATE: f64 = board_text::MAX_COORDINATE;
 /// The most copper and silkscreen items drawn; the rest are a Dropped note.
 const MAX_ITEMS: usize = 200_000;
 /// How much smaller than its drill's radius a via's copper bore is, in mm: our KiCad 10.0.8
@@ -766,27 +766,6 @@ impl Pile {
     fn outlined_union(&self) -> MultiPolygon {
         geo::unary_union(&self.outlined)
     }
-}
-
-/// Exact embedded style, or KiCad's synthetic oblique of the matching upright face.
-fn embedded_face<'a>(
-    fonts: &'a [EmbeddedFont],
-    text: &board_model::Text,
-) -> Option<&'a EmbeddedFont> {
-    fonts.iter().find(|f| f.serves(&text.font)).or_else(|| {
-        let TextFont::TrueType {
-            name,
-            bold,
-            italic: true,
-        } = &text.font
-        else {
-            return None;
-        };
-        text.line_pitch?;
-        fonts
-            .iter()
-            .find(|f| f.family.eq_ignore_ascii_case(name) && f.bold == *bold && !f.italic)
-    })
 }
 
 /// Knockout box margin in text heights; measured against kicad-cli; see docs/kicad-text-metrics.md.
@@ -1494,7 +1473,7 @@ fn overlays_with_system_fonts_and_budget(
     for t in board.texts.iter().take(MAX_ITEMS) {
         if !matches!(t.font, TextFont::TrueType { .. })
             || t.line_pitch.is_none()
-            || embedded_face(fonts, t).is_some()
+            || board_text::embedded_face(fonts, t).is_some()
             || requested.contains(&t.font)
         {
             continue;
@@ -2251,12 +2230,14 @@ fn overlays_with_system_fonts_and_budget(
         // whose font is missing or unusable falls back to strokes.
         let mut unreadable = false;
         if let TextFont::TrueType { .. } = &t.font {
-            let embedded = embedded_face(fonts, t);
+            let embedded = board_text::embedded_face(fonts, t);
             let local = local_fonts.iter().find(|(wanted, _)| wanted == &t.font);
             let outlined = embedded
-                .map(|font| text::outline(t, &font.data, budget))
+                .map(|font| board_text::outline(t, &font.data, budget))
                 .or_else(|| {
-                    local.map(|(_, face)| text::outline_face(t, &face.data, face.index, budget))
+                    local.map(|(_, face)| {
+                        board_text::outline_face(t, &face.data, face.index, budget)
+                    })
                 });
             if let Some(outlined) = outlined {
                 match outlined {
@@ -3502,7 +3483,6 @@ fn overlays_with_system_fonts_and_budget(
 mod newstroke;
 mod system_fonts;
 pub use system_fonts::SystemFonts;
-mod quadratic;
 mod silk;
 mod step_outline;
 mod text;

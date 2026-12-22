@@ -7,14 +7,14 @@ overlays, colors, and the module interface.
 
 ## Depends on
 
-- `board-model` and `board-step` (path), always.
+- `board-model`, `board-step`, and `board-text` (path), always.
 - For `convert`: `board-neutral`, and from `board-format` the crates `dutchman-board-core`,
   `dutchman-board-model`, `dutchman-board-format-neutral`, `dutchman-board-format-kicad`, and
   `dutchman-board-format-tscircuit` (path), always.
 - Readers, optional: `altium-pcbdoc`, `kicad-pcb`, `tscircuit-json`, `gerber`, and `eagle-brd`,
   each switched on by its own feature (`altium`, `kicad`, `tscircuit`, `gerber`, `eagle`). All
   five are on by default.
-- `image`, `rstar`, `geo`, `ttf-parser`, `skrifa`, `serde_json`, `sha2`, and optionally `ureq`
+- `image`, `rstar`, `geo`, `ttf-parser`, `serde_json`, `sha2`, and optionally `ureq`
   (tscircuit model downloads) and `miniz_oxide` (ZIPs of Gerber outputs). Each has its reason in
   `Cargo.toml`.
 

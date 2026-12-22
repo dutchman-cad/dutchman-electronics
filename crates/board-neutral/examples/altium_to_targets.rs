@@ -78,8 +78,7 @@ fn main() -> Result<(), String> {
         .read(&bytes)
         .map_err(|e| format!("{name}: {e}"))?;
     source.board.variants = variants(input)?;
-    let document =
-        board_neutral::convert(&source.board, &source.notes).map_err(|e| format!("{name}: {e}"))?;
+    let document = board_neutral::convert_read(&source).map_err(|e| format!("{name}: {e}"))?;
 
     let budget = Budget::default();
     let neutral = dutchman_board_format_neutral::encode(&document, &budget)

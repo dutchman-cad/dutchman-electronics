@@ -6,6 +6,9 @@ We return a validated document or an error, never an invalid document. One objec
 valid does not stop a board: see [Objects that are not valid](#objects-that-are-not-valid).
 `board_neutral::convert_within(&board, &notes, &budget)` does the same under the caller's
 limits; see [Large boards](#large-boards).
+`board_neutral::convert_read(&read)` and `convert_read_within(&read, &budget)` take everything a
+reader returns, with the fonts the board embeds. Only they can write [text on copper](#text-on-copper)
+in a TrueType font.
 The [`convert` command](../../README.md#convert-a-board-to-another-programs-file) runs this
 adapter and a writer. It also puts the parameters of the board's Altium project, or the text
 variables of its KiCad project, into the document as project attributes; the adapter itself does
@@ -28,7 +31,7 @@ not see them. This is a limited milestone 2 envelope.
 | Physical stack | The sheets of the board, when the reader lists them; else the copper positions and one unresolved interior stratum. See [The sheets of the stack](#the-sheets-of-the-stack). Body planes and mask coat thickness remain encode losses |
 | Graphics | Exact paths and filled regions on their original layers; ownership gets an encode-loss note |
 | Mask openings | Explicit filled regions on mask layers |
-| Editable text | Literal string, layer, position, rotation, height, mirror, line spacing, wrap width, and knockout flag. Font metrics, baseline anchoring, ownership, and knockout geometry retain encode notes |
+| Editable text | Literal string, layer, position, rotation, height, mirror, line spacing, wrap width, and knockout flag. Font metrics, baseline anchoring, ownership, and knockout geometry retain encode notes. On copper other rules hold: see [Text on copper](#text-on-copper) |
 | Components | Designator, nonempty value, footprint name, position, rotation, side, fitted state, and properties; see [Fitted state, properties, and variants](#fitted-state-properties-and-variants). Bodies and height get encode-loss notes when present |
 | Variants | Overrides of the fitted state and value by component ID; what names no part gets a note at its own path |
 | Board mask expansion | Copied to the pads and vias without a value of their own, with `target.intent_flattened`; `target.feature_dropped` when none takes it |
@@ -100,6 +103,47 @@ These boards keep the field false:
   missing statement: a pad in no signal, a `Set` without `net`, an element without a link to a
   source net, or an object without the `.N` attribute. No board of ours shows that it means no
   net. The **EasyEDA** reader reads no copper.
+
+## Text on copper
+
+The ink of a text on a copper layer is copper. A program that opens the board draws editable text
+in a font of its own choice, and wider letters can then run over a track. On an openly licensed
+board, KiCad drew such text across tracks and vias that the letters in the source do not touch. So a text on copper keeps the shape it has in the source, or it is left out:
+
+| Text on a copper layer | What we write |
+|---|---|
+| In a TrueType font that the board embeds | A copper region with the outline of each letter and its holes, and no text beside it. A `target.intent_flattened` note at `/texts/<index>` says that it is no longer editable |
+| In KiCad's own stroke font | Text, with its pen width and its bold and italic marks. A KiCad board draws it in the same letters. The Circuit JSON writer names a font of its own, so check such text there; the note at the text says so |
+| In KiCad's own stroke font, in a text box, with more than one word in a line | Nothing. The font's widths decide where the lines break, and the document does not hold them |
+| In a TrueType font that is not in the board file, or whose file is not usable | Nothing |
+| In a stroke font of another program, such as Altium's | Nothing. The letters we draw for these on the silkscreen are close, not exact |
+| Cut out of a filled box (knockout or inverted), in a TrueType font | Nothing. We do not have the exact box |
+| On a plane layer | Nothing. No board of ours shows whether such text is copper or is cut from it |
+| With a character its font does not have, longer than 1000 characters, or over the limits below | Nothing. Part of a text would be wrong without looking wrong |
+
+"Nothing" comes with a `target.feature_dropped` note at `/texts/<index>`, which gives the text, its
+height, its place, and what is uncertain. We chose to leave these out because no other form is safe.
+Letters in a similar font can touch other copper, and so can a box around them. Missing letters
+cannot make a short. We do not look for the font among the installed ones: the result would then
+depend on the computer.
+
+We write the letters as copper regions and not as drawings, because both writers can write a
+region. KiCad gets filled shapes and Circuit JSON gets copper pours, each with its holes. A drawing
+on copper is left out of Circuit JSON, and it has no net. The region has no net either: it is
+`unconnected` or `unknown` by the rule in [Copper on no net](#copper-on-no-net).
+
+The outlines come from `crates/board-text`, which also draws text for the overlays. A letter's
+curves become straight edges that stray at most 0.001 mm from them; for letters over 50 mm high, at
+most 1/50,000 of the height. The note gives this distance. Text of a KiCad board has the points that
+KiCad itself draws (see [the measurement](../kicad-embedded-font-probes.md)), and its note gives no
+distance.
+
+One board may have 20,000 letters on copper with 400,000 points together. They count against the
+work of the [budget](#large-boards), and a font file is read as untrusted input.
+
+`crates/board-neutral/tests/copper_text.rs` checks this. None of our boards has text on copper in an
+embedded font, so the tests move a silkscreen text to copper. They compare it with README.txt, with the
+Gerber file Altium wrote for `text-frames`, and with KiCad's STEP file of `embedded-font`.
 
 ## The sheets of the stack
 
@@ -307,7 +351,8 @@ the boards' README.txt are also checked directly on the final read.
 Everything else in these rows is left out with a `target.feature_dropped` note at the
 object's path, such as `/boards/board/routes/copper-3`. In Circuit JSON, that covers square
 holes, polygon pads outside the rows above, and pads whose shape differs between layers. In KiCad, graphics, mask openings, and
-texts are written on the layer of the same kind and side; one without such a layer gets a note. In Circuit JSON each carries a note.
+texts are written on the layer of the same kind and side, and text on copper follows
+[its own rules](#text-on-copper); one without such a layer gets a note. In Circuit JSON each carries a note.
 
 In KiCad, a square hole is the only thing that keeps a pad of our Altium boards out. KiCad 10.0.9,
 run as a program, has only round and oblong drills, and it refused files with other drill shapes.
@@ -349,7 +394,7 @@ For KiCad we also compare each silkscreen drawing, mask opening, and text one by
 | Shapes drawn on copper | Kept, without a net. A curve is kept as its short lines | Kept, without a net. A curve gets a note |
 | Silkscreen drawings | Kept. A whole circle that is only stroked comes back as two half circles | Lines, whole circles, and upright filled rectangles are kept, and arcs as chords. Each drawing gets a note, because its owner and style are lost. Other filled shapes are left out |
 | Solder mask openings | Kept as filled shapes | A note for each |
-| Texts | Text, place, height, turn, side, anchor, and knockout, on silkscreen, copper, and solder mask. The font, its pen width, and the width of a text box get notes | On silkscreen and copper, in the target's own font, with a note. A text on the solder mask gets a note |
+| Texts | Text, place, height, turn, side, anchor, and knockout, on silkscreen, copper, and solder mask. The font, its pen width, and the width of a text box get notes. On copper the pen width is kept, and some texts become outlines or are left out: see [Text on copper](#text-on-copper) | On silkscreen and copper, in the target's own font, with a note. A text on the solder mask gets a note |
 | QR barcodes | Each dark square is kept as a filled shape, and a shown caption as a text. The symbol of a knockout barcode is left out, with a note at its text | The squares on copper. The others get notes |
 | Bodies of parts | A note | A note |
 

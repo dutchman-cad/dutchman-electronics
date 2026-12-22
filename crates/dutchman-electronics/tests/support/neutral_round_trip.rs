@@ -112,8 +112,8 @@ fn drawn(path: &n::Path) -> Contour {
 /// Converts, writes, and reads back one board that was read. No step may fail.
 pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
     let label = format!("{name} to {target:?}");
-    let doc = board_neutral::convert(&read.board, &read.notes)
-        .unwrap_or_else(|e| panic!("{label}: convert: {e}"));
+    let doc =
+        board_neutral::convert_read(&read).unwrap_or_else(|e| panic!("{label}: convert: {e}"));
     let budget = Budget::default();
     let mut notes = doc.notes.clone();
     let (back, nets) = match target {
@@ -556,8 +556,6 @@ impl Trip {
     }
 
     /// The messages of the loss notes at exactly this path.
-    // Only the Altium test asks for them.
-    #[allow(dead_code)]
     pub fn reasons(&self, path: &str) -> Vec<&str> {
         self.notes
             .iter()
@@ -1605,6 +1603,9 @@ impl Trip {
         }
         for (i, text) in self.source.texts.iter().enumerate() {
             let path = format!("/boards/board/texts/text-{i}");
+            if self.copper_text_left_out(i) {
+                continue;
+            }
             if text.content.trim().is_empty() {
                 // Nothing to write; the note is the one of the conversion.
                 assert!(
@@ -1805,7 +1806,7 @@ impl Trip {
     fn texts(&self) {
         let mut left: Vec<_> = self.back.texts.iter().collect();
         for (i, t) in self.source.texts.iter().enumerate() {
-            if t.content.trim().is_empty() {
+            if t.content.trim().is_empty() || self.copper_text_left_out(i) {
                 continue;
             }
             let path = format!("/boards/board/texts/text-{i}");
@@ -1830,6 +1831,14 @@ impl Trip {
             "{}: texts that are not in the source: {left:?}",
             self.label
         );
+    }
+
+    /// Whether the conversion left this text out because it is on copper and its letters are not
+    /// known exactly.
+    fn copper_text_left_out(&self, i: usize) -> bool {
+        self.reasons(&format!("/texts/{i}"))
+            .iter()
+            .any(|r| r.contains("is on copper and is left out"))
     }
 
     fn drawn_in_kicad(&self, layer: usize) -> bool {

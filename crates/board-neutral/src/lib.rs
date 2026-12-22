@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod copper;
 mod drawn;
 mod fit;
+mod letters;
 mod mask;
 mod plain;
 mod repair;
@@ -21,6 +22,9 @@ pub const READER_JOIN_TOLERANCE: f64 = 0.001;
 
 /// The most validation findings one refusal names; it gives the exact number of all of them.
 const MAX_NAMED_FINDINGS: usize = 8;
+
+/// What every text loses that stays a text.
+const TEXT_LOSSES: &str = "Font metrics, baseline anchoring, ownership, and knockout geometry are outside this text envelope.";
 
 /// A board that has no valid neutral document.
 fn invalid(message: impl std::fmt::Display) -> Refusal {
@@ -161,6 +165,11 @@ fn region(c: &b::Contour, holes: &[b::Contour]) -> n::Region {
 fn dropped(doc: &mut n::Document, field: &str, message: impl Into<String>) {
     doc.notes
         .push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(field));
+}
+
+/// The path of a text of the reader's board.
+fn path_of(text: usize) -> String {
+    format!("/texts/{text}")
 }
 
 /// The copper layers from the top face down, as indexes into [`b::Board::layers`]. The layer that
@@ -654,14 +663,25 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
 /// each with a note. An outline, a layer, or a stack that is not valid returns an error, and
 /// never an invalid document.
 ///
+/// This knows no font files, so text on copper in a TrueType font is left out with a note.
+/// [`convert_read`] has them.
+///
 /// The limits are those of [`Budget::default`]. An error about one of them starts with its
 /// stable code, such as `budget.max_work_units`.
 pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::ReadError> {
-    convert_within(board, notes, &Budget::default()).map_err(|refusal| {
-        b::ReadError::Invalid(match refusal.kind {
-            RefusalKind::Budget => refusal.to_string(),
-            _ => refusal.message,
-        })
+    convert_within(board, notes, &Budget::default()).map_err(read_error)
+}
+
+/// [`convert`] for everything a reader returns: with the fonts the board embeds, text on copper
+/// becomes the exact outlines of its letters.
+pub fn convert_read(read: &b::ReadOutcome) -> Result<n::Document, b::ReadError> {
+    convert_read_within(read, &Budget::default()).map_err(read_error)
+}
+
+fn read_error(refusal: Refusal) -> b::ReadError {
+    b::ReadError::Invalid(match refusal.kind {
+        RefusalKind::Budget => refusal.to_string(),
+        _ => refusal.message,
     })
 }
 
@@ -671,6 +691,20 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
 pub fn convert_within(
     board: &b::Board,
     notes: &[b::Note],
+    budget: &Budget,
+) -> Result<n::Document, Refusal> {
+    build(board, notes, &[], budget)
+}
+
+/// [`convert_read`] with the caller's limits, as [`convert_within`] has them.
+pub fn convert_read_within(read: &b::ReadOutcome, budget: &Budget) -> Result<n::Document, Refusal> {
+    build(&read.board, &read.notes, &read.fonts, budget)
+}
+
+fn build(
+    board: &b::Board,
+    notes: &[b::Note],
+    fonts: &[b::EmbeddedFont],
     budget: &Budget,
 ) -> Result<n::Document, Refusal> {
     let mut limits = Limits {
@@ -842,6 +876,12 @@ pub fn convert_within(
         }
         limits.check(1, &doc)?;
     }
+    // What a piece of copper without a net name is on.
+    let no_net = if board.nets_stated {
+        n::NetRef::Unconnected
+    } else {
+        n::NetRef::Unknown
+    };
     let mut masks = mask::Masks::new(board, &mut out)?;
     for (i, item) in board.copper.iter().enumerate() {
         limits.check(1, &doc)?;
@@ -862,10 +902,8 @@ pub fn convert_within(
                     .map_err(invalid)?,
             );
             n::NetRef::Net { id: nid }
-        } else if board.nets_stated {
-            n::NetRef::Unconnected
         } else {
-            n::NetRef::Unknown
+            no_net.clone()
         };
         let route = match item {
             b::CopperItem::Track {
@@ -1038,16 +1076,47 @@ pub fn convert_within(
         };
         out.graphics.insert(format!("mask-opening-{i}"),serde_json::from_value(json!({"attributes":{},"layer":lid,"filled":true,"geometry":{"type":"area","region":region(&m.contour,&m.holes)}})).map_err(invalid)?);
     }
+    let mut drawer = letters::Drawer::new(fonts);
     for (i, t) in board.texts.iter().enumerate() {
         // A text without letters draws nothing by itself. The readers use one to hold a knockout
         // symbol, such as a barcode whose caption is hidden.
         if t.content.trim().is_empty() {
             dropped(
                 &mut doc,
-                &format!("/texts/{i}"),
+                &path_of(i),
                 "A text without letters, and the knockout symbol it may hold, is outside this envelope.",
             );
             continue;
+        }
+        let kind = board.layers.get(t.layer).map(|l| l.kind);
+        let copper = kind.filter(|k| matches!(k, b::LayerKind::Copper | b::LayerKind::Plane));
+        let mut pen = None;
+        if let Some(kind) = copper {
+            match drawer.draw(t, kind, &mut limits)? {
+                letters::Letters::Areas(regions, tolerance) => {
+                    out.copper_regions.insert(
+                        format!("copper-text-{i}"),
+                        n::CopperRegion {
+                            name: None,
+                            attributes: Default::default(),
+                            source_ref: None,
+                            locked: None,
+                            net: no_net.clone(),
+                            layer: format!("layer-{}", t.layer),
+                            regions,
+                        },
+                    );
+                    doc.notes.push(letters::drawn_note(i, t, tolerance));
+                    limits.check(1, &doc)?;
+                    continue;
+                }
+                letters::Letters::LeftOut(reason) => {
+                    doc.notes.push(letters::left_out_note(i, t, &reason));
+                    limits.check(1, &doc)?;
+                    continue;
+                }
+                letters::Letters::Editable(own) => pen = Some(own),
+            }
         }
         let anchor = match (t.anchor.horizontal, t.anchor.vertical) {
             (b::HorizontalAnchor::Left, b::VerticalAnchor::Top) => "top_left",
@@ -1060,8 +1129,19 @@ pub fn convert_within(
             (b::HorizontalAnchor::Center, _) => "bottom_center",
             (b::HorizontalAnchor::Right, _) => "bottom_right",
         };
-        out.texts.insert(format!("text-{i}"),serde_json::from_value(json!({"attributes":{},"text":t.content,"layer":format!("layer-{}",t.layer),"position":point(t.at),"rotation":t.rotation_deg,"size":t.height,"mirror":t.mirrored,"anchor":anchor,"line_spacing":t.line_pitch,"wrap_width":t.wrap_width,"knockout":t.knockout})).map_err(invalid)?);
-        dropped(&mut doc,&format!("/texts/{i}"),"Font metrics, baseline anchoring, ownership, and knockout geometry are outside this text envelope.");
+        let mut text: n::Text = serde_json::from_value(json!({"attributes":{},"text":t.content,"layer":format!("layer-{}",t.layer),"position":point(t.at),"rotation":t.rotation_deg,"size":t.height,"mirror":t.mirrored,"anchor":anchor,"line_spacing":t.line_pitch,"wrap_width":t.wrap_width,"knockout":t.knockout})).map_err(invalid)?;
+        let mut message = String::from(TEXT_LOSSES);
+        if let Some(pen) = pen {
+            text.pen_width = pen.width;
+            text.bold = pen.bold.then_some(true);
+            text.italic = pen.italic.then_some(true);
+            message.push_str(
+                " It is on copper in KiCad's own stroke font: a program that draws other letters \
+                 may let them touch other copper.",
+            );
+        }
+        dropped(&mut doc, &path_of(i), message);
+        out.texts.insert(format!("text-{i}"), text);
         limits.check(1, &doc)?;
     }
     design_rules(board, &mut out, &mut doc);

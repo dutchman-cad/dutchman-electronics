@@ -19,6 +19,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 rstar = "0.12"
 board-model = { path = "../board-model" }
 board-step = { path = "../board-step" }
+# The letter outlines of embedded TrueType fonts.
+board-text = { path = "../board-text" }
 # `convert`: the adapter into the neutral design document, that document with its notes, and the
 # writers of the three targets. All are crates of this repository.
 dutchman-board-core = { path = "../../board-format/crates/dutchman-board-core" }
@@ -39,9 +41,8 @@ miniz_oxide = { version = "0.9", optional = true }
 serde_json = "1"
 # Unites and cuts the overlay polygons (copper, silkscreen). MIT or Apache-2.0.
 geo = { version = "0.33", default-features = false }
-# Reads the letter outlines of the TrueType fonts a board embeds. MIT or Apache-2.0, no unsafe
-# code, and written for fonts from untrusted sources. Without its default features it parses
-# only the tables a glyph outline needs.
+# Finds the font a text names among the installed ones. MIT or Apache-2.0, no unsafe code, and
+# written for fonts from untrusted sources. The same version and features as in board-text.
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 
 # Downloads the 3D models a tscircuit board links by URL (item: models linked by URL), over HTTPS
@@ -58,13 +59,6 @@ optional = true
 [dependencies.sha2]
 version = "0.10"
 default-features = false
-
-# Applies embedded TrueType instructions in pure Rust; MIT or Apache-2.0.
-# KiCad renders at a fixed nominal size before scaling text to board units.
-[dependencies.skrifa]
-version = "0.44"
-default-features = false
-features = ["std"]
 
 [features]
 default = ["altium", "kicad", "tscircuit", "gerber", "eagle", "ipc2581", "odbpp", "easyeda"]
@@ -86,6 +80,13 @@ workspace = true
 board-model = { path = "../board-model", features = ["serde"] }
 # Freeze package bytes across stack changes; SHA-256, MIT or Apache-2.0.
 sha2 = "0.10"
+
+# One test checks the measured KiCad hinting against it directly; the version of board-text.
+# MIT or Apache-2.0.
+[dev-dependencies.skrifa]
+version = "0.44"
+default-features = false
+features = ["std"]
 
 [[example]]
 name = "altium-via-drills"

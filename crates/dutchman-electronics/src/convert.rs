@@ -228,7 +228,7 @@ fn convert(request: &Request, losses: &mut String) -> Result<Vec<PathBuf>, Strin
     }
     let (format, outcome) =
         package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
-    let mut document = board_neutral::convert(&outcome.board, &outcome.notes).map_err(|e| {
+    let mut document = board_neutral::convert_read(&outcome).map_err(|e| {
         format!(
             "cannot convert {}: {}",
             request.input.display(),

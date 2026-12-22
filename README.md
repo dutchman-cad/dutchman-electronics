@@ -68,6 +68,7 @@ The "neutral board model" is plain Rust types in `crates/board-model`: outline, 
 |---|---|
 | `crates/board-model` | The neutral board model and the `InputFormat` trait |
 | `crates/board-step` | Writes the board substrate (outline, cutouts, drilled holes, thickness) as an exact STEP solid, and the tubes of plated holes |
+| `crates/board-text` | Turns text in an embedded TrueType font into the filled outlines of its letters, for the overlays and for text on copper in the neutral document |
 | `crates/altium-pcbdoc` | Reads `.PcbDoc` into the board model. No Dutchman dependencies |
 | `crates/kicad-pcb` | Reads KiCad `.kicad_pcb` into the board model. No Dutchman dependencies |
 | `crates/gerber` | Reads a Gerber X2 set (layers, job file, Excellon drills, and X3 component layers for the parts) into the board model. No Dutchman dependencies and no file access: the command gathers the folder or archive |
