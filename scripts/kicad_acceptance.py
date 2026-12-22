@@ -1144,6 +1144,11 @@ def pair(expected, actual, position, tolerance, score):
     return pairs, [expected[i] for i in sorted(left)], [actual[j] for j in sorted(right)]
 
 
+def expected_number(number):
+    """A source pad number in a report: unknown (None), stated as none (''), or itself."""
+    return {None: 'an unknown one', '': 'an empty one'}.get(number, number)
+
+
 def where(x, y):
     # Adding zero turns -0.0 into 0.0.
     return f'({round(x, 3) + 0.0:g}, {round(y, 3) + 0.0:g})'
@@ -1493,7 +1498,7 @@ def compare_pads(expected, actual, losses):
             cell.differ(losses, path, f'{label}: part {read["ref"] or "without a name"}')
         if pad['number'] != read['number']:
             cell.differ(losses, f'{path}/number', f'{label}: number {read["number"] or "empty"}, '
-                                                  f'expected {pad["number"] or "an unknown one"}')
+                                                  f'expected {expected_number(pad["number"])}')
         if pad['split']:
             cell.differ(losses, f'{path}/padstack/layers', f'{label}: one pad became two')
         if not all(near(a, b) for a, b in zip(pad['at'], read['at'])):

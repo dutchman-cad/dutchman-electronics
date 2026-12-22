@@ -28,7 +28,8 @@ impl<'a> PinNames<'a> {
     }
 
     /// A pad's number: its port's `pin_number`; else its own port hints, a number before a word
-    /// (`["unnamed_platedhole1", "1"]` is pin 1); else its port's name.
+    /// (`["unnamed_platedhole1", "1"]` is pin 1); else its port's name. The one hint `""` states
+    /// that the pad has no number, whatever its port is named.
     pub(super) fn of(&self, pad: &Value) -> Option<String> {
         let port = text(pad, "pcb_port_id").and_then(|id| self.ports.get(id).copied());
         if let Some(n) = port
@@ -42,6 +43,9 @@ impl<'a> PinNames<'a> {
             .and_then(Value::as_array)
             .map(|list| list.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
+        if hints == [""] {
+            return Some(String::new());
+        }
         let numeric = |h: &&str| !h.is_empty() && h.bytes().all(|b| b.is_ascii_digit());
         hints
             .iter()

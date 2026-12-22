@@ -367,6 +367,16 @@ class ComparisonTests(unittest.TestCase):
         for change in ({'ref': 'R1'}, {'pin': '2'}, {'net': 'VCC'}):
             self.assertEqual(len(check.join_pieces([{**land, **change}], pieces)), 2, change)
 
+    def test_an_empty_pad_number_is_a_value(self):
+        self.assertEqual([check.named(n) for n in (None, '', '7')], ['missing', 'empty', '7'])
+        land = {'key': '0', 'label': 'pad', 'copper': {}, 'ref': None, 'pin': '', 'net': None,
+                'known': True}
+        written = {'ref': None, 'names': [], 'net': None}
+        for pin, wrong in [('', False), ('2', True), (None, True)]:
+            cell = check.compare_nets([((land, None), {**written, 'pin': pin})], [], [],
+                                      check.Notes([], False))
+            self.assertEqual(bool(cell.wrong), wrong, pin)
+
     def test_a_gap_in_a_pad(self):
         # Two U shapes around a gap of 1 x 2 mm, 3 x 4 mm outside.
         left = [(4, 8), (5.5, 8), (5.5, 9), (5, 9), (5, 11), (5.5, 11), (5.5, 12), (4, 12)]

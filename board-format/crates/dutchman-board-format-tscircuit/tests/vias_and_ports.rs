@@ -314,3 +314,17 @@ fn routes_that_meet_at_a_via_stay_separate_traces() {
     }
     assert_eq!(of(&elements, "pcb_via").len(), 1);
 }
+
+#[test]
+fn an_empty_pad_number_is_the_one_port_hint_and_needs_no_note() {
+    let (elements, notes) = written(PADS, |board| {
+        board["footprints"]["fp"]["pads"]["p"]["number"] = json!("");
+    });
+    assert_eq!(port(&elements, "p").unwrap(), "unnumbered-p");
+    assert!(!notes.iter().any(|n| n.code == "source.recovery_applied"));
+    let pad = of(&elements, "pcb_smtpad")
+        .into_iter()
+        .find(|e| e["pcb_port_id"] == "b/c/pads/p/port")
+        .unwrap();
+    assert_eq!(pad["port_hints"], json!([""]));
+}

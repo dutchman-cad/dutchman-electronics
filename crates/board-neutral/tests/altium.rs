@@ -488,7 +488,7 @@ fn pads_may_share_a_number_and_only_an_unknown_one_is_noted() {
     for (value, expected) in [
         (text("5"), (vec![text("5"), text("5")], 0)),
         (None, (vec![None, None], 2)),
-        (text(""), (vec![None, None], 2)),
+        (text(""), (vec![text(""), text("")], 0)),
     ] {
         for item in &mut source.board.copper {
             if let board_model::CopperItem::Pad { number, .. } = item {

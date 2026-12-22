@@ -232,11 +232,15 @@ fn a_layer_cannot_be_paired_with_itself_or_across_a_missing_partner() {
 }
 
 #[test]
-fn unknown_pad_number_is_distinct_from_an_empty_number() {
+fn an_empty_pad_number_is_valid_and_distinct_from_an_unknown_one() {
     let mut doc = with_board(|b| {
         b.footprints.insert("fp".into(), serde_json::from_value(json!({"pads":{"p":{"position":{"x":0,"y":0},"padstack":{"layers":{"top":{"state":"shape","shape":{"type":"circle","diameter":1}}}}}}})).unwrap());
     });
     assert!(codes(&doc).is_empty());
+    let unknown = serde_json::to_value(&doc).unwrap();
+    assert!(unknown["boards"]["b"]["footprints"]["fp"]["pads"]["p"]
+        .get("number")
+        .is_none());
     doc.boards
         .get_mut("b")
         .unwrap()
@@ -247,5 +251,10 @@ fn unknown_pad_number_is_distinct_from_an_empty_number() {
         .get_mut("p")
         .unwrap()
         .number = Some(String::new());
-    assert!(codes(&doc).contains(&"id.empty".to_string()));
+    assert!(codes(&doc).is_empty());
+    let empty = serde_json::to_value(&doc).unwrap();
+    assert_eq!(
+        empty["boards"]["b"]["footprints"]["fp"]["pads"]["p"]["number"],
+        ""
+    );
 }

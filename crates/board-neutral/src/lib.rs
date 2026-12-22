@@ -537,7 +537,8 @@ fn pad(
         .into_iter()
         .collect::<Vec<_>>();
     let pid = format!("pad-{i}");
-    let number = item.pad_number().filter(|n| !n.is_empty());
+    // An empty number is kept: the source states that the pad has none.
+    let number = item.pad_number();
     let p = serde_json::from_value(
         json!({"attributes":{},"position":point(position),"number":number,"rotation":turn,"padstack":ps,"drills":drills}),
     )

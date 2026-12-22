@@ -2560,8 +2560,8 @@ impl Reader {
     }
 
     fn pad(&mut self, pad: &Node, f: &Frame, owner: Option<&str>, footprint_margin: Option<f64>) {
-        // The pad's number, its first string; an empty one is a pad without a number.
-        let number = pad.str_at(0).filter(|n| !n.is_empty()).map(str::to_string);
+        // The pad's number, its first string; an empty one states that the pad has no number.
+        let number = pad.str_at(0).map(str::to_string);
         let kind = pad.str_at(1).unwrap_or("");
         let shape_name = pad.str_at(2).unwrap_or("");
         let at = pad.child("at");

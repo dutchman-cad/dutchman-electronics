@@ -462,7 +462,7 @@ def source_board(source):
             if land['copper'] or c['plated']:
                 lands.append({'key': key, 'label': f'{label} at {where(*xy(c["at"]))}',
                               'via': False, 'ref': c['owner'] or None,
-                              'pin': c.get('number') or None, 'ids': ids,
+                              'pin': c.get('number'), 'ids': ids,
                               'drilled': bool(hole and c['plated']), **land, **net})
             if hole:
                 holes.append({'key': key, 'shape': hole, 'plated': c['plated'],
@@ -1127,6 +1127,11 @@ def pair_lands(source, written):
     return pair([f for land in source for f in faces(land)], written, position, TOLERANCE, score)
 
 
+def named(number):
+    """A pad number in a report: an empty one is stated, a missing one is not."""
+    return {None: 'missing', '': 'empty'}.get(number, number)
+
+
 def compare_nets(pairs, missing, extra, notes):
     cell = Cell(len(pairs) + len(missing))
     known = {}
@@ -1135,7 +1140,7 @@ def compare_nets(pairs, missing, extra, notes):
         if land['ref'] != e['ref']:
             cell.differ(notes.on(key, '/owner'), f'{label}: part {e["ref"] or "without a name"}')
         if land['pin'] != e['pin']:
-            cell.differ(notes.on(key, '/number'), f'{label}: number {e["pin"] or "missing"}')
+            cell.differ(notes.on(key, '/number'), f'{label}: number {named(e["pin"])}')
         if not land['known']:
             cell.differ(notes.on(key, '/net'), f'{label}: unknown net became {names or "no net"}')
         elif [land['net']] != (e['names'] or [None]):
