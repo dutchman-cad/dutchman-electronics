@@ -149,7 +149,7 @@ pub(crate) fn read(
     let thermal = only_rule(rules, "PolygonConnect").and_then(thermal_of);
     let mut left = BTreeMap::<Left, usize>::new();
     let mut tests = MAX_EDGE_TESTS;
-    for (index, record) in designed {
+    'designed: for (index, record) in designed {
         let index = u16::try_from(index).ok();
         let items = index
             .and_then(|i| saved.get(&i))
@@ -190,7 +190,7 @@ pub(crate) fn read(
                 clearance,
                 thermal,
             });
-            continue;
+            continue 'designed;
         };
         let count = left.entry(why).or_default();
         *count = count.saturating_add(1);
