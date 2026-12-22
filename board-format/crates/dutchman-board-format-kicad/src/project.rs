@@ -242,8 +242,6 @@ fn assignments(
 struct Minimum {
     path: String,
     value: f64,
-    /// Said when the value is written but KiCad gives it another meaning.
-    caveat: Option<&'static str>,
 }
 
 /// The board minimums. Only a rule for the whole board is one; the others are noted.
@@ -256,12 +254,11 @@ fn minimums(
     for (id, rule) in &board.rules {
         let path = format!("{base}/rules/{}", escaped(id));
         let whole_board = rule.scope.iter().all(|s| matches!(s, Selector::All));
-        let mut state = |key, field: &str, value: Option<f64>, caveat| {
+        let mut state = |key, field: &str, value: Option<f64>| {
             if let Some(value) = value {
                 stated.entry(key).or_default().push(Minimum {
                     path: format!("{path}/constraint/{field}"),
                     value,
-                    caveat,
                 });
             }
         };
@@ -282,13 +279,13 @@ fn minimums(
                 );
                 continue;
             }
-            Constraint::Clearance { min } => state("min_clearance", "min", Some(*min), None),
+            Constraint::Clearance { min } => state("min_clearance", "min", Some(*min)),
             Constraint::TrackWidth {
                 min,
                 preferred,
                 max,
             } => {
-                state("min_track_width", "min", *min, None);
+                state("min_track_width", "min", *min);
                 for (field, value) in [("preferred", preferred), ("max", max)] {
                     if value.is_some() {
                         dropped(
@@ -299,22 +296,13 @@ fn minimums(
                     }
                 }
             }
-            Constraint::Via { diameter, drill } => {
-                state(
-                    "min_via_diameter",
-                    "diameter",
-                    *diameter,
-                    Some("The rule states a via size, and KiCad holds it as the smallest one"),
+            Constraint::Via { .. } => {
+                dropped(
+                    notes,
+                    path,
+                    "The rule states a via size, and KiCad's board settings hold only the smallest one",
                 );
-                state(
-                    "min_through_hole_diameter",
-                    "drill",
-                    *drill,
-                    Some(
-                        "The rule states a via drill, and KiCad holds it as the smallest drill of \
-                         any through hole",
-                    ),
-                );
+                continue;
             }
             Constraint::DifferentialPair { .. } | Constraint::Length { .. } => {
                 dropped(
@@ -345,8 +333,8 @@ fn minimums(
             rules.insert(key.into(), json!(value + 0.0));
             None
         };
-        for minimum in minimums {
-            if let Some(message) = refused.or(minimum.caveat) {
+        if let Some(message) = refused {
+            for minimum in minimums {
                 dropped(notes, minimum.path, message);
             }
         }

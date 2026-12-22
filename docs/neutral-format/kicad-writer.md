@@ -188,7 +188,7 @@ number in every net class value and board minimum. We write these keys and no ot
 | `text_variables` | The project's attributes, by name; left out when there are none |
 | `net_settings.classes` | One entry for each net class: `name`, and `clearance`, `track_width`, `via_diameter`, `via_drill`, `diff_pair_width`, and `diff_pair_gap`, each only when the class states it |
 | `net_settings.netclass_assignments` | The class names of each net, by the net's exact name |
-| `board.design_settings.rules` | `min_clearance`, `min_track_width`, `min_via_diameter`, and `min_through_hole_diameter`, each only when a rule for the whole board states it |
+| `board.design_settings.rules` | `min_clearance` and `min_track_width`, each only when a rule for the whole board states it |
 
 KiCad resolves a `${NAME}` inside a value, so we keep it as it is. An attribute whose
 name is empty or holds `$`, `{`, `}`, `:`, or a control character gets a note,
@@ -221,9 +221,8 @@ expression of another program, a length, or a differential pair keeps its note. 
 preferred and largest track width, a rule's priority, and rules that state different values for
 one minimum.
 
-A via rule states a size, not a smallest size. We write it as the smallest via diameter and the
-smallest through-hole drill, with a note at each value. The drill minimum also
-covers the holes of pads.
+A via rule states a size, not a smallest size. As a KiCad minimum it would report smaller vias
+the source allows, so we leave it out with a note.
 
 A minimum the board does not state is left out, and KiCad 10.0.9 then uses clearance 0, track
 width 0.2, via diameter 0.5, and through-hole drill 0.3 mm. The neutral format has no rule for the

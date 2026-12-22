@@ -54,9 +54,7 @@ fn the_file_holds_the_classes_their_nets_and_the_minimums() {
         json!({
             "board": { "design_settings": { "rules": {
                 "min_clearance": 0.15,
-                "min_through_hole_diameter": 0.25,
-                "min_track_width": 0.15,
-                "min_via_diameter": 0.5
+                "min_track_width": 0.15
             } } },
             "meta": { "filename": "rules.kicad_pro", "version": 3 },
             "net_settings": {
@@ -99,8 +97,7 @@ fn every_key_and_value_matches_the_file_kicad_saved() {
     let all = json!([{ "type": "all" }]);
     board["rules"] = json!({
         "a": { "scope": all, "constraint": { "type": "clearance", "min": 0.11 } },
-        "b": { "scope": all, "constraint": { "type": "track_width", "min": 0.12 } },
-        "c": { "scope": all, "constraint": { "type": "via", "diameter": 0.43, "drill": 0.24 } }
+        "b": { "scope": all, "constraint": { "type": "track_width", "min": 0.12 } }
     });
     let ours = written(&document(value));
     let compare = |ours: &Value, saved: &Value, count: usize| {
@@ -123,7 +120,7 @@ fn every_key_and_value_matches_the_file_kicad_saved() {
     compare(
         &ours["board"]["design_settings"]["rules"],
         &saved["board"]["design_settings"]["rules"],
-        4,
+        2,
     );
 }
 
@@ -246,8 +243,9 @@ fn only_a_rule_for_the_whole_board_is_a_minimum() {
             "scope": all, "priority": 2,
             "constraint": { "type": "track_width", "min": 0.1, "preferred": 0.2, "max": 0.3 }
         },
-        "small": { "scope": all, "constraint": { "type": "via", "diameter": 0.4, "drill": 25.1 } },
-        "large": { "scope": all, "constraint": { "type": "via", "diameter": 0.6 } },
+        "small": { "scope": all, "constraint": { "type": "clearance", "min": 0.1 } },
+        "large": { "scope": all, "constraint": { "type": "clearance", "min": 0.2 } },
+        "via": { "scope": all, "constraint": { "type": "via", "diameter": 0.6, "drill": 0.3 } },
         "length": { "scope": all, "constraint": { "type": "length", "max": 9.0 } }
     });
     let doc = document(value);
@@ -268,11 +266,25 @@ fn only_a_rule_for_the_whole_board_is_a_minimum() {
             "track/constraint/preferred",
             "track/constraint/max",
             "track/priority",
-            "small/constraint/drill",
-            "large/constraint/diameter",
-            "small/constraint/diameter",
+            "via",
+            "large/constraint/min",
+            "small/constraint/min",
         ]
     );
+}
+
+#[test]
+fn a_minimum_kicad_would_replace_is_left_out() {
+    for (min, kept) in [(25.0, true), (25.1, false)] {
+        let mut value = example();
+        value["boards"]["b1"]["rules"] = json!({
+            "r": { "scope": [{ "type": "all" }], "constraint": { "type": "clearance", "min": min } }
+        });
+        let doc = document(value);
+        assert_eq!(written(&doc).get("board").is_some(), kept, "{min}");
+        let found = messages(&project(&doc).notes, "/boards/b1/rules/r/constraint/min");
+        assert_eq!(found.len(), usize::from(!kept), "{min}");
+    }
 }
 
 #[test]
@@ -285,8 +297,7 @@ fn only_what_is_left_out_or_changed_has_a_note() {
             "/project/name",
             "/boards/b1/rules/expression",
             "/boards/b1/rules/pair",
-            "/boards/b1/rules/via/constraint/drill",
-            "/boards/b1/rules/via/constraint/diameter",
+            "/boards/b1/rules/via",
             "/boards/b1/differential_pairs/usb_data",
         ]
     );

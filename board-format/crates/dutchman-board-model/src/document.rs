@@ -108,8 +108,8 @@ pub struct Board {
     pub nets: BTreeMap<Id, Net>,
     #[serde(default)]
     pub netclasses: BTreeMap<Id, NetClass>,
-    /// Which two nets form each differential pair.
-    #[serde(default)]
+    /// Which two nets form each differential pair. Left out when there are none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub differential_pairs: BTreeMap<Id, DifferentialPair>,
     #[serde(default)]
     pub rules: BTreeMap<Id, Rule>,
