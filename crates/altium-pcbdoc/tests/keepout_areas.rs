@@ -97,10 +97,18 @@ fn a_design_read_keeps_each_keepout_as_an_area() {
         .iter()
         .filter(|n| n.message.contains("keepout"))
         .collect();
-    assert_eq!(kept.len(), 7, "{kept:?}");
+    // One note for each kind of object, with its count: the seven keepouts.
+    assert_eq!(kept.len(), 4, "{kept:?}");
+    for start in ["2 track(s)", "1 arc(s)", "2 fill(s)", "2 region(s)"] {
+        assert!(
+            kept.iter()
+                .any(|n| n.severity == Severity::Info && n.message.starts_with(start)),
+            "{start}: {kept:?}"
+        );
+    }
     assert!(kept
         .iter()
-        .all(|n| n.severity == Severity::Info && n.message.contains("read as keepout areas")));
+        .all(|n| n.message.contains("read as keepout areas")));
 }
 
 /// A package and a picture show a finished board.
