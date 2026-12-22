@@ -1,6 +1,6 @@
 //! Dielectrics that touch are written as the sublayers of one KiCad dielectric, and the written
 //! board reads back with the same heights. The sheets are 0.11, 0.13, and 0.17 mm, and they stand
-//! in place of the first 0.2 mm dielectric of `six-layer-board.json`.
+//! in place of the first 0.1 mm dielectric of `six-layer-board.json`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
