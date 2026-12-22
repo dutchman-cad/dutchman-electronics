@@ -67,6 +67,18 @@ fn convert(input: &Path, to: &str, out: &Path, extra: &[&str]) -> Output {
         .unwrap()
 }
 
+/// What the command says about the files it wrote, in their order.
+fn wrote(files: &[&Path]) -> String {
+    files
+        .iter()
+        .map(|f| format!("wrote {}\n", f.display()))
+        .collect()
+}
+
+fn json(path: &Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
 fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap()
 }
@@ -109,7 +121,14 @@ fn an_altium_board_becomes_every_target() {
         let out = scratch.0.join(name);
         let done = convert(&altium("one-net.PcbDoc"), to, &out, &[]);
         assert!(done.status.success(), "{to}: {}", text(&done.stderr));
-        assert_eq!(text(&done.stdout), format!("wrote {}\n", out.display()));
+        let project = scratch.0.join("b.kicad_pro");
+        let files = [out.as_path(), project.as_path()];
+        let files = if to == "kicad" {
+            &files[..]
+        } else {
+            &files[..1]
+        };
+        assert_eq!(text(&done.stdout), wrote(files));
         let bytes = std::fs::read(&out).unwrap();
         match to {
             "kicad" => assert!(has_the_track(&kicad_pcb::KiCad.read(&bytes).unwrap().board)),
@@ -136,8 +155,11 @@ fn an_altium_board_becomes_every_target() {
             }
         }
     }
-    // Without --notes there is nothing but the files asked for.
-    assert_eq!(scratch.files(), ["b.circuit.json", "b.json", "b.kicad_pcb"]);
+    // Without --notes there is nothing but the files asked for and the KiCad project.
+    assert_eq!(
+        scratch.files(),
+        ["b.circuit.json", "b.json", "b.kicad_pcb", "b.kicad_pro"]
+    );
 }
 
 #[test]
@@ -189,13 +211,16 @@ fn losses_are_summed_up_and_listed_in_full_on_request() {
         "{summary}"
     );
     assert!(!summary.contains("pad number"), "{summary}");
-    assert_eq!(scratch.files(), ["r.kicad_pcb", "r.kicad_pcb.notes.json"]);
+    assert_eq!(
+        scratch.files(),
+        ["r.kicad_pcb", "r.kicad_pcb.notes.json", "r.kicad_pro"]
+    );
     let notes = scratch.0.join("r.kicad_pcb.notes.json");
     let report: CommandReport = serde_json::from_slice(&std::fs::read(&notes).unwrap()).unwrap();
     assert_eq!(report.command, "convert");
     assert_eq!(report.status, Status::Ok);
     let bytes = std::fs::read(&out).unwrap();
-    assert_eq!(report.artifacts.len(), 1);
+    assert_eq!(report.artifacts.len(), 2);
     assert_eq!(report.artifacts[0].bytes, bytes.len() as u64);
     assert_eq!(
         report.artifacts[0].sha256,
@@ -282,10 +307,14 @@ fn an_existing_file_stays_unless_forced() {
     assert!(has_the_track(
         &kicad_pcb::KiCad.read(&written).unwrap().board
     ));
-    assert_eq!(scratch.files(), ["b.kicad_pcb", "b.kicad_pcb.notes.json"]);
+    assert_eq!(
+        scratch.files(),
+        ["b.kicad_pcb", "b.kicad_pcb.notes.json", "b.kicad_pro"]
+    );
 
     // An existing notes file alone is reason enough to stop.
     std::fs::remove_file(&out).unwrap();
+    std::fs::remove_file(scratch.0.join("b.kicad_pro")).unwrap();
     let done = convert(&board, "kicad", &out, &["--notes"]);
     assert_eq!(done.status.code(), Some(1));
     assert!(text(&done.stderr).contains("b.kicad_pcb.notes.json already exists"));
@@ -319,6 +348,198 @@ fn the_board_inside_a_project_is_never_replaced() {
     assert!(text(&done.stderr).contains("is the board to convert or its project"));
     assert_eq!(std::fs::read(&board).unwrap(), bytes);
     assert_eq!(scratch.files(), names);
+}
+
+/// dense-board's README.txt: track width 0.150 to 0.500 (0.200 preferred), clearance 0.254.
+#[test]
+fn board_rules_become_the_minimums_of_a_kicad_project() {
+    let scratch = Scratch::new("rules");
+    let out = scratch.0.join("dense.kicad_pcb");
+    let done = convert(&altium("dense-board.PcbDoc"), "kicad", &out, &["--notes"]);
+    let summary = text(&done.stderr);
+    assert!(done.status.success(), "{summary}");
+    let project = scratch.0.join("dense.kicad_pro");
+    let notes = scratch.0.join("dense.kicad_pcb.notes.json");
+    assert_eq!(text(&done.stdout), wrote(&[&out, &project, &notes]));
+
+    let written = json(&project);
+    assert_eq!(written["meta"]["filename"], "dense.kicad_pro");
+    let rules = written["board"]["design_settings"]["rules"]
+        .as_object()
+        .unwrap();
+    assert_eq!(rules.len(), 2);
+    assert!(near(rules["min_clearance"].as_f64().unwrap(), 0.254));
+    assert!(near(rules["min_track_width"].as_f64().unwrap(), 0.150));
+
+    let report: CommandReport = serde_json::from_slice(&std::fs::read(&notes).unwrap()).unwrap();
+    let artifacts: Vec<_> = report.artifacts.iter().map(|a| a.path.as_str()).collect();
+    assert_eq!(
+        artifacts,
+        [out.to_str().unwrap(), project.to_str().unwrap()]
+    );
+    let bytes = std::fs::read(&project).unwrap();
+    assert_eq!(report.artifacts[1].bytes, bytes.len() as u64);
+    assert_eq!(
+        report.artifacts[1].sha256,
+        dutchman_board_format_neutral::sha256_hex(&bytes)
+    );
+    // What the project holds is not listed as lost; what it has no place for is, by name.
+    let paths: Vec<&str> = report
+        .notes
+        .iter()
+        .flat_map(|n| n.field_paths.iter().map(String::as_str))
+        .collect();
+    assert!(!paths.contains(&"/project"));
+    assert!(!paths.contains(&"/boards/board/rules"));
+    assert!(!paths.iter().any(|p| p.ends_with("/constraint/min")));
+    for field in ["preferred", "max"] {
+        assert!(
+            paths.iter().any(|p| p.starts_with("/boards/board/rules/")
+                && p.ends_with(&format!("/constraint/{field}"))),
+            "{field}"
+        );
+    }
+    assert!(!summary.contains("design rule details"), "{summary}");
+    assert!(!summary.contains("design rule min"), "{summary}");
+}
+
+#[test]
+fn project_parameters_become_text_variables() {
+    let scratch = Scratch::new("variables");
+    // The boards' README files: all-features.PrjPcb and k10-text-vars.kicad_pro, each beside its
+    // board, hold these.
+    let cases: [(PathBuf, &str, &[(&str, &str)]); 2] = [
+        (
+            altium("all-features.PcbDoc"),
+            "a",
+            &[("BoardRevision", "A"), ("PCBNumber", "DN-0001")],
+        ),
+        (
+            kicad("k10-text-vars.kicad_pcb"),
+            "k",
+            &[
+                ("BOARD_ID", "${PCB_NUMBER}-${REVISION}"),
+                ("FINISH", "ENIG"),
+                ("PCB_NUMBER", "DN-0042"),
+            ],
+        ),
+    ];
+    for (board, name, expected) in cases {
+        let out = scratch.0.join(format!("{name}.kicad_pcb"));
+        let done = convert(&board, "kicad", &out, &[]);
+        assert!(done.status.success(), "{}", text(&done.stderr));
+        let project = std::fs::read(scratch.0.join(format!("{name}.kicad_pro"))).unwrap();
+        let mut variables = kicad_pcb::project_variables(&project).unwrap();
+        variables.sort();
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        assert_eq!(variables, expected, "{name}");
+    }
+}
+
+#[test]
+fn a_board_without_rules_gets_no_project_file() {
+    let scratch = Scratch::new("no-rules");
+    let out = scratch.0.join("r.kicad_pcb");
+    let board = kicad("k10-one-resistor.kicad_pcb");
+    let done = convert(&board, "kicad", &out, &[]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    assert_eq!(text(&done.stdout), wrote(&[&out]));
+    assert_eq!(scratch.files(), ["r.kicad_pcb"]);
+
+    // A project that was there is left alone, even with --force, and we say so.
+    let project = scratch.0.join("r.kicad_pro");
+    std::fs::write(&project, b"mine").unwrap();
+    let done = convert(&board, "kicad", &out, &["--force"]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    assert_eq!(text(&done.stdout), wrote(&[&out]));
+    assert!(text(&done.stderr).contains(&format!(
+        "{} was there before and stays as it is",
+        project.display()
+    )));
+    assert_eq!(std::fs::read(&project).unwrap(), b"mine");
+}
+
+#[test]
+fn an_existing_project_file_stays_unless_forced() {
+    let scratch = Scratch::new("existing-project");
+    let out = scratch.0.join("b.kicad_pcb");
+    let project = scratch.0.join("b.kicad_pro");
+    let board = altium("dense-board.PcbDoc");
+    std::fs::write(&project, b"mine").unwrap();
+    let done = convert(&board, "kicad", &out, &["--notes"]);
+    assert_eq!(done.status.code(), Some(1));
+    assert!(done.stdout.is_empty());
+    let said = text(&done.stderr);
+    assert!(
+        said.ends_with(&format!(
+            "{} already exists; add --force to replace it\n",
+            project.display()
+        )),
+        "{said}"
+    );
+    assert_eq!(std::fs::read(&project).unwrap(), b"mine");
+    assert_eq!(scratch.files(), ["b.kicad_pro"]);
+
+    // The message names every file in the way.
+    std::fs::write(&out, b"mine too").unwrap();
+    let done = convert(&board, "kicad", &out, &[]);
+    assert_eq!(done.status.code(), Some(1));
+    assert_eq!(
+        text(&done.stderr),
+        format!(
+            "{} and {} already exist; add --force to replace them\n",
+            out.display(),
+            project.display()
+        )
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), b"mine too");
+
+    let done = convert(&board, "kicad", &out, &["--force"]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    assert_eq!(text(&done.stdout), wrote(&[&out, &project]));
+    assert_eq!(json(&project)["meta"]["filename"], "b.kicad_pro");
+
+    // A folder in the project's place cannot be replaced, so there is no board either.
+    std::fs::remove_file(&out).unwrap();
+    std::fs::remove_file(&project).unwrap();
+    std::fs::create_dir(&project).unwrap();
+    let done = convert(&board, "kicad", &out, &["--force", "--notes"]);
+    assert_eq!(done.status.code(), Some(1));
+    assert!(text(&done.stderr).contains("b.kicad_pro is a folder, not a file"));
+    assert_eq!(scratch.files(), ["b.kicad_pro"]);
+}
+
+#[test]
+fn the_project_of_the_board_itself_is_never_written() {
+    let scratch = Scratch::new("own-project");
+    let [board, project] =
+        ["k10-text-vars.kicad_pcb", "k10-text-vars.kicad_pro"].map(|name| scratch.0.join(name));
+    std::fs::copy(kicad("k10-text-vars.kicad_pcb"), &board).unwrap();
+    std::fs::copy(kicad("k10-text-vars.kicad_pro"), &project).unwrap();
+    let bytes = std::fs::read(&project).unwrap();
+    // The project of this name is the one beside the board.
+    let out = scratch.0.join("k10-text-vars");
+    let refused = |extra: &[&str]| {
+        let done = convert(&board, "kicad", &out, extra);
+        assert_eq!(done.status.code(), Some(1));
+        let said = text(&done.stderr);
+        assert!(said.contains("belongs to the board to convert"), "{said}");
+    };
+    refused(&["--force"]);
+    assert_eq!(std::fs::read(&project).unwrap(), bytes);
+    assert_eq!(
+        scratch.files(),
+        ["k10-text-vars.kicad_pcb", "k10-text-vars.kicad_pro"]
+    );
+
+    // Nor does the board get a project it did not have.
+    std::fs::remove_file(&project).unwrap();
+    let other = kicad("k10-text-vars.kicad_pro");
+    refused(&["--project", other.to_str().unwrap()]);
+    assert_eq!(scratch.files(), ["k10-text-vars.kicad_pcb"]);
 }
 
 #[test]

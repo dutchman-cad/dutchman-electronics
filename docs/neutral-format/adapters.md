@@ -4,7 +4,9 @@ We convert reader output with `board_neutral::convert(&board, &notes)`. This rep
 crate depends on both models; the standalone format crates remain independent.
 We return a validated document or an error, never a partial invalid document.
 The [`convert` command](../../README.md#convert-a-board-to-another-programs-file) runs this
-adapter and a writer. This is a limited milestone 2 envelope.
+adapter and a writer. It also puts the parameters of the board's Altium project, or the text
+variables of its KiCad project, into the document as project attributes; the adapter itself does
+not see them. This is a limited milestone 2 envelope.
 
 | Reader field | Neutral mapping or encode loss |
 |---|---|

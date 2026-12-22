@@ -176,18 +176,33 @@ an Altium board in KiCad:
 dutchman-electronics convert board.PcbDoc --to kicad --out board.kicad_pcb --notes
 ```
 
-`--to` takes `kicad`, `tscircuit`, or `neutral`. The board you convert is never changed. For
-KiCad we write the board file only, with no project file or schematic.
+`--to` takes `kicad`, `tscircuit`, or `neutral`. The board you convert is never changed.
 
-**This is an early version, and part of a board can stay behind.** For example, design
-rules do not come along yet. After each conversion we print how many things did not
-carry over, by kind and with the first few names. Read that list before you use the new file.
+A KiCad board keeps its net classes, its smallest allowed track width and clearance, and its
+text variables in a second file, the project file. When your board has any of these, we write
+that file too, beside the board and with the same name. The command above then prints:
+
+```text
+wrote board.kicad_pcb
+wrote board.kicad_pro
+wrote board.kicad_pcb.notes.json
+```
+
+Keep the first two files together: when you open the board, KiCad finds its project by the name.
+The parameters of an Altium project become KiCad text variables. A board with nothing for the
+project file gets the board file only. If something goes wrong, we write neither file. We write
+no schematic.
+
+**This is an early version, and part of a board can stay behind.** For example, a design rule
+for only some of the nets does not come along yet. After each conversion we print how many
+things did not carry over, by kind and with the first few names. Read that list before you use
+the new file.
 
 | Option | What it does |
 |---|---|
 | `--notes` | Also writes every note to `FILE.notes.json`, here `board.kicad_pcb.notes.json` |
 | `--strict` | Writes nothing if anything would be lost |
-| `--force` | Replaces the output (and its notes file with `--notes`) if it already exists; without it we stop |
+| `--force` | Replaces the output, its KiCad project file, and its notes file (with `--notes`) if they already exist; without it we stop and name them |
 | `--board NAME`, `--project FILE`, `--entry NAME` | Choose the board, the project, or the file inside a ZIP, as for `read` |
 
 A file appears only once it is complete. The exit code is 0 when the board was converted, 1 when

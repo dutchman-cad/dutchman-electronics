@@ -849,7 +849,8 @@ fn layers_usage_mistakes_exit_with_2_and_say_what_is_wrong() -> Result<()> {
 
 // ---- convert ---------------------------------------------------------------------------
 
-/// Every format goes to every target, and only the file asked for is written. A board of fab
+/// Every format goes to every target, and only the file asked for is written, with a KiCad
+/// project beside a KiCad board whose rules or variables need one. A board of fab
 /// outputs or Circuit JSON may hold geometry the neutral document does not take yet: that is
 /// refused with the reason, and nothing is written.
 #[test]
@@ -874,13 +875,23 @@ fn convert_takes_each_format_to_each_target() -> Result<()> {
                 continue;
             }
             assert!(out.status.success(), "{path} to {target}: {stderr}");
-            assert_eq!(
-                String::from_utf8(out.stdout)?,
-                format!("wrote {}\n", file.display())
-            );
+            let project = scratch.0.join("board.kicad_pro");
+            let with_project = target == "kicad" && project.exists();
+            // Every Altium board has rules for the whole board.
+            if target == "kicad" && sample.read_format == "altium_pcbdoc" {
+                assert!(with_project, "{path}");
+            }
+            let mut said = format!("wrote {}\n", file.display());
+            if with_project {
+                said.push_str(&format!("wrote {}\n", project.display()));
+            }
+            assert_eq!(String::from_utf8(out.stdout)?, said);
             assert!(!std::fs::read(&file)?.is_empty(), "{path} to {target}");
             assert!(!stderr.is_empty(), "{path} to {target}");
-            assert_eq!(std::fs::read_dir(&scratch.0)?.count(), 1);
+            assert_eq!(
+                std::fs::read_dir(&scratch.0)?.count(),
+                if with_project { 2 } else { 1 }
+            );
         }
     }
     Ok(())

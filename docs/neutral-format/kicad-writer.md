@@ -311,6 +311,10 @@ and notes apart from the board's, and `dutchman-board write-kicad` takes
 `--project FILE`. KiCad takes a board's project from the file with the same stem.
 Budget and strict mode work as they do for the board. The command writes both files or neither.
 
+`dutchman-electronics convert --to kicad` writes the project file without being asked, when it
+holds a net class, a board minimum, or a text variable. Otherwise the board stays one file. The
+project file of the board being converted is never written.
+
 Our evidence is three CC0 files, each with a README. `fixtures/kicad/add_text_vars.py` wrote
 `k10-all-features.kicad_pro` and `k10-text-vars.kicad_pro`, and KiCad 10.0.8 showed the variables
 of the second one. KiCad 10.0.9 itself saved `k10-net-rules.kicad_pro`, with a different known

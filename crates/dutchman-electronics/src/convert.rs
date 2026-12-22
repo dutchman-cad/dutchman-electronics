@@ -1,5 +1,6 @@
 //! `convert`: reads a board, turns it into the neutral design document, and writes that as a
-//! KiCad board, a Circuit JSON file, or the neutral document itself.
+//! KiCad board, a Circuit JSON file, or the neutral document itself. A KiCad board gets its
+//! project file beside it when that holds something: net classes, board minimums, or variables.
 //!
 //! Every loss the reader, the adapter, or the writer notes is counted in a short summary; with
 //! `--notes` the full list goes into a JSON file beside the output. Files are written whole
@@ -11,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use board_model::{english_list, Conjunction};
 use dutchman_board_core::{
-    Artifact, Budget, CommandReport, LossCounts, Note, Refusal, Severity, Stage,
+    Artifact, Budget, CommandReport, LossCounts, Note, Refusal, RefusalKind, Severity, Stage,
 };
 use dutchman_board_model::{Board, Document, NetRef, FORMAT, FORMAT_VERSION};
 
@@ -37,7 +38,9 @@ KiCad .kicad_pcb, or a tscircuit .circuit.json. We recognize the format by the f
 and we never change the file.
 
 --to says what to write:
-  kicad       a KiCad 10 board; name it something.kicad_pcb
+  kicad       a KiCad 10 board; name it something.kicad_pcb. When the board has net classes,
+              smallest widths and clearances, or text variables, we also write them to the
+              KiCad project file something.kicad_pro beside it
   tscircuit   a Circuit JSON file; name it something.circuit.json
   neutral     our own neutral design document (JSON)
 
@@ -49,7 +52,8 @@ over, by kind, with the first few names. Check that list before you rely on the 
 options:
   --notes          also write every note to FILE.notes.json
   --strict         write nothing if anything would be lost
-  --force          replace FILE (and FILE.notes.json with --notes) if it already exists
+  --force          replace FILE, its KiCad project file, and with --notes FILE.notes.json,
+                   if they already exist
   --board NAME     which board of an Altium project or tscircuit panel to convert
   --project FILE   the project whose parameters the board's texts use
   --entry NAME     which file of a ZIP of Gerber files to start from
@@ -159,10 +163,19 @@ pub fn parse(words: &[&str]) -> Result<Request, String> {
             extra => return Err(format!("unexpected {extra}")),
         }
     }
+    let input = input.ok_or("convert needs a file")?;
+    let target = target.ok_or_else(|| format!("convert needs --to {choices}"))?;
+    let out = out.ok_or("convert needs --out FILE")?;
+    if target == Target::Kicad && has_extension(&out, "kicad_pro") {
+        return Err(
+            "--out names the board, such as board.kicad_pcb; the project file goes beside it"
+                .into(),
+        );
+    }
     Ok(Request {
-        input: input.ok_or("convert needs a file")?,
-        target: target.ok_or_else(|| format!("convert needs --to {choices}"))?,
-        out: out.ok_or("convert needs --out FILE")?,
+        input,
+        target,
+        out,
         notes,
         strict,
         force,
@@ -190,11 +203,14 @@ pub fn run(request: &Request) -> Outcome {
 
 fn convert(request: &Request, losses: &mut String) -> Result<Vec<PathBuf>, String> {
     let beside = notes_path(&request.out);
-    // Refused before the board is read; checked again when the files are put in place.
-    check_free(request, &request.out)?;
+    let project = (request.target == Target::Kicad).then(|| project_path(&request.out));
+    let mut wanted = vec![request.out.as_path()];
     if request.notes {
-        check_free(request, &beside)?;
+        wanted.push(&beside);
     }
+    // Refused before the board is read; checked again when the files are put in place. Whether
+    // there will be a project file is not known yet.
+    check_free(request, &wanted, project.as_deref())?;
 
     let input = package::open(
         &request.input,
@@ -212,14 +228,15 @@ fn convert(request: &Request, losses: &mut String) -> Result<Vec<PathBuf>, Strin
     }
     let (format, outcome) =
         package::read_design(&input, request.board.as_deref(), request.entry.as_deref())?;
-    let document = board_neutral::convert(&outcome.board, &outcome.notes).map_err(|e| {
+    let mut document = board_neutral::convert(&outcome.board, &outcome.notes).map_err(|e| {
         format!(
             "cannot convert {}: {}",
             request.input.display(),
             shortened(&e.to_string(), MOST_ERROR)
         )
     })?;
-    let (bytes, notes) = encode(&document, request.target).map_err(|e| {
+    document.project.attributes = input.parameters.iter().cloned().collect();
+    let encoded = encode(&document, request.target, project.as_deref()).map_err(|e| {
         format!(
             "cannot convert {} to {}: {}",
             request.input.display(),
@@ -227,6 +244,7 @@ fn convert(request: &Request, losses: &mut String) -> Result<Vec<PathBuf>, Strin
             shortened(&e.message, MOST_ERROR)
         )
     })?;
+    let notes = encoded.notes;
     *losses = summary(&document, &notes, request);
     if request.strict && notes.iter().any(|n| n.severity != Severity::Info) {
         return Err(
@@ -234,13 +252,29 @@ fn convert(request: &Request, losses: &mut String) -> Result<Vec<PathBuf>, Strin
         );
     }
 
-    let mut files = vec![(request.out.clone(), bytes)];
+    let mut files = Vec::new();
+    match (project, encoded.project) {
+        (Some(path), Some(bytes)) => {
+            check_own_project(&path, &[&request.input, &input.path])?;
+            wanted.insert(1, &path);
+            check_free(request, &wanted, None)?;
+            check_source(&path, opened())?;
+            files.push((path, bytes));
+        }
+        (Some(path), None) if path.exists() => losses.push_str(&format!(
+            "\n{} was there before and stays as it is; KiCad will open the new board with it.",
+            path.display()
+        )),
+        _ => {}
+    }
+    files.push((request.out.clone(), encoded.bytes));
     if request.notes {
         let mut report = CommandReport::new("convert");
         report.source = Some(format);
         report.target = Some(request.target.identity());
         report.artifacts = files
             .iter()
+            .rev()
             .map(|(path, bytes)| Artifact {
                 path: path.display().to_string(),
                 sha256: dutchman_board_format_neutral::sha256_hex(bytes),
@@ -259,26 +293,83 @@ fn convert(request: &Request, losses: &mut String) -> Result<Vec<PathBuf>, Strin
     Ok(files.into_iter().map(|(path, _)| path).rev().collect())
 }
 
-/// The target's bytes and every note, those the document already carries included.
-fn encode(document: &Document, target: Target) -> Result<(Vec<u8>, Vec<Note>), Refusal> {
+/// What a target's writer gave.
+struct Encoded {
+    bytes: Vec<u8>,
+    /// The KiCad project file, when it holds something of the board.
+    project: Option<Vec<u8>>,
+    /// Every note, those the document already carries included.
+    notes: Vec<Note>,
+}
+
+/// Encodes the document. `project` is where a KiCad project file would go.
+fn encode(document: &Document, target: Target, project: Option<&Path>) -> Result<Encoded, Refusal> {
     let budget = Budget::default();
     match target {
         Target::Kicad => {
-            let written = dutchman_board_format_kicad::encode(document, &budget, false)?;
+            let board = dutchman_board_format_kicad::encode(document, &budget, false)?;
+            let beside = match project {
+                Some(path) => encode_project(document, path, &budget)?,
+                None => None,
+            };
             let mut notes = document.notes.clone();
-            notes.extend(written.notes);
-            Ok((written.bytes, notes))
+            let project = match beside {
+                Some(project) => {
+                    notes.extend(dutchman_board_format_kicad::combine_notes(
+                        document,
+                        board.notes,
+                        project.notes,
+                    ));
+                    Some(project.bytes)
+                }
+                None => {
+                    notes.extend(board.notes);
+                    None
+                }
+            };
+            Ok(Encoded {
+                bytes: board.bytes,
+                project,
+                notes,
+            })
         }
         Target::Tscircuit => {
             // This writer's notes include the document's.
             let written = dutchman_board_format_tscircuit::encode(document, &budget, false)?;
-            Ok((written.bytes, written.notes))
+            Ok(Encoded {
+                bytes: written.bytes,
+                project: None,
+                notes: written.notes,
+            })
         }
         Target::Neutral => {
             let written = dutchman_board_format_neutral::encode(document, &budget)?;
-            Ok((written.bytes, document.notes.clone()))
+            Ok(Encoded {
+                bytes: written.bytes,
+                project: None,
+                notes: document.notes.clone(),
+            })
         }
     }
+}
+
+/// The project file for `path`, or nothing when it would say no more than its own name.
+fn encode_project(
+    document: &Document,
+    path: &Path,
+    budget: &Budget,
+) -> Result<Option<dutchman_board_format_kicad::Encoded>, Refusal> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let project = dutchman_board_format_kicad::encode_project(document, &name, budget, false)?;
+    let keys: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&project.bytes)
+        .map_err(|_| {
+        Refusal::new(
+            RefusalKind::Internal,
+            "kicad.project_json",
+            "Cannot read back the project file",
+        )
+    })?;
+    Ok(keys.keys().any(|key| key != "meta").then_some(project))
 }
 
 // ---- files -----------------------------------------------------------------------------
@@ -290,19 +381,69 @@ fn notes_path(out: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Refuses a path that is the input, a folder, or an existing file without `--force`.
-fn check_free(request: &Request, path: &Path) -> Result<(), String> {
-    let Ok(found) = std::fs::symlink_metadata(path) else {
-        return Ok(());
+fn has_extension(path: &Path, extension: &str) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+}
+
+/// `board.kicad_pcb` gives `board.kicad_pro`, the project KiCad opens with that board. Any other
+/// name keeps its ending, so that the project of a different board is never meant.
+fn project_path(out: &Path) -> PathBuf {
+    if has_extension(out, "kicad_pcb") {
+        return out.with_extension("kicad_pro");
+    }
+    let mut name = out.as_os_str().to_os_string();
+    name.push(".kicad_pro");
+    PathBuf::from(name)
+}
+
+/// Refuses to write the project file of a KiCad board that is being converted, also when that
+/// board has none yet.
+fn check_own_project(project: &Path, boards: &[&Path]) -> Result<(), String> {
+    let folder = |path: &Path| match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.canonicalize().ok(),
+        _ => Path::new(".").canonicalize().ok(),
     };
-    if path.is_dir() {
-        return Err(format!("{} is a folder, not a file", path.display()));
+    for board in boards.iter().filter(|b| has_extension(b, "kicad_pcb")) {
+        let own = board.with_extension("kicad_pro");
+        let same_name = own.file_name() == project.file_name()
+            && folder(&own).is_some_and(|f| folder(project) == Some(f));
+        let same_file = own
+            .canonicalize()
+            .is_ok_and(|o| project.canonicalize().is_ok_and(|p| p == o));
+        if same_name || same_file {
+            return Err(format!(
+                "{} belongs to the board to convert; choose another --out file",
+                project.display()
+            ));
+        }
     }
-    if !request.force || !(found.is_file() || found.is_symlink()) {
-        return Err(exists(path));
+    Ok(())
+}
+
+/// Refuses paths that are the input, a folder, or an existing file without `--force`. The message
+/// names every file in the way, and `sibling` too when it exists.
+fn check_free(request: &Request, paths: &[&Path], sibling: Option<&Path>) -> Result<(), String> {
+    let mut taken = Vec::new();
+    for path in paths {
+        let Ok(found) = std::fs::symlink_metadata(path) else {
+            continue;
+        };
+        if path.is_dir() {
+            return Err(format!("{} is a folder, not a file", path.display()));
+        }
+        if !request.force || !(found.is_file() || found.is_symlink()) {
+            taken.push(*path);
+            continue;
+        }
+        let sources = std::iter::once(request.input.as_path()).chain(request.project.as_deref());
+        check_source(path, sources)?;
     }
-    let sources = std::iter::once(request.input.as_path()).chain(request.project.as_deref());
-    check_source(path, sources)
+    if taken.is_empty() {
+        return Ok(());
+    }
+    taken.extend(sibling.filter(|path| std::fs::symlink_metadata(path).is_ok()));
+    Err(exists(&taken))
 }
 
 /// Refuses to write over a file the conversion reads.
@@ -321,11 +462,15 @@ fn check_source<'a>(path: &Path, sources: impl Iterator<Item = &'a Path>) -> Res
     Ok(())
 }
 
-fn exists(path: &Path) -> String {
-    format!(
-        "{} already exists; add --force to replace it",
-        path.display()
-    )
+fn exists(paths: &[&Path]) -> String {
+    let names: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+    let (verb, them) = if names.len() == 1 {
+        ("exists", "it")
+    } else {
+        ("exist", "them")
+    };
+    let names = english_list(&names, Conjunction::And);
+    format!("{names} already {verb}; add --force to replace {them}")
 }
 
 /// Writes every file whole under a temporary name, then puts them all in place.
@@ -383,7 +528,7 @@ fn place(partial: &Path, path: &Path, force: bool) -> Result<(), String> {
     if !force {
         match std::fs::hard_link(partial, path) {
             Ok(()) => return Ok(()),
-            Err(_) if std::fs::symlink_metadata(path).is_ok() => return Err(exists(path)),
+            Err(_) if std::fs::symlink_metadata(path).is_ok() => return Err(exists(&[path])),
             // Some file systems have no links.
             Err(_) => {}
         }
@@ -452,12 +597,19 @@ impl Group {
 const FAMILIES: &[(&str, &str, &str)] = &[
     ("components", "component", "components"),
     ("copper_regions", "copper area", "copper areas"),
+    (
+        "differential_pairs",
+        "differential pair",
+        "differential pairs",
+    ),
     ("footprints", "footprint", "footprints"),
     ("graphics", "drawing", "drawings"),
     ("keepouts", "keepout", "keepouts"),
     ("layers", "layer", "layers"),
+    ("netclasses", "net class", "net classes"),
     ("nets", "net", "nets"),
     ("routes", "track", "tracks"),
+    ("rules", "design rule", "design rules"),
     ("texts", "text", "texts"),
     ("vias", "via", "vias"),
     ("zones", "zone", "zones"),
@@ -504,12 +656,15 @@ impl<'a> Finder<'a> {
         match family {
             "components" => keys(&b.components),
             "copper_regions" => keys(&b.copper_regions),
+            "differential_pairs" => keys(&b.differential_pairs),
             "footprints" => keys(&b.footprints),
             "graphics" => keys(&b.graphics),
             "keepouts" => keys(&b.keepouts),
             "layers" => keys(&b.layers),
+            "netclasses" => keys(&b.netclasses),
             "nets" => keys(&b.nets),
             "routes" => keys(&b.routes),
+            "rules" => keys(&b.rules),
             "texts" => keys(&b.texts),
             "vias" => keys(&b.vias),
             "zones" => keys(&b.zones),
@@ -543,11 +698,20 @@ impl<'a> Finder<'a> {
             "graphics" => self.layer(&b.graphics.get(id)?.layer),
             "keepouts" => b.keepouts.get(id)?.name.clone(),
             "layers" => b.layers.get(id)?.name.clone(),
+            "differential_pairs" => {
+                b.differential_pairs.get(id)?;
+                Some(id.to_string())
+            }
+            "netclasses" => {
+                let class = b.netclasses.get(id)?;
+                Some(class.name.clone().unwrap_or_else(|| id.to_string()))
+            }
             "nets" => Some(b.nets.get(id)?.net_name.clone()),
             "routes" => {
                 let route = b.routes.get(id)?;
                 on(&route.net, &route.layer)
             }
+            "rules" => b.rules.get(id)?.name.clone(),
             "texts" => Some(format!("\"{}\"", b.texts.get(id)?.text)),
             "vias" => self.net(&b.vias.get(id)?.net),
             "zones" => b.zones.get(id)?.name.clone(),
@@ -612,9 +776,15 @@ impl<'a> Finder<'a> {
                 .into_iter()
                 .map(|id| (id.to_string(), self.name(family, id).unwrap_or_default()))
                 .collect();
+            if family == "netclasses" && found.things.is_empty() {
+                // KiCad needs the class every net falls back on.
+                found.kind = "Default net class".into();
+                found.things = vec![(String::new(), "KiCad uses its own values".into())];
+            }
             return found;
         }
         let (id, field) = self.split(family, tail);
+        let field = field.strip_prefix("constraint/").unwrap_or(field);
         match field.strip_prefix("pads/") {
             Some(pad) => {
                 let (pad, field) = pad.split_once('/').unwrap_or((pad, ""));
@@ -786,6 +956,58 @@ mod tests {
                 entry: Some("a.gbr".into()),
             }
         );
+    }
+
+    #[test]
+    fn a_project_file_is_named_after_its_board_and_never_given_as_out() {
+        for (out, project) in [
+            ("a/b.kicad_pcb", "a/b.kicad_pro"),
+            ("B.KICAD_PCB", "B.kicad_pro"),
+            // Not b.kicad_pro, which would belong to a board named b.kicad_pcb.
+            ("b.v2", "b.v2.kicad_pro"),
+            ("b", "b.kicad_pro"),
+        ] {
+            assert_eq!(project_path(Path::new(out)), PathBuf::from(project));
+        }
+        let refused = parse(&["a", "--to", "kicad", "--out", "b.kicad_pro"]).unwrap_err();
+        assert!(refused.contains("board.kicad_pcb"), "{refused}");
+        assert!(parse(&["a", "--to", "neutral", "--out", "b.kicad_pro"]).is_ok());
+    }
+
+    #[test]
+    fn project_losses_are_named_in_plain_words() {
+        let source = board_model::Board {
+            thickness: Some(1.6),
+            ..Default::default()
+        };
+        let mut document = board_neutral::convert(&source, &[]).unwrap();
+        let rule = serde_json::json!({
+            "name": "Width",
+            "attributes": {},
+            "scope": [{"type": "all"}],
+            "constraint": {"type": "track_width", "min": 0.15, "max": 0.5},
+        });
+        let board = document.boards.get_mut("board").unwrap();
+        board
+            .rules
+            .insert("rule-0".into(), serde_json::from_value(rule).unwrap());
+        let finder = Finder::new(&document);
+        let named = |path: &str| {
+            let found = finder.find(path);
+            (found.kind, found.things[0].1.clone())
+        };
+        assert_eq!(
+            named("/boards/board/rules/rule-0/constraint/max"),
+            ("design rule max".into(), "Width".into())
+        );
+        assert_eq!(
+            named("/boards/board/netclasses"),
+            (
+                "Default net class".into(),
+                "KiCad uses its own values".into()
+            )
+        );
+        assert_eq!(named("/project/id").0, "project id");
     }
 
     #[test]
