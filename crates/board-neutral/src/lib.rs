@@ -12,6 +12,7 @@ mod drawn;
 mod fit;
 mod letters;
 mod mask;
+mod paste;
 mod plain;
 mod repair;
 mod stackup;
@@ -323,7 +324,7 @@ fn pad(
     doc: &mut n::Document,
     (i, item): (usize, &b::CopperItem),
     net: n::NetRef,
-    masks: &mut mask::Masks,
+    (masks, pastes): (&mut mask::Masks, &mut paste::Pastes),
 ) -> Result<(), Refusal> {
     let (board, stack) = (lookup.board, &lookup.stack);
     let (layer, at, owner, hole, plated, rotation, inner) = match item {
@@ -496,6 +497,10 @@ fn pad(
         );
     }
     masks.pad(item, flip, &mut ps);
+    let has_copper = |s: &n::LayerShape| matches!(s, n::LayerShape::Shape { .. });
+    if ps.layers.values().any(has_copper) {
+        pastes.pad(i, flip, &mut ps);
+    }
     let drills = hole
         .map(|h| {
             let mut d = drill(h, format!("pad-drill-{i}"), plated);
@@ -913,6 +918,7 @@ fn build(
         n::NetRef::Unknown
     };
     let mut masks = mask::Masks::new(board, &mut out)?;
+    let mut pastes = paste::Pastes::new(board, &mut out)?;
     for (i, item) in board.copper.iter().enumerate() {
         limits.check(1, &doc)?;
         if matches!(item, b::CopperItem::Track { from, to, .. } if from == to) {
@@ -1006,7 +1012,8 @@ fn build(
                     doc.notes.push(note.with_path(format!("/copper/{i}")));
                     continue;
                 }
-                pad(&lookup, &mut out, &mut doc, (i, item), net, &mut masks)?;
+                let settings = (&mut masks, &mut pastes);
+                pad(&lookup, &mut out, &mut doc, (i, item), net, settings)?;
             }
             b::CopperItem::Region {
                 layer,
@@ -1195,6 +1202,7 @@ fn build(
         }
     }
     masks.finish(&mut doc);
+    pastes.finish(&mut doc);
     for note in notes {
         let code = match note.severity {
             b::Severity::Dropped => "source.unsupported_dropped",

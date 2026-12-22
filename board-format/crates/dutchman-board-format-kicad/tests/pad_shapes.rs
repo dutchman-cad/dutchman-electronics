@@ -467,3 +467,78 @@ fn many_placements_of_a_large_shape_stay_within_the_budget() {
     assert_ne!(refusal.code, "check.invalid");
     assert!(encode(&doc, &Budget::default(), false).is_ok());
 }
+
+/// The pad tokens of a file, each up to its place.
+fn pad_tokens(text: &str) -> Vec<&str> {
+    text.lines().filter(|l| l.starts_with("(pad ")).collect()
+}
+
+#[test]
+fn a_pad_on_the_far_face_names_the_layers_of_that_face() {
+    let copper = || shape(json!({"type": "rectangle", "width": 3, "height": 2}));
+    let mut pad = surface(copper());
+    pad["padstack"]["layers"] = json!({"bottom": copper()});
+    pad["padstack"]["margins"] =
+        json!({"bottom_mask": {"absolute": 0.07}, "bottom_paste": {"absolute": -0.05}});
+    for (side, letter) in [("top", "B"), ("bottom", "F")] {
+        let (text, result) = write(&document(pad.clone(), side, 0.0));
+        let [token] = pad_tokens(&text)[..] else {
+            panic!("{text}")
+        };
+        let layers = format!("(layers \"{letter}.Cu\" \"{letter}.Mask\" \"{letter}.Paste\")");
+        assert_has(token, &layers);
+        assert_has(
+            token,
+            "(solder_mask_margin 0.07) (solder_paste_margin -0.05)",
+        );
+        for field in ["", "/mask/bottom", "/paste", "/padstack/layers"] {
+            assert!(codes(&result, &format!("{PAD}{field}")).is_empty());
+        }
+    }
+    // Paste on the side without copper has no place.
+    pad["padstack"]["margins"]["top_paste"] = json!({"absolute": 0.1});
+    let (_, result) = write(&document(pad, "top", 0.0));
+    let far = format!("{PAD}/padstack/layers/top_paste");
+    assert_eq!(codes(&result, &far), ["target.feature_dropped"]);
+}
+
+#[test]
+fn copper_on_both_faces_without_a_hole_is_two_pads() {
+    let circle = |d: f64| shape(json!({"type": "circle", "diameter": d}));
+    let mut pad = surface(circle(2.0));
+    pad["padstack"]["layers"]["bottom"] = circle(1.5);
+    pad["padstack"]["layers"]["bottom_paste"] = json!({"state": "no_copper"});
+    pad["padstack"]["margins"] = json!({"top_mask": {"absolute": 0.07},
+        "bottom_mask": {"absolute": 0.03}, "top_paste": {"absolute": 0}});
+    for (side, near, far) in [("top", "F", "B"), ("bottom", "B", "F")] {
+        let (text, result) = write(&document(pad.clone(), side, 0.0));
+        let [first, second] = pad_tokens(&text)[..] else {
+            panic!("{text}")
+        };
+        assert_has(first, "(pad \"1\" smd circle (size 2 2)");
+        assert_has(
+            first,
+            &format!("(layers \"{near}.Cu\" \"{near}.Mask\" \"{near}.Paste\")"),
+        );
+        assert_has(first, "(solder_mask_margin 0.07) (solder_paste_margin 0)");
+        assert_has(second, "(pad \"1\" smd circle (size 1.5 1.5)");
+        assert_has(second, &format!("(layers \"{far}.Cu\" \"{far}.Mask\")"));
+        assert_has(second, "(solder_mask_margin 0.03)");
+        assert!(!second.contains("paste"));
+        assert_eq!(
+            codes(&result, &format!("{PAD}/padstack/layers")),
+            ["target.intent_flattened"]
+        );
+        assert!(codes(&result, PAD).is_empty());
+    }
+}
+
+#[test]
+fn a_pad_with_no_copper_and_no_hole_is_named() {
+    let pad = surface(json!({"state": "no_copper"}));
+    let (text, result) = write(&document(pad, "top", 0.0));
+    assert!(pad_tokens(&text).is_empty());
+    assert_eq!(codes(&result, PAD), ["target.feature_dropped"]);
+    let message = "The pad has no copper and no hole";
+    assert!(result.notes.iter().any(|n| n.message == message));
+}

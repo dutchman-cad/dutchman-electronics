@@ -360,19 +360,21 @@ impl InputFormat for Altium {
             );
         }
         let mut pad_regions = std::collections::BTreeSet::new();
+        let mut pad_paste = std::collections::BTreeMap::new();
         if let Some(data) = &pads6 {
-            copper.extend(
-                copper::pads(
-                    data,
-                    &layers,
-                    &components,
-                    &shape.other_regions,
-                    &mut pad_regions,
-                    &mut drills,
-                    &mut notes,
-                )
-                .map_err(ReadError::Invalid)?,
-            );
+            let pads = copper::pads(
+                data,
+                &layers,
+                &components,
+                &shape.other_regions,
+                &mut pad_regions,
+                &mut drills,
+                &mut notes,
+            )
+            .map_err(ReadError::Invalid)?;
+            let first = copper.len();
+            pad_paste.extend(pads.paste.into_iter().map(|(i, p)| (first + i, p)));
+            copper.extend(pads.items);
         }
         if let Some(data) = &vias6 {
             copper.extend(
@@ -403,6 +405,14 @@ impl InputFormat for Altium {
         let rules6 = read_stream(&mut container, "/Rules6/Data")?;
         let solder_mask_expansion =
             mask::expansion(rules6.as_deref(), &mut notes).map_err(ReadError::Invalid)?;
+        // A layer mapping may split a pad into several, so its paste is not read then.
+        let pad_paste = if mapping.0.is_empty() {
+            let rules = rules6.as_deref();
+            mask::pad_paste(pad_paste, rules, &copper, &layers.layers, &mut notes)
+                .map_err(ReadError::Invalid)?
+        } else {
+            Default::default()
+        };
         let design_rules =
             rules::read(rules6.as_deref(), &mid_layers).map_err(ReadError::Invalid)?;
         let mut pours = 0usize;
@@ -526,6 +536,7 @@ impl InputFormat for Altium {
                 design_rules,
                 nets_stated,
                 strata,
+                pad_paste,
                 ..Board::default()
             },
             notes,

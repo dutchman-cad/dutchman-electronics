@@ -3414,6 +3414,7 @@ pub fn read(
             nets_stated: r.nets_stated,
             // The stack-up gives the planes in `stack`; its sheets are not listed.
             strata: Vec::new(),
+            pad_paste: Default::default(),
         },
         notes,
         models: r.models_used,

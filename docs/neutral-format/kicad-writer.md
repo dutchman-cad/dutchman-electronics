@@ -325,6 +325,19 @@ shows the layer names. No KiCad 10 board of ours sets a margin: the two margin t
 https://dev-docs.kicad.org/en/file-formats/sexpr-intro/, as our reader uses them. The mask layers
 and paste layers of the board stand in the layer table with the numbers our boards have.
 
+**Pads without a hole.** KiCad lets a part hold a pad on the face it is not on, so we write a pad on
+the layers of the face where its copper is. None of our KiCad boards has such a pad, so we asked KiCad
+10.0.9: we wrote one part on each side of a board, turned by 30 degrees, with a trapezoid, a
+chamfered rectangle, and a custom shape on both faces. Its design check found nothing wrong. It
+plotted the same copper, mask, and paste on both faces, so a pad on the far face has the same
+place, turn, shape, and margins, and only its layer names change.
+
+A pad with copper on both faces and no hole becomes two KiCad pads with the same number and net, each
+with the mask and paste of its face, and a `target.intent_flattened` note at `padstack/layers`.
+
+When a margin makes the paste larger than a rectangular pad, KiCad rounds the corners of the opening by
+that margin. A margin that leaves nothing of the pad gives no paste.
+
 These stay outside the envelope, each with a note:
 
 - Custom shapes with holes, differences, a fill rule, or curves other than lines and arcs.
@@ -338,7 +351,8 @@ These stay outside the envelope, each with a note:
   said `rect` or `square`.
 - Plated holes without copper. None of our boards has one, so a plated standalone hole is
   left out.
-- Pads without a hole whose copper is on the far side or on several layers.
+- Copper of a pad without a hole on an inner layer. The copper on its outer layers is written.
+- Mask and paste of a pad without a hole on a face where it has no copper.
 - Different mask margins on the two sides of one pad: KiCad has one value, so we write none.
 - Margin ratios, paste shapes other than the copper, and paste on pads with a hole.
 

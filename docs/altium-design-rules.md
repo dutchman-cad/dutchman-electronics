@@ -23,7 +23,7 @@ Every rule has `RULEKIND`, `NAME`, `ENABLED`, `PRIORITY`, `SCOPE1EXPRESSION`, an
 | `Clearance` | `GAP`, `GENERICCLEARANCE` | `dense-board`: 0.254. Both fields hold it, and no board tells them apart | `clearance` |
 | `HoleSize` | `MAXLIMIT` | `dense-board`: holes up to 3.500 | `hole_size` |
 | `SolderMaskExpansion` | `EXPANSION`, `ISTENTINGTOP` | `mask-expansion-*`: 0, 0.050, 0.150, and 0.200. `vias-tented-rule`: tented | None: the mask reader applies the expansion |
-| `PasteMaskExpansion` | `EXPANSION` | `paste`: -0.050 | None |
+| `PasteMaskExpansion` | `EXPANSION` | `paste`: -0.050 | None: the mask reader applies it to pads without a hole |
 | `PlaneClearance` | `CLEARANCE` | `four-layer-planes`: 0.300 | None: the plane reader applies it |
 | `PlaneConnect` | `PLANECONNECTSTYLE`, `RELIEFEXPANSION`, `RELIEFAIRGAP`, `RELIEFCONDUCTORWIDTH`, `RELIEFENTRIES` | `four-layer-planes`: relief, 0.508, 0.254, 0.254, and 4 | None: the plane reader applies it |
 | `PolygonConnect` | `CONNECTSTYLE`, `AIRGAPWIDTH`, `RELIEFCONDUCTORWIDTH`, `RELIEFENTRIES`, `POLYGONRELIEFANGLE` | `plane-polygon-connect`: relief, 10mil, 10mil, 4, and 90 Angle | None: the poured copper already has it |
@@ -107,6 +107,9 @@ Each is a copy of `empty-outline` with one change, and its numbers go in `README
 | `rule-annular-ring` | Minimum Annular Ring: 0.120 | `MinimumAnnularRing`: `MINIMUMRING` |
 | `rule-width-layers` (from `four-layer`) | Width 0.150 on Top Layer, 0.200 on the first inner layer, 0.250 on the second, and 0.300 on Bottom Layer | The per-layer width fields |
 | `rule-disabled` | A second width rule, 0.400 for all objects, switched off | `ENABLED=FALSE` |
+| `paste-rule-scope` | Two surface pads; paste mask expansion -0.050 for all, with a second rule of 0.100 for one pad only; export the Top Paste Gerber | What a pad stores when a narrower paste rule holds for it |
+| `paste-two-face` | A round 2.000 pad on Multi-Layer with a hole size of 0; export both paste Gerbers | Whether such a pad gets paste, and on which faces |
+| `paste-through-hole` | Two plated round 2.000 pads with a 1.000 hole, one of them with a manual paste expansion of 0.100; export both paste Gerbers | Whether a pad with a hole can get paste |
 
 The files already hold `RoutingVias`, `HoleToHoleClearance`, and `DiffPairsRouting` records with
 Altium's defaults, but no README records those defaults, so we do not read them.

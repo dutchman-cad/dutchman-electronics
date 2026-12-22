@@ -526,6 +526,82 @@ fn check(case: &Case, side: &str, rotation: f64, own: f64, mirror: bool) {
     }
 }
 
+/// A pad without a hole on the face its part is not on, and one with copper on both faces, which
+/// is one KiCad pad for each. Each face has a mask margin of its own.
+#[test]
+fn surface_pads_survive_on_the_far_face_and_on_both() {
+    for case in cases().iter().filter(|c| c.drill.is_none()) {
+        for side in ["top", "bottom"] {
+            for (rotation, own) in [(0.0, 0.0), (90.0, 20.0), (30.0, 20.0)] {
+                for faces in [&["bottom"][..], &["top", "bottom"]] {
+                    check_faces(case, side, rotation, own, faces);
+                }
+            }
+        }
+    }
+}
+
+fn check_faces(case: &Case, side: &str, rotation: f64, own: f64, faces: &[&str]) {
+    let label = format!("{}, {side}, {rotation}, {own}, {faces:?}", case.name);
+    let mut layer = copper(&case.shape);
+    layer["offset"] = json!({"x": case.offset.0, "y": case.offset.1});
+    layer["rotation"] = json!(case.rotation);
+    let mut stack = json!({"layers": {}, "margins": {
+        "top_mask": {"absolute": 0.07}, "bottom_mask": {"absolute": 0.03}}});
+    for face in faces {
+        stack["layers"][*face] = layer.clone();
+    }
+    let pad_value = json!({"number": "1", "position": {"x": 2.5, "y": 1.25}, "rotation": own,
+        "padstack": stack});
+    let doc = document(
+        0,
+        json!({"c": component("U1", (120.0, -110.0), rotation, side)}),
+        json!({"U1": {"pads": {"p": pad_value}}}),
+        json!([]),
+    );
+    let placement = &doc.boards["b"].components["c"].placement;
+    let on_board = |p: (f64, f64)| {
+        let p = sum(turned(p, own), (2.5, 1.25));
+        let p = placement.apply_point(n::Point::new(p.0, p.1));
+        Point { x: p.x, y: p.y }
+    };
+    let (board, _) = write(&doc);
+    assert_eq!(board.copper.len(), faces.len(), "{label}");
+    for face in faces {
+        // A part on the bottom exchanges its two sides.
+        let name = if *face == side { "F.Cu" } else { "B.Cu" };
+        let margin = if *face == "top" { 0.07 } else { 0.03 };
+        let (contours, mask) = board
+            .copper
+            .iter()
+            .find_map(|item| {
+                let (CopperItem::Pad {
+                    layer,
+                    mask_expansion,
+                    ..
+                }
+                | CopperItem::PolygonPad {
+                    layer,
+                    mask_expansion,
+                    ..
+                }) = item
+                else {
+                    return None;
+                };
+                (board.layers[*layer].name == name).then(|| (pad(item).0, *mask_expansion))
+            })
+            .unwrap_or_else(|| panic!("{label}: nothing on {name}"));
+        assert_eq!(contours.len(), 1, "{label}");
+        for p in &case.edge {
+            let p = on_board(sum(turned(*p, case.rotation), case.offset));
+            assert!(to_edge(p, &contours[0]) <= TOLERANCE, "{label}: {p:?}");
+        }
+        let size = area(&contours[0]);
+        assert!(near(size, case.area), "{label}: {size}");
+        assert!(near(mask[0].unwrap(), margin), "{label}: {mask:?}");
+    }
+}
+
 // ----- mask and holes -----
 
 #[test]

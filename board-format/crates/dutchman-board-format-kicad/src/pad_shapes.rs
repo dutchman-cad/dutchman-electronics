@@ -123,61 +123,70 @@ pub(super) fn write_pads(
             output.len().saturating_add(drawn.len()) as u64,
         )?;
         growth.report(notes)?;
-        let built = match build(layers, pad, flip) {
-            Ok(built) => built,
+        let parts = match build(layers, pad, flip) {
+            Ok(parts) => parts,
             Err(reason) => {
                 note(notes, "target.feature_dropped", &path, reason);
                 continue;
             }
         };
-        let opening = openings(layers, pad, flip, &built, notes, &path);
         let net = component.pad_nets.get(id);
-        let unused = if built.rings {
-            let places = layers.places(pad, flip);
-            let field = format!("{path}/padstack/layers");
-            unused_layers::tokens(&places, &layers.joins, net, notes, &field)
-        } else {
-            String::new()
-        };
-        drawn.push_str(&opening.drawn);
-        let at = flip.apply(add(pad.position, turned(built.origin, pad.rotation)));
-        if let Some(bored) = &built.bored {
-            let on_board = add(placement.position, turned(at, placement.rotation));
-            growth.sizes.bored(on_board, bored);
-        }
-        output.push_str(&format!(
-            "(pad {} {} {} (size {} {}) (layers {}{}){unused}{}{} (at {} {})",
-            quoted(pad.number.as_deref().unwrap_or_default()),
-            built.kind,
-            built.copper.name,
-            num(built.copper.width),
-            num(built.copper.height),
-            built.layers,
-            opening.layers,
-            built.drill,
-            built.copper.extra,
-            place(at),
-            num(one_turn(
-                placement.rotation,
-                flip.sign() * one_turn(pad.rotation, built.turn)
-            )),
-        ));
-        output.push_str(&opening.margins);
-        match net {
-            Some(NetRef::Net { id }) => {
-                if let Some(net) = board.nets.get(id) {
-                    output.push_str(&format!(" (net {})", quoted(&net.net_name)));
-                }
+        let net_name = match net {
+            Some(NetRef::Net { id }) => board
+                .nets
+                .get(id)
+                .map(|net| format!(" (net {})", quoted(&net.net_name))),
+            Some(NetRef::Unconnected) => None,
+            _ => {
+                dropped(notes, &format!("{path}/net"));
+                None
             }
-            Some(NetRef::Unconnected) => {}
-            _ => dropped(notes, &format!("{path}/net")),
         }
-        output.push_str(&built.stack);
-        output.push_str(")\n");
+        .unwrap_or_default();
+        if pad.drills.is_empty() {
+            surface_notes(layers, pad, &parts, notes, &path);
+        }
+        for built in &parts {
+            let opening = openings(layers, pad, flip, built, notes, &path);
+            let unused = if built.rings {
+                let places = layers.places(pad, flip);
+                let field = format!("{path}/padstack/layers");
+                unused_layers::tokens(&places, &layers.joins, net, notes, &field)
+            } else {
+                String::new()
+            };
+            drawn.push_str(&opening.drawn);
+            let at = flip.apply(add(pad.position, turned(built.origin, pad.rotation)));
+            if let Some(bored) = &built.bored {
+                let on_board = add(placement.position, turned(at, placement.rotation));
+                growth.sizes.bored(on_board, bored);
+            }
+            output.push_str(&format!(
+                "(pad {} {} {} (size {} {}) (layers {}{}){unused}{}{} (at {} {})",
+                quoted(pad.number.as_deref().unwrap_or_default()),
+                built.kind,
+                built.copper.name,
+                num(built.copper.width),
+                num(built.copper.height),
+                built.layers,
+                opening.layers,
+                built.drill,
+                built.copper.extra,
+                place(at),
+                num(one_turn(
+                    placement.rotation,
+                    flip.sign() * one_turn(pad.rotation, built.turn)
+                )),
+            ));
+            output.push_str(&opening.margins);
+            output.push_str(&net_name);
+            output.push_str(&built.stack);
+            output.push_str(")\n");
+        }
         if pad.number.is_none() {
             dropped(notes, &format!("{path}/number"));
         }
-        if length(built.origin) > SAME {
+        if parts.iter().any(|built| length(built.origin) > SAME) {
             note(
                 notes,
                 "target.intent_flattened",
@@ -185,7 +194,7 @@ pub(super) fn write_pads(
                 "The KiCad pad sits at the hole or inside the copper; the geometry is exact, the pad center is not kept",
             );
         }
-        if built.unknown_copper {
+        if parts.iter().any(|built| built.unknown_copper) {
             note(
                 notes,
                 "target.feature_dropped",
@@ -196,6 +205,28 @@ pub(super) fn write_pads(
     }
     output.push_str(&drawn);
     Ok(())
+}
+
+/// Notes what becomes of the copper of a pad without a hole on more than one layer.
+fn surface_notes(layers: &Layers, pad: &Pad, parts: &[Built], notes: &mut Vec<Note>, path: &str) {
+    if parts.len() > 1 {
+        note(
+            notes,
+            "target.intent_flattened",
+            &format!("{path}/padstack/layers"),
+            "The pad has copper on both faces and no hole, so it becomes two KiCad pads with the same number and net",
+        );
+    }
+    for id in layers.copper(Side::Internal) {
+        if matches!(pad.padstack.layers.get(*id), Some(LayerShape::Shape { .. })) {
+            note(
+                notes,
+                "target.feature_dropped",
+                &format!("{path}/padstack/layers/{id}"),
+                "A KiCad pad without a hole lies on an outer layer, so its copper on this inner layer is not written",
+            );
+        }
+    }
 }
 
 /// The work of writing one pad, by the number of corners and contours in its shapes.
@@ -547,8 +578,9 @@ struct Built<'a> {
     /// The KiCad pad position and turn in the neutral pad's own frame.
     origin: Point,
     turn: f64,
-    /// The outer copper by footprint-local side.
-    top: Option<&'a LayerShape>,
+    /// The footprint-local side of a pad without a hole, and its copper there.
+    face: Side,
+    own: Option<&'a LayerShape>,
     /// Whether the pad is a plated hole with rings on both faces, and maybe not in between.
     rings: bool,
     /// Whether the pad is a hole without copper, and whether some copper layer is not described.
@@ -567,7 +599,9 @@ fn parts(shape: &LayerShape) -> Option<(&Shape, Point, f64)> {
     }
 }
 
-fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Built<'a>, &'static str> {
+/// The KiCad pads that one pad becomes: one, or one for each face when it has copper on both and
+/// no hole.
+fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>, &'static str> {
     let bore = match pad.drills.as_slice() {
         [] => None,
         [drill] => Some((drill, bore(layers.board, drill)?)),
@@ -591,13 +625,27 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Built<'a>, &'s
     if on(Side::None).iter().flatten().any(|s| parts(s).is_some()) {
         return Err("Copper on a layer that stands for all layers is not written");
     }
-    let top_shape = top.iter().find_map(|s| *s);
     let Some((drill, bore)) = bore else {
-        let ([only], Some(true)) = (copper.as_slice(), top_shape.map(|s| parts(s).is_some()))
-        else {
-            return Err("A pad without a hole is written with copper on the component side only");
-        };
-        return surface_pad(only, flip);
+        if copper.is_empty() {
+            return Err("The pad has no copper and no hole");
+        }
+        let mut faces = Vec::new();
+        for (face, shapes) in [(Side::Top, &top), (Side::Bottom, &bottom)] {
+            let mut drawn = shapes
+                .iter()
+                .copied()
+                .flatten()
+                .filter(|s| parts(s).is_some());
+            match (drawn.next(), drawn.next()) {
+                (Some(only), None) => faces.push(surface_pad(only, face, flip)?),
+                (None, _) => {}
+                _ => return Err("A pad without a hole is written with one shape on each face"),
+            }
+        }
+        if faces.is_empty() {
+            return Err("Copper of a pad without a hole is written on the outer layers only");
+        }
+        return Ok(faces);
     };
     let kind = match drill.plating {
         Plating::Plated => "thru_hole",
@@ -609,7 +657,7 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Built<'a>, &'s
             return Err("A plated hole is written with copper on every layer");
         }
         let (copper, turn) = bare_hole(&bore);
-        return Ok(Built {
+        return Ok(vec![Built {
             kind,
             copper,
             layers: "\"*.Cu\"",
@@ -618,11 +666,12 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Built<'a>, &'s
             stack: String::new(),
             origin: drill.offset,
             turn,
-            top: None,
+            face: Side::Top,
+            own: None,
             rings: false,
             bare: true,
             unknown_copper: physical().any(|s| s.is_none()),
-        });
+        }]);
     }
     // Only a plated pad may lack copper, and only on inner layers.
     let ringed = |s: &&Option<&LayerShape>| s.is_some_and(|s| parts(s).is_some());
@@ -719,7 +768,7 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Built<'a>, &'s
     let ring = measured
         .then(|| bore.ring(std::iter::once(&copper).chain(&others), turn))
         .flatten();
-    Ok(Built {
+    Ok(vec![Built {
         kind,
         copper,
         layers: "\"*.Cu\"",
@@ -728,15 +777,18 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Built<'a>, &'s
         stack,
         origin,
         turn,
-        top: top_shape,
+        face: Side::Top,
+        own: None,
         rings: drill.plating == Plating::Plated,
         bare: false,
         unknown_copper: false,
-    })
+    }])
 }
 
-/// A pad without a hole. KiCad's drill offset needs a drill, so the pad sits at its copper.
-fn surface_pad(only: &LayerShape, flip: Flip) -> Result<Built<'_>, &'static str> {
+/// A pad without a hole on one footprint-local face. KiCad's drill offset needs a drill, so the
+/// pad sits at its copper. A KiCad part may hold a pad on the face it is not on: the pad's place,
+/// turn, and shape are written the same way, and only its layers change.
+fn surface_pad(only: &LayerShape, face: Side, flip: Flip) -> Result<Built<'_>, &'static str> {
     let Some((shape, offset, turn)) = parts(only) else {
         return Err("The pad has no copper");
     };
@@ -757,13 +809,18 @@ fn surface_pad(only: &LayerShape, flip: Flip) -> Result<Built<'_>, &'static str>
     Ok(Built {
         kind: "smd",
         copper,
-        layers: if flip.bottom { "\"B.Cu\"" } else { "\"F.Cu\"" },
+        layers: if flip.front(face) {
+            "\"F.Cu\""
+        } else {
+            "\"B.Cu\""
+        },
         drill: String::new(),
         bored: None,
         stack: String::new(),
         origin,
         turn,
-        top: Some(only),
+        face,
+        own: Some(only),
         rings: false,
         bare: false,
         unknown_copper: false,
@@ -1221,14 +1278,14 @@ fn openings(
 ) -> Openings {
     let mut out = Openings::default();
     let drilled = built.kind != "smd";
-    let sides: &[Side] = if drilled {
-        &[Side::Top, Side::Bottom]
+    let sides = if drilled {
+        vec![Side::Top, Side::Bottom]
     } else {
-        &[Side::Top]
+        vec![built.face]
     };
     let mut open = Vec::new();
     let mut margins: Vec<(String, Option<f64>)> = Vec::new();
-    for &side in sides {
+    for side in sides {
         match mask_side(
             layers,
             pad,
@@ -1281,7 +1338,31 @@ fn openings(
             }
         }
     } else {
-        super::mask_settings::far_side(layers.board, pad, notes, path);
+        // A pad with copper on both faces has a KiCad pad for the settings of each.
+        let has_copper = |side: Side| {
+            layers
+                .copper(side)
+                .iter()
+                .any(|id| matches!(pad.padstack.layers.get(*id), Some(LayerShape::Shape { .. })))
+        };
+        if !(has_copper(Side::Top) && has_copper(Side::Bottom)) {
+            super::mask_settings::far_side(layers.board, pad, built.face, notes, path);
+            for (id, side) in &layers.paste {
+                let own = pad.padstack.margins.get(*id);
+                let drawn = pad.padstack.layers.get(*id);
+                if *side != built.face
+                    && (own.is_some_and(|m| m.inherited_from.is_none())
+                        || matches!(drawn, Some(LayerShape::Shape { .. })))
+                {
+                    note(
+                        notes,
+                        "target.feature_dropped",
+                        &format!("{path}/padstack/layers/{id}"),
+                        "The pad has no copper on this side, so its paste there is not written",
+                    );
+                }
+            }
+        }
         paste(layers, pad, flip, built, &mut out, notes, path);
     }
     out
@@ -1438,7 +1519,7 @@ fn paste(
     let stated = layers
         .paste
         .iter()
-        .filter(|(_, side)| *side == Side::Top)
+        .filter(|(_, side)| *side == built.face)
         .map(|(id, _)| *id)
         .find(|id| stack.layers.contains_key(*id) || stack.margins.contains_key(*id));
     let Some(id) = stated else {
@@ -1464,7 +1545,7 @@ fn paste(
         if *shape == LayerShape::NoCopper {
             return;
         }
-        if Some(shape) != built.top {
+        if Some(shape) != built.own {
             note(
                 notes,
                 "target.feature_dropped",
@@ -1474,10 +1555,10 @@ fn paste(
             return;
         }
     }
-    out.layers.push_str(if flip.bottom {
-        " \"B.Paste\""
-    } else {
+    out.layers.push_str(if flip.front(built.face) {
         " \"F.Paste\""
+    } else {
+        " \"B.Paste\""
     });
     let Some(margin) = margin.filter(|_| !stack.layers.contains_key(id)) else {
         return;

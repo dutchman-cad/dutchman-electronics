@@ -229,6 +229,7 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/copper.rs:1260` | {} pad(s) measure their solder mask expansion from the hole's edge, which  leaves the opening smaller than the pad; read as the matching negative  expansion from the pad's edge |
 | `crates/altium-pcbdoc/src/copper.rs:1271` | {} pad(s) have a paste mask expansion of their own; the paste mask is not  drawn |
 | `crates/altium-pcbdoc/src/copper.rs:1281` | {} pad(s) have their paste turned off; the paste mask is not drawn |
+| `crates/altium-pcbdoc/src/mask.rs:124` | {} pad(s) follow a solder paste rule that is not the board-wide one; whether  they get paste is unknown |
 | `crates/altium-pcbdoc/src/copper.rs:1439` | {spans} blind or buried via(s) read with the copper layers they join |
 | `crates/altium-pcbdoc/src/copper.rs:1447` | {partial} via(s) name a layer that is not a copper layer of the stack; read as  running through the whole board |
 | `crates/altium-pcbdoc/src/copper.rs:1634` | {poured} copper region(s) are the copper of a polygon pour |

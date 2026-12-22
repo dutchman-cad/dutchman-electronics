@@ -59,20 +59,26 @@ pub(super) fn via_tenting(board: &Board, via: &Via, notes: &mut Vec<Note>, path:
     String::new()
 }
 
-/// Notes what a surface pad says about the mask on the side where it has no copper. A setting
+/// Notes what a surface pad with copper on `near` alone says about the mask on the other side,
+/// `far`; both are sides of the footprint before it is placed. A setting
 /// equal to the one on its own side is not lost, and neither is a value the board gave it.
-pub(super) fn far_side(board: &Board, pad: &Pad, notes: &mut Vec<Note>, path: &str) {
+pub(super) fn far_side(board: &Board, pad: &Pad, near: Side, notes: &mut Vec<Note>, path: &str) {
     const MESSAGE: &str =
         "The pad has no copper on this side, so its own mask setting there is not written";
+    let far = if near == Side::Bottom {
+        Side::Top
+    } else {
+        Side::Bottom
+    };
     let stack = &pad.padstack;
     let near_margin = stack
         .margins
         .iter()
-        .find(|(id, _)| on_side(board, id, Side::Top))
+        .find(|(id, _)| on_side(board, id, near))
         .map(|(_, margin)| margin);
-    let near_tenting = tented(board, stack, Side::Top);
+    let near_tenting = tented(board, stack, near);
     for (id, tented) in &stack.tenting {
-        if on_side(board, id, Side::Bottom) && Some(*tented) != near_tenting {
+        if on_side(board, id, far) && Some(*tented) != near_tenting {
             lost(
                 notes,
                 format!("{path}/padstack/tenting/{id}"),
@@ -81,9 +87,7 @@ pub(super) fn far_side(board: &Board, pad: &Pad, notes: &mut Vec<Note>, path: &s
         }
     }
     for (id, margin) in &stack.margins {
-        if on_side(board, id, Side::Bottom)
-            && margin.inherited_from.is_none()
-            && Some(margin) != near_margin
+        if on_side(board, id, far) && margin.inherited_from.is_none() && Some(margin) != near_margin
         {
             lost(
                 notes,
@@ -93,7 +97,7 @@ pub(super) fn far_side(board: &Board, pad: &Pad, notes: &mut Vec<Note>, path: &s
         }
     }
     for id in stack.layers.keys() {
-        if on_side(board, id, Side::Bottom) {
+        if on_side(board, id, far) {
             lost(
                 notes,
                 format!("{path}/padstack/layers/{id}"),
