@@ -347,7 +347,7 @@ fn vias(
             let token = match via.via_type {
                 ViaType::Through if full => "",
                 ViaType::Blind if !full && (start == 0 || end + 1 == copper.len()) => "blind ",
-                ViaType::Buried if start > 0 && end + 1 < copper.len() => "blind ",
+                ViaType::Buried if start > 0 && end + 1 < copper.len() => "buried ",
                 ViaType::Micro => "micro ",
                 _ => return None,
             };
@@ -402,16 +402,6 @@ fn vias(
             "(via {token}(at {}) (size {size}) (drill {drill}) (layers \"{start}\" \"{end}\"){tenting}{net})\n",
             point(via.position)
         ));
-        if via.via_type == ViaType::Buried {
-            notes.push(
-                Note::new(
-                    "target.intent_flattened",
-                    Stage::Encode,
-                    "A buried via is written as a blind via with its exact layer span",
-                )
-                .with_path(format!("{field}/via_type")),
-            );
-        }
         // Preserve geometry while explicitly accounting for all remaining semantics.
         let mut value = serde_json::to_value(via).map_err(|_| refuse("Cannot inspect via"))?;
         if let Some(fields) = value.as_object_mut() {

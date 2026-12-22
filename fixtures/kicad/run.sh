@@ -27,6 +27,10 @@ podman run --rm --userns=keep-id -v "$PWD:/work:Z" docker.io/kicad/kicad:10.0 sh
   python3 /work/fixtures/kicad/fill_zones.py /work/$out/k10-footprint-zone.kicad_pcb &&
   python3 /work/fixtures/kicad/build_k10_drill_boards.py /work/$out &&
   python3 /work/fixtures/kicad/build_k10_text_upright.py /work/$out"
+# One via of each kind; this board was saved by KiCad 10.0.9, so the image is pinned.
+podman run --rm --network none --userns=keep-id -v "$PWD:/work:Z" \
+  docker.io/kicad/kicad@sha256:95b9db852c7025111dcbe2cd774e2a102522fad71d74c0257807368513180793 \
+  python3 /work/fixtures/kicad/build_k10_buried_via.py /work/$out
 # The project files KiCad writes beside each board are not needed, except k10-text-vars's and
 # k10-all-features's, which hold the project's text variables (written afterwards by
 # add_text_vars.py).

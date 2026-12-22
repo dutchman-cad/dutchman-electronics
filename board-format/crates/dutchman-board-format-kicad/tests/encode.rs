@@ -231,7 +231,8 @@ fn partial_vias_require_a_written_stack() {
         serde_json::from_str(include_str!("../../../examples/valid/four-layer-vias.json")).unwrap();
     let result = encode(&doc, &Budget::default(), false).unwrap();
     let text = std::str::from_utf8(&result.bytes).unwrap();
-    assert_eq!(text.matches("(via blind ").count(), 2);
+    assert_eq!(text.matches("(via blind ").count(), 1);
+    assert_eq!(text.matches("(via buried ").count(), 1);
     assert_eq!(text.matches("(via micro ").count(), 1);
     assert!(text.contains("(layers \"In1.Cu\" \"In2.Cu\")"));
     assert_eq!(
@@ -404,15 +405,19 @@ fn other_layer_counts_and_orders_keep_only_outer_copper() {
 }
 
 #[test]
-fn a_buried_via_says_that_its_type_changes() {
+fn each_via_kind_is_written_with_its_own_word() {
     let value =
         serde_json::from_str(include_str!("../../../examples/valid/six-layer-board.json")).unwrap();
     let (text, notes) = encoded(value);
-    assert!(text.contains("(via blind (at 20 -25)"));
-    let changed: Vec<_> = notes
-        .iter()
-        .filter(|n| n.code == "target.intent_flattened")
-        .flat_map(|n| &n.field_paths)
-        .collect();
-    assert_eq!(changed, ["/boards/b1/vias/buried/via_type"]);
+    for via in [
+        "(via (at 10 -25) (size 0.8) (drill 0.4) (layers \"F.Cu\" \"B.Cu\")",
+        "(via blind (at 15 -25) (size 0.8) (drill 0.4) (layers \"F.Cu\" \"In2.Cu\")",
+        "(via buried (at 20 -25) (size 0.8) (drill 0.4) (layers \"In1.Cu\" \"In4.Cu\")",
+        "(via micro (at 25 -25) (size 0.5) (drill 0.2) (layers \"In4.Cu\" \"B.Cu\")",
+    ] {
+        assert!(text.contains(via), "{via}");
+    }
+    assert_eq!(text.matches("(via ").count(), 4);
+    // Nothing on this board changes its meaning, the buried via included.
+    assert!(notes.iter().all(|n| n.code != "target.intent_flattened"));
 }

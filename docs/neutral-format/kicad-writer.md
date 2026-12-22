@@ -34,9 +34,7 @@ pin membership, and identity remain covered by the aggregate net loss note.
 
 We write circular through vias and partial-span vias on every stack we write.
 Their order is enough; no thickness is needed.
-Blind and buried vias use `blind`, and microvias of any span use `micro`. A buried via
-also gets a `target.intent_flattened` note at its `via_type`, because KiCad 10.0.9 reads
-`blind` as a blind via; its layer span is exact.
+Blind vias use `blind`, buried vias use `buried`, and microvias of any span use `micro`.
 We preserve position, diameter, round plated drill, layer span, and net.
 Copper shapes must match on every spanned layer, and the drill span must agree.
 Absent written layers, unknown spans, unequal shapes, and depth
@@ -81,6 +79,7 @@ pages already cited in `crates/kicad-pcb/README.md` are:
 | `custom`, `trapezoid`, `rect_delta`, `chamfer`, `chamfer_ratio`, `options`, `anchor`, `primitives`, `padstack`, and drill `offset` | The CC0 boards named under [Pads, mask, and holes](#pads-mask-and-holes) |
 | `solder_mask_margin`, `solder_paste_margin`, `fp_poly`, and `fp_circle` | https://dev-docs.kicad.org/en/file-formats/sexpr-intro/ |
 | `via`, `blind`, `micro`, `at`, `size`, `drill`, `layers`, and via `net` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
+| `buried` | The CC0 board `k10-buried-via` |
 | `net`, `segment`, `arc`, `start`, `mid`, `end`, `width`, and `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `general`, `thickness`, `setup`, `stackup`, and stack `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
 | `gr_line`, `gr_arc`, `gr_circle`, `start`, `mid`, `end`, `center`, `stroke`, `width`, `type`, and `layer` | https://dev-docs.kicad.org/en/file-formats/sexpr-pcb/ |
@@ -115,7 +114,10 @@ and encode notes for missing span, drill, or copper shape. Footprint readback te
 round drills, slot drills, and named nets within 0.001 mm.
 
 Partial-span evidence comes from the CC0 `k10-via-tenting-spans` and
-`k10-via-fill` boards: both blind and buried spans use `blind`.
+`k10-via-fill` boards. The script of the first one typed both of its partial spans as blind,
+so its inner span is saved as `blind` too.
+The CC0 `k10-buried-via` board has one via of each kind on six copper layers. It supplies
+`buried` at (124, 117), diameter 0.7 mm, drill 0.35 mm, In1.Cu to In4.Cu, on BURIED.
 The CC0 `k10-all-features` board supplies `micro` at (130, 150),
 diameter 0.5 mm, drill 0.2 mm, F.Cu to In1.Cu, on SIG.
 The neutral `four-layer-vias.json` example records these dimensions and the
@@ -138,15 +140,17 @@ We checked the longer tables with KiCad 10.0.9, run as a program:
   every copper layer; through, blind, buried, and micro vias; a zone on two inner layers;
   and a full stackup. KiCad kept every layer, via span, and zone layer. The job files it
   exported name 6, 8, and 32 copper layers.
-- It saved vias that scripting typed as buried with the word `buried`, and read that word
-  back. None of our committed boards has it, and our reader does not know it yet, so we write `blind`.
+- It saved vias that scripting typed as buried with the word `buried`, as on our board
+  `k10-buried-via`, and read that word back. We read and write the same word.
 - It kept microvias from an outer layer to the first or second inner layer, and between the first two
   inner layers.
 - It refused tables with 3, 5, 31, and 33 copper layers. It accepted one with 34, but we
   stop at 32, the most we support.
 
 The neutral `six-layer-board.json` example has two inner tracks, a plane, and four vias.
-Readback tests compare all its numbers within 0.001 mm. Another test checks the layer
+Readback tests compare all its numbers within 0.001 mm, and check that each via is written with the
+word for its kind. Our reader keeps the span and not the word, so a microvia that goes on to a
+neutral document becomes a blind via there. Another test checks the layer
 table for every even count from 2 to 32.
 
 ## Copper regions, zones, and keepouts

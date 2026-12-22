@@ -208,7 +208,7 @@ fn count(item: &Node, names: &[&str], counts: &mut HashMap<String, LayerCounts>)
 
 /// The resolved copper span, or the whole stack for through or invalid spans.
 pub(super) fn via_span(n: &Node, layers: &[Layer]) -> Option<(usize, usize)> {
-    if !(n.has_flag("blind") || n.has_flag("micro")) {
+    if !["blind", "buried", "micro"].iter().any(|w| n.has_flag(w)) {
         return None;
     }
     let ends = n.child("layers").map(Node::args).unwrap_or(&[]);
