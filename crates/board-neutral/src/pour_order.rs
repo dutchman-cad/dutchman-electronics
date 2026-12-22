@@ -728,7 +728,7 @@ fn rank(above: &[(usize, usize)]) -> (BTreeMap<usize, i32>, usize) {
     let mut ordered = BTreeSet::new();
     for members in parts.iter().rev() {
         for &node in members {
-            let mut own = 0;
+            let mut own = 0_i32;
             for &lower in down.get(&node).into_iter().flatten() {
                 if part.get(&node) != part.get(&lower) {
                     ordered.extend([node, lower]);
