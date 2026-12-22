@@ -1057,6 +1057,38 @@ pub struct Stack {
     pub part_plane: [f64; 2],
 }
 
+/// What a design rule asks for, in the kinds readers understand. Lengths are millimeters.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RuleConstraint {
+    /// The least distance between copper of different nets on one layer.
+    Clearance { min: f64 },
+    /// The widths a track may have, on every copper layer the board has.
+    TrackWidth { min: f64, preferred: f64, max: f64 },
+}
+
+/// A design rule as the file states it. Storing a rule does not check the board against it.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DesignRule {
+    pub name: String,
+    /// The source's own name for the kind of rule.
+    pub kind: String,
+    /// What the rule applies to, as the source writes it. A rule between two objects has two.
+    pub scopes: Vec<String>,
+    /// Whether the reader understands `scopes` as every object. `false` also covers a scope it
+    /// does not understand, so such a rule must not be applied to the whole board.
+    pub board_wide: bool,
+    /// Whether the source says that the rule is switched on.
+    pub enabled: bool,
+    /// The rank among the rules of one kind: the higher one wins. `None` when not known.
+    pub priority: Option<i32>,
+    /// The values, when the reader understands all of them.
+    pub constraint: Option<RuleConstraint>,
+    /// Every field of the source's record, by its own name.
+    pub fields: std::collections::BTreeMap<String, String>,
+}
+
 /// A whole board, read from a file.
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1089,6 +1121,8 @@ pub struct Board {
     /// `None` means the file does not say; readers of the board then use
     /// [`DEFAULT_SOLDER_MASK_EXPANSION`]. Per-pad overrides take precedence.
     pub solder_mask_expansion: Option<f64>,
+    /// The design rules the file states, in its order; empty when the reader reads none.
+    pub design_rules: Vec<DesignRule>,
 }
 
 /// The mask expansion used when a board file does not give one: 0.1 mm, a common value on real

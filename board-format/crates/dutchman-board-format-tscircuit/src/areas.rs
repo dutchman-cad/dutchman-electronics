@@ -12,6 +12,8 @@ const INNER: [&str; 8] = [
 ];
 /// One edge of a ring turns at most this many degrees.
 const MAX_TURN: f64 = 90.0;
+/// Chords for one curve when we test whether two contours cross.
+const CROSSING_SAMPLES: usize = 64;
 
 /// The board's copper layers and their names in the target.
 pub(super) struct Copper<'a> {
@@ -204,9 +206,59 @@ fn pour(region: &Region, work: &mut WorkMeter) -> Result<Option<Value>, Refusal>
         };
         inner.push(hole);
     }
+    // Rings that cross have no single meaning, so we do not write them.
+    if !region.holes.is_empty() && contours_cross(region, work)? {
+        return Ok(None);
+    }
     Ok(Some(
         json!({"type":"pcb_copper_pour","shape":"brep","brep_shape":{"outer_ring":outer,"inner_rings":inner}}),
     ))
+}
+
+/// Whether two different contours of one region cross, tested on fine chords. Edges are compared
+/// in order of their left ends, so only edges that share a range of X meet.
+fn contours_cross(region: &Region, work: &mut WorkMeter) -> Result<bool, Refusal> {
+    let mut edges: Vec<(usize, Point, Point)> = Vec::new();
+    for (i, path) in std::iter::once(&region.outer)
+        .chain(&region.holes)
+        .enumerate()
+    {
+        for used in path {
+            let parts = if matches!(used.curve, Curve::Line { .. }) {
+                1
+            } else {
+                CROSSING_SAMPLES
+            };
+            work.spend(parts as u64)?;
+            let points = used.sample(parts);
+            edges.extend(
+                points
+                    .iter()
+                    .zip(points.iter().skip(1))
+                    .map(|(a, b)| (i, *a, *b)),
+            );
+        }
+    }
+    edges.sort_by(|a, b| a.1.x.min(a.2.x).total_cmp(&b.1.x.min(b.2.x)));
+    for (n, (i, a, b)) in edges.iter().enumerate() {
+        let right = a.x.max(b.x);
+        for (j, c, d) in edges.iter().skip(n + 1) {
+            if c.x.min(d.x) > right {
+                break;
+            }
+            work.spend(1)?;
+            if i != j && segments_cross(*a, *b, *c, *d) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool {
+    let side = |o: Point, p: Point, q: Point| (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
+    let opposite = |s: f64, t: f64| (s > 0.0 && t < 0.0) || (s < 0.0 && t > 0.0);
+    opposite(side(a, b, c), side(a, b, d)) && opposite(side(c, d, a), side(c, d, b))
 }
 
 /// Writes copper regions, and the saved fills of zones that are current, as pours.

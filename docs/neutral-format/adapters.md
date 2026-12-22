@@ -16,7 +16,7 @@ adapter and a writer. This is a limited milestone 2 envelope.
 | Tracks and track arcs | Routes with fixed widths and explicit nets; absent nets stay unknown |
 | Vias | Position, circular copper on each layer of the span, plated drill, and explicit span. The type (through, blind, or buried) follows from the span in stack order; the reader does not mark microvias, so one reads as blind, with a note |
 | Via protection, tenting, and mask expansion | `target.feature_dropped` at the copper item path |
-| Filled copper regions | Plain copper regions with exact boundaries and holes; no invented zone intent |
+| Filled copper regions, internal planes included | Plain copper regions with exact boundaries and holes; no invented zone intent. Holes that touch or overlap become one, and copper they cut off becomes a region of its own; see [Internal planes](planes.md) |
 | Pad and polygon-pad holes | Attached through drills preserving local position, rotation, profile, and plating |
 | Pad copper and ownership | Component footprint pads with local positions, explicit nets, and per-layer padstacks: circles, rectangles, rounded rectangles, ovals, and exact custom unions. A plain pad carries its own turn, and its hole turns with it; a bottom-side footprint is described as if placed on top. Bottom and inner overrides survive. A pad keeps its number or pin name as the source writes it, and several pads of one part may share it; a pad whose source gives none stays without one, with an encode note at `/copper/<index>/number` |
 | Physical stack | Explicit copper layer positions and thicknesses become ordered strata; an unresolved interior stratum keeps dielectric thickness unknown. Body planes and mask coat thickness remain encode losses |
@@ -26,14 +26,16 @@ adapter and a writer. This is a limited milestone 2 envelope.
 | Components | Designator, nonempty value, footprint name, position, rotation, and side; bodies, height, source kind, and fitted state get encode-loss notes when present |
 | Variants | Outside this envelope: `target.feature_dropped` |
 | Free models, appearance, and board mask expansion | Outside this initial envelope: `target.feature_dropped` per populated field |
+| Design rules | A rule that is on, applies to every object, and has values we read becomes a neutral rule (`clearance` or `track_width`), with its source kind and scope as attributes. Every rule keeps its source record in the extension `board_neutral.source_rules`. Rules without a neutral form get counted `rule.opaque_retained` notes with their names, kinds, and scopes. Only the [Altium reader](../altium-design-rules.md) supplies rules |
 | Reader notes | Decode notes: `source.unsupported_dropped` for dropped data; `legacy.unclassified` for other diagnostics |
 
 We split major arcs and full turns into two exact arcs of at most 180 degrees.
 Winding normalization reverses traversal without changing the curve carrier.
 We keep coordinates in millimeters and degrees, Y up, without recentering.
 IDs follow collection order; net IDs use the reader's explicit net names. We do
-not infer connectivity from touching geometry. Rules, designed pour boundaries,
-pad numbers the source does not give, and reusable padstack definitions remain unknown.
+not infer connectivity from touching geometry. Net classes, differential pairs, designed pour
+boundaries, pad numbers the source does not give, and reusable padstack definitions remain
+unknown.
 
 We test all committed Altium boards for conversion, validation, route counts,
 and via counts. The one-track board supplies independent README.txt checks for
@@ -94,7 +96,7 @@ the boards' README.txt are also checked directly on the final read.
 | Pad numbers | Kept | Kept as the pad's port hint, and as the name of its port when it has a net |
 | Net names | Kept, including the nets of pads | Kept for tracks, vias, filled copper regions, and pads with a number |
 | Components | Designator, place, turn, side, value, and footprint name | Designator, place, turn, and side |
-| Filled copper regions | Filled shapes with their net, on outer copper and on inner copper of a two- or four-layer stack. Straight holes join the edge through zero-width bridges, with a `target.intent_flattened` note. A region with holes and an arc in any contour is not written | Kept with their net, exact holes, and exact arcs, on outer copper and on up to eight inner layers |
+| Filled copper regions | Filled shapes with their net, on outer copper and on inner copper of a two- or four-layer stack. Holes join the edge through zero-width bridges, with a `target.intent_flattened` note | Kept with their net, exact holes, and exact arcs, on outer copper and on up to eight inner layers |
 
 Everything else in these rows is left out with a `target.feature_dropped` note at the
 object's path, such as `/boards/board/routes/copper-3`. That covers blind and buried vias in

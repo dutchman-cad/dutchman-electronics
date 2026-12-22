@@ -127,7 +127,7 @@ The element shapes come from four vendored files under `src/pcb`: `pcb_copper_po
 | Neutral content | Circuit JSON output | Left out with a note |
 | --- | --- | --- |
 | Copper region with straight edges and no holes | `pcb_copper_pour` of shape `polygon` | |
-| Copper region with arcs, circles, or holes | `pcb_copper_pour` of shape `brep`, one ring per contour | Ellipses, Béziers, splines, and regions that need a fill rule |
+| Copper region with arcs, circles, or holes | `pcb_copper_pour` of shape `brep`, one ring per contour | Ellipses, Béziers, splines, and regions that need a fill rule or whose contours cross |
 | Zone with a current saved fill | One pour for each filled region | The designed boundary and all pour rules, with `target.intent_flattened` at the zone |
 | Zone with no fill, or with a stale or unknown one | Nothing | The whole zone |
 | Net of a region or zone | `source_net_id` of the pour | A region or zone without a net gets a note at its `net` |
@@ -150,7 +150,8 @@ layer once. Traces, surface pads, and pours name their layer. Through vias and p
 the layers where their padstack has copper. For a part on the bottom side the model does not
 say whether inner layers mirror, so a surface pad on an inner layer is left out, and a through
 pad lists inner layers only when mirroring makes no difference. Shapes on a plane with negative
-polarity are gaps, not copper, and are left out. Blind and buried vias stay outside the
+polarity are gaps, not copper, and are left out. [Internal planes](planes.md)
+lists the planes of our boards with their areas. Blind and buried vias stay outside the
 envelope: our reader does not read a partial span, so we could not check one.
 
 **Holes.** A footprint pad that is only unplated holes, with every copper layer it names marked

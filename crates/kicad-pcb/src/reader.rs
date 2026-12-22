@@ -3377,6 +3377,7 @@ pub fn read(
             free_models: Vec::new(),
             variants,
             solder_mask_expansion: mask_expansion,
+            design_rules: Vec::new(),
         },
         notes,
         models: r.models_used,

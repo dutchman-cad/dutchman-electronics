@@ -13,7 +13,8 @@ use board_model::{
     Point, Segment, Side,
 };
 use dutchman_board_core::Budget;
-use std::collections::BTreeSet;
+use dutchman_board_model as n;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Millimeters, and degrees where an angle is compared on its own.
@@ -36,6 +37,8 @@ pub struct Trip {
     /// Paths of the notes that report a loss, and of those that report an approximation.
     lost: BTreeSet<String>,
     approximated: BTreeSet<String>,
+    /// The copper regions of the neutral document, by object ID.
+    regions: BTreeMap<String, Vec<(Contour, Vec<Contour>)>>,
 }
 
 /// Every committed Altium test board, by path.
@@ -66,6 +69,47 @@ fn root() -> PathBuf {
 
 pub fn named(name: &str, target: Target) -> Trip {
     trip(&root().join(name), target)
+}
+
+/// A neutral contour of lines and circular arcs as the reader model has it.
+fn drawn(path: &n::Path) -> Contour {
+    let segment = |used: &n::CurveUse| {
+        let (a, b) = used.effective_interval().unwrap();
+        let (a, b) = if used.reversed { (b, a) } else { (a, b) };
+        let at = |t: f64| {
+            let p = used.curve.point_at(t).unwrap();
+            Point { x: p.x, y: p.y }
+        };
+        let (center, radius, start, sweep) = match &used.curve {
+            n::Curve::Line { .. } => {
+                return Segment::Line {
+                    from: at(a),
+                    to: at(b),
+                }
+            }
+            n::Curve::Arc {
+                center,
+                radius,
+                start_angle,
+                sweep,
+            } => (center, *radius, *start_angle, *sweep),
+            n::Curve::Circle { center, radius } => (center, *radius, 0.0, 360.0),
+            other => panic!("{other:?}"),
+        };
+        Segment::Arc {
+            center: Point {
+                x: center.x,
+                y: center.y,
+            },
+            radius,
+            start_deg: start + sweep * a,
+            end_deg: start + sweep * b,
+            clockwise: sweep * (b - a) < 0.0,
+        }
+    };
+    Contour {
+        segments: path.iter().map(segment).collect(),
+    }
 }
 
 /// Reads, converts, writes, and reads back one board. No step may fail.
@@ -123,6 +167,14 @@ pub fn trip(path: &Path, target: Target) -> Trip {
         nets,
         lost: paths("target.feature_dropped"),
         approximated: paths("geometry.approximated"),
+        regions: doc.boards["board"]
+            .copper_regions
+            .iter()
+            .map(|(id, c)| {
+                let area = |r: &n::Region| (drawn(&r.outer), r.holes.iter().map(drawn).collect());
+                (id.clone(), c.regions.iter().map(area).collect())
+            })
+            .collect(),
         source: read.board,
         back,
         label,
@@ -193,24 +245,51 @@ fn samples(c: &Contour) -> Vec<Point> {
     out
 }
 
-/// The exact area inside a contour and the length of its edge.
-fn area_and_edge(c: &Contour) -> (f64, f64) {
-    let (twice, edge) = c.segments.iter().fold((0.0, 0.0), |(twice, edge), s| {
-        let (more, length) = match s {
-            Segment::Line { from, to } => (from.x * to.y - to.x * from.y, distance(*from, *to)),
+/// The area inside a contour and the length of its edge, both exact.
+pub fn area_and_edge(c: &Contour) -> (f64, f64) {
+    let (mut twice, mut edge) = (0.0, 0.0);
+    for s in &c.segments {
+        let (a, b) = match s {
+            Segment::Line { from, to } => {
+                edge += distance(*from, *to);
+                (*from, *to)
+            }
             Segment::Arc { center, radius, .. } => {
                 let (start, sweep) = turn_of(s);
-                let a = on_circle(*center, *radius, start);
-                let b = on_circle(*center, *radius, start + sweep);
                 let turn = sweep.to_radians();
-                let sector = radius * radius * turn;
-                let moved = center.x * (b.y - a.y) - center.y * (b.x - a.x);
-                (sector + moved, radius * turn.abs())
+                edge += radius * turn.abs();
+                twice += radius * radius * (turn - turn.sin());
+                (
+                    on_circle(*center, *radius, start),
+                    on_circle(*center, *radius, start + sweep),
+                )
             }
         };
-        (twice + more, edge + length)
-    });
+        twice += a.x * b.y - b.x * a.y;
+    }
     (f64::abs(twice / 2.0), edge)
+}
+
+/// Whether a point lies on the edge of one of the contours.
+fn on_edge<'a>(p: Point, contours: impl IntoIterator<Item = &'a Contour>) -> bool {
+    contours
+        .into_iter()
+        .flat_map(|c| &c.segments)
+        .any(|s| to_segment(p, s) <= TOLERANCE)
+}
+
+/// Whether a point lies inside a contour, or so close to its edge that chords cannot tell.
+fn within(p: Point, c: &Contour) -> bool {
+    let points = samples(c);
+    let next = points.iter().cycle().skip(1);
+    let crossings = points
+        .iter()
+        .zip(next)
+        .filter(|(a, b)| {
+            (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
+        })
+        .count();
+    crossings % 2 == 1 || c.segments.iter().any(|s| to_segment(p, s) <= 0.02)
 }
 
 fn to_segment(p: Point, s: &Segment) -> f64 {
@@ -357,7 +436,7 @@ fn drawn_as(wanted: &[Contour], drawn: &[Contour]) -> bool {
 }
 
 impl Trip {
-    fn is_lost(&self, path: &str) -> bool {
+    pub fn is_lost(&self, path: &str) -> bool {
         self.lost.contains(path)
     }
 
@@ -415,7 +494,7 @@ impl Trip {
     }
 
     /// What the target calls a source copper layer, if it can hold a track there.
-    fn target_layer(&self, layer: usize) -> Option<String> {
+    pub fn target_layer(&self, layer: usize) -> Option<String> {
         let side = self.source.layers[layer].side;
         match (self.target, side) {
             (Target::Kicad, Some(Side::Top)) => Some("F.Cu".into()),
@@ -947,79 +1026,123 @@ impl Trip {
         };
         let path = format!("/boards/board/copper_regions/copper-{i}");
         if self.target == Target::Kicad {
-            self.kicad_region(&path, *layer, contour, holes, left);
+            self.kicad_region(i, *layer, left);
             return;
         }
-        let found = take(left, |b| {
-            let CopperItem::Region {
-                layer: l,
-                contour: c,
-                holes: h,
-                net: n,
-            } = b
-            else {
-                return false;
-            };
-            let mut others: Vec<&Contour> = h.iter().collect();
-            self.on_layer(*layer, *l)
-                && n == net
-                && same_contour(contour, c)
-                && holes
+        // Holes that touch come back as one, and copper they cut off as a region of its own.
+        let parts = self.region_parts(*layer, contour, holes, left);
+        let name = self.target_layer(*layer);
+        self.settle(!parts.is_empty(), name.is_some(), &path, item);
+        if parts.is_empty() {
+            return;
+        }
+        let label = &self.label;
+        let written: Vec<&Contour> = parts
+            .iter()
+            .flat_map(|(c, h, _)| std::iter::once(c).chain(h))
+            .collect();
+        for (k, part) in std::iter::once(contour).chain(holes).enumerate() {
+            for p in samples(part) {
+                // A point that another hole cuts away borders no copper.
+                let cut = holes
                     .iter()
-                    .all(|hole| take(&mut others, |other| same_contour(hole, other)))
-                && others.is_empty()
-        });
-        self.settle(found, self.target_layer(*layer).is_some(), &path, item);
-        assert!(
-            net.is_some() || self.is_lost(&format!("{path}/net")),
-            "{}: {path}/net",
-            self.label
+                    .enumerate()
+                    .any(|(j, h)| j + 1 != k && within(p, h));
+                let outside = k > 0 && !within(p, contour);
+                assert!(
+                    on_edge(p, written.iter().copied()) || cut || outside,
+                    "{label}: {path} has no edge at {p:?}"
+                );
+            }
+        }
+        for (_, _, n) in &parts {
+            assert_eq!(n, net, "{label}: {path}");
+        }
+        assert_eq!(
+            self.is_lost(&format!("{path}/net")),
+            net.is_none(),
+            "{label}: {path}/net"
         );
     }
 
-    /// A region is one filled KiCad shape. Holes join its edge through zero-width
-    /// bridges, so the shape must follow every contour and cover exactly the same area.
-    fn kicad_region(
+    /// Takes the regions that came back on this layer with every edge on an edge of the source.
+    fn region_parts(
         &self,
-        path: &str,
         layer: usize,
         contour: &Contour,
         holes: &[Contour],
         left: &mut Vec<CopperItem>,
-    ) {
-        let own_area =
-            area_and_edge(contour).0 - holes.iter().map(|h| area_and_edge(h).0).sum::<f64>();
-        let found = take(left, |b| {
+    ) -> Vec<(Contour, Vec<Contour>, Option<String>)> {
+        let name = self.target_layer(layer);
+        let mut parts = Vec::new();
+        left.retain(|b| {
             let CopperItem::Region {
                 layer: l,
                 contour: c,
                 holes: h,
-                ..
+                net,
             } = b
             else {
-                return false;
+                return true;
             };
-            if !self.on_layer(layer, *l) || !h.is_empty() {
-                return false;
+            let ours = name.as_ref() == Some(&self.back.layers[*l].name)
+                && std::iter::once(c).chain(h).all(|part| {
+                    samples(part)
+                        .into_iter()
+                        .all(|p| on_edge(p, std::iter::once(contour).chain(holes)))
+                });
+            if ours {
+                parts.push((c.clone(), h.clone(), net.clone()));
             }
-            if holes.is_empty() {
-                return same_contour(contour, c);
-            }
-            // Moving an edge by the tolerance changes the area by at most its length times that.
-            let (covered, edge) = area_and_edge(c);
-            std::iter::once(contour).chain(holes).all(|part| {
-                samples(part)
-                    .into_iter()
-                    .all(|p| c.segments.iter().any(|s| to_segment(p, s) <= TOLERANCE))
-            }) && (covered - own_area).abs() <= edge * TOLERANCE
+            !ours
         });
-        let written = self.target_layer(layer).is_some();
-        if found || written {
-            assert!(found, "{}: {path} did not come back", self.label);
+        parts
+    }
+
+    /// Each region of the neutral document is one filled KiCad shape. Holes join its edge through
+    /// zero-width bridges, so the shape must follow every contour and cover exactly the same area.
+    /// We compare with the document because touching holes of the source are one hole there.
+    fn kicad_region(&self, i: usize, layer: usize, left: &mut Vec<CopperItem>) {
+        let path = format!("/boards/board/copper_regions/copper-{i}");
+        if self.target_layer(layer).is_none() {
+            assert!(self.is_lost(&path), "{}: {path}", self.label);
             return;
         }
-        // A layer without a KiCad name loses the region.
-        assert!(self.is_lost(path), "{}: {path}", self.label);
+        let regions = &self.regions[&format!("copper-{i}")];
+        assert!(!regions.is_empty(), "{}: {path}", self.label);
+        for (k, (contour, holes)) in regions.iter().enumerate() {
+            let own_area =
+                area_and_edge(contour).0 - holes.iter().map(|h| area_and_edge(h).0).sum::<f64>();
+            let found = take(left, |b| {
+                let CopperItem::Region {
+                    layer: l,
+                    contour: c,
+                    holes: h,
+                    ..
+                } = b
+                else {
+                    return false;
+                };
+                if !self.on_layer(layer, *l) || !h.is_empty() {
+                    return false;
+                }
+                if holes.is_empty() {
+                    return same_contour(contour, c);
+                }
+                // Moving an edge by the tolerance changes the area by at most its length times it.
+                let (covered, edge) = area_and_edge(c);
+                std::iter::once(contour).chain(holes).all(|part| {
+                    samples(part)
+                        .into_iter()
+                        .all(|p| c.segments.iter().any(|s| to_segment(p, s) <= TOLERANCE))
+                }) && (covered - own_area).abs() <= edge * TOLERANCE
+            });
+            assert!(
+                found,
+                "{}: {path}/regions/{k} did not come back",
+                self.label
+            );
+        }
     }
 
     /// Each drawing carries a note at its own path, or the KiCad file has it. Exact shapes are

@@ -4,6 +4,8 @@ use dutchman_board_core::{Budget, Note, Stage};
 use dutchman_board_model as n;
 use serde_json::json;
 
+mod copper;
+
 /// Millimeters: the distance within which the readers treat two outline ends as one point.
 pub const READER_JOIN_TOLERANCE: f64 = 0.001;
 
@@ -429,6 +431,128 @@ fn pad(
     Ok(())
 }
 
+/// The document extension that holds every design rule as its source record.
+pub const SOURCE_RULES: &str = "board_neutral.source_rules";
+
+/// The most rules one note names; its count is exact, and it says how many names it left out.
+const MAX_NAMED_RULES: usize = 64;
+
+/// One note for the rules in `names`, all kept as source records for the reason `message` gives.
+fn retained(message: &str, names: Vec<String>) -> Option<Note> {
+    if names.is_empty() {
+        return None;
+    }
+    let mut note = Note::new("rule.opaque_retained", Stage::Encode, message)
+        .with_path(format!("/extensions/{SOURCE_RULES}"));
+    note.count = names.len() as u64;
+    note.omitted_examples = names.len().saturating_sub(MAX_NAMED_RULES) as u64;
+    note.objects = names.into_iter().take(MAX_NAMED_RULES).collect();
+    Some(note)
+}
+
+/// Writes the design rules. A rule that is on, applies to every object, and has values we
+/// understand becomes a neutral rule. Every rule also keeps its source record, and notes name
+/// those that have nothing else: a narrower scope never becomes a board-wide rule.
+fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
+    if board.design_rules.is_empty() {
+        return;
+    }
+    let mut records = Vec::new();
+    let (mut off, mut beside, mut narrower, mut unread) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    // The kinds with a neutral rule: another rule of such a kind may be an exception to it.
+    let typed: std::collections::BTreeSet<&str> = board
+        .design_rules
+        .iter()
+        .filter(|r| r.enabled && r.board_wide && r.constraint.is_some())
+        .map(|r| r.kind.as_str())
+        .collect();
+    for (i, rule) in board.design_rules.iter().enumerate() {
+        let mut record = json!({
+            "name": rule.name,
+            "kind": rule.kind,
+            "scopes": rule.scopes,
+            "enabled": rule.enabled,
+            "fields": rule.fields,
+        });
+        let scopes = rule.scopes.join("; ");
+        let label = format!("{} ({}): {scopes}", rule.name, rule.kind);
+        match rule.constraint {
+            _ if !rule.enabled => off.push(label),
+            Some(constraint) if rule.board_wide => {
+                let id = format!("rule-{i}");
+                if let Some(fields) = record.as_object_mut() {
+                    fields.insert("rule".into(), json!(id));
+                }
+                let constraint = match constraint {
+                    b::RuleConstraint::Clearance { min } => n::Constraint::Clearance { min },
+                    b::RuleConstraint::TrackWidth {
+                        min,
+                        preferred,
+                        max,
+                    } => n::Constraint::TrackWidth {
+                        min: Some(min),
+                        preferred: Some(preferred),
+                        max: Some(max),
+                    },
+                };
+                out.rules.insert(
+                    id,
+                    n::Rule {
+                        name: Some(rule.name.clone()),
+                        attributes: [
+                            ("source_kind".to_string(), rule.kind.clone()),
+                            ("source_scope".to_string(), scopes),
+                        ]
+                        .into_iter()
+                        .collect(),
+                        source_ref: None,
+                        locked: None,
+                        scope: vec![n::Selector::All],
+                        priority: rule.priority,
+                        constraint,
+                    },
+                );
+            }
+            _ if typed.contains(rule.kind.as_str()) => beside.push(label),
+            _ if !rule.board_wide => narrower.push(label),
+            _ => unread.push(label),
+        }
+        records.push(record);
+    }
+    doc.extensions.insert(
+        SOURCE_RULES.into(),
+        n::Extension {
+            version: "1".into(),
+            required: false,
+            value: json!({ "rules": records }),
+        },
+    );
+    doc.notes.extend(retained(
+        "Design rules of a kind, or with values, that we do not read are kept as source records.",
+        unread,
+    ));
+    doc.notes.extend(retained(
+        "Design rules for some objects only are kept as source records with their scope as written.",
+        narrower,
+    ));
+    doc.notes.extend(
+        retained(
+            "Design rules beside a board-wide rule of the same kind are kept as source records \
+             with their scope as written; the board-wide values may not hold where these apply.",
+            beside,
+        )
+        .map(|mut note| {
+            note.severity = dutchman_board_core::Severity::Degraded;
+            note
+        }),
+    );
+    doc.notes.extend(retained(
+        "Design rules that are switched off are kept as source records.",
+        off,
+    ));
+}
+
 /// Converts a reader board and its decode notes. Invalid geometry returns an error;
 /// no invalid or partially converted document is returned.
 pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::ReadError> {
@@ -671,6 +795,10 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                 holes,
                 ..
             } => {
+                let regions = match copper::separate(contour, holes) {
+                    Some(areas) => areas.iter().map(|(c, h)| region(c, h)).collect(),
+                    None => vec![region(contour, holes)],
+                };
                 out.copper_regions.insert(
                     id,
                     n::CopperRegion {
@@ -680,7 +808,7 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                         locked: None,
                         net,
                         layer: format!("layer-{layer}"),
-                        regions: vec![region(contour, holes)],
+                        regions,
                     },
                 );
             }
@@ -770,6 +898,7 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
         out.texts.insert(format!("text-{i}"),serde_json::from_value(json!({"attributes":{},"text":t.content,"layer":format!("layer-{}",t.layer),"position":point(t.at),"rotation":t.rotation_deg,"size":t.height,"mirror":t.mirrored,"anchor":anchor,"line_spacing":t.line_pitch,"wrap_width":t.wrap_width,"knockout":t.knockout})).map_err(|e|b::ReadError::Invalid(e.to_string()))?);
         dropped(&mut doc,&format!("/texts/{i}"),"Font metrics, baseline anchoring, ownership, and knockout geometry are outside this text envelope.");
     }
+    design_rules(board, &mut out, &mut doc);
     for (field, present) in [
         ("stack", board.stack.is_some()),
         ("variants", !board.variants.is_empty()),

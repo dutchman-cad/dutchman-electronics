@@ -323,3 +323,111 @@ fn component_and_pad_notes_name_the_object() {
         );
     }
 }
+
+/// The envelope example with two inner layers and a plane on the first of them: a 20 by 10 mm
+/// rectangle with a round hole of radius 2 and a half-round one of radius 1.
+fn with_inner_plane(board: &mut serde_json::Value) {
+    let line = |a: [f64; 2], b: [f64; 2]| serde_json::json!({"curve":{"type":"line","start":{"x":a[0],"y":a[1]},"end":{"x":b[0],"y":b[1]}}});
+    let arc = |x: f64, radius: f64, start: f64, sweep: f64| serde_json::json!({"curve":{"type":"arc","center":{"x":x,"y":0},"radius":radius,"start_angle":start,"sweep":sweep}});
+    board["layers"]["mid1"] = serde_json::json!({"kind":"copper","side":"internal"});
+    board["layers"]["mid2"] = serde_json::json!({"kind":"copper","side":"internal"});
+    // The second inner layer sorts first by ID; the strata give the order.
+    board["stackup"]["strata"] = ["top", "mid2", "mid1", "bottom"]
+        .iter()
+        .map(|l| serde_json::json!({"id":format!("s-{l}"),"layer":l}))
+        .collect();
+    board["nets"] = serde_json::json!({"gnd":{"net_name":"GND"}});
+    board["copper_regions"] = serde_json::json!({"plane":{
+    "layer":"mid2","net":{"state":"net","id":"gnd"},
+    "regions":[{
+        "outer":[
+            line([-10.0, -5.0], [10.0, -5.0]), line([10.0, -5.0], [10.0, 5.0]),
+            line([10.0, 5.0], [-10.0, 5.0]), line([-10.0, 5.0], [-10.0, -5.0])],
+        "holes":[
+            [arc(-5.0, 2.0, 0.0, -180.0), arc(-5.0, 2.0, 180.0, -180.0)],
+            [arc(5.0, 1.0, 180.0, -180.0), line([6.0, 0.0], [4.0, 0.0])]]
+    }]}});
+}
+
+/// Twice the signed area of a ring, counterclockwise positive, with its bulged edges.
+fn twice_area(ring: &serde_json::Value) -> f64 {
+    let vertices = ring["vertices"].as_array().unwrap();
+    let at = |v: &serde_json::Value| (v["x"].as_f64().unwrap(), v["y"].as_f64().unwrap());
+    let next = vertices.iter().cycle().skip(1);
+    vertices
+        .iter()
+        .zip(next)
+        .map(|(v, w)| {
+            let ((x, y), (u, t)) = (at(v), at(w));
+            let turn = 4.0 * v["bulge"].as_f64().unwrap_or(0.0).atan();
+            let cut = if turn == 0.0 {
+                0.0
+            } else {
+                let radius = (u - x).hypot(t - y) / (2.0 * (turn / 2.0).sin());
+                radius * radius * (turn - turn.sin())
+            };
+            x * t - u * y + cut
+        })
+        .sum()
+}
+
+#[test]
+fn a_plane_keeps_its_inner_layer_net_and_curved_holes() {
+    let (elements, notes) = changed(with_inner_plane);
+    assert_eq!(only(&elements, "pcb_board")["num_layers"], 4);
+    let pour = only(&elements, "pcb_copper_pour");
+    assert_eq!(pour["layer"], "inner1");
+    assert_eq!(pour["shape"], "brep");
+    let net = only(&elements, "source_net");
+    assert_eq!(net["name"], "GND");
+    assert_eq!(pour["source_net_id"], net["source_net_id"]);
+
+    // An outer ring runs clockwise and an inner one counterclockwise.
+    let shape = &pour["brep_shape"];
+    let half = std::f64::consts::PI / 2.0;
+    assert!((twice_area(&shape["outer_ring"]) / 2.0 + 200.0).abs() < 0.001);
+    let inner = shape["inner_rings"].as_array().unwrap();
+    assert_eq!(inner.len(), 2);
+    assert!((twice_area(&inner[0]) / 2.0 - 8.0 * half).abs() < 0.001);
+    assert!((twice_area(&inner[1]) / 2.0 - half).abs() < 0.001);
+    for ring in inner {
+        assert!(ring["vertices"].as_array().unwrap().len() >= 3);
+    }
+    assert!(!has(&notes, "/boards/b/copper_regions/plane"));
+    assert!(!has(&notes, "/boards/b/copper_regions/plane/net"));
+}
+
+fn has(notes: &[dutchman_board_core::Note], path: &str) -> bool {
+    notes
+        .iter()
+        .any(|n| n.code == "target.feature_dropped" && n.field_paths.iter().any(|p| p == path))
+}
+
+#[test]
+fn a_plane_without_a_place_or_a_single_meaning_is_left_out() {
+    let plane = "/boards/b/copper_regions/plane";
+    // Without strata nothing tells which inner layer it is.
+    let (elements, notes) = changed(|board| {
+        with_inner_plane(board);
+        board["stackup"]["strata"] = serde_json::json!([]);
+    });
+    assert!(elements.iter().all(|e| e["type"] != "pcb_copper_pour"));
+    assert!(has(&notes, plane));
+    // Holes that cross are not one shape.
+    let (elements, notes) = changed(|board| {
+        with_inner_plane(board);
+        let holes = &mut board["copper_regions"]["plane"]["regions"][0]["holes"];
+        for curve in 0..2 {
+            holes[0][curve]["curve"]["center"]["x"] = 3.0.into();
+        }
+    });
+    assert!(elements.iter().all(|e| e["type"] != "pcb_copper_pour"));
+    assert!(has(&notes, plane));
+    // An unknown net is named as lost, and the copper stays.
+    let (elements, notes) = changed(|board| {
+        with_inner_plane(board);
+        board["copper_regions"]["plane"]["net"] = serde_json::json!({"state":"unknown"});
+    });
+    assert!(only(&elements, "pcb_copper_pour")["source_net_id"].is_null());
+    assert!(has(&notes, "/boards/b/copper_regions/plane/net"));
+}

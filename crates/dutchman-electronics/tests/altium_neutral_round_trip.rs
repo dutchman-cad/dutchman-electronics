@@ -13,7 +13,9 @@ use board_model::{Board, CopperItem, Hole, PadShape, Point, Segment, Side};
 
 #[path = "support/neutral_round_trip.rs"]
 mod neutral_round_trip;
-use neutral_round_trip::{boards, close, named, near, same_angle, trip, Target, Trip};
+use neutral_round_trip::{
+    area_and_edge, boards, close, named, near, same_angle, trip, Target, Trip,
+};
 
 const BOTH: [Target; 2] = [Target::Kicad, Target::Circuit];
 
@@ -277,6 +279,250 @@ fn arcs_keep_their_recorded_numbers() {
             assert!(close(*center, at(40.0, 15.0)), "{target:?}: {center:?}");
             assert!(near(*radius, 2.0), "{target:?}: {radius}");
         }
+    }
+}
+
+/// One plane, or one half of a split plane, with the area its README.txt numbers give.
+struct Plane {
+    board: &'static str,
+    layer: &'static str,
+    net: Option<&'static str>,
+    /// Smallest and largest x: 0.508 inside the edge, or 0.25 beside the split line, as saved.
+    x: (f64, f64),
+    area: f64,
+}
+
+/// The areas come from the recorded outline, holes, and plane rules, not from our reader. For
+/// `all-features` they are measured on the holes in Altium's own Gerber files of its planes, plus
+/// the three pads of step 15 and the cutout, each overlap counted once.
+const PLANES: [Plane; 8] = [
+    Plane {
+        board: "four-layer-planes.PcbDoc",
+        layer: "Layer 1",
+        net: Some("GND"),
+        x: (0.51046, 49.48954),
+        area: 1415.630,
+    },
+    Plane {
+        board: "four-layer-planes.PcbDoc",
+        layer: "Layer 2",
+        net: Some("VCC"),
+        x: (0.51046, 24.74784),
+        area: 700.747,
+    },
+    Plane {
+        board: "four-layer-planes.PcbDoc",
+        layer: "Layer 2",
+        net: None,
+        x: (25.25216, 49.48954),
+        area: 699.974,
+    },
+    Plane {
+        board: "plane-polygon-connect.PcbDoc",
+        layer: "Layer 1",
+        net: Some("GND"),
+        x: (0.51046, 49.48954),
+        area: 1412.697,
+    },
+    Plane {
+        board: "plane-polygon-connect.PcbDoc",
+        layer: "Layer 2",
+        net: Some("VCC"),
+        x: (0.51046, 24.74784),
+        area: 696.129,
+    },
+    Plane {
+        board: "plane-polygon-connect.PcbDoc",
+        layer: "Layer 2",
+        net: None,
+        x: (25.25216, 49.48954),
+        area: 699.974,
+    },
+    Plane {
+        board: "all-features.PcbDoc",
+        layer: "Layer 1",
+        net: Some("GND"),
+        x: (0.51046, 49.48954),
+        area: 1281.539,
+    },
+    Plane {
+        board: "all-features.PcbDoc",
+        layer: "Layer 2",
+        net: Some("+3V3"),
+        x: (0.51046, 49.48954),
+        area: 1270.827,
+    },
+];
+
+/// Smallest and largest x of a contour's segment ends.
+fn width_of(c: &board_model::Contour) -> (f64, f64) {
+    let ends = c.segments.iter().filter_map(|s| match s {
+        Segment::Line { from, to } => Some([from.x, to.x]),
+        Segment::Arc { .. } => None,
+    });
+    ends.flatten()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
+            (a.min(x), b.max(x))
+        })
+}
+
+/// The copper area of a region and the length of all its edges.
+fn copper_of(contour: &board_model::Contour, holes: &[board_model::Contour]) -> (f64, f64) {
+    let (area, edge) = area_and_edge(contour);
+    holes
+        .iter()
+        .map(area_and_edge)
+        .fold((area, edge), |(a, e), (hole, more)| (a - hole, e + more))
+}
+
+#[test]
+fn planes_keep_their_net_layer_and_area_in_circuit_json() {
+    for plane in &PLANES {
+        let trip = named(plane.board, Target::Circuit);
+        let label = format!("{} {} {:?}", plane.board, plane.layer, plane.net);
+        let layer = trip
+            .source
+            .layers
+            .iter()
+            .position(|l| l.name == plane.layer)
+            .unwrap();
+        // Layer 1 and Layer 2 lie between the outer copper layers, in that order.
+        let inner = plane.layer.replace("Layer ", "inner");
+        assert_eq!(trip.target_layer(layer).as_ref(), Some(&inner));
+        let found: Vec<_> = trip
+            .back
+            .copper
+            .iter()
+            .filter_map(|c| match c {
+                CopperItem::Region {
+                    layer: l,
+                    contour,
+                    holes,
+                    net,
+                } if trip.back.layers[*l].name == inner
+                    && net.as_deref() == plane.net
+                    && near(width_of(contour).0, plane.x.0) =>
+                {
+                    Some((contour, holes))
+                }
+                _ => None,
+            })
+            .collect();
+        let [(contour, holes)] = found.as_slice() else {
+            panic!("{label}: {} regions", found.len())
+        };
+        assert!(near(width_of(contour).1, plane.x.1), "{label}");
+        let (area, edge) = copper_of(contour, holes);
+        println!(
+            "{label}: area {area:.3}, {} holes, edge {edge:.1}",
+            holes.len()
+        );
+        // Moving every edge by the tolerance changes the area by the length of the edges times it.
+        assert!(
+            (area - plane.area).abs() <= edge * 0.001,
+            "{label}: {area} is not {}",
+            plane.area
+        );
+    }
+}
+
+/// The bare planes, with their holes filled, leave as filled copper with their nets.
+#[test]
+fn bare_planes_leave_in_kicad_as_filled_copper_with_their_net() {
+    let mut source = named("four-layer-planes.PcbDoc", Target::Kicad).source;
+    for item in &mut source.copper {
+        if let CopperItem::Region { holes, .. } = item {
+            holes.clear();
+        }
+    }
+    let document = board_neutral::convert(&source, &[]).unwrap();
+    let written =
+        dutchman_board_format_kicad::encode(&document, &Default::default(), false).unwrap();
+    let tree = kicad_pcb::sexpr::parse(std::str::from_utf8(&written.bytes).unwrap()).unwrap();
+    // No zone: the source states final copper, not pour settings.
+    assert_eq!(tree.children("zone").count(), 0);
+    let shapes: Vec<_> = tree
+        .children("gr_poly")
+        .map(|s| {
+            let word = |key: &str| s.child(key).and_then(|c| c.str_at(0)).map(str::to_string);
+            (word("layer").unwrap(), word("net"), word("fill").unwrap())
+        })
+        .filter(|(layer, ..)| layer.starts_with("In"))
+        .collect();
+    for (layer, net) in [
+        ("In1.Cu", Some("GND")),
+        ("In2.Cu", Some("VCC")),
+        ("In2.Cu", None),
+    ] {
+        let want = (
+            layer.to_string(),
+            net.map(str::to_string),
+            "yes".to_string(),
+        );
+        assert_eq!(shapes.iter().filter(|s| **s == want).count(), 1, "{want:?}");
+    }
+    assert_eq!(shapes.len(), 3, "{shapes:?}");
+
+    let back = kicad_pcb::read_with(&written.bytes, &Default::default())
+        .unwrap()
+        .board;
+    // 28.97908 high, and as wide as each plane.
+    for (layer, x) in [
+        ("In1.Cu", (0.51046, 49.48954)),
+        ("In2.Cu", (0.51046, 24.74784)),
+        ("In2.Cu", (25.25216, 49.48954)),
+    ] {
+        let found = back.copper.iter().any(|c| match c {
+            CopperItem::Region {
+                layer: l, contour, ..
+            } if back.layers[*l].name == layer => {
+                let (left, right) = width_of(contour);
+                let (area, edge) = area_and_edge(contour);
+                near(left, x.0)
+                    && near(right, x.1)
+                    && (area - (x.1 - x.0) * 28.97908).abs() <= edge * 0.001
+            }
+            _ => false,
+        });
+        assert!(found, "{layer} {x:?}");
+    }
+}
+
+#[test]
+fn planes_keep_their_layer_and_area_in_kicad() {
+    for plane in &PLANES {
+        let trip = named(plane.board, Target::Kicad);
+        let label = format!("{} {} {:?}", plane.board, plane.layer, plane.net);
+        let inner = plane.layer.replace("Layer ", "In") + ".Cu";
+        // The holes join the edge through bridges, so one contour holds the whole plane.
+        let found: Vec<_> = trip
+            .back
+            .copper
+            .iter()
+            .filter_map(|c| match c {
+                CopperItem::Region {
+                    layer,
+                    contour,
+                    holes,
+                    ..
+                } if trip.back.layers[*layer].name == inner
+                    && near(width_of(contour).0, plane.x.0) =>
+                {
+                    Some((contour, holes))
+                }
+                _ => None,
+            })
+            .collect();
+        let [(contour, holes)] = found.as_slice() else {
+            panic!("{label}: {} regions", found.len())
+        };
+        assert!(near(width_of(contour).1, plane.x.1), "{label}");
+        let (area, edge) = copper_of(contour, holes);
+        assert!(
+            (area - plane.area).abs() <= edge * 0.001,
+            "{label}: {area} is not {}",
+            plane.area
+        );
     }
 }
 
