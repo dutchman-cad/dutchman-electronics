@@ -649,20 +649,23 @@ fn drawn(graphic: &Value) -> (usize, Vec<String>) {
 }
 
 #[test]
-fn a_filled_shape_is_written_only_when_an_element_says_filled() {
+fn a_filled_shape_without_an_element_of_its_own_is_cut_into_strips() {
+    // Strips no higher than 0.05 mm. The triangle's go along its hypotenuse, 1.414 mm high, and
+    // the trapezoid's are level, 7 mm high.
     let triangle = outline(&[[0.0, 0.0], [2.0, 0.0], [0.0, 2.0]]);
     let trapezoid = outline(&[[5.0, 18.0], [15.0, 18.0], [13.0, 25.0], [7.0, 25.0]]);
-    for shape in [&triangle, &trapezoid] {
-        // Its edge alone would need a stroke width that the drawing does not state.
+    for (shape, strips) in [(&triangle, 29), (&trapezoid, 141)] {
+        // Only the note that says how close the strips are.
         let filled = json!({"layer":"silk","geometry":shape,"filled":true});
-        assert_eq!(drawn(&filled), (0, vec![String::new()]));
-        // A stroked edge is written as it is, and only the fill is lost.
+        assert_eq!(drawn(&filled), (strips, vec![String::new()]));
+        // A stroked edge that is not filled is its strokes.
         let edge = json!({"layer":"silk","geometry":shape,"stroke":{"width":0.2},"filled":false});
         let count = shape["region"]["outer"].as_array().unwrap().len();
         assert_eq!(drawn(&edge), (count, vec![]));
+        // Filled and stroked, it is both.
         let mut both = edge;
         both["filled"] = json!(true);
-        assert_eq!(drawn(&both), (count, vec!["/filled".to_string()]));
+        assert_eq!(drawn(&both), (strips + count, vec![String::new()]));
     }
 }
 

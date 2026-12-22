@@ -691,6 +691,36 @@ class SilkscreenTests(unittest.TestCase):
         found = self.silk(board, elements, self.DRAWN + '0', self.DRAWN + '7')
         self.assertEqual(found['result'], 'noted', found)
 
+    def strips(self, bound, narrower=0.0):
+        """The trapezoid of the fixture, 7 mm high, as 100 level strips, with a note of `bound`."""
+        board, elements = self.fixture()
+        for i in range(100):
+            y = 18 + 0.07 * (i + 0.5)
+            width = 10 - 4 * (y - 18) / 7 - narrower
+            elements.append({'type': 'pcb_silkscreen_rect', 'layer': 'top',
+                             'center': {'x': 10, 'y': y}, 'width': width, 'height': 0.07,
+                             'stroke_width': 0, 'is_filled': True, 'has_stroke': False})
+        said = [] if bound is None else [{'code': 'geometry.approximated',
+                                          'paths': [self.DRAWN + '0'], 'error_bound': bound}]
+        notes = {'document': [], 'circuit_json': said}
+        found = check.compare(check.source_board(board), elements, check.adapted_notes(notes))
+        return found['silkscreen']
+
+    def test_strips_within_the_bound_of_their_note_are_right(self):
+        found = self.strips(0.035)
+        self.assertEqual((found['result'], found['compared']), ('right', 7), found)
+
+    def test_strips_beyond_the_bound_of_their_note_are_wrong(self):
+        # A bound that is smaller than the strips are, and strips that are 0.2 mm too narrow.
+        for bound, narrower in ((0.001, 0.0), (0.035, 0.2)):
+            with self.subTest(bound=bound, narrower=narrower):
+                found = self.strips(bound, narrower)
+                self.assertEqual(found['result'], 'wrong', found)
+
+    def test_strips_without_a_note_are_wrong(self):
+        found = self.strips(None)
+        self.assertEqual(found['result'], 'wrong', found)
+
     def test_a_path_written_in_part_names_the_missing_piece(self):
         board, elements = self.fixture()
         corner = {'segments': lines([(1, 5), (4, 5), (4, 7)])['segments'][:2]}
