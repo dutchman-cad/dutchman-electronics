@@ -318,10 +318,12 @@ fn a_board_without_copper_text_has_the_same_bytes_as_before() {
             .bytes
     };
     let written = encoded(&converted(&read));
-    // Recorded before text on copper had a rule of its own.
+    // Recorded before text on copper had a rule of its own, and again when the stack of an Altium
+    // board got its masks and materials: only the stack, the two mask layers, and the hole-size
+    // rule differ.
     assert_eq!(
         dutchman_board_format_neutral::sha256_hex(&written),
-        "38f2d5b5fe8722119798819a0f59a3a34e1fb4fa849d42a0cff5b5e2557ce415"
+        "c23a9d915eabf67b74a6ace3e33f8d4992c99e6aa774fed00c1262e65c8e8b05"
     );
     assert_eq!(
         encoded(&convert(&read.board, &read.notes).unwrap()),

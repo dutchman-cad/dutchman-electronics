@@ -189,9 +189,9 @@ fn a_pad_without_a_net_keeps_its_number_as_a_port_hint() {
     let pad = only(&elements, "pcb_smtpad");
     assert_eq!(pad["port_hints"], serde_json::json!(["A7"]));
     assert!(pad.get("pcb_port_id").is_none());
-    assert!(only(&elements, "pcb_plated_hole")
-        .get("port_hints")
-        .is_none());
+    // The plated pad keeps its own number, 2.
+    let plated = only(&elements, "pcb_plated_hole");
+    assert_eq!(plated["port_hints"], serde_json::json!(["2"]));
     assert!(!notes
         .iter()
         .any(|n| n.field_paths.iter().any(|p| p.ends_with("/pads/p/number"))));

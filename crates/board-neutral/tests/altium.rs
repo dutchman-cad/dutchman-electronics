@@ -141,6 +141,8 @@ fn every_altium_board_converts_and_validates() {
 fn a_track_on_a_layer_that_does_not_exist_is_left_out_with_a_note() {
     let mut source = read("one-track.PcbDoc");
     source.board.layers.clear();
+    // The sheets of the stack point at layers too.
+    source.board.strata.clear();
     let doc = board_neutral::convert(&source.board, &source.notes).unwrap();
     assert!(doc.boards["board"].routes.is_empty());
     let note = doc

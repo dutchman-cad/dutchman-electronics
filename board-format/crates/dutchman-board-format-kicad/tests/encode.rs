@@ -488,8 +488,13 @@ fn the_stack_lists_the_layers_of_the_table() {
             assert_eq!(stack.matches(&name).count(), listed, "{name}: {stack}");
         }
         assert!(stack.contains(mask), "{stack}");
-        let path = "/boards/b1/stackup/strata";
-        assert_eq!(has_note(&notes, path), !mask.contains("thickness"));
+        let unknown = notes.iter().any(|n| {
+            n.message.starts_with("The value is unknown")
+                && n.field_paths
+                    .iter()
+                    .any(|p| p == "/boards/b1/stackup/strata")
+        });
+        assert_eq!(unknown, !mask.contains("thickness"));
     }
 }
 

@@ -227,8 +227,12 @@ fn a_silkscreen_arc_is_a_path_of_short_chords() {
 #[test]
 fn two_arcs_over_the_same_half_are_not_a_circle() {
     let (elements, _) = written(|board| {
-        let half = arcs(1)[0].clone();
-        board["graphics"]["circle"]["geometry"]["path"] = json!([half, half]);
+        // The second arc goes back over the first one, so the path stays connected.
+        let there = arcs(1)[0].clone();
+        let mut back = there.clone();
+        back["curve"]["start_angle"] = 180.into();
+        back["curve"]["sweep"] = (-180).into();
+        board["graphics"]["circle"]["geometry"]["path"] = json!([there, back]);
     });
     let path = "/boards/b/graphics/circle";
     assert!(element(&elements, "pcb_silkscreen_circle_id", path).is_none());

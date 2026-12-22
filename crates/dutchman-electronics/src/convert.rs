@@ -1026,7 +1026,7 @@ mod tests {
         );
         assert_eq!(
             named("/boards/board/variants/variant-0"),
-            ("assembly variant".into(), "Lite".into())
+            ("assembly variants".into(), "Lite".into())
         );
         assert_eq!(named("/project/id").0, "project id");
     }

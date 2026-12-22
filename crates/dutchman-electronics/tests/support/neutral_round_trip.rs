@@ -275,6 +275,35 @@ fn on_edge<'a>(p: Point, contours: impl IntoIterator<Item = &'a Contour>) -> boo
         .any(|s| to_segment(p, s) <= TOLERANCE)
 }
 
+/// Whether every sampled point of a contour lies on one of the edges. Points next to each other lie
+/// on the same edge or on one beside it, so the search starts at the last edge found and goes
+/// outward from there: a contour with thousands of pieces takes no time that way.
+fn follows(part: &Contour, edges: &[&Segment]) -> bool {
+    let count = edges.len();
+    let mut last = 0;
+    walk(part).all(|p| {
+        let mut outward = (0..count).map(|k| {
+            let step = if k % 2 == 0 {
+                k / 2
+            } else {
+                count - k.div_ceil(2)
+            };
+            (last + step) % count
+        });
+        match outward.find(|i| to_segment(p, edges[*i]) <= TOLERANCE) {
+            Some(i) => {
+                last = i;
+                true
+            }
+            None => false,
+        }
+    })
+}
+
+fn edges_of<'a>(contours: impl IntoIterator<Item = &'a Contour>) -> Vec<&'a Segment> {
+    contours.into_iter().flat_map(|c| &c.segments).collect()
+}
+
 /// Whether a point lies inside a contour, or so close to its edge that chords cannot tell.
 fn within(p: Point, c: &Contour) -> bool {
     let points = samples(c);
@@ -322,7 +351,7 @@ pub fn to_segment(p: Point, s: &Segment) -> f64 {
 
 /// Whether each contour runs within the tolerance of the other, in any winding or splitting.
 pub fn same_contour(a: &Contour, b: &Contour) -> bool {
-    let covers = |a: &Contour, b: &Contour| walk(a).all(|p| on_edge(p, [b]));
+    let covers = |a: &Contour, b: &Contour| follows(a, &edges_of([b]));
     !a.segments.is_empty() && !b.segments.is_empty() && covers(a, b) && covers(b, a)
 }
 
@@ -450,10 +479,12 @@ fn bridged(contour: &Contour, holes: &[Contour], c: &Contour) -> bool {
     let own_area = area_and_edge(contour).0 - holes.iter().map(|h| area_and_edge(h).0).sum::<f64>();
     // Moving an edge by the tolerance changes the area by at most its length times it.
     let (covered, edge) = area_and_edge(c);
-    std::iter::once(contour)
-        .chain(holes)
-        .all(|part| walk(part).all(|p| on_edge(p, [c])))
-        && (covered - own_area).abs() <= edge * TOLERANCE
+    let edges = edges_of([c]);
+    // The areas first: they are quick, and most contours that are not this one differ there.
+    (covered - own_area).abs() <= edge * TOLERANCE
+        && std::iter::once(contour)
+            .chain(holes)
+            .all(|part| follows(part, &edges))
 }
 
 /// A filled drawing, by the path of its notes.
@@ -1471,18 +1502,23 @@ impl Trip {
             .iter()
             .flat_map(|(c, h, _)| std::iter::once(c).chain(h))
             .collect();
+        let edges = edges_of(written.iter().copied());
         for (k, part) in std::iter::once(contour).chain(holes).enumerate() {
+            // Only a point off every written edge needs the slow questions below.
+            if follows(part, &edges) {
+                continue;
+            }
             for p in samples(part) {
+                if on_edge(p, written.iter().copied()) {
+                    continue;
+                }
                 // A point that another hole cuts away borders no copper.
                 let cut = holes
                     .iter()
                     .enumerate()
                     .any(|(j, h)| j + 1 != k && within(p, h));
                 let outside = k > 0 && !within(p, contour);
-                assert!(
-                    on_edge(p, written.iter().copied()) || cut || outside,
-                    "{label}: {path} has no edge at {p:?}"
-                );
+                assert!(cut || outside, "{label}: {path} has no edge at {p:?}");
             }
         }
         for (_, _, n) in &parts {
@@ -1505,6 +1541,7 @@ impl Trip {
     ) -> Vec<(Contour, Vec<Contour>, Option<String>)> {
         let name = self.target_layer(layer);
         let mut parts = Vec::new();
+        let edges = edges_of(std::iter::once(contour).chain(holes));
         left.retain(|b| {
             let CopperItem::Region {
                 layer: l,
@@ -1516,9 +1553,9 @@ impl Trip {
                 return true;
             };
             let ours = name.as_ref() == Some(&self.back.layers[*l].name)
-                && std::iter::once(c).chain(h).all(|part| {
-                    walk(part).all(|p| on_edge(p, std::iter::once(contour).chain(holes)))
-                });
+                && std::iter::once(c)
+                    .chain(h)
+                    .all(|part| follows(part, &edges));
             if ours {
                 parts.push((c.clone(), h.clone(), net.clone()));
             }

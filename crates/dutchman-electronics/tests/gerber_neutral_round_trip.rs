@@ -210,17 +210,48 @@ fn bounds(contour: &Contour) -> (Point, Point) {
     (low, high)
 }
 
+/// The rectangle from `a`, its upper left corner, to `b`, with corners of this radius.
+fn rounded(a: Point, b: Point, radius: f64) -> Contour {
+    let (left, right) = (a.x + radius, b.x - radius);
+    let (top, bottom) = (a.y - radius, b.y + radius);
+    let line = |from, to| Segment::Line { from, to };
+    let arc = |x, y, start_deg| Segment::Arc {
+        center: at(x, y),
+        radius,
+        start_deg,
+        end_deg: start_deg - 90.0,
+        clockwise: true,
+    };
+    Contour {
+        segments: vec![
+            line(at(left, a.y), at(right, a.y)),
+            arc(right, top, 90.0),
+            line(at(b.x, top), at(b.x, bottom)),
+            arc(right, bottom, 0.0),
+            line(at(right, b.y), at(left, b.y)),
+            arc(left, bottom, 270.0),
+            line(at(a.x, bottom), at(a.x, top)),
+            arc(left, top, 180.0),
+        ],
+    }
+}
+
+/// k10-all-features.README.txt: 100 x 70 with corners of radius 3. The other boards have none.
 #[test]
 fn outlines_keep_their_recorded_size() {
     for target in BOTH {
-        for (set, corner) in [
-            (ALL_FEATURES, at(200.0, -170.0)),
-            (PLAIN, at(200.0, -170.0)),
-            (SLOTS, at(150.0, -130.0)),
-            (VIA_FILL, at(140.0, -130.0)),
+        for (set, corner, radius) in [
+            (ALL_FEATURES, at(200.0, -170.0), Some(3.0)),
+            (PLAIN, at(200.0, -170.0), Some(3.0)),
+            (SLOTS, at(150.0, -130.0), None),
+            (VIA_FILL, at(140.0, -130.0), None),
         ] {
             let back = trip(set, target).back;
-            let wanted = rectangle(at(100.0, -100.0), corner);
+            let start = at(100.0, -100.0);
+            let wanted = match radius {
+                Some(radius) => rounded(start, corner, radius),
+                None => rectangle(start, corner),
+            };
             assert!(
                 same_contour(&wanted, &back.outline.outer),
                 "{target:?} {}: {:?}",
