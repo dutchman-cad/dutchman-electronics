@@ -25,6 +25,10 @@ We group omissions by their meaning, rather than their severity. Informational m
 | `crates/altium-pcbdoc/src/flex.rs:126` | /BoardRegions/Data has more than {MAX_BOARD_REGIONS} records; the rest  were not read |
 | `crates/altium-pcbdoc/src/flex.rs:146` | /BoardRegions/Data: {unreadable} board region record(s) could not be read |
 | `crates/altium-pcbdoc/src/lib.rs:409` | polygon pour settings (/Polygons6/Data) are not read; the copper each  pour holds is read as regions |
+| `crates/altium-pcbdoc/src/pours.rs` | {} pour outline(s) and their settings omitted: a layer mapping moves the saved  copper, which is kept as drawn |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} {} pour(s): the outline and settings are omitted; the saved copper is kept  as drawn |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the pour order, island removal, and minimum width are  omitted, so filling them again follows the rules of the program that does it |
+| `crates/altium-pcbdoc/src/pours.rs` | {count} solid pour(s): the {what} is omitted, because the board does not  have exactly one {kind} rule, for every object, that we can read |
 | `crates/altium-pcbdoc/src/lib.rs:472` | {what} ({} bytes in {path}) are not read yet |
 | `crates/altium-pcbdoc/src/mask.rs:52` | {narrower} solder mask expansion rule(s) for some objects only are not read;  the board-wide rule is used for every pad |
 | `crates/altium-pcbdoc/src/models.rs:253` | bodies of components that were not read |
