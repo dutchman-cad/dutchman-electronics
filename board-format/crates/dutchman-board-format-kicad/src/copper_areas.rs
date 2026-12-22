@@ -595,9 +595,9 @@ pub(super) fn joined_notes(notes: &mut Vec<Note>, path: &str, found: &Rings) {
     }
     let pieces = found.rings.len();
     let message = if pieces == 1 {
-        "Contours that touch, overlap, or lie in one another are joined; the copper area is that of the document".to_string()
+        "Contours that touch, overlap, or lie in one another are joined; the area is that of the document".to_string()
     } else {
-        format!("Contours that touch, overlap, or lie in one another are joined; the copper is written as {pieces} pieces")
+        format!("Contours that touch, overlap, or lie in one another are joined; the area is written as {pieces} pieces")
     };
     notes.push(Note::new("target.intent_flattened", Stage::Encode, message).with_path(path));
     if let Some(deviation) = found.deviation() {
