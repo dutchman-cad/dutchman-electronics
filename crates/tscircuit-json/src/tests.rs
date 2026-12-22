@@ -1253,7 +1253,7 @@ fn filled_ink_does_not_require_a_positive_outline_pen() {
         e["center"] = serde_json::json!({"x": 10, "y": 20});
         e["is_filled"] = true.into();
         e["stroke_width"] = 0.into();
-        let g = silk_graphics(&e, kind, 3).unwrap();
+        let g = silk_graphics(&e, kind, 3).unwrap().graphics;
         assert!(matches!(&g[0], Graphic::Area { layer: 3, holes, .. } if holes.is_empty()));
         e["is_filled"] = false.into();
         assert!(silk_graphics(&e, kind, 3).is_none());
