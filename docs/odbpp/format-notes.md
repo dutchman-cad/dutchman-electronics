@@ -332,6 +332,8 @@ degrees, surfaces with an arc or open contour. A matrix with a layer of non-posi
   their pin coordinates are already in the board frame and are not mirrored again.
 - `TOP` fields are pin index, board X/Y, angle, mirror marker, net index, subnet
   index, and pin name (`k10-one-resistor/.../components`: two pins, indices 0/1).
+  The pin name is the pad number. `k10-one-thru-hole-pads` writes `NPTH0` for the pad its
+  board leaves unnumbered, so `NPTH` and a count is read as no number.
   Component indices are zero-based CMP order separately on each side: in
   `k10-model-placements/.../comp_+_top/components`, U4 is 0 and U3 is 1;
   bottom U1 is 0 and U2 is 1.

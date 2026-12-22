@@ -103,7 +103,8 @@ invented joins. Rectangles are recognized only as four axis-aligned corners;
 other areas remain outside the envelope. Footprint-local annotations remain
 outside the envelope and receive encode notes. Graphic notes conservatively
 retain the source object's loss accounting even when its geometry survives.
-We never invent a port name for an absent pad number. The connectivity example
+A pad with a number carries it in `port_hints`, with or without a net, as tscircuit's own
+exports do. We never invent a port name for an absent pad number. The connectivity example
 records known coordinates in the examples README and exercises reader recovery.
 
 The existing reader renders silk text as strokes and does not recover editable

@@ -180,6 +180,23 @@ fn absent_pad_number_makes_no_port() {
     assert_eq!(ports(&document), (1, true));
 }
 
+#[test]
+fn a_pad_without_a_net_keeps_its_number_as_a_port_hint() {
+    // The envelope example's pads have no net.
+    let (elements, notes) = changed(|board| {
+        board["footprints"]["fp"]["pads"]["p"]["number"] = "A7".into();
+    });
+    let pad = only(&elements, "pcb_smtpad");
+    assert_eq!(pad["port_hints"], serde_json::json!(["A7"]));
+    assert!(pad.get("pcb_port_id").is_none());
+    assert!(only(&elements, "pcb_plated_hole")
+        .get("port_hints")
+        .is_none());
+    assert!(!notes
+        .iter()
+        .any(|n| n.field_paths.iter().any(|p| p.ends_with("/pads/p/number"))));
+}
+
 /// Encodes the envelope example after `change`, and returns its elements and loss notes.
 fn changed(
     change: impl Fn(&mut serde_json::Value),

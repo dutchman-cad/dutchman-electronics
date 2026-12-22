@@ -365,11 +365,11 @@ fn contactrefs_name_smd_round_and_polygon_pads() {
 </signals></board></drawing></eagle>"#;
     let outcome = Eagle.read(xml.as_bytes()).unwrap();
     assert_eq!(outcome.board.copper.len(), 4);
-    for (net, x) in [
-        (Some("SMD"), 11.0),
-        (Some("ROUND"), 12.0),
-        (Some("OCTAGON"), 13.0),
-        (None, 14.0),
+    for (net, x, number) in [
+        (Some("SMD"), 11.0, "1"),
+        (Some("ROUND"), 12.0, "2"),
+        (Some("OCTAGON"), 13.0, "3"),
+        (None, 14.0, "4"),
     ] {
         let items: Vec<_> = outcome
             .board
@@ -378,10 +378,38 @@ fn contactrefs_name_smd_round_and_polygon_pads() {
             .filter(|item| item.net() == net)
             .collect();
         assert_eq!(items.len(), 1);
+        // The package pad's name, whether or not a signal uses the pad.
+        assert_eq!(items[0].pad_number(), Some(number));
         let at = match items[0] {
             CopperItem::Pad { at, .. } | CopperItem::PolygonPad { at, .. } => at,
             _ => panic!("expected package pad"),
         };
         assert!((at.x - x).abs() <= 0.001 && (at.y - 20.0).abs() <= 0.001);
+    }
+}
+
+#[test]
+fn package_pads_keep_their_names() {
+    // f04-tht.brd: R1 at (20, 20) and J1 at (8, 22), each with package pads 1 and 2.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/boards/fusion/f04-tht/f04-tht.brd");
+    let outcome = Eagle.read(&std::fs::read(path).unwrap()).unwrap();
+    for (x, y, number) in [
+        (19.97904375, 20.0, "1"),
+        (20.02095625, 20.0, "2"),
+        (8.0, 22.0, "1"),
+        (8.12903125, 22.0, "2"),
+    ] {
+        let found: Vec<_> = outcome
+            .board
+            .copper
+            .iter()
+            .filter(|c| {
+                matches!(c, CopperItem::Pad { at, .. }
+                    if (at.x - x).abs() <= 0.001 && (at.y - y).abs() <= 0.001)
+            })
+            .collect();
+        assert_eq!(found.len(), 1, "({x}, {y})");
+        assert_eq!(found[0].pad_number(), Some(number), "({x}, {y})");
     }
 }

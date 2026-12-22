@@ -61,6 +61,7 @@ fn board(outer: Contour, cutouts: Vec<Contour>, copper: Vec<CopperItem>) -> Boar
 
 fn drill(x: f64, y: f64, diameter: f64) -> CopperItem {
     CopperItem::Pad {
+        number: None,
         net: None,
         inner: Vec::new(),
         bottom: None,
@@ -592,6 +593,7 @@ fn many_touching_and_coincident_drills() {
 #[test]
 fn drills_of_odd_shapes_and_places() {
     let hole = |h: Hole| CopperItem::Pad {
+        number: None,
         net: None,
         inner: Vec::new(),
         bottom: None,

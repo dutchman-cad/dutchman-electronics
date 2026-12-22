@@ -314,6 +314,9 @@ fn pads(
                 m.insert("layers".into(), json!(["top", "bottom"]));
             }
             m.insert("pcb_component_id".into(), json!(owner));
+            if let Some(number) = &p.number {
+                m.insert("port_hints".into(), json!([number]));
+            }
             // Polygon coordinates are absolute; the schema has no center fields.
             if !matches!(s, Shape::Polygon { .. }) {
                 m.insert("x".into(), json!(pos.x));
@@ -322,12 +325,8 @@ fn pads(
         }
         out.push(e);
         loss(notes, &format!("{path}/padstack"));
-        let mut written = vec!["position", "rotation", "padstack", "drills"];
-        // A pad on a net gets a port that carries its number.
-        if matches!(component.pad_nets.get(id), Some(NetRef::Net { id }) if board.nets.contains_key(id))
-        {
-            written.push("number");
-        }
+        // The number is the pad's port hint; a pad on a net also gets a port named by it.
+        let written = ["number", "position", "rotation", "padstack", "drills"];
         extras(&serialized(p), &written, &path, notes);
         extras(&serialized(&p.padstack), &["layers"], &path, notes);
         loss(notes, &format!("{path}/drills"));

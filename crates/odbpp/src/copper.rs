@@ -677,6 +677,7 @@ pub(super) fn read(
         };
         let folder = folder_name(&signal.name).unwrap_or_default();
         for (feature, shape) in layer.found {
+            let pin = owners.get(&(folder.clone(), feature));
             board.copper.push(match shape {
                 // Rings are only read on silkscreen layers.
                 Shape::Ring { .. } => continue,
@@ -712,6 +713,7 @@ pub(super) fn read(
                     size_y,
                     rotation_deg,
                 } => CopperItem::Pad {
+                    number: pin.and_then(|p| p.number.clone()),
                     net: nets.of(&folder, feature),
                     inner: Vec::new(),
                     layer: index,
@@ -723,7 +725,7 @@ pub(super) fn read(
                     rotation_deg,
                     hole: None,
                     plated: false,
-                    owner: owners.get(&(folder.clone(), feature)).cloned(),
+                    owner: pin.map(|p| p.part.clone()),
                     tented: [None; 2],
                     mask_expansion: [None; 2],
                 },

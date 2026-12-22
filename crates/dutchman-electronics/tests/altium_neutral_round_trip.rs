@@ -140,10 +140,11 @@ fn resistors_keep_their_recorded_numbers() {
                 assert_eq!(part.footprint, "R0603-TEST");
             }
             assert_eq!(back.copper.len(), 2, "{name} {target:?}");
-            for place in pads {
+            for (place, pin) in pads.into_iter().zip(["1", "2"]) {
                 assert!(
                     back.copper.iter().any(|c| match c {
                         CopperItem::Pad {
+                            number,
                             layer,
                             at,
                             shape,
@@ -155,6 +156,7 @@ fn resistors_keep_their_recorded_numbers() {
                             ..
                         } =>
                             close(*at, place)
+                                && number.as_deref() == Some(pin)
                                 && *shape == PadShape::Rectangle
                                 && near(*size_x, 0.8)
                                 && near(*size_y, 1.0)
@@ -274,6 +276,65 @@ fn arcs_keep_their_recorded_numbers() {
             };
             assert!(close(*center, at(40.0, 15.0)), "{target:?}: {center:?}");
             assert!(near(*radius, 2.0), "{target:?}: {radius}");
+        }
+    }
+}
+
+/// The pins of dense-board as README.txt lists them, "Nets (pins as designator.pad)".
+fn dense_pins() -> std::collections::BTreeSet<(String, String)> {
+    let readme = include_str!("../../altium-pcbdoc/tests/boards/README.txt");
+    let (_, rest) = readme
+        .split_once("Nets (pins as designator.pad):")
+        .expect("the net list");
+    let (list, _) = rest.split_once("Copper: 162").expect("its end");
+    let mut net = "";
+    let mut pins = std::collections::BTreeSet::new();
+    for word in list.split_whitespace() {
+        match word.strip_suffix(':') {
+            Some(name) => net = name,
+            None => assert!(pins.insert((net.to_string(), word.to_string())), "{word}"),
+        }
+    }
+    pins
+}
+
+#[test]
+fn every_recorded_pin_keeps_its_number_and_net() {
+    let expected = dense_pins();
+    assert!(expected.contains(&("AIN1".to_string(), "U1.17".to_string())));
+    for target in BOTH {
+        let back = named("dense-board.PcbDoc", target).back;
+        let mut found = std::collections::BTreeSet::new();
+        for item in &back.copper {
+            let CopperItem::Pad {
+                number: Some(number),
+                net: Some(net),
+                owner: Some(owner),
+                ..
+            } = item
+            else {
+                continue;
+            };
+            assert!(found.insert((net.clone(), format!("{owner}.{number}"))));
+        }
+        assert_eq!(found, expected, "{target:?}");
+    }
+}
+
+#[test]
+fn free_pads_keep_names_that_are_not_numbers() {
+    // README.txt, plane-polygon-connect: pads R, D, and N on GND at y 25.
+    for target in BOTH {
+        let back = named("plane-polygon-connect.PcbDoc", target).back;
+        for (name, x) in [("R", 6.0), ("D", 12.0), ("N", 18.0)] {
+            let pads: Vec<_> = back
+                .copper
+                .iter()
+                .filter(|c| matches!(c, CopperItem::Pad { at: p, .. } if close(*p, at(x, 25.0))))
+                .collect();
+            assert_eq!(pads.len(), 1, "{target:?}: {name}");
+            assert_eq!(pads[0].pad_number(), Some(name), "{target:?}");
+            assert_eq!(pads[0].net(), Some("GND"), "{target:?}: {name}");
         }
     }
 }

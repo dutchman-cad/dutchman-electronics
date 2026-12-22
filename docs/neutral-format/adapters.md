@@ -17,7 +17,7 @@ The command is unchanged. This is a limited milestone 2 envelope.
 | Via protection, tenting, and mask expansion | `target.feature_dropped` at the copper item path |
 | Filled copper regions | Plain copper regions with exact boundaries and holes; no invented zone intent |
 | Pad and polygon-pad holes | Attached through drills preserving local position, rotation, profile, and plating |
-| Pad copper and ownership | Component footprint pads with local positions, explicit nets, and per-layer padstacks: circles, rectangles, rounded rectangles, ovals, and exact custom unions. A plain pad carries its own turn, and its hole turns with it; a bottom-side footprint is described as if placed on top. Bottom and inner overrides survive. Missing pad numbers stay absent with an encode note |
+| Pad copper and ownership | Component footprint pads with local positions, explicit nets, and per-layer padstacks: circles, rectangles, rounded rectangles, ovals, and exact custom unions. A plain pad carries its own turn, and its hole turns with it; a bottom-side footprint is described as if placed on top. Bottom and inner overrides survive. A pad keeps its number or pin name as the source writes it, and several pads of one part may share it; a pad whose source gives none stays without one, with an encode note at `/copper/<index>/number` |
 | Physical stack | Explicit copper layer positions and thicknesses become ordered strata; an unresolved interior stratum keeps dielectric thickness unknown. Body planes and mask coat thickness remain encode losses |
 | Graphics | Exact paths and filled regions on their original layers; ownership gets an encode-loss note |
 | Mask openings | Explicit filled regions on mask layers; pad tenting and absolute margins on existing mask layers. Margin inheritance and settings without matching layers retain encode notes |
@@ -32,7 +32,7 @@ Winding normalization reverses traversal without changing the curve carrier.
 We keep coordinates in millimeters and degrees, Y up, without recentering.
 IDs follow collection order; net IDs use the reader's explicit net names. We do
 not infer connectivity from touching geometry. Rules, designed pour boundaries,
-pad numbers, and reusable padstack definitions absent from the reader remain unknown.
+pad numbers the source does not give, and reusable padstack definitions remain unknown.
 
 We test all committed Altium boards for conversion, validation, route counts,
 and via counts. The one-track board supplies independent README.txt checks for
@@ -47,7 +47,7 @@ The converted document sets its linear tolerance to 0.001 mm: the readers join o
 ## Unknown reader fields
 
 We keep an absent neutral pad number distinct from a known nonempty pin name.
-The reader model does not carry pin numbers, dielectric strata, dielectric thickness,
+The reader model does not carry dielectric strata, dielectric thickness,
 or material names, so we cannot reconstruct them from a component or copper drawing.
 We retain an unresolved interior stratum instead of inventing dielectric data.
 Pads without a resolved owner use individual generated carrier footprints and components
@@ -55,6 +55,23 @@ with an encode note; these generated designators do not claim source identities.
 Paste artwork already represented as graphics stays on its original layer; the reader
 model has no separate pad paste-margin field. Custom contours remain exact curves;
 we do not tessellate their arcs. Mask margins remain settings rather than invented openings.
+
+## Pad numbers
+
+A pad number is text: `1`, `A7`, or a name such as `GND`. Each reader takes it from here:
+
+| Source | Pad number |
+|---|---|
+| Altium | The pad's name in its `Pads6` record, for plain, octagonal, chamfered, and custom pads. A name that is not readable text is left out with a reader note |
+| KiCad | The pad's first string; an empty one is no number |
+| Eagle and Fusion | The package pad's `name`, the one a `contactref` uses |
+| Circuit JSON | The `pin_number` of the pad's source port; else the first all-digit port hint, or the first hint; else the port's name |
+| IPC-2581 | The `pin` of the pad's `PinRef` |
+| ODB++ | The pin name of the part's `TOP` record that `eda/data` links to the pad |
+| Gerber | The second field of `.P`, on pads that a component layer gives to a part |
+
+The `NPTH0` that our IPC-2581 and ODB++ exports hold for a pad without a number is not a name
+of the board, so we leave such a pad without one. Bare holes have no number.
 
 ## Altium end to end
 
@@ -73,7 +90,8 @@ the boards' README.txt are also checked directly on the final read.
 | Vias | Through, blind, and buried vias with a net, on a two- or four-layer stack | Through vias, with or without a net |
 | Surface pads | Round, oval, rectangular, and rounded rectangular pads on the part's own face | Round, rectangular, and rounded rectangular pads |
 | Through-hole pads | One shape on all copper, with a round hole or a slot along either pad axis, plated or not | Plated only: round or rectangular with a round hole, and oval with a slot along the pad |
-| Net names | Kept, including the nets of pads | Kept for tracks and vias |
+| Pad numbers | Kept | Kept as the pad's port hint, and as the name of its port when it has a net |
+| Net names | Kept, including the nets of pads | Kept for tracks, vias, and pads with a number |
 | Components | Designator, place, turn, side, value, and footprint name | Designator, place, turn, and side |
 | Filled copper regions | Filled shapes with their net, on outer copper and on inner copper of a two- or four-layer stack. Straight holes join the edge through zero-width bridges, with a `target.intent_flattened` note. A region with holes and an arc in any contour is not written | Straight-sided regions without holes, on outer copper, without their net |
 
@@ -82,7 +100,7 @@ object's path, such as `/boards/board/routes/copper-3`. That covers inner copper
 JSON, tracks and vias without a net in KiCad, square holes, polygon pads, and pads whose
 shape differs between layers. Graphics, mask openings, and texts also carry a note each.
 
-The Altium reader model has no pad numbers, and we do not make them up. A KiCad pad gets an
-empty name and keeps its net. A Circuit JSON pad gets no port, so its net is lost. Both
-carry a note at the pad's `number`. A pad without a component is carried by a generated
+We do not make up a pad number that a source does not give. Such a KiCad pad gets an empty
+name and keeps its net. Such a Circuit JSON pad gets no port, so its net is lost. The
+conversion notes it at the pad's `number`. Every pad on our Altium test boards has one. A pad without a component is carried by a generated
 component named `loose-pad-` and its index, with a note at the pad's `owner`.

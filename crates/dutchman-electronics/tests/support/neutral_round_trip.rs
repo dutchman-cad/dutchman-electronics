@@ -641,6 +641,7 @@ impl Trip {
 
     fn pad(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
         let CopperItem::Pad {
+            number,
             net,
             inner,
             layer,
@@ -681,12 +682,13 @@ impl Trip {
             .count()
             > 1;
         let circuit = self.target == Target::Circuit;
-        let expected_net = net.as_ref().filter(|_| !circuit);
+        let expected_net = net.as_ref().filter(|_| !circuit || number.is_some());
         let same_face = |back: Option<Side>| back == on.side && (all || back.is_some());
         let expected = outline_of(*shape, *size_x, *size_y);
         let found = uniform
             && take(left, |b| {
                 let CopperItem::Pad {
+                    number: name,
                     net: n,
                     inner: more,
                     layer: l,
@@ -705,7 +707,8 @@ impl Trip {
                     return false;
                 };
                 let got = outline_of(*s, *x, *y);
-                n.as_ref() == expected_net
+                name == number
+                    && n.as_ref() == expected_net
                     && more.is_empty()
                     && other.is_none()
                     && same_face(self.back.layers[*l].side)
@@ -744,10 +747,16 @@ impl Trip {
             };
         self.settle(found, in_envelope, &path, item);
         if found {
-            // Neither target gets a made-up pad number; without one, Circuit JSON has no port
-            // to hang the pad's net on.
+            // Only a pad without a number carries a note for it; neither target gets a made-up
+            // one, and without one Circuit JSON has no port to hang the pad's net on.
+            assert_eq!(
+                self.is_lost(&format!("/copper/{i}/number")),
+                number.is_none(),
+                "{}: {path}/number",
+                self.label
+            );
             assert!(
-                self.is_lost(&format!("{path}/number")),
+                number.is_none() || !self.is_lost(&format!("{path}/number")),
                 "{}: {path}/number",
                 self.label
             );
