@@ -41,7 +41,7 @@ fn check(name: &str, expected: &[(f64, Option<&str>)]) {
 }
 
 #[test]
-fn pads_keep_their_numbers_and_an_empty_one_stays_unknown() {
+fn pads_keep_their_numbers_and_an_empty_one_stays_empty() {
     for prefix in ["", "k10-"] {
         check(
             &format!("{prefix}one-resistor"),
@@ -49,7 +49,7 @@ fn pads_keep_their_numbers_and_an_empty_one_stays_unknown() {
         );
         check(
             &format!("{prefix}one-thru-hole-pads"),
-            &[(120.0, Some("1")), (125.0, Some("2")), (130.0, None)],
+            &[(120.0, Some("1")), (125.0, Some("2")), (130.0, Some(""))],
         );
     }
 }

@@ -49,7 +49,8 @@ that says something, such as its fill or plating thickness, has a note of its ow
 We write footprint occurrences with reference, value, position, rotation, and side,
 under the footprint's name, or its neutral ID when it has no name. The drawings and texts that a
 part owns are in [its footprint](#what-a-part-owns), so they move with it.
-Missing pad numbers become empty strings with an encode loss note. Pad shapes, holes,
+An empty pad number, which states that the pad has none, is written as `""`. An absent
+(unknown) one is written as `""` too, with an encode loss note. Pad shapes, holes,
 mask, and paste have [their own section](#pads-mask-and-holes). Each other field of a part,
 footprint, or pad that says something has a note of its own. We reflect local
 coordinates for bottom placement and explicit mirrors; pad angles are absolute.
@@ -397,7 +398,10 @@ KiCad pad position is not the neutral pad center, a `target.intent_flattened` no
 
 KiCad has no number on an unplated pad. We write the number, and KiCad 10.0.9 saves the pad without
 it, so a `target.feature_dropped` note at `number` says so. We saw this on every unplated pad with a
-number, such as pad 1 of our Altium board `outline-with-hole`.
+number, such as pad 1 of our Altium board `outline-with-hole`. We also numbered the unplated pad of
+`k10-feature-sweep` and had KiCad 10.0.9 save the board: it dropped the number with copper around the
+hole (round and rectangular, on both faces and on the front only) and without. An empty number needs
+no note.
 
 A standalone hole is never a cut-out of the board. KiCad drills only pads and vias, so the hole
 gets a footprint. Its name `neutral:board_drill` is ours, its reference stays empty, and a

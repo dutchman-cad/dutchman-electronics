@@ -660,6 +660,12 @@ class ObjectTests(unittest.TestCase):
                       self.pads(bare, change=nameless))
         self.assertIn('noted', self.pads(bare, f'{self.PAD}/number', change=nameless))
 
+        def empty(pad, data):
+            pad['number'] = ''
+        self.assertEqual(self.pads(bare, change=empty), 'right')
+        self.assertIn('wrong: R1 p at (30, 21): number 2, expected an empty one',
+                      self.pads(PART, change=empty))
+
     def test_every_shape_of_the_document(self):
         """Each shape 4 wide and 2 high, on a part turned by 90 degrees."""
         arc = {'curve': {'type': 'arc', 'center': {'x': 0, 'y': -0.5}, 'radius': 1,

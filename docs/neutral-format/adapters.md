@@ -30,7 +30,7 @@ not see them. This is a limited milestone 2 envelope.
 | Via filling, capping, plugging, and covering | `target.feature_dropped` at `/copper/<index>/protection` |
 | Filled copper regions, internal planes included | Plain copper regions with exact boundaries and holes; no invented zone intent. The saved fill of a [designed pour](#designed-pours) is a zone instead. Holes that touch or overlap become one, and copper they cut off becomes a region of its own; see [Internal planes](planes.md) |
 | Pad and polygon-pad holes | Attached through drills preserving local position, rotation, profile, and plating |
-| Pad copper and ownership | Component footprint pads with local positions, explicit nets, and per-layer padstacks: circles, rectangles, rounded rectangles, ovals, and exact custom unions. A plain pad carries its own turn, and its hole turns with it; a bottom-side footprint is described as if placed on top. Bottom and inner overrides survive. A plated pad has no copper on an internal plane unless the source draws some there. A pad keeps its number or pin name as the source writes it, and several pads of one part may share it; a pad whose source gives none stays without one, with an encode note at `/copper/<index>/number` |
+| Pad copper and ownership | Component footprint pads with local positions, explicit nets, and per-layer padstacks: circles, rectangles, rounded rectangles, ovals, and exact custom unions. A plain pad carries its own turn, and its hole turns with it; a bottom-side footprint is described as if placed on top. Bottom and inner overrides survive. A plated pad has no copper on an internal plane unless the source draws some there. A pad keeps its number or pin name as the source writes it, and several pads of one part may share it; a pad whose source states that it has none keeps an empty number, and one whose number is unknown stays without one, with an encode note at `/copper/<index>/number` |
 | Physical stack | The sheets of the board, when the reader lists them; else the copper positions and one unresolved interior stratum. See [The sheets of the stack](#the-sheets-of-the-stack). Body planes and mask coat thickness remain encode losses |
 | Graphics | Exact paths and filled regions on their original layers; the part that owns one becomes its `owner`. An owner that no part or more than one part is named after gets `target.feature_dropped` at `/graphics/<index>/owner` |
 | Mask openings | Explicit filled regions on mask layers |
@@ -62,7 +62,7 @@ The converted document sets its linear tolerance to 0.001 mm: the readers join o
 
 ## Unknown reader fields
 
-We keep an absent neutral pad number distinct from a known nonempty pin name.
+We keep an absent neutral pad number (unknown) distinct from an empty one (the source states that the pad has none) and from a pin name.
 Only the Altium reader lists the sheets of the stack. For the other formats we retain an
 unresolved interior stratum instead of inventing dielectric data.
 Pads without a resolved owner use individual generated carrier footprints and components
@@ -382,10 +382,10 @@ A pad number is text: `1`, `A7`, or a name such as `GND`. Each reader takes it f
 
 | Source | Pad number |
 |---|---|
-| Altium | The pad's name in its `Pads6` record, for plain, octagonal, chamfered, and custom pads. A name that is not readable text is left out with a reader note |
-| KiCad | The pad's first string; an empty one is no number |
+| Altium | The pad's name in its `Pads6` record, for plain, octagonal, chamfered, and custom pads. A name of length zero states that the pad has no number. A name that is not readable text is left out with a reader note |
+| KiCad | The pad's first string; an empty one states that the pad has no number |
 | Eagle and Fusion | The package pad's `name`, the one a `contactref` uses |
-| Circuit JSON | The `pin_number` of the pad's source port; else the first all-digit port hint, or the first hint; else the port's name |
+| Circuit JSON | The `pin_number` of the pad's source port; else no number when the only port hint is `""`; else the first all-digit port hint, or the first hint; else the port's name |
 | IPC-2581 | The `pin` of the pad's `PinRef` |
 | ODB++ | The pin name of the part's `TOP` record that `eda/data` links to the pad |
 | Gerber | The second field of `.P`, on pads that a component layer gives to a part |
@@ -462,6 +462,12 @@ A middle shape of a pad's own is lost before that: our Altium reader draws the i
 the top shape, and its note counts such pads. `pad-stack-tmb` and `all-features` have one each.
 No test board has an octagonal or custom pad with a different back.
 
+A number is absent, empty, or text. Empty means that the source states that the pad has no
+number: KiCad gets `(pad ""` and Circuit JSON gets `port_hints: [""]`, with no note. Such a Circuit
+JSON pad on a net still needs a port, which gets a generated name. Absent means unknown. Our
+Gerber, Eagle, IPC-2581, and ODB++ readers leave an empty or generated name absent, because
+our test files do not show that it states anything.
+
 We do not make up a pad number that a source does not give. Such a KiCad pad gets an empty
 name and keeps its net. Such a Circuit JSON pad on a net gets a port with a generated name, such
 as `unnumbered-pad-3`, that keeps the net. The conversion notes it at the pad's `number`. Every
@@ -483,7 +489,7 @@ For KiCad we also compare each silkscreen drawing, mask opening, and text one by
 | Surface pads | Every shape of our boards. A trapezoid, a chamfered rectangle, and a custom shape come back as the same outline | Every shape of our boards. What is not round, oval, rectangular, or rounded rectangular becomes [polygons](tscircuit-writer.md#surface-pads-that-no-plain-shape-holds): arcs become chords, and copper in several pieces becomes several pads on one port |
 | Pads with a hole | Round holes and slots, with or without plating. The copper may be set off from the hole | Every plated pad with a round hole or a slot. Arcs of a drawn pad become chords, and copper that differs between layers or has gaps gets a note at each such layer: see [the writer](tscircuit-writer.md#plated-pads-that-no-element-holds). An unplated hole is a hole of its own, with a surface pad for the copper left on each layer |
 | Pads whose shape differs between layers | Kept when the front, the inner layers, and the back each have a named shape. A pad with a trapezoid on one layer only gets a note | The hole, and the copper that is right on the most layers. Each other layer gets a note |
-| Pad numbers | Kept; a pad without one stays without | Kept; a pad without one on a net gets a generated port name |
+| Pad numbers | Kept, empty ones too; an unknown one becomes empty, with a note | Kept, empty ones too; a pad with an empty or unknown one on a net gets a generated port name |
 | Net names | Kept on tracks, vias, pads, and filled copper. Our KiCad reader does not read the net of a filled shape back | Kept |
 | Components | Designator, place, turn, side, value, footprint name without its library, and fitted state | Designator, place, turn, side, and fitted state |
 | Assembly variants | Name, fitted parts, and values | A note for each variant |
@@ -514,7 +520,7 @@ Altium boards, with one more: every silkscreen stroke and filled area must come 
 | Vias | Kept | Kept |
 | Surface pads | Rectangles, turned rectangles, pills, turned pills, and polygons | The same |
 | Plated holes | Round, pill, and rectangular pads at any angle, with round holes or slots. Also a polygon pad with a hole off its middle. An `oval` is read as a pill | The same. An `oval` is written as a pill |
-| Pad numbers | Kept. A pad without one gets an empty name, with a note | Kept. A pad without one stays without one, with a note |
+| Pad numbers | Kept. A pad with an unknown one gets an empty name, with a note | Kept. A pad with an unknown one stays without one, with a note |
 | Net names | Kept. A connection without a named net uses the name the file shows for it, such as `.R1 > .pin2 to .R2 > .pin1` | The same |
 | Components | Designator, place, turn, side, footprint name, and fitted state. The kind of part, such as `simple_resistor`, becomes a hidden field | Designator, place, turn, side, and fitted state. Every part is written as `simple_chip`, with a note for its own kind |
 | Pads without a component | Each is carried by a generated component named `loose-pad-` and its index, with a note | The same |

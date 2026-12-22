@@ -595,7 +595,9 @@ pub enum CopperItem {
     },
     Pad {
         /// The pad's number or pin name (`1`, `A7`), as the file writes it. Several pads of one
-        /// component may share it. `None` means the file does not give one.
+        /// component may share it. An empty string means the file states that the pad has no
+        /// number. `None` means the number is unknown: the file does not say, or the reader
+        /// could not read it.
         #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
         number: Option<String>,
         net: Option<String>,
@@ -635,7 +637,9 @@ pub enum CopperItem {
     /// hole, when there is one, is drilled there.
     PolygonPad {
         /// The pad's number or pin name (`1`, `A7`), as the file writes it. Several pads of one
-        /// component may share it. `None` means the file does not give one.
+        /// component may share it. An empty string means the file states that the pad has no
+        /// number. `None` means the number is unknown: the file does not say, or the reader
+        /// could not read it.
         #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
         number: Option<String>,
         net: Option<String>,

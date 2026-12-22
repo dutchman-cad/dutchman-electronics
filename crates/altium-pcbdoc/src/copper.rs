@@ -1238,8 +1238,9 @@ fn pad_designator(block: &[u8]) -> String {
     String::from_utf8_lossy(block.get(1..1 + n).unwrap_or_default()).into_owned()
 }
 
-/// A pad's number or pin name from its name block, as written. `Ok(None)` without a name,
-/// `Err(())` for one that is cut short or is not plain text.
+/// A pad's number or pin name from its name block, as written. A name of length zero is
+/// `Ok(Some(""))`: the file states that the pad has no number. `Ok(None)` without a name block,
+/// `Err(())` for a name that is cut short or is not plain text.
 fn pad_number(block: &[u8]) -> Result<Option<String>, ()> {
     let Some((&length, rest)) = block.split_first() else {
         return Ok(None);
@@ -1249,7 +1250,7 @@ fn pad_number(block: &[u8]) -> Result<Option<String>, ()> {
     if name.chars().any(char::is_control) {
         return Err(());
     }
-    Ok((!name.is_empty()).then(|| name.to_string()))
+    Ok(Some(name.to_string()))
 }
 
 /// Reads the pads from `/Pads6/Data`. Each through-hole pad's hole also goes into `drills`.
@@ -2311,7 +2312,7 @@ mod tests {
     #[test]
     fn a_pad_name_is_kept_as_written_or_reported() {
         assert_eq!(pad_number(b"\x021A"), Ok(Some("1A".into())));
-        assert_eq!(pad_number(b"\x00"), Ok(None));
+        assert_eq!(pad_number(b"\x00"), Ok(Some(String::new())));
         assert_eq!(pad_number(b""), Ok(None));
         // Cut short, not UTF-8, and a control character.
         for block in [b"\x031A".as_slice(), b"\x01\xff", b"\x01\n"] {

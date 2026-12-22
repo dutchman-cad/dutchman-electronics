@@ -1161,6 +1161,13 @@ impl Trip {
         }
     }
 
+    /// Whether a pad came back with its number. KiCad cannot say that a number is unknown, so
+    /// its board states an empty one there.
+    fn same_number(&self, back: &Option<String>, source: &Option<String>) -> bool {
+        back == source
+            || (self.target == Target::Kicad && source.is_none() && back.as_deref() == Some(""))
+    }
+
     /// Only a pad without a number carries a note for it. KiCad gets an empty one. Circuit JSON
     /// needs a named port to hold a net, so a pad on a net gets a generated name. A hole has no
     /// port there, so its number is lost. KiCad saves an unplated pad without its number.
@@ -1182,8 +1189,9 @@ impl Trip {
             "{}: {own}",
             self.label
         );
+        // A stated empty number is nothing to lose.
         assert!(
-            number.is_none() || self.is_lost(&own) == loses,
+            number.is_none() || self.is_lost(&own) == (loses && number != Some("")),
             "{}: {own}",
             self.label
         );
@@ -1299,7 +1307,7 @@ impl Trip {
                 matches!(b, CopperItem::Pad {
                     number: name, net: n, layer: l, at: p, shape: s, size_x: x, size_y: y,
                     rotation_deg: r, hole: None, owner: o, ..
-                } if (name == number || (number.is_none() && net.is_some()))
+                } if (self.same_number(name, number) || (number.is_none() && net.is_some()))
                     && n == net
                     && self.on_layer(*on, *l)
                     && close(*p, *at)
@@ -1460,7 +1468,8 @@ impl Trip {
         let circuit = self.target == Target::Circuit;
         let walled = circuit && *plated && size.is_some();
         let path = self.pad_path(i, item);
-        let number = item.pad_number().filter(|_| circuit);
+        // An unplated KiCad pad comes back with an empty number.
+        let number = if circuit { item.pad_number() } else { Some("") };
         let written = *plated == circuit && {
             take(left, |b| {
                 matches!(b, CopperItem::Pad {
@@ -1532,7 +1541,7 @@ impl Trip {
             else {
                 return true;
             };
-            let own = (name == number || (number.is_none() && net.is_some()))
+            let own = (self.same_number(name, number) || (number.is_none() && net.is_some()))
                 && n == net
                 && self.on_layer(*layer, *l)
                 && o.as_deref() == Some(owner.as_str());
@@ -1628,7 +1637,7 @@ impl Trip {
                 matches!(b, CopperItem::PolygonPad {
                     number: name, net: n, inner: more, layer: l, at: p, shapes: s, bottom: other,
                     hole: h, plated: metal, owner: o, ..
-                } if (name == number || (circuit && number.is_none() && net.is_some()))
+                } if (self.same_number(name, number) || (circuit && number.is_none() && net.is_some()))
                     && n == net
                     && more.is_empty()
                     && other.is_none()
@@ -1659,7 +1668,7 @@ impl Trip {
                 matches!(b, CopperItem::Pad {
                     number: name, net: n, inner: more, layer: l, at: p, shape, size_x, size_y,
                     bottom: other, rotation_deg, hole: h, plated: metal, owner: o, ..
-                } if (name == number || (circuit && number.is_none() && net.is_some()))
+                } if (self.same_number(name, number) || (circuit && number.is_none() && net.is_some()))
                     && n == net
                     && more.is_empty()
                     && other.is_none()
@@ -1694,7 +1703,7 @@ impl Trip {
                     return false;
                 };
                 let back = bottom.as_deref().unwrap_or(shapes);
-                name == number
+                self.same_number(name, number)
                     && n == net
                     && self.on_pad_layer(*layer, *l)
                     && (hole.is_none() || close(*p, *at))
@@ -1827,7 +1836,7 @@ impl Trip {
                     return behind.is_none()
                         && within.iter().all(|c| alike(c, front_only))
                         && !circuit
-                        && name == number
+                        && self.same_number(name, number)
                         && n == net
                         && more.is_empty()
                         && on_pad_layer(*l)
@@ -1857,7 +1866,7 @@ impl Trip {
                     return false;
                 };
                 let got = outline_of(*s, *x, *y);
-                (name == number || (circuit && number.is_none() && net.is_some()))
+                (self.same_number(name, number) || (circuit && number.is_none() && net.is_some()))
                     && n == net
                     && (more.is_empty() || behind.is_some() || !inner.is_empty())
                     && match (behind, other) {

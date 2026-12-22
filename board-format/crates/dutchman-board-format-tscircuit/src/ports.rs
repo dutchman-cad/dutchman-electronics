@@ -35,6 +35,7 @@ pub(super) fn generated<'a>(
 }
 
 /// The pad's own number. A pad without one gets its generated name, and a note at its `number`.
+/// A pad that states an empty number needs no note: its `port_hints` say so.
 pub(super) fn name(
     generated: &BTreeMap<&str, String>,
     id: &str,
@@ -46,6 +47,9 @@ pub(super) fn name(
         return number.to_string();
     }
     let name = generated.get(id).cloned().unwrap_or_default();
+    if pad.number.as_deref() == Some("") {
+        return name;
+    }
     notes.push(
         Note::new(
             "source.recovery_applied",

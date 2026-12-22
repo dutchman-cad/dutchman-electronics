@@ -75,3 +75,21 @@ fn a_port_name_is_the_last_choice() {
     elements.retain(|e| e["type"] != "source_port");
     assert_eq!(number_at(&elements, x, y), None);
 }
+
+#[test]
+fn the_one_empty_hint_states_that_there_is_no_number() {
+    let mut elements = elements();
+    for e in &mut elements {
+        let fields = e.as_object_mut().unwrap();
+        if fields.contains_key("port_hints") {
+            fields.insert("port_hints".into(), json!([""]));
+        }
+        if fields.get("type") == Some(&json!("source_port")) {
+            fields.remove("pin_number");
+            fields.insert("name".into(), json!("unnumbered-p"));
+        }
+    }
+    for (x, y, _) in PADS {
+        assert_eq!(number_at(&elements, x, y).as_deref(), Some(""));
+    }
+}

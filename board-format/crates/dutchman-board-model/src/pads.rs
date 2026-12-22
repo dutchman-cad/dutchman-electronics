@@ -306,7 +306,8 @@ object! {
     /// A pad of a footprint, in the footprint's local frame. Its net belongs to the component
     /// that places the footprint.
     pub struct Pad {
-        /// The pad number or pin name; absent when the source does not supply it.
+        /// The pad number or pin name. An empty string states that the pad has no number;
+        /// absent means unknown, because the source does not supply it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub number: Option<String>,
         /// Pin function, when the source states it.

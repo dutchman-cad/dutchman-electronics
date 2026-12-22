@@ -449,7 +449,7 @@ fn pads<'a>(
                     loss(notes, &path);
                     continue;
                 }
-                if p.number.is_some() {
+                if p.number.as_deref().is_some_and(|n| !n.is_empty()) {
                     loss(notes, &format!("{path}/number"));
                 }
                 // No face was written, so no note says yet that this copper is gone.

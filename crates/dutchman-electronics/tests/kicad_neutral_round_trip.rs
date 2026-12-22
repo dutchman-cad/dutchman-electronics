@@ -265,6 +265,39 @@ fn drilled(board: &Board, place: Point) -> (Option<&str>, PadShape, [f64; 3], bo
     (number.as_deref(), *shape, sizes, *plated)
 }
 
+/// k10-one-resistor with the number of its first pad taken away. README.txt puts the two pads at
+/// X 24.2 and 25.8, Y 15.
+#[test]
+fn an_empty_pad_number_stays_empty_in_both_targets() {
+    let path = crates().join("kicad-pcb/tests/boards/k10-one-resistor.kicad_pcb");
+    let text = std::fs::read_to_string(path).unwrap();
+    assert_eq!(text.matches("(pad \"1\" smd").count(), 1);
+    let text = text.replace("(pad \"1\" smd", "(pad \"\" smd");
+    for target in BOTH {
+        let read = kicad_pcb::KiCad.read(text.as_bytes()).unwrap();
+        let trip = neutral_round_trip::trip("empty number", read, target);
+        for board in [&trip.source, &trip.back] {
+            for (place, wanted) in [(at(24.2, 15.0), ""), (at(25.8, 15.0), "2")] {
+                let found: Vec<_> = board
+                    .copper
+                    .iter()
+                    .filter(|c| matches!(c, CopperItem::Pad { at, .. } if close(*at, place)))
+                    .collect();
+                assert_eq!(found.len(), 1, "{target:?} {place:?}");
+                assert_eq!(found[0].pad_number(), Some(wanted), "{target:?}");
+            }
+        }
+        assert!(
+            !trip
+                .notes
+                .iter()
+                .any(|n| n.field_paths.iter().any(|p| p.ends_with("/number"))),
+            "{target:?}: {:?}",
+            trip.notes
+        );
+    }
+}
+
 #[test]
 fn drilled_pads_keep_their_recorded_numbers() {
     let same = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| near(*a, b));
@@ -276,7 +309,7 @@ fn drilled_pads_keep_their_recorded_numbers() {
     assert_eq!((number, shape, plated), (Some("2"), PadShape::Oval, true));
     assert!(same(sizes, [2.0, 1.4, 0.8]), "{sizes:?}");
     let (number, _, sizes, plated) = drilled(&back, at(30.0, 15.0));
-    assert_eq!((number, plated), (None, false));
+    assert_eq!((number, plated), (Some(""), false));
     assert!(same(sizes, [2.0, 2.0, 2.0]), "{sizes:?}");
 
     let trip = kicad_named("k10-one-thru-hole-pads", Target::Circuit);

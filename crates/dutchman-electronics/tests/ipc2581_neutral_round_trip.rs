@@ -441,7 +441,8 @@ fn drilled_pads_keep_their_recorded_numbers() {
     assert_eq!((number, shape, plated), (Some("2"), PadShape::Oval, true));
     assert!(same(sizes, [2.0, 1.4, 0.8]), "{sizes:?}");
     let (number, _, sizes, plated) = drilled(&back, at(30.0, 15.0));
-    assert_eq!((number, plated), (None, false));
+    // The export does not say; KiCad writes an empty number, which its board then states.
+    assert_eq!((number, plated), (Some(""), false));
     assert!(same(sizes, [2.0, 2.0, 2.0]), "{sizes:?}");
 
     let trip = named("k10-one-thru-hole-pads", Target::Circuit);

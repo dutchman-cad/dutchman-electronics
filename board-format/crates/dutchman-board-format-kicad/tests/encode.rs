@@ -582,3 +582,31 @@ fn an_inner_layer_outside_the_stack_takes_no_copper_with_it() {
     );
     assert!(has_note(&notes, &format!("/boards/{id}/routes/stray")));
 }
+
+#[test]
+fn a_stated_empty_pad_number_is_written_empty_without_a_note() {
+    let mut doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
+    let board = doc.boards.get_mut("b1").unwrap();
+    let users = board
+        .components
+        .values()
+        .filter(|c| c.footprint == "fp_r0603")
+        .count();
+    board
+        .footprints
+        .get_mut("fp_r0603")
+        .unwrap()
+        .pads
+        .get_mut("p1")
+        .unwrap()
+        .number = Some(String::new());
+    let encoded = encode(&doc, &Budget::default(), false).unwrap();
+    assert!(!encoded
+        .notes
+        .iter()
+        .any(|n| n.field_paths.iter().any(|p| p.ends_with("/pads/p1/number"))));
+    let text = String::from_utf8(encoded.bytes).unwrap();
+    assert!(users > 0);
+    assert_eq!(text.matches("(pad \"\" smd ").count(), users);
+}

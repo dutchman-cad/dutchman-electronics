@@ -313,6 +313,8 @@ pad on a net that has no number, or a blank one, gets `unnumbered-` and its ID, 
 `unnumbered-pad-3`. If a pad of the same footprint has that name as its number, we add hyphens
 until none does. A known number is always used. A pad without a net gets no port.
 
+A pad that states an empty number has `port_hints: [""]`. Its generated port name needs no note.
+
 Tests write `examples/valid/four-layer-vias.json` and read it back with our reader, comparing
 position, diameters, span, and net within 0.001 mm.
 
