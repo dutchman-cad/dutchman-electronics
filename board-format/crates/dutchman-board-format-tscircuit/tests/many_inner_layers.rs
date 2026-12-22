@@ -192,7 +192,11 @@ fn an_eleventh_layer_is_named_and_left_out() {
     assert!(!notes
         .iter()
         .any(|n| n.field_paths.iter().any(|p| p.ends_with("/pads/deep/net"))));
-    let net = element(&elements, "source_trace_id", "b/nets/signal/trace").unwrap();
+    // The routed trace of the net has the same ID; the ports are on the source trace.
+    let net = elements
+        .iter()
+        .find(|e| e["type"] == "source_trace" && e["source_trace_id"] == "b/nets/signal/trace")
+        .unwrap();
     assert_eq!(
         net["connected_source_port_ids"].as_array().unwrap().len(),
         2
