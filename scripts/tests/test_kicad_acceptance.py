@@ -238,6 +238,28 @@ class CompareTests(unittest.TestCase):
         self.assertIn('VIA at (1, 2) is extra',
                       self.nets([pad, via, {**via, 'x': 1, 'y': 2}])['text'])
 
+    def test_a_pad_on_both_faces_without_a_hole_is_two_pads(self):
+        via, pad = record('SIG', 'VIA', '', 10, 20), record('GND', 'R1', '2', 30, 21)
+        data = board()
+        data['footprints']['f']['pads']['p']['drills'] = []
+        self.assertEqual(self.nets([pad, pad, via], data=data)['text'], 'right')
+        self.assertEqual(self.nets([pad, via], data=data)['text'],
+                         'wrong: R1 p at (30, 21) is missing')
+        self.assertIn('R1 2 at (30, 21) is extra', self.nets([pad, pad, via])['text'])
+
+    def test_of_two_pads_at_one_place_the_one_with_copper_is_written(self):
+        via, pad = record('SIG', 'VIA', '', 10, 20), record('GND', 'R1', '2', 30, 21)
+        data = board()
+        pads = data['footprints']['f']['pads']
+        bare = {'top': {'state': 'no_copper'}, 'bottom': {'state': 'no_copper'}}
+        pads['a'] = {**pads['p'], 'drills': [], 'padstack': {'layers': bare}}
+        pads['z'] = pads['a']
+        for name in 'az':
+            data['components']['c']['pad_nets'][name] = {'state': 'net', 'id': 'n2'}
+        notes = [f'/boards/b/components/c/pads/{name}' for name in 'az']
+        self.assertEqual(self.nets([pad, via], *notes, data=data)['text'],
+                         'noted: R1 a at (30, 21) is missing; R1 z at (30, 21) is missing')
+
     def test_a_note_explains_only_its_own_object(self):
         pad = record('GND', 'R1', '2', 30, 21)
         self.assertEqual(self.nets([pad], self.VIA)['text'], 'noted: via v at (10, 20) is missing')

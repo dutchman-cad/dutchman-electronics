@@ -705,19 +705,23 @@ def net_of(board, reference):
 
 
 def neutral_points(board_id, board):
-    """What the netlist should say for each pad and via."""
+    """What the netlist should say for each pad and via. A pad with copper on both faces and no hole
+    becomes two KiCad pads, so it is there twice."""
     points = []
     for path, component, pad_id, pad in pads(board_id, board):
         x, y = placed(component['placement'], pad['position']['x'], pad['position']['y'])
         state, net = net_of(board, component.get('pad_nets', {}).get(pad_id))
-        points.append({'path': path, 'ref': net_key(component['designator'])[:6],
-                       'label': f'{component["designator"]} {pad_id}', 'pin': pad.get('number'),
-                       'state': state, 'net': net, 'x': x, 'y': y})
+        faces = {board['layers'][layer]['side'] for layer, drawn in pad['padstack']['layers'].items()
+                 if drawn['state'] == 'shape'} & {'top', 'bottom'}
+        point = {'path': path, 'ref': net_key(component['designator'])[:6],
+                 'label': f'{component["designator"]} {pad_id}', 'pin': pad.get('number'),
+                 'state': state, 'net': net, 'x': x, 'y': y, 'there': bool(faces or pad['drills'])}
+        points.extend([point] * (2 if len(faces) == 2 and not pad['drills'] else 1))
     for via_id, via in board.get('vias', {}).items():
         state, net = net_of(board, via.get('net'))
         points.append({'path': f'/boards/{board_id}/vias/{via_id}', 'ref': 'VIA',
                        'label': f'via {via_id}', 'pin': None, 'state': state, 'net': net,
-                       'x': via['position']['x'], 'y': via['position']['y']})
+                       'x': via['position']['x'], 'y': via['position']['y'], 'there': True})
     return points
 
 
@@ -1154,8 +1158,11 @@ def compare_nets(expected, actual, losses):
                or net_key(point['pin'])[:4] == net_key(record['pin']))
         return (point['ref'] == net_key(record['ref']), point['net'] == record['net'], pin)
 
-    pairs, missing, extra = pair(expected, actual, lambda p: (p['x'], p['y']), NETLIST_STEP,
-                                 lambda p, r: sum(w * s for w, s in zip((4, 2, 1), same(p, r))))
+    def score(point, record):
+        # Of two pads at one place, the one with copper or a hole is the one that KiCad has.
+        return sum(w * s for w, s in zip((8, 4, 2), same(point, record))) + point['there']
+
+    pairs, missing, extra = pair(expected, actual, lambda p: (p['x'], p['y']), NETLIST_STEP, score)
     for point, record in pairs:
         ref, net, pin = same(point, record)
         label = f'{point["label"]} at {where(point["x"], point["y"])}'
