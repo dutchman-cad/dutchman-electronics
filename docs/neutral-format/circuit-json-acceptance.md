@@ -166,8 +166,10 @@ margin: side, place, shape, size, and turn. A pad that gets no paste must have n
 When the source does not say whether a pad gets paste, there is nothing to compare, and paste for
 such a pad is extra.
 
-When the margin is not zero and the pad has corners that are partly rounded, or a free shape, the source
-does not say what shape the paste has. We never guess: such paste must be missing, with a note.
+A margin moves every edge of the pad: a rounded corner's radius changes by the margin and does not go
+below zero, and a sharp corner stays sharp. A pad drawn as one contour moves the same way when it is
+convex, or when all of its edges stay and none cross. For any other drawn pad with a margin, we do not
+work out a shape: such paste must be missing, with a note.
 
 | Fields | Evidence |
 |---|---|
@@ -176,4 +178,4 @@ does not say what shape the paste has. We never guess: such paste must be missin
 | Circle | Documented: `pcb/pcb_silkscreen_circle.ts` line 22, `radius: length,`, and line 25, `is_filled: z.boolean().optional(),` |
 | Rectangle | Documented: `pcb/pcb_silkscreen_rect.ts` line 20, `is_filled: z.boolean().default(true).optional(),`, line 21, `has_stroke: z.boolean().optional(),`, and line 23, `ccw_rotation: z.number().optional(),` |
 | Text | Documented: `pcb/pcb_silkscreen_text.ts` line 18, `font_size: distance.default("0.2mm"),`, line 23, `text: z.string(),`, and line 42, `anchor_position: point.default({ x: 0, y: 0 }),` |
-| Paste | Measured: the `pcb_solder_paste` elements of our compiled board `feature-sweep`. The definitions we keep do not include this element |
+| Paste | Documented: `third_party/circuit-json/src/pcb/pcb_solder_paste.ts`, `corner_radius: z.number().optional(),` and `ccw_rotation: distance,`. Measured: the `pcb_solder_paste` elements of our compiled board `feature-sweep` |

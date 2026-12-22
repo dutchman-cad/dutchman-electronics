@@ -857,6 +857,43 @@ class PasteTests(unittest.TestCase):
         self.assertEqual(self.paste(board, elements)['result'], 'wrong')
 
 
+class PasteMarginTests(unittest.TestCase):
+    """Paste of pad A of the fixture of `PasteTests`, 2 x 1 mm at (15, 22), with a margin."""
+
+    def paste(self, shape, margin, element):
+        board, elements, first = PasteTests.fixture(self)
+        board['board']['copper'][first]['Pad']['shape'] = shape
+        board['board']['pad_paste'] = {str(first): {'Own': margin}}
+        written = elements[:-2]
+        if element:
+            written.append({'type': 'pcb_solder_paste', 'layer': 'top', 'x': 15, 'y': 22,
+                            'ccw_rotation': 0, **element})
+        return cells(board, written)['paste']['result']
+
+    def test_a_rounded_rectangle_keeps_its_corners_round(self):
+        half = {'RoundedRectangle': {'radius_ratio': 0.2}}
+        for margin, width, height, radius in ((0.0, 2.0, 1.0, 0.2), (0.1, 2.2, 1.2, 0.3),
+                                              (-0.1, 1.8, 0.8, 0.1), (-0.3, 1.4, 0.4, 0.0)):
+            element = {'shape': 'rotated_rect', 'width': width, 'height': height,
+                       'corner_radius': radius}
+            self.assertEqual(self.paste(half, margin, element), 'right', margin)
+            element['corner_radius'] = radius + 0.01
+            self.assertEqual(self.paste(half, margin, element), 'wrong', margin)
+        self.assertEqual(self.paste(half, -0.5, None), 'right')
+
+    def test_a_polygon_moves_its_edges(self):
+        square = [(0, 0), (2, 0), (2, 2), (0, 2)]
+        angle = [(0, 0), (2, 0), (2, 1), (1, 1), (1, 2), (0, 2)]
+        self.assertEqual(check.offset(square, 0.5),
+                         (True, [(-0.5, -0.5), (2.5, -0.5), (2.5, 2.5), (-0.5, 2.5)]))
+        self.assertEqual(check.offset(square, -1.0), (True, None))
+        known, inside = check.offset(square[::-1], -0.5)
+        self.assertTrue(known)
+        self.assertEqual(sorted(inside), [(0.5, 0.5), (0.5, 1.5), (1.5, 0.5), (1.5, 1.5)])
+        self.assertEqual(check.offset(angle, 0.5)[1][3], (1.5, 1.5))
+        self.assertEqual(check.offset(angle, -0.6), (False, None))
+
+
 class AreaTests(unittest.TestCase):
     def test_area_of_gaps_that_overlap_and_leave_the_outline(self):
         # 10 x 10 with gaps of 4 x 4 and 4 x 4 that share 2 x 4, and one half outside.

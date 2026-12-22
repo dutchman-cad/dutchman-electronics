@@ -1,0 +1,278 @@
+//! Solder paste of surface pads. Each test changes pad `p` of
+//! `examples/valid/tscircuit-connectivity.json`, whose numbers are in `examples/README.md`: part
+//! `c` is at (-12, 0), with surface pad `p` 1 to its right.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
+use dutchman_board_core::{Budget, Note};
+use dutchman_board_format_tscircuit::encode;
+use serde_json::{json, Value};
+
+const PAD: &str = "/boards/b/components/c/pads/p";
+const DROPPED: &str = "target.feature_dropped";
+const CHORDS: &str = "geometry.approximated";
+
+/// What to write: the copper of pad `p`, the margin of its paste layer, the pad's rotation, the
+/// side of its part, and a drawn paste opening.
+struct Case {
+    shape: Value,
+    margin: Value,
+    rotation: f64,
+    side: &'static str,
+    opening: Value,
+}
+
+impl Case {
+    fn new(shape: Value, margin: f64) -> Case {
+        Case {
+            shape,
+            margin: json!({"absolute": margin}),
+            rotation: 0.0,
+            side: "top",
+            opening: Value::Null,
+        }
+    }
+
+    /// The paste elements of pad `p`, and all notes.
+    fn written(&self) -> (Vec<Value>, Vec<Note>) {
+        let mut value: Value = serde_json::from_str(include_str!(
+            "../../../examples/valid/tscircuit-connectivity.json"
+        ))
+        .unwrap();
+        let board = &mut value["boards"]["b"];
+        board["layers"]["top_paste"] = json!({"kind":"paste","side":"top"});
+        board["components"]["c"]["placement"]["side"] = json!(self.side);
+        let pad = &mut board["footprints"]["fp"]["pads"]["p"];
+        pad["rotation"] = json!(self.rotation);
+        pad["padstack"]["layers"]["top"]["shape"] = self.shape.clone();
+        if !self.margin.is_null() {
+            pad["padstack"]["margins"] = json!({"top_paste": self.margin});
+        }
+        if !self.opening.is_null() {
+            pad["padstack"]["layers"]["top_paste"] = self.opening.clone();
+        }
+        let document = serde_json::from_value(value).unwrap();
+        let encoded = encode(&document, &Budget::default(), false).unwrap();
+        let elements: Vec<Value> = serde_json::from_slice(&encoded.bytes).unwrap();
+        let paste = elements
+            .into_iter()
+            .filter(|e| e["type"] == "pcb_solder_paste" && e["pcb_smtpad_id"] == "b/c/pads/p")
+            .collect();
+        (paste, encoded.notes)
+    }
+
+    fn one(&self) -> (Value, Vec<Note>) {
+        let (mut paste, notes) = self.written();
+        assert_eq!(paste.len(), 1, "{paste:?} {notes:?}");
+        (paste.remove(0), notes)
+    }
+}
+
+fn noted(notes: &[Note], code: &str, path: &str) -> bool {
+    notes
+        .iter()
+        .any(|n| n.code == code && n.field_paths.iter().any(|p| p == path))
+}
+
+fn lost(notes: &[Note]) -> bool {
+    noted(notes, DROPPED, &format!("{PAD}/paste"))
+}
+
+fn near(value: &Value, expected: f64) {
+    let value = value.as_f64().unwrap();
+    assert!((value - expected).abs() < 0.001, "{value} != {expected}");
+}
+
+/// The polygon has these corners, in any order, and no others.
+fn has_corners(element: &Value, expected: &[(f64, f64)]) {
+    assert_eq!(element["shape"], "polygon", "{element}");
+    let points = element["points"].as_array().unwrap();
+    assert_eq!(points.len(), expected.len(), "{element}");
+    for (x, y) in expected {
+        let close = |p: &Value| {
+            (p["x"].as_f64().unwrap() - x).abs() < 0.001
+                && (p["y"].as_f64().unwrap() - y).abs() < 0.001
+        };
+        assert!(points.iter().any(close), "({x}, {y}) in {element}");
+    }
+}
+
+fn rounded(radius: f64) -> Value {
+    json!({"type":"rounded_rectangle","width":2,"height":1,"corner_radius":radius})
+}
+
+fn polygon(points: &[(f64, f64)]) -> Value {
+    let points: Vec<Value> = points.iter().map(|(x, y)| json!({"x":x,"y":y})).collect();
+    json!({"type":"polygon","points":points})
+}
+
+#[test]
+fn a_margin_changes_the_size_and_the_radius_of_a_rounded_rectangle() {
+    for (margin, width, height, radius) in [
+        (0.0, 2.0, 1.0, Some(0.2)),
+        (0.1, 2.2, 1.2, Some(0.3)),
+        (-0.1, 1.8, 0.8, Some(0.1)),
+        (-0.2, 1.6, 0.6, None),
+        (-0.3, 1.4, 0.4, None),
+    ] {
+        let (paste, notes) = Case::new(rounded(0.2), margin).one();
+        assert_eq!(paste["shape"], "rotated_rect", "{margin}");
+        assert_eq!(paste["pcb_solder_paste_id"], "b/c/pads/p/paste");
+        assert_eq!(paste["layer"], "top");
+        near(&paste["x"], -11.0);
+        near(&paste["y"], 0.0);
+        near(&paste["width"], width);
+        near(&paste["height"], height);
+        match radius {
+            Some(radius) => near(&paste["corner_radius"], radius),
+            None => assert!(paste.get("corner_radius").is_none(), "{paste}"),
+        }
+        assert!(!lost(&notes));
+    }
+    // Nothing is left of it.
+    let (paste, notes) = Case::new(rounded(0.2), -0.5).written();
+    assert!(paste.is_empty());
+    assert!(!lost(&notes));
+    // Half the shorter side is a pill.
+    let (paste, _) = Case::new(rounded(0.5), 0.1).one();
+    assert_eq!(paste["shape"], "rotated_pill");
+    near(&paste["radius"], 0.6);
+}
+
+#[test]
+fn paste_turns_with_its_pad_on_both_sides() {
+    for (side, layer, rotation, angle) in [
+        ("top", "top", 90.0, 90.0),
+        ("top", "top", 30.0, 30.0),
+        ("bottom", "bottom", 30.0, -30.0),
+    ] {
+        let mut case = Case::new(rounded(0.2), 0.1);
+        case.side = side;
+        case.rotation = rotation;
+        let (paste, _) = case.one();
+        assert_eq!(paste["layer"], layer);
+        near(&paste["ccw_rotation"], angle);
+        near(&paste["width"], 2.2);
+    }
+}
+
+#[test]
+fn a_ratio_margin_has_no_stated_length() {
+    let mut case = Case::new(rounded(0.2), 0.0);
+    case.margin = json!({"ratio": -0.1});
+    let (paste, notes) = case.written();
+    assert!(paste.is_empty());
+    assert!(lost(&notes));
+    case.margin = json!({"absolute": 0.1, "ratio": 0});
+    near(&case.one().0["width"], 2.2);
+}
+
+#[test]
+fn only_the_rounded_corners_follow_the_margin() {
+    let shape = json!({"type":"rounded_rectangle","width":4,"height":2,"corner_radius":0.5,
+        "corners":["top_left","bottom_right"]});
+    let (paste, notes) = Case::new(shape, 0.1).one();
+    let points = paste["points"].as_array().unwrap();
+    // Two corners stay sharp, 2.1 by 1.1 from the middle of the pad.
+    for (x, y) in [(-8.9, 1.1), (-13.1, -1.1)] {
+        assert!(points.iter().any(|p| {
+            (p["x"].as_f64().unwrap() - x).abs() < 0.001
+                && (p["y"].as_f64().unwrap() - y).abs() < 0.001
+        }));
+    }
+    // The round ones have the radius 0.6 around (-12.5, 0.5).
+    let mut arc = 0;
+    for p in points {
+        let (x, y) = (p["x"].as_f64().unwrap(), p["y"].as_f64().unwrap());
+        if x < -12.5 && y > 0.5 {
+            assert!(((x + 12.5).hypot(y - 0.5) - 0.6).abs() < 0.001);
+            arc += 1;
+        }
+    }
+    assert!(arc > 3);
+    assert!(noted(&notes, CHORDS, &format!("{PAD}/paste")));
+    assert!(!lost(&notes));
+}
+
+#[test]
+fn a_margin_moves_the_edges_of_a_polygon() {
+    let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+    for (margin, half) in [(0.1, 1.1), (-0.1, 0.9)] {
+        let (paste, notes) = Case::new(polygon(&square), margin).one();
+        has_corners(
+            &paste,
+            &[
+                (-11.0 - half, -half),
+                (-11.0 + half, -half),
+                (-11.0 + half, half),
+                (-11.0 - half, half),
+            ],
+        );
+        assert!(!lost(&notes));
+    }
+    let (paste, notes) = Case::new(polygon(&square), -1.0).written();
+    assert!(paste.is_empty());
+    assert!(!lost(&notes));
+    // A short cut at one corner is gone when the pad shrinks by 0.2.
+    let cut = [
+        (-1.0, -1.0),
+        (1.0, -1.0),
+        (1.0, 0.95),
+        (0.95, 1.0),
+        (-1.0, 1.0),
+    ];
+    let (paste, _) = Case::new(polygon(&cut), -0.2).one();
+    has_corners(
+        &paste,
+        &[(-11.8, -0.8), (-10.2, -0.8), (-10.2, 0.8), (-11.8, 0.8)],
+    );
+}
+
+#[test]
+fn a_polygon_with_an_inner_corner_is_exact_or_noted() {
+    let angle = [
+        (0.0, 0.0),
+        (2.0, 0.0),
+        (2.0, 1.0),
+        (1.0, 1.0),
+        (1.0, 2.0),
+        (0.0, 2.0),
+    ];
+    let (paste, _) = Case::new(polygon(&angle), 0.1).one();
+    has_corners(
+        &paste,
+        &[
+            (-11.1, -0.1),
+            (-8.9, -0.1),
+            (-8.9, 1.1),
+            (-9.9, 1.1),
+            (-9.9, 2.1),
+            (-11.1, 2.1),
+        ],
+    );
+    // Each arm is 1 wide, so 0.6 off each side does not keep the edges.
+    let (paste, notes) = Case::new(polygon(&angle), -0.6).written();
+    assert!(paste.is_empty());
+    assert!(lost(&notes));
+}
+
+#[test]
+fn an_opening_of_its_own_shape_is_the_paste() {
+    for (side, y) in [("top", 0.1), ("bottom", -0.1)] {
+        let mut case = Case::new(rounded(0.2), 0.0);
+        case.margin = Value::Null;
+        case.side = side;
+        case.opening = json!({"state":"shape","shape":{"type":"circle","diameter":0.5},
+            "offset":{"x":0.2,"y":0.1}});
+        let (paste, notes) = case.one();
+        assert_eq!(paste["shape"], "circle");
+        near(&paste["radius"], 0.25);
+        near(&paste["x"], -10.8);
+        near(&paste["y"], y);
+        assert!(!lost(&notes));
+    }
+}

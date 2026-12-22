@@ -88,8 +88,8 @@ layers differ [keeps its hole](#plated-pads-that-no-element-holds). The [last se
 with an explicit radius or a radius ratio; polygons become board-coordinate
 point arrays, including placement and pad rotation. [Surface pads of any other shape](#surface-pads-that-no-plain-shape-holds)
 become polygons. Copper with a padstack layer offset or rotation is drawn about the pad's middle,
-so it is written as a polygon of the same copper. Such offsets and rotations on mask and paste
-layers, and other bore
+so it is written as a polygon of the same copper. [Solder paste](#more-pad-shapes-and-curved-silkscreen)
+openings keep their offset and rotation. Offsets and rotations on mask layers, and other bore
 profiles, remain outside this envelope and receive encode loss notes.
 A plating thickness, the meaning of a drill size, and padstack settings without a field here
 receive loss notes.
@@ -344,18 +344,33 @@ the pad's port, which lists their layers, and a `target.intent_flattened` note a
 so.
 
 **Solder paste.** A surface pad whose paste is known gets a `pcb_solder_paste` with the ID of the pad
-and `/paste`. The definitions we keep do not include this element, so its fields are those of our
-compiled board `feature-sweep`. The paste margin is added to each side of the pad.
+and `/paste`, from the vendored `src/pcb/pcb_solder_paste.ts`. An opening of its own shape on the
+paste layer is the paste, at its own offset and rotation. A margin of the pad's own beside such an
+opening is not applied, and gets a note. Without an opening, the paste is the copper with the paste
+margin around it.
 
-| Pad | Paste |
+**What a margin does.** The neutral model says that a positive margin grows the opening. We move
+every edge of the pad by the margin, outward or, for a negative one, inward. A rounded corner's
+radius changes by the margin and does not go below zero. A sharp corner stays sharp: its new corner
+is where the two moved edges meet.
+
+| Paste | Element |
 |---|---|
-| Circle | `circle` |
-| Rectangle | `rotated_rect` |
-| Oval | `rotated_pill` |
-| Polygon with a margin of zero | `polygon` |
-| Rounded rectangle, polygon with another margin, margin given as a ratio, or an opening of its own shape | None, with a note at the pad's `paste` |
+| Circle, rectangle, or oval | `circle`, `rotated_rect`, or `rotated_pill` |
+| Rectangle with four round corners | `rotated_rect` with `corner_radius`; `rotated_pill` when the radius is half the shorter side; no radius when the margin takes it all |
+| Rectangle with some round corners | `polygon`, with chords at most 0.0001 mm from the arcs and a `geometry.approximated` note |
+| Polygon, trapezoid, or chamfered rectangle | `polygon`. A convex one is exact for every margin |
+| The copper of any other shape, with a margin of zero | The `polygon` of each piece of the copper |
+| An opening of any other shape | One `polygon` for each of its pieces |
 
-A margin that leaves nothing of the pad gives no paste and no note, whatever the shape of the pad. When the document does not say
+These get no paste and a note at the pad's `paste`:
+
+- A margin given as a ratio: the neutral model does not say which length of the pad it is a share of.
+- A polygon that is not convex, where the margin would remove an edge or make edges cross.
+- A margin other than zero around a shape of arcs or of several contours, or around a polygon of more
+  than 2,000 corners.
+
+A margin that leaves nothing of the pad gives no paste and no note. When the document does not say
 whether a pad gets paste, we write no paste element, and there is no note, because nothing is lost.
 
 When only some of the copper layers of such a pad can be written, each of the others has a note at

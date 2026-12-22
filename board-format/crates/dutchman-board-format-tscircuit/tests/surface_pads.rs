@@ -289,7 +289,7 @@ fn what_is_lost_of_two_pieces_is_said_once() {
         let stack = &mut board["footprints"]["fp"]["pads"]["p"]["padstack"];
         stack["layers"]["top"]["shape"] = two_pieces();
         stack["tenting"] = json!({"top_mask":true});
-        // We have seen no polygon of paste that is larger than its pad.
+        // A margin around a shape of two contours is outside what we work out.
         stack["margins"] = json!({"top_mask":{"absolute":0.05},"top_paste":{"absolute":0.1}});
     });
     let found = pads(&elements);
