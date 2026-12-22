@@ -326,6 +326,14 @@ fn an_internal_layer_needs_a_written_stack() {
     // The stack order gives the name, not the ID order.
     let (text, _) = write(&value);
     assert!(text.contains("(zone (net \"GND\") (layer \"In2.Cu\")"));
+    // The order is enough: an unknown thickness does not lose the zone.
+    value["boards"]["b1"]["stackup"]["strata"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("thickness");
+    let (text, _) = write(&value);
+    assert!(text.contains("(zone (net \"GND\") (layer \"In2.Cu\")"));
+    assert!(!text.contains("(stackup"));
     value["boards"]["b1"]
         .as_object_mut()
         .unwrap()

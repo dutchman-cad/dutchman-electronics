@@ -69,7 +69,9 @@ dependencies = [
  "altium-pcbdoc",
  "board-model",
  "dutchman-board-core",
+ "dutchman-board-format-kicad",
  "dutchman-board-format-neutral",
+ "dutchman-board-format-tscircuit",
  "dutchman-board-model",
  "eagle-brd",
  "serde_json",
@@ -268,6 +270,7 @@ version = "0.4.0"
 dependencies = [
  "altium-pcbdoc",
  "board-model",
+ "board-neutral",
  "board-step",
  "dutchman-board-core",
  "dutchman-board-format-kicad",

@@ -8,23 +8,25 @@ entire material region if any of its contours has unsupported geometry or a fill
 rule, rather than publishing an open outline. Multiple material islands are
 written, although the existing reader selects only the largest as its outline.
 
-We also write nominal thickness and ordered two- and four-layer copper stacks
-when every stratum has a known thickness and copper sides follow top, internal,
-and bottom order. We preserve dielectric and outer solder mask thicknesses.
+We also write nominal thickness and the layer table of two- and four-layer copper
+stacks whose copper sides follow top, internal, and bottom order. The physical
+stackup is added only when every stratum has a known thickness. We preserve dielectric and outer solder mask thicknesses.
 Copper table entries use canonical names and signal declarations; other copper
 purposes remain reported as losses. We leave dielectric type absent because the
 neutral model does not distinguish core from prepreg. Independent application
 acceptance of this incomplete fabrication description remains to verify.
 
-We write named nets and fixed-width copper routes made of lines, arcs, and
-circles. We split full circles and sweeps above 180 degrees into two exact arcs.
-Route layers follow the supported physical stack; outer copper layers also work
-without a stack. Unknown or deliberately unconnected net states, variable widths,
+We write fixed-width copper routes made of lines, arcs, and circles, with their
+nets. A net is named only on the objects that carry it: KiCad 10.0.9 refuses a file
+with a list of nets. We split full circles and sweeps above 180 degrees into two exact arcs.
+Route layers follow the order of the copper strata, with or without their
+thicknesses; outer copper layers also work without a stack. Unknown or deliberately unconnected net states, variable widths,
 and unsupported curves omit the entire route with an encode note. Route metadata,
 cap, and join fields receive separate loss notes. Net aliases, classes, ties,
 pin membership, and identity remain covered by the aggregate net loss note.
 
-We write circular through vias and partial-span vias on supported physical stacks.
+We write circular through vias and partial-span vias on two- and four-layer stacks.
+Their order is enough; no thickness is needed.
 Blind and buried vias use `blind`; top-to-first-internal microvias use `micro`.
 We preserve position, diameter, round plated drill, layer span, and named net.
 Copper shapes must match on every spanned layer, and the drill span must agree.
@@ -32,10 +34,12 @@ Absent written layers, unknown spans, unknown nets, unequal shapes, depth drills
 other microvia spans receive encode loss notes. Process fields and identity
 remain covered by loss notes.
 
-We write footprint occurrences with reference, value, position, rotation, and side.
+We write footprint occurrences with reference, value, position, rotation, and side,
+under the footprint's name, or its neutral ID when it has no name.
 Centered rectangle, round rectangle (all corners), circle, and oval pads preserve
 sizes and named nets. SMD copper follows the occurrence side. Through-hole pads
-require equal shapes on every copper layer and one centered round or axis-aligned
+require equal shapes on every copper layer (a layer with the side `none` stands for
+all copper and is not counted) and one centered round or axis-aligned
 slot drill. Missing pad numbers become empty strings with an encode loss note.
 Offsets, differing layer shapes, partial drill spans, and independently rotated
 slots omit the pad with a note. Mask, paste, process settings, and other metadata
@@ -49,7 +53,9 @@ Without a supported stack, the two copper layer table entries are structural dec
 ## Loss accounting
 
 We use `target.feature_dropped`, stage `encode`, with field paths for each excluded
-nonempty board field and each excluded document field. This includes stackup,
+nonempty board field and each excluded document field. Each graphic, text, copper
+region, zone, keepout, dimension, table, barcode, body, frame, and board drill left
+out also gets a note at its own path. The field notes include stackup,
 layer metadata, net metadata, netclasses, rules, footprint metadata, component metadata, variants, groups,
 drills, annotations, bodies, appearance,
 frame, project metadata, resources, extensions, and source fidelity. Unsupported
@@ -84,8 +90,9 @@ and `four-layer-stackup.README.txt`, comparing copper thickness and depth from t
 laminate datum within 0.001 mm. The two-layer neutral example supplies its own
 known dimensions. We keep aggregate layer and stackup loss notes because source
 identities, materials, electrical properties, Z metadata, pairing, and fabrication
-semantics are not fully mapped. Unknown stratum thickness leaves the stack
-unwritten. Opening the output in KiCad remains to verify.
+semantics are not fully mapped. Unknown stratum thickness leaves the physical
+stackup unwritten; the layer table stays. [KiCad itself opens every converted Altium
+board](kicad-acceptance.md) in CI.
 
 We follow named-net route forms in `k10-one-track-arc-via.kicad_pcb`.
 Round-trip tests use its recorded line coordinates, layer names, arc center,

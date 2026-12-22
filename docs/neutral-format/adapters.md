@@ -10,14 +10,14 @@ The command is unchanged. This is a limited milestone 2 envelope.
 | Name | Board name |
 | Outline and cutouts | Boundary region with normalized winding and exact lines and circular arcs |
 | Thickness | Nominal stackup thickness; no inferred dielectric material |
-| Layers | Stable index IDs, names, kinds, and sides; planes become copper |
+| Layers | Stable index IDs, names, kinds, and sides; planes become copper. Inner copper of the stack has the side `internal`; the layer that stands for all copper has the side `none` |
 | Layer position, purpose, pair, and counts | `target.feature_dropped` at the layer path |
 | Tracks and track arcs | Routes with fixed widths and explicit nets; absent nets stay unknown |
-| Vias | Position, circular copper, plated drill, and explicit span; unknown via type |
+| Vias | Position, circular copper on each layer of the span, plated drill, and explicit span. The type (through, blind, or buried) follows from the span in stack order; the reader does not mark microvias, so one reads as blind, with a note |
 | Via protection, tenting, and mask expansion | `target.feature_dropped` at the copper item path |
 | Filled copper regions | Plain copper regions with exact boundaries and holes; no invented zone intent |
 | Pad and polygon-pad holes | Attached through drills preserving local position, rotation, profile, and plating |
-| Pad copper and ownership | Component footprint pads with local positions, explicit nets, and per-layer padstacks: circles, rectangles, rounded rectangles, ovals, and exact custom unions. Bottom and inner overrides survive. Missing pad numbers stay absent with an encode note |
+| Pad copper and ownership | Component footprint pads with local positions, explicit nets, and per-layer padstacks: circles, rectangles, rounded rectangles, ovals, and exact custom unions. A plain pad carries its own turn, and its hole turns with it; a bottom-side footprint is described as if placed on top. Bottom and inner overrides survive. Missing pad numbers stay absent with an encode note |
 | Physical stack | Explicit copper layer positions and thicknesses become ordered strata; an unresolved interior stratum keeps dielectric thickness unknown. Body planes and mask coat thickness remain encode losses |
 | Graphics | Exact paths and filled regions on their original layers; ownership gets an encode-loss note |
 | Mask openings | Explicit filled regions on mask layers; pad tenting and absolute margins on existing mask layers. Margin inheritance and settings without matching layers retain encode notes |
@@ -55,3 +55,34 @@ with an encode note; these generated designators do not claim source identities.
 Paste artwork already represented as graphics stays on its original layer; the reader
 model has no separate pad paste-margin field. Custom contours remain exact curves;
 we do not tessellate their arcs. Mask margins remain settings rather than invented openings.
+
+## Altium end to end
+
+We read every committed Altium test board, convert it, write it with both writers, and read
+the results back with our KiCad and Circuit JSON readers
+(`crates/dutchman-electronics/tests/altium_neutral_round_trip.rs`). Each object must come
+back within 0.001 mm, or a loss note must name that object. An object inside the envelope
+below must come back, and nothing may come back that the source does not have. Numbers from
+the boards' README.txt are also checked directly on the final read.
+
+| Altium content | In KiCad | In Circuit JSON |
+|---|---|---|
+| Outline and cutouts | Lines and arcs | Lines; arcs become chords within 0.0001 mm, with a `geometry.approximated` note. Round cutouts stay exact |
+| Thickness | Kept | Kept |
+| Tracks and track arcs | Kept on outer copper, and on inner copper of a four-layer stack, when they have a net | Kept on outer copper, with or without a net; arcs become chords |
+| Vias | Through, blind, and buried vias with a net, on a two- or four-layer stack | Through vias, with or without a net |
+| Surface pads | Round, oval, rectangular, and rounded rectangular pads on the part's own face | Round, rectangular, and rounded rectangular pads |
+| Through-hole pads | One shape on all copper, with a round hole or a slot along either pad axis, plated or not | Plated only: round or rectangular with a round hole, and oval with a slot along the pad |
+| Net names | Kept, including the nets of pads | Kept for tracks and vias |
+| Components | Designator, place, turn, side, value, and footprint name | Designator, place, turn, and side |
+| Filled copper regions | Filled shapes with their net, on outer copper and on inner copper of a two- or four-layer stack. Straight holes join the edge through zero-width bridges, with a `target.intent_flattened` note. A region with holes and an arc in any contour is not written | Straight-sided regions without holes, on outer copper, without their net |
+
+Everything else in these rows is left out with a `target.feature_dropped` note at the
+object's path, such as `/boards/board/routes/copper-3`. That covers inner copper in Circuit
+JSON, tracks and vias without a net in KiCad, square holes, polygon pads, and pads whose
+shape differs between layers. Graphics, mask openings, and texts also carry a note each.
+
+The Altium reader model has no pad numbers, and we do not make them up. A KiCad pad gets an
+empty name and keeps its net. A Circuit JSON pad gets no port, so its net is lost. Both
+carry a note at the pad's `number`. A pad without a component is carried by a generated
+component named `loose-pad-` and its index, with a note at the pad's `owner`.

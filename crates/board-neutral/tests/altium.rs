@@ -240,3 +240,138 @@ fn pad_geometry_and_component_ownership_keep_readme_measurements() {
         near(*diameter, 2.0);
     }
 }
+
+/// The source layer names a via joins, top to bottom.
+fn span_names(board: &dutchman_board_model::Board, via: &dutchman_board_model::Via) -> [String; 2] {
+    let span = via.span.as_ref().unwrap();
+    [&span.start, &span.end].map(|id| board.layers[id].name.clone().unwrap())
+}
+
+#[test]
+fn via_spans_and_types_follow_the_stack() {
+    use dutchman_board_model::{DrillSpan, Side, ViaType};
+    // README.txt, vias-blind-buried: x, the two layers of the span, and how many it passes.
+    let source = read("vias-blind-buried.PcbDoc");
+    let doc = board_neutral::convert(&source.board, &source.notes).unwrap();
+    let board = &doc.boards["board"];
+    let names: Vec<_> = {
+        let stack = board.stackup.as_ref().unwrap();
+        let copper = stack.strata.iter().filter_map(|s| s.layer.as_ref());
+        copper
+            .map(|id| board.layers[id].name.clone().unwrap())
+            .collect()
+    };
+    assert_eq!(names.len(), 4);
+    for (x, y, from, to, kind) in [
+        (10.0, 25.0, 0, 1, ViaType::Blind),
+        (20.0, 25.0, 2, 3, ViaType::Blind),
+        (30.0, 25.0, 1, 2, ViaType::Buried),
+        (40.0, 25.0, 0, 2, ViaType::Blind),
+        (30.0, 15.0, 0, 3, ViaType::Through),
+    ] {
+        let via = board
+            .vias
+            .values()
+            .find(|v| (v.position.x - x).abs() <= 0.001 && (v.position.y - y).abs() <= 0.001)
+            .unwrap();
+        assert_eq!(via.via_type, kind, "via at {x}");
+        assert_eq!(
+            span_names(board, via),
+            [names[from].clone(), names[to].clone()]
+        );
+        assert_eq!(via.padstack.layers.len(), to - from + 1, "via at {x}");
+        assert_eq!(
+            via.drills[0].span == DrillSpan::Through,
+            kind == ViaType::Through
+        );
+    }
+    // Planes count as inner copper, and the layer that stands for all copper is not a stratum.
+    let source = read("four-layer-planes.PcbDoc");
+    let doc = board_neutral::convert(&source.board, &source.notes).unwrap();
+    let board = &doc.boards["board"];
+    let on = |side: Side| {
+        board
+            .layers
+            .values()
+            .filter(|l| l.kind == dutchman_board_model::LayerKind::Copper && l.side == side)
+            .count()
+    };
+    assert_eq!(on(Side::Internal), 2);
+    assert_eq!(on(Side::None), 1);
+    for via in board.vias.values() {
+        assert_eq!(via.via_type, ViaType::Through);
+        assert_eq!(via.padstack.layers.len(), 4);
+    }
+}
+
+#[test]
+fn a_pad_carries_its_own_turn() {
+    // README.txt, one-rotated-pad: (25, 15), 2 by 1, turned 30 degrees.
+    let source = read("one-rotated-pad.PcbDoc");
+    let doc = board_neutral::convert(&source.board, &source.notes).unwrap();
+    let board = &doc.boards["board"];
+    let pad = board
+        .footprints
+        .values()
+        .flat_map(|f| f.pads.values())
+        .next()
+        .unwrap();
+    near(pad.rotation, 30.0);
+    for shape in pad.padstack.layers.values() {
+        let dutchman_board_model::LayerShape::Shape {
+            shape: dutchman_board_model::Shape::Rectangle { width, height },
+            rotation,
+            ..
+        } = shape
+        else {
+            panic!("rectangle expected")
+        };
+        near(*rotation, 0.0);
+        near(*width, 2.0);
+        near(*height, 1.0);
+    }
+}
+
+#[test]
+fn bottom_side_footprints_are_described_from_the_top() {
+    use dutchman_board_model::Side;
+    let source = read("one-bottom-resistor.PcbDoc");
+    let doc = board_neutral::convert(&source.board, &source.notes).unwrap();
+    let board = &doc.boards["board"];
+    let part = board.components.values().next().unwrap();
+    assert_eq!(part.placement.side, Side::Bottom);
+    for pad in board.footprints[&part.footprint].pads.values() {
+        for id in pad.padstack.layers.keys() {
+            assert_eq!(board.layers[id].side, Side::Top);
+        }
+    }
+    // A free pad on the bottom face gets a carrier on that face, so its place still holds.
+    let mut source = read("one-rotated-pad.PcbDoc");
+    let bottom = source
+        .board
+        .layers
+        .iter()
+        .position(|l| {
+            l.kind == board_model::LayerKind::Copper && l.side == Some(board_model::Side::Bottom)
+        })
+        .unwrap();
+    let board_model::CopperItem::Pad { layer, .. } = &mut source.board.copper[0] else {
+        panic!("pad expected")
+    };
+    *layer = bottom;
+    let doc = board_neutral::convert(&source.board, &source.notes).unwrap();
+    let board = &doc.boards["board"];
+    let carrier = board.components.values().next().unwrap();
+    assert_eq!(carrier.placement.side, Side::Bottom);
+    let pad = board.footprints[&carrier.footprint]
+        .pads
+        .values()
+        .next()
+        .unwrap();
+    near(pad.position.x, 25.0);
+    near(pad.position.y, -15.0);
+    near(pad.rotation, -30.0);
+    for id in pad.padstack.layers.keys() {
+        assert_eq!(board.layers[id].side, Side::Top);
+    }
+}

@@ -59,6 +59,18 @@ fn unknown_stratum_thickness_does_not_invent_a_stack() {
 }
 
 #[test]
+fn net_names_stand_only_on_the_objects_that_carry_them() {
+    // KiCad 10.0.9 refuses a file with a `net` line of its own.
+    let doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
+    assert!(doc.boards.values().any(|b| !b.nets.is_empty()));
+    let output = encode(&doc, &Budget::default(), false).unwrap();
+    let text = std::str::from_utf8(&output.bytes).unwrap();
+    assert!(text.contains(" (net \""));
+    assert!(!text.lines().any(|l| l.trim_start().starts_with("(net ")));
+}
+
+#[test]
 fn route_envelope_and_exact_major_arcs() {
     let mut value: serde_json::Value =
         serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
@@ -198,4 +210,82 @@ fn partial_vias_require_a_written_stack() {
             .iter()
             .any(|n| n.field_paths.contains(&format!("/boards/b1/vias/{id}"))));
     }
+}
+
+fn has_note(notes: &[dutchman_board_core::Note], path: &str) -> bool {
+    notes
+        .iter()
+        .any(|n| n.code == "target.feature_dropped" && n.field_paths.iter().any(|p| p == path))
+}
+
+#[test]
+fn copper_order_alone_carries_vias_and_inner_routes() {
+    let mut value: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/valid/four-layer-vias.json")).unwrap();
+    value["boards"]["b1"]["routes"] = serde_json::json!({
+        "inner": {"net":{"state":"net","id":"sig"},"layer":"in2","width":{"type":"fixed","width":0.25},"path":[{"curve":{"type":"line","start":{"x":5,"y":10},"end":{"x":15,"y":10}}}]}
+    });
+    let mut doc: Document = serde_json::from_value(value).unwrap();
+    for stratum in &mut doc
+        .boards
+        .get_mut("b1")
+        .unwrap()
+        .stackup
+        .as_mut()
+        .unwrap()
+        .strata
+    {
+        stratum.thickness = None;
+    }
+    let result = encode(&doc, &Budget::default(), false).unwrap();
+    let text = std::str::from_utf8(&result.bytes).unwrap();
+    // The layers are named in order, and no thickness is made up for them.
+    assert!(text.contains("(0 \"F.Cu\" signal) (4 \"In1.Cu\" signal) (6 \"In2.Cu\" signal)"));
+    assert!(!text.contains("(stackup"));
+    assert_eq!(text.matches("(via ").count(), 3);
+    assert!(text.contains(
+        "(segment (start 5 -10) (end 15 -10) (width 0.25) (layer \"In2.Cu\") (net \"SIG\"))"
+    ));
+}
+
+#[test]
+fn every_object_left_out_has_a_note_at_its_own_path() {
+    let doc: Document = serde_json::from_str(include_str!(
+        "../../../examples/valid/tscircuit-envelope.json"
+    ))
+    .unwrap();
+    let result = encode(&doc, &Budget::default(), false).unwrap();
+    for path in [
+        "/boards/b/graphics/line",
+        "/boards/b/copper_regions/pour",
+        "/boards/b/drills/0",
+    ] {
+        assert!(has_note(&result.notes, path), "{path}");
+    }
+}
+
+#[test]
+fn a_footprint_is_written_by_name() {
+    let mut doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
+    let board = doc.boards.get_mut("b1").unwrap();
+    board.footprints.get_mut("fp_r0603").unwrap().name = Some("R0603".into());
+    let result = encode(&doc, &Budget::default(), false).unwrap();
+    let text = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(text.contains("(footprint \"R0603\" "));
+    // Without a name, the neutral ID stands in.
+    assert!(text.contains("(footprint \"fp_zoo\" "));
+}
+
+#[test]
+fn a_layer_that_stands_for_all_copper_is_not_counted() {
+    let mut value: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../examples/valid/tscircuit-envelope.json"
+    ))
+    .unwrap();
+    value["boards"]["b"]["layers"]["all"] = serde_json::json!({"kind":"copper","side":"none"});
+    let doc: Document = serde_json::from_value(value).unwrap();
+    let result = encode(&doc, &Budget::default(), false).unwrap();
+    let text = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(text.contains("thru_hole circle (size 0.6 0.6) (layers \"*.Cu\") (drill 0.3)"));
 }

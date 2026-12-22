@@ -11,6 +11,8 @@ pub struct Encoded {
     pub sha256: String,
     pub notes: Vec<Note>,
 }
+/// Millimeters or degrees: values this close are one value written twice.
+const SAME_POINT: f64 = 1e-6;
 fn entries(v: &Value) -> impl Iterator<Item = (&String, &Value)> {
     v.as_object().into_iter().flat_map(|m| m.iter())
 }
@@ -54,21 +56,99 @@ fn side(s: Side) -> Option<&'static str> {
         _ => None,
     }
 }
-fn opening(path: &[CurveUse], id: &str) -> Option<Value> {
-    if let Some(points) = polygon(path) {
-        return Some(
-            json!({"type":"pcb_cutout","pcb_cutout_id":id,"shape":"polygon","points":points}),
-        );
-    }
+/// The circle a closed contour draws, whole or as arcs of one carrier that go round once.
+fn full_circle(path: &[CurveUse]) -> Option<(Point, f64)> {
     let first = path.first()?;
-    if path.len() == 1 && first.interval.is_none() {
-        if let Curve::Circle { center, radius } = first.curve {
-            return Some(
-                json!({"type":"pcb_cutout","pcb_cutout_id":id,"shape":"circle","center":center,"radius":radius}),
-            );
-        }
+    if let (1, None, Curve::Circle { center, radius }) = (path.len(), first.interval, &first.curve)
+    {
+        return Some((*center, *radius));
     }
-    None
+    let Curve::Arc { center, radius, .. } = first.curve else {
+        return None;
+    };
+    let mut turn = 0.0;
+    for s in path {
+        let Curve::Arc {
+            center: c,
+            radius: r,
+            sweep,
+            ..
+        } = s.curve
+        else {
+            return None;
+        };
+        if c.distance(center) > SAME_POINT || (r - radius).abs() > SAME_POINT {
+            return None;
+        }
+        let (a, b) = s.effective_interval()?;
+        turn += sweep * (b - a) * if s.reversed { -1.0 } else { 1.0 };
+    }
+    ((turn.abs() - 360.0).abs() <= SAME_POINT).then_some((center, radius))
+}
+/// An arc as chords with sagitta at most 0.0001 mm, reported as an approximation.
+fn arc_points(
+    s: &CurveUse,
+    radius: f64,
+    sweep: f64,
+    path: &str,
+    notes: &mut Vec<Note>,
+    work: &mut dutchman_board_core::WorkMeter,
+) -> Result<Vec<Point>, Refusal> {
+    // Bound work before allocating.
+    let (a, b) = s.effective_interval().ok_or_else(|| {
+        Refusal::new(RefusalKind::Invalid, "encode.curve", "invalid arc interval")
+    })?;
+    let angle = 2.0 * (1.0 - 0.0001 / radius).clamp(-1.0, 1.0).acos();
+    let count = (sweep.to_radians().abs() * (b - a) / angle).ceil().max(1.0);
+    if !count.is_finite() || count > 50_000.0 {
+        return Err(Refusal::new(
+            RefusalKind::Unsupported,
+            "encode.arc_budget",
+            "arc point budget exceeded",
+        ));
+    }
+    let mut note = Note::new(
+        "geometry.approximated",
+        Stage::Encode,
+        "Arc rendered as chords with sagitta at most 0.0001 mm",
+    )
+    .with_path(path);
+    note.method = Some("Uniform angular chords".into());
+    note.error_bound = Some(0.0001);
+    notes.push(note);
+    work.spend(count as u64 + 1)
+        .map_err(|e| Refusal::new(RefusalKind::Budget, "encode.arc_budget", e.to_string()))?;
+    Ok(s.sample(count as usize))
+}
+/// The corners of a closed contour of lines and arcs; `None` for any other curve.
+fn contour_points(
+    path: &[CurveUse],
+    note_path: &str,
+    notes: &mut Vec<Note>,
+    work: &mut dutchman_board_core::WorkMeter,
+) -> Result<Option<Vec<Point>>, Refusal> {
+    if let Some(points) = polygon(path) {
+        return Ok(Some(points));
+    }
+    if path
+        .iter()
+        .any(|s| !matches!(s.curve, Curve::Line { .. } | Curve::Arc { .. }))
+    {
+        return Ok(None);
+    }
+    let mut points = Vec::new();
+    for s in path {
+        let mut part = match s.curve {
+            Curve::Arc { radius, sweep, .. } => {
+                arc_points(s, radius, sweep, note_path, notes, work)?
+            }
+            _ => s.sample(1),
+        };
+        // The next piece starts where this one ends.
+        part.pop();
+        points.extend(part);
+    }
+    Ok((points.len() >= 3).then_some(points))
 }
 fn drill(ds: &[Drill]) -> Option<&Drill> {
     let d = ds.first()?;
@@ -91,14 +171,15 @@ fn serialized<T: serde::Serialize>(v: &T) -> Value {
 }
 fn transform(p: Point, place: &Placement) -> Point {
     let (sn, cs) = place.rotation.to_radians().sin_cos();
-    let x = if place.side == Side::Bottom {
-        -p.x
+    // Bottom-side placement flips local Y (docs/neutral-format/model.md, "Frames and sides").
+    let y = if place.side == Side::Bottom {
+        -p.y
     } else {
-        p.x
+        p.y
     };
     Point::new(
-        place.position.x + x * cs - p.y * sn,
-        place.position.y + x * sn + p.y * cs,
+        place.position.x + p.x * cs - y * sn,
+        place.position.y + p.x * sn + y * cs,
     )
 }
 fn pads(
@@ -106,12 +187,14 @@ fn pads(
     fp: &Footprint,
     component: &Component,
     owner: &str,
+    source: &str,
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
 ) {
     let place = &component.placement;
     for (id, p) in &fp.pads {
-        let path = format!("{owner}/pads/{id}");
+        let element = format!("{owner}/pads/{id}");
+        let path = format!("{source}/pads/{id}");
         if p.padstack.layers.values().any(|l| matches!(l, LayerShape::Shape {offset,rotation,..} if *offset != Point::default() || *rotation != 0.0)) {loss(notes,&path);continue;}
         let ls: Vec<_> = p
             .padstack
@@ -224,10 +307,10 @@ fn pads(
         };
         if let Some(m) = e.as_object_mut() {
             if p.drills.is_empty() {
-                m.insert("pcb_smtpad_id".into(), json!(path));
+                m.insert("pcb_smtpad_id".into(), json!(element));
                 m.insert("layer".into(), json!(l));
             } else {
-                m.insert("pcb_plated_hole_id".into(), json!(path));
+                m.insert("pcb_plated_hole_id".into(), json!(element));
                 m.insert("layers".into(), json!(["top", "bottom"]));
             }
             m.insert("pcb_component_id".into(), json!(owner));
@@ -261,11 +344,12 @@ fn connectivity(b: &Board, bid: &str, out: &mut Vec<Value>, notes: &mut Vec<Note
                     continue;
                 }
                 let pad_id = format!("{bid}/{cid}/pads/{pid}");
+                let source = format!("/boards/{bid}/components/{cid}/pads/{pid}");
                 let Some(pad) = b.footprints.get(&c.footprint).and_then(|f| f.pads.get(pid)) else {
                     continue;
                 };
                 let Some(number) = &pad.number else {
-                    loss(notes, &format!("{pad_id}/number"));
+                    loss(notes, &format!("{source}/number"));
                     continue;
                 };
                 let Some(element) = out.iter_mut().find(|e| {
@@ -274,7 +358,7 @@ fn connectivity(b: &Board, bid: &str, out: &mut Vec<Value>, notes: &mut Vec<Note
                         .and_then(Value::as_str)
                         == Some(pad_id.as_str())
                 }) else {
-                    loss(notes, &pad_id);
+                    loss(notes, &source);
                     continue;
                 };
                 let port_id = format!("{pad_id}/port");
@@ -291,7 +375,12 @@ fn connectivity(b: &Board, bid: &str, out: &mut Vec<Value>, notes: &mut Vec<Note
         }
         out.push(json!({"type":"source_net","source_net_id":net_id,"name":net.net_name,"member_source_group_ids":[]}));
         out.push(json!({"type":"source_trace","source_trace_id":trace_id,"connected_source_net_ids":[net_id],"connected_source_port_ids":ports}));
-        extras(&serialized(net), &["net_name", "pins"], &net_id, notes);
+        extras(
+            &serialized(net),
+            &["net_name", "pins"],
+            &format!("/boards/{net_id}"),
+            notes,
+        );
         for (id, route) in &b.routes {
             if matches!(&route.net, NetRef::Net { id } if id == nid) {
                 let path = format!("/boards/{bid}/routes/{id}");
@@ -419,7 +508,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             if b.boundary.len() != 1 {
                 loss(&mut notes, &format!("{bp}/boundary"));
             }
-            if let Some(points) = polygon(&region.outer) {
+            let outer = format!("{bp}/boundary");
+            if let Some(points) = contour_points(&region.outer, &outer, &mut notes, &mut work)? {
                 let minx = points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
                 let maxx = points.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
                 let miny = points.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
@@ -435,12 +525,22 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                             "board thickness must be known",
                         )
                     })?;
-                out.push(json!({"type":"pcb_board","pcb_board_id":bid,"shape":"polygon","outline":points,"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"thickness":thickness,"num_layers":b.layers.values().filter(|l|l.kind==LayerKind::Copper).count()}));
+                // A layer without a side stands for all copper; it is not in the stack.
+                let copper = b
+                    .layers
+                    .values()
+                    .filter(|l| l.kind == LayerKind::Copper && l.side != Side::None)
+                    .count();
+                out.push(json!({"type":"pcb_board","pcb_board_id":bid,"shape":"polygon","outline":points,"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"thickness":thickness,"num_layers":copper}));
                 for (i, h) in region.holes.iter().enumerate() {
-                    if let Some(e) = opening(h, &format!("{bid}/cutout/{i}")) {
-                        out.push(e);
+                    let cutout = format!("{bid}/cutout/{i}");
+                    let path = format!("{bp}/boundary/holes/{i}");
+                    if let Some((center, radius)) = full_circle(h) {
+                        out.push(json!({"type":"pcb_cutout","pcb_cutout_id":cutout,"shape":"circle","center":center,"radius":radius}));
+                    } else if let Some(points) = contour_points(h, &path, &mut notes, &mut work)? {
+                        out.push(json!({"type":"pcb_cutout","pcb_cutout_id":cutout,"shape":"polygon","points":points}));
                     } else {
-                        loss(&mut notes, &format!("{bp}/boundary/holes/{i}"));
+                        loss(&mut notes, &path);
                     }
                 }
             } else {
@@ -461,42 +561,43 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         }
         for (id, c) in &b.components {
             let owner = format!("{bid}/{id}");
+            let source = format!("{bp}/components/{id}");
             let p = &c.placement;
             if p.transform.is_some() || p.mirror == Some(true) {
-                loss(&mut notes, &owner);
+                loss(&mut notes, &source);
                 continue;
             }
             let Some(l) = side(p.side) else {
-                loss(&mut notes, &owner);
+                loss(&mut notes, &source);
                 continue;
             };
-            loss(&mut notes, &format!("{owner}/package_bounds_and_kind"));
+            loss(&mut notes, &format!("{source}/package_bounds_and_kind"));
             out.push(json!({"type":"source_component","source_component_id":owner,"name":c.designator,"ftype":"simple_chip"}));
             out.push(json!({"type":"pcb_component","pcb_component_id":owner,"source_component_id":owner,"center":p.position,"rotation":p.rotation,"layer":l,"width":0,"height":0}));
             if let Some(fp) = b.footprints.get(&c.footprint) {
-                pads(b, fp, c, &owner, &mut out, &mut notes);
+                pads(b, fp, c, &owner, &source, &mut out, &mut notes);
                 extras(
                     &serialized(fp),
                     &["pads"],
-                    &format!("{owner}/footprint"),
+                    &format!("{source}/footprint"),
                     &mut notes,
                 );
             }
             extras(
                 &serialized(p),
                 &["position", "rotation", "side"],
-                &format!("{owner}/placement"),
+                &format!("{source}/placement"),
                 &mut notes,
             );
             for (pad, reference) in &c.pad_nets {
                 if !matches!(reference, NetRef::Net { .. }) {
-                    loss(&mut notes, &format!("{owner}/pad_nets/{pad}"));
+                    loss(&mut notes, &format!("{source}/pad_nets/{pad}"));
                 }
             }
             extras(
                 &serialized(c),
                 &["placement", "designator", "footprint", "pad_nets"],
-                &owner,
+                &source,
                 &mut notes,
             );
         }
@@ -540,38 +641,20 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 continue;
             }
             let mut route = Vec::new();
+            let mut end: Option<Point> = None;
             for s in &r.path {
                 let points = if let Curve::Arc { radius, sweep, .. } = s.curve {
-                    // Chord sagitta <= 0.0001 mm. Bound work before allocating.
-                    let (a, b) = s.effective_interval().ok_or_else(|| {
-                        Refusal::new(RefusalKind::Invalid, "encode.curve", "invalid arc interval")
-                    })?;
-                    let angle = 2.0 * (1.0 - 0.0001 / radius).clamp(-1.0, 1.0).acos();
-                    let count = (sweep.to_radians().abs() * (b - a) / angle).ceil().max(1.0);
-                    if !count.is_finite() || count > 50_000.0 {
-                        return Err(Refusal::new(
-                            RefusalKind::Unsupported,
-                            "encode.arc_budget",
-                            "arc point budget exceeded",
-                        ));
-                    }
-                    let mut note = Note::new(
-                        "geometry.approximated",
-                        Stage::Encode,
-                        "Arc rendered as chords with sagitta at most 0.0001 mm",
-                    )
-                    .with_path(&path);
-                    note.method = Some("Uniform angular chords".into());
-                    note.error_bound = Some(0.0001);
-                    notes.push(note);
-                    work.spend(count as u64 + 1).map_err(|e| {
-                        Refusal::new(RefusalKind::Budget, "encode.arc_budget", e.to_string())
-                    })?;
-                    s.sample(count as usize)
+                    arc_points(s, radius, sweep, &path, &mut notes, &mut work)?
                 } else {
                     s.sample(1)
                 };
-                for p in points {
+                // A piece that starts where the last one ended adds no zero-length wire.
+                let joined = points
+                    .first()
+                    .zip(end)
+                    .is_some_and(|(p, end)| p.distance(end) <= SAME_POINT);
+                end = points.last().copied();
+                for p in points.into_iter().skip(usize::from(joined)) {
                     route
                         .push(json!({"route_type":"wire","x":p.x,"y":p.y,"width":width,"layer":l}));
                 }

@@ -22,7 +22,7 @@ const UNKNOWN: &str = "The value is unknown, so none is written; KiCad may apply
 /// Writes every copper region, zone, and keepout of the board, in ID order.
 pub(super) fn write(
     board: &Board,
-    stack_output: &str,
+    copper: &[(String, String)],
     budget: &Budget,
     output: &mut String,
     notes: &mut Vec<Note>,
@@ -30,7 +30,7 @@ pub(super) fn write(
 ) -> Result<(), Refusal> {
     let mut writer = Writer {
         board,
-        layers: copper_names(board, stack_output.contains("(stackup")),
+        layers: layer_names(board, copper),
         meter: WorkMeter::new(budget),
         output,
         notes,
@@ -50,21 +50,8 @@ pub(super) fn write(
     Ok(())
 }
 
-/// The written name of each copper layer. Internal layers have one only on a written stack.
-fn copper_names(board: &Board, stacked: bool) -> BTreeMap<&Id, String> {
-    let is_copper = |id: &&Id| {
-        board
-            .layers
-            .get(*id)
-            .is_some_and(|l| l.kind == LayerKind::Copper)
-    };
-    let order: Vec<&Id> = board
-        .stackup
-        .iter()
-        .flat_map(|s| s.strata.iter())
-        .filter_map(|s| s.layer.as_ref())
-        .filter(is_copper)
-        .collect();
+/// The written name of each copper layer. Internal layers have one only in the layer table.
+fn layer_names<'a>(board: &'a Board, copper: &[(String, String)]) -> BTreeMap<&'a Id, String> {
     board
         .layers
         .iter()
@@ -73,9 +60,7 @@ fn copper_names(board: &Board, stacked: bool) -> BTreeMap<&Id, String> {
             let name = match layer.side {
                 Side::Top => "F.Cu".to_string(),
                 Side::Bottom => "B.Cu".to_string(),
-                Side::Internal if stacked => {
-                    format!("In{}.Cu", order.iter().position(|o| *o == id)?)
-                }
+                Side::Internal => copper.iter().find(|(c, _)| c == id)?.1.clone(),
                 _ => return None,
             };
             Some((id, name))
