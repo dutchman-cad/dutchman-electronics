@@ -255,11 +255,7 @@ fn every_object_left_out_has_a_note_at_its_own_path() {
     ))
     .unwrap();
     let result = encode(&doc, &Budget::default(), false).unwrap();
-    for path in [
-        "/boards/b/graphics/line",
-        "/boards/b/copper_regions/pour",
-        "/boards/b/drills/0",
-    ] {
+    for path in ["/boards/b/copper_regions/pour", "/boards/b/drills/0"] {
         assert!(has_note(&result.notes, path), "{path}");
     }
 }

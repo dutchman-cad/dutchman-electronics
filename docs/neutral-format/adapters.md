@@ -81,7 +81,9 @@ the boards' README.txt are also checked directly on the final read.
 Everything else in these rows is left out with a `target.feature_dropped` note at the
 object's path, such as `/boards/board/routes/copper-3`. That covers inner copper in Circuit
 JSON, tracks and vias without a net in KiCad, square holes, polygon pads, and pads whose
-shape differs between layers. Graphics, mask openings, and texts also carry a note each.
+shape differs between layers. In KiCad, graphics, mask openings, and texts are written on the
+layer of the same kind and side; one without such a layer gets a note. In Circuit JSON each
+carries a note.
 
 The Altium reader model has no pad numbers, and we do not make them up. A KiCad pad gets an
 empty name and keeps its net. A Circuit JSON pad gets no port, so its net is lost. Both
