@@ -196,10 +196,19 @@ fn pad_geometry_and_component_ownership_keep_readme_measurements() {
             .unwrap();
         let fp = &board.footprints[&c.footprint];
         assert_eq!(fp.pads.len(), 2);
+        // README.txt, R0603-TEST: pad 1 is centered at (-0.8, 0) and pad 2 at (0.8, 0).
+        for (number, x) in [("1", -0.8), ("2", 0.8)] {
+            let named: Vec<_> = fp
+                .pads
+                .values()
+                .filter(|p| p.number.as_deref() == Some(number))
+                .collect();
+            assert_eq!(named.len(), 1, "{name}: pad {number}");
+            near(named[0].position.x, x);
+        }
         for p in fp.pads.values() {
             near(p.position.x.abs(), 0.8);
             near(p.position.y, 0.0);
-            assert!(p.number.is_none());
             for l in p.padstack.layers.values() {
                 let dutchman_board_model::LayerShape::Shape {
                     shape: dutchman_board_model::Shape::Rectangle { width, height },
@@ -373,5 +382,84 @@ fn bottom_side_footprints_are_described_from_the_top() {
     near(pad.rotation, -30.0);
     for id in pad.padstack.layers.keys() {
         assert_eq!(board.layers[id].side, Side::Top);
+    }
+}
+
+/// `all-features` clears vias that lie close together, such as (10.9, 17) and (10.6, 18), 1.316
+/// across each. In the neutral document those holes are one, and each plane is one region.
+#[test]
+fn touching_plane_clearances_arrive_as_one_hole() {
+    let source = read("all-features.PcbDoc");
+    let doc = board_neutral::convert(&source.board, &source.notes).unwrap();
+    let board = &doc.boards["board"];
+    for (name, net) in [("Layer 1", "net-GND"), ("Layer 2", "net-+3V3")] {
+        let (id, layer) = board
+            .layers
+            .iter()
+            .find(|(_, l)| l.name.as_deref() == Some(name))
+            .unwrap();
+        assert_eq!(layer.side, dutchman_board_model::Side::Internal);
+        let planes: Vec<_> = board
+            .copper_regions
+            .values()
+            .filter(|r| &r.layer == id)
+            .collect();
+        let [plane] = planes.as_slice() else {
+            panic!("{name}: {} regions", planes.len())
+        };
+        assert_eq!(
+            plane.net,
+            dutchman_board_model::NetRef::Net { id: net.into() }
+        );
+        assert_eq!(plane.regions.len(), 1, "{name}");
+        let near_center = |c: &dutchman_board_model::CurveUse, x: f64, y: f64| match c.curve {
+            dutchman_board_model::Curve::Arc { center, radius, .. } => {
+                (center.x - x).abs() <= 0.001
+                    && (center.y - y).abs() <= 0.001
+                    && (radius - 0.658).abs() <= 0.001
+            }
+            _ => false,
+        };
+        let joined = plane.regions[0].holes.iter().filter(|hole| {
+            hole.iter().any(|c| near_center(c, 10.9, 17.0))
+                && hole.iter().any(|c| near_center(c, 10.6, 18.0))
+        });
+        assert_eq!(joined.count(), 1, "{name}");
+    }
+}
+
+#[test]
+fn pads_may_share_a_number_and_only_an_unknown_one_is_noted() {
+    let mut source = read("one-resistor.PcbDoc");
+    let numbers = |source: &board_model::ReadOutcome| {
+        let doc = board_neutral::convert(&source.board, &source.notes).unwrap();
+        let mut found: Vec<_> = doc.boards["board"]
+            .footprints
+            .values()
+            .flat_map(|f| f.pads.values())
+            .map(|p| p.number.clone())
+            .collect();
+        found.sort();
+        let noted = doc
+            .notes
+            .iter()
+            .flat_map(|n| &n.field_paths)
+            .filter(|p| p.ends_with("/number"))
+            .count();
+        (found, noted)
+    };
+    let text = |s: &str| Some(s.to_string());
+    assert_eq!(numbers(&source), (vec![text("1"), text("2")], 0));
+    for (value, expected) in [
+        (text("5"), (vec![text("5"), text("5")], 0)),
+        (None, (vec![None, None], 2)),
+        (text(""), (vec![None, None], 2)),
+    ] {
+        for item in &mut source.board.copper {
+            if let board_model::CopperItem::Pad { number, .. } = item {
+                number.clone_from(&value);
+            }
+        }
+        assert_eq!(numbers(&source), expected);
     }
 }

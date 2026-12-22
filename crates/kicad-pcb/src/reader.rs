@@ -2420,6 +2420,8 @@ impl Reader {
     }
 
     fn pad(&mut self, pad: &Node, f: &Frame, owner: Option<&str>, footprint_margin: Option<f64>) {
+        // The pad's number, its first string; an empty one is a pad without a number.
+        let number = pad.str_at(0).filter(|n| !n.is_empty()).map(str::to_string);
         let kind = pad.str_at(1).unwrap_or("");
         let shape_name = pad.str_at(2).unwrap_or("");
         let at = pad.child("at");
@@ -2600,6 +2602,7 @@ impl Reader {
                 // hole's own.
                 let hole = hole.map(|h| h.turned(rotation_deg));
                 self.copper.push(CopperItem::PolygonPad {
+                    number: number.clone(),
                     net: self.net_name(pad),
                     inner: inner.clone(),
                     bottom: bottom.map(place),
@@ -2615,6 +2618,7 @@ impl Reader {
                 continue;
             }
             self.copper.push(CopperItem::Pad {
+                number: number.clone(),
                 net: self.net_name(pad),
                 inner: inner.clone(),
                 bottom: bottom.map(|b| (b.shape, b.size_x, b.size_y)),
@@ -3373,6 +3377,7 @@ pub fn read(
             free_models: Vec::new(),
             variants,
             solder_mask_expansion: mask_expansion,
+            design_rules: Vec::new(),
         },
         notes,
         models: r.models_used,

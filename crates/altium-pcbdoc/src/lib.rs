@@ -24,6 +24,7 @@ mod models;
 mod planes;
 pub mod privacy;
 pub mod project;
+mod rules;
 mod shape_based;
 pub mod special_strings;
 mod texts;
@@ -300,6 +301,7 @@ impl InputFormat for Altium {
                 .map(|r| r.get("NAME").unwrap_or_default().trim().to_string())
                 .collect();
         }
+        let inner_signal_layers = rules::has_inner_signal_layers(&layers.layers);
         layers.apply_mapping(mapping, &mut notes)?;
         let mut copper = Vec::new();
         let mut graphics = Vec::new();
@@ -383,6 +385,8 @@ impl InputFormat for Altium {
         let rules6 = read_stream(&mut container, "/Rules6/Data")?;
         let solder_mask_expansion =
             mask::expansion(rules6.as_deref(), &mut notes).map_err(ReadError::Invalid)?;
+        let design_rules =
+            rules::read(rules6.as_deref(), inner_signal_layers).map_err(ReadError::Invalid)?;
         let mut pours = 0usize;
         if let Some(data) = polygons6.as_deref().filter(|d| !d.is_empty()) {
             let mut rule_notes = Vec::new();
@@ -473,6 +477,12 @@ impl InputFormat for Altium {
                 });
             }
         }
+        let pairs_header = read_stream(&mut container, "/DifferentialPairs6/Header")?;
+        let pairs_len = streams
+            .iter()
+            .find(|s| s.path == "/DifferentialPairs6/Data")
+            .map_or(0, |s| s.len);
+        notes.extend(rules::pairs_note(pairs_header.as_deref(), pairs_len));
         Ok(ReadOutcome {
             board: Board {
                 outline: shape.outline,
@@ -486,6 +496,7 @@ impl InputFormat for Altium {
                 free_models: components.free_models,
                 appearance,
                 solder_mask_expansion,
+                design_rules,
                 ..Board::default()
             },
             notes,

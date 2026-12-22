@@ -674,6 +674,8 @@ impl Saved {
                     .and_then(|name| self.contacts.get(&(owner.clone(), name.clone())))
                     .filter(|name| !name.is_empty())
                     .cloned();
+                // The package pad's name, by which a `contactref` finds it.
+                let number = a.get("name").filter(|name| !name.is_empty()).cloned();
                 let at = transform(point(a)?, origin, angle, mirror);
                 let (pm, pa) = rot(a)?;
                 if pm {
@@ -789,6 +791,7 @@ impl Saved {
                             });
                         }
                         CopperItem::PolygonPad {
+                            number: number.clone(),
                             net: net.clone(),
                             layer,
                             at,
@@ -809,6 +812,7 @@ impl Saved {
                         }
                     } else {
                         CopperItem::Pad {
+                            number: number.clone(),
                             net: net.clone(),
                             layer,
                             at,
@@ -945,6 +949,7 @@ fn free_hole(
         out.board.layers.len() - 1
     });
     out.board.copper.push(CopperItem::Pad {
+        number: None,
         net: None,
         layer,
         at,

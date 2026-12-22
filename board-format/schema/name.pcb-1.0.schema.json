@@ -296,8 +296,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/DifferentialPair"
           },
-          "default": {},
-          "description": "Which two nets form each differential pair.",
+          "description": "Which two nets form each differential pair. Left out when there are none.",
           "type": "object"
         },
         "dimensions": {

@@ -372,6 +372,13 @@ fn pad(
         return None;
     }
     Some(CopperItem::PolygonPad {
+        // The second field of `.P` (5.6.14) is the pad number.
+        number: p
+            .pin
+            .as_ref()
+            .and_then(|fields| fields.get(1))
+            .filter(|n| !n.is_empty())
+            .cloned(),
         net: object.net.as_deref().map(str::to_string),
         inner: Vec::new(),
         layer,
@@ -464,6 +471,9 @@ mod tests {
             })
             .collect();
         assert_eq!(owned, ["R1", "R1"]);
+        // Each keeps the number its own .P gives.
+        let numbers: Vec<_> = taken.pads.values().map(CopperItem::pad_number).collect();
+        assert_eq!(numbers, [Some("1"), Some("2")]);
         assert_eq!(taken.refused, ["R2", "R3", "R4"]);
         assert!(!taken.over_limit);
         let mut notes = Notes::default();
