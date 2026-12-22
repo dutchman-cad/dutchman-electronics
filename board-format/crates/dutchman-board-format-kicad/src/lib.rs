@@ -1,9 +1,11 @@
 //! Deterministic KiCad 10 board output. Unsupported fields receive encode notes.
-use dutchman_board_core::{Budget, Note, Refusal, RefusalKind, Stage};
+use dutchman_board_core::{Budget, Note, Refusal, RefusalKind, Stage, WorkMeter};
 use dutchman_board_model::{check, Curve, CurveUse, Document, Point};
 use serde_json::Value;
 
+mod annotations;
 mod copper_areas;
+mod pad_shapes;
 
 /// A staged artifact and the additional encode losses.
 pub struct Encoded {
@@ -12,16 +14,7 @@ pub struct Encoded {
 }
 
 /// Board collections whose objects are not written at all.
-const NOT_WRITTEN: &[&str] = &[
-    "barcodes",
-    "bodies",
-    "dimensions",
-    "drills",
-    "frames",
-    "graphics",
-    "tables",
-    "texts",
-];
+const NOT_WRITTEN: &[&str] = &["barcodes", "bodies", "dimensions", "frames", "tables"];
 
 fn refuse(message: &str) -> Refusal {
     Refusal::new(RefusalKind::Unsupported, "kicad.envelope", message)
@@ -161,17 +154,17 @@ fn stack(
     }
     for (id, layer) in &board.layers {
         if layer.kind == LayerKind::SolderMask {
-            let entry = match layer.side {
-                Side::Top => Some((1, "F.Mask")),
-                Side::Bottom => Some((3, "B.Mask")),
+            let name = match layer.side {
+                Side::Top => Some("F.Mask"),
+                Side::Bottom => Some("B.Mask"),
                 _ => None,
             };
-            if let Some((number, name)) = entry {
+            if let Some(name) = name {
                 names.insert(id.clone(), name.to_string());
-                out.push_str(&format!("({number} \"{name}\" user) "));
             }
         }
     }
+    out.push_str(&pad_shapes::mask_table(board));
     out.push_str("(25 \"Edge.Cuts\" user))\n");
     // The layer table stands without a physical stack: an unknown thickness is not made up.
     if stack.strata.iter().any(|s| s.thickness.is_none()) {
@@ -407,11 +400,14 @@ fn vias(
 // Footprint definitions are instantiated once for each component occurrence.
 fn footprints(
     board: &dutchman_board_model::Board,
+    budget: &Budget,
+    annotations: &mut annotations::Writer,
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
-) {
-    use dutchman_board_model::{NetRef, Side};
+) -> Result<(), Refusal> {
+    use dutchman_board_model::Side;
+    let mut meter = WorkMeter::new(budget);
     for (id, component) in &board.components {
         let field = format!("{path}/components/{id}");
         let placement = &component.placement;
@@ -440,176 +436,19 @@ fn footprints(
         if let Some(value) = &component.value {
             output.push_str(&format!("(property \"Value\" {})\n", quoted(value)));
         }
-        for (pad_id, pad) in &footprint.pads {
-            let pad_path = format!("{field}/pads/{pad_id}");
-            let Some(tokens) = pad_tokens(board, pad, placement.side) else {
-                dropped(notes, &pad_path);
-                continue;
-            };
-            let local = Point::new(
-                if placement.mirror == Some(true) {
-                    -pad.position.x
-                } else {
-                    pad.position.x
-                },
-                if placement.side == Side::Bottom {
-                    -pad.position.y
-                } else {
-                    pad.position.y
-                },
-            );
-            let turn = placement.rotation
-                + pad.rotation
-                    * if placement.side == Side::Bottom {
-                        -1.0
-                    } else {
-                        1.0
-                    }
-                    * if placement.mirror == Some(true) {
-                        -1.0
-                    } else {
-                        1.0
-                    };
-            output.push_str(&format!(
-                "(pad {} {} (at {} {})",
-                quoted(pad.number.as_deref().unwrap_or_default()),
-                tokens,
-                point(local),
-                turn
-            ));
-            match component.pad_nets.get(pad_id) {
-                Some(NetRef::Net { id }) => {
-                    if let Some(net) = board.nets.get(id) {
-                        output.push_str(&format!(" (net {})", quoted(&net.net_name)));
-                    }
-                }
-                Some(NetRef::Unconnected) => {}
-                _ => dropped(notes, &format!("{pad_path}/net")),
-            }
-            if pad.number.is_none() {
-                dropped(notes, &format!("{pad_path}/number"));
-            }
-            output.push_str(")\n");
-        }
+        pad_shapes::write_pads(
+            board,
+            component,
+            &footprint.pads,
+            (budget, &mut meter),
+            output,
+            notes,
+            &field,
+        )?;
+        annotations.footprint(footprint, placement, output, notes, &field)?;
         output.push_str(")\n");
     }
-}
-
-fn pad_tokens(
-    board: &dutchman_board_model::Board,
-    pad: &dutchman_board_model::Pad,
-    side: dutchman_board_model::Side,
-) -> Option<String> {
-    use dutchman_board_model::{
-        DrillProfile, DrillSpan, LayerKind, LayerShape, Plating, Shape, Side,
-    };
-    let copper: Vec<_> = pad
-        .padstack
-        .layers
-        .iter()
-        .filter(|(id, _)| {
-            board
-                .layers
-                .get(*id)
-                .is_some_and(|l| l.kind == LayerKind::Copper)
-        })
-        .filter(|(_, shape)| matches!(shape, LayerShape::Shape { .. }))
-        .collect();
-    let (_, first) = copper.first()?;
-    let LayerShape::Shape {
-        shape,
-        offset,
-        rotation,
-    } = first
-    else {
-        return None;
-    };
-    if *offset != Point::default() || *rotation != 0.0 {
-        return None;
-    }
-    if copper.iter().any(|(_, other)| *other != *first) {
-        return None;
-    }
-    let (name, w, h, extra) = match shape {
-        Shape::Circle { diameter } => ("circle", *diameter, *diameter, String::new()),
-        Shape::Rectangle { width, height } => ("rect", *width, *height, String::new()),
-        Shape::Oval { width, height } => ("oval", *width, *height, String::new()),
-        Shape::RoundedRectangle {
-            width,
-            height,
-            corner_radius,
-            corner_radius_ratio,
-            corners,
-        } if corners.is_none() => {
-            let ratio =
-                corner_radius_ratio.or_else(|| corner_radius.map(|r| r / width.min(*height)))?;
-            (
-                "roundrect",
-                *width,
-                *height,
-                format!(" (roundrect_rratio {ratio})"),
-            )
-        }
-        _ => return None,
-    };
-    let (kind, layers, drill) = match pad.drills.as_slice() {
-        [] if copper.len() == 1 => {
-            let (id, _) = copper.first()?;
-            let l = board.layers.get(*id)?;
-            // Footprint-local top copper follows the occurrence side.
-            if l.side != Side::Top {
-                return None;
-            }
-            (
-                "smd",
-                if side == Side::Bottom {
-                    "\"B.Cu\""
-                } else {
-                    "\"F.Cu\""
-                },
-                String::new(),
-            )
-        }
-        [drill]
-            if copper.len()
-                == board
-                    .layers
-                    .values()
-                    // A layer without a side stands for all copper; it is not in the stack.
-                    .filter(|l| l.kind == LayerKind::Copper && l.side != Side::None)
-                    .count() =>
-        {
-            if drill.offset != Point::default() || !matches!(drill.span, DrillSpan::Through) {
-                return None;
-            }
-            let kind = match drill.plating {
-                Plating::Plated => "thru_hole",
-                Plating::Unplated => "np_thru_hole",
-                _ => return None,
-            };
-            let token = match drill.profile {
-                DrillProfile::Round { diameter } => format!(" (drill {diameter})"),
-                DrillProfile::Slot {
-                    width,
-                    length,
-                    rotation,
-                } if rotation.rem_euclid(180.0) == 0.0 => format!(" (drill oval {length} {width})"),
-                DrillProfile::Slot {
-                    width,
-                    length,
-                    rotation,
-                } if rotation.rem_euclid(180.0) == 90.0 => {
-                    format!(" (drill oval {width} {length})")
-                }
-                _ => return None,
-            };
-            (kind, "\"*.Cu\"", token)
-        }
-        _ => return None,
-    };
-    Some(format!(
-        "{kind} {name} (size {w} {h}) (layers {layers}){drill}{extra}"
-    ))
+    Ok(())
 }
 
 /// Validates and stages one board. Strict mode refuses any inherited or additional loss.
@@ -650,7 +489,15 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         for (key, v) in fields {
             if !matches!(
                 key.as_str(),
-                "boundary" | "routes" | "vias" | "zones" | "copper_regions" | "keepouts"
+                "boundary"
+                    | "routes"
+                    | "vias"
+                    | "zones"
+                    | "copper_regions"
+                    | "keepouts"
+                    | "drills"
+                    | "graphics"
+                    | "texts"
             ) && meaningful(v)
             {
                 let path = format!("/boards/{id}/{key}");
@@ -676,8 +523,10 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
     let stack_output = stack(board, &copper, &mut notes, &format!("/boards/{id}/stackup"));
     let mut output = String::from("(kicad_pcb (version 20260206) (generator \"neutral\")\n");
     if !stack_output.contains("(layers") {
-        output
-            .push_str("(layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user))\n");
+        output.push_str(&format!(
+            "(layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) {}(25 \"Edge.Cuts\" user))\n",
+            pad_shapes::mask_table(board)
+        ));
     }
     output.push_str(&stack_output);
     routes(
@@ -687,7 +536,16 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         &mut notes,
         &format!("/boards/{id}"),
     )?;
-    footprints(board, &mut output, &mut notes, &format!("/boards/{id}"));
+    let mut annotations = annotations::Writer::new(board, &copper, budget);
+    footprints(
+        board,
+        budget,
+        &mut annotations,
+        &mut output,
+        &mut notes,
+        &format!("/boards/{id}"),
+    )?;
+    pad_shapes::write_board_drills(board, &mut output, &mut notes, &format!("/boards/{id}"));
     vias(
         board,
         &copper,
@@ -703,6 +561,8 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         &mut notes,
         &format!("/boards/{id}"),
     )?;
+    annotations.board(&mut output, &mut notes, &format!("/boards/{id}"))?;
+    annotations::list_layers(&mut output);
     for (i, region) in board.boundary.iter().enumerate() {
         let contours = std::iter::once(&region.outer).chain(region.holes.iter());
         let mut geometry = Vec::new();

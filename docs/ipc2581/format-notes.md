@@ -152,7 +152,9 @@ used as a package-definition reference. Quantity equals the RefDes count.
 All observed populate values are true; false is read as not fitted, which no
 export shows yet. BOM-only references never
 create components. Procurement and unrepresented package outlines remain losses.
-Copper Pad PinRef identifies componentRef and pin; ownership retains designator.
+Copper Pad PinRef identifies componentRef and pin; ownership retains designator, and pin
+is the pad number. k10-one-thru-hole-pads writes pin NPTH0 for the pad its board leaves
+unnumbered, so NPTH and a count is read as no number.
 
 ## Steps 6–7: silk strokes and explicit mask pads
 

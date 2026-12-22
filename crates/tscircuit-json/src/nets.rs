@@ -2,6 +2,57 @@
 //! Field evidence: our feature-sweep and traces-vias Circuit JSON fixtures.
 use super::*;
 
+/// The pin each pad element stands for, through its PCB port.
+/// Field evidence: our components Circuit JSON fixture.
+pub(super) struct PinNames<'a> {
+    /// The source port of each PCB port.
+    ports: BTreeMap<&'a str, &'a Value>,
+}
+
+impl<'a> PinNames<'a> {
+    pub(super) fn new(elements: &'a [Value]) -> Self {
+        let sources: BTreeMap<&str, &Value> = elements
+            .iter()
+            .filter(|e| text(e, "type") == Some("source_port"))
+            .filter_map(|e| Some((text(e, "source_port_id")?, e)))
+            .collect();
+        let ports = elements
+            .iter()
+            .filter(|e| text(e, "type") == Some("pcb_port"))
+            .filter_map(|e| {
+                let source = sources.get(text(e, "source_port_id")?)?;
+                Some((text(e, "pcb_port_id")?, *source))
+            })
+            .collect();
+        Self { ports }
+    }
+
+    /// A pad's number: its port's `pin_number`; else its own port hints, a number before a word
+    /// (`["unnamed_platedhole1", "1"]` is pin 1); else its port's name.
+    pub(super) fn of(&self, pad: &Value) -> Option<String> {
+        let port = text(pad, "pcb_port_id").and_then(|id| self.ports.get(id).copied());
+        if let Some(n) = port
+            .and_then(|p| p.get("pin_number"))
+            .and_then(Value::as_u64)
+        {
+            return Some(n.to_string());
+        }
+        let hints: Vec<&str> = pad
+            .get("port_hints")
+            .and_then(Value::as_array)
+            .map(|list| list.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let numeric = |h: &&str| !h.is_empty() && h.bytes().all(|b| b.is_ascii_digit());
+        hints
+            .iter()
+            .copied()
+            .find(numeric)
+            .or_else(|| hints.iter().copied().find(|h| !h.is_empty()))
+            .or_else(|| port.and_then(|p| text(p, "name")).filter(|n| !n.is_empty()))
+            .map(str::to_string)
+    }
+}
+
 pub(super) struct CopperNets<'a> {
     names: BTreeMap<&'a str, &'a str>,
     ports: BTreeMap<&'a str, Option<&'a str>>,

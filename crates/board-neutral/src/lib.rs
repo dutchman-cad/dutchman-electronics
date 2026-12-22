@@ -4,6 +4,8 @@ use dutchman_board_core::{Budget, Note, Stage};
 use dutchman_board_model as n;
 use serde_json::json;
 
+mod copper;
+
 /// Millimeters: the distance within which the readers treat two outline ends as one point.
 pub const READER_JOIN_TOLERANCE: f64 = 0.001;
 
@@ -408,8 +410,9 @@ fn pad(
         dropped(doc, &format!("/copper/{i}/mask"), "Mask settings without a corresponding mask layer and margin inheritance are outside this envelope.");
     }
     let pid = format!("pad-{i}");
+    let number = item.pad_number().filter(|n| !n.is_empty());
     let p = serde_json::from_value(
-        json!({"attributes":{},"position":point(position),"rotation":turn,"padstack":ps,"drills":drills}),
+        json!({"attributes":{},"position":point(position),"number":number,"rotation":turn,"padstack":ps,"drills":drills}),
     )
     .map_err(|e| b::ReadError::Invalid(e.to_string()))?;
     if let Some(f) = out.footprints.get_mut(&fid) {
@@ -418,11 +421,13 @@ fn pad(
     if let Some(c) = out.components.get_mut(&cid) {
         c.pad_nets.insert(pid, net);
     }
-    dropped(
-        doc,
-        &format!("/copper/{i}/number"),
-        "The reader model does not supply pad numbers; the pad number remains unknown.",
-    );
+    if number.is_none() {
+        dropped(
+            doc,
+            &format!("/copper/{i}/number"),
+            "The source does not give this pad a number; the pad number remains unknown.",
+        );
+    }
     Ok(())
 }
 
@@ -790,6 +795,10 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                 holes,
                 ..
             } => {
+                let regions = match copper::separate(contour, holes) {
+                    Some(areas) => areas.iter().map(|(c, h)| region(c, h)).collect(),
+                    None => vec![region(contour, holes)],
+                };
                 out.copper_regions.insert(
                     id,
                     n::CopperRegion {
@@ -799,7 +808,7 @@ pub fn convert(board: &b::Board, notes: &[b::Note]) -> Result<n::Document, b::Re
                         locked: None,
                         net,
                         layer: format!("layer-{layer}"),
-                        regions: vec![region(contour, holes)],
+                        regions,
                     },
                 );
             }

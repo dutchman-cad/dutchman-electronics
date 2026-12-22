@@ -593,6 +593,10 @@ pub enum CopperItem {
         layers: Option<(usize, usize)>,
     },
     Pad {
+        /// The pad's number or pin name (`1`, `A7`), as the file writes it. Several pads of one
+        /// component may share it. `None` means the file does not give one.
+        #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+        number: Option<String>,
         net: Option<String>,
         /// Inner copper geometry by layer index, in board coordinates.
         /// An absent layer uses the front shape; drills remain attached to this pad.
@@ -629,6 +633,10 @@ pub enum CopperItem {
     /// coordinates that may overlap (an anchor plus drawn pieces). `at` is the pad's center: the
     /// hole, when there is one, is drilled there.
     PolygonPad {
+        /// The pad's number or pin name (`1`, `A7`), as the file writes it. Several pads of one
+        /// component may share it. `None` means the file does not give one.
+        #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+        number: Option<String>,
         net: Option<String>,
         /// Inner copper geometry by layer index, in board coordinates.
         /// An absent layer uses the front shape; drills remain attached to this pad.
@@ -679,6 +687,16 @@ impl CopperItem {
             | Self::Pad { net, .. }
             | Self::PolygonPad { net, .. }
             | Self::Region { net, .. } => net.as_deref(),
+        }
+    }
+
+    /// A pad's number or pin name, when the source file gives one. `None` for other copper.
+    pub fn pad_number(&self) -> Option<&str> {
+        match self {
+            Self::Pad { number, .. } | Self::PolygonPad { number, .. } => number.as_deref(),
+            Self::Track { .. } | Self::TrackArc { .. } | Self::Via { .. } | Self::Region { .. } => {
+                None
+            }
         }
     }
 }

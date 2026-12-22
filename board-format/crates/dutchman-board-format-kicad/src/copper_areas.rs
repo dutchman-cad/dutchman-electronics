@@ -13,6 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Points closer than this are one point, millimeters (KiCad's own grid is one nanometer).
 const SAME_POINT: f64 = 1e-6;
+/// The farthest a chord may lie from its arc where no board of ours shows an arc, millimeters.
+/// It is five times finer than our 0.001 mm limit, so that round clearances keep their area too.
+const MAX_SAGITTA: f64 = 0.0002;
 /// The boundary hatch KiCad draws on screen. It is a display choice, not a design value.
 const DISPLAY_HATCH: &str = "(hatch edge 0.5)";
 
@@ -96,6 +99,20 @@ impl Writer<'_> {
             .push(Note::new("target.intent_flattened", Stage::Encode, message).with_path(path));
     }
 
+    /// Reports how far the chords written for the arcs of an area lie from the true curve.
+    fn chorded(&mut self, path: &str, deviation: Option<f64>) {
+        if let Some(deviation) = deviation {
+            // Rounded up, so that the stated number is never too small.
+            let limit = (deviation * 1e6).ceil() / 1e6;
+            self.flattened(
+                path,
+                &format!(
+                    "Circular arcs are written as chords at most {limit} mm from the true curve"
+                ),
+            );
+        }
+    }
+
     fn net_name(&self, net: &NetRef) -> Option<String> {
         match net {
             NetRef::Net { id } => self.board.nets.get(id).map(|n| quoted(&n.net_name)),
@@ -138,7 +155,8 @@ impl Writer<'_> {
             let shape = if region.holes.is_empty() {
                 filled_graphic(region)
             } else {
-                ring(region, &mut self.meter)?.map(|r| format!("(gr_poly {}", points(&r)))
+                ring(region, Arcs::Exact, &mut self.meter)?
+                    .map(|r| format!("(gr_poly {}", points(&r.corners)))
             };
             match shape {
                 Some(shape) => {
@@ -153,7 +171,7 @@ impl Writer<'_> {
                 }
                 None => self.dropped(
                     &format!("{path}/regions/{i}"),
-                    "A filled KiCad graphic is written without a fill rule, with circular arcs at most, and with holes only when every contour is straight and they are apart",
+                    "A filled KiCad graphic is written without a fill rule, with lines and circular arcs only, and with holes only when all contours are apart",
                 ),
             }
         }
@@ -176,13 +194,15 @@ impl Writer<'_> {
 
     fn zone(&mut self, path: &str, zone: &Zone) -> Result<(), Refusal> {
         let ring = match zone.boundary.as_slice() {
-            [region] => ring(region, &mut self.meter)?.map(|r| (r, !region.holes.is_empty())),
+            [region] => {
+                ring(region, Arcs::Chords, &mut self.meter)?.map(|r| (r, !region.holes.is_empty()))
+            }
             _ => None,
         };
         let Some((boundary, has_holes)) = ring else {
             self.dropped(
                 path,
-                "A zone is written with one boundary region of straight lines, whose holes are apart",
+                "A zone is written with one boundary region of lines and circular arcs, whose holes are apart",
             );
             return Ok(());
         };
@@ -208,6 +228,7 @@ impl Writer<'_> {
         if has_holes {
             self.flattened(&format!("{path}/boundary/0/holes"), BRIDGED);
         }
+        self.chorded(&format!("{path}/boundary/0"), boundary.deviation);
         let net = match self.net_name(&zone.net) {
             Some(name) => format!(" (net {name})"),
             None => {
@@ -223,7 +244,7 @@ impl Writer<'_> {
             let name = quoted(&name);
             self.output.push_str(&format!(
                 "(zone{net} (layer {name}) {DISPLAY_HATCH}{settings}\n(polygon {})\n",
-                points(&boundary)
+                points(&boundary.corners)
             ));
             for ring in fills.get(id).into_iter().flatten() {
                 self.output.push_str(&format!(
@@ -357,7 +378,7 @@ impl Writer<'_> {
         &mut self,
         path: &str,
         zone: &'z Zone,
-    ) -> Result<BTreeMap<&'z Id, Vec<Vec<Point>>>, Refusal> {
+    ) -> Result<BTreeMap<&'z Id, Vec<Vec<Corner>>>, Refusal> {
         let mut out = BTreeMap::new();
         let Some(fill) = &zone.fill else {
             return Ok(out);
@@ -376,18 +397,23 @@ impl Writer<'_> {
                 continue;
             }
             let mut rings = Vec::new();
+            let mut deviation: Option<f64> = None;
             for region in regions {
-                match ring(region, &mut self.meter)? {
-                    Some(ring) => rings.push(ring),
+                match ring(region, Arcs::Chords, &mut self.meter)? {
+                    Some(ring) => {
+                        deviation = larger(deviation, ring.deviation);
+                        rings.push(ring.corners);
+                    }
                     None => break,
                 }
             }
             if rings.len() == regions.len() {
+                self.chorded(&format!("{path}/regions/{id}"), deviation);
                 out.insert(id, rings);
             } else {
                 self.dropped(
                     &format!("{path}/regions/{id}"),
-                    "A saved fill is written with straight lines and holes that are apart",
+                    "A saved fill is written with lines, circular arcs, and holes that are apart",
                 );
             }
         }
@@ -448,21 +474,22 @@ impl Writer<'_> {
         let mut written = false;
         for (i, region) in keepout.regions.iter().enumerate() {
             let region_path = format!("{path}/regions/{i}");
-            let Some(boundary) = ring(region, &mut self.meter)? else {
+            let Some(boundary) = ring(region, Arcs::Chords, &mut self.meter)? else {
                 self.dropped(
                     &region_path,
-                    "A rule area is written with straight lines and holes that are apart",
+                    "A rule area is written with lines, circular arcs, and holes that are apart",
                 );
                 continue;
             };
             if !region.holes.is_empty() {
                 self.flattened(&format!("{region_path}/holes"), BRIDGED);
             }
+            self.chorded(&region_path, boundary.deviation);
             for name in &layers {
                 self.output.push_str(&format!(
                     "(zone (layer {}) {DISPLAY_HATCH} (keepout{rules})\n(polygon {}))\n",
                     quoted(name),
-                    points(&boundary)
+                    points(&boundary.corners)
                 ));
             }
             written = true;
@@ -491,12 +518,26 @@ impl Writer<'_> {
 }
 
 const BRIDGED: &str =
-    "Holes join the outer contour through zero-width bridges; the covered area is exact";
+    "Holes join the outer contour through zero-width bridges, which cover no area";
 
-fn points(ring: &[Point]) -> String {
+/// The point list of a ring. A line that follows an arc starts at the arc's end, so its own start
+/// is not written again.
+pub(super) fn points(ring: &[Corner]) -> String {
     let mut out = String::from("(pts");
-    for p in ring {
-        out.push_str(&format!(" (xy {})", point(*p)));
+    let mut after_arc = false;
+    let ends = ring.iter().cycle().skip(1);
+    for (corner, end) in ring.iter().zip(ends) {
+        match &corner.bend {
+            Some(bend) => out.push_str(&format!(
+                " (arc (start {}) (mid {}) (end {}))",
+                point(corner.at),
+                point(bend.point(bend.start + bend.sweep / 2.0)),
+                point(end.at)
+            )),
+            None if after_arc => {}
+            None => out.push_str(&format!(" (xy {})", point(corner.at))),
+        }
+        after_arc = corner.bend.is_some();
     }
     out.push(')');
     out
@@ -509,7 +550,7 @@ fn near(a: Point, b: Point, tolerance: f64) -> bool {
 // ----- plain copper -----
 
 /// A region without holes as an unfinished `gr_circle` or `gr_poly`: exact, or nothing.
-fn filled_graphic(region: &Region) -> Option<String> {
+pub(super) fn filled_graphic(region: &Region) -> Option<String> {
     if !region.holes.is_empty() || region.fill_rule.is_some() {
         return None;
     }
@@ -568,57 +609,336 @@ fn filled_graphic(region: &Region) -> Option<String> {
 
 // ----- one ring with its holes -----
 
-/// The corners of a contour made of lines only.
-fn corners(path: &[CurveUse]) -> Option<Vec<Point>> {
-    let mut out: Vec<Point> = Vec::with_capacity(path.len());
-    for used in path {
-        if !matches!(used.curve, Curve::Line { .. }) {
+/// How the arcs of a ring are written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Arcs {
+    /// As arcs, where our boards show an `arc` in the point list.
+    Exact,
+    /// As chords, where they show only corners.
+    Chords,
+}
+
+/// A closed ring, and the largest distance of its chords from the arcs they replace.
+pub(super) struct Ring {
+    pub(super) corners: Vec<Corner>,
+    deviation: Option<f64>,
+}
+
+/// A corner of a ring and the edge that leaves it for the next corner: a line, or an arc.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Corner {
+    at: Point,
+    bend: Option<Bend>,
+}
+
+/// A circular arc of at most half a turn. Angles are in degrees; a positive sweep is
+/// counterclockwise.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Bend {
+    center: Point,
+    radius: f64,
+    start: f64,
+    sweep: f64,
+}
+
+impl Bend {
+    fn point(&self, angle: f64) -> Point {
+        let (s, c) = angle.to_radians().sin_cos();
+        Point::new(
+            self.center.x + self.radius * c,
+            self.center.y + self.radius * s,
+        )
+    }
+
+    /// How far along the sweep an angle lies, or `None` when the arc does not reach it. A point
+    /// up to `slack` millimeters past either end counts as that end.
+    fn along(&self, angle: f64, slack: f64) -> Option<f64> {
+        let slack = (slack / self.radius).to_degrees();
+        let turn = ((angle - self.start) * self.sweep.signum()).rem_euclid(360.0);
+        let whole = self.sweep.abs();
+        let turn = if turn <= whole + slack {
+            turn.min(whole)
+        } else if turn >= 360.0 - slack {
+            0.0
+        } else {
             return None;
-        }
-        let (start, _) = used.endpoints()?;
-        if out.last().is_none_or(|p| !near(*p, start, 1e-9)) {
-            out.push(start);
+        };
+        Some(turn * self.sweep.signum())
+    }
+
+    /// Two shorter arcs of the same circle that meet `along` degrees into the sweep.
+    fn split(&self, along: f64) -> (Bend, Bend) {
+        let before = Bend {
+            sweep: along,
+            ..*self
+        };
+        let after = Bend {
+            start: self.start + along,
+            sweep: self.sweep - along,
+            ..*self
+        };
+        (before, after)
+    }
+
+    fn reversed(&self) -> Bend {
+        Bend {
+            start: self.start + self.sweep,
+            sweep: -self.sweep,
+            ..*self
         }
     }
+
+    /// The direction in which the arc leaves its start, in radians. The small tilt puts it on
+    /// the right side of a line, or of a flatter arc, that leaves in the same direction.
+    fn direction(&self) -> f64 {
+        let side = self.sweep.signum();
+        (self.start + 90.0 * side).to_radians() + 1e-6 * side / (1.0 + self.radius)
+    }
+
+    /// The direction from the center to `p`, in degrees.
+    fn angle_of(&self, p: Point) -> f64 {
+        (p.y - self.center.y)
+            .atan2(p.x - self.center.x)
+            .to_degrees()
+    }
+}
+
+fn larger(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// The corners of a contour made of lines, circular arcs, and circles only.
+fn contour(path: &[CurveUse], meter: &mut WorkMeter) -> Result<Option<Vec<Corner>>, Refusal> {
+    meter.spend(path.len() as u64)?;
+    Ok(contour_corners(path))
+}
+
+fn contour_corners(path: &[CurveUse]) -> Option<Vec<Corner>> {
+    let mut out: Vec<Corner> = Vec::with_capacity(path.len());
+    // Whether the last corner is only the end of an arc, which the next curve starts from.
+    let mut after_arc = false;
+    let mut line_end: Option<Point> = None;
+    for used in path {
+        let (start, bend) = match &used.curve {
+            Curve::Line { .. } => {
+                let (start, end) = used.endpoints()?;
+                line_end = Some(end);
+                (start, None)
+            }
+            Curve::Arc { .. } | Curve::Circle { .. } => {
+                let bend = whole_bend(used)?;
+                if path.len() == 1 && bend.sweep.abs() >= 360.0 - 1e-9 {
+                    return Some(full_circle(&bend));
+                }
+                let start = bend.point(bend.start);
+                // The line before the arc holds the designed number of the corner they share.
+                let start = line_end
+                    .take()
+                    .filter(|end| near(*end, start, SAME_POINT))
+                    .unwrap_or(start);
+                (start, Some(bend))
+            }
+            _ => return None,
+        };
+        // No test board shows an arc of more than half a turn, so we write two shorter ones.
+        let (first, second) = match bend {
+            Some(bend) if bend.sweep.abs() > 180.0 => {
+                let (first, second) = bend.split(bend.sweep / 2.0);
+                (Some(first), Some(second))
+            }
+            other => (other, None),
+        };
+        let tolerance = if after_arc { SAME_POINT } else { 1e-9 };
+        match out.last_mut() {
+            Some(last) if near(last.at, start, tolerance) => {
+                if after_arc {
+                    last.at = start;
+                }
+                last.bend = first;
+            }
+            _ => out.push(Corner {
+                at: start,
+                bend: first,
+            }),
+        }
+        if let Some(second) = second {
+            out.push(Corner {
+                at: second.point(second.start),
+                bend: Some(second),
+            });
+        }
+        after_arc = false;
+        if let Some(bend) = second.or(first) {
+            out.push(Corner {
+                at: bend.point(bend.start + bend.sweep),
+                bend: None,
+            });
+            after_arc = true;
+        }
+    }
+    let mut tolerance = if after_arc { SAME_POINT } else { 1e-9 };
     while out.len() > 1
-        && matches!((out.first(), out.last()), (Some(a), Some(b)) if near(*a, *b, 1e-9))
+        && matches!((out.first(), out.last()), (Some(a), Some(b)) if near(a.at, b.at, tolerance))
     {
         out.pop();
+        tolerance = 1e-9;
     }
-    (out.len() >= 3).then_some(out)
+    let least = if out.iter().any(|c| c.bend.is_some()) {
+        2
+    } else {
+        3
+    };
+    (out.len() >= least).then_some(out)
+}
+
+/// A circular curve use as one arc in its direction of travel, of any sweep up to a full turn.
+fn whole_bend(used: &CurveUse) -> Option<Bend> {
+    let (a, b) = used.effective_interval()?;
+    let (a, b) = if used.reversed { (b, a) } else { (a, b) };
+    let (center, radius, start, sweep) = match &used.curve {
+        Curve::Arc {
+            center,
+            radius,
+            start_angle,
+            sweep,
+        } => (*center, *radius, *start_angle, *sweep),
+        Curve::Circle { center, radius } => (*center, *radius, 0.0, 360.0),
+        _ => return None,
+    };
+    let bend = Bend {
+        center,
+        radius,
+        start: start + sweep * a,
+        sweep: sweep * (b - a),
+    };
+    (bend.sweep != 0.0 && radius > 0.0).then_some(bend)
+}
+
+/// A full circle as two half turns, from its leftmost point to its rightmost and back.
+fn full_circle(bend: &Bend) -> Vec<Corner> {
+    let Bend { center, radius, .. } = *bend;
+    [(-radius, 180.0), (radius, 0.0)]
+        .into_iter()
+        .map(|(x, start)| Corner {
+            at: Point::new(center.x + x, center.y),
+            bend: Some(Bend {
+                center,
+                radius,
+                start,
+                sweep: 180.0 * bend.sweep.signum(),
+            }),
+        })
+        .collect()
+}
+
+/// Turns a hole so that it starts at its leftmost point. An arc whose leftmost point lies
+/// between its ends is split there.
+fn start_leftmost(hole: &mut Vec<Corner>) {
+    let mut first = hole
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| a.at.x.total_cmp(&b.at.x).then(a.at.y.total_cmp(&b.at.y)))
+        .map_or(0, |(i, _)| i);
+    let mut left = hole.get(first).map_or(0.0, |c| c.at.x) - 1e-9;
+    let mut cut = None;
+    for (i, corner) in hole.iter().enumerate() {
+        let Some(bend) = corner.bend else { continue };
+        let x = bend.center.x - bend.radius;
+        if let (true, Some(along)) = (x < left, bend.along(180.0, 0.0)) {
+            left = x;
+            cut = Some((i, bend, along));
+        }
+    }
+    if let Some((i, bend, along)) = cut {
+        let (before, after) = bend.split(along);
+        if let Some(corner) = hole.get_mut(i) {
+            corner.bend = Some(before);
+        }
+        first = i + 1;
+        hole.insert(
+            first,
+            Corner {
+                at: Point::new(bend.center.x - bend.radius, bend.center.y),
+                bend: Some(after),
+            },
+        );
+    }
+    hole.rotate_left(first);
+}
+
+/// Replaces the arcs of a contour by chords whose corners lie on the arc. Returns the largest
+/// distance between a chord and its arc.
+fn flatten(contour: &mut Vec<Corner>, meter: &mut WorkMeter) -> Result<Option<f64>, Refusal> {
+    let mut out = Vec::with_capacity(contour.len());
+    let mut deviation: Option<f64> = None;
+    for corner in contour.iter() {
+        out.push(Corner {
+            at: corner.at,
+            bend: None,
+        });
+        let Some(bend) = corner.bend else { continue };
+        let step = 2.0 * (1.0 - MAX_SAGITTA / bend.radius).max(0.0).acos();
+        let step = step.to_degrees().min(45.0);
+        let count = (bend.sweep.abs() / step).ceil().max(1.0);
+        meter.spend(count as u64)?;
+        for i in 1..count as u64 {
+            out.push(Corner {
+                at: bend.point(bend.start + bend.sweep * (i as f64 / count)),
+                bend: None,
+            });
+        }
+        let quarter = (bend.sweep / count / 4.0).to_radians().sin();
+        deviation = larger(deviation, Some(2.0 * bend.radius * quarter * quarter));
+    }
+    *contour = out;
+    Ok(deviation)
 }
 
 /// The region as one closed ring. Each hole is reached by a zero-width bridge from its leftmost
-/// corner to the nearest contour on its left, the form KiCad saves its own fills in. `None` when
-/// a contour is not made of lines, has a fill rule, or touches or crosses another contour.
-fn ring(region: &Region, meter: &mut WorkMeter) -> Result<Option<Vec<Point>>, Refusal> {
+/// point to the nearest contour on its left, the form KiCad saves its own fills in. `None` when
+/// a contour has a curve other than a line or a circular arc, has a fill rule, or touches or
+/// crosses another contour.
+pub(super) fn ring(
+    region: &Region,
+    arcs: Arcs,
+    meter: &mut WorkMeter,
+) -> Result<Option<Ring>, Refusal> {
     if region.fill_rule.is_some() {
         return Ok(None);
     }
-    let Some(mut ring) = corners(&region.outer) else {
+    let Some(mut ring) = contour(&region.outer, meter)? else {
         return Ok(None);
     };
-    if region.holes.is_empty() {
-        return Ok(Some(ring));
-    }
     let mut holes = Vec::with_capacity(region.holes.len());
     for hole in &region.holes {
-        let Some(mut hole) = corners(hole) else {
+        let Some(mut hole) = contour(hole, meter)? else {
             return Ok(None);
         };
-        let first = hole
-            .iter()
-            .enumerate()
-            .min_by(|(_, a), (_, b)| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)))
-            .map_or(0, |(i, _)| i);
-        hole.rotate_left(first);
+        start_leftmost(&mut hole);
         holes.push(hole);
     }
-    if contours_cross(&ring, &holes, meter)? {
+    let curved = std::iter::once(&ring)
+        .chain(&holes)
+        .flatten()
+        .any(|c| c.bend.is_some());
+    if !holes.is_empty() && contours_meet(&ring, &holes, curved, meter)? {
         return Ok(None);
     }
+    let mut deviation = None;
+    if curved && arcs == Arcs::Chords {
+        for contour in std::iter::once(&mut ring).chain(&mut holes) {
+            deviation = larger(deviation, flatten(contour, meter)?);
+        }
+        // Contours closer than the chords are accurate could cross now.
+        if !holes.is_empty() && contours_meet(&ring, &holes, true, meter)? {
+            return Ok(None);
+        }
+    }
     // From left to right, everything on a hole's left is already part of the ring.
-    let key = |h: &Vec<Point>| h.first().copied().unwrap_or_default();
+    let key = |h: &Vec<Corner>| h.first().map_or(Point::default(), |c| c.at);
     holes.sort_by(|a, b| {
         let (a, b) = (key(a), key(b));
         a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y))
@@ -630,103 +950,213 @@ fn ring(region: &Region, meter: &mut WorkMeter) -> Result<Option<Vec<Point>>, Re
             None => return Ok(None),
         }
     }
-    Ok(Some(ring))
+    Ok(Some(Ring {
+        corners: ring,
+        deviation,
+    }))
+}
+
+/// Where a ray to the left from `from` meets the edge from `a` to `b`: the nearest X, and for an
+/// arc also the place along its sweep.
+fn ray_hit(a: &Corner, b: Point, from: Point) -> Option<(f64, Option<f64>)> {
+    if let Some(bend) = &a.bend {
+        let rise = from.y - bend.center.y;
+        if rise.abs() > bend.radius + 1e-9 {
+            return None;
+        }
+        let half = (bend.radius * bend.radius - rise * rise).max(0.0).sqrt();
+        // The right side of the circle comes first on the way to the left.
+        return [half, -half].into_iter().find_map(|run| {
+            let x = bend.center.x + run;
+            let along = bend.along(rise.atan2(run).to_degrees(), 1e-9)?;
+            (x <= from.x).then_some((x, Some(along)))
+        });
+    }
+    let a = a.at;
+    if from.y < a.y.min(b.y) || from.y > a.y.max(b.y) {
+        return None;
+    }
+    let x = if a.y == b.y {
+        if a.x.min(b.x) <= from.x && from.x <= a.x.max(b.x) {
+            from.x
+        } else {
+            a.x.max(b.x)
+        }
+    } else {
+        a.x + (from.y - a.y) / (b.y - a.y) * (b.x - a.x)
+    };
+    (x <= from.x).then_some((x, None))
 }
 
 /// Adds one hole to the ring. `None` when the hole touches the ring or lies outside the copper.
-fn bridge(ring: &[Point], hole: &[Point]) -> Option<Vec<Point>> {
-    let from = *hole.first()?;
-    let next = |i: usize| ring.get(i + 1).or_else(|| ring.first()).copied();
+fn bridge(ring: &[Corner], hole: &[Corner]) -> Option<Vec<Corner>> {
+    let from = hole.first()?.at;
+    let next = |i: usize| ring.get(i + 1).or_else(|| ring.first()).map(|c| c.at);
     // The nearest point of the ring straight to the left.
-    let mut best: Option<(usize, f64)> = None;
+    let mut best: Option<(usize, f64, Option<f64>)> = None;
     for (i, a) in ring.iter().enumerate() {
-        let b = next(i)?;
-        if from.y < a.y.min(b.y) || from.y > a.y.max(b.y) {
-            continue;
-        }
-        let x = if a.y == b.y {
-            if a.x.min(b.x) <= from.x && from.x <= a.x.max(b.x) {
-                from.x
-            } else {
-                a.x.max(b.x)
+        if let Some((x, along)) = ray_hit(a, next(i)?, from) {
+            if best.is_none_or(|(_, found, _)| x > found) {
+                best = Some((i, x, along));
             }
-        } else {
-            a.x + (from.y - a.y) / (b.y - a.y) * (b.x - a.x)
-        };
-        if x <= from.x && best.is_none_or(|(_, found)| x > found) {
-            best = Some((i, x));
         }
     }
-    let (edge, x) = best?;
+    let (mut at, x, along) = best?;
     let mut to = Point::new(x, from.y);
     if near(to, from, SAME_POINT) {
         return None;
     }
-    let mut at = edge;
-    if ring.iter().any(|p| near(*p, to, SAME_POINT)) {
+    let mut out = Vec::with_capacity(ring.len() + hole.len() + 3);
+    let after = if ring.iter().any(|c| near(c.at, to, SAME_POINT)) {
         // Bridges pass a corner more than once; take the pass that opens toward the hole.
         at = (0..ring.len()).find(|&i| {
             let previous = i.checked_sub(1).map_or(ring.last(), |j| ring.get(j));
             match (ring.get(i), previous, next(i)) {
                 (Some(v), Some(p), Some(n)) => {
-                    near(*v, to, SAME_POINT) && opens_toward(*p, *v, n, from)
+                    near(v.at, to, SAME_POINT) && opens_toward(p, v, n, from)
                 }
                 _ => false,
             }
         })?;
-        to = *ring.get(at)?;
-    } else if next(edge)?.y >= ring.get(edge)?.y {
-        // Copper is on the left of the ring's direction, so this edge must run down.
-        return None;
-    }
-    let mut out = Vec::with_capacity(ring.len() + hole.len() + 3);
-    out.extend_from_slice(ring.get(..=at)?);
-    if out.last() != Some(&to) {
-        out.push(to);
-    }
+        let corner = ring.get(at)?;
+        to = corner.at;
+        out.extend_from_slice(ring.get(..at)?);
+        corner.bend
+    } else {
+        // Copper is on the left of the ring's direction, so the edge must run down here. Where
+        // the ray only grazes an arc, the copper must be outside its circle.
+        let corner = ring.get(at)?;
+        let (before, after) = match (corner.bend, along) {
+            (Some(bend), Some(along)) => {
+                if (x >= bend.center.x) != (bend.sweep < 0.0) {
+                    return None;
+                }
+                let (before, after) = bend.split(along);
+                (Some(before), Some(after))
+            }
+            _ if next(at)?.y >= corner.at.y => return None,
+            _ => (None, None),
+        };
+        out.extend_from_slice(ring.get(..at)?);
+        out.push(Corner {
+            at: corner.at,
+            bend: before,
+        });
+        after
+    };
+    let straight = |at: Point| Corner { at, bend: None };
+    out.push(straight(to));
     out.extend_from_slice(hole);
-    out.push(from);
-    out.push(to);
+    out.push(straight(from));
+    out.push(Corner {
+        at: to,
+        bend: after,
+    });
     out.extend_from_slice(ring.get(at + 1..)?);
     Some(out)
 }
 
 /// Whether the inside of a counterclockwise ring at corner `v` contains the direction to `target`.
-fn opens_toward(previous: Point, v: Point, next: Point, target: Point) -> bool {
-    let angle = |p: Point| (p.y - v.y).atan2(p.x - v.x);
-    let turn = |p: Point| (angle(p) - angle(next)).rem_euclid(std::f64::consts::TAU);
-    let opening = match turn(previous) {
+fn opens_toward(previous: &Corner, v: &Corner, next: Point, target: Point) -> bool {
+    let angle = |p: Point| (p.y - v.at.y).atan2(p.x - v.at.x);
+    let leaving = v.bend.map_or_else(|| angle(next), |b| b.direction());
+    let arriving = previous
+        .bend
+        .map_or_else(|| angle(previous.at), |b| b.reversed().direction());
+    let turn = |direction: f64| (direction - leaving).rem_euclid(std::f64::consts::TAU);
+    let opening = match turn(arriving) {
         t if t == 0.0 => std::f64::consts::TAU,
         t => t,
     };
-    let direction = turn(target);
+    let direction = turn(angle(target));
     direction > 0.0 && direction < opening
 }
 
-/// Whether two different contours of one region cross. Edges are compared in order of their left
-/// ends, so only edges that share a range of X are tested against each other.
-fn contours_cross(
-    outer: &[Point],
-    holes: &[Vec<Point>],
+/// One edge of a contour, for the test of contours against each other.
+struct Edge {
+    contour: usize,
+    a: Point,
+    b: Point,
+    bend: Option<Bend>,
+    left: f64,
+    right: f64,
+}
+
+impl Edge {
+    fn new(contour: usize, corner: &Corner, b: Point) -> Edge {
+        let a = corner.at;
+        let (mut left, mut right) = (a.x.min(b.x), a.x.max(b.x));
+        if let Some(bend) = &corner.bend {
+            if bend.along(180.0, 0.0).is_some() {
+                left = left.min(bend.center.x - bend.radius);
+            }
+            if bend.along(0.0, 0.0).is_some() {
+                right = right.max(bend.center.x + bend.radius);
+            }
+        }
+        Edge {
+            contour,
+            a,
+            b,
+            bend: corner.bend,
+            left,
+            right,
+        }
+    }
+
+    /// Whether `p` lies on the edge.
+    fn holds(&self, p: Point) -> bool {
+        if near(self.a, p, SAME_POINT) || near(self.b, p, SAME_POINT) {
+            return true;
+        }
+        if let Some(bend) = &self.bend {
+            return (p.distance(bend.center) - bend.radius).abs() <= SAME_POINT
+                && bend.along(bend.angle_of(p), 0.0).is_some();
+        }
+        let (dx, dy) = (self.b.x - self.a.x, self.b.y - self.a.y);
+        let square = dx * dx + dy * dy;
+        if square <= 0.0 {
+            return false;
+        }
+        let t = ((p.x - self.a.x) * dx + (p.y - self.a.y) * dy) / square;
+        (0.0..=1.0).contains(&t)
+            && near(
+                Point::new(self.a.x + t * dx, self.a.y + t * dy),
+                p,
+                SAME_POINT,
+            )
+    }
+}
+
+/// Whether two different contours of one region cross, or with `touching` also whether they
+/// touch. Edges are compared in order of their left ends, so only edges that share a range of X
+/// are tested against each other. A region of lines only is tested for crossings; a hole that
+/// touches the ring where its bridge would start is found by [`bridge`].
+fn contours_meet(
+    outer: &[Corner],
+    holes: &[Vec<Corner>],
+    touching: bool,
     meter: &mut WorkMeter,
 ) -> Result<bool, Refusal> {
-    let mut edges: Vec<(usize, Point, Point)> = Vec::new();
+    let mut edges: Vec<Edge> = Vec::new();
     for (i, contour) in std::iter::once(outer)
         .chain(holes.iter().map(Vec::as_slice))
         .enumerate()
     {
         let ends = contour.iter().cycle().skip(1);
-        edges.extend(contour.iter().zip(ends).map(|(a, b)| (i, *a, *b)));
+        edges.extend(contour.iter().zip(ends).map(|(a, b)| Edge::new(i, a, b.at)));
     }
-    edges.sort_by(|a, b| a.1.x.min(a.2.x).total_cmp(&b.1.x.min(b.2.x)));
-    for (n, (i, a, b)) in edges.iter().enumerate() {
-        let right = a.x.max(b.x);
-        for (j, c, d) in edges.iter().skip(n + 1) {
-            if c.x.min(d.x) > right {
+    let slack = if touching { SAME_POINT } else { 0.0 };
+    edges.sort_by(|a, b| a.left.total_cmp(&b.left));
+    for (n, one) in edges.iter().enumerate() {
+        for other in edges.iter().skip(n + 1) {
+            if other.left > one.right + slack {
                 break;
             }
             meter.spend(1)?;
-            if i != j && segments_cross(*a, *b, *c, *d) {
+            if one.contour != other.contour
+                && (segments_cross(one, other) || (touching && edges_touch(one, other)))
+            {
                 return Ok(true);
             }
         }
@@ -734,8 +1164,61 @@ fn contours_cross(
     Ok(false)
 }
 
-fn segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool {
+/// Whether two lines cross between their ends. An arc never does; see [`edges_touch`].
+fn segments_cross(one: &Edge, other: &Edge) -> bool {
+    if one.bend.is_some() || other.bend.is_some() {
+        return false;
+    }
+    let (a, b, c, d) = (one.a, one.b, other.a, other.b);
     let side = |o: Point, p: Point, q: Point| (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
     let opposite = |s: f64, t: f64| (s > 0.0 && t < 0.0) || (s < 0.0 && t > 0.0);
     opposite(side(a, b, c), side(a, b, d)) && opposite(side(c, d, a), side(c, d, b))
+}
+
+/// Whether an end of one edge lies on the other, or an arc meets the other edge anywhere.
+fn edges_touch(one: &Edge, other: &Edge) -> bool {
+    if other.holds(one.a) || other.holds(one.b) || one.holds(other.a) || one.holds(other.b) {
+        return true;
+    }
+    let shared = match (&one.bend, &other.bend) {
+        (None, None) => return false,
+        (Some(arc), None) => line_and_circle(other.a, other.b, arc),
+        (None, Some(arc)) => line_and_circle(one.a, one.b, arc),
+        (Some(arc), Some(second)) => two_circles(arc, second),
+    };
+    shared
+        .into_iter()
+        .flatten()
+        .any(|p| one.holds(p) && other.holds(p))
+}
+
+/// Where the line through `a` and `b` meets the circle of an arc, or comes nearest to it.
+fn line_and_circle(a: Point, b: Point, arc: &Bend) -> Option<[Point; 2]> {
+    let length = a.distance(b);
+    if length <= 0.0 {
+        return None;
+    }
+    let (ux, uy) = ((b.x - a.x) / length, (b.y - a.y) / length);
+    let t = (arc.center.x - a.x) * ux + (arc.center.y - a.y) * uy;
+    let foot = Point::new(a.x + t * ux, a.y + t * uy);
+    let away = foot.distance(arc.center);
+    let half = (arc.radius * arc.radius - away * away).max(0.0).sqrt();
+    Some([half, -half].map(|h| Point::new(foot.x + h * ux, foot.y + h * uy)))
+}
+
+/// Where the circles of two arcs meet, or the point of the first that is nearest to the second.
+fn two_circles(one: &Bend, other: &Bend) -> Option<[Point; 2]> {
+    let apart = one.center.distance(other.center);
+    if apart <= 0.0 {
+        return None;
+    }
+    let (ux, uy) = (
+        (other.center.x - one.center.x) / apart,
+        (other.center.y - one.center.y) / apart,
+    );
+    let (r, s) = (one.radius, other.radius);
+    let run = ((apart * apart + (r - s) * (r + s)) / (2.0 * apart)).clamp(-r, r);
+    let half = (r * r - run * run).max(0.0).sqrt();
+    let on = Point::new(one.center.x + run * ux, one.center.y + run * uy);
+    Some([half, -half].map(|h| Point::new(on.x - h * uy, on.y + h * ux)))
 }

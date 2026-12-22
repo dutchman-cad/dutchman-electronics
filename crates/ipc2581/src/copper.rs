@@ -10,6 +10,7 @@ fn size(a: &Attrs, key: &str) -> Result<f64, ReadError> {
 }
 #[derive(Default)]
 struct Pad {
+    number: Option<String>,
     net: Option<String>,
     stack: String,
     shape: String,
@@ -17,6 +18,16 @@ struct Pad {
     rotation: f64,
     owner: Option<String>,
 }
+/// A pin name as the board gives it. The exporter writes `NPTH` and a count for a pad without a
+/// number (`k10-one-thru-hole-pads`: `NPTH0` on the pad its board leaves unnumbered), which is
+/// not a name of the board.
+fn pin_name(pin: &str) -> Option<String> {
+    let generated = pin
+        .strip_prefix("NPTH")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    (!pin.is_empty() && !generated).then(|| pin.to_string())
+}
+
 /// The first pass has already bounded bytes, tokens, depth and events.
 pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError> {
     validate_references(bytes)?;
@@ -326,6 +337,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                                 return Err(bad(format!("unknown PinRef component {id}")));
                             }
                             p.owner = Some(id.into());
+                            p.number = a.get("pin").and_then(|pin| pin_name(pin));
                         }
                     }
                     "Location" if pad.is_some() => {
@@ -592,6 +604,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 continue;
             }
             out.board.copper.push(CopperItem::PolygonPad {
+                number: p.number.clone(),
                 net: p.net.clone(),
                 inner: Vec::new(),
                 layer,
@@ -665,6 +678,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 emitted.insert(key);
             }
             out.board.copper.push(CopperItem::Pad {
+                number: p.number.clone(),
                 net: p.net.clone(),
                 inner: Vec::new(),
                 layer,
@@ -691,6 +705,7 @@ pub(super) fn read(bytes: &[u8], out: &mut ReadOutcome) -> Result<(), ReadError>
                 .position(|l| l.kind == LayerKind::Copper)
                 .ok_or_else(|| bad("hole without copper layer"))?;
             out.board.copper.push(CopperItem::Pad {
+                number: None,
                 net: None,
                 inner: Vec::new(),
                 layer,
@@ -1265,5 +1280,17 @@ mod pour_tests {
             .map(|(c, h)| pour_area(c).abs() - h.iter().map(|c| pour_area(c).abs()).sum::<f64>())
             .sum();
         assert!((area - 100.).abs() < 0.001);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_generated_name_is_not_a_pad_number() {
+        assert_eq!(pin_name("1"), Some("1".to_string()));
+        assert_eq!(pin_name("NPTH"), Some("NPTH".to_string()));
+        assert_eq!(pin_name("NPTH0"), None);
     }
 }
