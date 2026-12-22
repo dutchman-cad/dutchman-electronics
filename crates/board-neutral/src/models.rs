@@ -105,7 +105,20 @@ impl<'a> Models<'a> {
         doc: &mut n::Document,
         path: &str,
     ) {
-        for (i, model) in source.models.iter().enumerate() {
+        // A part that shows no body lists no instance, so its hidden models only get a note.
+        let shown: &'a [b::ModelRef] = if source.models_hidden {
+            if !source.models.is_empty() {
+                dropped(
+                    doc,
+                    path,
+                    "The source hides the 3D models of this part, and they are left out.",
+                );
+            }
+            &[]
+        } else {
+            source.models.as_slice()
+        };
+        for (i, model) in shown.iter().enumerate() {
             let field = format!("{path}/models/{i}");
             let id = match &model.source {
                 b::ModelSource::Embedded { id } => id.as_str(),

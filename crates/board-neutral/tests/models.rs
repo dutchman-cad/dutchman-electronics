@@ -290,6 +290,21 @@ fn hostile_names_become_plain_and_different_files_stay_apart() {
 }
 
 #[test]
+fn hidden_models_stay_hidden() {
+    let mut read = source();
+    let count = read.board.components.len();
+    for part in &mut read.board.components {
+        part.models_hidden = true;
+    }
+    let (text, files, notes) = written(&read, &Budget::default());
+    assert!(files.is_empty());
+    assert!(links(&text).is_empty());
+    for i in 0..count {
+        assert!(noted(&notes, &format!("/components/{i}")), "{notes:?}");
+    }
+}
+
+#[test]
 fn what_cannot_be_written_has_a_note_at_the_part() {
     let mut read = source();
     let parts = &mut read.board.components;
