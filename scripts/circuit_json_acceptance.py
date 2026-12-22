@@ -150,7 +150,14 @@ def same_shape(source, written):
     tolerance = TOLERANCE + CHORDS
     hidden = [p for p in off_edge([p for c in source for p in c], written, tolerance)
               if len(source) == 1 or not any(inside(p, c) for c in written)]
-    return not hidden and not off_edge([p for c in written for p in c], source, tolerance)
+    if hidden or off_edge([p for c in written for p in c], source, tolerance):
+        return False
+    if len(source) == 1:
+        return True
+    # The edges agree, so only a gap that is filled, or a piece that is missing, can differ.
+    left = uncovered([[c] for c in source + written], len(source))
+    return all(area <= length_of([c]) * tolerance + CROSSING
+               for c, area in zip(source + written, left))
 
 
 def describe(shape):
@@ -687,7 +694,7 @@ def written_board(elements):
             part = components.get(e.get('pcb_component_id'))
             part = parts[part['source_component_id']]['name'] if part else None
             lands.append({'via': False, 'drilled': drilled, 'shape': shape, 'ref': part or None,
-                          'layers': e['layers'] if drilled else [e['layer']],
+                          'layers': e['layers'] if drilled else [e['layer']], 'port': port,
                           'pin': (e.get('port_hints') or [None])[0], **on(net_ids)})
             if drilled:
                 holes.append({'shape': written_hole(e), 'plated': True, 'span': None})
@@ -804,8 +811,34 @@ def faces(land):
     return [(land, layer) for layer in land['copper']]
 
 
+def join_pieces(source, written):
+    """The elements of one pad on one layer as one drawing. They are one only when together they
+    are the copper of the source, with its part, its number, and its net on each of them."""
+    for land, layer in (f for land in source for f in faces(land)):
+        shape = land['copper'].get(layer)
+        if not isinstance(shape, list) or len(shape) < 2:
+            continue
+        x0, y0, x1, y1 = bounds(shape)
+        pieces = []
+        for e in written:
+            if (not e['drilled'] and e['layers'] == [layer] and isinstance(e['shape'], list)
+                    and (e['ref'], e['pin']) == (land['ref'], land['pin'])
+                    and [land['net']] == (e['names'] or [None])):
+                a0, b0, a1, b1 = bounds(e['shape'])
+                if (min(a0 - x0, b0 - y0, x1 - a1, y1 - b1) >= -TOLERANCE - CHORDS
+                        and e['port'] == (pieces[0]['port'] if pieces else e['port'])):
+                    pieces.append(e)
+        whole = [c for e in pieces for c in e['shape']]
+        if len(pieces) > 1 and same_shape(shape, whole):
+            written = [e for e in written if not any(e is p for p in pieces)]
+            written.append({**pieces[0], 'shape': whole, 'pieces': len(pieces)})
+    return written
+
+
 def pair_lands(source, written):
     """Pairs of ((land, layer or None), element), and what is left on both sides."""
+    written = join_pieces(source, written)
+
     def score(a, b):
         land, layer = a
         shapes = land['copper'].values() if layer is None else [land['copper'][layer]]
@@ -860,6 +893,9 @@ def compare_pads(pairs, missing, extra, notes):
     cell = Cell(len(pairs) + len(missing))
     for (land, layer), e in pairs:
         copper = land['copper'] if layer is None else {layer: land['copper'][layer]}
+        if 'pieces' in e:
+            cell.differ(notes.on(land['key'], '/padstack/layers'),
+                        f'{land["label"]}: {e["pieces"]} pads for its separate pieces')
         if sorted(copper) != sorted(e['layers']):
             # The note says that a layer is listed too much, never that one is left out.
             more = layer is None and set(copper) < set(e['layers'])

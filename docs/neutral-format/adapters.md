@@ -362,7 +362,7 @@ the boards' README.txt are also checked directly on the final read.
 | Sheets of the stack | Order and thickness of copper, dielectric, and solder mask. Names, materials, and dielectric constants are left out | Left out, with a note at `/boards/board/stackup/strata` |
 | Tracks and track arcs | Kept on outer copper, and on inner copper of a stack with an even number of copper layers up to 32, with or without a net | Kept on outer copper, and on up to eight inner layers, with or without a net; arcs become chords |
 | Vias | Through, blind, and buried vias, with or without a net, on a stack with an even number of copper layers up to 32. No ring on internal planes | Through, blind, and buried vias, with or without a net. A plane is listed where it joins the hole |
-| Surface pads | Every shape on our boards: round, oval, rectangular, and rounded rectangular; octagonal, chamfered, and custom ones as custom pads with the same outline | Round, oval, rectangular, and rounded rectangular pads, and polygon pads of one contour with straight edges |
+| Surface pads | Every shape on our boards: round, oval, rectangular, and rounded rectangular; octagonal, chamfered, and custom ones as custom pads with the same outline | The same shapes. What is not round, oval, rectangular, or rounded rectangular becomes [polygons](tscircuit-writer.md#surface-pads-that-no-plain-shape-holds) |
 | Through-hole pads | The same shapes, with a round hole or a slot at any turn, plated or not. A plain pad may have a back shape of its own. A pad with a square hole is left out | Every plated pad with a round hole or a slot. Arcs of a drawn pad become chords, and copper that differs between layers or has gaps gets a note at each such layer: see [the writer](tscircuit-writer.md#plated-pads-that-no-element-holds). An unplated hole is a hole of its own, with a surface pad for the copper left on each layer. A pad with a square hole is left out |
 | Pad numbers | Kept | Kept as the pad's port hint, and as the name of its port when it has a net |
 | Solder mask settings | Pads: the tented side, and one margin for both sides. Vias: tenting on both sides, without a margin | Surface pads: tenting or a margin. Plated pads: one margin for both sides. Vias: tenting on both sides, without a margin. [The rest gets notes](tscircuit-writer.md#solder-mask-of-pads-and-vias) |
@@ -373,7 +373,7 @@ the boards' README.txt are also checked directly on the final read.
 
 Everything else in these rows is left out with a `target.feature_dropped` note at the
 object's path, such as `/boards/board/routes/copper-3`. In Circuit JSON, that covers plated
-square holes and polygon pads outside the rows above. In KiCad, graphics, mask openings, and
+square holes. In KiCad, graphics, mask openings, and
 texts are written on the layer of the same kind and side, and text on copper follows
 [its own rules](#text-on-copper); one without such a layer gets a note. In Circuit JSON each mask
 opening, text, and graphic carries a note, except a silkscreen graphic that is
@@ -408,7 +408,7 @@ For KiCad we also compare each silkscreen drawing, mask opening, and text one by
 | Thickness | Kept | Kept |
 | Tracks and track arcs | Kept with their net, on outer and inner copper | Kept with their net, on outer copper and on up to eight inner layers; arcs become chords |
 | Vias | Through, blind, and buried vias with their net. A microvia comes back as the blind via of the same layers | The same |
-| Surface pads | Every shape of our boards. A trapezoid, a chamfered rectangle, and a custom shape come back as the same outline | Round, oval, rectangular, and rounded rectangular pads, and pads of one contour with straight edges, such as a trapezoid. The others get a note |
+| Surface pads | Every shape of our boards. A trapezoid, a chamfered rectangle, and a custom shape come back as the same outline | Every shape of our boards. What is not round, oval, rectangular, or rounded rectangular becomes [polygons](tscircuit-writer.md#surface-pads-that-no-plain-shape-holds): arcs become chords, and copper in several pieces becomes several pads on one port |
 | Pads with a hole | Round holes and slots, with or without plating. The copper may be set off from the hole | Every plated pad with a round hole or a slot. Arcs of a drawn pad become chords, and copper that differs between layers or has gaps gets a note at each such layer: see [the writer](tscircuit-writer.md#plated-pads-that-no-element-holds). An unplated hole is a hole of its own, with a surface pad for the copper left on each layer |
 | Pads whose shape differs between layers | Kept when the front, the inner layers, and the back each have a named shape. A pad with a trapezoid on one layer only gets a note | The hole, and the copper that is right on the most layers. Each other layer gets a note |
 | Pad numbers | Kept; a pad without one stays without | Kept; a pad without one on a net gets a generated port name |

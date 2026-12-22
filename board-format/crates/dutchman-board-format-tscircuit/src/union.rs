@@ -1,4 +1,4 @@
-//! The edge of several contours drawn over each other, for the one outline a polygon pad has.
+//! The edge of several contours drawn over each other, for the outlines a polygon pad has.
 use dutchman_board_core::{BudgetExceeded, WorkMeter};
 use dutchman_board_model::{Bounds, BoxIndex, Point};
 use std::collections::{BTreeMap, BTreeSet};
@@ -84,15 +84,22 @@ impl Corners {
     }
 }
 
-/// Whether any contour holds a point.
+/// One step of a drawing: the inside of the first contour, without the insides of the others, is
+/// added to the copper or taken away from it.
+pub(super) struct Step {
+    pub(super) adds: bool,
+    pub(super) contours: Vec<Vec<Point>>,
+}
+
+/// Whether there is copper at a point after all steps.
 fn covered(
     p: Point,
     edges: &[Edge],
     index: &BoxIndex,
-    contours: usize,
+    steps: &[Step],
     work: &mut WorkMeter,
 ) -> Result<bool, BudgetExceeded> {
-    let mut inside = vec![false; contours];
+    let mut inside = vec![false; steps.iter().map(|s| s.contours.len()).sum()];
     // The edges that a ray to the right of the point may cross.
     let mut ray = Bounds {
         left: p.x,
@@ -110,17 +117,31 @@ fn covered(
         }
         Ok(())
     })?;
-    Ok(inside.contains(&true))
+    let mut inside = inside.into_iter();
+    let mut copper = false;
+    for step in steps {
+        let outer = inside.next().unwrap_or(false);
+        let holes = step.contours.len().saturating_sub(1);
+        let mut gap = false;
+        for hole in inside.by_ref().take(holes) {
+            gap = gap || hole;
+        }
+        if outer && !gap {
+            copper = step.adds;
+        }
+    }
+    Ok(copper)
 }
 
-/// The edge of the area that the contours cover together: outer contours counterclockwise, and
-/// the gaps they leave clockwise. `None` when the edge does not close.
+/// The edge of the copper after all steps: outer contours counterclockwise, and the gaps they
+/// leave clockwise. Each step has at least one contour. `None` when the edge does not close.
 pub(super) fn loops(
-    contours: &[Vec<Point>],
+    steps: &[Step],
     work: &mut WorkMeter,
 ) -> Result<Option<Vec<Vec<Point>>>, BudgetExceeded> {
     let mut edges = Vec::new();
-    for (contour, points) in contours.iter().enumerate() {
+    let contours = steps.iter().flat_map(|step| &step.contours);
+    for (contour, points) in contours.enumerate() {
         let ends = points.iter().cycle().skip(1);
         for (a, b) in points.iter().zip(ends) {
             if a.distance(*b) > SNAP {
@@ -162,8 +183,8 @@ pub(super) fn loops(
                     (a.y + b.y) / 2.0 + (b.x - a.x) * away * way,
                 )
             };
-            let left = covered(beside(1.0), &edges, &index, contours.len(), work)?;
-            let right = covered(beside(-1.0), &edges, &index, contours.len(), work)?;
+            let left = covered(beside(1.0), &edges, &index, steps, work)?;
+            let right = covered(beside(-1.0), &edges, &index, steps, work)?;
             // Copper lies to the left of every piece we keep.
             if left && !right {
                 kept.insert((*from, *to));
@@ -234,8 +255,16 @@ mod tests {
 
     /// The areas of the loops, smallest first; a gap has a negative area.
     fn areas(contours: &[Vec<Point>]) -> Vec<f64> {
+        let step = |points: &Vec<Point>| Step {
+            adds: true,
+            contours: vec![points.clone()],
+        };
+        drawn(&contours.iter().map(step).collect::<Vec<_>>())
+    }
+
+    fn drawn(steps: &[Step]) -> Vec<f64> {
         let mut work = WorkMeter::new(&Budget::default());
-        let found = loops(contours, &mut work).unwrap().unwrap();
+        let found = loops(steps, &mut work).unwrap().unwrap();
         let mut areas: Vec<f64> = found.iter().map(|l| signed_area(l)).collect();
         areas.sort_by(f64::total_cmp);
         areas
@@ -290,5 +319,40 @@ mod tests {
         let left: Vec<Point> = left.iter().map(|(x, y)| Point::new(*x, *y)).collect();
         let right = left.iter().map(|p| Point::new(3.0 - p.x, p.y)).collect();
         same(&areas(&[left, right]), &[-2.0, 12.0]);
+    }
+
+    #[test]
+    fn steps_run_in_their_order() {
+        let step = |adds: bool, contours: Vec<Vec<Point>>| Step { adds, contours };
+        let whole = || step(true, vec![square(0.0, 0.0, 4.0)]);
+        let middle = || square(1.0, 1.0, 2.0);
+        same(
+            &drawn(&[whole(), step(false, vec![middle()])]),
+            &[-4.0, 16.0],
+        );
+        // Copper that comes back after it was taken away.
+        same(
+            &drawn(&[
+                whole(),
+                step(false, vec![middle()]),
+                step(true, vec![middle()]),
+            ]),
+            &[16.0],
+        );
+        // What is taken away has a hole of its own, so an island stays.
+        same(
+            &drawn(&[whole(), step(false, vec![middle(), square(1.5, 1.5, 1.0)])]),
+            &[-4.0, 1.0, 16.0],
+        );
+        // A bite out of one side, up to the side itself.
+        same(
+            &drawn(&[whole(), step(false, vec![square(2.0, 1.0, 2.0)])]),
+            &[12.0],
+        );
+        // Nothing is left.
+        same(
+            &drawn(&[whole(), step(false, vec![square(-1.0, -1.0, 6.0)])]),
+            &[],
+        );
     }
 }
