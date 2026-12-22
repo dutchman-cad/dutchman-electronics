@@ -1,0 +1,12 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-sublayer-defaults: what KiCad keeps of a further sheet
+
+KiCad version: 10.0.9 (file version 20260206). Made as k10-sublayers was (see
+k10-sublayers.README.txt), with these values in the layer "dielectric 1".
+
+  Sheet  Given                                                    Saved
+  1      0.11 mm, epsilon_r 3.6, loss_tangent 0.006               the same, and material FR4
+  2      0.13 mm, material "", epsilon_r 3.7, loss_tangent 0.004  0.13 mm only
+  3      0.17 mm, material MatC                                   the same, epsilon_r 1,
+                                                                  and loss_tangent 0

@@ -1640,7 +1640,41 @@ def compare_pads(expected, actual, losses):
     return cell
 
 
-def compare_stackup(board_id, board, job, written, losses):
+def saved_dielectrics(board):
+    """The dielectric sheets of a board file, top first. A layer of the stack holds one, and one
+    more after each `addsublayer`."""
+    sheets = []
+    for setup in children(board, 'setup'):
+        for stack in children(setup, 'stackup'):
+            for layer in children(stack, 'layer'):
+                if not str(layer[1]).startswith('dielectric'):
+                    continue
+                sheets.append({})
+                for field in layer[2:]:
+                    if field == 'addsublayer':
+                        sheets.append({})
+                    elif isinstance(field, list) and len(field) > 1:
+                        sheets[-1][field[0]] = field[1]
+    return sheets
+
+
+def compare_materials(cell, path, label, stratum, sheet, losses):
+    """The material and the constants that a dielectric states, against what KiCad saved."""
+    material = stratum.get('material')
+    if material and sheet.get('material') != material:
+        cell.differ(losses, path + '/material',
+                    f'{label} is of {sheet.get("material")}, expected {material}')
+    for field, token in (('dielectric_constant', 'epsilon_r'), ('loss_tangent', 'loss_tangent')):
+        wanted = stratum.get(field)
+        if wanted is None:
+            continue
+        found = sheet.get(token)
+        if found is None or abs(float(found) - wanted) > 1e-6:
+            cell.differ(losses, f'{path}/{field}',
+                        f'{label} has {token} {found}, expected {wanted:g}')
+
+
+def compare_stackup(board_id, board, job, written, losses, saved=None):
     stackup = board.get('stackup') or {}
     strata = stackup.get('strata', [])
     cell = Cell()
@@ -1677,6 +1711,7 @@ def compare_stackup(board_id, board, job, written, losses):
         cell.wrong.append(f'{len(kinds_written)} layers ({", ".join(kinds_written)}), expected '
                           f'{len(expected)} ({", ".join(e[2] for e in expected)})')
         return cell
+    dielectrics = iter(saved_dielectrics(saved) if saved else [])
     for (i, path, kind, name, thickness), layer in zip(expected, job['layers']):
         label = name or f'{kind} {i}'
         if name and layer['name'] != name:
@@ -1685,6 +1720,8 @@ def compare_stackup(board_id, board, job, written, losses):
                 thickness is not None and not near(thickness, layer['thickness'])):
             cell.differ(losses, path + '/thickness',
                         f'{label} is {layer["thickness"]} mm, expected {thickness} mm')
+        if saved and kind == 'Dielectric':
+            compare_materials(cell, path, label, strata[i], next(dielectrics, {}), losses)
     return cell
 
 
@@ -1895,7 +1932,7 @@ def check_board(kicad, name, source, work):
                    '-o', f'{folder}/', str(pcb))
         has_stackup = any(children(setup, 'stackup') for setup in children(written, 'setup'))
         return compare_stackup(board_id, board, parse_job(output.read_text(encoding='utf-8')),
-                               has_stackup, losses)
+                               has_stackup, losses, kept)
 
     def drills():
         folder = work / 'drills'

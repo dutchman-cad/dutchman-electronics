@@ -260,36 +260,38 @@ fn stack(
     }
     if let Some(sheets) = sheets(board, stack, &names, growth, notes, path)? {
         out.push_str("(setup (stackup\n");
-        for Sheet {
-            name,
-            thickness,
-            strata,
-        } in sheets
-        {
+        for Sheet { name, strata } in sheets {
             out.push_str(&format!("(layer \"{name}\""));
             // The neutral model does not distinguish core from prepreg. Leave type absent.
             if name.ends_with(".Cu") {
                 out.push_str(" (type \"copper\")");
             }
-            let values = losses::sheet(&name, &strata, path, notes)?;
-            out.push_str(&format!(" (thickness {thickness}){values})\n"));
-            growth.report(notes)?;
+            // Each further dielectric that touches the first one follows it as a sublayer.
+            let mut between = "";
+            for (i, thickness, stratum) in strata {
+                let further = !between.is_empty();
+                let values = losses::sheet(&name, further, i, stratum, path, notes)?;
+                out.push_str(&format!("{between} (thickness {thickness}){values}"));
+                between = " addsublayer";
+                growth.report(notes)?;
+            }
+            out.push_str(")\n");
         }
         out.push_str("))\n");
     }
     Ok(out)
 }
 
-/// One sheet of the written stack, and the strata it stands for with their places.
+/// One layer of the written stack, and the strata it stands for with their places and
+/// thicknesses. Only a dielectric has more than one.
 struct Sheet<'a> {
     name: String,
-    thickness: f64,
-    strata: Vec<(usize, &'a dutchman_board_model::Stratum)>,
+    strata: Vec<(usize, f64, &'a dutchman_board_model::Stratum)>,
 }
 
 /// The sheets of the physical stack. `None`, with a note, when their
 /// order is not one our boards show: at most one mask outside each outer copper layer, and one
-/// dielectric between two copper layers. Dielectrics that touch become one of the same height.
+/// dielectric between two copper layers. Dielectrics that touch are the sublayers of one.
 fn sheets<'a>(
     board: &dutchman_board_model::Board,
     stack: &'a dutchman_board_model::Stackup,
@@ -300,10 +302,9 @@ fn sheets<'a>(
 ) -> Result<Option<Vec<Sheet<'a>>>, Refusal> {
     use dutchman_board_model::LayerKind;
     let mut sheets: Vec<Sheet> = Vec::new();
-    // The stratum that a run of touching dielectrics began with.
-    let mut run: Option<usize> = None;
+    // Whether the last sheet is a dielectric, so that another one may join it.
+    let mut run = false;
     let mut dielectrics = 0;
-    let mut merged = Vec::new();
     for (i, stratum) in stack.strata.iter().enumerate() {
         let Some(thickness) = stratum.thickness else {
             return Ok(None);
@@ -317,30 +318,26 @@ fn sheets<'a>(
                     "F.Mask" => above.is_none(),
                     "F.Cu" => matches!(above, None | Some("F.Mask")),
                     "B.Mask" => above == Some("B.Cu"),
-                    _ => run.is_some(),
+                    _ => run,
                 };
-                run = None;
+                run = false;
                 sheets.push(Sheet {
                     name: name.clone(),
-                    thickness,
-                    strata: vec![(i, stratum)],
+                    strata: vec![(i, thickness, stratum)],
                 });
                 fits
             }
             None if layer.is_none() || kind == Some(LayerKind::Dielectric) => {
                 let fits = above.is_some_and(|name| name.ends_with(".Cu") && name != "B.Cu");
-                if let (Some(first), Some(sheet)) = (run, sheets.last_mut()) {
-                    sheet.thickness += thickness;
-                    sheet.strata.push((i, stratum));
-                    merged.push((first, i));
+                if let (true, Some(sheet)) = (run, sheets.last_mut()) {
+                    sheet.strata.push((i, thickness, stratum));
                     continue;
                 }
-                run = Some(i);
+                run = true;
                 dielectrics += 1;
                 sheets.push(Sheet {
                     name: format!("dielectric {dielectrics}"),
-                    thickness,
-                    strata: vec![(i, stratum)],
+                    strata: vec![(i, thickness, stratum)],
                 });
                 fits
             }
@@ -360,19 +357,6 @@ fn sheets<'a>(
                 .with_path(format!("{path}/strata/{i}")),
             );
             return Ok(None);
-        }
-    }
-    for (first, i) in merged {
-        for field in [format!("{first}/thickness"), i.to_string()] {
-            notes.push(
-                Note::new(
-                    "target.intent_flattened",
-                    Stage::Encode,
-                    "Dielectric sheets that touch become one of the same height",
-                )
-                .with_path(format!("{path}/strata/{field}")),
-            );
-            growth.report(notes)?;
         }
     }
     Ok(Some(sheets))

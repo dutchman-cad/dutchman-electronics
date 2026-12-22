@@ -158,8 +158,9 @@ within 0.001 mm.
 We write the stack in one order only. It starts with `F.Mask` and `F.Cu`, ends with `B.Cu` and
 `B.Mask`, and has one dielectric between each two copper layers. Either mask may be missing.
 
-- Dielectrics that touch become one of the same total height, with `target.intent_flattened`
-  notes at the thickness of the first and at each of the others.
+- Dielectrics that touch are one KiCad dielectric with a sublayer each, top first. The first
+  one's values follow the layer's name. Each further one follows the word `addsublayer`, with its
+  own `thickness`, `material`, `epsilon_r`, and `loss_tangent`.
 - With a stratum in any other place we leave the physical stack out, with a note at that stratum.
   The layer table and the nominal thickness stay.
 - The dielectrics are named `dielectric 1`, `dielectric 2`, and so on from the top. A stratum
@@ -174,12 +175,14 @@ We write the stack in one order only. It starts with `F.Mask` and `F.Cu`, ends w
 |---|---|
 | Mask, copper, and dielectric in this order, each with `thickness` | `k10-four-layer-stackup.kicad_pcb` |
 | Silkscreen and paste, each with its `type` and no `thickness` | `k10-four-layer-stackup.kicad_pcb` |
+| `addsublayer` between the sheets of one dielectric | `k10-sublayers.kicad_pcb`, which KiCad 10.0.9 saved with every value unchanged; its job file lists each sheet with its thickness and material |
 
 ### What each sheet says
 
 A dielectric or mask sheet gets `material`, `epsilon_r`, and `loss_tangent` after its thickness,
-each when the document states it. Dielectrics that touch keep a value only when all of them state
-the same one. When both outer copper strata state one finish, the stack ends with
+each when the document states it. A sublayer after the first one gets `epsilon_r` and
+`loss_tangent` only with a `material`: without one KiCad 10.0.9 drops them, so each has a note
+instead. When both outer copper strata state one finish, the stack ends with
 `copper_finish`. Everything else that a stratum says has a note at its own path, including a
 height that the thicknesses do not give.
 
@@ -188,9 +191,11 @@ height that the thicknesses do not give.
 | `material`, `epsilon_r`, and `loss_tangent` on a mask and on a dielectric | `stackup-4layer-0p8-resaved.kicad_pcb` |
 | `copper_finish` after the last sheet | `stackup-4layer-0p8-resaved.kicad_pcb` |
 | Each value on a sheet without a `type` | KiCad 10.0.9, run as a program, saved them again with the same values |
+| No constants on a further sublayer without a material | `k10-sublayer-defaults.kicad_pcb` |
 
 KiCad gives a sheet that states no value one of its own: for a dielectric `FR4`, 4.5, and 0.02,
-and for a mask 3.3 and 0. Those are not values of the board's designer.
+and for a mask 3.3 and 0. A further sublayer that states a material and no constants gets 1 and 0
+(`k10-sublayer-defaults.kicad_pcb`). Those are not values of the board's designer.
 
 ## Layer numbers
 

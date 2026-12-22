@@ -319,20 +319,69 @@ fn what_a_sheet_of_the_stack_says_beyond_the_file_is_named() {
     );
 }
 
+/// Three touching sheets in place of the one dielectric, with the numbers of
+/// `data/k10-sublayers.kicad_pcb`. The stack is 0.01 + 0.035 + 0.41 + 0.035 + 0.01 = 0.5 mm.
+fn three_touching(board: &mut Value) {
+    board["stackup"]["nominal_thickness"] = 0.5.into();
+    let strata = board["stackup"]["strata"].as_array_mut().unwrap();
+    strata.splice(
+        2..3,
+        [
+            json!({"id":"d1","thickness":0.11,"material":"MatA","dielectric_constant":4.1,
+                "loss_tangent":0.011}),
+            json!({"id":"d2","thickness":0.13,"material":"MatB","dielectric_constant":3.3,
+                "loss_tangent":0.013}),
+            json!({"id":"d3","thickness":0.17,"material":"MatC","dielectric_constant":3.7,
+                "loss_tangent":0.017}),
+        ],
+    );
+}
+
+/// The first dielectric of a board file, from its name to the next copper layer, on one line.
+fn first_dielectric(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = line.replace(" )", ")").replace(" (type \"prepreg\")", "");
+    let start = line.find("(layer \"dielectric 1\"").unwrap();
+    let rest = &line[start..];
+    let end = rest[1..].find("(layer ").unwrap();
+    rest[..=end].trim_end().to_string()
+}
+
 #[test]
-fn touching_dielectrics_of_two_materials_keep_neither() {
+fn touching_dielectrics_are_written_as_kicad_saves_sublayers() {
+    let (text, notes) = changed(three_touching);
+    let saved = include_str!("data/k10-sublayers.kicad_pcb");
+    assert_eq!(first_dielectric(&text), first_dielectric(saved));
+    assert!(!text.contains("dielectric 2"));
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn a_further_sublayer_without_a_material_holds_no_constants() {
     let (text, notes) = changed(|board| {
-        board["stackup"]["strata"][2] = json!({"id":"s2","thickness":0.76,"material":"FR4"});
-        board["stackup"]["strata"]
-            .as_array_mut()
-            .unwrap()
-            .insert(3, json!({"id":"s2b","thickness":0.75,"material":"PP"}));
+        three_touching(board);
+        for i in [2, 3] {
+            board["stackup"]["strata"][i]
+                .as_object_mut()
+                .unwrap()
+                .remove("material");
+        }
     });
-    assert!(!text.contains("(material"));
-    for i in [2, 3] {
-        let path = format!("/boards/b/stackup/strata/{i}/material");
-        assert!(paths(&notes).contains(&path.as_str()), "{notes:?}");
-    }
+    // The first sheet of the layer keeps its constants without a material.
+    assert!(
+        first_dielectric(&text).starts_with(
+            "(layer \"dielectric 1\" (thickness 0.11) (epsilon_r 4.1) (loss_tangent 0.011) \
+             addsublayer (thickness 0.13) addsublayer (thickness 0.17) (material \"MatC\")"
+        ),
+        "{text}"
+    );
+    assert_eq!(
+        paths(&notes),
+        [
+            "/boards/b/stackup/strata/3/dielectric_constant",
+            "/boards/b/stackup/strata/3/loss_tangent"
+        ]
+    );
 }
 
 #[test]
