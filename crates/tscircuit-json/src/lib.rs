@@ -30,6 +30,7 @@ mod layer_list;
 mod loss;
 mod mapping;
 mod nets;
+mod via_span;
 
 /// The most elements one file may hold before it is refused as hostile.
 const MAX_ELEMENTS: usize = 2_000_000;
@@ -739,7 +740,10 @@ impl Reader {
                         // tscircuit's view; an open via's opening is the via itself.
                         tented: via_tenting(e, board),
                         mask_expansion: [Some(0.0), Some(0.0)],
-                        layers: None,
+                        layers: via_span::read(e, &copper_layer).unwrap_or_else(|| {
+                            self.skip(via_span::UNUSABLE);
+                            None
+                        }),
                     }),
                     _ => self.bad(kind),
                 },

@@ -37,6 +37,8 @@ pub struct Trip {
     /// Paths of the notes that report a loss, and of those that report an approximation.
     lost: BTreeSet<String>,
     approximated: BTreeSet<String>,
+    /// Paths of values the writer had to generate.
+    generated: BTreeSet<String>,
     /// The copper regions of the neutral document, by object ID.
     regions: BTreeMap<String, Vec<(Contour, Vec<Contour>)>>,
 }
@@ -167,6 +169,7 @@ pub fn trip(path: &Path, target: Target) -> Trip {
         nets,
         lost: paths("target.feature_dropped"),
         approximated: paths("geometry.approximated"),
+        generated: paths("source.recovery_applied"),
         regions: doc.boards["board"]
             .copper_regions
             .iter()
@@ -776,7 +779,12 @@ impl Trip {
         });
         let in_envelope = match self.target {
             Target::Kicad => net.is_some() && !self.kicad_stack().is_empty(),
-            Target::Circuit => through,
+            Target::Circuit => {
+                through
+                    || layers.is_some_and(|(a, z)| {
+                        self.target_layer(a).is_some() && self.target_layer(z).is_some()
+                    })
+            }
         };
         let path = format!("/boards/board/vias/copper-{i}");
         self.settle(found, in_envelope, &path, item);
@@ -880,7 +888,7 @@ impl Trip {
         let front = plain_contour(*shape, *size_x, *size_y, *at, *rotation_deg);
         let owner = self.owner_name(i, item);
         // The Circuit JSON reader looks an owner up by position, so pads that share one are
-        // compared without it. It takes a net from a port, and a pad without a number has none.
+        // compared without it.
         let shares_place = self
             .source
             .copper
@@ -893,7 +901,6 @@ impl Trip {
             })
             .count()
             > 1;
-        let expected_net = net.as_ref().filter(|_| !circuit || number.is_some());
         let same_layer = |back: usize| {
             if all {
                 self.back.layers[back].side.is_none()
@@ -951,8 +958,8 @@ impl Trip {
                     return false;
                 };
                 let got = outline_of(*s, *x, *y);
-                name == number
-                    && n.as_ref() == expected_net
+                (name == number || (circuit && number.is_none() && net.is_some()))
+                    && n == net
                     // A padstack repeats the front shape on the inner layers.
                     && more.iter().all(|(_, c)| {
                         behind.is_some() && matches!(c.as_slice(), [c] if same_contour(&front, c))
@@ -998,17 +1005,24 @@ impl Trip {
             };
         self.settle(found, in_envelope, &path, item);
         if found {
-            // Only a pad without a number carries a note for it; neither target gets a made-up
-            // one, and without one Circuit JSON has no port to hang the pad's net on.
+            // Only a pad without a number carries a note for it. KiCad gets an empty one. Circuit
+            // JSON needs a named port to hold a net, so a pad on a net gets a generated name.
             assert_eq!(
                 self.is_lost(&format!("/copper/{i}/number")),
                 number.is_none(),
                 "{}: {path}/number",
                 self.label
             );
+            let own = format!("{path}/number");
             assert!(
-                number.is_none() || !self.is_lost(&format!("{path}/number")),
-                "{}: {path}/number",
+                number.is_none() || !self.is_lost(&own),
+                "{}: {own}",
+                self.label
+            );
+            assert_eq!(
+                self.generated.contains(&own),
+                self.target == Target::Circuit && number.is_none() && net.is_some(),
+                "{}: {own}",
                 self.label
             );
         }
