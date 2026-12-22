@@ -13,6 +13,7 @@ use crate::component;
 use crate::drill::{self, DrillFile, PlatingSource};
 use crate::job::{self, Job};
 use crate::layer::{self, LayerFile, Object, Path, RectangleFlash};
+use crate::net_index;
 use crate::shape::{self, Area, Bounds};
 use crate::SetFile;
 
@@ -843,8 +844,18 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         &mut notes,
     );
 
-    let mut net_checks = 0usize;
-    let mut net_limit = false;
+    let net_index = net_index::NetIndex::new(
+        by_role
+            .values()
+            .filter(|(role, _, _)| matches!(role, Role::Copper { .. }))
+            .flat_map(|(_, _, file)| {
+                file.objects
+                    .iter()
+                    .filter(|o| o.dark && o.path.is_none())
+                    .flat_map(|o| o.areas.iter().map(move |a| (a, o.net.as_ref())))
+            }),
+    );
+    let mut net_checks_left = MAX_OVERLAP_CHECKS;
     for item in &mut board.copper {
         let (at, net) = match item {
             CopperItem::Via { at, net, .. } => (at, net),
@@ -860,43 +871,15 @@ pub(crate) fn read_set(entry: &str, files: &[SetFile]) -> Result<ReadOutcome, Re
         if net.is_some() {
             continue;
         }
-        let mut found = None;
-        let mut ambiguous = false;
-        for (role, _, file) in by_role.values() {
-            if !matches!(role, Role::Copper { .. }) {
-                continue;
-            }
-            for object in file.objects.iter().filter(|o| o.dark && o.path.is_none()) {
-                net_checks = net_checks.saturating_add(1);
-                if net_checks > MAX_OVERLAP_CHECKS {
-                    net_limit = true;
-                    ambiguous = true;
-                    break;
-                }
-                if object
-                    .areas
-                    .iter()
-                    .any(|a| shape::FlattenedArea::new(&Area::solid(a.outer.clone())).touches(*at))
-                {
-                    match (found, object.net.as_deref()) {
-                        (None, Some(n)) => found = Some(n),
-                        (Some(a), Some(b)) if a == b => (),
-                        _ => ambiguous = true,
-                    }
-                }
-            }
-            if net_limit {
-                break;
-            }
+        let hit = net_index.at(*at, &mut net_checks_left);
+        if !hit.ambiguous {
+            *net = hit.net.map(str::to_string);
         }
-        if !ambiguous {
-            *net = found.map(str::to_string);
-        }
-        if net_limit {
+        if net_checks_left == 0 {
             break;
         }
     }
-    if net_limit {
+    if net_checks_left == 0 {
         notes.add(Severity::Dropped, "drill net matching exceeded its comparison limit; remaining drill net names left unspecified".into());
     }
 
