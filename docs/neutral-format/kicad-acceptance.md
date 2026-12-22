@@ -43,6 +43,7 @@ assembly variants. For each board the example writes `NAME.kicad_pcb`, `NAME.cir
 | refill | The saved copy, whose zones KiCad filled again | For each net on each layer, the area of the union of the saved fills within 0.1 percent, and the same number of separate pieces |
 | texts | The saved copy | [Every text of the board](#texts-and-drawings), with or without a part: string, layer, position, turn, height, alignment, and part |
 | drawings | The saved copy | [Every drawing of the board](#texts-and-drawings) on silkscreen and solder mask, with or without a part |
+| connections | KiCad's Python module, on the written file and on the saved copy | [The connections each net still needs](#connections) |
 | notes | Nothing | Number of notes from reading and from writing |
 
 The saved copy holds what KiCad read, so we open each board once for `loads` and for the seven columns
@@ -72,6 +73,26 @@ same statement, so the cell is `noted`, not `right`.
 
 The check fails only when KiCad cannot load a board (exit code 1) or when the check itself breaks
 (exit code 2), for example on a line it does not know. Wrong cells are results.
+
+## Connections
+
+A board can hold all its copper and still not be joined in KiCad. So we count, for each net, the
+connections that are still open: the groups of copper that touch, less one.
+
+For the source we work this out from the neutral document alone. The copper is its tracks, pads,
+vias, copper regions, and current zone fills. Two pieces on one layer touch when they are at most
+0.001 mm apart or one lies inside the other. A plated hole joins the copper of its pad or via on all
+layers of its span, and copper that reaches the hole there. An unplated hole joins nothing. A square
+hole counts as the circle inside it. An arc becomes chords at most 0.0002 mm from it.
+
+For KiCad we load the file with its Python module and collect the items that it says are connected.
+We do not read this from the report of `pcb drc`, which stops at 499 open connections. The total
+must be the count that KiCad's connectivity gives itself. We count the file as written, and the copy
+that KiCad saved after it filled its zones again.
+
+A net with more or fewer open connections than in the source is `wrong`, and no loss note explains
+that. A net that is open in the source stays open. KiCad is stricter than 0.001 mm: it joins copper
+only where the pieces [meet or overlap](kicad-writer.md#copper-that-kicad-joins).
 
 ## Tracks and vias
 
