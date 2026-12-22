@@ -17,6 +17,8 @@ Tracks: 3; length per layer: Bottom 12, Top 18.283185; width classes: 0.25, 0.4
 Vias: 1
   SIG at (24, 12) drill 0.3 diameter 0.6 through
 Holes: unplated 1 [2.0]; plated pad drills 2 [0.9, 0.9]
+  In Fusion's STEP export both plated drills measure 0.02285625 (cylinder radius 0.0011428125 cm):
+  the saved library holds the scripted sizes times 0.0254.
 Polygons: none
 Texts: 0
 

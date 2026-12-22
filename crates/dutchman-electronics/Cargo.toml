@@ -81,6 +81,7 @@ dutchman-board-format-neutral = { path = "../../board-format/crates/dutchman-boa
 dutchman-board-format-tscircuit = { path = "../../board-format/crates/dutchman-board-format-tscircuit" }
 dutchman-board-format-kicad = { path = "../../board-format/crates/dutchman-board-format-kicad" }
 board-model = { path = "../board-model", features = ["serde"] }
+board-neutral = { path = "../board-neutral" }
 # Freeze package bytes across stack changes; SHA-256, MIT or Apache-2.0.
 sha2 = "0.10"
 

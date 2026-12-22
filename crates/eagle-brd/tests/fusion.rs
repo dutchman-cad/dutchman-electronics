@@ -20,6 +20,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const TOL: f64 = 0.001;
+/// The saved plated drills are about 0.023 mm, so 0.001 mm would hide an error of 4%.
+const SMALL_DRILL_TOL: f64 = 0.00001;
 const DECLARATION: &str = "Original test board made for Dutchman Electronics. \
 Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/";
 
@@ -49,6 +51,7 @@ const MUST_PASS: &[&str] = &[
     "pad sizes and shapes",
     "pad sides",
     "unplated holes",
+    "plated pad drills",
     "polygons",
     "pour net names",
     "polygon boundary export",
@@ -764,7 +767,9 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
         s.add("via diameter", ring);
     }
 
-    // Holes: unplated board holes and plated pad drills, as sorted diameter lists.
+    // Holes: unplated board holes and plated pad drills, as sorted diameter lists. The plated
+    // drills are compared with Fusion's own STEP export: the saved library holds every scripted
+    // length times 0.0254, so the scripted drill is in neither file.
     let mut unplated = Vec::new();
     let mut plated = Vec::new();
     for c in &board.copper {
@@ -782,11 +787,23 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
             }
         }
     }
-    for (key, got, feature) in [
-        ("unplated", &mut unplated, "unplated holes"),
-        ("plated_pad_drills", &mut plated, "plated pad drills"),
+    for (key, values, tolerance, got, feature) in [
+        (
+            "unplated",
+            "diameters",
+            TOL,
+            &mut unplated,
+            "unplated holes",
+        ),
+        (
+            "plated_pad_drills",
+            "diameters_in_fusion_step",
+            SMALL_DRILL_TOL,
+            &mut plated,
+            "plated pad drills",
+        ),
     ] {
-        let mut want: Vec<f64> = list(e, &["holes", key, "diameters"])
+        let mut want: Vec<f64> = list(e, &["holes", key, values])
             .iter()
             .map(|d| d.as_f64().unwrap_or(f64::NAN))
             .collect();
@@ -795,7 +812,7 @@ fn measure(r: &ReadOutcome, e: &Value, brd: &str) -> Scores {
         let ok = want
             .iter()
             .enumerate()
-            .filter(|(i, w)| got.get(*i).is_some_and(|g| close(*g, **w)))
+            .filter(|(i, w)| got.get(*i).is_some_and(|g| (g - **w).abs() <= tolerance))
             .count();
         let ok = if got.len() == want.len() { ok } else { 0 };
         s.add_many(feature, ok, want.len());
@@ -941,6 +958,7 @@ fn numeric_coverage(value: &Value, path: &str, gaps: &mut Vec<String>) {
 /vias/list/*/span_ordinal/* /vias/list/*/span_eagle_layers/*
 /holes/unplated/count /holes/unplated/diameters/*
 /holes/plated_pad_drills/count /holes/plated_pad_drills/diameters/*
+/holes/plated_pad_drills/diameters_in_fusion_step/*
 /texts/*/x /texts/*/y /texts/*/rot
 /rules/mlMinStopFrame /rules/mlMaxStopFrame
 /polygons/list/*/outline/*/* /polygons/list/*/width /polygons/list/*/isolate
@@ -1064,7 +1082,6 @@ fn fusion_boards_against_expected_json() {
                 match *feature {
                     "stack thickness" => Some((0, 1)),
                     "copper thickness" => Some((3, 4)),
-                    "plated pad drills" => Some((0, 2)),
                     _ => None,
                 }
             } else if name == "f13-via-rings" {
@@ -1150,6 +1167,50 @@ fn circular_cutouts_on_the_dimension_layer() {
         assert!(r.board.outline.cutouts.is_empty(), "{bad}");
         assert!(!r.notes.is_empty(), "{bad}");
     }
+}
+
+/// The recorded drill is a measurement of Fusion's STEP export, and it is the scripted drill
+/// times 0.0254. A corrected export would change both and fail here.
+#[test]
+fn plated_drill_records_match_the_fusion_step_exports() {
+    let mut drills = 0;
+    for d in designs() {
+        let name = d.file_name().unwrap().to_str().unwrap().to_string();
+        let expected: Value =
+            serde_json::from_slice(&std::fs::read(d.join("expected.json")).unwrap()).unwrap();
+        let scripted = list(&expected, &["holes", "plated_pad_drills", "diameters"]);
+        let measured = list(
+            &expected,
+            &["holes", "plated_pad_drills", "diameters_in_fusion_step"],
+        );
+        assert_eq!(scripted.len(), measured.len(), "{name}");
+        if measured.is_empty() {
+            continue;
+        }
+        // Lengths in these STEP files are centimeters.
+        let step = std::fs::read_to_string(d.join(format!("{name}.step"))).unwrap();
+        let cylinders: Vec<f64> = step
+            .lines()
+            .filter(|l| l.contains("CYLINDRICAL_SURFACE("))
+            .filter_map(|l| {
+                let radius = l.rsplit(',').next()?.trim_end_matches(");");
+                Some(radius.parse::<f64>().ok()? * 20.0)
+            })
+            .collect();
+        for (scripted, measured) in scripted.iter().zip(measured) {
+            let (scripted, measured) = (scripted.as_f64().unwrap(), measured.as_f64().unwrap());
+            assert!(
+                cylinders.iter().any(|d| same(*d, measured)),
+                "{name}: no {measured} mm cylinder in the STEP export"
+            );
+            assert!(
+                (scripted * 0.0254 - measured).abs() <= SMALL_DRILL_TOL,
+                "{name}"
+            );
+            drills += 1;
+        }
+    }
+    assert_eq!(drills, 16);
 }
 
 #[test]

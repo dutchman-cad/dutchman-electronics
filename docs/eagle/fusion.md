@@ -44,7 +44,7 @@ the measurement assertions. The assertions define the expected reader output.
 | Pad sizes, shapes, and drills as saved | 99 of 99 |
 | Pad sides (SMD, top, or bottom) | 83 of 83 |
 | Unplated board holes | 8 of 8 |
-| Plated pad drills against expected.json | 0 of 16 |
+| Plated pad drills against Fusion's STEP exports | 16 of 16 |
 | Saved polygon boundary plus half-width against scripted outer edge (XML evidence) | 6 of 6 |
 | Polygon pours drawn as copper | 6 of 6 |
 | f12 mask expansion (minimum and maximum) | 2 of 2 |
@@ -62,11 +62,11 @@ pour clearance policy.
 
 | New board | Measured | Matched against the saved XML | Known gaps |
 |---|---|---|---|
-| f08-4layer | Outline, stack, parts, pads, nets, tracks, via, holes, and pour count | Four copper layers, three foils, three dielectric gaps, outline, parts, saved pads, tracks, via span, hole counts, and saved pour boundary | One foil thickness, total thickness, and expected pad drills |
-| f09-blind-buried | Same, plus blind span | Blind span 1–2; no buried via exists in the file or expected.json | One foil thickness, total thickness, and expected pad drills |
+| f08-4layer | Outline, stack, parts, pads, nets, tracks, via, holes, and pour count | Four copper layers, three foils, three dielectric gaps, outline, parts, saved pads, tracks, via span, hole counts, and saved pour boundary | One foil thickness and total thickness |
+| f09-blind-buried | Same, plus blind span | Blind span 1–2; no buried via exists in the file or expected.json | One foil thickness and total thickness |
 | f10-custom-part | Same, plus U1 and its three pads | FIXT3 placement, value, package, and saved pads | Same gaps as f09; no 3D link in XML |
 | f11-schematic | Same board measurements | Same as f10 | Same gaps as f10; sheet count, sheet split, bus count, and stub nets live in separate .sch |
-| f12-design-rules | Same, plus mask clamp and rule omission notes | Both mask bounds 0.1 mm; through-via diameter 0.6 mm | Same stack, pad, and schematic gaps; blind-via diameter and general design rules |
+| f12-design-rules | Same, plus mask clamp and rule omission notes | Both mask bounds 0.1 mm; through-via diameter 0.6 mm | Same stack and schematic gaps; blind-via diameter and general design rules |
 
 Additional gaps exposed by these boards:
 
@@ -105,19 +105,24 @@ The gaps:
   One f13 via is saved with a 0.254 mm ring on a 0.508 mm hole. The hole removes
   that ring, so we draw the hole without one and say so in a note. Our model has
   one diameter per via, so a different ring on the inner layers is a note too.
-- **Plated pad drills** (0 of 16) is not a reader gap. The expected 0.9 mm drill
-  is not what the file holds: `f04-tht.brd` saves the package TH2 as
+- **Plated pad drills** (16 of 16) are read as saved, and the saved size is not
+  the scripted one. The scripts ask for a 0.9 mm drill, but `f04-tht.brd` saves
+  the package TH2 as
   `<pad name="1" x="0" y="0" drill="0.022859375" diameter="0.040640625"/>`.
   Every length in the saved library is 0.0254 times the number in
   `lib/fixtures.scr` (the SMD `0.8 x 0.95` of R0603 is `dx="0.02031875"
   dy="0.02413125"`; the wire width `0.12` is `0.003046875`; pad 2 sits at
   `x="0.12903125"`, which is 5.08 x 0.0254), as if the script's millimeter
-  numbers had been read as mils. Fusion's own 3D export agrees with the file,
-  not with expected.json: in `f04-tht.step` (centimeters) the TH2 hole
-  cylinders have radius 0.00114281, a drill of 0.0229 mm, and the long pad's
-  copper spans 8.06807 to 8.18999 mm in x. We read the file as saved, so the
-  pad sizes and drills match the `.brd` (the "pad sizes" row), and the expected
-  0.9 is left as the design table gives it.
+  numbers had been read as mils. Fusion's own 3D export agrees with the file: in
+  all eight boards with TH2 the STEP hole cylinders have radius 0.0011428125 cm,
+  a drill of 0.02285625 mm, and in `f04-tht.step` the long pad's copper spans
+  8.06807 to 8.18999 mm in x. Our earlier 0 of 16 compared the reader with the
+  scripted 0.9 mm, which is in neither file. Each `expected.json` now also
+  records the STEP measurement as `diameters_in_fusion_step`, and the test
+  compares the reader with it within 0.00001 mm, because 0.001 mm would be 4% of
+  such a small drill. The scripted 0.9 stays as the design table gives it. The
+  reader does not scale anything: a board with library parts of the right size
+  reads at that size.
 - **Polygon pours** are computed top-layer regions carrying GND. We expand
   the boundary by half its width and subtract other-net copper clearances.
   The saved XML boundary still receives its independent outer-edge check.
@@ -202,6 +207,61 @@ and the copper and mask layers as separate parts, and, once parts are placed,
 one product per package (R0603, TH2) under Packages. Lengths are in
 centimeters. The `.brd` itself has no link to it. We do not read these STEP files with `eagle-brd`; they are kept as
 the reference for later comparison with our 3D output.
+
+## Through the neutral format to KiCad and Circuit JSON
+
+`crates/dutchman-electronics/tests/fusion_neutral_round_trip.rs` converts all
+twelve boards with `board_neutral::convert`, writes each with the
+[KiCad writer](../neutral-format/kicad-writer.md) and the
+[Circuit JSON writer](../neutral-format/tscircuit-writer.md), and reads the files
+back with our own readers. It compares positions and sizes with `expected.json`
+within 0.001 mm, and pads and their drills with the scripted sizes times 0.0254
+within 0.00001 mm. "Noted" means left out, with an encode note at that object's
+path. We have not opened these files in KiCad or in tscircuit's own tools.
+
+| Content | KiCad: read back | KiCad: noted | Circuit JSON: read back | Circuit JSON: noted |
+|---|---|---|---|---|
+| Outline with its arc and cut-out | 12 | 0 | 0 | 12 |
+| Thickness | 12 | 0 | 0 | 0 (see below) |
+| Placements (position, rotation, and side) | 48 | 0 | 48 | 0 |
+| Part values | 48 | 0 | 0 | 48 |
+| Package names | 0 | 48 | 0 | 48 |
+| Pads | 65 | 34 | 63 | 36 |
+| Plated pad drills | 10 | 6 | 8 | 8 |
+| Unplated board holes | 5 | 3 | 0 | 8 |
+| Tracks with their widths and net | 30 | 0 | 30 | 0 |
+| Vias | 0 | 20 | 0 | 20 |
+| Pours | 0 | 6 | 6 | 0 |
+| Net names on copper | 10 | 11 | 10 | 11 |
+
+- **No Fusion test board reaches Circuit JSON as a readable file yet.** Every
+  one has a rounded corner, and the writer writes only straight outlines. It
+  leaves out the whole `pcb_board` element, with a note at the boundary, and our
+  reader refuses a file without one. The test checks that refusal, then adds a
+  plain board element of its own to measure the other rows.
+- **The thickness is lost without a note in Circuit JSON.** It belongs to the
+  omitted `pcb_board` element, and the note names only the boundary. The test
+  records this gap in the writer.
+- **Vias.** The converter gives every via an unknown type, because the reader
+  model has none, and both writers require a known type. A through via's span
+  also ends on the last copper entry in the layer list, which can be an unstacked
+  layer or the reader's "all copper layers" entry, so the type alone is not enough.
+- **Pads.** The pads of the bottom-side parts R4 and R5 have a half-turn of their
+  own in the neutral document, and both writers leave out turned pads. Circuit
+  JSON also leaves out the long pad of J1, an oval with a round hole.
+- **Drills on two-layer boards.** f04, f05, and f06 declare the inner layers
+  Route2 and Route15 but do not stack them. The neutral document lists both as
+  copper, and the KiCad writer keeps a drilled pad only when it has copper on
+  every copper layer, so it leaves out both pads of J1 and the 2 mm hole on each
+  of the three boards. The five four-layer boards keep theirs.
+- **Unplated holes.** Circuit JSON leaves them out because the converter carries
+  a board hole as a pad, not as a stand-alone drill.
+- **Nets.** SIG comes back on the tracks. B1 and f13's SIG are only on vias. GND
+  is only on the pour, which Circuit JSON writes without its net.
+- **Thickness of the four-layer boards** is compared with the 1.5225 mm the files
+  hold, not the designed 1.505 mm (see the stack mismatch above).
+- Curved tracks come back from Circuit JSON as chords within 0.0001 mm, with a
+  `geometry.approximated` note.
 
 ## Still not read
 
