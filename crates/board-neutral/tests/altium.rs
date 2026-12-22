@@ -93,8 +93,14 @@ fn visit(dir: &Path) {
                     ))
                     .count()
             );
-            assert_eq!(out.texts.len(), source.board.texts.len());
-            for (i, text) in source.board.texts.iter().enumerate() {
+            // Text on copper has rules of its own: see `copper_text.rs`.
+            let on_copper = |t: &board_model::Text| {
+                source.board.layers[t.layer].kind == board_model::LayerKind::Copper
+            };
+            let texts = source.board.texts.iter().enumerate();
+            let kept: Vec<_> = texts.filter(|(_, t)| !on_copper(t)).collect();
+            assert_eq!(out.texts.len(), kept.len());
+            for (i, text) in kept {
                 let converted = &out.texts[&format!("text-{i}")];
                 assert_eq!(converted.text, text.content);
                 near(converted.position.x, text.at.x);

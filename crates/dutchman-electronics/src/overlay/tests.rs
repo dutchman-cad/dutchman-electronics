@@ -4630,7 +4630,7 @@ fn kicad_embedded_font_preserves_the_pen_bearing_and_baseline() {
     let read = kicad_pcb::KiCad.read(input).unwrap();
     let regular = &read.board.texts[0];
     let font = read.fonts.iter().find(|f| f.serves(&regular.font)).unwrap();
-    let outlined = super::text::outline(regular, &font.data, 100_000)
+    let outlined = board_text::outline(regular, &font.data, 100_000)
         .unwrap_or_else(|_| panic!("embedded font failed"))
         .unwrap();
     // The straight stem of Regular's R starts at x=110.195394 and its

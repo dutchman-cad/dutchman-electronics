@@ -1,4 +1,4 @@
-//! A TrueType font file into the text outline code (`overlay/text.rs`): a real test board whose
+//! A TrueType font file into the text outline code (`crates/board-text`): a real test board whose
 //! texts are drawn in an embedded font, with the font's bytes replaced by the fuzz input.
 #![no_main]
 

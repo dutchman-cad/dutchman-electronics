@@ -116,6 +116,8 @@ records known coordinates in the examples README and exercises reader recovery.
 The existing reader renders silk text as strokes and does not recover editable
 text or copper text. We check text anchor coordinates directly in the encoded
 elements; reader comparisons check silk geometry and named copper membership.
+Our board adapter sends most text on copper as copper regions, not as text: see
+[Text on copper](adapters.md#text-on-copper).
 
 ## Paths and counts
 

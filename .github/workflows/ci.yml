@@ -70,7 +70,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$EVENT" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
-            board-format crates/board-neutral crates/board-model crates/altium-pcbdoc \
+            board-format crates/board-neutral crates/board-text crates/board-model crates/altium-pcbdoc \
             scripts/kicad_acceptance.py scripts/tests/test_kicad_acceptance.py \
             scripts/circuit-json-check .github/workflows/ci.yml; then
             echo "run=false" >> "$GITHUB_OUTPUT"
