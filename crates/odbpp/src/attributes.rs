@@ -2,6 +2,15 @@
 //! Names and lists come only from our paired CC0 exports.
 use super::*;
 
+/// The most attributes of one file that get a note each; one more note counts the others.
+const SHOWN_NAMES: usize = 64;
+/// The most characters of an attribute's or a layer's name in a note.
+const SHOWN_CHARS: usize = 200;
+
+fn shown(name: &str) -> String {
+    name.chars().take(SHOWN_CHARS).collect()
+}
+
 pub(super) fn read(job: &Job, tree: &dyn Tree, step: &str) -> Result<Vec<Note>, ReadError> {
     let mut notes = Vec::new();
     for layer in &job.matrix.layers {
@@ -14,7 +23,7 @@ pub(super) fn read(job: &Job, tree: &dyn Tree, step: &str) -> Result<Vec<Note>, 
             };
             let lines = text_lines(&bytes, MAX_FEATURE_BYTES, "feature attributes")?;
             let mut names = BTreeMap::new();
-            let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+            let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
             for line in &lines {
                 if let Some(table) = line.strip_prefix('@') {
                     let mut words = table.split_whitespace();
@@ -45,17 +54,32 @@ pub(super) fn read(job: &Job, tree: &dyn Tree, step: &str) -> Result<Vec<Note>, 
                         && ((matches!(name, ".pad_usage" | ".smd") && record.starts_with("P "))
                             || (name == ".string" && layer.kind == "SILK_SCREEN"));
                     if !consumed {
-                        let count = counts.entry(name.to_string()).or_default();
+                        let count = counts.entry(name).or_default();
                         *count = count.saturating_add(1);
                     }
                 }
             }
-            for (name, count) in counts {
+            let layer_name = shown(&layer.name);
+            let (mut others, mut other_count) = (0usize, 0usize);
+            for (i, (name, count)) in counts.into_iter().enumerate() {
+                if i >= SHOWN_NAMES {
+                    others = others.saturating_add(1);
+                    other_count = other_count.saturating_add(count);
+                    continue;
+                }
                 notes.push(Note {
                     severity: Severity::Dropped,
                     message: format!(
-                        "ODB++: {count} occurrence(s) of feature attribute {name} on {} ({file}) are not read",
-                        layer.name
+                        "ODB++: {count} occurrence(s) of feature attribute {} on {layer_name} ({file}) are not read",
+                        shown(name)
+                    ),
+                });
+            }
+            if others > 0 {
+                notes.push(Note {
+                    severity: Severity::Dropped,
+                    message: format!(
+                        "ODB++: {other_count} occurrence(s) of {others} other feature attribute(s) on {layer_name} ({file}) are not read"
                     ),
                 });
             }

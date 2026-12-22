@@ -2,6 +2,10 @@
 use super::*;
 use board_model::{CopperItem, Point};
 
+/// The most vias looked at while the protection records look for theirs. A real record has one via;
+/// only many vias and many records at one position come near this.
+const MAX_VIA_TESTS: usize = 20_000_000;
+
 fn note(severity: Severity, message: impl Into<String>) -> Note {
     Note {
         severity,
@@ -33,6 +37,10 @@ pub(super) fn read(
             grid.entry(cell(*at)).or_default().push(id);
         }
     }
+    let mut tests = Budget::new(
+        MAX_VIA_TESTS,
+        "too many vias and via protection records at one position",
+    );
     let signals = job.signals();
     for layer in job.matrix.layers.iter().filter(|l| recognized(l)) {
         let Some(path) = layer_path(step, &layer.name, "features") else {
@@ -68,6 +76,7 @@ pub(super) fn read(
                     let Some(ids) = grid.get(&(x.saturating_add(dx), y.saturating_add(dy))) else {
                         continue;
                     };
+                    tests.spend(ids.len())?;
                     for id in ids {
                         let Some(CopperItem::Via {
                             at: center,

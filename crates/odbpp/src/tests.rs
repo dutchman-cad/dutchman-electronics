@@ -92,6 +92,11 @@ fn matrix_refuses_bad_structure() {
         format!("{step}{}{}", layer("1", "A"), layer("2", "A")),
         "twice",
     );
+    // Folder names ignore case, so these two layers would read one folder's files twice.
+    check(
+        format!("{step}{}{}", layer("1", "F.CU"), layer("2", "f.cu")),
+        "folder of another layer",
+    );
     check("STEP {\nNAME=PCB\n}\n".into(), "COL");
     check("STEP {\nCOL=1\nCOL=2\nNAME=P\n}\n".into(), "twice");
     let keys: String = (0..65).map(|i| format!("K{i}=1\n")).collect();
@@ -838,4 +843,149 @@ fn root_search_bounds_duplicate_paths_and_path_bytes() {
     let long = "x".repeat(MAX_LINE_BYTES + 1);
     assert!(find_root([long.as_str()]).is_err());
     assert!(find_root(std::iter::repeat("a")).is_err());
+}
+
+// ---- Small inputs whose records multiply each other ------------------------------------------
+
+/// One more matrix layer of a type and a name, with further lines of its block.
+fn with_layer(row: usize, kind: &str, name: &str, more: &str) -> String {
+    format!("LAYER {{\nROW={row}\nCONTEXT=BOARD\nTYPE={kind}\nNAME={name}\nPOLARITY=POSITIVE\n{more}}}\n")
+}
+
+/// A job with one tool of 0.4 mm and `hits` via hits, all at (5, 5).
+fn drilled_job(hits: usize) -> (Job, MemTree) {
+    let drills = with_layer(7, "DRILL", "DRILLS", "START_NAME=F.CU\nEND_NAME=B.CU\n");
+    let plugs = with_layer(8, "DOCUMENT", "PLUGGING_FRONT", "");
+    let matrix = format!("{STACK_MATRIX}{drills}{plugs}");
+    let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
+    t.0.insert(
+        "steps/pcb/layers/drills/tools".into(),
+        b"UNITS=MM\nTOOLS {\nTYPE=VIA\nFINISH_SIZE=0.4\nDRILL_SIZE=0.4\n}\n".to_vec(),
+    );
+    let records = "P 5 5 0 P 0 8 0.0\n".repeat(hits);
+    t.0.insert(
+        "steps/pcb/layers/drills/features".into(),
+        format!("UNITS=MM\n$0 r400.0\n{records}").into_bytes(),
+    );
+    (job, t)
+}
+
+#[test]
+fn many_pads_and_hits_at_one_position_are_refused() {
+    let pads = |n: usize| format!("{SYMBOLS}{}", "P 5 5 0 P 0 8 0.0 ;0=1\n".repeat(n)).into_bytes();
+    let path = "steps/pcb/layers/f.cu/features";
+    // 4,500 x 4,500 is just over the limit of 20,000,000 tests.
+    let (job, mut t) = drilled_job(4500);
+    t.0.insert(path.into(), pads(4500));
+    let why = read_err(&job, &t);
+    assert!(why.contains("pads and hits at one position"), "{why}");
+    // Many pads under a few hits are read.
+    let (job, mut t) = drilled_job(3);
+    t.0.insert(path.into(), pads(4500));
+    assert_eq!(job.read(&t).expect("reads").board.copper.len(), 3);
+}
+
+#[test]
+fn many_vias_and_protection_records_at_one_position_are_refused() {
+    let plugs = |n: usize| format!("{SYMBOLS}{}", "P 5 5 0 P 0 8 0.0\n".repeat(n)).into_bytes();
+    let path = "steps/pcb/layers/plugging_front/features";
+    let (job, mut t) = drilled_job(4500);
+    t.0.insert(path.into(), plugs(4500));
+    let why = read_err(&job, &t);
+    assert!(
+        why.contains("via protection records at one position"),
+        "{why}"
+    );
+    let (job, mut t) = drilled_job(3);
+    t.0.insert(path.into(), plugs(4500));
+    let board = job.read(&t).expect("reads").board;
+    assert_eq!(board.copper.len(), 3);
+    assert!(board.copper.iter().all(|c| matches!(c,
+        CopperItem::Via { protection, .. } if protection.plugged == [Some(true), None])));
+}
+
+#[test]
+fn attributes_past_the_first_64_of_a_file_share_one_note() {
+    let long = format!(".A{}", "x".repeat(4000));
+    let mut text = format!("UNITS=MM\n$0 r500.0\n@0 {long}\nL 0 0 1 1 0 P 0 ;0\n");
+    for i in 1..70 {
+        text.push_str(&format!("@{i} .name_{i}\nL 0 0 1 1 0 P 0 ;{i}\n"));
+    }
+    let (job, t) = copper_job(&text);
+    let notes = notes_of(&job, &t);
+    let of = |what: &str| notes.iter().filter(|n| n.contains(what)).count();
+    assert_eq!(of("1 occurrence(s) of feature attribute "), 64);
+    assert_eq!(
+        of("6 occurrence(s) of 6 other feature attribute(s) on F.CU (features) are not read"),
+        1
+    );
+    // A long name is cut short in its note.
+    assert_eq!(of(".Axxx"), 1);
+    assert!(notes.iter().all(|n| n.len() < 400));
+}
+
+/// A job with the part `name` on the top, and silkscreen above and below the copper.
+fn part_job(name: &str) -> (Job, MemTree) {
+    let parts = with_layer(7, "COMPONENT", "COMP_+_TOP", "");
+    let matrix = format!("{STACK_MATRIX}{parts}").replace("SOLDER_MASK", "SILK_SCREEN");
+    let (job, mut t) = tree(&matrix, SQUARE, Some(SQUARE_EDGES));
+    t.0.insert(
+        "steps/pcb/layers/comp_+_top/components".into(),
+        format!("UNITS=MM\nCMP 0 1 2 0 N {name} PKG\nTOP 0 0 0 0 N 0 0 1\n").into_bytes(),
+    );
+    (job, t)
+}
+
+fn silk_text(name: &str, strokes: usize) -> Vec<u8> {
+    let records = "L 0 0 1 1 0 P 0 ;0=0\n".repeat(strokes);
+    format!("UNITS=MM\n$0 r150.0\n@0 .string\n&0 {name}\n{records}").into_bytes()
+}
+
+#[test]
+fn a_text_belongs_to_the_part_it_names_on_its_own_side() {
+    let (job, mut t) = part_job("R1");
+    let (top, bottom) = (
+        "steps/pcb/layers/f.mask/features",
+        "steps/pcb/layers/b.mask/features",
+    );
+    let owners = |t: &MemTree| -> Vec<Option<String>> {
+        let board = job.read(t).expect("reads").board;
+        board
+            .graphics
+            .iter()
+            .filter_map(|g| match g {
+                board_model::Graphic::Line { owner, .. } => Some(owner.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    t.0.insert(top.into(), silk_text("R1", 2));
+    t.0.insert(bottom.into(), silk_text("R1", 1));
+    let part = Some("R1".to_string());
+    assert_eq!(owners(&t), [part.clone(), part, None]);
+    t.0.insert(top.into(), silk_text("R2", 1));
+    assert_eq!(owners(&t), [None, None]);
+}
+
+#[test]
+fn a_long_part_name_is_not_copied_without_limit() {
+    // 17,000 copies of 4,000 bytes are over the limit of 64 MiB.
+    let name = "R".repeat(4000);
+    let (job, mut t) = part_job(&name);
+    assert!(job.read(&t).is_ok());
+    t.0.insert(
+        "steps/pcb/layers/f.mask/features".into(),
+        silk_text(&name, 17_000),
+    );
+    let why = read_err(&job, &t);
+    assert!(why.contains("silkscreen repeats too many bytes"), "{why}");
+
+    let features: String = (0..17_000).map(|i| format!("FID C 0 {i}\n")).collect();
+    let (job, mut t) = part_job(&name);
+    t.0.insert(
+        "steps/pcb/eda/data".into(),
+        format!("LYR f.cu\nNET A\nSNT TOP T 0 0\n{features}").into_bytes(),
+    );
+    let why = read_err(&job, &t);
+    assert!(why.contains("pins repeat too many bytes"), "{why}");
 }

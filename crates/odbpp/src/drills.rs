@@ -9,6 +9,9 @@ use board_model::{CopperItem, Hole, LayerKind, PadShape, Point};
 
 /// Positions this close, in mm, are the same position.
 const TOLERANCE: f64 = 0.001;
+/// The most pads looked at while the hits look for theirs. A real hit has about one pad on each
+/// copper layer; only many pads and many hits at one position come near this.
+const MAX_PAD_TESTS: usize = 20_000_000;
 
 /// Points bucketed by cell, to find the ones within [`TOLERANCE`] of another without comparing
 /// every pair.
@@ -30,8 +33,9 @@ impl Grid {
         self.cells.entry(Self::cell(p)).or_default().push(id);
     }
 
-    /// The ids stored near `p`, in the order of their addition within each cell.
-    fn near(&self, p: Point) -> Vec<usize> {
+    /// The ids stored near `p`, in the order of their addition within each cell. Each id
+    /// spends one of `tests`.
+    fn near(&self, p: Point, tests: &mut Budget) -> Result<Vec<usize>, ReadError> {
         let (cx, cy) = Self::cell(p);
         let mut out = Vec::new();
         for dx in [-1i64, 0, 1] {
@@ -40,12 +44,13 @@ impl Grid {
                     .cells
                     .get(&(cx.saturating_add(dx), cy.saturating_add(dy)))
                 {
+                    tests.spend(ids.len())?;
                     out.extend(ids.iter().copied());
                 }
             }
         }
         out.sort_unstable();
-        out
+        Ok(out)
     }
 }
 
@@ -301,6 +306,11 @@ pub(super) fn read(
         }
     }
     // Vias: the ring comes from the round via pads at the hit.
+    let mut tests = Budget::new(
+        MAX_PAD_TESTS,
+        "drills: too many pads and hits at one position",
+    );
+    let mut names = Budget::new(MAX_NET_NAME_BYTES, "drills: the net names are too long");
     let mut pads = Grid::default();
     for (id, (_, at, _, _)) in vias.round.iter().enumerate() {
         pads.add(*at, id);
@@ -309,7 +319,7 @@ pub(super) fn read(
     let mut bare_vias = 0usize;
     for hit in via_hits {
         let found: Vec<usize> = pads
-            .near(hit.at)
+            .near(hit.at, &mut tests)?
             .into_iter()
             .filter(|i| {
                 vias.round
@@ -323,6 +333,8 @@ pub(super) fn read(
             .filter_map(|i| vias.round.get(*i))
             .min_by_key(|(layer, _, _, _)| *layer)
             .map(|(_, _, d, net)| (*d, net.clone()));
+        let net = ring.as_ref().and_then(|(_, net)| net.as_ref());
+        names.spend(net.map_or(0, String::len))?;
         for i in found {
             if let Some(u) = used.get_mut(i) {
                 *u = true;
@@ -369,7 +381,7 @@ pub(super) fn read(
     let mut bare_plated = 0usize;
     for hit in hole_hits {
         let mut found = false;
-        for id in grid.near(hit.at) {
+        for id in grid.near(hit.at, &mut tests)? {
             if let Some(CopperItem::Pad {
                 at, hole, plated, ..
             }) = board.copper.get_mut(id)

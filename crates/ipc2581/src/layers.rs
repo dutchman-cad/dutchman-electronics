@@ -9,8 +9,11 @@ pub(super) fn inventory(
     let mut declarations = Vec::new();
     let mut functions = BTreeMap::new();
     let mut stack = BTreeMap::new();
-    let mut counts = BTreeMap::<String, LayerCounts>::new();
-    let mut feature = None;
+    // The counts of each layer, and where a layer's counts are: `feature` is that place, so an
+    // element of the layer neither copies nor looks up its name.
+    let mut counts = Vec::<LayerCounts>::new();
+    let mut places = BTreeMap::<String, usize>::new();
+    let mut feature = None::<usize>;
     let mut via = false;
     let mut user = None;
     let mut shapes = BTreeMap::new();
@@ -55,13 +58,19 @@ pub(super) fn inventory(
                     );
                 }
                 if tag == "LayerFeature" {
-                    feature = Some(get(&a, "layerRef")?.to_string());
+                    let next = counts.len();
+                    let place = *places
+                        .entry(get(&a, "layerRef")?.to_string())
+                        .or_insert(next);
+                    if place == next {
+                        counts.push(LayerCounts::default());
+                    }
+                    feature = Some(place);
                 }
                 if tag == "Set" {
                     via = a.get("padUsage").is_some_and(|v| v == "VIA");
                 }
-                if let Some(name) = &feature {
-                    let c = counts.entry(name.clone()).or_default();
+                if let Some(c) = feature.and_then(|place| counts.get_mut(place)) {
                     // Contour/Polygon and Pad/reference children describe a single object.
                     let nested = path
                         .iter()
@@ -160,7 +169,11 @@ pub(super) fn inventory(
             .and_then(|s| pairs.get(&(function.clone(), s != Side::Top)))
             .cloned();
         let purpose = layer.and_then(|l| l.purpose.clone());
-        let count = counts.get(&name).copied().unwrap_or_default();
+        let count = places
+            .get(&name)
+            .and_then(|place| counts.get(*place))
+            .copied()
+            .unwrap_or_default();
         if let Some(l) = model.get(&name).and_then(|i| out.board.layers.get_mut(*i)) {
             l.counts = Some(count);
             l.pair = pair.as_ref().and_then(|n| model.get(n)).copied();

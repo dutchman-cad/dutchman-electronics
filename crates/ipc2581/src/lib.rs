@@ -10,10 +10,58 @@ use std::collections::BTreeMap;
 const MAX_EXACT_EDGES: usize = 20_000;
 /// Most contour-by-point tests when choosing the outer contour.
 const MAX_OUTLINE_WORK: usize = 50_000_000;
+/// The longest name we accept. Many elements repeat or stand for the name of another, so a long
+/// one would be copied and compared for each of them.
+const MAX_NAME_BYTES: usize = 4096;
+/// The attributes that hold such names.
+const NAMES: [&str; 18] = [
+    "componentRef",
+    "fromLayer",
+    "geometry",
+    "id",
+    "layerFunction",
+    "layerOrGroupRef",
+    "layerRef",
+    "name",
+    "net",
+    "number",
+    "packageRef",
+    "padstackDefRef",
+    "pin",
+    "platingStatus",
+    "polarity",
+    "refDes",
+    "side",
+    "toLayer",
+];
 #[derive(Debug, Default)]
 pub struct Ipc2581;
 fn bad(s: impl ToString) -> ReadError {
     ReadError::Invalid(s.to_string())
+}
+/// A limit on work or on copies, spent while the work is done, so that a small file whose elements
+/// multiply each other is refused early.
+struct Budget {
+    left: usize,
+    /// What to say when nothing is left.
+    over: &'static str,
+}
+impl Budget {
+    fn new(most: usize, over: &'static str) -> Self {
+        Self { left: most, over }
+    }
+    fn spend(&mut self, n: usize) -> Result<(), ReadError> {
+        self.left = self.left.checked_sub(n).ok_or_else(|| bad(self.over))?;
+        Ok(())
+    }
+    /// A copy of a text, spending its bytes.
+    fn copy(&mut self, text: &str) -> Result<String, ReadError> {
+        self.spend(text.len())?;
+        Ok(text.to_string())
+    }
+    fn copy_some(&mut self, text: Option<&String>) -> Result<Option<String>, ReadError> {
+        text.map(|t| self.copy(t)).transpose()
+    }
 }
 type Attrs = BTreeMap<String, String>;
 fn get<'a>(a: &'a Attrs, k: &str) -> Result<&'a str, ReadError> {
@@ -44,8 +92,12 @@ fn attrs(
         if a.len() >= 64 || item.value.len() > 1_048_576 {
             return Err(bad("attribute limit"));
         }
+        let key = std::str::from_utf8(item.key.as_ref()).map_err(bad)?;
+        if item.value.len() > MAX_NAME_BYTES && NAMES.contains(&key) {
+            return Err(bad(format!("{key} is longer than {MAX_NAME_BYTES} bytes")));
+        }
         a.insert(
-            std::str::from_utf8(item.key.as_ref()).map_err(bad)?.into(),
+            key.into(),
             item.decoded_and_normalized_value(XmlVersion::Implicit1_0, decoder)
                 .map_err(bad)?
                 .into_owned(),
@@ -175,6 +227,67 @@ fn winding(c: &mut Contour, positive: bool) {
                 }
             }
         }
+    }
+}
+/// A vertex of an outline contour: the contour's place (0 is the outer one), how often the contour
+/// had been replaced when it was added, and the point.
+type Vertex = (usize, usize, Point);
+/// The vertices of the outline's contours by cell, so that a chain of exact edges finds its contour
+/// without a walk over all of them.
+#[derive(Default)]
+struct Vertices {
+    cells: BTreeMap<(i64, i64), Vec<Vertex>>,
+    replaced: BTreeMap<usize, usize>,
+}
+impl Vertices {
+    /// How far apart, in mm, a chain's start and its profile vertex may lie.
+    const REACH: f64 = 0.01;
+    /// Cells are twice as wide, so what is in reach lies in the same cell or one beside it.
+    fn cell(p: Point) -> (i64, i64) {
+        (
+            (p.x / (2.0 * Self::REACH)).floor() as i64,
+            (p.y / (2.0 * Self::REACH)).floor() as i64,
+        )
+    }
+    fn add(&mut self, contour: usize, c: &Contour) {
+        let version = self.replaced.get(&contour).copied().unwrap_or(0);
+        for s in &c.segments {
+            if let Segment::Line { from, .. } = s {
+                let list = self.cells.entry(Self::cell(*from)).or_default();
+                list.push((contour, version, *from));
+            }
+        }
+    }
+    /// Puts `c` in the place of `contour`, whose earlier vertices no longer count.
+    fn replace(&mut self, contour: usize, c: &Contour) {
+        let version = self.replaced.entry(contour).or_default();
+        *version = version.saturating_add(1);
+        self.add(contour, c);
+    }
+    /// The first contour with a vertex in reach of `p`. Each vertex looked at spends one of `tests`.
+    fn first_near(&self, p: Point, tests: &mut Budget) -> Result<Option<usize>, ReadError> {
+        let (x, y) = Self::cell(p);
+        let mut found: Option<usize> = None;
+        for dx in [-1i64, 0, 1] {
+            for dy in [-1i64, 0, 1] {
+                let Some(list) = self
+                    .cells
+                    .get(&(x.saturating_add(dx), y.saturating_add(dy)))
+                else {
+                    continue;
+                };
+                tests.spend(list.len())?;
+                for (contour, version, from) in list {
+                    if found.is_none_or(|f| *contour < f)
+                        && self.replaced.get(contour).copied().unwrap_or(0) == *version
+                        && (from.x - p.x).hypot(from.y - p.y) < Self::REACH
+                    {
+                        found = Some(*contour);
+                    }
+                }
+            }
+        }
+        Ok(found)
     }
 }
 fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
@@ -623,6 +736,14 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
         .ok_or_else(|| bad("profiles have no containing outer contour"))?;
     out.board.outline.outer = contours.remove(outer);
     out.board.outline.cutouts = contours;
+    let mut tests = Budget::new(MAX_OUTLINE_WORK, "outline work limit");
+    let mut vertices = Vertices::default();
+    if !edges.is_empty() {
+        vertices.add(0, &out.board.outline.outer);
+        for (i, c) in out.board.outline.cutouts.iter().enumerate() {
+            vertices.add(i.saturating_add(1), c);
+        }
+    }
     while !edges.is_empty() {
         let (first, start, s) = edges.remove(0);
         let mut end = start;
@@ -653,16 +774,42 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
             segments.push(s);
         }
         // Match a chain by a shared profile vertex, never by its order in the XML.
-        let twin = std::iter::once(&mut out.board.outline.outer)
-            .chain(out.board.outline.cutouts.iter_mut())
-            .find(|c| c.segments.iter().any(|s| matches!(s, Segment::Line { from, .. } if (from.x-first.x).hypot(from.y-first.y) < 0.01)))
+        let place = vertices
+            .first_near(first, &mut tests)?
             .ok_or_else(|| bad("exact chain has no matching profile"))?;
-        *twin = Contour { segments };
+        let chain = Contour { segments };
+        vertices.replace(place, &chain);
+        let twin = match place.checked_sub(1) {
+            None => Some(&mut out.board.outline.outer),
+            Some(i) => out.board.outline.cutouts.get_mut(i),
+        };
+        *twin.ok_or_else(|| bad("exact chain has no matching profile"))? = chain;
     }
     for (center, radius) in circles {
-        if let Some(c)=out.board.outline.cutouts.iter_mut().find(|c|c.segments.iter().all(|s|matches!(s,Segment::Line{from,..} if ((from.x-center.x).hypot(from.y-center.y)-radius).abs()<0.01))) {
-            c.segments=vec![Segment::Arc{center,radius,start_deg:0.0,end_deg:0.0,clockwise:false}];
-        } else {return Err(bad("circle has no matching profile cutout"));}
+        let mut twin = None;
+        for c in &mut out.board.outline.cutouts {
+            let on_circle = c
+                .segments
+                .iter()
+                .take_while(|s| {
+                    matches!(s, Segment::Line { from, .. }
+                        if ((from.x - center.x).hypot(from.y - center.y) - radius).abs() < 0.01)
+                })
+                .count();
+            tests.spend(on_circle.saturating_add(1))?;
+            if on_circle == c.segments.len() {
+                twin = Some(c);
+                break;
+            }
+        }
+        let twin = twin.ok_or_else(|| bad("circle has no matching profile cutout"))?;
+        twin.segments = vec![Segment::Arc {
+            center,
+            radius,
+            start_deg: 0.0,
+            end_deg: 0.0,
+            clockwise: false,
+        }];
     }
     stack.sort_by_key(|s| s.0);
     let mut positions = BTreeMap::new();
@@ -824,4 +971,49 @@ fn read(bytes: &[u8]) -> Result<ReadOutcome, ReadError> {
     }
     layers::inventory(bytes, &mut out)?;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn triangle(x: f64) -> Contour {
+        let points = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (0.0, 0.0)];
+        polygon(&points.map(|(dx, dy)| Point { x: x + dx, y: dy })).unwrap()
+    }
+
+    #[test]
+    fn a_vertex_finds_the_first_contour_that_still_has_it() {
+        let mut vertices = Vertices::default();
+        for (i, x) in [5.0, 0.0, 0.0].into_iter().enumerate() {
+            vertices.add(i, &triangle(x));
+        }
+        let mut tests = Budget::new(100, "limit");
+        let mut at = |vertices: &Vertices, x: f64| {
+            vertices
+                .first_near(Point { x, y: 0.0 }, &mut tests)
+                .unwrap()
+        };
+        assert_eq!(at(&vertices, 5.0), Some(0));
+        assert_eq!(at(&vertices, 0.009), Some(1));
+        assert_eq!(at(&vertices, 0.011), None);
+        assert_eq!(at(&vertices, 3.0), None);
+        // A replaced contour is found at its new vertices only.
+        vertices.replace(1, &triangle(3.0));
+        assert_eq!(at(&vertices, 0.0), Some(2));
+        assert_eq!(at(&vertices, 3.0), Some(1));
+        // Only the vertices beside the points were looked at: 1 + 2 + 2 + 0 + 2 + 1.
+        assert_eq!(tests.left, 100 - 8);
+    }
+
+    #[test]
+    fn a_crowd_of_vertices_stops_at_the_limit() {
+        let mut vertices = Vertices::default();
+        for i in 0..10 {
+            vertices.add(i, &triangle(0.0));
+        }
+        let mut tests = Budget::new(15, "limit");
+        assert!(vertices.first_near(Point::default(), &mut tests).is_ok());
+        assert!(vertices.first_near(Point::default(), &mut tests).is_err());
+    }
 }
