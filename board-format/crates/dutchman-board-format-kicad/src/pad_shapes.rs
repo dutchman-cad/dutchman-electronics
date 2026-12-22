@@ -14,6 +14,8 @@ use dutchman_board_model::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+mod abutting;
+
 /// Lengths closer than this are equal, millimeters, and angles, degrees.
 const SAME: f64 = 1e-9;
 /// The least room, in millimeters, that the anchor of a custom pad needs inside the copper.
@@ -128,6 +130,7 @@ pub(super) fn write_pads(
         bottom: placement.side == Side::Bottom,
     };
     let mut drawn = String::new();
+    let grown = abutting::growth(board, component, pads, meter)?;
     for (id, pad) in pads {
         let path = format!("{path}/pads/{id}");
         // One footprint may be placed many times, so its shapes are paid for each time.
@@ -161,6 +164,15 @@ pub(super) fn write_pads(
         if pad.drills.is_empty() {
             surface_notes(layers, pad, &parts, notes, &path);
         }
+        let more = grown.get(id.as_str()).copied().unwrap_or(0.0);
+        if more > 0.0 {
+            note(
+                notes,
+                "target.intent_flattened",
+                &format!("{path}/padstack/layers"),
+                "This pad touches a pad of its net by less than KiCad's grid holds, so it is written a few nanometers larger",
+            );
+        }
         for built in &parts {
             let opening = openings(layers, pad, flip, built, notes, &path);
             let unused = if built.bare && built.kind == "thru_hole" {
@@ -184,8 +196,8 @@ pub(super) fn write_pads(
                 quoted(pad.number.as_deref().unwrap_or_default()),
                 built.kind,
                 built.copper.name,
-                num(built.copper.width),
-                num(built.copper.height),
+                num(built.copper.width + more),
+                num(built.copper.height + more),
                 built.layers,
                 opening.layers,
                 built.drill,

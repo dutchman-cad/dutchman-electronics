@@ -1082,6 +1082,103 @@ class OpeningTests(unittest.TestCase):
             check.parse_gerber('M02*')
 
 
+# Stands in for the Python of KiCad: it prints the count after a message of KiCad's own.
+PYTHON = '''#!{python}
+print('a message of KiCad')
+print('OPEN {count}')
+'''
+
+
+class ConnectionTests(unittest.TestCase):
+    """Copper with known gaps, on a board of two copper layers."""
+
+    def pad(self, name, x, y, layer='top', size=1.0):
+        return (name, {'position': {'x': x, 'y': y}, 'padstack': {'layers': {
+            layer: shape('rectangle', width=size, height=size)}}})
+
+    def board(self, pads, **objects):
+        return {'layers': {'top': {'kind': 'copper', 'side': 'top'},
+                           'bottom': {'kind': 'copper', 'side': 'bottom'}},
+                'nets': {'n': {'net_name': 'sig'}},
+                'footprints': {'f': {'pads': dict(pads)}},
+                'components': {'c': {'footprint': 'f', 'designator': 'U1', 'pad_nets': {
+                    name: {'state': 'net', 'id': 'n'} for name, _ in pads},
+                    'placement': {'position': {'x': 0, 'y': 0}, 'side': 'top'}}},
+                **objects}
+
+    def open(self, pads, **objects):
+        return check.source_connections('b', self.board(pads, **objects)).get('sig', 0)
+
+    def route(self, start, end, layer='top'):
+        return {'net': {'state': 'net', 'id': 'n'}, 'layer': layer,
+                'width': {'width': 0.2}, 'path': [{'curve': {
+                    'type': 'line', 'start': {'x': start[0], 'y': start[1]},
+                    'end': {'x': end[0], 'y': end[1]}}}]}
+
+    def region(self, left, bottom, right, top, layer='top'):
+        corners = [(left, bottom), (right, bottom), (right, top), (left, top)]
+        outer = [{'curve': {'type': 'line', 'start': {'x': a[0], 'y': a[1]},
+                            'end': {'x': b[0], 'y': b[1]}}}
+                 for a, b in zip(corners, corners[1:] + corners[:1])]
+        return {'net': {'state': 'net', 'id': 'n'}, 'layer': layer,
+                'regions': [{'outer': outer}]}
+
+    def test_pads_touch_within_one_micrometer(self):
+        for x, open_connections in ((0.5, 0), (1.0, 0), (1.0009, 0), (1.002, 1)):
+            pads = [self.pad('1', 0, 0), self.pad('2', x, 0)]
+            self.assertEqual(self.open(pads), open_connections, x)
+
+    def test_tracks_and_regions_join_pads(self):
+        pads = [self.pad('1', 0, 0), self.pad('2', 10, 0)]
+        self.assertEqual(self.open(pads), 1)
+        self.assertEqual(self.open(pads, routes={'r': self.route((0, 0), (10, 0))}), 0)
+        # A track that stops 0.101 mm short of the pad, with a half width of 0.1 mm.
+        self.assertEqual(self.open(pads, routes={'r': self.route((0, 0), (9.299, 0))}), 1)
+        self.assertEqual(self.open(pads, copper_regions={'z': self.region(0, -1, 10, 1)}), 0)
+        # A pad wholly inside a region touches it, though no edges meet.
+        self.assertEqual(self.open(pads, copper_regions={'z': self.region(-5, -5, 15, 5)}), 0)
+
+    def test_only_a_hole_joins_two_layers(self):
+        pads = [self.pad('1', 0, 0), self.pad('2', 10, 0, 'bottom')]
+        routes = {'r': self.route((0, 0), (5, 0)), 's': self.route((5, 0), (10, 0), 'bottom')}
+        self.assertEqual(self.open(pads, routes=routes), 1)
+        via = {'position': {'x': 5, 'y': 0}, 'net': {'state': 'net', 'id': 'n'},
+               'padstack': {'layers': {}},
+               'drills': [{'profile': {'type': 'round', 'diameter': 0.3},
+                           'span': {'type': 'through'}, 'plating': 'plated'}]}
+        self.assertEqual(self.open(pads, routes=routes, vias={'v': via}), 0)
+
+    def test_an_arc_is_followed_within_the_tolerance(self):
+        # A quarter circle of radius 50 mm; a pad corner 0.0005 mm from it at 45 degrees.
+        arc = self.route((0, 0), (0, 0))
+        arc['path'] = [{'curve': {'type': 'arc', 'center': {'x': 0, 'y': 0}, 'radius': 50,
+                                  'start_angle': 0, 'sweep': 90}}]
+        for gap, open_connections in ((0.0005, 0), (0.002, 1)):
+            corner = (50.1 + gap) / 2 ** 0.5
+            pads = [self.pad('1', 50, 0), self.pad('2', corner + 0.5, corner + 0.5)]
+            self.assertEqual(self.open(pads, routes={'r': arc}), open_connections, gap)
+
+    def test_more_or_fewer_open_in_kicad_is_wrong(self):
+        def counted(**nets):
+            return {'total': sum(nets.values()), 'nets': nets}
+
+        self.assertEqual(check.compare_connections({'a': 1}, counted(a=1), counted(a=1))
+                         .result()['text'], 'right')
+        self.assertEqual(check.compare_connections({'a': 1}, counted(a=3), counted(a=3))
+                         .result()['text'], 'wrong: net a: 3 open in KiCad, 1 in the source')
+        self.assertEqual(check.compare_connections({'a': 1}, counted(), counted())
+                         .result()['text'], 'wrong: net a: 0 open in KiCad, 1 in the source')
+        self.assertEqual(
+            check.compare_connections({}, counted(), counted(a=2)).result()['text'],
+            'wrong: net a: 2 open in KiCad after a refill, 0 in the source')
+
+    def test_the_count_is_one_line_among_kicad_messages(self):
+        self.assertEqual(check.parse_count('noise\nOPEN {"total": 0, "nets": {}}\n'),
+                         {'total': 0, 'nets': {}})
+        with self.assertRaises(check.ParseError):
+            check.parse_count('noise\n')
+
+
 @unittest.skipIf(sys.platform == 'win32', 'the stand-in program needs a #! line')
 class CommandTests(unittest.TestCase):
     NETLIST = '''P  UNITS CUST 0
@@ -1111,6 +1208,10 @@ M30
                                            mask=gerber('%ADD10O,2.200000X4.200000*%',
                                                        'D10*', 'X30000000Y21000000D03*')))
             program.chmod(program.stat().st_mode | stat.S_IXUSR)
+            python = folder / 'python'
+            python.write_text(PYTHON.format(python=sys.executable,
+                                            count='{"total": 0, "nets": {}}'))
+            python.chmod(python.stat().st_mode | stat.S_IXUSR)
             boards = folder / 'boards'
             boards.mkdir()
             for name in names:
@@ -1121,7 +1222,8 @@ M30
                 (boards / f'{name}.notes.json').write_text(
                     json.dumps({'document': [], 'kicad': [], 'circuit_json': []}))
             out = folder / 'out'
-            argv = [str(SCRIPT), str(boards), str(out), '--kicad-cli', str(program)]
+            argv = [str(SCRIPT), str(boards), str(out), '--kicad-cli', str(program),
+                    '--kicad-python', str(python)]
             with mock.patch.object(sys, 'argv', argv), \
                     contextlib.redirect_stdout(io.StringIO()), \
                     contextlib.redirect_stderr(io.StringIO()):
@@ -1136,7 +1238,7 @@ M30
         self.assertEqual(code, 0)
         self.assertEqual(report['kicad'], '10.0.9')
         self.assertEqual(report['boards'][0]['violations'], {'via_dangling': 1})
-        self.assertIn('| good |' + ' right |' * 12 + ' 0 reading, 0 writing |',
+        self.assertIn('| good |' + ' right |' * 13 + ' 0 reading, 0 writing |',
                       table)
 
     def test_a_board_kicad_refuses_fails_and_does_not_hide_the_others(self):

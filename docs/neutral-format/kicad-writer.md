@@ -425,6 +425,21 @@ copper. No copper is added. A pad is left out only when no such shape leaves a r
 hole: its copper does not surround the hole on some layer, or a custom shape takes a difference, a
 fill rule, or a curve that is not a line or an arc.
 
+### Copper that KiCad joins
+
+A converted board must need the same connections in KiCad as in its source
+([the check](kicad-acceptance.md#connections)). We asked KiCad 10.0.9 what it joins, with a board
+written by hand. Filled shapes join pads, vias, tracks, and each other, as zone fills do, so an
+internal plane needs no zone. Two pads whose edges meet are joined. Two pads 1 nm apart are not,
+and neither are a track and a pad, or two tracks side by side, whose edges only touch.
+
+A document can hold two pads that miss each other by about a nanometer, where half of a size does
+not fall on KiCad's grid. For two rectangular pads without a hole, of one part, net, and layer,
+that are at most 0.001 mm apart and share a length of their sides, we write the smaller one larger
+in width and height, so that each side reaches 4 nm into its neighbor. A
+`target.intent_flattened` note at `padstack/layers` says so. Other copper that close is written as
+it is, and the check calls the net `wrong`.
+
 A custom pad needs an anchor, which is copper too. Ours is a round one inside the shape, so it
 adds nothing: at the hole or pad center when the copper is wide enough there, else at a wider
 place. A pad without a hole then sits at that place, or at its offset copper. Whenever the
