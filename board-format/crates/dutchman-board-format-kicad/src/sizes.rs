@@ -143,6 +143,12 @@ impl Sizes {
         });
     }
 
+    /// The copper of a via on one layer, where it is smaller than the via. KiCad compares it
+    /// with the minimum for via diameters.
+    pub fn narrow_via(&mut self, diameter: f64) {
+        self.via.add(diameter);
+    }
+
     pub fn bored(&mut self, at: Point, bored: &Bored) {
         self.hole.add(steps(bored.size));
         if let Some(ring) = bored.ring {

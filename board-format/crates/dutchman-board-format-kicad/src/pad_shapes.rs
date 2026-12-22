@@ -161,7 +161,8 @@ pub(super) fn write_pads(
             } else if built.rings {
                 let places = layers.places(pad, flip);
                 let field = format!("{path}/padstack/layers");
-                unused_layers::tokens(&places, &layers.joins, net, notes, &field)
+                let out = (&mut growth.held, &mut *notes);
+                unused_layers::tokens(&places, &layers.joins, net, out, &field)
             } else {
                 String::new()
             };

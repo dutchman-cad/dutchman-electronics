@@ -9,7 +9,7 @@
     clippy::unreachable
 )]
 use dutchman_board_core::{Budget, Note, Registry};
-use dutchman_board_format_kicad::encode;
+use dutchman_board_format_kicad::{encode, encode_project};
 use dutchman_board_model::Document;
 use serde_json::{json, Value};
 
@@ -262,4 +262,121 @@ fn a_plated_pad_needs_copper_on_both_faces() {
     assert!(notes
         .iter()
         .any(|n| n.code == "target.feature_dropped" && n.field_paths.contains(&path)));
+}
+
+/// A square of copper on GND around a point, with a round hole of this radius when it has one.
+fn area(layer: &str, (x, y): (f64, f64), hole: Option<f64>) -> Value {
+    let corners = [(-2.0, -2.0), (2.0, -2.0), (2.0, 2.0), (-2.0, 2.0)];
+    let outer: Vec<Value> = (0..4)
+        .map(|i| {
+            let ((a, b), (c, d)) = (corners[i], corners[(i + 1) % 4]);
+            json!({"curve": {"type": "line", "start": {"x": x + a, "y": y + b},
+                "end": {"x": x + c, "y": y + d}}})
+        })
+        .collect();
+    let mut region = json!({ "outer": outer });
+    if let Some(radius) = hole {
+        region["holes"] =
+            json!([[{"curve": {"type": "circle", "center": {"x": x, "y": y}, "radius": radius}}]]);
+    }
+    json!({"net": {"state": "net", "id": "gnd"}, "layer": layer, "regions": [region]})
+}
+
+/// The board of the README with these copper areas and no other holes than the via of 0.7 mm with a
+/// hole of 0.35 mm at (10, -5), which has rings on `in2` and `in3` between its ends.
+fn with_areas(areas: &[Value]) -> Value {
+    let mut value = board();
+    let b = &mut value["boards"]["b"];
+    b["vias"] = json!({"named": b["vias"]["named"].clone()});
+    b["footprints"]["f"]["pads"] = json!({});
+    b["components"]["c"]["pad_nets"] = json!({});
+    let mut regions = json!({});
+    for (i, area) in areas.iter().enumerate() {
+        regions[format!("a{i}")] = area.clone();
+    }
+    b["copper_regions"] = regions;
+    value
+}
+
+const STACKED: &str = "(padstack (mode custom) (layer \"In1.Cu\" (size 0.35)) \
+    (layer \"In2.Cu\" (size 0.7)) (layer \"In3.Cu\" (size 0.7)) (layer \"In4.Cu\" (size 0.35)) \
+    (layer \"B.Cu\" (size 0.7)))";
+
+/// The copper is there without the ring: nothing is lost, and nothing is noted.
+#[test]
+fn copper_over_the_whole_ring_needs_no_note() {
+    let areas = ["in2", "in3"].map(|layer| area(layer, (10.0, -5.0), None));
+    let (text, notes) = write(&with_areas(&areas));
+    let via = one(&lists(&text, "via"), "(drill 0.35)");
+    assert!(
+        via.contains("(zone_layer_connections \"In2.Cu\" \"In3.Cu\")"),
+        "{via}"
+    );
+    assert_eq!(flattened(&notes, "vias/named"), 0);
+}
+
+/// Nothing touches the rings, or the copper reaches the hole itself: KiCad may remove them.
+#[test]
+fn a_ring_that_nothing_needs_is_noted_and_not_kept() {
+    for areas in [vec![], vec![area("in2", (10.0, -5.0), Some(0.15))]] {
+        let (text, notes) = write(&with_areas(&areas));
+        let via = one(&lists(&text, "via"), "(drill 0.35)");
+        assert!(via.contains("(remove_unused_layers yes)"), "{via}");
+        assert!(!via.contains("(padstack"), "{via}");
+        assert_eq!(flattened(&notes, "vias/named"), 1);
+    }
+}
+
+/// Copper that reaches the ring of radius 0.35 mm and not the hole of radius 0.175 mm: KiCad joins it
+/// only to a ring that stays, as we measured with KiCad 10.0.9.
+#[test]
+fn copper_that_reaches_only_the_ring_keeps_every_ring() {
+    let value = with_areas(&[area("in2", (10.0, -5.0), Some(0.25))]);
+    let (text, notes) = write(&value);
+    let via = one(&lists(&text, "via"), "(drill 0.35)");
+    assert!(via.contains(STACKED), "{via}");
+    assert!(!via.contains("unused_layers"), "{via}");
+    assert_eq!(flattened(&notes, "vias/named"), 0);
+    // KiCad compares the smallest copper of a via with its minimum for via diameters.
+    let doc: Document = serde_json::from_value(value).unwrap();
+    let project = encode_project(&doc, "rings.kicad_pro", &Budget::default(), false).unwrap();
+    let project: Value = serde_json::from_slice(&project.bytes).unwrap();
+    let rules = &project["board"]["design_settings"]["rules"];
+    assert_eq!(rules["min_via_diameter"], json!(0.35));
+
+    // A track of 0.2 mm that stops 0.3 mm from the center reaches 0.2 mm from it.
+    for (end, kept) in [(10.3, true), (10.0, false)] {
+        let mut value = with_areas(&[]);
+        value["boards"]["b"]["routes"] = json!({"r": {
+            "net": {"state": "net", "id": "gnd"}, "layer": "in2",
+            "width": {"type": "fixed", "width": 0.2},
+            "path": [{"curve": {"type": "line", "start": {"x": end, "y": -5},
+                "end": {"x": 12, "y": -5}}}]
+        }});
+        let (text, _) = write(&value);
+        assert_eq!(text.contains(STACKED), kept, "{end}");
+    }
+}
+
+#[test]
+fn a_pad_keeps_its_rings_for_copper_that_reaches_only_them() {
+    let mut value = board();
+    let b = &mut value["boards"]["b"];
+    b["vias"] = json!({});
+    b["footprints"]["f"]["pads"] = json!({"2": pad("2", 10.0, &["top", "in2", "in3", "bottom"])});
+    b["components"]["c"]["pad_nets"] = json!({"2": {"state": "net", "id": "gnd"}});
+    b["copper_regions"] = json!({"a": area("in2", (10.0, -15.0), Some(0.6))});
+    let (text, notes) = write(&value);
+    let pad = one(&lists(&text, "pad"), "(pad \"2\"");
+    assert!(
+        pad.contains("(remove_unused_layers no) (padstack (mode custom)"),
+        "{pad}"
+    );
+    for layer in [
+        "(layer \"In1.Cu\" (shape circle) (size 0.9 0.9))",
+        "(layer \"In2.Cu\" (shape circle) (size 1.6 1.6))",
+    ] {
+        assert!(pad.contains(layer), "{pad}");
+    }
+    assert_eq!(flattened(&notes, "components/c/pads/2"), 0);
 }

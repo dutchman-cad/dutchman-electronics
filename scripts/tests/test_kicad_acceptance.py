@@ -462,6 +462,51 @@ class SavedBoardTests(unittest.TestCase):
             left, _, right, _ = vias[kind]['copper'][layers[0]][0].bounds()
             self.near([right - left], [size])
 
+    def test_rings_that_copper_needs(self):
+        """KiCad saves a filled board with no ring named. A via of 0.8 mm with a hole of 0.4 mm
+        then has no ring on In1.Cu by its own words. A filled shape over
+        the whole ring keeps the metal there, copper that reaches only the ring is not joined, and a
+        track that reaches the hole keeps the ring. The measurements are in the writer's doc."""
+        stack = '(layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (2 "B.Cu" signal))'
+        via = ('(via (at 10 10) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") '
+               '(remove_unused_layers yes) (keep_end_layers yes) '
+               '(zone_layer_connections) (net "sig"))')
+        square = ('(gr_poly (pts (xy 9 9) (xy 11 9) (xy 11 11) (xy 9 11)) (stroke (width 0)) '
+                  '(fill yes) (layer "In1.Cu") (net "sig"))')
+
+        def track(end):
+            return (f'(segment (start {end} 10) (end 12 10) (width 0.1) (layer "In1.Cu") '
+                    '(net "sig"))')
+
+        for copper, ring, unjoined in [
+                ((), False, False),
+                ((square,), True, False),
+                ((track(10.35),), False, True),
+                ((track(10.21),), True, False),
+                ((track(10.5),), False, False)]:
+            with self.subTest(copper=copper):
+                text = f'(kicad_pcb {stack} {via} {" ".join(copper)})'
+                [read_via] = check.file_vias(check.parse_board(text))
+                self.assertEqual('In1.Cu' in read_via['copper'], ring)
+                self.assertEqual(read_via['unjoined'], {'In1.Cu'} if unjoined else set())
+
+    def test_rings_of_a_padstack(self):
+        stack = '(layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (2 "B.Cu" signal))'
+        via = ('(via (at 10 10) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") '
+               '(padstack (mode custom) (layer "In1.Cu" (size 0.4)) (layer "B.Cu" (size 0.8))) '
+               '(net "sig"))')
+        [read_via] = check.file_vias(check.parse_board(f'(kicad_pcb {stack} {via})'))
+        self.assertEqual(sorted(read_via['copper']), ['B.Cu', 'F.Cu'])
+
+    def test_a_via_that_is_not_joined_is_wrong_whatever_the_note_says(self):
+        data = board()
+        found = check.file_vias(parsed(VIA))
+        found[0]['unjoined'] = {'B.Cu'}
+        cell = check.compare_vias(check.neutral_vias('b', data), found,
+                                  losses('/boards/b/vias/v/padstack/layers'))
+        self.assertIn('not joined to copper on B.Cu', cell.result()['text'])
+        self.assertEqual(cell.result()['result'], 'wrong')
+
     def test_rings_that_kicad_leaves_out(self):
         found = check.parse_board(UNUSED.read_text(encoding='utf-8'))
         rings = {round(v['at'][0]): sorted(v['copper']) for v in check.file_vias(found)}
@@ -520,7 +565,7 @@ class SavedBoardTests(unittest.TestCase):
 
     def test_refuses_what_it_does_not_know(self):
         for old, new in [('oval', 'star'), ('"*.Mask"', '"F.Adhes"'),
-                         ('(net "GND")', '(padstack (mode custom))')]:
+                         ('(net "GND")', '(padstack (mode other))')]:
             with self.subTest(new=new), self.assertRaises(check.ParseError):
                 check.file_pads(parsed(PART.replace(f' {old}', f' {new}', 1)))
         with self.assertRaises(check.ParseError):

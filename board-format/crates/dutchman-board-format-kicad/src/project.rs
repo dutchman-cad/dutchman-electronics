@@ -631,6 +631,7 @@ fn project(
         budget,
         notes: NoteMeter::default(),
         sizes: Sizes::default(),
+        held: Vec::new(),
     };
     let variables = text_variables(document, &mut growth, &mut notes)?;
     let mut root = Map::new();

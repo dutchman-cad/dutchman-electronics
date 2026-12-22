@@ -33,6 +33,8 @@ struct Growth<'a> {
     notes: NoteMeter,
     /// The smallest objects written so far.
     sizes: sizes::Sizes,
+    /// The paths of the holes with named rings, in the order of the text.
+    held: Vec<String>,
 }
 
 impl Growth<'_> {
@@ -594,7 +596,13 @@ fn vias(
             );
             drill
         });
-        let unused = unused_layers::tokens(&places, joins, Some(&via.net), notes, &rings);
+        let unused = unused_layers::tokens(
+            &places,
+            joins,
+            Some(&via.net),
+            (&mut growth.held, notes),
+            &rings,
+        );
         growth.sizes.via(&sizes::WrittenVia {
             at: via.position,
             diameter: size,
@@ -702,6 +710,7 @@ fn write_board(
         budget,
         notes: NoteMeter::default(),
         sizes: sizes::Sizes::default(),
+        held: Vec::new(),
     };
     // Report every excluded field, including metadata; no native opaque data is replayed.
     let value = serde_json::to_value(document).map_err(|_| refuse("Cannot inspect document"))?;
@@ -850,6 +859,13 @@ fn write_board(
     annotations.board(&mut output, &mut notes)?;
     annotations.list_layers(&mut output);
     annotations::complete_stack(&mut output, &mut notes, &format!("/boards/{id}"));
+    // All copper is written, so we know what needs the named rings.
+    let mut meter = WorkMeter::new(budget);
+    let settled = distances::settle(&mut output, &growth.held, &mut notes, &mut meter)?;
+    if let Some(size) = settled.narrow_via {
+        growth.sizes.narrow_via(size);
+    }
+    growth.check(&output, &notes)?;
     if let Some(finish) = finish {
         losses::write_finish(&mut output, &finish);
     }

@@ -49,7 +49,7 @@ pub(super) fn tokens(
     places: &[Place],
     joins: &Joins,
     net: Option<&NetRef>,
-    notes: &mut Vec<Note>,
+    (held, notes): (&mut Vec<String>, &mut Vec<Note>),
     path: &str,
 ) -> String {
     if places.iter().all(|p| p.ring) {
@@ -64,20 +64,19 @@ pub(super) fn tokens(
         .filter(|(i, p)| p.ring && !(keep_ends && (*i == 0 || *i == last)))
         .map(|(_, p)| format!(" {}", quoted(p.name)))
         .collect();
-    let mut note = |message: &str| {
-        notes.push(Note::new("target.intent_flattened", Stage::Encode, message).with_path(path));
-    };
+    // What KiCad does with a named ring depends on the copper around it, so it is settled when
+    // the whole board is written.
     if !named.is_empty() {
-        note(
-            "KiCad keeps the named rings until it fills zones, then only those that a track or \
-             zone joins; its connection check does not count copper that touches only such a ring",
+        held.push(
+            path.strip_suffix("/padstack/layers")
+                .unwrap_or(path)
+                .to_string(),
         );
     }
     if places.iter().any(|p| !p.ring && joins.on(p.id, net)) {
-        note(
-            "KiCad removes rings by connection, so it draws one on a layer that has none in the \
-             document where a track or zone of the same net joins the hole",
-        );
+        let message = "KiCad removes rings by connection, so it draws one on a layer that has \
+             none in the document where a track or zone of the same net joins the hole";
+        notes.push(Note::new("target.intent_flattened", Stage::Encode, message).with_path(path));
     }
     format!(
         " (remove_unused_layers yes) (keep_end_layers {}) (zone_layer_connections{})",
