@@ -52,6 +52,10 @@ struct Lookup<'a> {
     repeated: BTreeSet<&'a str>,
     /// The solder mask layers that are on a side.
     masks: Vec<(usize, b::Side)>,
+    /// The first of the pads that are one pad on several layers, by the index of each later one.
+    joined: BTreeMap<usize, usize>,
+    /// The later ones, by the index of the first.
+    copies: BTreeMap<usize, Vec<&'a b::CopperItem>>,
 }
 
 impl<'a> Lookup<'a> {
@@ -65,9 +69,20 @@ impl<'a> Lookup<'a> {
                 repeated.insert(name);
             }
         }
+        let places = stack.iter().enumerate().map(|(p, l)| (*l, p)).collect();
+        let joined = layered_pads(board, &places);
+        let mut copies: BTreeMap<usize, Vec<&b::CopperItem>> = BTreeMap::new();
+        for (i, first) in &joined {
+            copies
+                .entry(*first)
+                .or_default()
+                .extend(board.copper.get(*i));
+        }
         Lookup {
             board,
-            places: stack.iter().enumerate().map(|(p, l)| (*l, p)).collect(),
+            joined,
+            copies,
+            places,
             stack,
             components,
             repeated,
@@ -165,6 +180,52 @@ fn copper_stack(board: &b::Board) -> Vec<usize> {
         .collect();
     stack.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
     stack.into_iter().map(|(_, _, i)| i).collect()
+}
+
+/// Finds the drilled pads that a reader lists once on each copper layer, as an ODB++ job does:
+/// alike in all but their layer and copper. Gives the first of them for each later one.
+fn layered_pads(board: &b::Board, places: &BTreeMap<usize, usize>) -> BTreeMap<usize, usize> {
+    let (mut firsts, mut taken) = (BTreeMap::new(), BTreeSet::new());
+    let mut joined = BTreeMap::new();
+    let pads = board.copper.iter().enumerate();
+    for (i, item) in pads.filter(|(_, c)| matches!(c, b::CopperItem::Pad { .. })) {
+        let mut alike = item.clone();
+        let b::CopperItem::Pad {
+            layer,
+            shape,
+            size_x,
+            size_y,
+            inner,
+            bottom: None,
+            hole: Some(_),
+            ..
+        } = &mut alike
+        else {
+            continue;
+        };
+        if !inner.is_empty() || !places.contains_key(layer) {
+            continue;
+        }
+        let on = std::mem::take(layer);
+        (*shape, *size_x, *size_y) = (b::PadShape::Round, 0.0, 0.0);
+        let first = *firsts.entry(format!("{alike:?}")).or_insert(i);
+        if taken.insert((first, on)) && first != i {
+            joined.insert(i, first);
+        }
+    }
+    joined
+}
+
+/// Whether a pad on one layer is only an unplated hole: its copper is no wider than the drill.
+fn is_bare_hole(item: &b::CopperItem) -> bool {
+    matches!(item, b::CopperItem::Pad {
+        shape: b::PadShape::Round,
+        size_x,
+        size_y,
+        hole: Some(b::Hole::Round { diameter }),
+        plated: false,
+        ..
+    } if *size_x <= *diameter && *size_y <= *diameter)
 }
 
 /// A drill through the pad's center. Its profile keeps the hole's own turn, in the pad's frame.
@@ -354,17 +415,26 @@ fn pad(
     }
     let all = source.side.is_none() && source.position.is_none();
     let mut ps = n::Padstack::default();
-    let own_layer = [layer];
-    let targets: &[usize] = if all && !stack.is_empty() {
-        stack
-    } else {
-        &own_layer
-    };
-    for &j in targets {
+    let copies = lookup.copies.get(&i).map_or(&[][..], Vec::as_slice);
+    let bare = !all && copies.is_empty() && is_bare_hole(item);
+    // Each copper layer with the pad that gives its shape.
+    let mut targets = vec![(layer, item)];
+    if (all || bare) && !stack.is_empty() {
+        targets = stack.iter().map(|j| (*j, item)).collect();
+    }
+    targets.extend(copies.iter().filter_map(|copy| match copy {
+        b::CopperItem::Pad { layer, .. } => Some((*layer, *copy)),
+        _ => None,
+    }));
+    for (j, item) in targets {
         let Some(l) = board.layers.get(j) else {
             continue;
         };
         let key = format!("layer-{}", placed(j));
+        if bare {
+            ps.layers.insert(key, n::LayerShape::NoCopper);
+            continue;
+        }
         let copper = if let Some(contours) = own_shapes.get(&j) {
             if contours.is_empty() {
                 ps.layers.insert(key, n::LayerShape::NoCopper);
@@ -808,6 +878,17 @@ pub fn convert_within(
                 &mut doc,
                 &format!("/copper/{i}"),
                 "A track that ends where it starts is left out.",
+            );
+            continue;
+        }
+        if let Some(first) = lookup.joined.get(&i) {
+            doc.notes.push(
+                Note::new(
+                    "target.intent_flattened",
+                    Stage::Encode,
+                    format!("The source lists one drilled pad on each layer; pad-{first} has the copper of this one."),
+                )
+                .with_path(format!("/copper/{i}")),
             );
             continue;
         }
