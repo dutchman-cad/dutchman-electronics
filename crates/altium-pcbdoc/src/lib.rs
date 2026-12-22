@@ -46,6 +46,22 @@ pub const OLE_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 /// The most streams and folders a file may hold before it is refused as hostile.
 const MAX_ENTRIES: usize = 100_000;
 
+/// The longest path of a stream or folder, in bytes. The container's own names are at most 31
+/// characters and a board nests them two or three deep; folders nested without end would make
+/// the paths together grow with the square of their number.
+const MAX_PATH_BYTES: usize = 1_024;
+
+/// Refuses a path longer than [`MAX_PATH_BYTES`].
+pub(crate) fn check_path_length(path: &std::path::Path) -> Result<(), ReadError> {
+    let bytes = path.as_os_str().len();
+    if bytes > MAX_PATH_BYTES {
+        return Err(ReadError::Invalid(format!(
+            "a path in the container is {bytes} bytes long; the most read is {MAX_PATH_BYTES}"
+        )));
+    }
+    Ok(())
+}
+
 /// One stream inside the container.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct StreamInfo {
@@ -69,6 +85,7 @@ pub fn list_streams(bytes: &[u8]) -> Result<Vec<StreamInfo>, ReadError> {
         if seen >= MAX_ENTRIES {
             return Err(ReadError::Invalid("too many entries".into()));
         }
+        check_path_length(entry.path())?;
         if entry.is_stream() {
             total = total
                 .checked_add(entry.len())
@@ -407,6 +424,9 @@ impl InputFormat for Altium {
             copper.extend(planes.copper);
             pours = planes.others;
         }
+        // Past the limit the copies are empty, so nothing made from them may be handed over.
+        layers.net_copies.check().map_err(ReadError::Invalid)?;
+        components.copies.check().map_err(ReadError::Invalid)?;
         if pours > 0 {
             notes.push(Note {
                 severity: Severity::Info,
@@ -706,5 +726,30 @@ mod tests {
         let top = std::path::PathBuf::from("/").join("FileHeader");
         assert_eq!(container_path(&top), "/FileHeader");
         assert_eq!(container_path(std::path::Path::new("/")), "/");
+    }
+
+    /// Folders nested without end are refused by the length of their path, by the reader and by
+    /// the privacy check, although none of them holds a stream.
+    #[test]
+    fn folders_nested_too_deep_are_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let nested = |depth: usize| -> std::io::Result<Vec<u8>> {
+            let mut cf = cfb::CompoundFile::create(Cursor::new(Vec::new()))?;
+            let mut path = String::new();
+            for _ in 0..depth {
+                path.push('/');
+                path.push_str(&"n".repeat(31));
+                cf.create_storage(&path)?;
+            }
+            cf.flush()?;
+            Ok(cf.into_inner().into_inner())
+        };
+        // 32 folders of 32 bytes each make exactly the longest path.
+        let longest = nested(32)?;
+        assert!(list_streams(&longest)?.is_empty());
+        assert!(privacy::check(&longest, &Default::default()).is_ok());
+        let over = nested(33)?;
+        assert!(list_streams(&over).is_err());
+        assert!(privacy::check(&over, &Default::default()).is_err());
+        Ok(())
     }
 }

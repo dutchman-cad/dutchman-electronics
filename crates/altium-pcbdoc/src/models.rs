@@ -121,7 +121,7 @@ use board_model::{
 };
 
 use crate::appearance::colorref;
-use crate::board::{contour, Arc, Properties, Vertex};
+use crate::board::{contour, Arc, Properties, Vertex, MAX_NAME_BYTES};
 use crate::components::{text_records, Components, COMPONENT_AT, NO_COMPONENT};
 use crate::copper::{read_u16, read_u32};
 
@@ -268,8 +268,9 @@ pub(crate) fn attach(
             Err(why) => unread
                 .entry(why)
                 .or_default()
-                .push(placement.designator.clone()),
+                .push(components.copies.copy(&placement.designator)),
         }
+        components.copies.check()?;
     }
     for p in &mut components.placements {
         p.models.sort_by(|a, b| seat(a).total_cmp(&seat(b)));
@@ -304,13 +305,15 @@ const MAX_NAMED_PARTS: usize = 20;
 /// component" for a body of none.
 fn unread_note(why: &str, owners: &[String]) -> Note {
     let mut named: Vec<(&str, usize)> = Vec::new();
+    let mut place: BTreeMap<&str, usize> = BTreeMap::new();
     for owner in owners {
         let owner = if owner.is_empty() {
             "no component"
         } else {
             owner.as_str()
         };
-        match named.iter_mut().find(|(o, _)| *o == owner) {
+        let i = *place.entry(owner).or_insert(named.len());
+        match named.get_mut(i) {
             Some((_, n)) => *n += 1,
             None => named.push((owner, 1)),
         }
@@ -364,10 +367,19 @@ fn linked_models(data: &[u8]) -> Result<BTreeMap<String, Linked>, String> {
     let mut map = BTreeMap::new();
     for record in text_records(data, "/ModelsNoEmbed/Data")? {
         if let Some(id) = record.get("ID") {
+            let name = record.get("NAME").unwrap_or_default().trim();
+            // Every body that links the model can take a copy.
+            if name.len() > MAX_NAME_BYTES {
+                return Err(format!(
+                    "/ModelsNoEmbed/Data: a file name is {} bytes long; the most read is \
+                     {MAX_NAME_BYTES}",
+                    name.len()
+                ));
+            }
             map.insert(
                 id.trim().to_string(),
                 Linked {
-                    name: record.get("NAME").unwrap_or_default().trim().to_string(),
+                    name: name.to_string(),
                     checksum: stored_checksum(record.get("CHECKSUM")),
                 },
             );
@@ -399,30 +411,24 @@ fn unpack_within(
     mut budget: usize,
     notes: &mut Vec<Note>,
 ) -> Vec<EmbeddedModel> {
-    let mut users: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut users: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for p in placements.iter() {
         for m in &p.models {
             if let ModelSource::Embedded { id } = &m.source {
-                users
-                    .entry(id.clone())
-                    .or_default()
-                    .push(p.designator.clone());
+                users.entry(id).or_default().push(&p.designator);
             }
         }
     }
     for m in free.iter() {
         if let ModelSource::Embedded { id } = &m.source {
-            users
-                .entry(id.clone())
-                .or_default()
-                .push("a free body".into());
+            users.entry(id).or_default().push("a free body");
         }
     }
     let limit = budget;
     let mut models = Vec::new();
     let mut failed: BTreeSet<String> = BTreeSet::new();
     for (id, designators) in &users {
-        let Some(s) = stored.get(id) else {
+        let Some(s) = stored.get(*id) else {
             continue;
         };
         let step = read(&s.stream).and_then(|data| {
@@ -441,22 +447,30 @@ fn unpack_within(
             Ok(step) => {
                 budget = budget.saturating_sub(step.len());
                 models.push(EmbeddedModel {
-                    id: id.clone(),
+                    id: id.to_string(),
                     name: s.name.clone(),
                     step,
                 });
             }
             Err(why) => {
+                let mut left = designators
+                    .iter()
+                    .take(MAX_NAMED_PARTS)
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let more = designators.len().saturating_sub(MAX_NAMED_PARTS);
+                if more > 0 {
+                    left.push_str(&format!(", and {more} more"));
+                }
                 notes.push(Note {
                     severity: Severity::Dropped,
                     message: format!(
-                        "3D model {} ({}) could not be unpacked: {why}; {} left without a model",
-                        s.name,
-                        s.stream,
-                        designators.join(", ")
+                        "3D model {} ({}) could not be unpacked: {why}; {left} left without a model",
+                        s.name, s.stream
                     ),
                 });
-                failed.insert(id.clone());
+                failed.insert(id.to_string());
             }
         }
     }
@@ -1173,5 +1187,31 @@ mod tests {
         assert_eq!(color("|BODYCOLOR3D=red|BODYOPACITY3D=1|"), None);
         assert_eq!(color("|BODYCOLOR3D=16777216|BODYOPACITY3D=1|"), None);
         assert_eq!(color("|BODYCOLOR3D=0|BODYOPACITY3D=1.5|"), None);
+    }
+
+    #[test]
+    fn a_broken_model_names_twenty_parts_and_counts_the_rest() {
+        let mut parts: Vec<Placement> = (1..=25).map(|n| part(&format!("R{n}"), "bad")).collect();
+        let mut notes = Vec::new();
+        unpack(&mut parts, &mut Vec::new(), &stored(), streams, &mut notes);
+        assert_eq!(notes.len(), 1);
+        let message = &notes[0].message;
+        assert!(
+            message.ends_with("R19, R20, and 5 more left without a model"),
+            "{message}"
+        );
+        assert!(parts.iter().all(|p| p.models.is_empty()));
+    }
+
+    #[test]
+    fn a_linked_file_name_over_the_cap_is_refused() {
+        let list = |length: usize| {
+            let text = format!("ID={{A}}|NAME={}", "x".repeat(length));
+            let mut data = (text.len() as u32).to_le_bytes().to_vec();
+            data.extend_from_slice(text.as_bytes());
+            data
+        };
+        assert!(linked_models(&list(MAX_NAME_BYTES)).is_ok());
+        assert!(linked_models(&list(MAX_NAME_BYTES + 1)).is_err());
     }
 }

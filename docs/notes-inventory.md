@@ -1,6 +1,6 @@
 # Reader note inventory
 
-We inventory the reader messages and dynamic message fragments in `origin/main` (`4326e06df0f4f894d8a08da5c0bd04598c5fbfa2`). Rows for the Eagle, Gerber, and ODB++ messages that our CC0 boards emit were added afterward, with current source locations. Counts, record names, reasons, and other placeholders are filled from the input. Source locations refer to that baseline, except for the added rows; helper arguments are listed alongside direct messages so counted notes remain visible. Wording in this inventory records the baseline before normalization.
+We inventory the reader messages and dynamic message fragments in `origin/main` (`4326e06df0f4f894d8a08da5c0bd04598c5fbfa2`). Rows for the Eagle, Gerber, and ODB++ messages that our CC0 boards emit were added afterward, with current source locations. So were two Altium messages that count what is past a limit. Counts, record names, reasons, and other placeholders are filled from the input. Source locations refer to that baseline, except for the added rows; helper arguments are listed alongside direct messages so counted notes remain visible. Wording in this inventory records the baseline before normalization.
 
 We group omissions by their meaning, rather than their severity. Informational messages that describe retained data have their own group. A fragment may be combined with a count, a prefix, or a reason at its emission site.
 
@@ -198,6 +198,8 @@ We group omissions by their meaning, rather than their severity. Informational m
 
 | Source | Message or dynamic fragment |
 |---|---|
+| `crates/altium-pcbdoc/src/components.rs:189` | and {} more component(s) were not read |
+| `crates/altium-pcbdoc/src/project.rs:276` | variant \"{}\" has {more} more change(s) that were not read |
 | `crates/altium-pcbdoc/src/fonts.rs:197` | the embedded font {face} could not be unpacked ({}; {budget} of the  {limit} bytes allowed for all fonts were left for it); {n} text(s) use  it, and their position, height, and rotation are read |
 | `crates/kicad-pcb/src/embedded_models.rs:46` | embedded file(s) past the first {MAX_FILES} of a list were not read |
 | `crates/kicad-pcb/src/fonts.rs:56` | embedded file(s) past the first {MAX_FILES} were not read |

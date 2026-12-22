@@ -30,6 +30,8 @@
 //! Everything else in the file (output settings, printer settings) is not read.
 //! Like a board, the bytes are handed in; this never opens a file.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use board_model::{Note, ReadError, Severity, Variant, VariantValue, MAX_INPUT_BYTES};
 
 /// The most sections read before the file is treated as hostile.
@@ -38,6 +40,14 @@ const MAX_SECTIONS: usize = 100_000;
 /// The longest parameter value read, in bytes. Altium's own are a few words; every text that
 /// refers to a parameter gets its own copy of the value, so a huge one would multiply.
 pub const MAX_PARAMETER_VALUE: usize = 64 * 1024;
+
+/// The longest designator of a changed parameter (`ParamDesignatorN`), in bytes. Every
+/// `ParamVariationN` line of that number gets its own copy.
+const MAX_DESIGNATOR: usize = 1_024;
+
+/// The most notes on one variant; what else of it is not read is counted. Each repeats the
+/// variant's name.
+const MAX_VARIANT_NOTES: usize = 20;
 
 /// What a project says about its boards and parameters.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -69,6 +79,8 @@ pub fn read(bytes: &[u8]) -> Result<Project, ReadError> {
         ));
     }
     let mut project = Project::default();
+    // The parameters' names, in lower case.
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut section = String::new();
     let mut sections = 0usize;
     let mut name: Option<String> = None;
@@ -87,11 +99,7 @@ pub fn read(bytes: &[u8]) -> Result<Project, ReadError> {
         if is_numbered(section, "Parameter") {
             if let Some(n) = name.take().filter(|n| !n.is_empty()) {
                 let v = value.take().unwrap_or_default();
-                if !project
-                    .parameters
-                    .iter()
-                    .any(|(seen, _)| seen.eq_ignore_ascii_case(&n))
-                {
+                if seen.insert(n.to_ascii_lowercase()) {
                     project.parameters.push((n, v));
                 }
             }
@@ -100,6 +108,8 @@ pub fn read(bytes: &[u8]) -> Result<Project, ReadError> {
         *value = None;
     };
     let mut boards = Vec::new();
+    // What the section is, found once: its name can be long and its lines many.
+    let (mut in_document, mut in_variant, mut in_parameter) = (false, false, false);
     for line in text.lines() {
         let line = line.trim_start();
         if let Some(rest) = line.trim_end().strip_prefix('[') {
@@ -111,15 +121,18 @@ pub fn read(bytes: &[u8]) -> Result<Project, ReadError> {
                 )));
             }
             section = rest.strip_suffix(']').unwrap_or(rest).to_string();
+            in_document = is_numbered(&section, "Document");
+            in_variant = is_numbered(&section, "ProjectVariant");
+            in_parameter = is_numbered(&section, "Parameter");
             continue;
         }
         let Some((key, val)) = line.split_once('=') else {
             continue;
         };
         let key = key.trim_end();
-        if is_numbered(&section, "Document") && key == "DocumentPath" && is_board(val.trim_end()) {
+        if in_document && key == "DocumentPath" && is_board(val.trim_end()) {
             boards.push(val.trim_end().to_string());
-        } else if is_numbered(&section, "ProjectVariant") {
+        } else if in_variant {
             if val.len() > MAX_PARAMETER_VALUE {
                 return Err(ReadError::Invalid(format!(
                     "a line in [{section}] is {} bytes long; the most read is \
@@ -127,11 +140,18 @@ pub fn read(bytes: &[u8]) -> Result<Project, ReadError> {
                     val.len()
                 )));
             }
+            if key.starts_with("ParamDesignator") && val.len() > MAX_DESIGNATOR {
+                return Err(ReadError::Invalid(format!(
+                    "a designator in a variant is {} bytes long; the most read is \
+                     {MAX_DESIGNATOR}",
+                    val.len()
+                )));
+            }
             keys.push((
                 key.to_string(),
                 val.trim_end_matches(['\r', '\n']).to_string(),
             ));
-        } else if is_numbered(&section, "Parameter") {
+        } else if in_parameter {
             match key {
                 "Name" => name = Some(val.trim().to_string()),
                 "Value" if val.len() > MAX_PARAMETER_VALUE => {
@@ -154,13 +174,28 @@ pub fn read(bytes: &[u8]) -> Result<Project, ReadError> {
 /// One `[ProjectVariantN]` section's variant, from its `key=value` lines, and notes on what of it
 /// is not read.
 fn variant(keys: &[(String, String)]) -> (Variant, Vec<Note>) {
-    let get = |key: &str| keys.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+    // The first of a repeated key wins.
+    let mut by_key: BTreeMap<&str, &str> = BTreeMap::new();
+    for (key, value) in keys {
+        by_key.entry(key).or_insert(value);
+    }
+    let get = |key: &str| by_key.get(key).copied();
     let mut v = Variant {
         name: get("Description").unwrap_or_default().to_string(),
         ..Variant::default()
     };
     let mut notes = Vec::new();
-    let note = |severity, message: String| Note { severity, message };
+    let mut more = 0usize;
+    let mut note = |severity, message: &dyn Fn() -> String| {
+        if notes.len() < MAX_VARIANT_NOTES {
+            notes.push(Note {
+                severity,
+                message: message(),
+            });
+        } else {
+            more += 1;
+        }
+    };
     // The changed parameters first: a fitted part's AlternatePart is checked against them.
     let mut params: Vec<(String, String, String)> = Vec::new();
     for (key, line) in keys {
@@ -187,16 +222,20 @@ fn variant(keys: &[(String, String)]) -> (Variant, Vec<Note>) {
                 comment: new_value.clone(),
             });
         } else {
-            notes.push(note(
-                Severity::Info,
+            note(Severity::Info, &|| {
                 format!(
                     "variant \"{}\" sets the parameter {parameter} of {designator} to \
                      {new_value}; only a part's Comment is read",
                     v.name
-                ),
-            ));
+                )
+            });
         }
     }
+    let comments: BTreeSet<(&str, &str)> = params
+        .iter()
+        .filter(|(_, p, _)| p.eq_ignore_ascii_case("Comment"))
+        .map(|(d, _, value)| (d.as_str(), value.as_str()))
+        .collect();
     for (key, line) in keys {
         let Some(n) = key.strip_prefix("Variation") else {
             continue;
@@ -210,29 +249,34 @@ fn variant(keys: &[(String, String)]) -> (Variant, Vec<Note>) {
         match fields.get("Kind").map(|k| k.trim()) {
             Some("1") => v.not_fitted.push(designator.to_string()),
             Some("0") => {
-                let only_value = params.iter().any(|(d, p, value)| {
-                    d == designator && p.eq_ignore_ascii_case("Comment") && value == alternate
-                });
+                let only_value = comments.contains(&(designator, alternate));
                 if !alternate.is_empty() && !only_value {
-                    notes.push(note(
-                        Severity::Warning,
+                    note(Severity::Warning, &|| {
                         format!(
                             "variant \"{}\" fits the alternate part {alternate} for \
                              {designator}; alternate part not applied",
                             v.name
-                        ),
-                    ));
+                        )
+                    });
                 }
             }
-            kind => notes.push(note(
-                Severity::Warning,
+            kind => note(Severity::Warning, &|| {
                 format!(
                     "variant \"{}\" has a variation of {designator} of kind {}, not read",
                     v.name,
                     kind.unwrap_or("?")
-                ),
-            )),
+                )
+            }),
         }
+    }
+    if more > 0 {
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "variant \"{}\" has {more} more change(s) that were not read",
+                v.name
+            ),
+        });
     }
     (v, notes)
 }
@@ -387,5 +431,48 @@ mod tests {
         assert!(!is_numbered("Document", "Document"));
         assert!(!is_numbered("DocumentX", "Document"));
         assert!(!is_numbered("OutputGroup1", "Document"));
+    }
+
+    #[test]
+    fn a_variant_names_twenty_changes_and_counts_the_rest() -> Result<(), ReadError> {
+        let mut text = "[Design]\r\n[ProjectVariant1]\r\nDescription=V\r\n".to_string();
+        for n in 1..=25 {
+            text.push_str(&format!(
+                "Variation{n}=Designator=U{n}|Kind=0|AlternatePart=X\r\n"
+            ));
+        }
+        let notes = read(text.as_bytes())?.notes;
+        assert_eq!(notes.len(), 21);
+        assert!(notes
+            .get(19)
+            .is_some_and(|n| n.message.contains("for U20;")));
+        assert_eq!(
+            notes.last().map(|n| n.message.as_str()),
+            Some("variant \"V\" has 5 more change(s) that were not read")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_changed_parameter_s_designator_is_capped_and_its_first_line_wins() -> Result<(), ReadError>
+    {
+        let project = |designator: &str| {
+            format!(
+                "[Design]\r\n[ProjectVariant1]\r\nDescription=V\r\n\
+                 ParamVariation1=ParameterName=Comment|VariantValue=1k\r\n\
+                 ParamDesignator1={designator}\r\nParamDesignator1=R6\r\n"
+            )
+        };
+        let read_back = read(project("R5").as_bytes())?;
+        assert_eq!(
+            read_back.variants.first().map(|v| v.values.clone()),
+            Some(vec![VariantValue {
+                designator: "R5".into(),
+                comment: "1k".into(),
+            }])
+        );
+        assert!(read(project(&"R".repeat(MAX_DESIGNATOR)).as_bytes()).is_ok());
+        assert!(read(project(&"R".repeat(MAX_DESIGNATOR + 1)).as_bytes()).is_err());
+        Ok(())
     }
 }
