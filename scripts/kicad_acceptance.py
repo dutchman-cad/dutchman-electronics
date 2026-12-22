@@ -24,7 +24,8 @@ import sys
 import tempfile
 import threading
 
-COLUMNS = ('loads', 'nets', 'stackup', 'drills', 'zones', 'notes')
+COLUMNS = ('loads', 'nets', 'stackup', 'drills', 'tracks', 'vias', 'pads', 'zones', 'texts',
+           'drawings', 'notes')
 # Drill files and the job file, millimeters.
 TOLERANCE = 0.001
 # Filled copper, square millimeters, and how far KiCad moves an edge when it saves a board:
@@ -110,8 +111,10 @@ PLATING = {'Plated': True, 'NonPlated': False, 'MixedPlating': None}
 
 
 def parse_excellon(text):
-    """The holes of a metric drill file with decimal points: plated, diameter, start, and end."""
+    """The holes of a metric drill file with decimal points: plated, diameter, start, end, and
+    the numbers of the first and last copper layer (None when the file does not say)."""
     holes, tools = [], {}
+    layers = None
     file_plated = tool_plated = tool = None
     metric = body = ended = False
     x = y = None
@@ -124,11 +127,14 @@ def parse_excellon(text):
         if line.startswith(';'):
             attribute = re.fullmatch(r';\s*#@!\s*(TF\.FileFunction|TA\.AperFunction),(.*)', line)
             if attribute:
-                word = attribute[2].split(',')[0]
+                word, *rest = attribute[2].split(',')
                 if word not in PLATING:
                     raise bad('unknown plating')
                 if attribute[1].startswith('TF'):
                     file_plated = PLATING[word]
+                    if len(rest) < 2 or not (rest[0].isdecimal() and rest[1].isdecimal()):
+                        raise bad('unknown layers')
+                    layers = int(rest[0]), int(rest[1])
                 else:
                     tool_plated = PLATING[word]
         elif line == 'METRIC':
@@ -163,7 +169,7 @@ def parse_excellon(text):
             if None in ends[0]:
                 raise bad('a hole without a position')
             holes.append({'plated': tool[0], 'diameter': tool[1],
-                          'start': ends[0], 'end': ends[1]})
+                          'start': ends[0], 'end': ends[1], 'layers': layers})
         else:
             raise bad('unknown command')
     if not ended:
@@ -190,6 +196,9 @@ def parse_job(text):
 TOKEN = re.compile(r'\s*(?:([()])|"((?:[^"\\]|\\.)*)"|([^\s()"]+))', re.S)
 
 
+ESCAPES = {'n': '\n', 'r': '\r', 't': '\t'}
+
+
 def parse_board(text):
     """A KiCad board as nested lists of strings."""
     stack, pos, text = [[]], 0, text.rstrip()
@@ -207,7 +216,8 @@ def parse_board(text):
             stack[-1].append(done)
         else:
             stack[-1].append(token[3] if token[2] is None
-                             else re.sub(r'\\(.)', r'\1', token[2], flags=re.S))
+                             else re.sub(r'\\(.)', lambda e: ESCAPES.get(e[1], e[1]), token[2],
+                                         flags=re.S))
     if len(stack) != 1 or len(stack[0]) != 1 or stack[0][0][:1] != ['kicad_pcb']:
         raise ParseError('not one KiCad board')
     return stack[0][0]
@@ -232,11 +242,14 @@ class Outline:
         self.area = self.length = 0.0
         self.corners = []
         self.edge = []
+        # Straight pieces between points of the outline, close enough to say what is inside.
+        self.chords = []
 
     def line(self, a, b):
         self.area += (a[0] * b[1] - b[0] * a[1]) / 2
         self.length += math.dist(a, b)
         self.corners += [a, b]
+        self.chords.append((a, b))
 
     def arc(self, center, radius, start, sweep):
         """An arc by its start and sweep in radians; a positive sweep is counterclockwise."""
@@ -244,6 +257,8 @@ class Outline:
             return (center[0] + radius * math.cos(angle), center[1] + radius * math.sin(angle))
         a, b = at(start), at(start + sweep)
         self.line(a, b)
+        points = [at(start + sweep * i / 16) for i in range(17)]
+        self.chords[-1:] = zip(points, points[1:])
         self.area += radius * radius * (sweep - math.sin(sweep)) / 2
         self.length += radius * abs(sweep) - math.dist(a, b)
         # The outermost points of the circle that the arc reaches.
@@ -251,6 +266,16 @@ class Outline:
             angle = quarter * math.pi / 2
             if ((angle - start) * math.copysign(1, sweep)) % (2 * math.pi) <= abs(sweep):
                 self.edge.append(at(angle))
+
+    def disc(self, center, radius):
+        """A whole circle. It has no corner, wherever its curve starts."""
+        x, y = center
+        self.area += math.pi * radius * radius
+        self.length += 2 * math.pi * radius
+        self.edge += [(x + radius, y), (x, y + radius), (x - radius, y), (x, y - radius)]
+        points = [turned(radius, 0.0, 5.625 * i) for i in range(65)]
+        points = [(x + dx, y + dy) for dx, dy in points]
+        self.chords += zip(points, points[1:])
 
     def bounds(self):
         points = self.corners + self.edge
@@ -302,10 +327,15 @@ def arc_through(outline, a, middle, b):
     outline.arc(center, math.dist(a, center), start, sweep)
 
 
-def file_outline(shape):
-    """The outline of a `gr_poly` or `gr_circle` of a board file."""
-    outline = Outline()
+def file_outline(shape, place=lambda x, y: (x, y)):
+    """The outline of a filled polygon or circle of a board file."""
+    if shape[0] == 'fp_circle':
+        outline = Outline()
+        center, edge = (xy(children(shape, name)[0]) for name in ('center', 'end'))
+        outline.disc(place(*center), math.dist(center, edge))
+        return outline
     if shape[0] == 'gr_circle':
+        outline = Outline()
         center, edge = (xy(children(shape, name)[0]) for name in ('center', 'end'))
         outline.arc(center, math.dist(center, edge), 0.0, 2 * math.pi)
         return outline
@@ -317,6 +347,14 @@ def file_outline(shape):
             pieces.append(tuple(xy(children(entry, name)[0]) for name in ('start', 'mid', 'end')))
         else:
             raise ParseError(f'unknown entry in a point list: {entry[0]}')
+    return closed(pieces, place)
+
+
+def closed(pieces, place=lambda x, y: (x, y)):
+    """The outline of corners (one point) and arcs (start, middle, and end), in order. `place`
+    puts each point on the board."""
+    outline = Outline()
+    pieces = [tuple(place(*point) for point in piece) for piece in pieces]
     for piece, after in zip(pieces, pieces[1:] + pieces[:1]):
         if len(piece) == 3:
             arc_through(outline, *piece)
@@ -335,6 +373,257 @@ def filled_copper(board):
             found.append({'layer': layer, 'net': net[0][-1] if net else '',
                           'outline': file_outline(shape)})
     return found
+
+
+# --- Tracks, vias, and pads in a board file -----------------------------------------------------
+
+def value(node, name, default=None):
+    """The first entry of a token that stands once in `node`."""
+    found = children(node, name)
+    return found[0][1] if found and len(found[0]) > 1 else default
+
+
+def copper_layers(board):
+    """The copper layers of a board file, from the top down."""
+    return [entry[1] for entry in children(board, 'layers')[0][1:] if entry[1].endswith('.Cu')]
+
+
+def file_tracks(board):
+    """Every track and arc: layer, net name (empty for none), width, ends, and middle."""
+    found = []
+    for track in children(board, 'segment') + children(board, 'arc'):
+        start, end = xy(children(track, 'start')[0]), xy(children(track, 'end')[0])
+        half = (xy(children(track, 'mid')[0]) if track[0] == 'arc'
+                else tuple((a + b) / 2 for a, b in zip(start, end)))
+        found.append({'type': 'arc' if track[0] == 'arc' else 'track',
+                      'layer': value(track, 'layer'), 'net': value(track, 'net', ''),
+                      'width': float(value(track, 'width')), 'ends': (start, end), 'middle': half})
+    return found
+
+
+def rings(node, layers):
+    """The layers of a hole that have a ring. KiCad can leave out those that nothing joins."""
+    if value(node, 'remove_unused_layers', 'no') != 'yes':
+        return set(layers)
+    named = children(node, 'zone_layer_connections')
+    kept = set(named[0][1:]) if named else set()
+    if value(node, 'keep_end_layers', 'no') == 'yes':
+        kept |= {layers[0], layers[-1]}
+    return kept
+
+
+def file_vias(board):
+    """Every via: place, type, first and last layer, and its ring on each layer that has one."""
+    stack, found = copper_layers(board), []
+    for via in children(board, 'via'):
+        words = [word for word in via[1:] if isinstance(word, str)]
+        if words not in ([], ['blind'], ['buried'], ['micro']):
+            raise ParseError(f'unknown via: {" ".join(words)}')
+        first, last = children(via, 'layers')[0][1:]
+        at = xy(children(via, 'at')[0])
+        ring = Outline()
+        ring.disc(at, float(value(via, 'size')) / 2)
+        joined = stack[stack.index(first):stack.index(last) + 1]
+        found.append({'at': at, 'type': words[0] if words else 'through', 'layers': (first, last),
+                      'copper': {layer: [ring] for layer in rings(via, joined)}})
+    return found
+
+
+def file_texts(board):
+    """Every text of the board itself: string, layer, place, turn, height, and alignment."""
+    found = []
+    for text in children(board, 'gr_text'):
+        spot, effects = children(text, 'at')[0], children(text, 'effects')[0]
+        found.append({'text': text[1], 'layer': value(text, 'layer'), 'at': xy(spot),
+                      'turn': float(spot[3]) if len(spot) > 3 else 0.0,
+                      'height': float(value(children(effects, 'font')[0], 'size')),
+                      'justify': {word for j in children(effects, 'justify') for word in j[1:]},
+                      'knockout': 'knockout' in children(text, 'layer')[0][2:]})
+    return found
+
+
+def file_drawings(board):
+    """The strokes and the filled shapes that the board itself has on a silkscreen or solder mask
+    layer. A circle that is not filled is two half circles, as in `neutral_drawings`."""
+    strokes, fills = [], []
+    for shape in (entry for entry in board if isinstance(entry, list)):
+        if not shape[0].startswith('gr_') or shape[0] == 'gr_text' or not value(
+                shape, 'layer', '').endswith(('.SilkS', '.Mask')):
+            continue
+        layer, width = value(shape, 'layer'), float(value(children(shape, 'stroke')[0], 'width'))
+        if shape[0] in ('gr_poly', 'gr_circle') and value(shape, 'fill') in ('yes', 'solid'):
+            fills.append({'layer': layer, 'width': width, 'outline': file_outline(shape)})
+            continue
+        if shape[0] == 'gr_circle':
+            (x, y), edge = (xy(children(shape, name)[0]) for name in ('center', 'end'))
+            r = math.dist((x, y), edge)
+            pieces = [((x + r, y), (x, y + r), (x - r, y)), ((x - r, y), (x, y - r), (x + r, y))]
+        elif shape[0] in ('gr_line', 'gr_arc'):
+            start, end = (xy(children(shape, name)[0]) for name in ('start', 'end'))
+            half = (xy(children(shape, 'mid')[0]) if shape[0] == 'gr_arc'
+                    else tuple((a + b) / 2 for a, b in zip(start, end)))
+            pieces = [(start, half, end)]
+        else:
+            raise ParseError(f'a drawing we do not know: {shape[0]}')
+        strokes += [{'type': 'stroke', 'layer': layer, 'net': '', 'width': width,
+                     'ends': (start, end), 'middle': half} for start, half, end in pieces]
+    return strokes, fills
+
+
+# The corners of a rectangle, counterclockwise: its two signs seen from above, with Y up.
+CORNERS = {'bottom_left': (-1, -1), 'bottom_right': (1, -1), 'top_right': (1, 1),
+           'top_left': (-1, 1)}
+
+
+def rectangle(width, height, round_by=None, cut_by=None):
+    """The pieces of a rectangle around the origin. The arguments give the radius of each round
+    corner and the size of each cut one, by name."""
+    pieces = []
+    for name, (sx, sy) in CORNERS.items():
+        x, y = sx * width / 2, sy * height / 2
+        radius, cut = (round_by or {}).get(name, 0.0), (cut_by or {}).get(name, 0.0)
+        size = cut or radius
+        ends = [(x, y - sy * size), (x - sx * size, y)]
+        if sx != sy:
+            ends.reverse()
+        if size <= ROUNDING:
+            pieces.append(((x, y),))
+        elif cut:
+            pieces += [(ends[0],), (ends[1],)]
+        else:
+            in_by = radius * (1 - math.sqrt(0.5))
+            pieces.append((ends[0], (x - sx * in_by, y - sy * in_by), ends[1]))
+    return pieces
+
+
+def pad_outlines(shape, node, place):
+    """The outlines that make up a pad's copper: `shape` is KiCad's word and `node` holds its
+    numbers. The measured corners of our test boards are the evidence (see the doc)."""
+    width, height = (float(number) for number in children(node, 'size')[0][1:3])
+    short = min(width, height)
+    if shape == 'circle':
+        outline = Outline()
+        outline.disc(place(0.0, 0.0), width / 2)
+        return [outline]
+    if shape == 'rect':
+        return [closed(rectangle(width, height), place)]
+    if shape == 'oval':
+        return [closed(rectangle(width, height, dict.fromkeys(CORNERS, short / 2)), place)]
+    if shape == 'roundrect':
+        cut = dict.fromkeys(next((c[1:] for c in children(node, 'chamfer')), []),
+                            float(value(node, 'chamfer_ratio', 0)) * short)
+        radius = dict.fromkeys(CORNERS, float(value(node, 'roundrect_rratio', 0)) * short)
+        return [closed(rectangle(width, height, radius, cut), place)]
+    if shape == 'trapezoid':
+        # The first number makes the left side longer, the second one the bottom side.
+        left, bottom = (float(number) / 2 for number in children(node, 'rect_delta')[0][1:3])
+        x, y = width / 2, height / 2
+        return [closed([((-x - bottom, -y - left),), ((x + bottom, -y + left),),
+                        ((x - bottom, y - left),), ((-x + bottom, y + left),)], place)]
+    if shape == 'custom':
+        outlines = []
+        for drawn in children(node, 'primitives')[0][1:]:
+            if (drawn[0] != 'gr_poly' or value(drawn, 'fill') != 'yes'
+                    or float(value(drawn, 'width', 0))):
+                raise ParseError(f'a custom pad with a {drawn[0]} we do not know')
+            outlines.append(file_outline(drawn, place))
+        # The anchor is copper too.
+        anchor = value(children(node, 'options')[0], 'anchor')
+        if anchor not in ('circle', 'rect'):
+            raise ParseError(f'unknown anchor: {anchor}')
+        if anchor == 'circle':
+            points = [turned(width / 2, 0.0, 22.5 * i) for i in range(16)]
+        else:
+            points = [piece[0] for piece in rectangle(width, height)]
+        if not any(all(inside(outline, place(*point)) for point in points)
+                   for outline in outlines):
+            outlines += pad_outlines(anchor, node, place)
+        return outlines
+    raise ParseError(f'unknown pad shape: {shape}')
+
+
+def inside(outline, point):
+    """Whether a point lies in an outline, by the crossings of a line to its right."""
+    x, y = point
+    crossings = 0
+    for (ax, ay), (bx, by) in outline.chords:
+        if (ay > y) != (by > y) and x < ax + (bx - ax) * (y - ay) / (by - ay):
+            crossings += 1
+    return crossings % 2 == 1
+
+
+def file_pads(board):
+    """Every pad: part, number, place, copper on each layer, and openings on each side."""
+    stack, found = copper_layers(board), []
+    general = next((float(value(setup, 'pad_to_mask_clearance', 0))
+                    for setup in children(board, 'setup')), 0.0)
+    for part in children(board, 'footprint'):
+        frame = children(part, 'at')[0]
+        turn = float(frame[3]) if len(frame) > 3 else 0.0
+
+        def on_board(x, y, origin=xy(frame), turn=turn):
+            x, y = turned(x, y, turn)
+            return x + origin[0], y + origin[1]
+
+        reference = next((p[2] for p in children(part, 'property') if p[1] == 'Reference'), '')
+        drawn = {'F.Mask': [], 'B.Mask': []}
+        for shape in children(part, 'fp_poly') + children(part, 'fp_circle'):
+            if value(shape, 'layer') in drawn and value(shape, 'fill') in ('yes', 'solid'):
+                drawn[value(shape, 'layer')].append(file_outline(shape, on_board))
+        for pad in children(part, 'pad'):
+            found.append(file_pad(pad, stack, on_board))
+            margin = value(pad, 'solder_mask_margin', value(part, 'solder_mask_margin', general))
+            found[-1].update(ref=reference, drawn=drawn, mask_margin=float(margin))
+    return found
+
+
+def file_pad(pad, stack, on_board):
+    number, kind, shape = pad[1:4]
+    spot = children(pad, 'at')[0]
+    at = on_board(*xy(spot))
+    # The angle in the file already holds that of the part.
+    angle = float(spot[3]) if len(spot) > 3 else 0.0
+    hole, dx, dy = None, 0.0, 0.0
+    for drill in children(pad, 'drill'):
+        hole = [float(word) for word in drill[1:] if isinstance(word, str) and word != 'oval']
+        hole = (hole[0], hole[-1])
+        for offset in children(drill, 'offset'):
+            dx, dy = xy(offset)
+
+    def place(x, y):
+        x, y = turned(x + dx, y + dy, angle)
+        return x + at[0], y + at[1]
+
+    layers = set()
+    for name in children(pad, 'layers')[0][1:]:
+        if name == '*.Cu':
+            layers.update(stack)
+        elif name in ('*.Mask', '*.Paste'):
+            layers.update(side + name[1:] for side in 'FB')
+        elif name in stack or name in ('F.Mask', 'B.Mask', 'F.Paste', 'B.Paste'):
+            layers.add(name)
+        else:
+            raise ParseError(f'a pad on an unknown layer: {name}')
+    shapes = dict.fromkeys(stack, (shape, pad))
+    for own in children(pad, 'padstack'):
+        if value(own, 'mode') != 'front_inner_back':
+            raise ParseError(f'unknown pad stack: {value(own, "mode")}')
+        for entry in children(own, 'layer'):
+            names = stack[1:-1] if entry[1] == 'Inner' else [entry[1]]
+            shapes.update(dict.fromkeys(names, (value(entry, 'shape'), entry)))
+    copper, drawn = {}, {}
+    own_layers = [name for name in stack if name in layers]
+    for layer in own_layers:
+        if not hole or layer in rings(pad, own_layers):
+            word, node = shapes[layer]
+            if id(node) not in drawn:
+                drawn[id(node)] = pad_outlines(word, node, place)
+            copper[layer] = drawn[id(node)]
+    size = tuple(float(word) for word in children(pad, 'size')[0][1:3])
+    return {'number': number, 'at': at, 'copper': copper, 'open': layers - set(stack),
+            # An unplated pad as large as its hole is how KiCad says a hole without copper.
+            'hole_alone': kind == 'np_thru_hole' and size == hole and not (dx or dy),
+            'paste_margin': float(value(pad, 'solder_paste_margin', 0))}
 
 
 # --- What the neutral document says ---------------------------------------------------------
@@ -394,10 +683,19 @@ def neutral_points(board_id, board):
 
 
 def neutral_holes(board_id, board):
-    """Every drilled hole on the board, as the two ends of the tool's travel."""
+    """Every drilled hole on the board, as the two ends of the tool's travel, with the first and
+    last copper layer it joins (None when the document does not name them)."""
     found = []
 
-    def add(path, drill, place):
+    def layers(span, bottom):
+        if span['type'] == 'through':
+            return 'F.Cu', 'B.Cu'
+        if span['type'] != 'layers':
+            return None
+        names = [board_layer(board, span[end], bottom) for end in ('start', 'end')]
+        return tuple(reversed(names) if bottom else names)
+
+    def add(path, drill, place, bottom=False):
         x, y = drill.get('offset', {}).get('x', 0.0), drill.get('offset', {}).get('y', 0.0)
         profile = drill['profile']
         dx = dy = 0.0
@@ -409,6 +707,7 @@ def neutral_holes(board_id, board):
             dx, dy = turned((profile['length'] - size) / 2, 0.0, profile.get('rotation', 0.0))
         found.append({'path': path, 'type': profile['type'], 'diameter': size,
                       'plating': drill.get('plating', 'unknown'),
+                      'layers': layers(drill['span'], bottom),
                       'at': place(x, y), 'start': place(x - dx, y - dy),
                       'end': place(x + dx, y + dy)})
 
@@ -418,7 +717,8 @@ def neutral_holes(board_id, board):
             return placed(component['placement'], x + pad['position']['x'],
                           y + pad['position']['y'])
         for i, drill in enumerate(pad.get('drills', [])):
-            add(f'{path}/drills/{i}', drill, on_board)
+            add(f'{path}/drills/{i}', drill, on_board,
+                component['placement']['side'] == 'bottom')
     for via_id, via in board.get('vias', {}).items():
         def at_via(x, y, via=via):
             return x + via['position']['x'], y + via['position']['y']
@@ -429,17 +729,301 @@ def neutral_holes(board_id, board):
     return found
 
 
+def curve_pieces(used):
+    """A curve of the document as corners (one point) and arcs (start, middle, and end) of at most
+    180 degrees, or None when it is neither a line nor circular."""
+    curve = used['curve']
+    a, b = used.get('interval') or (0.0, 1.0)
+    if used.get('reversed'):
+        a, b = b, a
+    if curve['type'] == 'line':
+        (x, y), (u, v) = ((curve[end]['x'], curve[end]['y']) for end in ('start', 'end'))
+        return [((x + (u - x) * t, y + (v - y) * t),) for t in (a, b)]
+    if curve['type'] not in ('arc', 'circle'):
+        return None
+    start = curve.get('start_angle', 0.0)
+    sweep = curve.get('sweep', 360.0)
+
+    def at(t):
+        x, y = turned(curve['radius'], 0.0, start + sweep * t)
+        return x + curve['center']['x'], y + curve['center']['y']
+
+    parts = 2 if abs(sweep * (b - a)) > 180 + ROUNDING else 1
+    stops = [a + (b - a) * i / (2 * parts) for i in range(2 * parts + 1)]
+    return [tuple(at(t) for t in stops[i:i + 3]) for i in range(0, 2 * parts, 2)]
+
+
+def neutral_tracks(board_id, board):
+    """What a board file should hold for each curve of each route. An arc of more than 180
+    degrees is two arcs there. A route we cannot compare has no ends."""
+    found = []
+    for route_id, route in board.get('routes', {}).items():
+        state = (route.get('net') or {}).get('state', 'unknown')
+        track = {'path': f'/boards/{board_id}/routes/{route_id}', 'label': f'track {route_id}',
+                 'layer': copper_name(board, route['layer']), 'state': state,
+                 'net': board['nets'][route['net']['id']]['net_name'] if state == 'net' else '',
+                 'width': route['width'].get('width')}
+        pieces = [curve_pieces(used) for used in route['path']]
+        if None in pieces or track['width'] is None:
+            found.append({**track, 'ends': None})
+            continue
+        found += stroke_items(track, pieces)
+    return found
+
+
+def stroke_items(item, pieces):
+    """One item for each line and arc of a path."""
+    found = []
+    for curve in pieces:
+        if len(curve[0]) == 1:
+            (start,), (end,) = curve
+            curve = [(start, tuple((a + b) / 2 for a, b in zip(start, end)), end)]
+        found += [{**item, 'ends': (start, end), 'middle': half} for start, half, end in curve]
+    return found
+
+
+def neutral_drawings(board_id, board):
+    """What a board file should hold for the board's own drawings on silkscreen and solder mask:
+    the curves of each stroke, and each filled area."""
+    strokes, fills = [], []
+    for graphic_id, graphic in board.get('graphics', {}).items():
+        layer = drawing_layer(board, graphic['layer'])
+        if not layer or not layer.endswith(('.SilkS', '.Mask')):
+            continue
+        geometry, width = graphic['geometry'], (graphic.get('stroke') or {}).get('width')
+        item = {'path': f'/boards/{board_id}/graphics/{graphic_id}', 'layer': layer, 'net': '',
+                'label': f'drawing {graphic_id}', 'state': 'unconnected', 'width': width}
+        region = geometry.get('region')
+        contours = [region['outer'], *region.get('holes', [])] if region else [geometry['path']]
+        filled = bool(region and graphic.get('filled'))
+        if filled:
+            outline = None if region.get('fill_rule') else neutral_outline(region)
+            # The stroke around an area with holes is drawn by itself.
+            own = 0.0 if region.get('holes') else width or 0.0
+            fills.append({**item, 'width': own, 'outline': outline})
+            if width is None or not region.get('holes'):
+                continue
+        pieces = [curve_pieces(used) for contour in contours for used in contour]
+        if None in pieces or width is None:
+            strokes.append({**item, 'ends': None})
+            continue
+        strokes += stroke_items(item, pieces)
+    return strokes, fills
+
+
+def neutral_texts(board_id, board):
+    """What a board file should say about each text of the board itself."""
+    found = []
+    for text_id, text in board.get('texts', {}).items():
+        up, _, across = text['anchor'].rpartition('_')
+        words = {'top', 'bottom', 'left', 'right'} & {up, across}
+        at = text['position']['x'], text['position']['y']
+        found.append({'path': f'/boards/{board_id}/texts/{text_id}', 'at': at, 'text': text['text'],
+                      'label': f'text {text_id} at {where(*at)}', 'height': text['size'],
+                      'layer': drawing_layer(board, text['layer']),
+                      'expression': bool(text.get('expression')),
+                      'turn': text.get('rotation', 0.0), 'knockout': bool(text.get('knockout')),
+                      'justify': words | ({'mirror'} if text.get('mirror') else set())})
+    return found
+
+
+def drawing_layer(board, layer_id):
+    """KiCad's name of the layer of a text or drawing, or None for a kind we do not compare."""
+    layer = board['layers'][layer_id]
+    if layer['kind'] == 'copper':
+        return copper_name(board, layer_id)
+    kind = {'silkscreen': 'SilkS', 'solder_mask': 'Mask', 'paste': 'Paste', 'fabrication': 'Fab',
+            'courtyard': 'CrtYd'}.get(layer['kind'])
+    side = {'top': 'F', 'bottom': 'B'}.get(layer.get('side'))
+    return f'{side}.{kind}' if kind and side else None
+
+
+def board_layer(board, layer_id, bottom=False):
+    """KiCad's name of a copper layer. A part on the bottom side is described as if it were on
+    top, so the layers of its pads change places."""
+    name = copper_name(board, layer_id)
+    if not bottom or name is None:
+        return name
+    if name in ('F.Cu', 'B.Cu'):
+        return 'B.Cu' if name == 'F.Cu' else 'F.Cu'
+    count = sum(1 for s in board['stackup']['strata']
+                if s.get('layer') and board['layers'][s['layer']]['kind'] == 'copper')
+    return f'In{count - 1 - int(name[2:-3])}.Cu'
+
+
+def shape_outlines(layer_shape, place):
+    """The outlines that make up one shape of a padstack, or None when we cannot compare it."""
+    offset, turn = layer_shape.get('offset') or {}, layer_shape.get('rotation', 0.0)
+    shape = layer_shape['shape']
+    kind = shape['type']
+
+    def on_board(x, y):
+        x, y = turned(x, y, turn)
+        return place(x + offset.get('x', 0.0), y + offset.get('y', 0.0))
+
+    if kind == 'circle':
+        outline = Outline()
+        outline.disc(on_board(0.0, 0.0), shape['diameter'] / 2)
+        return [outline]
+    if kind == 'polygon':
+        return [closed([((p['x'], p['y']),) for p in shape['points']], on_board)]
+    if kind == 'trapezoid':
+        x, top, y = shape['width'] / 2, shape['top_width'] / 2, shape['height'] / 2
+        return [closed([((-x, -y),), ((x, -y),), ((top, y),), ((-top, y),)], on_board)]
+    if kind == 'custom':
+        outlines = []
+        for operation in shape['operations']:
+            region = operation['region']
+            pieces = [curve_pieces(used) for used in region['outer']]
+            if (operation['op'] != 'union' or region.get('holes') or region.get('fill_rule')
+                    or None in pieces):
+                return None
+            # A line ends where the next curve starts.
+            pieces = [piece for curve in pieces for piece in (curve[:1] if len(curve[0]) == 1
+                                                              else curve)]
+            if len(pieces) == 1 and region['outer'][0]['curve']['type'] == 'line':
+                return None
+            outlines.append(closed(pieces, on_board))
+        return outlines
+    width, height = shape['width'], shape['height']
+    short = min(width, height)
+    corners = CORNERS if shape.get('corners') is None else shape['corners']
+    if kind == 'rectangle':
+        pieces = rectangle(width, height)
+    elif kind == 'oval':
+        pieces = rectangle(width, height, dict.fromkeys(CORNERS, short / 2))
+    elif kind == 'rounded_rectangle':
+        ratio = shape.get('corner_radius_ratio')
+        radius = shape.get('corner_radius') if ratio is None else ratio * short
+        if radius is None:
+            return None
+        pieces = rectangle(width, height, dict.fromkeys(corners, radius))
+    elif kind == 'chamfered_rectangle':
+        pieces = rectangle(width, height, None, dict.fromkeys(corners, shape['chamfer']))
+    else:
+        raise ParseError(f'unknown shape in the neutral document: {kind}')
+    return [closed(pieces, on_board)]
+
+
+def stack_copper(board, padstack, place, bottom=False):
+    """What a padstack says about each copper layer: `state` (`shape`, `none`, or `unknown` for a
+    shape we cannot compare), outlines, and the ID of the layer in the document."""
+    copper, drawn = {}, {}
+    for layer_id, layer_shape in padstack.get('layers', {}).items():
+        layer = board['layers'][layer_id]
+        if layer['kind'] != 'copper':
+            continue
+        name = board_layer(board, layer_id, bottom) or layer_id
+        if layer_shape['state'] != 'shape':
+            copper[name] = {'id': layer_id, 'state': 'none', 'outlines': []}
+            continue
+        key = json.dumps(layer_shape, sort_keys=True)
+        if key not in drawn:
+            drawn[key] = shape_outlines(layer_shape, place)
+        copper[name] = {'id': layer_id, 'outlines': drawn[key] or [],
+                        'state': 'unknown' if drawn[key] is None else 'shape'}
+    return copper
+
+
+def neutral_vias(board_id, board):
+    """What a board file should say about each via."""
+    found = []
+    for via_id, via in board.get('vias', {}).items():
+        x, y = via['position']['x'], via['position']['y']
+        span = via.get('span')
+        found.append({
+            'path': f'/boards/{board_id}/vias/{via_id}', 'at': (x, y), 'type': via['via_type'],
+            'label': f'via {via_id} at {where(x, y)}',
+            'layers': span and tuple(copper_name(board, span[end]) for end in ('start', 'end')),
+            'copper': stack_copper(board, via['padstack'],
+                                   lambda dx, dy, x=x, y=y: (x + dx, y + dy))})
+    return found
+
+
+def opening(board, padstack, kind, side, place):
+    """What a padstack states about the solder mask or paste on one of its own sides: None for
+    nothing, else the layer ID, whether it is open, the margin around the copper (None when it is
+    unknown), and the outlines of an opening of its own shape."""
+    for layer_id, layer in board['layers'].items():
+        if layer['kind'] != kind or layer.get('side') != side:
+            continue
+        shape = padstack.get('layers', {}).get(layer_id)
+        margin = padstack.get('margins', {}).get(layer_id)
+        tented = padstack.get('tenting', {}).get(layer_id)
+        if shape is None and margin is None and tented is None:
+            continue
+        said = {'id': layer_id, 'open': True, 'margin': None, 'ratio': None, 'outlines': None,
+                'field': 'margins'}
+        if tented:
+            said.update(open=False, field='tenting')
+        elif shape:
+            said.update(open=shape['state'] == 'shape', field='layers')
+            if said['open']:
+                said['outlines'] = shape_outlines(shape, place) or []
+        elif margin:
+            said.update(margin=margin.get('absolute'), ratio=margin.get('ratio'))
+        return said
+    return None
+
+
+def neutral_pads(board_id, board):
+    """What a board file should say about each pad, and about each hole of the board itself. A pad
+    without a hole and with copper on both faces is two pads there (`split`)."""
+    found = []
+    for path, component, pad_id, pad in pads(board_id, board):
+        placement = component['placement']
+        bottom = placement['side'] == 'bottom'
+
+        def place(x, y, placement=placement, pad=pad):
+            x, y = turned(x, y, pad.get('rotation', 0.0))
+            return placed(placement, x + pad['position']['x'], y + pad['position']['y'])
+
+        at = place(0.0, 0.0)
+        copper = stack_copper(board, pad['padstack'], place, bottom)
+        faces = [name for name in ('F.Cu', 'B.Cu')
+                 if copper.get(name, {}).get('state') in ('shape', 'unknown')]
+        drills = pad.get('drills', [])
+        split = not drills and len(faces) == 2
+        for face in faces if split else [None]:
+            own = {name: said for name, said in copper.items()
+                   if not split or name == face or (name not in faces and face == faces[0])}
+            openings = {}
+            for kind, suffix in (('solder_mask', 'Mask'), ('paste', 'Paste')):
+                for side in ('top', 'bottom'):
+                    name = 'F' if (side == 'top') != bottom else 'B'
+                    said = opening(board, pad['padstack'], kind, side, place)
+                    # A margin on a side without copper opens nothing.
+                    if said and (drills or f'{name}.Cu' in ([face] if split else faces)
+                                 or said['outlines'] is not None):
+                        openings[f'{name}.{suffix}'] = said
+            offset = drills[0].get('offset') or {} if drills else {}
+            found.append({'path': path, 'label': f'{component["designator"]} {pad_id}',
+                          'ref': component['designator'], 'number': pad.get('number'), 'at': at,
+                          'hole': place(offset.get('x', 0.0), offset.get('y', 0.0)),
+                          'copper': own, 'openings': openings, 'drilled': bool(drills),
+                          'split': split and face == faces[0]})
+    for i, drill in enumerate(board.get('drills', [])):
+        at = drill['offset']['x'], drill['offset']['y']
+        found.append({'path': f'/boards/{board_id}/drills/{i}', 'label': f'hole {i}', 'ref': '',
+                      'number': '', 'at': at, 'hole': at, 'copper': {}, 'openings': {},
+                      'drilled': True, 'split': False})
+    return found
+
+
 # --- Comparing ------------------------------------------------------------------------------
 
 class Losses:
     """The writer's loss notes, by path.
 
     The writer also puts one note on every nonempty collection of a board (`/boards/ID/vias`),
-    whatever happened to its members. Such a note explains no single difference.
+    whatever happened to its members, and one on the whole `padstack` and `drills` of every via
+    it writes. Such a note explains no single difference.
     """
+    EVERY_VIA = re.compile(r'/boards/[^/]+/vias/[^/]+/(padstack|drills)')
 
     def __init__(self, notes):
-        self.paths = {path for note in notes for path in note['paths']}
+        self.paths = {path for note in notes for path in note['paths']
+                      if not self.EVERY_VIA.fullmatch(path)}
 
     def cover(self, path):
         parts = path.split('/')
@@ -542,6 +1126,19 @@ def compare_nets(expected, actual, losses):
     return cell
 
 
+def to(layers):
+    return ' to '.join(str(layer) for layer in layers)
+
+
+def numbered(holes, stack):
+    """The holes of a drill file with the names of their layers. The file counts copper layers
+    from 1 at the top."""
+    for hole in holes:
+        if not all(1 <= number <= len(stack) for number in hole['layers'] or ()):
+            raise ParseError(f'a drill file for the copper layers {to(hole["layers"])}')
+        yield {**hole, 'layers': tuple(stack[number - 1] for number in hole['layers'] or ())}
+
+
 def middle(hole):
     return tuple((a + b) / 2 for a, b in zip(hole['start'], hole['end']))
 
@@ -564,13 +1161,19 @@ def compare_drills(expected, actual, losses):
                      for order in ((drilled['start'], drilled['end']),
                                    (drilled['end'], drilled['start'])))
         return (hole['diameter'] is not None and near(hole['diameter'], drilled['diameter']),
-                hole['plating'] == ('plated' if drilled['plated'] else 'unplated'), travel)
+                hole['plating'] == ('plated' if drilled['plated'] else 'unplated'), travel,
+                hole['layers'] == drilled['layers'])
 
     pairs, missing, extra = pair(expected, actual,
                                  lambda h: h['at'] if 'at' in h else middle(h), TOLERANCE,
                                  lambda h, d: sum(same(h, d)))
     for hole, drilled in pairs:
-        if not all(same(hole, drilled)):
+        *shape, layers = same(hole, drilled)
+        if not layers:
+            cell.differ(losses, f'{hole["path"]}/span',
+                        f'hole at {where(*hole["at"])} from {to(drilled["layers"])}, expected '
+                        + (to(hole['layers']) if hole['layers'] else 'an unknown layer'))
+        if not all(shape):
             # Only round holes and slots have a tool diameter.
             wanted = (f'{hole["plating"]} {hole["type"]} hole' if hole['diameter'] is None
                       else describe(hole))
@@ -581,6 +1184,253 @@ def compare_drills(expected, actual, losses):
                     f'{hole["plating"]} {hole["type"]} hole at {where(*hole["at"])} is missing')
     for drilled in extra:
         cell.wrong.append(f'{describe(drilled)} at {where(*middle(drilled))} is extra')
+    return cell
+
+
+def compare_tracks(expected, actual, losses, once=False):
+    """Lines and arcs one by one. The middle tells an arc from a line: KiCad saves an arc that
+    leaves its chord by less than a step of its grid as a line. `once` says that KiCad saves two
+    equal lines as one."""
+    cell = Cell(len(expected))
+    for track in [t for t in expected if t['ends'] is None]:
+        cell.differ(losses, track['path'], f'{track["label"]}: a curve or width we cannot compare')
+
+    def same(track, read):
+        ends = any(all(near(a, b) for p, q in zip(track['ends'], order) for a, b in zip(p, q))
+                   for order in (read['ends'], read['ends'][::-1]))
+        return (track['layer'] == read['layer'], ends, near(track['width'], read['width']),
+                track['net'] == read['net'])
+
+    pairs, missing, extra = pair([t for t in expected if t['ends']], actual,
+                                 lambda t: t['middle'], TOLERANCE,
+                                 lambda t, r: sum(w * s for w, s in zip((8, 4, 2, 2), same(t, r))))
+    for track, read in pairs:
+        layer, ends, width, net = same(track, read)
+        label, path = f'{track["label"]} at {where(*track["middle"])}', track['path']
+        if not layer:
+            cell.differ(losses, path, f'{label}: on {read["layer"]}, expected '
+                                      f'{track["layer"] or "a layer outside the stack"}')
+        if not ends:
+            cell.differ(losses, path, f'{label}: from {to(where(*p) for p in read["ends"])}, '
+                                      f'expected {to(where(*p) for p in track["ends"])}')
+        if not width:
+            cell.differ(losses, f'{path}/width', f'{label}: {read["width"]:g} mm wide, expected '
+                                                 f'{track["width"]:g} mm')
+        if track['state'] == 'unknown':
+            cell.differ(losses, f'{path}/net',
+                        f'{label}: unknown net became {read["net"] or "no net"}')
+        elif not net:
+            cell.differ(losses, f'{path}/net', f'{label}: net {read["net"] or "none"}, expected '
+                                               f'{track["net"] or "none"}')
+    for track in missing:
+        if once and any(all(same(track, read)) and all(
+                near(a, b) for a, b in zip(track['middle'], read['middle'])) for read in actual):
+            continue
+        cell.differ(losses, track['path'],
+                    f'{track["label"]} at {where(*track["middle"])} is missing')
+    for read in extra:
+        cell.wrong.append(f'{read["type"]} on {read["layer"]} at {where(*read["middle"])} is extra')
+    return cell
+
+
+def outlines_difference(wanted, got):
+    """What is different between two sets of outlines, or None."""
+    if len(wanted) != len(got):
+        return f'{len(got)} outlines, expected {len(wanted)}'
+    left, first = list(got), None
+    for outline in wanted:
+        differences = [outline_difference(outline, other) for other in left]
+        if None in differences:
+            left.pop(differences.index(None))
+        else:
+            first = first or differences[0]
+    return first
+
+
+def copper_differences(wanted, got):
+    """The path in the padstack and the text of each difference between what the document says
+    about each copper layer and the outlines in the file."""
+    found = []
+    for layer in sorted(set(wanted) | set(got)):
+        said, drawn = wanted.get(layer), got.get(layer)
+        if said is None:
+            found.append(('layers', f'copper on {layer}, which the document does not describe'))
+        elif said['state'] == 'unknown':
+            found.append((f'layers/{said["id"]}', f'a shape on {layer} we cannot compare'))
+        elif said['state'] == 'none' and drawn:
+            found.append((f'layers/{said["id"]}', f'copper on {layer}, expected none'))
+        elif said['state'] == 'shape' and not drawn:
+            found.append((f'layers/{said["id"]}', f'no copper on {layer}'))
+        elif drawn:
+            difference = outlines_difference(said['outlines'], drawn)
+            if difference:
+                found.append((f'layers/{said["id"]}', f'{layer}: {difference}'))
+    return found
+
+
+def compare_drawings(expected, actual, losses):
+    (strokes, fills), (drawn, filled) = expected, actual
+    # KiCad saves two equal drawings as one. It keeps both of two equal tracks.
+    cell = compare_tracks(strokes, drawn, losses, once=True)
+    cell.compared += len(fills)
+    remaining, matched = list(filled), []
+    for area in fills:
+        label = f'{area["label"]} on {area["layer"]}'
+        if area['outline'] is None:
+            cell.differ(losses, area['path'], f'{label}: a curve we cannot compare')
+            continue
+        found = next((shape for shape in remaining + matched if shape['layer'] == area['layer']
+                      and outline_difference(area['outline'], shape['outline']) is None), None)
+        if found is None:
+            cell.differ(losses, area['path'],
+                        f'{label} at {where(*area["outline"].bounds()[:2])} is missing')
+            continue
+        remaining = [shape for shape in remaining if shape is not found]
+        matched.append(found)
+        if not near(area['width'], found['width']):
+            cell.differ(losses, f'{area["path"]}/stroke', f'{label}: stroke {found["width"]:g} mm, '
+                                                          f'expected {area["width"]:g} mm')
+    for shape in remaining:
+        cell.wrong.append(f'filled shape on {shape["layer"]} at '
+                          f'{where(*shape["outline"].bounds()[:2])} is extra')
+    return cell
+
+
+def compare_texts(expected, actual, losses):
+    cell = Cell(len(expected))
+    pairs, missing, extra = pair(expected, actual, lambda t: t['at'], TOLERANCE,
+                                 lambda t, r: (t['text'] == r['text']) * 2
+                                 + (t['layer'] == r['layer']))
+    for text, read in pairs:
+        label, path = text['label'], text['path']
+        if text['text'] != read['text']:
+            cell.differ(losses, f'{path}/{"expression" if text["expression"] else "text"}',
+                        f'{label}: {read["text"]!r}, expected {text["text"]!r}')
+        if text['layer'] and text['layer'] != read['layer']:
+            cell.differ(losses, path, f'{label}: on {read["layer"]}, expected {text["layer"]}')
+        if not near((text['turn'] - read['turn'] + 180) % 360, 180):
+            cell.differ(losses, f'{path}/rotation', f'{label}: turned {read["turn"]:g}, expected '
+                                                    f'{text["turn"]:g} degrees')
+        if not near(text['height'], read['height']):
+            cell.differ(losses, f'{path}/size', f'{label}: {read["height"]:g} mm high, expected '
+                                                f'{text["height"]:g} mm')
+        if text['justify'] != read['justify']:
+            words = [' '.join(sorted(item['justify'])) or 'center' for item in (read, text)]
+            cell.differ(losses, f'{path}/anchor', f'{label}: {words[0]}, expected {words[1]}')
+        if text['knockout'] != read['knockout']:
+            cell.differ(losses, f'{path}/knockout', f'{label}: another knockout')
+    for text in missing:
+        cell.differ(losses, text['path'], f'{text["label"]} is missing')
+    for read in extra:
+        cell.wrong.append(f'text {read["text"]!r} at {where(*read["at"])} is extra')
+    return cell
+
+
+def compare_vias(expected, actual, losses):
+    cell = Cell(len(expected))
+    pairs, missing, extra = pair(expected, actual, lambda v: v['at'], TOLERANCE,
+                                 lambda v, r: (v['layers'] == r['layers']) * 2
+                                 + (v['type'] == r['type']))
+    for via, read in pairs:
+        if via['type'] != read['type']:
+            cell.differ(losses, f'{via["path"]}/via_type',
+                        f'{via["label"]}: {read["type"]}, expected {via["type"]}')
+        if via['layers'] != read['layers']:
+            cell.differ(losses, f'{via["path"]}/span',
+                        f'{via["label"]}: from {to(read["layers"])}, expected '
+                        + (to(via['layers']) if via['layers'] else 'an unknown span'))
+        for field, text in copper_differences(via['copper'], read['copper']):
+            cell.differ(losses, f'{via["path"]}/padstack/{field}', f'{via["label"]}: {text}')
+    for via in missing:
+        cell.differ(losses, via['path'], f'{via["label"]} is missing')
+    for read in extra:
+        cell.wrong.append(f'via at {where(*read["at"])} is extra')
+    return cell
+
+
+def opening_difference(layer, said, pad, read):
+    """The path in the padstack and the text of what is different in one opening, or None."""
+    is_open = layer in read['open']
+    mask = layer.endswith('.Mask')
+    margin = read['mask_margin' if mask else 'paste_margin']
+    path = f'{said["field"]}/{said["id"]}'
+    if said['outlines'] is not None:
+        # An opening of its own shape: a drawing in the part, or the pad's own copper.
+        drawn = read['drawn'][layer] if mask else []
+        used = [next((d for d in drawn if outline_difference(outline, d) is None), None)
+                for outline in said['outlines']]
+        if said['outlines'] and None not in used and not is_open:
+            return None
+        copper = read['copper'].get(f'{layer[0]}.Cu', [])
+        if is_open and near(margin, 0) and not outlines_difference(said['outlines'], copper):
+            return None
+        return path, f'{layer}: not the opening of its own shape'
+    if is_open != said['open']:
+        # The writer puts the note for the paste of a pad with a hole at the layer.
+        if not mask and pad['drilled']:
+            path = f'layers/{said["id"]}'
+        return path, f'{layer} is {"open" if is_open else "closed"}'
+    if not is_open:
+        return None
+    if said['margin'] is None:
+        return f'{path}/absolute', f'{layer}: unknown margin became {margin:g} mm'
+    if not near(said['margin'], margin):
+        return f'{path}/absolute', f'{layer}: margin {margin:g} mm, expected {said["margin"]:g} mm'
+    if said['ratio']:
+        return f'{path}/ratio', f'{layer}: no margin by ratio, expected {said["ratio"]:g}'
+    return None
+
+
+def compare_pads(expected, actual, losses):
+    cell = Cell(len(expected))
+
+    def spot(copper, hole):
+        """The middle of the top copper. Without copper, the hole."""
+        for _, outlines in sorted(copper.items(), key=lambda item: item[0] != 'F.Cu'):
+            if outlines:
+                boxes = [outline.bounds() for outline in outlines]
+                return tuple((min(b[i] for b in boxes) + max(b[i + 2] for b in boxes)) / 2
+                             for i in (0, 1))
+        return hole
+
+    for pad in expected:
+        pad['spot'] = spot({name: said['outlines'] for name, said in pad['copper'].items()},
+                           pad['hole'])
+    for read in actual:
+        read['spot'] = spot(read['copper'], read['at'])
+
+    def score(pad, read):
+        layers = {name for name, said in pad['copper'].items() if said['outlines']}
+        return ((pad['ref'] == read['ref']) * 4 + ((pad['number'] or '') == read['number']) * 2
+                + (layers == set(read['copper'])) * 8
+                + (not copper_differences(pad['copper'], read['copper'])))
+
+    pairs, missing, extra = pair(expected, actual, lambda p: p['spot'], TOLERANCE, score)
+    for pad, read in pairs:
+        if read['hole_alone'] and not any(said['outlines'] for said in pad['copper'].values()):
+            read['copper'] = {}
+        label, path = f'{pad["label"]} at {where(*pad["at"])}', pad['path']
+        if pad['ref'] != read['ref']:
+            cell.differ(losses, path, f'{label}: part {read["ref"] or "without a name"}')
+        if pad['number'] != read['number']:
+            cell.differ(losses, f'{path}/number', f'{label}: number {read["number"] or "empty"}, '
+                                                  f'expected {pad["number"] or "an unknown one"}')
+        if pad['split']:
+            cell.differ(losses, f'{path}/padstack/layers', f'{label}: one pad became two')
+        if not all(near(a, b) for a, b in zip(pad['at'], read['at'])):
+            cell.differ(losses, f'{path}/position', f'{label}: its center is at '
+                                                    f'{where(*read["at"])}')
+        for field, text in copper_differences(pad['copper'], read['copper']):
+            cell.differ(losses, f'{path}/padstack/{field}', f'{label}: {text}')
+        for layer, said in pad['openings'].items():
+            difference = opening_difference(layer, said, pad, read)
+            if difference:
+                cell.differ(losses, f'{path}/padstack/{difference[0]}', f'{label}: {difference[1]}')
+    for pad in missing:
+        cell.differ(losses, pad['path'], f'{pad["label"]} at {where(*pad["at"])} is missing')
+    for read in extra:
+        cell.wrong.append(f'pad {read["ref"]} {read["number"]}'.rstrip()
+                          + f' at {where(*read["at"])} is extra')
     return cell
 
 
@@ -663,7 +1513,7 @@ def outline_difference(wanted, got):
 
 def compare_copper(cell, board_id, board, shapes, losses):
     """Every piece of every copper region against the filled shapes KiCad saved."""
-    remaining = list(shapes)
+    remaining, matched = list(shapes), []
     for region_id, region in board.get('copper_regions', {}).items():
         path = f'/boards/{board_id}/copper_regions/{region_id}'
         layer = copper_name(board, region['layer'])
@@ -685,12 +1535,18 @@ def compare_copper(cell, board_id, board, shapes, losses):
                     difference = outline_difference(wanted, shape['outline'])
                     options.append((shape['net'] != net, difference is not None,
                                     len(options), difference, shape))
+            # KiCad saves two equal shapes as one.
+            if not options and any(
+                    shape['layer'] == layer and shape['net'] == net
+                    and outline_difference(wanted, shape['outline']) is None for shape in matched):
+                continue
             if not options:
                 cell.differ(losses, f'{path}/regions/{i}',
                             f'{label} at {where(*box[:2])} is missing')
                 continue
             other_net, _, _, difference, shape = min(options, key=lambda option: option[:3])
             remaining = [other for other in remaining if other is not shape]
+            matched.append(shape)
             if state == 'unknown':
                 cell.differ(losses, f'{path}/net',
                             f'{label}: unknown net became {shape["net"] or "no net"}')
@@ -774,10 +1630,13 @@ def check_board(kicad, name, source, work):
     row = {'board': name, 'cells': {}, 'violations': {}, 'note_counts': counts}
     cells = row['cells']
 
-    report = work / 'drc.json'
+    # The design check also writes KiCad's own saved copy, which holds what it read.
+    report, saved = work / 'drc.json', work / 'saved' / pcb.name
+    saved.parent.mkdir()
+    shutil.copyfile(pcb, saved)
     try:
-        kicad.make(report, 'pcb', 'drc', '--format', 'json', '--severity-all', '-o', str(report),
-                   str(pcb))
+        kicad.make(report, 'pcb', 'drc', '--format', 'json', '--severity-all', '--refill-zones',
+                   '--save-board', '-o', str(report), str(saved))
     except KiCadError as error:
         loads = Cell(1)
         loads.wrong.append(str(error).replace(f'{work}/', ''))
@@ -792,6 +1651,8 @@ def check_board(kicad, name, source, work):
     for violation in drc['violations'] + drc['unconnected_items']:
         kind = violation['type']
         row['violations'][kind] = row['violations'].get(kind, 0) + 1
+
+    kept = parse_board(saved.read_text(encoding='utf-8'))
 
     def nets():
         output = work / 'netlist.d356'
@@ -813,24 +1674,31 @@ def check_board(kicad, name, source, work):
         kicad.make(folder, 'pcb', 'export', 'drill', '--format', 'excellon',
                    '--excellon-separate-th', '-o', f'{folder}/', str(pcb))
         holes = [hole for path in sorted(folder.glob('*.drl'))
-                 for hole in parse_excellon(path.read_text(encoding='utf-8'))]
+                 for hole in numbered(parse_excellon(path.read_text(encoding='utf-8')),
+                                      copper_layers(kept))]
         return compare_drills(neutral_holes(board_id, board), holes, losses)
 
+    def tracks():
+        return compare_tracks(neutral_tracks(board_id, board), file_tracks(kept), losses)
+
+    def vias():
+        return compare_vias(neutral_vias(board_id, board), file_vias(kept), losses)
+
+    def pads_of_parts():
+        return compare_pads(neutral_pads(board_id, board), file_pads(kept), losses)
+
     def zones():
-        nets, shapes = [], []
-        if children(written, 'zone') or filled_copper(written):
-            # KiCad's own saved copy holds the zones and filled shapes it read.
-            saved = work / 'saved.kicad_pcb'
-            shutil.copyfile(pcb, saved)
-            output = work / 'saved.json'
-            kicad.make(output, 'pcb', 'drc', '--format', 'json', '--refill-zones', '--save-board',
-                       '-o', str(output), str(saved))
-            board_saved = parse_board(saved.read_text(encoding='utf-8'))
-            nets, shapes = zone_nets(board_saved), filled_copper(board_saved)
-        return compare_zones(board_id, board, nets, shapes, losses)
+        return compare_zones(board_id, board, zone_nets(kept), filled_copper(kept), losses)
+
+    def texts():
+        return compare_texts(neutral_texts(board_id, board), file_texts(kept), losses)
+
+    def drawings():
+        return compare_drawings(neutral_drawings(board_id, board), file_drawings(kept), losses)
 
     for column, compare in (('nets', nets), ('stackup', stackup), ('drills', drills),
-                            ('zones', zones)):
+                            ('tracks', tracks), ('vias', vias), ('pads', pads_of_parts),
+                            ('zones', zones), ('texts', texts), ('drawings', drawings)):
         try:
             cell = compare()
         except KiCadError as error:

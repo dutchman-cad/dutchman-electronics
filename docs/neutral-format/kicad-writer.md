@@ -286,6 +286,10 @@ place. A pad without a hole then sits at that place, or at its offset copper. Wh
 KiCad pad position is not the neutral pad center, a `target.intent_flattened` note at
 `position` says so. The copper and the hole do not move.
 
+KiCad has no number on an unplated pad. We write the number, and KiCad 10.0.9 saves the pad without
+it, so a `target.feature_dropped` note at `number` says so. We saw this on every unplated pad with a
+number, such as pad 1 of our Altium board `outline-with-hole`.
+
 A standalone hole is never a cut-out of the board. KiCad drills only pads and vias, so the hole
 gets a footprint. Its name `neutral:board_drill` is ours, its reference stays empty, and a
 `target.intent_flattened` note calls both synthetic.
