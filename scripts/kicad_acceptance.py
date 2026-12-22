@@ -337,7 +337,7 @@ def file_outline(shape, place=lambda x, y: (x, y)):
     if shape[0] == 'gr_circle':
         outline = Outline()
         center, edge = (xy(children(shape, name)[0]) for name in ('center', 'end'))
-        outline.arc(center, math.dist(center, edge), 0.0, 2 * math.pi)
+        outline.arc(place(*center), math.dist(center, edge), 0.0, 2 * math.pi)
         return outline
     pieces = []
     for entry in children(shape, 'pts')[0][1:]:
@@ -429,44 +429,87 @@ def file_vias(board):
     return found
 
 
-def file_texts(board):
-    """Every text of the board itself: string, layer, place, turn, height, and alignment."""
+def part_frame(part):
+    """The designator of a footprint, its turn, and its points on the board."""
+    frame = children(part, 'at')[0]
+    origin, turn = xy(frame), float(frame[3]) if len(frame) > 3 else 0.0
+
+    def on_board(x, y):
+        x, y = turned(x, y, turn)
+        return x + origin[0], y + origin[1]
+
+    reference = next((p[2] for p in children(part, 'property') if p[1] == 'Reference'), '')
+    return reference, turn, on_board
+
+
+def is_yes(node, name):
+    return any(c[1:] in ([], ['yes']) for c in children(node, name)) or name in node[1:]
+
+
+def file_texts(board, own=False):
+    """Every text of the board and of its parts, a shown field too: string, layer, place, turn,
+    height, and alignment. `own` says that footprints have texts of their own, which we do not
+    compare."""
+    texts = [(text, text[1], '', lambda x, y: (x, y)) for text in children(board, 'gr_text')]
+    for part in children(board, 'footprint'):
+        reference, _, on_board = part_frame(part)
+        texts += [(text, text[2], reference, on_board)
+                  for text in children(part, 'fp_text') + children(part, 'property')
+                  # KiCad saves a place for every field.
+                  if children(text, 'at') and not is_yes(text, 'hide')]
     found = []
-    for text in children(board, 'gr_text'):
+    for text, content, part, place in texts:
         spot, effects = children(text, 'at')[0], children(text, 'effects')[0]
-        found.append({'text': text[1], 'layer': value(text, 'layer'), 'at': xy(spot),
-                      'turn': float(spot[3]) if len(spot) > 3 else 0.0,
+        # The angle in the file already holds that of the part.
+        turn = float(spot[3]) if len(spot) > 3 else 0.0
+        if text[0] != 'gr_text' and not is_yes(text, 'unlocked') and 90 < turn % 360 <= 270:
+            # KiCad draws such a text upright.
+            turn += 180
+        found.append({'text': content, 'layer': value(text, 'layer'), 'at': place(*xy(spot)),
+                      'turn': turn, 'part': part, 'uncompared': bool(part and own),
                       'height': float(value(children(effects, 'font')[0], 'size')),
                       'justify': {word for j in children(effects, 'justify') for word in j[1:]},
                       'knockout': 'knockout' in children(text, 'layer')[0][2:]})
     return found
 
 
-def file_drawings(board):
-    """The strokes and the filled shapes that the board itself has on a silkscreen or solder mask
-    layer. A circle that is not filled is two half circles, as in `neutral_drawings`."""
+def file_drawings(board, own=False):
+    """The strokes and the filled shapes that the board and its parts have on a silkscreen or
+    solder mask layer. A circle that is not filled is two half circles, as in `neutral_drawings`.
+    `own` says that footprints have drawings of their own, which we do not compare."""
+    shapes = [(shape, '', lambda x, y: (x, y)) for shape in board
+              if isinstance(shape, list) and shape[0].startswith('gr_') and shape[0] != 'gr_text']
+    for part in children(board, 'footprint'):
+        reference, _, on_board = part_frame(part)
+        shapes += [(['gr_' + shape[0][3:], *shape[1:]], reference, on_board) for shape in part
+                   if isinstance(shape, list) and shape[0].startswith('fp_')
+                   and shape[0] != 'fp_text']
     strokes, fills = [], []
-    for shape in (entry for entry in board if isinstance(entry, list)):
-        if not shape[0].startswith('gr_') or shape[0] == 'gr_text' or not value(
-                shape, 'layer', '').endswith(('.SilkS', '.Mask')):
+    for shape, part, place in shapes:
+        layer = value(shape, 'layer', '')
+        if not layer.endswith(('.SilkS', '.Mask')):
             continue
-        layer, width = value(shape, 'layer'), float(value(children(shape, 'stroke')[0], 'width'))
+        width = float(value(children(shape, 'stroke')[0], 'width'))
+        # A shape of a part on the solder mask can be the opening of a pad: see `file_pads`.
+        item = {'layer': layer, 'width': width, 'part': part,
+                'uncompared': bool(part and (own or layer.endswith('.Mask')))}
         if shape[0] in ('gr_poly', 'gr_circle') and value(shape, 'fill') in ('yes', 'solid'):
-            fills.append({'layer': layer, 'width': width, 'outline': file_outline(shape)})
+            fills.append({**item, 'outline': file_outline(shape, place)})
             continue
         if shape[0] == 'gr_circle':
             (x, y), edge = (xy(children(shape, name)[0]) for name in ('center', 'end'))
             r = math.dist((x, y), edge)
+            x, y = place(x, y)
             pieces = [((x + r, y), (x, y + r), (x - r, y)), ((x - r, y), (x, y - r), (x + r, y))]
         elif shape[0] in ('gr_line', 'gr_arc'):
-            start, end = (xy(children(shape, name)[0]) for name in ('start', 'end'))
-            half = (xy(children(shape, 'mid')[0]) if shape[0] == 'gr_arc'
+            start, end = (place(*xy(children(shape, name)[0])) for name in ('start', 'end'))
+            half = (place(*xy(children(shape, 'mid')[0])) if shape[0] == 'gr_arc'
                     else tuple((a + b) / 2 for a, b in zip(start, end)))
             pieces = [(start, half, end)]
         else:
             raise ParseError(f'a drawing we do not know: {shape[0]}')
-        strokes += [{'type': 'stroke', 'layer': layer, 'net': '', 'width': width,
-                     'ends': (start, end), 'middle': half} for start, half, end in pieces]
+        strokes += [{**item, 'type': 'stroke', 'net': '', 'ends': (start, end), 'middle': half}
+                    for start, half, end in pieces]
     return strokes, fills
 
 
@@ -558,14 +601,7 @@ def file_pads(board):
     general = next((float(value(setup, 'pad_to_mask_clearance', 0))
                     for setup in children(board, 'setup')), 0.0)
     for part in children(board, 'footprint'):
-        frame = children(part, 'at')[0]
-        turn = float(frame[3]) if len(frame) > 3 else 0.0
-
-        def on_board(x, y, origin=xy(frame), turn=turn):
-            x, y = turned(x, y, turn)
-            return x + origin[0], y + origin[1]
-
-        reference = next((p[2] for p in children(part, 'property') if p[1] == 'Reference'), '')
+        reference, _, on_board = part_frame(part)
         drawn = {'F.Mask': [], 'B.Mask': []}
         for shape in children(part, 'fp_poly') + children(part, 'fp_circle'):
             if value(shape, 'layer') in drawn and value(shape, 'fill') in ('yes', 'solid'):
@@ -782,9 +818,22 @@ def stroke_items(item, pieces):
     return found
 
 
+def owner_of(board, item):
+    """The designator of the part that a text or drawing of the board belongs to."""
+    owner = item.get('owner') or {}
+    if owner.get('kind') != 'component':
+        return ''
+    return board['components'][owner['id']]['designator']
+
+
+def own_items(board, kind):
+    """Whether a footprint has texts or drawings that are not the board's."""
+    return any(footprint.get(kind) for footprint in board.get('footprints', {}).values())
+
+
 def neutral_drawings(board_id, board):
-    """What a board file should hold for the board's own drawings on silkscreen and solder mask:
-    the curves of each stroke, and each filled area."""
+    """What a board file should hold for the board's drawings on silkscreen and solder mask, with
+    or without a part: the curves of each stroke, and each filled area."""
     strokes, fills = [], []
     for graphic_id, graphic in board.get('graphics', {}).items():
         layer = drawing_layer(board, graphic['layer'])
@@ -792,7 +841,8 @@ def neutral_drawings(board_id, board):
             continue
         geometry, width = graphic['geometry'], (graphic.get('stroke') or {}).get('width')
         item = {'path': f'/boards/{board_id}/graphics/{graphic_id}', 'layer': layer, 'net': '',
-                'label': f'drawing {graphic_id}', 'state': 'unconnected', 'width': width}
+                'label': f'drawing {graphic_id}', 'state': 'unconnected', 'width': width,
+                'part': owner_of(board, graphic)}
         region = geometry.get('region')
         contours = [region['outer'], *region.get('holes', [])] if region else [geometry['path']]
         filled = bool(region and graphic.get('filled'))
@@ -812,7 +862,7 @@ def neutral_drawings(board_id, board):
 
 
 def neutral_texts(board_id, board):
-    """What a board file should say about each text of the board itself."""
+    """What a board file should say about each text of the board, with or without a part."""
     found = []
     for text_id, text in board.get('texts', {}).items():
         up, _, across = text['anchor'].rpartition('_')
@@ -821,7 +871,7 @@ def neutral_texts(board_id, board):
         found.append({'path': f'/boards/{board_id}/texts/{text_id}', 'at': at, 'text': text['text'],
                       'label': f'text {text_id} at {where(*at)}', 'height': text['size'],
                       'layer': drawing_layer(board, text['layer']),
-                      'expression': bool(text.get('expression')),
+                      'expression': bool(text.get('expression')), 'part': owner_of(board, text),
                       'turn': text.get('rotation', 0.0), 'knockout': bool(text.get('knockout')),
                       'justify': words | ({'mirror'} if text.get('mirror') else set())})
     return found
@@ -1187,6 +1237,21 @@ def compare_drills(expected, actual, losses):
     return cell
 
 
+def compared(items):
+    return [item for item in items if not item.get('uncompared')]
+
+
+def same_part(item, read):
+    """Whether both belong to the same part. A track of a board belongs to none."""
+    return item.get('part', '') == read.get('part', '')
+
+
+def compare_part(cell, item, read, label, losses):
+    if not same_part(item, read):
+        cell.differ(losses, f'{item["path"]}/owner', f'{label}: in {read["part"] or "no part"}, '
+                                                     f'expected {item["part"] or "no part"}')
+
+
 def compare_tracks(expected, actual, losses, once=False):
     """Lines and arcs one by one. The middle tells an arc from a line: KiCad saves an arc that
     leaves its chord by less than a step of its grid as a line. `once` says that KiCad saves two
@@ -1203,10 +1268,12 @@ def compare_tracks(expected, actual, losses, once=False):
 
     pairs, missing, extra = pair([t for t in expected if t['ends']], actual,
                                  lambda t: t['middle'], TOLERANCE,
-                                 lambda t, r: sum(w * s for w, s in zip((8, 4, 2, 2), same(t, r))))
+                                 lambda t, r: sum(w * s for w, s in zip((16, 8, 4, 4), same(t, r)))
+                                 + 2 * same_part(t, r))
     for track, read in pairs:
         layer, ends, width, net = same(track, read)
         label, path = f'{track["label"]} at {where(*track["middle"])}', track['path']
+        compare_part(cell, track, read, label, losses)
         if not layer:
             cell.differ(losses, path, f'{label}: on {read["layer"]}, expected '
                                       f'{track["layer"] or "a layer outside the stack"}')
@@ -1223,12 +1290,12 @@ def compare_tracks(expected, actual, losses, once=False):
             cell.differ(losses, f'{path}/net', f'{label}: net {read["net"] or "none"}, expected '
                                                f'{track["net"] or "none"}')
     for track in missing:
-        if once and any(all(same(track, read)) and all(
+        if once and any(all(same(track, read)) and same_part(track, read) and all(
                 near(a, b) for a, b in zip(track['middle'], read['middle'])) for read in actual):
             continue
         cell.differ(losses, track['path'],
                     f'{track["label"]} at {where(*track["middle"])} is missing')
-    for read in extra:
+    for read in compared(extra):
         cell.wrong.append(f'{read["type"]} on {read["layer"]} at {where(*read["middle"])} is extra')
     return cell
 
@@ -1279,7 +1346,8 @@ def compare_drawings(expected, actual, losses):
         if area['outline'] is None:
             cell.differ(losses, area['path'], f'{label}: a curve we cannot compare')
             continue
-        found = next((shape for shape in remaining + matched if shape['layer'] == area['layer']
+        shapes = sorted(remaining + matched, key=lambda shape: not same_part(area, shape))
+        found = next((shape for shape in shapes if shape['layer'] == area['layer']
                       and outline_difference(area['outline'], shape['outline']) is None), None)
         if found is None:
             cell.differ(losses, area['path'],
@@ -1287,10 +1355,11 @@ def compare_drawings(expected, actual, losses):
             continue
         remaining = [shape for shape in remaining if shape is not found]
         matched.append(found)
+        compare_part(cell, area, found, label, losses)
         if not near(area['width'], found['width']):
             cell.differ(losses, f'{area["path"]}/stroke', f'{label}: stroke {found["width"]:g} mm, '
                                                           f'expected {area["width"]:g} mm')
-    for shape in remaining:
+    for shape in compared(remaining):
         cell.wrong.append(f'filled shape on {shape["layer"]} at '
                           f'{where(*shape["outline"].bounds()[:2])} is extra')
     return cell
@@ -1299,10 +1368,11 @@ def compare_drawings(expected, actual, losses):
 def compare_texts(expected, actual, losses):
     cell = Cell(len(expected))
     pairs, missing, extra = pair(expected, actual, lambda t: t['at'], TOLERANCE,
-                                 lambda t, r: (t['text'] == r['text']) * 2
-                                 + (t['layer'] == r['layer']))
+                                 lambda t, r: (t['text'] == r['text']) * 4
+                                 + (t['layer'] == r['layer']) * 2 + same_part(t, r))
     for text, read in pairs:
         label, path = text['label'], text['path']
+        compare_part(cell, text, read, label, losses)
         if text['text'] != read['text']:
             cell.differ(losses, f'{path}/{"expression" if text["expression"] else "text"}',
                         f'{label}: {read["text"]!r}, expected {text["text"]!r}')
@@ -1321,7 +1391,7 @@ def compare_texts(expected, actual, losses):
             cell.differ(losses, f'{path}/knockout', f'{label}: another knockout')
     for text in missing:
         cell.differ(losses, text['path'], f'{text["label"]} is missing')
-    for read in extra:
+    for read in compared(extra):
         cell.wrong.append(f'text {read["text"]!r} at {where(*read["at"])} is extra')
     return cell
 
@@ -1691,10 +1761,12 @@ def check_board(kicad, name, source, work):
         return compare_zones(board_id, board, zone_nets(kept), filled_copper(kept), losses)
 
     def texts():
-        return compare_texts(neutral_texts(board_id, board), file_texts(kept), losses)
+        return compare_texts(neutral_texts(board_id, board),
+                             file_texts(kept, own_items(board, 'texts')), losses)
 
     def drawings():
-        return compare_drawings(neutral_drawings(board_id, board), file_drawings(kept), losses)
+        return compare_drawings(neutral_drawings(board_id, board),
+                                file_drawings(kept, own_items(board, 'graphics')), losses)
 
     for column, compare in (('nets', nets), ('stackup', stackup), ('drills', drills),
                             ('tracks', tracks), ('vias', vias), ('pads', pads_of_parts),

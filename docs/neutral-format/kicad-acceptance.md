@@ -40,8 +40,8 @@ assembly variants. For each board the example writes `NAME.kicad_pcb`, `NAME.cir
 | vias | The saved copy | [Every via](#tracks-and-vias): position, type, the layers it joins, and the ring on each of them |
 | pads | The saved copy | [Every pad](#pads): number, center, copper on each layer, and mask and paste openings |
 | zones | The saved copy | Number of copper zones and the net of each, and [every copper region](#copper-regions) |
-| texts | The saved copy | [Every text of the board itself](#texts-and-drawings): string, layer, position, turn, height, and alignment |
-| drawings | The saved copy | [Every drawing of the board itself](#texts-and-drawings) on silkscreen and solder mask |
+| texts | The saved copy | [Every text of the board](#texts-and-drawings), with or without a part: string, layer, position, turn, height, alignment, and part |
+| drawings | The saved copy | [Every drawing of the board](#texts-and-drawings) on silkscreen and solder mask, with or without a part |
 | notes | Nothing | Number of notes from reading and from writing |
 
 The saved copy holds what KiCad read, so we open each board once for `loads` and for the six columns
@@ -124,7 +124,12 @@ A token or shape outside this table stops the check instead of being guessed.
 
 ## Texts and drawings
 
-These are the board's own texts and drawings, not those of its parts. A drawing is compared line by
+These are the texts and drawings that the document has on the board. One that belongs to a part is in
+the footprint of that part in KiCad, and we compare it where it is on the board. It must be in the
+right part. The designator and the value of a part count as texts when KiCad shows them. Texts and
+drawings that the document has in a footprint are not compared. When a board has some, we report no
+extra ones in its parts, and we never report an extra shape of a part on the solder mask, because it
+can be the opening of a pad. A drawing is compared line by
 line as a track is, and a filled one by its outline as a copper region is. KiCad saves two equal
 drawings, or two equal filled shapes on copper, as one, and we count that as right. It keeps both
 of two equal tracks.
@@ -187,7 +192,7 @@ For drill files and the job file we follow [the Gerber sources page](../gerber-s
 ## What this does not check
 
 - The saved fill of a zone, and the thermal settings of pads and zones.
-- The texts and drawings of parts, drawings on copper and on other layers, the pen width and font of
+- The texts and drawings that the document has in a footprint, drawings on copper and on other layers, the pen width and font of
   a text, and the solder mask over vias.
 - Copper layers of a board whose stackup is not written: the cell is `not written`.
 - KiCad's own edit and save of our boards. The Circuit JSON output has

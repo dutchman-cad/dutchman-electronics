@@ -782,6 +782,48 @@ class ObjectTests(unittest.TestCase):
                                  '/boards/b/graphics/a2', '/boards/b/graphics/l',
                                  '/boards/b/graphics/l2').startswith('noted'))
 
+    def test_texts_and_drawings_of_a_part(self):
+        data = board()
+        part, item = next(iter(data['components'].items()))
+        name, owner = item['designator'], {'kind': 'component', 'id': part}
+        # The part is at (20, 10) and turned by 90 degrees: (x, y) in it is (20 - y, 10 + x).
+        data['texts'] = {'t': {'text': name, 'layer': 'silk', 'size': 1.0, 'anchor': 'center',
+                               'rotation': 180.0, 'position': {'x': 20, 'y': 12}, 'owner': owner}}
+        data['graphics'] = {'l': {'layer': 'silk', 'stroke': {'width': 0.15}, 'owner': owner,
+                                  'geometry': {'type': 'path', 'path': [line((20, 11), (17, 11))]}}}
+        effects = '(effects (font (size 1 1)))'
+        text = f'''(footprint "f" (layer "F.Cu") (at 20 -10 90)
+            (property "Reference" "{name}" (at 2 0 180) (unlocked yes) (layer "F.SilkS") {effects})
+            (property "Value" "x" (at 0 0 90) (layer "F.Fab") (hide yes) {effects})
+            (fp_line (start 1 0) (end 1 -3) (stroke (width 0.15)) (layer "F.SilkS"))
+            (fp_poly (pts (xy 0 0) (xy 1 0) (xy 1 1)) (stroke (width 0)) (fill yes)
+              (layer "F.Mask")))'''
+
+        def both(written, own=False):
+            kept = parsed(written)
+            return (check.compare_texts(check.neutral_texts('b', data),
+                                        check.file_texts(kept, own), losses()).result()['text'],
+                    check.compare_drawings(check.neutral_drawings('b', data),
+                                           check.file_drawings(kept, own),
+                                           losses()).result()['text'])
+        self.assertEqual(both(text), ('right', 'right'))
+        # KiCad draws a text of a part upright unless it is unlocked.
+        self.assertIn('turned 360, expected 180', both(text.replace('(unlocked yes)', ''))[0])
+        self.assertIn('is missing', both(text.replace('(at 20 -10 90)', '(at 20 -10 0)'))[1])
+        # The right place in the wrong part, or in none.
+        other = both(text.replace(f'"{name}"', '"Z9"', 1))
+        self.assertIn(f'in Z9, expected {name}', other[1])
+        free = f'''(gr_text "{name}" (at 20 -12 180) (layer "F.SilkS") {effects})
+            (gr_line (start 20 -11) (end 17 -11) (stroke (width 0.15)) (layer "F.SilkS"))'''
+        for result in both(free):
+            self.assertIn(f'in no part, expected {name}', result)
+        # What a footprint has besides is extra, unless the document has such items.
+        more = f'''(fp_text user "M" (at 5 5 0) (layer "F.SilkS") {effects})
+            (fp_line (start 5 5) (end 6 5) (stroke (width 0.1)) (layer "F.SilkS")))'''
+        for result in both(text[:-1] + more):
+            self.assertIn('is extra', result)
+        self.assertEqual(both(text[:-1] + more, own=True), ('right', 'right'))
+
 
 # Stands in for kicad-cli: it refuses the board whose name says so and prints the samples.
 FAKE = '''#!{python}
