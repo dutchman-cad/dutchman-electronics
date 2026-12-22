@@ -1,0 +1,171 @@
+//! A part keeps its value, part number, and footprint name where Circuit JSON has a field. The
+//! board is the CC0 envelope example: 1.6 mm thick, with R1 on top at (-12, 0).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
+use dutchman_board_core::Budget;
+use dutchman_board_format_tscircuit::encode;
+use serde_json::{json, Value};
+
+const VALUE: &str = "/boards/b/components/c/value";
+const KIND: &str = "/boards/b/components/c/properties/source_kind";
+const NAME: &str = "/boards/b/components/c/footprint/name";
+
+struct Written {
+    elements: Vec<Value>,
+    lost: Vec<String>,
+}
+
+impl Written {
+    fn all(&self, kind: &str) -> Vec<&Value> {
+        self.elements.iter().filter(|e| e["type"] == kind).collect()
+    }
+    fn part(&self) -> &Value {
+        self.all("source_component")[0]
+    }
+    fn lost(&self, path: &str) -> bool {
+        self.lost.iter().any(|p| p == path)
+    }
+}
+
+/// Writes the example after giving its part a value, a kind, and a footprint name.
+fn written(kind: Option<&str>, value: &str, name: &str, change: impl Fn(&mut Value)) -> Written {
+    let mut document: Value = serde_json::from_str(include_str!(
+        "../../../examples/valid/tscircuit-envelope.json"
+    ))
+    .unwrap();
+    let board = &mut document["boards"]["b"];
+    board["footprints"]["fp"]["name"] = json!(name);
+    let part = &mut board["components"]["c"];
+    part["value"] = json!(value);
+    if let Some(kind) = kind {
+        part["properties"] = json!({ "source_kind": kind });
+    }
+    change(part);
+    let document = serde_json::from_value(document).unwrap();
+    let encoded = encode(&document, &Budget::default(), false).unwrap();
+    Written {
+        elements: serde_json::from_slice(&encoded.bytes).unwrap(),
+        lost: encoded
+            .notes
+            .into_iter()
+            .flat_map(|note| note.field_paths)
+            .collect(),
+    }
+}
+
+fn near(value: &Value, expected: f64) {
+    let value = value.as_f64().unwrap();
+    assert!((value - expected).abs() < 0.001, "{value} != {expected}");
+}
+
+#[test]
+fn a_resistor_keeps_its_value_and_footprint_name() {
+    let out = written(Some("simple_resistor"), "10k\u{3a9}", "res0603", |_| {});
+    assert_eq!(out.part()["ftype"], "simple_resistor");
+    near(&out.part()["resistance"], 10000.0);
+    assert_eq!(out.part()["display_resistance"], "10k\u{3a9}");
+    assert_eq!(out.part()["display_value"], "10k\u{3a9}");
+    let [body] = out.all("cad_component")[..] else {
+        panic!("one body");
+    };
+    assert_eq!(body["footprinter_string"], "res0603");
+    assert_eq!(body["pcb_component_id"], "b/c");
+    near(&body["position"]["x"], -12.0);
+    near(&body["position"]["y"], 0.0);
+    near(&body["position"]["z"], 0.8);
+    near(&body["rotation"]["z"], 0.0);
+    for path in [VALUE, KIND, NAME] {
+        assert!(!out.lost(path), "{path}");
+    }
+}
+
+#[test]
+fn a_capacitor_value_is_read_in_farads() {
+    for (text, farads) in [("100nF", 1e-7), ("4.7\u{b5}F", 4.7e-6), ("22pF", 22e-12)] {
+        let out = written(Some("simple_capacitor"), text, "cap0805", |_| {});
+        assert_eq!(out.part()["ftype"], "simple_capacitor", "{text}");
+        assert_eq!(out.part()["capacitance"].as_f64(), Some(farads), "{text}");
+        assert_eq!(out.part()["display_capacitance"], text);
+    }
+}
+
+#[test]
+fn an_incomplete_value_leaves_a_plain_chip_with_a_note() {
+    let long = "1".repeat(100_000);
+    let cases = [
+        ("simple_resistor", ""),
+        ("simple_resistor", "10k 1%"),
+        ("simple_resistor", "10k\"\n"),
+        ("simple_resistor", "1.2.3"),
+        ("simple_resistor", ".5"),
+        ("simple_resistor", "4k7"),
+        ("simple_resistor", long.as_str()),
+        ("simple_capacitor", "100n"),
+        ("simple_capacitor", "0F"),
+        ("simple_led", "10k"),
+    ];
+    for (kind, value) in cases {
+        let out = written(Some(kind), value, "res0603", |_| {});
+        let label: String = value.chars().take(20).collect();
+        assert_eq!(out.part()["ftype"], "simple_chip", "{kind} {label:?}");
+        // The text is kept whatever it says; only the kind is lost.
+        assert_eq!(out.part()["display_value"], value, "{kind} {label:?}");
+        assert!(!out.lost(VALUE) && out.lost(KIND), "{kind} {label:?}");
+    }
+}
+
+#[test]
+fn a_designator_or_a_value_alone_states_no_kind_and_no_tscircuit_name() {
+    let out = written(None, "10k", "R_0603_1608Metric", |_| {});
+    assert_eq!(out.part()["name"], "R1");
+    assert_eq!(out.part()["ftype"], "simple_chip");
+    assert_eq!(out.part()["display_value"], "10k");
+    assert!(out.part().get("manufacturer_part_number").is_none());
+    assert!(out.all("cad_component").is_empty());
+    assert!(!out.lost(VALUE) && out.lost(NAME));
+}
+
+#[test]
+fn only_a_stated_manufacturer_part_number_is_written_as_one() {
+    let stated = written(None, "TL072", "SOIC8", |part| {
+        part["properties"] = json!({ "manufacturer_part_number": "TL072CDR", "MPN": "x" });
+    });
+    assert_eq!(stated.part()["manufacturer_part_number"], "TL072CDR");
+    let path = "/boards/b/components/c/properties";
+    assert!(!stated.lost(&format!("{path}/manufacturer_part_number")));
+    assert!(stated.lost(&format!("{path}/MPN")));
+}
+
+#[test]
+fn a_hostile_footprint_name_is_escaped_or_noted() {
+    let odd = "a \"b\"\nc";
+    let out = written(Some("simple_chip"), "x", odd, |_| {});
+    assert_eq!(out.all("cad_component")[0]["footprinter_string"], odd);
+    for name in [String::new(), "  ".into(), "n".repeat(100_000)] {
+        let out = written(Some("simple_chip"), "x", &name, |_| {});
+        assert!(out.all("cad_component").is_empty());
+        assert!(out.lost(NAME));
+    }
+}
+
+#[test]
+fn a_part_on_the_bottom_has_a_body_only_at_the_turn_our_board_shows() {
+    let under = |turn: f64| {
+        written(Some("simple_resistor"), "1k", "res0603", move |part| {
+            part["placement"]["side"] = json!("bottom");
+            part["placement"]["rotation"] = json!(turn);
+        })
+    };
+    let flat = under(0.0);
+    let body = flat.all("cad_component")[0];
+    near(&body["position"]["z"], -0.8);
+    near(&body["rotation"]["y"], 180.0);
+    let turned = under(90.0);
+    assert!(turned.all("cad_component").is_empty());
+    assert!(turned.lost(NAME));
+}

@@ -133,10 +133,11 @@ class ComparisonTests(unittest.TestCase):
         found = cells(source(), written())
         self.assertEqual({name: c['result'] for name, c in found.items()},
                          {**dict.fromkeys(check.COLUMNS, 'right'), **dict.fromkeys(
-                             ('tracks', 'silkscreen', 'paste'), 'nothing to compare')}, found)
+                             ('tracks', 'silkscreen', 'paste', 'parts'), 'nothing to compare')},
+                         found)
         self.assertEqual({name: c['compared'] for name, c in found.items()},
                          {'nets': 3, 'drills': 3, 'pads': 3, 'areas': 1, 'outline': 2, 'tracks': 0,
-                          'silkscreen': 0, 'paste': 0})
+                          'silkscreen': 0, 'paste': 0, 'parts': 0})
 
     def test_nothing_to_compare_is_not_right(self):
         board, elements = source(), written()
@@ -145,7 +146,7 @@ class ComparisonTests(unittest.TestCase):
             'nets': 'nothing to compare', 'drills': 'nothing to compare',
             'pads': 'nothing to compare', 'areas': 'nothing to compare', 'outline': 'right',
             'tracks': 'nothing to compare', 'silkscreen': 'nothing to compare',
-            'paste': 'nothing to compare'})
+            'paste': 'nothing to compare', 'parts': 'nothing to compare'})
 
     def test_each_fault_is_wrong_in_its_own_columns(self):
         def change(kind, **fields):
@@ -894,6 +895,81 @@ class ReportTests(unittest.TestCase):
         for entry in json.loads(check.KNOWN.read_text()):
             self.assertEqual(sorted(entry), ['board', 'column', 'difference', 'reason'])
             self.assertTrue(entry['reason'])
+
+
+class PartTests(unittest.TestCase):
+    """The values of components.circuit.json: R1 is 10k at (-20, 10)."""
+
+    KEY = '/boards/board/components/component-0'
+
+    def compare(self, *notes, **changes):
+        board = {'components': [{'designator': 'R1', 'side': 'Top', 'at': {'x': -20, 'y': 10},
+                                 'comment': '10k\u03a9', 'footprint': 'res0603',
+                                 'source_kind': 'simple_resistor'}]}
+        read = {'source': {'ftype': 'simple_resistor', 'resistance': 10000,
+                           'display_resistance': '10k\u03a9', 'display_value': '10k\u03a9'},
+                'cad': {'footprinter_string': 'res0603'}}
+        for element, fields in changes.items():
+            read[element] = None if fields is None else {**read[element], **fields}
+        elements = [
+            {'type': 'source_component', 'source_component_id': 's', 'name': 'R1',
+             **(read['source'] or {'ftype': 'simple_chip'})},
+            {'type': 'pcb_component', 'pcb_component_id': 'p', 'source_component_id': 's',
+             'center': {'x': -20, 'y': 10}, 'layer': 'top'}]
+        if read['cad'] is not None:
+            elements.append({'type': 'cad_component', 'pcb_component_id': 'p', **read['cad']})
+        said = check.Notes([('target.feature_dropped', self.KEY + path) for path in notes], False)
+        return check.compare_parts(check.source_parts(board), check.written_parts(elements), said)
+
+    def test_right_values(self):
+        cell = self.compare()
+        self.assertEqual((cell.wrong, cell.noted, cell.compared), ([], [], 1))
+
+    def test_wrong_values(self):
+        for changes, words in (({'source': {'display_value': '1k'}}, "value '1k'"),
+                               ({'source': {'display_resistance': '1k'}}, "displays '1k'"),
+                               ({'source': {'resistance': 1000}}, '1000 for the value'),
+                               ({'cad': {'footprinter_string': 'res0805'}}, "name 'res0805'")):
+            # A note explains what is missing, never what is different.
+            cell = self.compare('/value', '/footprint/name', **changes)
+            self.assertTrue(any(words in s for s in cell.wrong), (words, cell.wrong))
+
+    def test_missing_values(self):
+        cell = self.compare(source=None, cad=None)
+        self.assertEqual(len(cell.wrong), 2, cell.wrong)
+        cell = self.compare('/value', '/footprint/name', source=None, cad=None)
+        self.assertEqual((cell.wrong, len(cell.noted)), ([], 2))
+
+    def chip(self, written, *notes):
+        source = [{'key': self.KEY, 'ref': 'U1', 'at': (0, 5), 'side': 'top', 'value': 'TL072',
+                   'footprint': None, 'kind': None, 'part number': None}]
+        element = {'type': 'source_component', 'source_component_id': 's', 'name': 'U1',
+                   'ftype': 'simple_chip'}
+        if written is not None:
+            element['display_value'] = written
+        elements = [element, {'type': 'pcb_component', 'pcb_component_id': 'p',
+                              'source_component_id': 's', 'center': {'x': 0, 'y': 5},
+                              'layer': 'top'}]
+        said = check.Notes([('target.feature_dropped', self.KEY + path) for path in notes], False)
+        return check.compare_parts(source, check.written_parts(elements), said)
+
+    def test_a_chip_with_its_value(self):
+        cell = self.chip('TL072')
+        self.assertEqual((cell.wrong, cell.noted), ([], []))
+
+    def test_a_chip_without_its_value(self):
+        self.assertEqual(self.chip(None).wrong, ["part U1: value None, expected 'TL072'"])
+        self.assertEqual(self.chip(None, '/value').wrong, [])
+
+    def test_a_chip_with_a_wrong_value(self):
+        cell = self.chip('TL074', '/value')
+        self.assertEqual(cell.wrong, ["part U1: value 'TL074', expected 'TL072'"])
+
+    def test_a_missing_part_is_wrong(self):
+        source = [{'key': self.KEY, 'ref': 'R1', 'at': (0, 0), 'side': 'top', 'value': None,
+                   'footprint': None, 'kind': None, 'part number': None}]
+        cell = check.compare_parts(source, [], check.Notes([], False))
+        self.assertEqual(cell.wrong, ['part R1: missing'])
 
 
 class SilkPartTests(unittest.TestCase):

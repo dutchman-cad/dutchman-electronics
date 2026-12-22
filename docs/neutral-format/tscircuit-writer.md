@@ -137,7 +137,8 @@ The element shapes come from four vendored files under `src/pcb`: `pcb_copper_po
 | Neutral content | Circuit JSON output | Left out with a note |
 | --- | --- | --- |
 | Copper region with straight edges and no holes | `pcb_copper_pour` of shape `polygon` | |
-| Copper region with arcs, circles, or holes | `pcb_copper_pour` of shape `brep`, one ring per contour | Ellipses, Béziers, splines, and regions that need a fill rule or whose contours cross |
+| Copper region with arcs, circles, or holes | `pcb_copper_pour` of shape `brep`, one ring per contour | Ellipses, Béziers, splines, and regions that need a fill rule |
+| Copper region whose contours cross | The contours joined: one pour for each piece of copper, with arcs as chords and `geometry.approximated`, and `target.intent_flattened` | A region with too much to join |
 | Zone with a current saved fill | One pour for each filled region | The designed boundary and all pour rules, with `target.intent_flattened` at the zone |
 | Zone with no fill, or with a stale or unknown one | Nothing | The whole zone |
 | Net of a region or zone | `source_net_id` of the pour | A region or zone whose net is unknown gets a note at its `net`; one on no net has no `source_net_id` and no note |
@@ -191,11 +192,48 @@ The only field for any of these in the vendored definitions is `do_not_place` of
 fitted, and `false` for one that is. An unknown state writes no field.
 
 The definitions we hold have no field for a free property of a part or for an assembly
-variant. Each property and each variant gets a `target.feature_dropped` note at its own path, such as
+variant. Each variant, and each property that [no field holds](#values-and-footprint-names), gets a `target.feature_dropped` note at its own path, such as
 `/boards/b/variants/v`.
 
 Our reader takes `do_not_place` of a `pcb_component` as the fitted state; a part without the
 field is fitted. The tests write `k10-dnp`, where only R2 is not fitted, and read it back.
+
+## Values and footprint names
+
+The fields come from the vendored `src/source/base/source_component_base.ts`,
+`src/source/source_simple_resistor.ts`, `src/source/source_simple_capacitor.ts`, and
+`src/cad/cad_component.ts`.
+
+| Neutral content | Circuit JSON output | Definition |
+| --- | --- | --- |
+| Value of any part | `display_value`, the text unchanged | Base line 32, `display_value: z.string().optional(),` |
+| Property `manufacturer_part_number` | `manufacturer_part_number` | Base line 28, `manufacturer_part_number: z.string().optional(),` |
+| Property `source_kind` of `simple_resistor`, and a value that is a resistance | That `ftype`, with `resistance` in ohms and the value also in `display_resistance` | Resistor lines 11 and 12, `resistance,` and `display_resistance: z.string().optional(),` |
+| Property `source_kind` of `simple_capacitor`, and a value that is a capacitance | That `ftype`, with `capacitance` in farads and the value also in `display_capacitance` | Capacitor lines 11 and 13, `capacitance,` and `display_capacitance: z.string().optional(),` |
+| Footprint name of a part that has a `source_kind` | A `cad_component` with the name in `footprinter_string` | CAD component line 35, `footprinter_string: z.string().optional(),` |
+
+The `cad_component` stands at the part's place, half the board's thickness from its middle, as
+those of our CC0 board
+[components.circuit.json](../../crates/tscircuit-json/tests/boards/components.circuit.json) do:
+R1 at z 0.8 on a 1.6 mm board, C1 turned 90 degrees, and R2 on the bottom at z -0.8, turned 180
+degrees about Y.
+
+We never guess a kind from a designator, and we write a part number only where the document
+states one under that name. A typed value must be a quantity from end to end: digits with at most
+one decimal point, then an SI prefix. A resistance may end in `Ω` or `ohm`, and a capacitance
+must end in `F`. A value over 32 bytes is not read as a quantity. Every other part stays a
+`simple_chip` with its value text, and with a note at `properties/source_kind` when it has a kind.
+
+The definition lists `footprinter_string` under the ways to generate a 3D model (line 34), so a
+library name from another program does not go there. A note at `footprint/name` also covers a name
+over 256 bytes, a board without an outline, and a turned part on the bottom: our board shows only
+an unturned one.
+
+A part's height has no place: `width` and `height` of `pcb_component.ts` (lines 56 and 57) are
+lengths in the plane of the board, and the neutral component states no height.
+
+Our reader takes `display_value` as the part's value, or else `display_resistance` or
+`display_capacitance`.
 
 ## Via spans and pad nets
 

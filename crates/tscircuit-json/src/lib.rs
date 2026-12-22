@@ -40,6 +40,8 @@ const MAX_POINTS: usize = 1_000_000;
 const MAX_LAYERS: u64 = 64;
 /// The most tscircuit errors copied into notes one by one; the rest are counted.
 const MAX_LISTED_ERRORS: usize = 20;
+/// The longest value text of a part that we keep.
+const MAX_VALUE_BYTES: usize = 256;
 /// The most pen strokes all silkscreen texts of a board are drawn with; the rest are counted.
 const MAX_TEXT_STROKES: usize = 2_000_000;
 /// The most characters one silkscreen text may hold.
@@ -674,6 +676,20 @@ impl Reader {
             .iter()
             .filter_map(|e| Some((text(e, "source_component_id")?, text(e, "ftype")?)))
             .collect();
+        // The value of each part, as the file displays it: `display_value`, or else what a
+        // resistor or capacitor displays.
+        let values: BTreeMap<&str, &str> = of("source_component")
+            .iter()
+            .filter_map(|e| {
+                let typed = match text(e, "ftype") {
+                    Some("simple_resistor") => text(e, "display_resistance"),
+                    Some("simple_capacitor") => text(e, "display_capacitance"),
+                    _ => None,
+                };
+                let value = text(e, "display_value").or(typed)?;
+                Some((text(e, "source_component_id")?, value))
+            })
+            .collect();
         let footprints: BTreeMap<&str, &str> = of("cad_component")
             .iter()
             .filter_map(|e| Some((text(e, "pcb_component_id")?, text(e, "footprinter_string")?)))
@@ -932,6 +948,14 @@ impl Reader {
                         // Vias and other placed items carry a pcb_component without a name.
                         continue;
                     };
+                    let mut value = text(e, "source_component_id")
+                        .and_then(|s| values.get(s).copied())
+                        .unwrap_or_default();
+                    // Many parts may name one source component, so we bound what each copies.
+                    if value.len() > MAX_VALUE_BYTES {
+                        self.skip("part value texts longer than 256 bytes omitted");
+                        value = "";
+                    }
                     match point(e, "center") {
                         Some(at) => components.push(Placement {
                             designator: designator.to_string(),
@@ -955,7 +979,7 @@ impl Reader {
                             // Named by `pcb_component.ts` of the definitions; absent is placed.
                             fitted: e.get("do_not_place").and_then(Value::as_bool) != Some(true),
                             height: None,
-                            comment: String::new(),
+                            comment: value.to_string(),
                         }),
                         None => self.bad(kind),
                     }

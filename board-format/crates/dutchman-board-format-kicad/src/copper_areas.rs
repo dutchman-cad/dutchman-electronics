@@ -6,13 +6,16 @@
 use super::{point, quoted};
 use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
-    contours_meet as edges_meet, Board, Bounds, CopperRegion, Curve, CurveUse, FillStyle,
-    FillValidity, Id, Keepout, LayerKind, NetRef, ObjectClass, Point, Region, Restriction, Side,
-    Thermal, ThermalMode, Zone,
+    contours_meet as edges_meet, point_in_polygon, Board, Bounds, CopperRegion, Curve, CurveUse,
+    FillStyle, FillValidity, Id, Keepout, LayerKind, NetRef, ObjectClass, Point, Region,
+    Restriction, Side, Thermal, ThermalMode, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 mod bridges;
+mod merged;
+
+pub(super) use merged::{rings, Rings};
 
 /// Points closer than this are one point, millimeters (KiCad's own grid is one nanometer).
 const SAME_POINT: f64 = 1e-6;
@@ -126,6 +129,11 @@ impl Writer<'_> {
         }
     }
 
+    /// Reports contours that were joined into the rings of a region.
+    fn joined(&mut self, path: &str, found: &Rings) {
+        joined_notes(self.notes, path, found);
+    }
+
     /// Why a copper layer has no name in the file.
     fn no_layer(&self, id: &Id) -> &'static str {
         let layer = self.board.layers.get(id);
@@ -179,28 +187,35 @@ impl Writer<'_> {
         let mut written = false;
         for (i, region) in copper.regions.iter().enumerate() {
             self.check()?;
-            let shape = if region.holes.is_empty() {
-                filled_graphic(region)
+            let region_path = format!("{path}/regions/{i}");
+            let shapes = if region.holes.is_empty() && region.fill_rule.is_none() {
+                filled_graphic(region).map(|shape| vec![shape])
             } else {
-                ring(region, Arcs::Exact, &mut self.meter)?
-                    .map(|r| format!("(gr_poly {}", points(&r.corners)))
+                rings(region, Arcs::Exact, &mut self.meter)?.map(|found| {
+                    self.joined(&region_path, &found);
+                    let polygons = found.rings.iter();
+                    polygons
+                        .map(|r| format!("(gr_poly {}", points(&r.corners)))
+                        .collect()
+                })
             };
-            match shape {
-                Some(shape) => {
-                    if !region.holes.is_empty() {
-                        self.flattened(&format!("{path}/regions/{i}/holes"), BRIDGED);
-                    }
-                    self.output.push_str(&format!(
-                        "{shape} (stroke (width 0) (type default)) (fill yes) (layer {}){net})\n",
-                        quoted(&layer)
-                    ));
-                    self.check()?;
-                    written = true;
-                }
-                None => self.dropped(
-                    &format!("{path}/regions/{i}"),
-                    "A filled KiCad graphic is written without a fill rule, with lines and circular arcs only, and with holes only when all contours are apart",
-                ),
+            let Some(shapes) = shapes else {
+                self.dropped(
+                    &region_path,
+                    "A filled KiCad graphic is written with lines and circular arcs only; an area with too much to join, or with no copper left, is left out",
+                );
+                continue;
+            };
+            if !region.holes.is_empty() {
+                self.flattened(&format!("{region_path}/holes"), BRIDGED);
+            }
+            for shape in shapes {
+                self.output.push_str(&format!(
+                    "{shape} (stroke (width 0) (type default)) (fill yes) (layer {}){net})\n",
+                    quoted(&layer)
+                ));
+                self.check()?;
+                written = true;
             }
         }
         if !written {
@@ -221,16 +236,15 @@ impl Writer<'_> {
     }
 
     fn zone(&mut self, path: &str, zone: &Zone) -> Result<(), Refusal> {
-        let ring = match zone.boundary.as_slice() {
-            [region] => {
-                ring(region, Arcs::Chords, &mut self.meter)?.map(|r| (r, !region.holes.is_empty()))
-            }
+        let boundary = match zone.boundary.as_slice() {
+            [region] => rings(region, Arcs::Chords, &mut self.meter)?
+                .map(|found| (found, !region.holes.is_empty())),
             _ => None,
         };
-        let Some((boundary, has_holes)) = ring else {
+        let Some((boundary, has_holes)) = boundary else {
             self.dropped(
                 path,
-                "A zone is written with one boundary region of lines and circular arcs, whose holes are apart",
+                "A zone is written with one boundary region of lines and circular arcs, and not too much to join",
             );
             return Ok(());
         };
@@ -254,7 +268,12 @@ impl Writer<'_> {
         if has_holes {
             self.flattened(&format!("{path}/boundary/0/holes"), BRIDGED);
         }
-        self.chorded(&format!("{path}/boundary/0"), boundary.deviation);
+        let boundary_path = format!("{path}/boundary/0");
+        if boundary.joined {
+            self.joined(&boundary_path, &boundary);
+        } else {
+            self.chorded(&boundary_path, boundary.deviation());
+        }
         let net = match self.net_name(&zone.net) {
             Some(name) => format!(" (net {name})"),
             None => {
@@ -268,18 +287,27 @@ impl Writer<'_> {
         let fills = self.current_fill(path, zone)?;
         for (id, name) in layers {
             let name = quoted(&name);
-            self.output.push_str(&format!(
-                "(zone{net} (layer {name}) {DISPLAY_HATCH}{settings}\n(polygon {})\n",
-                points(&boundary.corners)
-            ));
-            for ring in fills.get(id).into_iter().flatten() {
-                self.output.push_str(&format!(
-                    "(filled_polygon (layer {name}) {})\n",
-                    points(ring)
-                ));
+            let empty = Vec::new();
+            let saved = fills.get(id).unwrap_or(&empty);
+            // A saved ring goes into the zone of the piece that has most of its corners.
+            let mut owners = Vec::with_capacity(saved.len());
+            for ring in saved {
+                owners.push(owner(&boundary.rings, ring, &mut self.meter)?);
             }
-            self.output.push_str(")\n");
-            self.check()?;
+            for (piece, outline) in boundary.rings.iter().enumerate() {
+                self.output.push_str(&format!(
+                    "(zone{net} (layer {name}) {DISPLAY_HATCH}{settings}\n(polygon {})\n",
+                    points(&outline.corners)
+                ));
+                for (ring, _) in saved.iter().zip(&owners).filter(|(_, o)| **o == piece) {
+                    self.output.push_str(&format!(
+                        "(filled_polygon (layer {name}) {})\n",
+                        points(ring)
+                    ));
+                }
+                self.output.push_str(")\n");
+                self.check()?;
+            }
         }
         self.metadata(
             path,
@@ -424,24 +452,30 @@ impl Writer<'_> {
             if !self.layers.contains_key(id) {
                 continue;
             }
-            let mut rings = Vec::new();
+            let mut corners = Vec::new();
+            let mut written = 0;
             let mut deviation: Option<f64> = None;
             for region in regions {
-                match ring(region, Arcs::Chords, &mut self.meter)? {
-                    Some(ring) => {
-                        deviation = larger(deviation, ring.deviation);
-                        rings.push(ring.corners);
+                match merged::rings(region, Arcs::Chords, &mut self.meter)? {
+                    Some(found) => {
+                        if found.joined {
+                            self.joined(&format!("{path}/regions/{id}"), &found);
+                        } else {
+                            deviation = larger(deviation, found.deviation());
+                        }
+                        corners.extend(found.rings.into_iter().map(|r| r.corners));
+                        written += 1;
                     }
                     None => break,
                 }
             }
-            if rings.len() == regions.len() {
+            if written == regions.len() {
                 self.chorded(&format!("{path}/regions/{id}"), deviation);
-                out.insert(id, rings);
+                out.insert(id, corners);
             } else {
                 self.dropped(
                     &format!("{path}/regions/{id}"),
-                    "A saved fill is written with lines, circular arcs, and holes that are apart",
+                    "A saved fill is written with lines and circular arcs, and not too much to join",
                 );
             }
         }
@@ -504,24 +538,30 @@ impl Writer<'_> {
         for (i, region) in keepout.regions.iter().enumerate() {
             self.check()?;
             let region_path = format!("{path}/regions/{i}");
-            let Some(boundary) = ring(region, Arcs::Chords, &mut self.meter)? else {
+            let Some(boundary) = rings(region, Arcs::Chords, &mut self.meter)? else {
                 self.dropped(
                     &region_path,
-                    "A rule area is written with lines, circular arcs, and holes that are apart",
+                    "A rule area is written with lines and circular arcs, and not too much to join",
                 );
                 continue;
             };
             if !region.holes.is_empty() {
                 self.flattened(&format!("{region_path}/holes"), BRIDGED);
             }
-            self.chorded(&region_path, boundary.deviation);
+            if boundary.joined {
+                self.joined(&region_path, &boundary);
+            } else {
+                self.chorded(&region_path, boundary.deviation());
+            }
             for name in &layers {
-                self.output.push_str(&format!(
-                    "(zone (layer {}) {DISPLAY_HATCH} (keepout{rules})\n(polygon {}))\n",
-                    quoted(name),
-                    points(&boundary.corners)
-                ));
-                self.check()?;
+                for piece in &boundary.rings {
+                    self.output.push_str(&format!(
+                        "(zone (layer {}) {DISPLAY_HATCH} (keepout{rules})\n(polygon {}))\n",
+                        quoted(name),
+                        points(&piece.corners)
+                    ));
+                    self.check()?;
+                }
             }
             written = true;
         }
@@ -545,6 +585,31 @@ impl Writer<'_> {
             keepout.locked,
         );
         Ok(())
+    }
+}
+
+/// Reports contours that were joined into the rings of a region, and the chords that took.
+pub(super) fn joined_notes(notes: &mut Vec<Note>, path: &str, found: &Rings) {
+    if !found.joined {
+        return;
+    }
+    let pieces = found.rings.len();
+    let message = if pieces == 1 {
+        "Contours that touch, overlap, or lie in one another are joined; the area is that of the document".to_string()
+    } else {
+        format!("Contours that touch, overlap, or lie in one another are joined; the area is written as {pieces} pieces")
+    };
+    notes.push(Note::new("target.intent_flattened", Stage::Encode, message).with_path(path));
+    if let Some(deviation) = found.deviation() {
+        // Rounded up, so that the stated number is never too small.
+        let limit = (deviation * 1e6).ceil() / 1e6;
+        let message = format!(
+            "Circular arcs are written as chords at most {limit} mm from the true curve where contours are joined"
+        );
+        let mut note = Note::new("geometry.approximated", Stage::Encode, message).with_path(path);
+        note.method = Some("Uniform angular chords".into());
+        note.error_bound = Some(limit);
+        notes.push(note);
     }
 }
 
@@ -691,6 +756,8 @@ pub(super) enum Arcs {
 pub(super) struct Ring {
     pub(super) corners: Vec<Corner>,
     deviation: Option<f64>,
+    /// Whether contours of lines only touch without crossing, so that they may still overlap.
+    contact: bool,
 }
 
 /// A corner of a ring and the edge that leaves it for the next corner: a line, or an arc.
@@ -940,7 +1007,11 @@ fn start_leftmost(hole: &mut Vec<Corner>) {
 
 /// Replaces the arcs of a contour by chords whose corners lie on the arc. Returns the largest
 /// distance between a chord and its arc.
-fn flatten(contour: &mut Vec<Corner>, meter: &mut WorkMeter) -> Result<Option<f64>, Refusal> {
+fn flatten(
+    contour: &mut Vec<Corner>,
+    sagitta: f64,
+    meter: &mut WorkMeter,
+) -> Result<Option<f64>, Refusal> {
     let mut out = Vec::with_capacity(contour.len());
     let mut deviation: Option<f64> = None;
     for corner in contour.iter() {
@@ -949,7 +1020,7 @@ fn flatten(contour: &mut Vec<Corner>, meter: &mut WorkMeter) -> Result<Option<f6
             bend: None,
         });
         let Some(bend) = corner.bend else { continue };
-        let step = 2.0 * (1.0 - MAX_SAGITTA / bend.radius).max(0.0).acos();
+        let step = 2.0 * (1.0 - sagitta / bend.radius).max(0.0).acos();
         let step = step.to_degrees().min(45.0);
         let count = (bend.sweep.abs() / step).ceil().max(1.0);
         meter.spend(count as u64)?;
@@ -993,16 +1064,17 @@ pub(super) fn ring(
         .chain(&holes)
         .flatten()
         .any(|c| c.bend.is_some());
-    if !holes.is_empty() && contours_meet(&ring, &holes, curved, meter)? {
+    let mut contact = false;
+    if !holes.is_empty() && contours_meet(&ring, &holes, curved, &mut contact, meter)? {
         return Ok(None);
     }
     let mut deviation = None;
     if curved && arcs == Arcs::Chords {
         for contour in std::iter::once(&mut ring).chain(&mut holes) {
-            deviation = larger(deviation, flatten(contour, meter)?);
+            deviation = larger(deviation, flatten(contour, MAX_SAGITTA, meter)?);
         }
         // Contours closer than the chords are accurate could cross now.
-        if !holes.is_empty() && contours_meet(&ring, &holes, true, meter)? {
+        if !holes.is_empty() && contours_meet(&ring, &holes, true, &mut contact, meter)? {
             return Ok(None);
         }
     }
@@ -1021,7 +1093,28 @@ pub(super) fn ring(
     Ok(Some(Ring {
         corners: ring,
         deviation,
+        contact,
     }))
+}
+
+/// Which piece has most of the corners of a ring inside it.
+fn owner(pieces: &[Ring], ring: &[Corner], meter: &mut WorkMeter) -> Result<usize, Refusal> {
+    let mut best = (0, 0);
+    if pieces.len() < 2 {
+        return Ok(0);
+    }
+    for (i, piece) in pieces.iter().enumerate() {
+        meter.spend((piece.corners.len() as u64).saturating_mul(ring.len() as u64))?;
+        let outline: Vec<Point> = piece.corners.iter().map(|c| c.at).collect();
+        let inside = ring
+            .iter()
+            .filter(|c| point_in_polygon(c.at, &outline))
+            .count();
+        if inside > best.1 {
+            best = (i, inside);
+        }
+    }
+    Ok(best.0)
 }
 
 /// Where a ray to the left from `from` meets the edge from `a` to `b`: the nearest X, and for an
@@ -1146,11 +1239,12 @@ impl Edge {
 /// Whether two different contours of one region cross, or with `touching` also whether they
 /// touch. Only edges that lie close together are tested against each other. A region of lines
 /// only is tested for crossings; a hole that touches the ring where its bridge would start is
-/// found by [`bridges::join`].
+/// found by [`bridges::join`]. Without `touching`, `contact` is set when two of them touch.
 fn contours_meet(
     outer: &[Corner],
     holes: &[Vec<Corner>],
     touching: bool,
+    contact: &mut bool,
     meter: &mut WorkMeter,
 ) -> Result<bool, Refusal> {
     let edges = contour_edges(std::iter::once(outer).chain(holes.iter().map(Vec::as_slice)));
@@ -1170,6 +1264,9 @@ fn contours_meet(
         } else {
             (one, other)
         };
+        if !touching && !*contact && other.bounds.left <= one.bounds.right + SAME_POINT {
+            *contact = edges_touch(one, other);
+        }
         other.bounds.left <= one.bounds.right + slack
             && (segments_cross(one, other) || (touching && edges_touch(one, other)))
     })?;

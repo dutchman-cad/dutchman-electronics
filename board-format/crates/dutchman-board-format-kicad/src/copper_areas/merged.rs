@@ -1,0 +1,265 @@
+//! The closed rings of a region whose contours touch, overlap, or lie in one another: one ring
+//! for each piece of copper, with its holes bridged.
+use super::{
+    bridges, contour, contours_meet, flatten, larger, near, opens_toward, ring, start_leftmost,
+    Arcs, Corner, Ring, MAX_SAGITTA, SAME_POINT,
+};
+use dutchman_board_core::{Budget, Refusal, WorkMeter};
+use dutchman_board_model::{merge_contours, MergedPiece, MergedRing, Point, Region};
+
+/// The most work to join the contours of one region. More ends in a note.
+const MOST_WORK: u64 = 40_000_000;
+/// The most chords of one region that we join.
+const MOST_CHORDS: f64 = 1_000_000.0;
+/// Square millimeters: how much the chords of one contour may change its area.
+const AREA_ERROR: f64 = 0.0008;
+/// Square millimeters: a larger difference between two areas is not rounding.
+const SAME_AREA: f64 = 1e-6;
+
+/// The rings of one region.
+pub(crate) struct Rings {
+    pub(crate) rings: Vec<Ring>,
+    /// Whether contours were joined, so that the rings do not follow them one by one.
+    pub(crate) joined: bool,
+}
+
+impl Rings {
+    /// The largest distance of a chord from its arc.
+    pub(crate) fn deviation(&self) -> Option<f64> {
+        self.rings.iter().fold(None, |a, r| larger(a, r.deviation))
+    }
+}
+
+/// The region as closed rings: one with the holes bridged, when its contours are apart, and else
+/// the pieces of its copper. `None` when a contour has a curve other than a line or a circular
+/// arc, when there is too much to join, or when no copper is left.
+pub(crate) fn rings(
+    region: &Region,
+    arcs: Arcs,
+    meter: &mut WorkMeter,
+) -> Result<Option<Rings>, Refusal> {
+    let single = ring(region, arcs, meter)?;
+    // Lines that only touch can overlap without crossing. The bridged ring is then too small.
+    let doubtful = single.as_ref().is_none_or(|one| one.contact);
+    if doubtful {
+        let mut local = WorkMeter::new(&Budget {
+            max_work_units: MOST_WORK,
+            ..Budget::default()
+        });
+        let found = join(region, arcs, &mut local);
+        meter.spend(local.used().min(MOST_WORK))?;
+        if let Some(found) = found {
+            let differs = single.as_ref().is_none_or(|one| {
+                let joined: f64 = found.rings.iter().map(|r| area(&r.corners)).sum();
+                (joined - area(&one.corners)).abs() > SAME_AREA
+            });
+            if differs {
+                return Ok(Some(found));
+            }
+        }
+    }
+    Ok(single.map(|one| Rings {
+        rings: vec![one],
+        joined: false,
+    }))
+}
+
+/// The area of a ring of straight edges, from its first corner so that no digits are lost.
+fn area(ring: &[Corner]) -> f64 {
+    let origin = ring.first().map_or(Point::default(), |c| c.at);
+    let ends = ring.iter().cycle().skip(1);
+    let twice: f64 = ring
+        .iter()
+        .zip(ends)
+        .map(|(a, b)| {
+            (a.at.x - origin.x) * (b.at.y - origin.y) - (b.at.x - origin.x) * (a.at.y - origin.y)
+        })
+        .sum();
+    twice.abs() / 2.0
+}
+
+/// How far the chords of one contour may lie from its arcs, and how many chords that takes.
+fn chord_limit(corners: &[Corner]) -> (f64, f64) {
+    let length: f64 = corners
+        .iter()
+        .filter_map(|c| c.bend)
+        .map(|b| b.radius * b.sweep.abs().to_radians())
+        .sum();
+    // Chords take away about two thirds of the arc length times their distance.
+    let sagitta = (1.5 * AREA_ERROR / length.max(SAME_POINT)).clamp(1e-7, MAX_SAGITTA);
+    let chords = corners
+        .iter()
+        .map(|c| {
+            c.bend.map_or(1.0, |b| {
+                let step = 2.0 * (1.0 - sagitta / b.radius).max(0.0).acos();
+                (b.sweep.abs() / step.to_degrees().min(45.0))
+                    .ceil()
+                    .max(1.0)
+            })
+        })
+        .sum();
+    (sagitta, chords)
+}
+
+/// The contours as they are and as chords.
+struct Contours {
+    exact: Vec<Vec<Corner>>,
+    chords: Vec<Vec<Corner>>,
+    deviations: Vec<Option<f64>>,
+}
+
+fn contours(region: &Region, meter: &mut WorkMeter) -> Option<Contours> {
+    let mut exact = Vec::with_capacity(region.holes.len() + 1);
+    for path in std::iter::once(&region.outer).chain(&region.holes) {
+        exact.push(contour(path, meter).ok()??);
+    }
+    let limits: Vec<(f64, f64)> = exact.iter().map(|c| chord_limit(c)).collect();
+    let total: f64 = limits.iter().map(|l| l.1).sum();
+    if !total.is_finite() || total > MOST_CHORDS {
+        return None;
+    }
+    let mut chords = exact.clone();
+    let mut deviations = Vec::with_capacity(exact.len());
+    for (contour, (sagitta, _)) in chords.iter_mut().zip(limits) {
+        deviations.push(flatten(contour, sagitta, meter).ok()?);
+    }
+    Some(Contours {
+        exact,
+        chords,
+        deviations,
+    })
+}
+
+fn join(region: &Region, arcs: Arcs, meter: &mut WorkMeter) -> Option<Rings> {
+    let contours = contours(region, meter)?;
+    let points: Vec<Vec<Point>> = contours
+        .chords
+        .iter()
+        .map(|c| c.iter().map(|corner| corner.at).collect())
+        .collect();
+    let pieces = merge_contours(&points, region.fill_rule, meter).ok()??;
+    if pieces.is_empty() {
+        return None;
+    }
+    // Contours that meet no other one keep their arcs. Where that does not give one ring for
+    // each piece, everything is chords.
+    let exact = arcs == Arcs::Exact;
+    let rings = exact
+        .then(|| bridge(&pieces, &contours, true, meter))
+        .flatten()
+        .or_else(|| bridge(&pieces, &contours, false, meter))?;
+    Some(Rings {
+        rings,
+        joined: true,
+    })
+}
+
+/// Bridges the holes of each piece.
+fn bridge(
+    pieces: &[MergedPiece],
+    contours: &Contours,
+    exact: bool,
+    meter: &mut WorkMeter,
+) -> Option<Vec<Ring>> {
+    let mut rings = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+        let mut deviation = None;
+        let mut corners = |ring: &MergedRing| -> Vec<Corner> {
+            match ring {
+                MergedRing::Input(i) if exact => {
+                    contours.exact.get(*i).cloned().unwrap_or_default()
+                }
+                MergedRing::Input(i) => {
+                    deviation = larger(deviation, contours.deviations.get(*i).copied().flatten());
+                    contours.chords.get(*i).cloned().unwrap_or_default()
+                }
+                MergedRing::Traced(points) => {
+                    // Its chords come from any of the contours.
+                    let worst = contours.deviations.iter().copied().fold(None, larger);
+                    deviation = larger(deviation, worst);
+                    points
+                        .iter()
+                        .map(|p| Corner { at: *p, bend: None })
+                        .collect()
+                }
+            }
+        };
+        let mut outer = corners(&piece.outer);
+        let mut holes: Vec<Vec<Corner>> = piece.holes.iter().map(&mut corners).collect();
+        holes.iter_mut().for_each(|hole| {
+            start_leftmost(hole);
+            open_to_the_left(hole);
+        });
+        let curved = std::iter::once(&outer)
+            .chain(&holes)
+            .flatten()
+            .any(|c| c.bend.is_some());
+        if curved
+            && !holes.is_empty()
+            && contours_meet(&outer, &holes, true, &mut false, meter).ok()?
+        {
+            return None;
+        }
+        let key = |h: &Vec<Corner>| h.first().map_or(Point::default(), |c| c.at);
+        holes.sort_by(|a, b| {
+            let (a, b) = (key(a), key(b));
+            a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y))
+        });
+        if !holes.is_empty() {
+            outer = bridges::join(&outer, &holes, meter).ok()??;
+        } else if outer.len() < 3 {
+            outer = halved(&outer);
+        }
+        meter.spend(outer.len() as u64).ok()?;
+        rings.push(Ring {
+            corners: outer,
+            deviation,
+            contact: false,
+        });
+    }
+    Some(rings)
+}
+
+/// A hole that passes its leftmost corner twice starts at the pass that has copper on the left.
+fn open_to_the_left(hole: &mut [Corner]) {
+    let Some(first) = hole.first().map(|c| c.at) else {
+        return;
+    };
+    let count = hole.len();
+    let west = Point::new(first.x - 1.0, first.y);
+    let found = (0..count).find(|&i| {
+        let previous = hole.get((i + count - 1) % count);
+        let next = hole.get((i + 1) % count);
+        match (previous, hole.get(i), next) {
+            (Some(previous), Some(own), Some(next)) => {
+                near(own.at, first, SAME_POINT) && opens_toward(previous, own, next.at, west)
+            }
+            _ => false,
+        }
+    });
+    if let Some(found) = found {
+        hole.rotate_left(found);
+    }
+}
+
+/// A full circle of two arcs, as four.
+fn halved(ring: &[Corner]) -> Vec<Corner> {
+    ring.iter()
+        .flat_map(|corner| match corner.bend {
+            Some(bend) => {
+                let (first, second) = bend.split(bend.sweep / 2.0);
+                vec![
+                    Corner {
+                        at: corner.at,
+                        bend: Some(first),
+                    },
+                    Corner {
+                        at: second.point(second.start),
+                        bend: Some(second),
+                    },
+                ]
+            }
+            None => vec![*corner],
+        })
+        .collect()
+}
