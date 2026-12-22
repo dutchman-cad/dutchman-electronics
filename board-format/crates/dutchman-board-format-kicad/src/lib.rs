@@ -188,9 +188,8 @@ fn routes(
     path: &str,
 ) -> Result<(), Refusal> {
     use dutchman_board_model::{LayerKind, NetRef, Side, Width};
-    for net in board.nets.values() {
-        output.push_str(&format!("(net {})\n", quoted(&net.net_name)));
-    }
+    // There is no list of nets: KiCad 10 takes each name from the objects that carry it, and
+    // refuses a file with a `net` line of its own.
     for (id, route) in &board.routes {
         let field = format!("{path}/routes/{id}");
         let layer = board
