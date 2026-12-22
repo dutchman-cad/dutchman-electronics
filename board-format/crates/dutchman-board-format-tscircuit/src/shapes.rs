@@ -3,6 +3,100 @@ use super::SAME_POINT;
 use dutchman_board_model::*;
 use std::collections::BTreeSet;
 
+/// `pad` with the copper that is offset or turned drawn about its own middle, as custom shapes
+/// of the same copper. `None` when no copper needs it, so the writers that place a shape at the
+/// middle of the pad can take `pad` as it is. A curve we cannot move leaves its layer unchanged.
+pub(super) fn centered(pad: &Pad, is_copper: impl Fn(&str) -> bool) -> Option<Pad> {
+    let mut changed = None;
+    for (id, drawn) in &pad.padstack.layers {
+        let LayerShape::Shape {
+            shape,
+            offset,
+            rotation,
+        } = drawn
+        else {
+            continue;
+        };
+        if (*offset == Point::default() && *rotation == 0.0) || !is_copper(id) {
+            continue;
+        }
+        let shape = if *offset == Point::default() && matches!(shape, Shape::Circle { .. }) {
+            shape.clone()
+        } else if let Some(moved) = moved(shape, *offset, *rotation) {
+            moved
+        } else {
+            continue;
+        };
+        let out = changed.get_or_insert_with(|| pad.clone());
+        out.padstack.layers.insert(
+            id.clone(),
+            LayerShape::Shape {
+                shape,
+                offset: Point::default(),
+                rotation: 0.0,
+            },
+        );
+    }
+    changed
+}
+
+/// The same copper as a custom shape, turned by `rotation` and then moved by `offset`.
+fn moved(shape: &Shape, offset: Point, rotation: f64) -> Option<Shape> {
+    let operations = match shape {
+        Shape::Custom { operations } => operations.clone(),
+        shape => paths(shape)
+            .into_iter()
+            .map(|outer| CustomOperation {
+                op: ShapeOp::Union,
+                region: Region {
+                    outer,
+                    holes: Vec::new(),
+                    fill_rule: None,
+                },
+            })
+            .collect(),
+    };
+    let (sn, cs) = (rotation % 360.0).to_radians().sin_cos();
+    let at = |p: Point| {
+        Point::new(
+            p.x * cs - p.y * sn + offset.x,
+            p.x * sn + p.y * cs + offset.y,
+        )
+    };
+    let curve = |used: &mut CurveUse| {
+        used.curve = match &used.curve {
+            Curve::Line { start, end } => Curve::Line {
+                start: at(*start),
+                end: at(*end),
+            },
+            Curve::Circle { center, radius } => Curve::Circle {
+                center: at(*center),
+                radius: *radius,
+            },
+            Curve::Arc {
+                center,
+                radius,
+                start_angle,
+                sweep,
+            } => Curve::Arc {
+                center: at(*center),
+                radius: *radius,
+                start_angle: start_angle + rotation,
+                sweep: *sweep,
+            },
+            _ => return None,
+        };
+        Some(())
+    };
+    let mut operations = operations;
+    for operation in &mut operations {
+        let region = &mut operation.region;
+        let holes = region.holes.iter_mut().flatten();
+        region.outer.iter_mut().chain(holes).try_for_each(curve)?;
+    }
+    Some(Shape::Custom { operations })
+}
+
 /// How far the chords of [`sampled`] may lie from a circular arc, millimeters. We use them to find
 /// out what lies near a pad, never as output.
 pub(super) const ROUGH: f64 = 0.005;

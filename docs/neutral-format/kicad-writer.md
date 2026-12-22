@@ -307,9 +307,25 @@ every layer turns with the pad. We choose that frame for each pad, so the geomet
 | Chamfered corners | `roundrect` with `chamfer_ratio` and `chamfer`, and a rounding of 0 | `k10-pad-shapes` and `k10-pad-shapes-turned` |
 | Trapezoid | `trapezoid` with `rect_delta` | `k10-pad-shapes` and `k10-pad-shapes-turned` |
 | Polygon, custom outline, or a rectangle with only some corners rounded | `custom` with filled `gr_poly` primitives, lines, and arcs | `k10-pad-shapes`; the arc is in pad 8 of `k10-all-features` |
-| A back or inner shape of its own | `padstack` in the mode `front_inner_back` | `k10-padstack` |
+| A back or inner shape of its own | `padstack` in the mode `front_inner_back`. A layer's shape can be chamfered or custom | `k10-padstack`; chamfered and custom layers are measured below |
+| A layer's shape about another point than the front copper | `custom`, with its anchor at the middle of the front copper | Measured below |
+| Plated hole without copper | `thru_hole` with the size of the hole, `(remove_unused_layers yes) (keep_end_layers no) (zone_layer_connections)` | Measured below |
 | Unplated hole without copper | `np_thru_hole` with the size of the hole | `k10-oval-drills` and `k10-all-features` |
 | Standalone unplated hole | The same pad in a footprint of its own | `k10-footprint-zone` shows a footprint with an unplated hole |
+
+No board of ours shows a custom or chamfered shape inside a `padstack`, or a plated pad without
+copper, so we asked KiCad 10.0.9 with a board written by hand, on four copper layers. It loaded
+custom and chamfered shapes on the inner and back layers, saved them, and gave each layer the area
+we had drawn. For a `thru_hole` pad of the size of its hole with the three tokens above, it flashed
+no layer, and its drill file had the hole among the plated ones. Without the tokens it flashed the
+pad on every layer. Its rule check reports a ring width of zero for both.
+
+KiCad has one shape for all inner layers of a pad. When theirs differ, or a shape has a hole or
+another part we cannot write, we write the largest circle about the hole (along a slot, the largest
+oval) that lies within all of them, with a `geometry.approximated` note at each layer that loses
+copper. No copper is added. A pad is left out only when no such shape leaves a ring around the
+hole: its copper does not surround the hole on some layer, or a custom shape takes a difference, a
+fill rule, or a curve that is not a line or an arc.
 
 A custom pad needs an anchor, which is copper too. Ours is a round one inside the shape, so it
 adds nothing: at the hole or pad center when the copper is wide enough there, else at a wider
@@ -384,17 +400,18 @@ that margin. A margin that leaves nothing of the pad gives no paste.
 
 These stay outside the envelope, each with a note:
 
-- Custom shapes with holes, differences, a fill rule, or curves other than lines and arcs.
-- Padstacks whose layers have different offsets, chamfered corners on the back or inside,
-  different inner shapes, or a custom shape on some layers only.
+- Custom shapes with holes, differences, a fill rule, or curves other than lines and arcs, on a
+  pad without a hole.
+- On a pad with a hole, the exact copper of inner layers that differ from each other, and of a
+  shape as above: they get the circle or oval about the hole.
 - Pads with a hole and with an unknown shape on some copper layer, or with no copper on a face or,
   when unplated, on some layers only.
 - Pads with several holes, partial spans, or back-drills, and holes whose plating is unknown.
 - Square holes and holes with an outline of their own, with the copper around them. In KiCad 10.0.9,
   run as a program, a pad's drill is a circle or an oblong. It refused hand-made files whose `drill`
   said `rect` or `square`.
-- Plated holes without copper. None of our boards has one, so a plated standalone hole is
-  left out.
+- Plated standalone holes. None of our boards has one, so they are left out. A plated pad without
+  copper is written.
 - Copper of a pad without a hole on an inner layer. The copper on its outer layers is written.
 - Mask and paste of a pad without a hole on a face where it has no copper.
 - Different mask margins on the two sides of one pad: KiCad has one value, so we write none.

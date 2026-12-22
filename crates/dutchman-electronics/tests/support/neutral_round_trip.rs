@@ -463,29 +463,6 @@ fn plain_contour(shape: PadShape, x: f64, y: f64, at: Point, turn: f64) -> Conto
     Contour { segments }
 }
 
-/// Whether contours are one circle, oval, rectangle, or evenly rounded rectangle that is centered
-/// on a pad and turned with it: a shape that KiCad has a name for.
-fn has_plain_name(contours: &[Contour], at: Point, turn: f64) -> bool {
-    let [contour] = contours else {
-        return false;
-    };
-    let (sin, cos) = turn.to_radians().sin_cos();
-    let (mut x, mut y) = (0.0_f64, 0.0_f64);
-    for p in walk(contour) {
-        let (dx, dy) = (p.x - at.x, p.y - at.y);
-        x = x.max((dx * cos + dy * sin).abs());
-        y = y.max((dy * cos - dx * sin).abs());
-    }
-    let corner = contour.segments.iter().find_map(|s| match s {
-        Segment::Arc { radius, .. } => Some(*radius),
-        Segment::Line { .. } => None,
-    });
-    let shape = PadShape::RoundedRectangle {
-        radius_ratio: corner.unwrap_or(0.0) / (2.0 * x.min(y)),
-    };
-    same_contour(&plain_contour(shape, 2.0 * x, 2.0 * y, at, turn), contour)
-}
-
 /// Whether one contour is this area with its holes joined to the edge through zero-width bridges:
 /// it follows every contour and covers exactly the same area.
 fn bridged(contour: &Contour, holes: &[Contour], c: &Contour) -> bool {
@@ -1583,9 +1560,8 @@ impl Trip {
         true
     }
 
-    /// A drawn pad: KiCad holds it as a custom pad with the same contours on each layer, and
-    /// Circuit JSON as a polygon for each piece of its copper. No test board draws the back or an
-    /// inner layer differently.
+    /// A drawn pad: KiCad holds it as a custom pad, with its other layers in a padstack, and
+    /// Circuit JSON as a polygon for each piece of its copper.
     fn polygon_pad(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
         let CopperItem::PolygonPad {
             number,
@@ -1636,8 +1612,67 @@ impl Trip {
             (Target::Circuit, Some(Hole::Square { .. })) => false,
             (Target::Circuit, Some(_)) => straight && all && *plated,
         };
+        // A drawing that is exactly a plain shape comes back as that shape.
+        let plainly = !found
+            && inner.is_empty()
+            && bottom.is_none()
+            && take(left, |b| {
+                matches!(b, CopperItem::Pad {
+                    number: name, net: n, inner: more, layer: l, at: p, shape, size_x, size_y,
+                    bottom: other, rotation_deg, hole: h, plated: metal, owner: o, ..
+                } if (name == number || (circuit && number.is_none() && net.is_some()))
+                    && n == net
+                    && more.is_empty()
+                    && other.is_none()
+                    && self.on_pad_layer(*layer, *l)
+                    && same_hole(*hole, 0.0, *h, *rotation_deg)
+                    && metal == plated
+                    && o.as_deref() == Some(owner.as_str())
+                    && matches!(shapes.as_slice(), [only] if same_contour(
+                        only,
+                        &plain_contour(*shape, *size_x, *size_y, *p, *rotation_deg),
+                    ))
+                    && (hole.is_none() || close(*p, *at)))
+            });
+        // KiCad holds a drawn pad with other inner or back copper in a padstack.
+        let layered = !circuit
+            && (!inner.is_empty() || bottom.is_some())
+            && take(left, |b| {
+                let CopperItem::PolygonPad {
+                    number: name,
+                    net: n,
+                    inner: more,
+                    layer: l,
+                    at: p,
+                    shapes: s,
+                    bottom: other,
+                    hole: h,
+                    plated: metal,
+                    owner: o,
+                    ..
+                } = b
+                else {
+                    return false;
+                };
+                let back = bottom.as_deref().unwrap_or(shapes);
+                name == number
+                    && n == net
+                    && self.on_pad_layer(*layer, *l)
+                    && (hole.is_none() || close(*p, *at))
+                    && same_hole(*hole, 0.0, *h, 0.0)
+                    && metal == plated
+                    && o.as_deref() == Some(owner.as_str())
+                    && drawn_as(shapes, s)
+                    && drawn_as(back, other.as_deref().unwrap_or(s))
+                    && inner.iter().all(|(k, wanted)| {
+                        let own = more.iter().find(|(j, _)| self.on_layer(*k, *j));
+                        drawn_as(wanted, own.map_or(s.as_slice(), |(_, c)| c.as_slice()))
+                    })
+            });
         // Arcs of a drawn pad become chords, and gaps around a hole are filled.
         let found = found
+            || plainly
+            || layered
             || (circuit && in_envelope && hole.is_none() && self.kept_pieces(i, item, left))
             || (!in_envelope && self.kept_hole(i, item, left));
         self.settle(found, in_envelope, &self.pad_path(i, item), item);
@@ -1721,13 +1756,14 @@ impl Trip {
                 behind.is_none() && within.iter().all(|c| alike(c, front_only))
             } else {
                 within.windows(2).all(|two| alike(two[0], two[1]))
-                    && within.iter().all(|c| has_plain_name(c, *at, *rotation_deg))
             };
         let inside = |more: &[(usize, Vec<Contour>)]| {
             more.len() <= between.len()
                 && between.iter().zip(&within).all(|(l, wanted)| {
                     let own = more.iter().find(|(k, _)| self.on_layer(*l, *k));
-                    alike(wanted, own.map_or(front_only, |(_, c)| c.as_slice()))
+                    let got = own.map_or(front_only, |(_, c)| c.as_slice());
+                    // A drawn layer comes back with the anchor of its custom shape.
+                    drawn_as(wanted, got)
                 })
         };
         let owner = self.owner_name(i, item);
@@ -1814,6 +1850,16 @@ impl Trip {
             _ => false,
         };
         let found = found || (!in_envelope && self.kept_hole(i, item, left));
+        // KiCad names one shape for all inner layers. Where they differ, the writer keeps the
+        // hole with copper that lies within each, and says so at those layers.
+        let layers = format!("{path}/padstack/layers/");
+        let simpler = self.notes.iter().any(|n| {
+            n.code == "geometry.approximated"
+                && n.field_paths.iter().any(|p| p.starts_with(&layers))
+        });
+        if !found && !circuit && !uniform && simpler {
+            return;
+        }
         self.settle(found, in_envelope, &path, item);
         if found {
             self.check_number(i, item);

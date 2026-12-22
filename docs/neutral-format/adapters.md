@@ -284,16 +284,13 @@ unknown, because no board shows them: a paste rule for some objects only, a pad 
 without a hole, and a pad with a hole and paste of its own. We list the
 [boards they need](../altium-design-rules.md#test-boards-needed).
 
-## Inner copper of a pad
+## Drawn pad copper
 
-The readers give the inner copper of a pad as contours, even when the source names a circle or
-a rectangle. When such a contour is a circle, an oval, a rectangle, or an evenly rounded
-rectangle that is centered on its pad and turned with it, we write that shape by name. We
-compare within 0.000000001 mm for the rounding of the turn, not to simplify a drawing. Any other
-contour stays drawn, and so does the inner copper of a pad whose front is drawn.
-
-KiCad names one shape for all inner layers of a pad, so without this step the pads of our
-`k10-padstack` board could not be written.
+The readers give pad copper as contours, on inner layers even when the source names a circle or a
+rectangle. When a contour is exactly a circle (arcs of one center and radius that make one full
+turn), or a rectangle, an oval, or an evenly rounded rectangle along the pad's axes, we write that
+shape by name, with its offset when its middle is not the pad center. We compare within
+0.000001 mm, not to simplify a drawing. Every other contour stays drawn.
 
 ## Repeated designators
 

@@ -278,6 +278,10 @@ fn pads(
         if areas::copperless_pad(copper, p, place, (owner, path.as_str()), out, notes) {
             continue;
         }
+        // The clearance check below knows the pad by the one the footprint holds.
+        let stated = p;
+        let centered = shapes::centered(p, |id| copper.is_copper(id));
+        let p = centered.as_ref().unwrap_or(stated);
         if p.padstack.layers.values().any(|l| matches!(l, LayerShape::Shape {offset,rotation,..} if *offset != Point::default() || *rotation != 0.0)) {loss(notes,&path);continue;}
         let ls: Vec<_> = p
             .padstack
@@ -429,7 +433,7 @@ fn pads(
             on_board: &on_board,
         };
         let clear = |layer: &str, edge: &[Point], work: &mut dutchman_board_core::WorkMeter| {
-            others.clear((layer, bottom), edge, ((component, p), net), work)
+            others.clear((layer, bottom), edge, ((component, stated), net), work)
         };
         let limits = (&mut *growth, &mut *work);
         let Some(written) = plated::pad(

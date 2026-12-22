@@ -156,7 +156,9 @@ pub(super) fn write_pads(
         }
         for built in &parts {
             let opening = openings(layers, pad, flip, built, notes, &path);
-            let unused = if built.rings {
+            let unused = if built.bare && built.kind == "thru_hole" {
+                NO_RINGS.to_string()
+            } else if built.rings {
                 let places = layers.places(pad, flip);
                 let field = format!("{path}/padstack/layers");
                 unused_layers::tokens(&places, &layers.joins, net, notes, &field)
@@ -208,6 +210,18 @@ pub(super) fn write_pads(
                 "target.intent_flattened",
                 &format!("{path}/position"),
                 "The KiCad pad sits at the hole or inside the copper; the geometry is exact, the pad center is not kept",
+            );
+        }
+        for (layer, size) in parts.iter().flat_map(|built| &built.approximated) {
+            note(
+                notes,
+                "geometry.approximated",
+                &format!("{path}/padstack/layers/{layer}"),
+                &format!(
+                    "KiCad cannot take this copper as drawn: we write copper {} mm across about \
+                     the hole that lies within it, so none is added",
+                    num(*size)
+                ),
             );
         }
         if parts.iter().any(|built| built.unknown_copper) {
@@ -602,7 +616,12 @@ struct Built<'a> {
     /// Whether the pad is a hole without copper, and whether some copper layer is not described.
     bare: bool,
     unknown_copper: bool,
+    /// The layers that get a simpler shape than the document draws, with its size across.
+    approximated: Vec<(&'a String, f64)>,
 }
+
+/// The tokens that keep KiCad from drawing a ring on any layer.
+const NO_RINGS: &str = " (remove_unused_layers yes) (keep_end_layers no) (zone_layer_connections)";
 
 fn parts(shape: &LayerShape) -> Option<(&Shape, Point, f64)> {
     match shape {
@@ -669,9 +688,6 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
         Plating::Unknown => return Err("Whether the hole is plated is unknown"),
     };
     if copper.is_empty() {
-        if drill.plating == Plating::Plated {
-            return Err("A plated hole is written with copper on every layer");
-        }
         let (copper, turn) = bare_hole(&bore);
         return Ok(vec![Built {
             kind,
@@ -687,6 +703,7 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
             rings: false,
             bare: true,
             unknown_copper: physical().any(|s| s.is_none()),
+            approximated: Vec::new(),
         }]);
     }
     // Only a plated pad may lack copper, and only on inner layers.
@@ -700,85 +717,50 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
     if missing != removed || (missing > 0 && drill.plating != Plating::Plated) {
         return Err("A pad with a hole is written with a known shape on every copper layer, or with none on inner layers when it is plated");
     }
-    let inner: Vec<_> = inner.iter().filter(ringed).copied().collect();
     // KiCad's own shape is the one on the front copper of the board, whatever side the part is on.
+    let members = |side: Side| -> Vec<Member<'a>> {
+        // The ID as the pad has it, which lives as long as the pad does.
+        let drawn = |id: &&String| {
+            let (id, shape) = pad.padstack.layers.get_key_value(*id)?;
+            parts(shape).map(|_| (id, shape))
+        };
+        layers.copper(side).iter().filter_map(drawn).collect()
+    };
     let (front, back) = if flip.bottom {
-        (&bottom, &top)
+        (Side::Bottom, Side::Top)
     } else {
-        (&top, &bottom)
+        (Side::Top, Side::Bottom)
     };
-    let one = |layers: &[Option<&'a LayerShape>]| -> Result<Option<&'a LayerShape>, &'static str> {
-        let first = layers.first().copied().flatten();
-        if layers.iter().any(|s| *s != first) {
-            return Err("Inner copper layers of one pad are written with the same shape");
-        }
-        Ok(first)
+    let groups = [members(front), members(Side::Internal), members(back)];
+    let hole = Holed {
+        at: drill.offset,
+        bore: &bore,
+        flip,
     };
-    let (front, middle, back) = (one(front)?, one(&inner)?, one(back)?);
-    let Some(main) = front.or(back).or(middle) else {
-        return Err("The pad has no copper");
-    };
-    let Some((shape, offset, rotation)) = parts(main) else {
-        return Err("The pad has no copper");
-    };
-    // A slot lies on an axis of its KiCad pad, so a turned slot gives the pad its angle.
-    let turn = if bore.slot && quarters(one_turn(bore.rotation, -rotation)).is_none() {
-        bore.rotation
-    } else {
-        rotation
-    };
+    let Stacked {
+        copper,
+        others: [middle, back],
+        center,
+        turn,
+        approximated,
+    } = hole.stacked(&groups)?;
     let origin = drill.offset;
-    let mut center = offset;
     let mut stack = String::new();
-    // The copper of the other layers, when it differs.
     let mut others = Vec::new();
-    let copper = match plain(shape, one_turn(rotation, -turn), flip) {
-        Some(copper) => {
-            let mut entries = Vec::new();
-            for layer in [middle, back] {
-                let Some((shape, other, rotation)) = layer.and_then(parts) else {
-                    entries.push(copper.clone());
-                    continue;
-                };
-                if length(sub(other, offset)) > SAME {
-                    return Err("Copper that is offset differently on each layer is not written");
-                }
-                entries.push(
-                    plain(shape, one_turn(rotation, -turn), flip)
-                        .ok_or("A custom shape is written only when every layer has it")?,
-                );
-            }
-            if entries.iter().any(|e| *e != copper) {
-                if entries.iter().any(|e| e.chamfered) {
-                    return Err(
-                        "Chamfered corners are written on the front layer of a padstack only",
-                    );
-                }
-                stack.push_str(" (padstack (mode front_inner_back)");
-                for (name, e) in ["Inner", "B.Cu"].into_iter().zip(&entries) {
-                    stack.push_str(&format!(
-                        " (layer \"{name}\" (shape {}) (size {} {}){})",
-                        e.name,
-                        num(e.width),
-                        num(e.height),
-                        e.extra
-                    ));
-                }
-                stack.push(')');
-                others = entries;
-            }
-            copper
+    if middle != copper || back != copper {
+        stack.push_str(" (padstack (mode front_inner_back)");
+        for (name, e) in ["Inner", "B.Cu"].into_iter().zip([&middle, &back]) {
+            stack.push_str(&format!(
+                " (layer \"{name}\" (shape {}) (size {} {}){})",
+                e.name,
+                num(e.width),
+                num(e.height),
+                e.extra
+            ));
         }
-        None => {
-            if [middle, back].into_iter().flatten().any(|s| s != main) {
-                return Err("A custom shape is written only when every layer has it");
-            }
-            let hole = turned(sub(origin, offset), -rotation);
-            let (copper, anchor) = custom(shape, one_turn(rotation, -turn), flip, hole)?;
-            center = add(offset, turned(anchor, rotation));
-            copper
-        }
-    };
+        stack.push(')');
+        others = vec![middle, back];
+    }
     let moved = flip.apply(turned(sub(center, origin), -turn));
     let measured = drill.plating == Plating::Plated && length(moved) <= SAME;
     let ring = measured
@@ -798,7 +780,251 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
         rings: drill.plating == Plating::Plated,
         bare: false,
         unknown_copper: false,
+        approximated,
     }])
+}
+
+// ----- copper of a drilled pad -----
+
+/// A layer with copper, by ID.
+type Member<'a> = (&'a String, &'a LayerShape);
+
+const NO_COPPER_AROUND: &str =
+    "No round copper about the hole lies within this pad's shapes, so the pad is left out";
+
+/// The copper of a drilled pad as KiCad holds it.
+struct Stacked<'a> {
+    /// The front shape.
+    copper: Copper,
+    /// The inner and back shapes, about the same middle.
+    others: [Copper; 2],
+    /// The middle of the copper in the neutral pad's frame, and the KiCad pad's turn in it.
+    center: Point,
+    turn: f64,
+    approximated: Vec<(&'a String, f64)>,
+}
+
+struct Holed<'b> {
+    /// The middle of the hole in the neutral pad's frame.
+    at: Point,
+    bore: &'b Bore,
+    flip: Flip,
+}
+
+impl Holed<'_> {
+    /// The front, inner, and back copper of the board in KiCad's forms: exact where KiCad has a
+    /// form for it, else round copper about the hole that lies within it. A layer group without
+    /// copper takes the front shape; KiCad draws no ring there.
+    fn stacked<'a>(&self, groups: &[Vec<Member<'a>>; 3]) -> Result<Stacked<'a>, &'static str> {
+        let [front, inner, back] = groups;
+        let main = [front, back, inner]
+            .into_iter()
+            .find(|g| !g.is_empty())
+            .ok_or("The pad has no copper")?;
+        // One shape for the layers of a group, when they all have the same.
+        let same = |group: &[Member<'a>]| {
+            let &(_, first) = group.first()?;
+            group.iter().all(|(_, s)| *s == first).then_some(first)
+        };
+        let mut approximated = Vec::new();
+        let exact = same(main).and_then(|shape| Some((shape, self.alone(shape)?)));
+        let (main_shape, (copper, center, turn), simpler) = match exact {
+            Some((shape, placed)) => (shape.clone(), placed, false),
+            None => {
+                let shape = self.inscribed(main)?;
+                let placed = self.alone(&shape).ok_or(NO_COPPER_AROUND)?;
+                (shape, placed, true)
+            }
+        };
+        if simpler {
+            note_simpler(&mut approximated, main, &main_shape);
+        }
+        let mut others = [copper.clone(), copper.clone()];
+        for (group, other) in [inner, back].into_iter().zip(&mut others) {
+            if group.is_empty() || std::ptr::eq(group, main) {
+                continue;
+            }
+            let exact = same(group).and_then(|shape| {
+                if *shape == main_shape {
+                    Some(copper.clone())
+                } else {
+                    self.beside(shape, turn, center)
+                }
+            });
+            *other = match exact {
+                Some(exact) => exact,
+                None => {
+                    let shape = self.inscribed(group)?;
+                    let beside = self.beside(&shape, turn, center).ok_or(
+                        "The copper of one layer does not reach the middle of the front copper, \
+                         so the pad is left out",
+                    )?;
+                    note_simpler(&mut approximated, group, &shape);
+                    beside
+                }
+            };
+        }
+        Ok(Stacked {
+            copper,
+            others,
+            center,
+            turn,
+            approximated,
+        })
+    }
+
+    /// The KiCad form of the shape that gives the pad its middle and its turn.
+    fn alone(&self, layer: &LayerShape) -> Option<(Copper, Point, f64)> {
+        let (shape, offset, rotation) = parts(layer)?;
+        // A slot lies on an axis of its KiCad pad, so a turned slot gives the pad its angle.
+        let bore = self.bore;
+        let turn = if bore.slot && quarters(one_turn(bore.rotation, -rotation)).is_none() {
+            bore.rotation
+        } else {
+            rotation
+        };
+        if let Some(copper) = plain(shape, one_turn(rotation, -turn), self.flip) {
+            return Some((copper, offset, turn));
+        }
+        let hole = turned(sub(self.at, offset), -rotation);
+        let (copper, anchor) = custom(shape, one_turn(rotation, -turn), self.flip, hole).ok()?;
+        Some((copper, add(offset, turned(anchor, rotation)), turn))
+    }
+
+    /// The KiCad form of the shape of another layer of a pad whose copper has its middle at
+    /// `center`. A shape about another point is drawn around an anchor at `center`.
+    fn beside(&self, layer: &LayerShape, turn: f64, center: Point) -> Option<Copper> {
+        let (shape, offset, rotation) = parts(layer)?;
+        let angle = one_turn(rotation, -turn);
+        if length(sub(offset, center)) <= SAME {
+            if let Some(copper) = plain(shape, angle, self.flip) {
+                return Some(copper);
+            }
+        }
+        let wanted = turned(sub(center, offset), -rotation);
+        let (copper, anchor) = custom(shape, angle, self.flip, wanted).ok()?;
+        (length(sub(anchor, wanted)) <= SAME).then_some(copper)
+    }
+
+    /// The largest circle about the hole, or the largest oval along a slot, that lies within all
+    /// these shapes. It is an error when none of them leaves a ring around the hole.
+    fn inscribed(&self, group: &[Member]) -> Result<LayerShape, &'static str> {
+        /// Points on the axis of a slot where we measure the room.
+        const STEPS: u32 = 64;
+        let bore = self.bore;
+        let straight = if bore.slot {
+            (bore.long - bore.wide).max(0.0)
+        } else {
+            0.0
+        };
+        let steps = if straight > 0.0 { STEPS } else { 0 };
+        let mut radius = f64::INFINITY;
+        for (_, layer) in group {
+            let (shape, offset, rotation) = parts(layer).ok_or(NO_COPPER_AROUND)?;
+            let around = Around::new(shape).ok_or(NO_COPPER_AROUND)?;
+            for i in 0..=steps {
+                let along = straight * (f64::from(i) / f64::from(steps.max(1)) - 0.5);
+                let along = if steps == 0 { 0.0 } else { along };
+                let at = add(self.at, turned(Point::new(along, 0.0), bore.rotation));
+                let depth = around.depth(turned(sub(at, offset), -rotation));
+                radius = radius.min(depth.ok_or(NO_COPPER_AROUND)?);
+            }
+        }
+        // Between two points of the axis the edge is at most half a step nearer.
+        radius -= straight / f64::from(STEPS) / 2.0;
+        // Whole millionths of a millimeter, rounded down, so the copper stays inside.
+        radius = (radius * 1e6).floor() / 1e6;
+        if !(radius.is_finite() && radius > bore.wide / 2.0) {
+            return Err(NO_COPPER_AROUND);
+        }
+        let shape = if straight > 0.0 {
+            Shape::Oval {
+                width: straight + radius * 2.0,
+                height: radius * 2.0,
+            }
+        } else {
+            Shape::Circle {
+                diameter: radius * 2.0,
+            }
+        };
+        Ok(LayerShape::Shape {
+            shape,
+            offset: self.at,
+            rotation: if straight > 0.0 { bore.rotation } else { 0.0 },
+        })
+    }
+}
+
+/// Records the layers of `group` that get `written` in place of their own shape.
+fn note_simpler<'a>(
+    approximated: &mut Vec<(&'a String, f64)>,
+    group: &[Member<'a>],
+    written: &LayerShape,
+) {
+    let size = match parts(written) {
+        Some((Shape::Circle { diameter }, ..)) => *diameter,
+        Some((Shape::Oval { height, .. }, ..)) => *height,
+        _ => return,
+    };
+    let changed = group.iter().filter(|(_, s)| *s != written);
+    approximated.extend(changed.map(|(id, _)| (*id, size)));
+}
+
+/// The edges of one shape's copper, to measure how far a point lies inside it.
+struct Around {
+    /// The areas whose union is the copper: an outer contour and its holes, sampled and exact.
+    areas: Vec<(Vec<Path>, Vec<Vec<Point>>)>,
+}
+
+impl Around {
+    /// `None` for a shape we cannot measure: a difference, a fill rule, or curves other than
+    /// lines and circular arcs.
+    fn new(shape: &Shape) -> Option<Around> {
+        let contours: Vec<Vec<Path>> = match shape {
+            Shape::Custom { operations } => operations
+                .iter()
+                .map(|o| {
+                    let union = o.op == ShapeOp::Union && o.region.fill_rule.is_none();
+                    union.then(|| {
+                        let outer = std::iter::once(&o.region.outer);
+                        outer.chain(&o.region.holes).cloned().collect()
+                    })
+                })
+                .collect::<Option<_>>()?,
+            shape => outline(shape)?.into_iter().map(|path| vec![path]).collect(),
+        };
+        let measured =
+            |used: &CurveUse| matches!(used.curve, Curve::Line { .. }) || circular(used).is_some();
+        if !contours.iter().flatten().flatten().all(measured) {
+            return None;
+        }
+        let areas = contours.into_iter().map(|paths| {
+            let sampled = paths.iter().map(|p| sample_path(p, SAMPLES)).collect();
+            (paths, sampled)
+        });
+        Some(Around {
+            areas: areas.collect(),
+        })
+    }
+
+    /// The distance from `p` to the edge of the copper around it. `None` outside the copper.
+    fn depth(&self, p: Point) -> Option<f64> {
+        let mut most: Option<f64> = None;
+        for (paths, sampled) in &self.areas {
+            let mut inside = sampled.iter().map(|points| point_in_polygon(p, points));
+            if inside.next() != Some(true) || inside.any(|hole| hole) {
+                continue;
+            }
+            let edges = paths.iter().flatten();
+            let edge = edges
+                .map(|used| distance(p, used))
+                .try_fold(f64::INFINITY, |least, d| d.map(|d| least.min(d)))?;
+            if edge.is_finite() {
+                most = Some(most.map_or(edge, |m| m.max(edge)));
+            }
+        }
+        most
+    }
 }
 
 /// A pad without a hole on one footprint-local face. KiCad's drill offset needs a drill, so the
@@ -840,6 +1066,7 @@ fn surface_pad(only: &LayerShape, face: Side, flip: Flip) -> Result<Built<'_>, &
         rings: false,
         bare: false,
         unknown_copper: false,
+        approximated: Vec::new(),
     })
 }
 
@@ -1307,7 +1534,7 @@ fn openings(
             pad,
             flip,
             side,
-            built.bare,
+            built.bare && built.kind == "np_thru_hole",
             &mut out.drawn,
             notes,
             path,

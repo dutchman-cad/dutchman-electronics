@@ -453,16 +453,12 @@ fn pad(
         }
         // The drawing on this layer, for a pad that is drawn layer by layer.
         let item = drawings.and_then(|d| d.get(&j).copied()).unwrap_or(item);
-        let copper = if let Some(contours) = own_shapes.get(&j) {
+        let (copper, offset) = if let Some(contours) = own_shapes.get(&j) {
             if draw_nothing(contours) {
                 ps.layers.insert(key, n::LayerShape::NoCopper);
                 continue;
             }
-            // The front of a drawn pad stays drawn, so its other layers do too.
-            plain
-                .then(|| plain::shape(contours, at, frame, flip))
-                .flatten()
-                .unwrap_or_else(|| custom(contours, at, frame, flip))
+            plain::drawn(contours, at, frame, flip)
         } else {
             match item {
                 b::CopperItem::Pad {
@@ -477,7 +473,7 @@ fn pad(
                     } else {
                         (*s, *size_x, *size_y)
                     };
-                    shape(s, x, y)
+                    (shape(s, x, y), n::Point::default())
                 }
                 b::CopperItem::PolygonPad { shapes, bottom, .. } => {
                     let contours = if all && l.side == Some(b::Side::Bottom) {
@@ -490,7 +486,7 @@ fn pad(
                         ps.layers.insert(key, n::LayerShape::NoCopper);
                         continue;
                     }
-                    custom(contours, at, frame, flip)
+                    plain::drawn(contours, at, frame, flip)
                 }
                 _ => continue,
             }
@@ -505,7 +501,7 @@ fn pad(
             key,
             n::LayerShape::Shape {
                 shape: copper,
-                offset: n::Point::default(),
+                offset,
                 rotation: 0.0,
             },
         );

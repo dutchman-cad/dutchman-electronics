@@ -84,8 +84,10 @@ oval plated pads with centered slots along either axis of the pad. A pad whose
 layers differ [keeps its hole](#plated-pads-that-no-element-holds). The [last section](#more-pad-shapes-and-curved-silkscreen) adds more. Rounded rectangular SMT pads support all four corners,
 with an explicit radius or a radius ratio; polygons become board-coordinate
 point arrays, including placement and pad rotation. [Surface pads of any other shape](#surface-pads-that-no-plain-shape-holds)
-become polygons. Nonzero padstack layer offsets, nonzero padstack layer rotations, and other bore
-profiles remain outside this envelope and receive encode loss notes.
+become polygons. Copper with a padstack layer offset or rotation is drawn about the pad's middle,
+so it is written as a polygon of the same copper. Such offsets and rotations on mask and paste
+layers, and other bore
+profiles, remain outside this envelope and receive encode loss notes.
 A plating thickness, the meaning of a drill size, and padstack settings without a field here
 receive loss notes.
 
