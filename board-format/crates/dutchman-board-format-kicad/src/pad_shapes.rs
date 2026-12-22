@@ -1058,8 +1058,10 @@ fn inside(paths: &[Path], wanted: Point) -> Option<(Point, f64)> {
             // Only the widest run of each line is measured, so the work stays in step with the
             // number of corners.
             let widest = crossings
-                .chunks_exact(2)
-                .filter_map(|run| Some((*run.first()?, *run.last()?)))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&[left, right]| (left, right))
                 .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
             let Some((left, right)) = widest else {
                 continue;
