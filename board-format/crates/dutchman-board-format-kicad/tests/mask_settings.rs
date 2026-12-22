@@ -1,5 +1,6 @@
-//! Via tenting and the mask settings a KiCad object cannot hold: the written tokens and the loss
-//! notes. The vias are those of the CC0 board `k10-via-tenting-spans`.
+//! Via tenting, the board's mask margin, and the mask settings a KiCad object cannot hold: the
+//! written tokens and the notes. The vias are those of the CC0 board `k10-via-tenting-spans`. What
+//! KiCad 10.0.9 opens for these forms is in `docs/neutral-format/kicad-writer.md`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -16,6 +17,10 @@ const VIAS: &str = "/boards/b1/vias";
 
 /// The four-layer example with mask layers, and with this mask on one of its vias.
 fn document(id: &str, tenting: Value, margins: Value) -> Document {
+    serde_json::from_value(example(id, tenting, margins)).unwrap()
+}
+
+fn example(id: &str, tenting: Value, margins: Value) -> Value {
     let mut value: Value =
         serde_json::from_str(include_str!("../../../examples/valid/four-layer-vias.json")).unwrap();
     let board = &mut value["boards"]["b1"];
@@ -31,7 +36,7 @@ fn document(id: &str, tenting: Value, margins: Value) -> Document {
     });
     board["vias"][id]["padstack"]["tenting"] = tenting;
     board["vias"][id]["padstack"]["margins"] = margins;
-    serde_json::from_value(value).unwrap()
+    value
 }
 
 fn write(doc: &Document) -> (String, Encoded) {
@@ -75,34 +80,117 @@ fn a_through_or_blind_via_names_both_sides() {
 }
 
 #[test]
-fn tenting_our_boards_do_not_show_gets_a_note() {
+fn every_kind_of_via_names_its_tenting() {
     let both = json!({"top_mask": true, "bottom_mask": false});
     for id in ["buried", "micro"] {
         let (text, result) = write(&document(id, both.clone(), json!({})));
-        assert!(!text.contains("(tenting"));
+        assert!(text.contains("(tenting (front yes) (back no))"), "{text}");
         assert_eq!(text.matches("(via ").count(), 4);
-        for (layer, state) in [("top_mask", "tented"), ("bottom_mask", "open")] {
-            let found = lost(&result, &format!("{VIAS}/{id}/padstack/tenting/{layer}"));
-            assert_eq!(found.len(), 1);
-            assert!(found[0].contains(state), "{found:?}");
+        for layer in ["top_mask", "bottom_mask"] {
+            let path = format!("{VIAS}/{id}/padstack/tenting/{layer}");
+            assert!(lost(&result, &path).is_empty());
         }
     }
-    // One side alone: the other is unknown, and we do not make it up.
+    // One side alone: KiCad 10.0.9 saves the other one as `none`, its board's default.
     let (text, result) = write(&document("through", json!({"top_mask": true}), json!({})));
-    assert!(!text.contains("(tenting"));
+    assert!(text.contains("(tenting (front yes) (back none))"), "{text}");
     let path = format!("{VIAS}/through/padstack/tenting/top_mask");
-    assert_eq!(lost(&result, &path).len(), 1);
+    assert!(lost(&result, &path).is_empty());
 }
 
 #[test]
-fn a_via_margin_is_named_in_its_note() {
+fn the_board_takes_the_margin_of_most_open_via_faces() {
+    let both =
+        |size: f64| json!({"top_mask": {"absolute": size}, "bottom_mask": {"absolute": size}});
+    // Two faces of the through via have 0.1 mm, and the one face of the blind via 0.2 mm.
+    let mut value = example("through", json!({}), both(0.1));
+    value["boards"]["b1"]["vias"]["blind"]["padstack"]["margins"] = both(0.2);
+    let (text, result) = write(&serde_json::from_value(value).unwrap());
+    assert!(text.contains("(pad_to_mask_clearance 0.1)"), "{text}");
+    assert_eq!(text.matches("(setup").count(), 1);
+    assert_eq!(text.matches("(tenting (front no) (back no))").count(), 2);
+    let found = lost(
+        &result,
+        &format!("{VIAS}/blind/padstack/margins/top_mask/absolute"),
+    );
+    assert_eq!(found.len(), 1);
+    assert!(found[0].contains("1 via opening(s)"), "{found:?}");
+    assert!(found[0].contains("0.1000 mm"), "{found:?}");
+    // The blind via does not reach the bottom, so nothing opens there.
+    for field in [
+        "blind/padstack/margins/bottom_mask",
+        "through/padstack/margins/top_mask",
+    ] {
+        assert!(lost(&result, &format!("{VIAS}/{field}/absolute")).is_empty());
+    }
+}
+
+#[test]
+fn of_two_margins_on_as_many_faces_the_smaller_one_wins() {
     let margins = json!({"top_mask": {"absolute": 0.2}, "bottom_mask": {"absolute": 0.05}});
     let (text, result) = write(&document("through", json!({}), margins));
     assert!(!text.contains("solder_mask_margin"));
-    for (layer, size) in [("top_mask", "0.2000 mm"), ("bottom_mask", "0.0500 mm")] {
-        let found = lost(&result, &format!("{VIAS}/through/padstack/margins/{layer}"));
-        assert_eq!(found.len(), 1);
-        assert!(found[0].contains(size), "{found:?}");
+    assert!(text.contains("(pad_to_mask_clearance 0.05)"), "{text}");
+    let found = lost(
+        &result,
+        &format!("{VIAS}/through/padstack/margins/top_mask/absolute"),
+    );
+    assert_eq!(found.len(), 1);
+    assert!(found[0].contains("0.1500 mm"), "{found:?}");
+}
+
+#[test]
+fn the_margin_under_a_covered_side_is_no_loss() {
+    let covered = json!({"top_mask": true, "bottom_mask": true});
+    let margins = json!({"top_mask": {"absolute": 0.2}, "bottom_mask": {"absolute": 0.2}});
+    let (text, result) = write(&document("through", covered, margins));
+    assert!(!text.contains("pad_to_mask_clearance"), "{text}");
+    for layer in ["top_mask", "bottom_mask"] {
+        for field in ["", "/absolute"] {
+            let path = format!("{VIAS}/through/padstack/margins/{layer}{field}");
+            assert!(lost(&result, &path).is_empty());
+        }
+    }
+}
+
+#[test]
+fn pads_keep_their_openings_beside_the_margin_of_the_vias() {
+    let margins = json!({"top_mask": {"absolute": 0.2}, "bottom_mask": {"absolute": 0.2}});
+    let mut value = example("through", json!({}), margins);
+    let copper = json!({"state": "shape", "shape": {"type": "rectangle", "width": 2, "height": 1}});
+    let inherited = json!({"top_mask": {"absolute": 0.1, "inherited_from": "board_rule"}});
+    let pad = |number: &str, x: f64, tenting: Value, margins: Value| {
+        json!({"number": number, "position": {"x": x, "y": 0},
+            "padstack": {"layers": {"top_cu": copper}, "tenting": tenting, "margins": margins}})
+    };
+    let board = &mut value["boards"]["b1"];
+    board["footprints"]["masked"] = json!({"pads": {
+        "p1": pad("1", 0.0, json!({}), inherited.clone()),
+        "p2": pad("2", 3.0, json!({}), inherited),
+        "p3": pad("3", 6.0, json!({"top_mask": false}), json!({})),
+    }});
+    board["components"]["masked"] = json!({
+        "footprint": "masked", "designator": "U9", "body_mode": "unknown",
+        "placement": {"position": {"x": 10, "y": -20}, "side": "top"},
+        "pad_nets": {"p1": {"state": "unconnected"}, "p2": {"state": "unconnected"},
+            "p3": {"state": "unconnected"}}
+    });
+    let (text, result) = write(&serde_json::from_value(value).unwrap());
+    assert!(text.contains("(pad_to_mask_clearance 0.2)"), "{text}");
+    assert_eq!(text.matches("(solder_mask_margin 0.1)").count(), 2);
+    assert_eq!(text.matches("(solder_mask_margin 0)").count(), 1);
+    let counted: Vec<_> = result
+        .notes
+        .iter()
+        .filter(|n| n.message.starts_with("Inherited mask margins"))
+        .collect();
+    assert_eq!(counted.len(), 1, "{counted:?}");
+    assert_eq!(counted[0].count, 2);
+    for pad in ["p1", "p2"] {
+        let path = format!(
+            "/boards/b1/components/masked/pads/{pad}/padstack/margins/top_mask/inherited_from"
+        );
+        assert!(counted[0].field_paths.contains(&path), "{path}");
     }
 }
 
@@ -150,4 +238,26 @@ fn a_surface_pad_notes_only_what_the_far_side_says_differently() {
     assert_eq!(far(tented, other), [1, 1]);
     let board = json!({"bottom_mask": {"absolute": 0.1, "inherited_from": "board_rule"}});
     assert_eq!(far(json!({"top_mask": true}), board), [0, 0]);
+}
+
+#[test]
+fn via_tenting_is_written_as_kicad_saves_it() {
+    // k10-via-mask.README.txt: KiCad 10.0.9 saved each of these forms.
+    let packed = |text: &str| text.split_whitespace().collect::<String>();
+    let saved = packed(include_str!("data/k10-via-mask.kicad_pcb"));
+    assert!(saved.contains("(pad_to_mask_clearance0.1)"));
+    for (id, tenting) in [
+        ("through", json!({"top_mask": false, "bottom_mask": false})),
+        ("through", json!({"top_mask": false})),
+        ("through", json!({"top_mask": true, "bottom_mask": true})),
+        ("blind", json!({"top_mask": false, "bottom_mask": false})),
+        ("buried", json!({"top_mask": false, "bottom_mask": false})),
+        ("micro", json!({"top_mask": false, "bottom_mask": false})),
+    ] {
+        let (text, _) = write(&document(id, tenting, json!({})));
+        let start = text.find("(tenting").unwrap();
+        let end = start + text[start..].find("))").unwrap() + 2;
+        let token = packed(&text[start..end]);
+        assert!(saved.contains(token), "{id}: {token}");
+    }
 }

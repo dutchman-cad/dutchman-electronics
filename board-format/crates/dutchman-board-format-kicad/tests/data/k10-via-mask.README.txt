@@ -1,0 +1,25 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-via-mask: what KiCad opens on the solder mask over vias and two pads
+
+KiCad version: 10.0.9 (file version 20260206). We wrote the board by hand with the numbers below,
+opened it with KiCad's own Python scripting, and saved it; this is the saved file. The openings are
+those of "kicad-cli pcb export gerbers" of F.Mask and B.Mask.
+All coordinates are page coordinates in millimeters, Y down. Four copper layers.
+The board's mask margin (pad_to_mask_clearance) is 0.1. The setup tents vias on both sides.
+
+Vias at y 10, diameter 1.0, hole 0.4, net N:
+
+    x   type      layers           tenting front, back    F.Mask opening   B.Mask opening
+    10  through   F.Cu to B.Cu     no, no                 circle 1.2       circle 1.2
+    14  through   F.Cu to B.Cu     no, none               circle 1.2       none
+    18  blind     F.Cu to In1.Cu   no, no                 circle 1.2       none
+    22  buried    In1.Cu to In2.Cu no, no                 none             none
+    26  micro     F.Cu to In1.Cu   no, no                 circle 1.2       none
+    30  through   F.Cu to B.Cu     yes, yes               none             none
+
+Surface pads at y 20 on the front, rectangles 2 x 1:
+
+    x   solder_mask_margin   F.Mask opening
+    10  0                    rectangle 2 x 1
+    14  0.2                  rectangle 2.4 x 1.4 with corners of radius 0.2

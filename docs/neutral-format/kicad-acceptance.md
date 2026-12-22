@@ -39,6 +39,8 @@ assembly variants. For each board the example writes `NAME.kicad_pcb`, `NAME.cir
 | tracks | The saved copy | [Every line and arc of every track](#tracks-and-vias): layer, net, width, ends, and middle |
 | vias | The saved copy | [Every via](#tracks-and-vias): position, type, the layers it joins, and the ring on each of them |
 | pads | The saved copy | [Every pad](#pads): number, center, copper on each layer, and mask and paste openings |
+| mask | `pcb export gerbers` of `F.Mask` and `B.Mask`, and the saved copy | [Every opening](#mask-and-paste) over a pad or via, and the drawings on the mask |
+| paste | `pcb export gerbers` of `F.Paste` and `B.Paste`, and the saved copy | [Every opening](#mask-and-paste) over a pad, and the drawings on the paste layers |
 | zones | The saved copy | Number of copper zones and the net of each, and [every copper region](#copper-regions) |
 | texts | The saved copy | [Every text of the board](#texts-and-drawings), with or without a part: string, layer, position, turn, height, alignment, and part |
 | drawings | The saved copy | [Every drawing of the board](#texts-and-drawings) on silkscreen and solder mask, with or without a part |
@@ -122,6 +124,32 @@ compares it with the numbers written down for that board or with KiCad's own plo
 
 A token or shape outside this table stops the check instead of being guessed.
 
+## Mask and paste
+
+These two columns take the openings from KiCad's own plots, not from the tokens in the file. We
+plot without aperture macros, so a plot holds flashes of circles, rectangles, and ovals, regions
+of lines and arcs, and rings for filled circles.
+
+| The document says | KiCad must plot |
+|---|---|
+| A margin around the copper of a pad or via | Every point within that margin of the copper, or of the hole when the pad has no copper |
+| An opening of its own shape | That shape |
+| A covered side, or a margin that leaves nothing | Nothing |
+| Nothing | Nothing. An unplated hole may open as large as the hole |
+
+KiCad plots an opening that a negative margin leaves nothing of as a flash or region 0.000001 mm
+wide, which we
+count as nothing. An opening must have the stated place and size within 0.001 mm, and the area of its shape. For a
+margin around a polygon, a trapezoid, a chamfered rectangle, or a custom shape we compare the
+bounds and the range of area that the margin allows. KiCad plots such an opening as a polygon,
+whose edges may leave an arc by 0.005 mm.
+
+A margin that the document does not know is never `right`. A flash that no pad or via asks for is
+`wrong`. So is a region, unless the saved board has a filled drawing there, or the layer has texts
+or footprint drawings, which KiCad plots as regions too. A difference is `noted` when a note
+stands at the margin, the tenting, or the opening's own layer, or at a copper shape that is
+already written in part.
+
 ## Texts and drawings
 
 These are the texts and drawings that the document has on the board. One that belongs to a part is in
@@ -193,7 +221,7 @@ For drill files and the job file we follow [the Gerber sources page](../gerber-s
 
 - The saved fill of a zone, and the thermal settings of pads and zones.
 - The texts and drawings that the document has in a footprint, drawings on copper and on other layers, the pen width and font of
-  a text, and the solder mask over vias.
+  a text.
 - Copper layers of a board whose stackup is not written: the cell is `not written`.
 - KiCad's own edit and save of our boards. The Circuit JSON output has
   [its own comparison](circuit-json-acceptance.md).

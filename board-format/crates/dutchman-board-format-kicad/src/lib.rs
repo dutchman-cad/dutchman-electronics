@@ -491,7 +491,7 @@ fn routes(
 // Vias require known copper over their physical span: one circle, or none on some layers.
 fn vias(
     board: &dutchman_board_model::Board,
-    (copper, joins): (&[(String, String)], &unused_layers::Joins),
+    (copper, joins, mask_margin): (&[(String, String)], &unused_layers::Joins, f64),
     growth: &mut Growth,
     output: &mut String,
     notes: &mut Vec<Note>,
@@ -500,6 +500,7 @@ fn vias(
     use dutchman_board_model::{
         DrillProfile, DrillSpan, LayerKind, LayerShape, Plating, Shape, Side, ViaType,
     };
+    let mut unlike = Vec::new();
     for (id, via) in &board.vias {
         growth.report(notes)?;
         let field = format!("{path}/vias/{id}");
@@ -603,7 +604,10 @@ fn vias(
             to: last,
             micro: via.via_type == ViaType::Micro,
         });
-        let tenting = mask_settings::via_tenting(board, via, notes, &field);
+        // Whether the span ends on the faces of the board.
+        let faces = (first == 0, last + 1 == copper.len());
+        let tenting =
+            mask_settings::via_tenting(board, via, faces, mask_margin, &mut unlike, notes, &field);
         output.push_str(&format!(
             "(via {token}(at {}) (size {size}) (drill {drill}) (layers \"{start}\" \"{end}\"){unused}{tenting}{net})\n",
             point(via.position)
@@ -612,6 +616,8 @@ fn vias(
         // What else the via says, field by field.
         losses::via(via, &field, notes)?;
     }
+    mask_settings::unlike_margins(unlike, mask_margin, notes);
+    growth.report(notes)?;
     Ok(())
 }
 
@@ -833,7 +839,7 @@ fn write_board(
     )?;
     vias(
         board,
-        (copper.as_slice(), layers.joins()),
+        (copper.as_slice(), layers.joins(), layers.mask_margin()),
         &mut growth,
         &mut output,
         &mut notes,
@@ -853,6 +859,7 @@ fn write_board(
     if let Some(finish) = finish {
         losses::write_finish(&mut output, &finish);
     }
+    mask_settings::write_board_margin(&mut output, layers.mask_margin());
     if let Some(title) = losses::title_block(board) {
         // Where our boards have it: before the layer table.
         if let Some(at) = output.find("(layers ") {
@@ -897,6 +904,7 @@ fn write_board(
         }
         growth.check(&output, &notes)?;
     }
+    pad_shapes::count_inherited(&mut notes);
     if strict
         && (notes
             .iter()
