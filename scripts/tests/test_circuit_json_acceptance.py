@@ -980,6 +980,14 @@ class PasteMarginTests(unittest.TestCase):
 
 
 class AreaTests(unittest.TestCase):
+    def test_an_area_takes_one_copy_of_each_drawing(self):
+        # Two source areas alike, each written as the same two halves.
+        halves = [{'shape': check.box(x, 1, 2, 2, 0.0, 0.0)} for x in (1, 3, 1, 3)]
+        found = check.as_close_as([corners(0, 0, 4, 2)], halves, 0.01)
+        self.assertEqual([part['shape']['x'] for part in found], [1, 3])
+        rest = [part for part in halves if not any(part is taken for taken in found)]
+        self.assertEqual(len(check.as_close_as([corners(0, 0, 4, 2)], rest, 0.01)), 2)
+
     def test_area_of_gaps_that_overlap_and_leave_the_outline(self):
         # 10 x 10 with gaps of 4 x 4 and 4 x 4 that share 2 x 4, and one half outside.
         area = [corners(0, 0, 10, 10), corners(1, 1, 5, 5), corners(3, 1, 7, 5)[::-1],

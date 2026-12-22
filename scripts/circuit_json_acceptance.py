@@ -1761,6 +1761,12 @@ def lies_in(shape, area):
             and uncovered([area, shape], 1)[1] <= length_of(shape) * TOLERANCE + CROSSING)
 
 
+def one_of_each(parts):
+    """The drawings without their copies. A source may draw one area twice, and each of the two
+    takes one copy of each drawing."""
+    return list({repr(part['shape']): part for part in parts}.values())
+
+
 def as_close_as(area, shapes, bound):
     """The drawings that draw an area within the bound of its note: they reach no further than the
     bound past its edge, and what differs from it is at most the bound times the length of its
@@ -1775,6 +1781,7 @@ def as_close_as(area, shapes, bound):
                 and all(inside(p, area[0]) and not any(inside(p, hole) for hole in area[1:])
                         for p in off_edge(corners, area, reach))):
             parts.append(shape)
+    parts = one_of_each(parts)
     if not parts:
         return None
     differs = sum(uncovered([area, *([c] for part in parts for c in drawing(part['shape']))], 1))
@@ -1872,8 +1879,8 @@ def compare_silk(source, texts, elements, notes):
             whole.append(item)
             continue
         # The document may give an area as several drawings, and some of them may be written.
-        parts = [area for area in extra if area['side'] == item['side']
-                 and lies_in(drawing(area['shape']), item['area'])]
+        parts = one_of_each(area for area in extra if area['side'] == item['side']
+                            and lies_in(drawing(area['shape']), item['area']))
         if parts:
             extra = [area for area in extra if not any(area is part for part in parts)]
             shapes = [c for part in parts for c in drawing(part['shape'])]
