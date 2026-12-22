@@ -191,7 +191,7 @@ pub(super) fn plan(
                         pill(*width, *height)
                     } else {
                         let mut element = rectangle(*width, *height);
-                        element["corner_radius"] = json!(radius);
+                        super::areas::set(&mut element, "corner_radius", json!(radius));
                         element
                     };
                     return Ok(Paste::Whole(vec![element]));

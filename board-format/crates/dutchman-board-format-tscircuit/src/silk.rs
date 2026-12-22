@@ -609,10 +609,7 @@ fn cut(
                 at.sort_by(f64::total_cmp);
                 let mut next = Vec::new();
                 // Material lies between the first and second side, the third and fourth, and so on.
-                for pair in at.chunks_exact(2) {
-                    let &[left, right] = pair else {
-                        continue;
-                    };
+                for &[left, right] in at.as_chunks::<2>().0 {
                     if right - left <= SAME_POINT {
                         continue;
                     }
