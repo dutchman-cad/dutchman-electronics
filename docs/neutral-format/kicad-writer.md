@@ -51,7 +51,7 @@ Without a supported stack, the two copper layer table entries are structural dec
 We use `target.feature_dropped`, stage `encode`, with field paths for each excluded
 nonempty board field and each excluded document field. This includes stackup,
 layer metadata, net metadata, netclasses, rules, footprint metadata, component metadata, variants, groups,
-zones, copper regions, keepouts, drills, annotations, bodies, appearance,
+drills, annotations, bodies, appearance,
 frame, project metadata, resources, extensions, and source fidelity. Unsupported
 boundary regions receive a separate path. Identity and project metadata are not
 mapped, so even an outline-only document has a project loss. Strict mode refuses
@@ -109,3 +109,53 @@ The neutral `four-layer-vias.json` example records these dimensions and the
 blind and buried dimensions from `via-tenting-spans.README.txt`.
 Readback tests compare positions, diameters, drills, layer names, and nets
 within 0.001 mm. Other microvia spans remain outside the tested envelope.
+
+## Copper regions, zones, and keepouts
+
+We write each area only in a form that our CC0 KiCad 10 boards show. All corners
+keep their exact coordinates, with Y reflected.
+
+| Neutral object | Written form | Board that shows it |
+|---|---|---|
+| Copper region | `gr_poly` or `gr_circle` with `fill yes` and stroke width 0 | `k10-copper-shapes`; the `arc` inside `pts` is in pad 8 of `k10-all-features` |
+| Zone net, layer, clearance, and minimum width | `net`, `layer`, `connect_pads` with `clearance`, and `min_thickness` | `k10-one-zone`; no `net` token means no net, as in `k10-footprint-zone` |
+| Thermal relief | `thermal_gap` and `thermal_bridge_width` in `fill` | `k10-zone-thermal` |
+| Hatched fill | `mode hatch`, `hatch_thickness`, `hatch_gap`, and `hatch_orientation` in `fill` | `k10-feature-sweep` |
+| Saved fill | `filled_polygon` | `k10-one-zone` and `k10-zone-cutout` |
+| Keepout | A `zone` with `keepout`: `tracks`, `vias`, `pads`, `copperpour`, and `footprints` | `k10-footprint-zone` and `k10-feature-sweep` |
+
+A copper region stays a graphic and never becomes a zone. It may hold lines and
+circular arcs; an arc of more than 180 degrees becomes two exact arcs. A region with
+holes, a fill rule, or another curve is omitted with a note. The graphic has no net
+in our boards, so a known net receives a note.
+
+KiCad saves a fill with holes as one ring, with a zero-width bridge to each hole
+(`k10-zone-cutout`). We write holes that way in saved fills, zone boundaries, and
+keepouts. The covered area is exact. None of our boards shows a hole in a zone
+*boundary*, so there the separate hole contour is reported as `target.intent_flattened`,
+and refilling such a zone in KiCad remains to verify.
+
+A zone on several layers becomes one zone for each layer, as `k10-via-fill` has them,
+with a `target.intent_flattened` note. A keepout is divided in the same way. The hatch
+gap is the neutral pitch less the line width: our hatched board has 0.5 mm lines and
+1 mm gaps, and its saved fill repeats every 1.5 mm.
+
+These stay outside the envelope, each with a note:
+
+- Zone priority, tie behavior, and island removal. Our boards show no priority and
+  only one island mode, whose meaning they do not tell.
+- Pad connections other than thermal relief, the spoke count, and the spoke angle.
+  KiCad may then apply relief to the zone.
+- Zones and keepouts with curved contours, a fill rule, or holes that touch or cross.
+  A zone with several boundary regions is also omitted.
+- Outline fills, and hatches at angles other than 0 or 45 degrees. A square grid looks
+  the same from both sides only at those angles, and our board shows only 45.
+- Saved fills that are stale or of unknown validity. The zone is written unfilled.
+- Keepouts that allow instead of prohibit, rule overrides, and layers other than copper.
+
+An unknown value is left out with a note. `hatch edge 0.5` is how KiCad draws the
+boundary on the screen; it is our display choice, as all our boards have it, and not a
+design value. The tests read `copper-areas.json` back and compare the net, layer, and
+area of each fill and copper region within 0.001 mm (0.001 mm2 for areas). The reader
+only counts keepouts, so we check the corners and layer of the rule area in the parsed
+file. Opening the output in KiCad remains to verify.

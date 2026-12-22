@@ -1,0 +1,659 @@
+{
+  "format": "name.pcb",
+  "format_version": "1.0",
+  "project": {
+    "id": "copper-areas"
+  },
+  "boards": {
+    "b1": {
+      "boundary": [
+        {
+          "outer": [
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 0,
+                  "y": 0
+                },
+                "end": {
+                  "x": 50,
+                  "y": 0
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 50,
+                  "y": 0
+                },
+                "end": {
+                  "x": 50,
+                  "y": 30
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 50,
+                  "y": 30
+                },
+                "end": {
+                  "x": 0,
+                  "y": 30
+                }
+              }
+            },
+            {
+              "curve": {
+                "type": "line",
+                "start": {
+                  "x": 0,
+                  "y": 30
+                },
+                "end": {
+                  "x": 0,
+                  "y": 0
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "layers": {
+        "top_cu": {
+          "kind": "copper",
+          "side": "top"
+        },
+        "bot_cu": {
+          "kind": "copper",
+          "side": "bottom"
+        }
+      },
+      "stackup": {
+        "nominal_thickness": 1.6,
+        "strata": [
+          {
+            "id": "s1",
+            "layer": "top_cu",
+            "thickness": 0.035
+          },
+          {
+            "id": "s2",
+            "thickness": 1.53
+          },
+          {
+            "id": "s3",
+            "layer": "bot_cu",
+            "thickness": 0.035
+          }
+        ]
+      },
+      "nets": {
+        "n_gnd": {
+          "net_name": "GND"
+        },
+        "n_sig": {
+          "net_name": "SIG"
+        }
+      },
+      "zones": {
+        "plain": {
+          "net": {
+            "state": "net",
+            "id": "n_gnd"
+          },
+          "layers": [
+            "bot_cu"
+          ],
+          "boundary": [
+            {
+              "outer": [
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 5,
+                      "y": 5
+                    },
+                    "end": {
+                      "x": 45,
+                      "y": 5
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 45,
+                      "y": 5
+                    },
+                    "end": {
+                      "x": 45,
+                      "y": 25
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 45,
+                      "y": 25
+                    },
+                    "end": {
+                      "x": 5,
+                      "y": 25
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 5,
+                      "y": 25
+                    },
+                    "end": {
+                      "x": 5,
+                      "y": 5
+                    }
+                  }
+                }
+              ]
+            }
+          ],
+          "clearance": 0.5,
+          "min_width": 0.25,
+          "thermal": {
+            "mode": "relief",
+            "spoke_width": 0.5,
+            "gap": 0.5
+          },
+          "fill_style": "solid",
+          "fill": {
+            "validity": "current",
+            "regions": {
+              "bot_cu": [
+                {
+                  "outer": [
+                    {
+                      "curve": {
+                        "type": "line",
+                        "start": {
+                          "x": 5,
+                          "y": 5
+                        },
+                        "end": {
+                          "x": 45,
+                          "y": 5
+                        }
+                      }
+                    },
+                    {
+                      "curve": {
+                        "type": "line",
+                        "start": {
+                          "x": 45,
+                          "y": 5
+                        },
+                        "end": {
+                          "x": 45,
+                          "y": 25
+                        }
+                      }
+                    },
+                    {
+                      "curve": {
+                        "type": "line",
+                        "start": {
+                          "x": 45,
+                          "y": 25
+                        },
+                        "end": {
+                          "x": 5,
+                          "y": 25
+                        }
+                      }
+                    },
+                    {
+                      "curve": {
+                        "type": "line",
+                        "start": {
+                          "x": 5,
+                          "y": 25
+                        },
+                        "end": {
+                          "x": 5,
+                          "y": 5
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "with_hole": {
+          "net": {
+            "state": "net",
+            "id": "n_sig"
+          },
+          "layers": [
+            "top_cu"
+          ],
+          "boundary": [
+            {
+              "outer": [
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 5,
+                      "y": 5
+                    },
+                    "end": {
+                      "x": 25,
+                      "y": 5
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 25,
+                      "y": 5
+                    },
+                    "end": {
+                      "x": 25,
+                      "y": 25
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 25,
+                      "y": 25
+                    },
+                    "end": {
+                      "x": 5,
+                      "y": 25
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 5,
+                      "y": 25
+                    },
+                    "end": {
+                      "x": 5,
+                      "y": 5
+                    }
+                  }
+                }
+              ],
+              "holes": [
+                [
+                  {
+                    "curve": {
+                      "type": "line",
+                      "start": {
+                        "x": 10,
+                        "y": 20
+                      },
+                      "end": {
+                        "x": 20,
+                        "y": 20
+                      }
+                    }
+                  },
+                  {
+                    "curve": {
+                      "type": "line",
+                      "start": {
+                        "x": 20,
+                        "y": 20
+                      },
+                      "end": {
+                        "x": 20,
+                        "y": 10
+                      }
+                    }
+                  },
+                  {
+                    "curve": {
+                      "type": "line",
+                      "start": {
+                        "x": 20,
+                        "y": 10
+                      },
+                      "end": {
+                        "x": 10,
+                        "y": 10
+                      }
+                    }
+                  },
+                  {
+                    "curve": {
+                      "type": "line",
+                      "start": {
+                        "x": 10,
+                        "y": 10
+                      },
+                      "end": {
+                        "x": 10,
+                        "y": 20
+                      }
+                    }
+                  }
+                ]
+              ]
+            }
+          ],
+          "clearance": 0.5,
+          "min_width": 0.25,
+          "thermal": {
+            "mode": "relief",
+            "spoke_width": 0.5,
+            "gap": 0.5
+          },
+          "fill_style": "solid",
+          "fill": {
+            "validity": "current",
+            "regions": {
+              "top_cu": [
+                {
+                  "outer": [
+                    {
+                      "curve": {
+                        "type": "line",
+                        "start": {
+                          "x": 5,
+                          "y": 5
+                        },
+                        "end": {
+                          "x": 25,
+                          "y": 5
+                        }
+                      }
+                    },
+                    {
+                      "curve": {
+                        "type": "line",
+                        "start": {
+                          "x": 25,
+                          "y": 5
+                        },
+                        "end": {
+                          "x": 25,
+                          "y": 25
+                        }
+                      }
+                    },
+                    {
+                      "curve": {
+                        "type": "line",
+                        "start": {
+                          "x": 25,
+                          "y": 25
+                        },
+                        "end": {
+                          "x": 5,
+                          "y": 25
+                        }
+                      }
+                    },
+                    {
+                      "curve": {
+                        "type": "line",
+                        "start": {
+                          "x": 5,
+                          "y": 25
+                        },
+                        "end": {
+                          "x": 5,
+                          "y": 5
+                        }
+                      }
+                    }
+                  ],
+                  "holes": [
+                    [
+                      {
+                        "curve": {
+                          "type": "line",
+                          "start": {
+                            "x": 10,
+                            "y": 20
+                          },
+                          "end": {
+                            "x": 20,
+                            "y": 20
+                          }
+                        }
+                      },
+                      {
+                        "curve": {
+                          "type": "line",
+                          "start": {
+                            "x": 20,
+                            "y": 20
+                          },
+                          "end": {
+                            "x": 20,
+                            "y": 10
+                          }
+                        }
+                      },
+                      {
+                        "curve": {
+                          "type": "line",
+                          "start": {
+                            "x": 20,
+                            "y": 10
+                          },
+                          "end": {
+                            "x": 10,
+                            "y": 10
+                          }
+                        }
+                      },
+                      {
+                        "curve": {
+                          "type": "line",
+                          "start": {
+                            "x": 10,
+                            "y": 10
+                          },
+                          "end": {
+                            "x": 10,
+                            "y": 20
+                          }
+                        }
+                      }
+                    ]
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "copper_regions": {
+        "ell": {
+          "net": {
+            "state": "unconnected"
+          },
+          "layer": "top_cu",
+          "regions": [
+            {
+              "outer": [
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 30,
+                      "y": 5
+                    },
+                    "end": {
+                      "x": 40,
+                      "y": 5
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 40,
+                      "y": 5
+                    },
+                    "end": {
+                      "x": 40,
+                      "y": 8
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 40,
+                      "y": 8
+                    },
+                    "end": {
+                      "x": 33,
+                      "y": 8
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 33,
+                      "y": 8
+                    },
+                    "end": {
+                      "x": 33,
+                      "y": 12
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 33,
+                      "y": 12
+                    },
+                    "end": {
+                      "x": 30,
+                      "y": 12
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 30,
+                      "y": 12
+                    },
+                    "end": {
+                      "x": 30,
+                      "y": 5
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "keepouts": {
+        "quiet": {
+          "layers": [
+            "top_cu"
+          ],
+          "regions": [
+            {
+              "outer": [
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 30,
+                      "y": 18
+                    },
+                    "end": {
+                      "x": 36,
+                      "y": 18
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 36,
+                      "y": 18
+                    },
+                    "end": {
+                      "x": 36,
+                      "y": 24
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 36,
+                      "y": 24
+                    },
+                    "end": {
+                      "x": 30,
+                      "y": 24
+                    }
+                  }
+                },
+                {
+                  "curve": {
+                    "type": "line",
+                    "start": {
+                      "x": 30,
+                      "y": 24
+                    },
+                    "end": {
+                      "x": 30,
+                      "y": 18
+                    }
+                  }
+                }
+              ]
+            }
+          ],
+          "affects": [
+            "track",
+            "via",
+            "pour"
+          ],
+          "restriction": "prohibit"
+        }
+      }
+    }
+  }
+}

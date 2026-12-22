@@ -10,6 +10,7 @@ own tests.
 |---|---|
 | `valid/tscircuit-envelope.json` | A straight 50 x 30 mm board, thickness 1.6 mm, with a component pad, a via, and a fixed-width trace; exact numbers in README.txt |
 | `valid/four-layer-vias.json` | Four copper layers with blind and buried vias at (130, -115) and (135, -115), diameter 0.8, drill 0.4; a top microvia at (130, -150), diameter 0.5, drill 0.2; all on SIG, dimensions in millimeters |
+| `valid/copper-areas.json` | A plain zone, a zone with a hole, a copper region, and a keepout on a two-layer board; exact numbers below |
 | `valid/minimal.json` | The smallest document: an envelope and a project, with every collection left out |
 | `valid/outline-arcs.json` | A board edge of exact lines and arcs, a full-circle cutout traversed clockwise, and a second material island |
 | `valid/curves.json` | Every curve family kept exact: line; circle; arc; ellipse; elliptical arc; quadratic Bézier; cubic Bézier; a rational spline; a trimmed and reversed use; and a joined path |
@@ -62,3 +63,20 @@ Nine labels have anchors in reading order, at (0 through 8, 4) mm, height
 with radius 2 mm. The unfilled silk rectangle follows the 50 by 30 mm
 boundary, centered at (0, 0); the additional path follows its first two edges.
 All strokes are 0.1 mm. The explicit original font and bold style test loss.
+
+### Copper areas
+
+We release `valid/copper-areas.json` under CC0 1.0. The board is a 50 by 30 mm
+rectangle with one corner at (0, 0), 1.6 mm thick, with two copper layers. All
+contours are straight lines, in millimeters:
+
+- Zone `plain`: bottom copper, net GND, (5, 5) to (45, 25), 800 mm2.
+- Zone `with_hole`: top copper, net SIG, (5, 5) to (25, 25) with a hole
+  (10, 10) to (20, 20), 400 - 100 = 300 mm2.
+- Both zones: clearance 0.5, minimum width 0.25, thermal relief with gap 0.5 and
+  spoke width 0.5, solid. Each saved fill is current and equals the boundary.
+  Priority and island removal are unknown.
+- Copper region `ell`: top copper, no net, corners (30, 5), (40, 5), (40, 8),
+  (33, 8), (33, 12), and (30, 12), 42 mm2.
+- Keepout `quiet`: top copper, (30, 18) to (36, 24), 36 mm2. It prohibits tracks,
+  vias, and pours.

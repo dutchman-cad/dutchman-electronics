@@ -3,6 +3,8 @@ use dutchman_board_core::{Budget, Note, Refusal, RefusalKind, Stage};
 use dutchman_board_model::{check, Curve, CurveUse, Document, Point};
 use serde_json::Value;
 
+mod copper_areas;
+
 /// A staged artifact and the additional encode losses.
 pub struct Encoded {
     pub bytes: Vec<u8>,
@@ -644,7 +646,11 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
     let value = serde_json::to_value(board).map_err(|_| refuse("Cannot inspect board"))?;
     if let Some(fields) = value.as_object() {
         for (key, v) in fields {
-            if !matches!(key.as_str(), "boundary" | "routes" | "vias") && meaningful(v) {
+            if !matches!(
+                key.as_str(),
+                "boundary" | "routes" | "vias" | "zones" | "copper_regions" | "keepouts"
+            ) && meaningful(v)
+            {
                 dropped(&mut notes, &format!("/boards/{id}/{key}"));
             }
         }
@@ -670,6 +676,14 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         &mut notes,
         &format!("/boards/{id}"),
         &stack_output,
+    )?;
+    copper_areas::write(
+        board,
+        &stack_output,
+        budget,
+        &mut output,
+        &mut notes,
+        &format!("/boards/{id}"),
     )?;
     for (i, region) in board.boundary.iter().enumerate() {
         let contours = std::iter::once(&region.outer).chain(region.holes.iter());

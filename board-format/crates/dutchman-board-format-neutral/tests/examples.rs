@@ -27,6 +27,7 @@ fn the_valid_examples_are_the_expected_set() {
     assert_eq!(
         valid_names(),
         [
+            "copper-areas",
             "curves",
             "four-layer-vias",
             "minimal",
