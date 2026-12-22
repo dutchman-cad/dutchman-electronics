@@ -10,6 +10,7 @@ own tests.
 |---|---|
 | `valid/tscircuit-envelope.json` | A straight 50 x 30 mm board, thickness 1.6 mm, with a component pad, a via, and a fixed-width trace; exact numbers in README.txt |
 | `valid/four-layer-vias.json` | Four copper layers with blind and buried vias at (130, -115) and (135, -115), diameter 0.8, drill 0.4; a top microvia at (130, -150), diameter 0.5, drill 0.2; all on SIG, dimensions in millimeters |
+| `valid/six-layer-board.json` | Six copper layers with two inner tracks; through, blind, and buried vias; a bottom microvia; and a plane; exact numbers below |
 | `valid/copper-areas.json` | A plain zone, a zone with a hole, a copper region, and a keepout on a two-layer board; exact numbers below |
 | `valid/minimal.json` | The smallest document: an envelope and a project, with every collection left out |
 | `valid/outline-arcs.json` | A board edge of exact lines and arcs, a full-circle cutout traversed clockwise, and a second material island |
@@ -80,3 +81,28 @@ contours are straight lines, in millimeters:
   (33, 8), (33, 12), and (30, 12), 42 mm2.
 - Keepout `quiet`: top copper, (30, 18) to (36, 24), 36 mm2. It prohibits tracks,
   vias, and pours.
+
+### Six copper layers
+
+We release `valid/six-layer-board.json` under CC0 1.0. The board is a 40 by 30 mm
+rectangle with one corner at (0, 0), 1.6 mm thick. All numbers are millimeters.
+The layer IDs are not in physical order when sorted, so only the strata tell the order:
+
+| Copper layer, top to bottom | Thickness | Dielectric below | Depth of its top below the laminate's top |
+|---|---|---|---|
+| `top_cu` | 0.035 | 0.1 | -0.035 |
+| `gnd` | 0.0175 | 0.4 | 0.1 |
+| `sig_a` | 0.0175 | 0.46 | 0.5175 |
+| `sig_b` | 0.0175 | 0.4 | 0.995 |
+| `pwr` | 0.0175 | 0.1 | 1.4125 |
+| `bot_cu` | 0.035 | none | 1.53 |
+
+- Route `inner_signal`: `sig_b`, net SIG, (5, 12) to (35, 12), width 0.25.
+- Route `inner_power`: `pwr`, net VCC, (5, 16) to (5, 22), width 0.4.
+- Via `through`: (10, 25), net GND, diameter 0.8, drill 0.4, all six layers.
+- Via `blind`: (15, 25), net SIG, diameter 0.8, drill 0.4, `top_cu` to `sig_a`.
+- Via `buried`: (20, 25), net GND, diameter 0.8, drill 0.4, `gnd` to `pwr`.
+- Via `micro`: (25, 25), net VCC, diameter 0.5, drill 0.2, `pwr` to `bot_cu`.
+- Zone `plane`: `gnd`, net GND, (5, 2) to (35, 8), 180 mm2, clearance 0.5, minimum
+  width 0.25, thermal relief with gap 0.5 and spoke width 0.5, solid. The saved fill
+  is current and equals the boundary.

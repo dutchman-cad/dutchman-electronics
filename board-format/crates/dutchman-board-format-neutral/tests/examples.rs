@@ -32,6 +32,7 @@ fn the_valid_examples_are_the_expected_set() {
             "four-layer-vias",
             "minimal",
             "outline-arcs",
+            "six-layer-board",
             "tscircuit-connectivity",
             "tscircuit-envelope",
             "tscircuit-shapes",

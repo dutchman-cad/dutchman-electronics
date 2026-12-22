@@ -85,11 +85,8 @@ pub fn trip(path: &Path, target: Target) -> Trip {
             notes.extend(written.notes);
             let tree =
                 kicad_pcb::sexpr::parse(std::str::from_utf8(&written.bytes).unwrap()).unwrap();
-            let nets = tree
-                .children("net")
-                .filter_map(|n| n.str_at(0))
-                .map(str::to_string)
-                .collect();
+            let mut nets = BTreeSet::new();
+            net_names(&tree, &mut nets);
             let back = kicad_pcb::read_with(&written.bytes, &Default::default())
                 .unwrap_or_else(|e| panic!("{label}: read back: {e}"));
             (back.board, nets)
@@ -247,6 +244,16 @@ pub fn same_contour(a: &Contour, b: &Contour) -> bool {
     !a.segments.is_empty() && !b.segments.is_empty() && covers(a, b) && covers(b, a)
 }
 
+/// Every net name that an object of a KiCad file carries.
+fn net_names(node: &kicad_pcb::sexpr::Node, names: &mut BTreeSet<String>) {
+    if node.head() == Some("net") {
+        names.extend(node.str_at(0).map(str::to_string));
+    }
+    for child in node.args() {
+        net_names(child, names);
+    }
+}
+
 /// Removes the first item that matches.
 fn take<T>(left: &mut Vec<T>, matches: impl Fn(&T) -> bool) -> bool {
     match left.iter().position(matches) {
@@ -331,12 +338,13 @@ impl Trip {
         stack.into_iter().map(|(_, i)| i).collect()
     }
 
-    /// The stack when the KiCad writer names its layers: two or four of them, outer faces last
-    /// and first. Empty otherwise.
+    /// The stack when the KiCad writer names its layers: an even number of them, 2 to 32,
+    /// from the top face to the bottom face. Empty otherwise.
     fn kicad_stack(&self) -> Vec<usize> {
         let stack = self.stack();
         let side = |i: Option<&usize>| i.and_then(|i| self.source.layers[*i].side);
-        if matches!(stack.len(), 2 | 4)
+        if (2..=32).contains(&stack.len())
+            && stack.len().is_multiple_of(2)
             && side(stack.first()) == Some(Side::Top)
             && side(stack.last()) == Some(Side::Bottom)
         {
@@ -408,7 +416,12 @@ impl Trip {
             .iter()
             .filter_map(|c| c.net().map(str::to_string))
             .collect();
-        assert_eq!(self.nets, nets, "{label}: net names");
+        match self.target {
+            // KiCad names a net only on its objects, and some of those are left out with a
+            // note. Each object that came back is compared with its own net.
+            Target::Kicad => assert!(self.nets.is_subset(&nets), "{label}: net names"),
+            Target::Circuit => assert_eq!(self.nets, nets, "{label}: net names"),
+        }
         for (path, present) in [
             ("/variants", !self.source.variants.is_empty()),
             ("/free_models", !self.source.free_models.is_empty()),
@@ -747,7 +760,7 @@ impl Trip {
             // Neither target gets a made-up pad number; without one, Circuit JSON has no port
             // to hang the pad's net on.
             assert!(
-                self.is_lost(&format!("{path}/number")),
+                self.is_lost(&format!("/copper/{i}/number")),
                 "{}: {path}/number",
                 self.label
             );

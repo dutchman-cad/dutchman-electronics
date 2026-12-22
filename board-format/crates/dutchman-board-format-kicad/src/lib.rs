@@ -90,9 +90,12 @@ fn curve(c: &CurveUse) -> Option<Vec<String>> {
     }
 }
 
+/// The most copper layers a KiCad board has: `F.Cu`, `In1.Cu` to `In30.Cu`, and `B.Cu`.
+const MAX_COPPER_LAYERS: usize = 32;
+
 /// The copper layers in physical order, as layer ID and KiCad name. Empty unless the strata name
-/// two or four copper layers from top to bottom. Layer order comes from physical strata, never
-/// from map key order, and does not need their thicknesses.
+/// an even number of different copper layers, at most 32, from top to bottom. Layer order comes
+/// from physical strata, never from map key order, and does not need their thicknesses.
 fn copper_names(board: &dutchman_board_model::Board) -> Vec<(String, String)> {
     use dutchman_board_model::{LayerKind, Side};
     let copper: Vec<_> = board
@@ -114,7 +117,11 @@ fn copper_names(board: &dutchman_board_model::Board) -> Vec<(String, String)> {
                 _ => Side::Internal,
             }
     });
-    if !ordered || !matches!(copper.len(), 2 | 4) {
+    let distinct: std::collections::BTreeSet<_> = copper.iter().map(|(id, _)| id).collect();
+    // KiCad refuses a board with an odd number of copper layers.
+    let countable =
+        copper.len().is_multiple_of(2) && (2..=MAX_COPPER_LAYERS).contains(&copper.len());
+    if !ordered || !countable || distinct.len() != copper.len() {
         return Vec::new();
     }
     copper
@@ -151,6 +158,7 @@ fn stack(
     let mut names = std::collections::BTreeMap::new();
     out.push_str("(layers ");
     for (i, (id, name)) in copper.iter().enumerate() {
+        // Copper has the even numbers: F.Cu 0, B.Cu 2, In1.Cu 4, In2.Cu 6, up to In30.Cu 62.
         let number = match i {
             0 => 0,
             i if i + 1 == copper.len() => 2,
@@ -328,7 +336,7 @@ fn vias(
                 ViaType::Through if full => "",
                 ViaType::Blind if !full && (start == 0 || end + 1 == copper.len()) => "blind ",
                 ViaType::Buried if start > 0 && end + 1 < copper.len() => "blind ",
-                ViaType::Micro if start == 0 && end == 1 => "micro ",
+                ViaType::Micro => "micro ",
                 _ => return None,
             };
             let (_, from) = copper.get(start)?;
@@ -388,6 +396,16 @@ fn vias(
             point(via.position),
             quoted(net)
         ));
+        if via.via_type == ViaType::Buried {
+            notes.push(
+                Note::new(
+                    "target.intent_flattened",
+                    Stage::Encode,
+                    "A buried via is written as a blind via with its exact layer span",
+                )
+                .with_path(format!("{field}/via_type")),
+            );
+        }
         // Preserve geometry while explicitly accounting for all remaining semantics.
         let mut value = serde_json::to_value(via).map_err(|_| refuse("Cannot inspect via"))?;
         if let Some(fields) = value.as_object_mut() {

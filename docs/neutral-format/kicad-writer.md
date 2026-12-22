@@ -8,9 +8,15 @@ entire material region if any of its contours has unsupported geometry or a fill
 rule, rather than publishing an open outline. Multiple material islands are
 written, although the existing reader selects only the largest as its outline.
 
-We also write nominal thickness and the layer table of two- and four-layer copper
-stacks whose copper sides follow top, internal, and bottom order. The physical
-stackup is added only when every stratum has a known thickness. We preserve dielectric and outer solder mask thicknesses.
+We also write nominal thickness and the layer table of stacks with any even number
+of copper layers from 2 to 32, whose copper sides follow top, internal, and bottom
+order. Names and order come from the strata, top to bottom: `F.Cu`, `In1.Cu`, `In2.Cu`,
+and so on, then `B.Cu`. Tracks, vias, zones, copper regions, keepouts, and the stackup
+all use these names. An odd count, more than 32 layers, another side order, or a layer
+that is in the stack twice stays outside the envelope: we then write outer copper only,
+and note each inner track, each via, each inner area, and the stackup. The physical
+stackup is added only when every stratum has a known thickness. We preserve dielectric
+and outer solder mask thicknesses.
 Copper table entries use canonical names and signal declarations; other copper
 purposes remain reported as losses. We leave dielectric type absent because the
 neutral model does not distinguish core from prepreg. Independent application
@@ -25,13 +31,15 @@ and unsupported curves omit the entire route with an encode note. Route metadata
 cap, and join fields receive separate loss notes. Net aliases, classes, ties,
 pin membership, and identity remain covered by the aggregate net loss note.
 
-We write circular through vias and partial-span vias on two- and four-layer stacks.
+We write circular through vias and partial-span vias on every stack we write.
 Their order is enough; no thickness is needed.
-Blind and buried vias use `blind`; top-to-first-internal microvias use `micro`.
+Blind and buried vias use `blind`, and microvias of any span use `micro`. A buried via
+also gets a `target.intent_flattened` note at its `via_type`, because KiCad 10.0.9 reads
+`blind` as a blind via; its layer span is exact.
 We preserve position, diameter, round plated drill, layer span, and named net.
 Copper shapes must match on every spanned layer, and the drill span must agree.
-Absent written layers, unknown spans, unknown nets, unequal shapes, depth drills, and
-other microvia spans receive encode loss notes. Process fields and identity
+Absent written layers, unknown spans, unknown nets, unequal shapes, and depth
+drills receive encode loss notes. Process fields and identity
 remain covered by loss notes.
 
 We write footprint occurrences with reference, value, position, rotation, and side,
@@ -115,7 +123,33 @@ diameter 0.5 mm, drill 0.2 mm, F.Cu to In1.Cu, on SIG.
 The neutral `four-layer-vias.json` example records these dimensions and the
 blind and buried dimensions from `via-tenting-spans.README.txt`.
 Readback tests compare positions, diameters, drills, layer names, and nets
-within 0.001 mm. Other microvia spans remain outside the tested envelope.
+within 0.001 mm.
+
+## Layer numbers
+
+Our CC0 boards `k10-four-layer`, `stackup-6layer-0p8-resaved`, and
+`stackup-6layer-2p4-resaved` show the numbers of the layer table: `F.Cu` is 0, `B.Cu` is 2,
+and `In1.Cu`, `In2.Cu`, and so on are 4, 6, and so on. Even numbers belong to copper and odd
+ones to the other layers, so they never meet. Inner copper stands between `F.Cu` and `B.Cu`.
+
+We checked the longer tables with KiCad 10.0.9, run as a program:
+
+- We made boards with 6, 8, and 32 copper layers in its scripting and saved them. The
+  tables go on in the same steps, up to `In30.Cu` with number 62.
+- We loaded files in this writer's form with 6, 8, and 32 copper layers. Each had a track on
+  every copper layer; through, blind, buried, and micro vias; a zone on two inner layers;
+  and a full stackup. KiCad kept every layer, via span, and zone layer. The job files it
+  exported name 6, 8, and 32 copper layers.
+- It saved vias that scripting typed as buried with the word `buried`, and read that word
+  back. None of our committed boards has it, and our reader does not know it yet, so we write `blind`.
+- It kept microvias from an outer layer to the first or second inner layer, and between the first two
+  inner layers.
+- It refused tables with 3, 5, 31, and 33 copper layers. It accepted one with 34, but we
+  stop at 32, the most we support.
+
+The neutral `six-layer-board.json` example has two inner tracks, a plane, and four vias.
+Readback tests compare all its numbers within 0.001 mm. Another test checks the layer
+table for every even count from 2 to 32.
 
 ## Copper regions, zones, and keepouts
 

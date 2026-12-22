@@ -696,7 +696,7 @@ fn opens_toward(previous: Point, v: Point, next: Point, target: Point) -> bool {
     let angle = |p: Point| (p.y - v.y).atan2(p.x - v.x);
     let turn = |p: Point| (angle(p) - angle(next)).rem_euclid(std::f64::consts::TAU);
     let opening = match turn(previous) {
-        t if t == 0.0 => std::f64::consts::TAU,
+        0.0 => std::f64::consts::TAU,
         t => t,
     };
     let direction = turn(target);
