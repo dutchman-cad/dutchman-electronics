@@ -685,7 +685,7 @@ impl Trip {
         // Our Circuit JSON reader gives an unplated hole as a cutout.
         if self.target == Target::Circuit {
             for (i, item) in self.source.copper.iter().enumerate() {
-                if let Some(opening) = Self::unplated_opening(item) {
+                if let Some(opening) = self.unplated_opening(item) {
                     assert!(
                         take(&mut left, |c| same_contour(&opening, c)),
                         "{label}: hole {i}"
@@ -1010,10 +1010,54 @@ impl Trip {
     fn on_pad_layer(&self, layer: usize, back: usize) -> bool {
         let on: &Layer = &self.source.layers[layer];
         if on.side.is_none() && on.position.is_none() {
-            let back = &self.back.layers[back];
-            back.side.is_none() && back.position.is_none()
+            self.on_all_copper(back)
         } else {
             self.on_layer(layer, back)
+        }
+    }
+
+    /// Whether this layer of the final read stands for all copper.
+    fn on_all_copper(&self, back: usize) -> bool {
+        let back = &self.back.layers[back];
+        back.side.is_none() && back.position.is_none()
+    }
+
+    /// The drawings of a drilled pad that the source draws once on each copper layer, alike on
+    /// all of them. Empty for any other pad.
+    fn drawings(&self, item: &CopperItem) -> Vec<usize> {
+        // The same pad on another layer is equal in everything else.
+        let moved = |c: &CopperItem, to: usize| {
+            let mut c = c.clone();
+            if let CopperItem::Pad { layer, .. } = &mut c {
+                *layer = to;
+            }
+            c
+        };
+        let mut stack = self.faced_stack();
+        match item {
+            CopperItem::Pad {
+                hole: Some(_),
+                layer,
+                ..
+            } if stack.contains(layer) => {}
+            _ => return Vec::new(),
+        }
+        let wanted = moved(item, 0);
+        let (mut found, mut on) = (Vec::new(), Vec::new());
+        for (i, c) in self.source.copper.iter().enumerate() {
+            if let CopperItem::Pad { layer, .. } = c {
+                if moved(c, 0) == wanted {
+                    found.push(i);
+                    on.push(*layer);
+                }
+            }
+        }
+        stack.sort_unstable();
+        on.sort_unstable();
+        if on == stack {
+            found
+        } else {
+            Vec::new()
         }
     }
 
@@ -1070,38 +1114,60 @@ impl Trip {
         }
     }
 
-    /// The opening of an unplated hole without copper.
-    fn unplated_opening(item: &CopperItem) -> Option<Contour> {
-        let CopperItem::PolygonPad {
-            at,
-            shapes,
-            hole: Some(hole),
-            plated: false,
-            ..
-        } = item
-        else {
-            return None;
+    /// The opening of an unplated hole without copper. IPC-2581 files give one as a round pad of
+    /// the hole's own size on one copper layer.
+    fn unplated_opening(&self, item: &CopperItem) -> Option<Contour> {
+        let (at, hole) = match item {
+            CopperItem::PolygonPad {
+                at,
+                shapes,
+                hole: Some(hole),
+                plated: false,
+                ..
+            } if shapes.is_empty() => (at, hole),
+            CopperItem::Pad {
+                at,
+                layer,
+                shape: PadShape::Round,
+                size_x,
+                size_y,
+                hole: Some(hole @ Hole::Round { diameter }),
+                plated: false,
+                ..
+            } if size_x == diameter
+                && size_y == diameter
+                && self.source.layers[*layer].position.is_some() =>
+            {
+                (at, hole)
+            }
+            _ => return None,
         };
-        let (length, width, turn) = Self::hole_size(*hole).filter(|_| shapes.is_empty())?;
+        let (length, width, turn) = Self::hole_size(*hole)?;
         Some(plain_contour(PadShape::Round, length, width, *at, turn))
     }
 
-    /// A hole without copper, as a Gerber set's drill files give it. An unplated one comes back
-    /// from KiCad as a pad of the hole's own size, and from Circuit JSON as a cutout, which
-    /// `check_board` compares. Neither writer has a place for a plated one.
+    /// A hole without copper, as a Gerber set's drill files or an IPC-2581 file give it. An
+    /// unplated one comes back from KiCad as a pad of the hole's own size, and from Circuit JSON
+    /// as a cutout, which `check_board` compares. Neither writer has a place for a plated one.
     fn bare_hole(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
-        let CopperItem::PolygonPad {
+        let (CopperItem::PolygonPad {
             net,
-            layer,
             at,
             hole: Some(hole),
             plated,
             ..
-        } = item
+        }
+        | CopperItem::Pad {
+            net,
+            at,
+            hole: Some(hole),
+            plated,
+            ..
+        }) = item
         else {
             panic!("{}: a pad without copper or a hole: {item:?}", self.label);
         };
-        let unplated = Self::unplated_opening(item).is_some();
+        let unplated = self.unplated_opening(item).is_some();
         let owner = self.owner_name(i, item);
         let size = Self::hole_size(*hole);
         let found = match self.target {
@@ -1112,7 +1178,7 @@ impl Trip {
                     size_x, size_y, rotation_deg, hole: h, plated: false, owner: o, ..
                 } if !*plated
                     && n == net
-                    && self.on_pad_layer(*layer, *l)
+                    && self.on_all_copper(*l)
                     && close(*p, *at)
                     && size.is_some_and(|(x, y, _)| near(*size_x, x) && near(*size_y, y))
                     && same_hole(Some(*hole), 0.0, *h, *rotation_deg)
@@ -1203,8 +1269,28 @@ impl Trip {
         else {
             return;
         };
+        if self.unplated_opening(item).is_some() {
+            return self.bare_hole(i, item, left);
+        }
+        // One pad stands for all drawings of a drilled pad, and each later drawing has a note.
+        let drawings = self.drawings(item);
+        if drawings.first().is_some_and(|first| *first != i) {
+            let path = format!("/copper/{i}");
+            let noted = self.notes.iter().any(|n| {
+                n.code == "target.intent_flattened" && n.field_paths.iter().any(|p| *p == path)
+            });
+            assert!(noted, "{}: {path} has no note: {item:?}", self.label);
+            return;
+        }
         let on: &Layer = &self.source.layers[*layer];
-        let all = on.side.is_none() && on.position.is_none();
+        let all = on.side.is_none() && on.position.is_none() || !drawings.is_empty();
+        let on_pad_layer = |back: usize| {
+            if all {
+                self.on_all_copper(back)
+            } else {
+                self.on_layer(*layer, back)
+            }
+        };
         let circuit = self.target == Target::Circuit;
         // A back shape of its own. KiCad holds it in a padstack; Circuit JSON has one shape.
         let behind = bottom.filter(|b| all && *b != (*shape, *size_x, *size_y));
@@ -1264,7 +1350,7 @@ impl Trip {
                         && name == number
                         && n == net
                         && more.is_empty()
-                        && self.on_pad_layer(*layer, *l)
+                        && on_pad_layer(*l)
                         && close(*p, *at)
                         && drawn_as(std::slice::from_ref(&front), shapes)
                         && same_hole(*hole, *rotation_deg, *h, 0.0)
@@ -1302,7 +1388,7 @@ impl Trip {
                         }
                         _ => false,
                     }
-                    && self.on_pad_layer(*layer, *l)
+                    && on_pad_layer(*l)
                     && close(*p, *at)
                     && got.0 == expected.0
                     && near(got.1, expected.1)
@@ -1589,6 +1675,10 @@ impl Trip {
                         holes,
                         ..
                     } => {
+                        // Our KiCad reader does not read solder paste back.
+                        if board.layers[*layer].kind == LayerKind::Paste {
+                            return None;
+                        }
                         assert_eq!(board.layers[*layer].kind, LayerKind::Silkscreen);
                         Some(Filled {
                             path: format!("/boards/board/graphics/graphic-{i}"),

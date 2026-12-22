@@ -8,6 +8,7 @@ use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod copper;
+mod drawn;
 mod fit;
 mod mask;
 mod plain;
@@ -52,6 +53,8 @@ struct Lookup<'a> {
     repeated: BTreeSet<&'a str>,
     /// The solder mask layers that are on a side.
     masks: Vec<(usize, b::Side)>,
+    /// The drilled pads that are drawn layer by layer.
+    drawings: drawn::Drawings<'a>,
 }
 
 impl<'a> Lookup<'a> {
@@ -65,9 +68,12 @@ impl<'a> Lookup<'a> {
                 repeated.insert(name);
             }
         }
+        let places: BTreeMap<usize, usize> =
+            stack.iter().enumerate().map(|(p, l)| (*l, p)).collect();
         Lookup {
             board,
-            places: stack.iter().enumerate().map(|(p, l)| (*l, p)).collect(),
+            drawings: drawn::Drawings::new(board, &places),
+            places,
             stack,
             components,
             repeated,
@@ -354,17 +360,24 @@ fn pad(
     }
     let all = source.side.is_none() && source.position.is_none();
     let mut ps = n::Padstack::default();
-    let own_layer = [layer];
-    let targets: &[usize] = if all && !stack.is_empty() {
-        stack
-    } else {
-        &own_layer
+    let drawings = lookup.drawings.first.get(&i);
+    let only_a_hole = lookup.drawings.only_a_hole(i);
+    let targets: Vec<usize> = match drawings {
+        _ if (all || only_a_hole) && !stack.is_empty() => stack.clone(),
+        Some(on_layers) => on_layers.keys().copied().collect(),
+        None => vec![layer],
     };
-    for &j in targets {
+    for j in targets {
         let Some(l) = board.layers.get(j) else {
             continue;
         };
         let key = format!("layer-{}", placed(j));
+        if only_a_hole {
+            ps.layers.insert(key, n::LayerShape::NoCopper);
+            continue;
+        }
+        // The drawing on this layer, for a pad that is drawn layer by layer.
+        let item = drawings.and_then(|d| d.get(&j).copied()).unwrap_or(item);
         let copper = if let Some(contours) = own_shapes.get(&j) {
             if contours.is_empty() {
                 ps.layers.insert(key, n::LayerShape::NoCopper);
@@ -886,6 +899,14 @@ pub fn convert_within(
             b::CopperItem::Pad { .. } | b::CopperItem::PolygonPad { .. } => {
                 // A pad may have a shape on each copper layer and settings for each mask.
                 limits.check(stack.len() + lookup.masks.len(), &doc)?;
+                if let Some(first) = lookup.drawings.later.get(&i) {
+                    let message = format!(
+                        "This drawing of a drilled pad on one more layer is part of pad {first}."
+                    );
+                    let note = Note::new("target.intent_flattened", Stage::Encode, message);
+                    doc.notes.push(note.with_path(format!("/copper/{i}")));
+                    continue;
+                }
                 pad(&lookup, &mut out, &mut doc, (i, item), net, &mut masks)?;
             }
             b::CopperItem::Region {
