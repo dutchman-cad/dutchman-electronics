@@ -1447,6 +1447,7 @@ fn holes(
                 });
             } else {
                 board.copper.push(CopperItem::PolygonPad {
+                    number: None,
                     net: None,
                     inner: Vec::new(),
                     layer: drills_layer,

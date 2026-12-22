@@ -391,6 +391,7 @@ pub(super) fn read(
         }
         // A hole with no copper pad is a round pad of its own size, as in our IPC-2581 reader.
         board.copper.push(CopperItem::Pad {
+            number: None,
             net: None,
             inner: Vec::new(),
             layer: hit.layer,

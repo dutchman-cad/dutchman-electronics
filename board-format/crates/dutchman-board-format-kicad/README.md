@@ -5,6 +5,7 @@ circles, and cutouts. We also write nominal thickness and supported two- and
 four-layer physical stacks. We validate before encoding and report every excluded field.
 We also write named nets and fixed-width line and circular copper routes.
 We write known circular through, blind, buried, and top microvias on supported stacks with their drills,
-spans, and named nets. We also write footprint placements and centered basic SMD and through-hole pads
-with named nets, round drills, and axis-aligned slot drills. We write copper regions as filled graphics, zones with their known settings and
+spans, and named nets. We also write footprint placements and their pads: offset, chamfered, custom, and per-layer
+copper; round holes; slots; and known mask and paste openings. Standalone unplated holes are written too.
+We write copper regions as filled graphics, zones with their known settings and
 current fills, and keepouts as rule areas. The `.kicad_pro` file remains outside this envelope.

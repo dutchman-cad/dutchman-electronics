@@ -157,6 +157,8 @@ pub(crate) struct PadFlash {
     pub object: usize,
     pub at: Point,
     pub refdes: Arc<str>,
+    /// All fields of the `.P` in force: the component, the pad number, and perhaps a function.
+    pub pin: Option<Fields>,
     pub function: Option<Fields>,
 }
 
@@ -1287,6 +1289,7 @@ impl Reader {
                 object: self.objects.len(),
                 at,
                 refdes,
+                pin: self.attributes.object.get(".P").cloned(),
                 function,
             }),
             Some(other) => {
