@@ -27,9 +27,7 @@ fn changed(change: impl Fn(&mut Value)) -> (String, Vec<Note>) {
 
 fn noted(notes: &[Note], path: &str) -> bool {
     let path = format!("/boards/b/{path}");
-    notes
-        .iter()
-        .any(|n| n.field_paths.iter().any(|p| *p == path))
+    notes.iter().any(|n| n.field_paths.contains(&path))
 }
 
 fn circle(diameter: f64) -> Value {

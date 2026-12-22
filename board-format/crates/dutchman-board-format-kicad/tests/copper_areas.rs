@@ -1044,7 +1044,7 @@ fn the_work_budget_bounds_the_chords() {
 }
 
 /// A clockwise or counterclockwise rectangle as a region without holes.
-fn plate(x0: f64, y0: f64, x1: f64, y1: f64) -> Value {
+fn rectangle(x0: f64, y0: f64, x1: f64, y1: f64) -> Value {
     json!({"outer": contour(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1]])})
 }
 
@@ -1095,8 +1095,14 @@ fn note_at(encoded: &Encoded, path: &str, part: &str) -> bool {
 #[test]
 fn regions_apart_become_a_zone_each_with_its_own_fill() {
     let (text, encoded) = of_regions(
-        json!([plate(5.0, 5.0, 15.0, 15.0), plate(25.0, 5.0, 37.0, 15.0)]),
-        json!([plate(26.0, 6.0, 34.0, 14.0), plate(6.0, 6.0, 13.0, 13.0)]),
+        json!([
+            rectangle(5.0, 5.0, 15.0, 15.0),
+            rectangle(25.0, 5.0, 37.0, 15.0)
+        ]),
+        json!([
+            rectangle(26.0, 6.0, 34.0, 14.0),
+            rectangle(6.0, 6.0, 13.0, 13.0)
+        ]),
     );
     assert_zones(&text, &[(100.0, &[49.0]), (120.0, &[64.0])]);
     assert!(note_at(
@@ -1112,8 +1118,14 @@ fn regions_apart_become_a_zone_each_with_its_own_fill() {
 #[test]
 fn overlapping_regions_are_one_zone() {
     let (text, encoded) = of_regions(
-        json!([plate(5.0, 5.0, 15.0, 15.0), plate(10.0, 5.0, 20.0, 15.0)]),
-        json!([plate(6.0, 6.0, 9.0, 9.0), plate(16.0, 6.0, 19.0, 9.0)]),
+        json!([
+            rectangle(5.0, 5.0, 15.0, 15.0),
+            rectangle(10.0, 5.0, 20.0, 15.0)
+        ]),
+        json!([
+            rectangle(6.0, 6.0, 9.0, 9.0),
+            rectangle(16.0, 6.0, 19.0, 9.0)
+        ]),
     );
     assert_zones(&text, &[(150.0, &[9.0, 9.0])]);
     assert!(note_at(&encoded, "zones/plain/boundary", "one zone"));
@@ -1122,11 +1134,14 @@ fn overlapping_regions_are_one_zone() {
 
 #[test]
 fn a_region_in_the_hole_of_another_is_a_zone_of_its_own() {
-    let mut ring = plate(5.0, 5.0, 25.0, 25.0);
+    let mut ring = rectangle(5.0, 5.0, 25.0, 25.0);
     ring["holes"] = json!([hole(10.0, 10.0, 20.0, 20.0)]);
     let (text, encoded) = of_regions(
-        json!([ring, plate(12.0, 12.0, 18.0, 18.0)]),
-        json!([plate(13.0, 13.0, 17.0, 17.0), plate(6.0, 6.0, 9.0, 9.0)]),
+        json!([ring, rectangle(12.0, 12.0, 18.0, 18.0)]),
+        json!([
+            rectangle(13.0, 13.0, 17.0, 17.0),
+            rectangle(6.0, 6.0, 9.0, 9.0)
+        ]),
     );
     assert_zones(&text, &[(300.0, &[9.0]), (36.0, &[16.0])]);
     assert!(flattened(&encoded, "zones/plain/boundary/0/holes"));
@@ -1142,12 +1157,12 @@ fn regions_that_share_edges_are_joined_and_those_that_share_a_point_are_not() {
     // Four bars around a 10 by 10 hole: 400 - 100.
     let (text, encoded) = of_regions(
         json!([
-            plate(5.0, 5.0, 25.0, 10.0),
-            plate(5.0, 20.0, 25.0, 25.0),
-            plate(5.0, 10.0, 10.0, 20.0),
-            plate(20.0, 10.0, 25.0, 20.0),
+            rectangle(5.0, 5.0, 25.0, 10.0),
+            rectangle(5.0, 20.0, 25.0, 25.0),
+            rectangle(5.0, 10.0, 10.0, 20.0),
+            rectangle(20.0, 10.0, 25.0, 20.0),
         ]),
-        json!([plate(6.0, 6.0, 9.0, 9.0)]),
+        json!([rectangle(6.0, 6.0, 9.0, 9.0)]),
     );
     assert_zones(&text, &[(300.0, &[9.0])]);
     assert!(note_at(
@@ -1156,7 +1171,10 @@ fn regions_that_share_edges_are_joined_and_those_that_share_a_point_are_not() {
         "zero-width bridges"
     ));
     let (text, _) = of_regions(
-        json!([plate(5.0, 5.0, 15.0, 15.0), plate(15.0, 15.0, 25.0, 25.0)]),
+        json!([
+            rectangle(5.0, 5.0, 15.0, 15.0),
+            rectangle(15.0, 15.0, 25.0, 25.0)
+        ]),
         json!([]),
     );
     assert_zones(&text, &[(100.0, &[]), (100.0, &[])]);
@@ -1165,11 +1183,14 @@ fn regions_that_share_edges_are_joined_and_those_that_share_a_point_are_not() {
 #[test]
 fn a_saved_fill_outside_every_zone_is_left_out() {
     let (text, encoded) = of_regions(
-        json!([plate(5.0, 5.0, 15.0, 15.0), plate(25.0, 5.0, 35.0, 15.0)]),
+        json!([
+            rectangle(5.0, 5.0, 15.0, 15.0),
+            rectangle(25.0, 5.0, 35.0, 15.0)
+        ]),
         json!([
             // The whole second region: every corner is on its outline.
-            plate(25.0, 5.0, 35.0, 15.0),
-            plate(40.0, 20.0, 42.0, 22.0),
+            rectangle(25.0, 5.0, 35.0, 15.0),
+            rectangle(40.0, 20.0, 42.0, 22.0),
         ]),
     );
     assert_zones(&text, &[(100.0, &[]), (100.0, &[100.0])]);
