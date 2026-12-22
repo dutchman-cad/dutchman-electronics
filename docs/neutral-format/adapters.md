@@ -363,9 +363,9 @@ the boards' README.txt are also checked directly on the final read.
 | Tracks and track arcs | Kept on outer copper, and on inner copper of a stack with an even number of copper layers up to 32, with or without a net | Kept on outer copper, and on up to eight inner layers, with or without a net; arcs become chords |
 | Vias | Through, blind, and buried vias, with or without a net, on a stack with an even number of copper layers up to 32. No ring on internal planes | Through, blind, and buried vias, with or without a net. A plane is listed where it joins the hole |
 | Surface pads | Every shape on our boards: round, oval, rectangular, and rounded rectangular; octagonal, chamfered, and custom ones as custom pads with the same outline | Round, oval, rectangular, and rounded rectangular pads, and polygon pads of one contour with straight edges |
-| Through-hole pads | The same shapes, with a round hole or a slot at any turn, plated or not. A plain pad may have a back shape of its own. A pad with a square hole is left out | Plated only: round, rectangular, or one polygon with straight edges around a round hole; rectangular with a slot at any angle; and oval with a slot along either pad axis |
+| Through-hole pads | The same shapes, with a round hole or a slot at any turn, plated or not. A plain pad may have a back shape of its own. A pad with a square hole is left out | Plated: round, rectangular, rounded rectangular, or one polygon with straight edges around a round hole; round, rectangular, or rounded rectangular with a slot at any angle; and oval with a slot along either pad axis. Unplated: only a round pad no wider than its round hole, as a hole without its number |
 | Pad numbers | Kept | Kept as the pad's port hint, and as the name of its port when it has a net |
-| Solder mask settings | Pads: the tented side, and one margin for both sides. Vias: tenting on both sides, without a margin | Left out |
+| Solder mask settings | Pads: the tented side, and one margin for both sides. Vias: tenting on both sides, without a margin | Surface pads: tenting or a margin. Plated pads: one margin for both sides. Vias: tenting on both sides, without a margin. [The rest gets notes](tscircuit-writer.md#solder-mask-of-pads-and-vias) |
 | Net names | Kept, including the nets of pads | Kept, including the nets of pads |
 | Components | Designator, place, turn, side, value, footprint name, and fitted state | Designator, place, turn, side, and fitted state |
 | Assembly variants of the project | Name, fitted parts, and values | A note for each variant |
@@ -375,7 +375,9 @@ Everything else in these rows is left out with a `target.feature_dropped` note a
 object's path, such as `/boards/board/routes/copper-3`. In Circuit JSON, that covers square
 holes, polygon pads outside the rows above, and pads whose shape differs between layers. In KiCad, graphics, mask openings, and
 texts are written on the layer of the same kind and side, and text on copper follows
-[its own rules](#text-on-copper); one without such a layer gets a note. In Circuit JSON each carries a note.
+[its own rules](#text-on-copper); one without such a layer gets a note. In Circuit JSON each mask
+opening, text, and graphic carries a note, except a silkscreen graphic that is
+[written whole](tscircuit-writer.md#what-a-note-names).
 
 In KiCad, a square hole is the only thing that keeps a pad of our Altium boards out. KiCad 10.0.9,
 run as a program, has only round and oblong drills, and it refused files with other drill shapes.
@@ -407,7 +409,7 @@ For KiCad we also compare each silkscreen drawing, mask opening, and text one by
 | Tracks and track arcs | Kept with their net, on outer and inner copper | Kept with their net, on outer copper and on up to eight inner layers; arcs become chords |
 | Vias | Through, blind, and buried vias with their net. A microvia comes back as the blind via of the same layers | The same |
 | Surface pads | Every shape of our boards. A trapezoid, a chamfered rectangle, and a custom shape come back as the same outline | Round, oval, rectangular, and rounded rectangular pads, and pads of one contour with straight edges, such as a trapezoid. The others get a note |
-| Pads with a hole | Round holes and slots, with or without plating. The copper may be set off from the hole | Plated only: round, rectangular, or one contour with straight edges around a round hole; rectangular with a slot at any angle; and oval with a slot along either pad axis. The others get a note |
+| Pads with a hole | Round holes and slots, with or without plating. The copper may be set off from the hole | Plated: round, rectangular, rounded rectangular, or one contour with straight edges around a round hole; round, rectangular, or rounded rectangular with a slot at any angle; and oval with a slot along either pad axis. Unplated: only a round pad no wider than its round hole, as a hole. The others get a note |
 | Pads whose shape differs between layers | Kept when the front, the inner layers, and the back each have a named shape. A pad with a trapezoid on one layer only gets a note | A note |
 | Pad numbers | Kept; a pad without one stays without | Kept; a pad without one on a net gets a generated port name |
 | Net names | Kept on tracks, vias, pads, and filled copper. Our KiCad reader does not read the net of a filled shape back | Kept |
@@ -415,7 +417,7 @@ For KiCad we also compare each silkscreen drawing, mask opening, and text one by
 | Assembly variants | Name, fitted parts, and values | A note for each variant |
 | Zones | The saved fill, as filled shapes with the zone's net. Holes join the edge through zero-width bridges. The zone's outline and settings are not kept | The saved fill, with its net and exact holes |
 | Shapes drawn on copper | Kept, without a net. A curve is kept as its short lines | Kept, without a net. A curve gets a note |
-| Silkscreen drawings | Kept. A whole circle that is only stroked comes back as two half circles | Lines, whole circles, and upright filled rectangles are kept, and arcs as chords. Each drawing gets a note, because its owner and style are lost. Other filled shapes are left out |
+| Silkscreen drawings | Kept. A whole circle that is only stroked comes back as two half circles | Lines, whole circles, and upright filled rectangles are kept, and arcs as chords. The owner of a drawing gets a note. Other filled shapes are left out, each with a note |
 | Solder mask openings | Kept as filled shapes | A note for each |
 | Texts | Text, place, height, turn, side, anchor, and knockout, on silkscreen, copper, and solder mask. The font, its pen width, and the width of a text box get notes. On copper the pen width is kept, and some texts become outlines or are left out: see [Text on copper](#text-on-copper) | On silkscreen and copper, in the target's own font, with a note. A text on the solder mask gets a note |
 | QR barcodes | Each dark square is kept as a filled shape, and a shown caption as a text. The symbol of a knockout barcode is left out, with a note at its text | The squares on copper. The others get notes |

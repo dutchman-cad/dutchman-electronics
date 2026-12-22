@@ -733,6 +733,9 @@ impl Trip {
         // Our Circuit JSON reader gives an unplated hole as a cutout.
         if self.target == Target::Circuit {
             for (i, item) in self.source.copper.iter().enumerate() {
+                if self.joined.contains(&i) {
+                    continue;
+                }
                 if let Some(opening) = self.unplated_opening(item) {
                     assert!(
                         take(&mut left, |c| same_contour(&opening, c)),
@@ -1114,8 +1117,11 @@ impl Trip {
     }
 
     /// Only a pad without a number carries a note for it. KiCad gets an empty one. Circuit JSON
-    /// needs a named port to hold a net, so a pad on a net gets a generated name.
+    /// needs a named port to hold a net, so a pad on a net gets a generated name. A hole has no
+    /// port there, so its number is lost.
     fn check_number(&self, i: usize, item: &CopperItem) {
+        let circuit = self.target == Target::Circuit;
+        let hole = circuit && self.unplated_opening(item).is_some();
         let own = format!("{}/number", self.pad_path(i, item));
         let number = item.pad_number();
         assert_eq!(
@@ -1125,13 +1131,13 @@ impl Trip {
             self.label
         );
         assert!(
-            number.is_none() || !self.is_lost(&own),
+            number.is_none() || self.is_lost(&own) == hole,
             "{}: {own}",
             self.label
         );
         assert_eq!(
             self.generated.contains(&own),
-            self.target == Target::Circuit && number.is_none() && item.net().is_some(),
+            circuit && !hole && number.is_none() && item.net().is_some(),
             "{}: {own}",
             self.label
         );
@@ -1167,7 +1173,8 @@ impl Trip {
     }
 
     /// The opening of an unplated hole without copper. IPC-2581 files give one as a round pad of
-    /// the hole's own size on one copper layer.
+    /// the hole's own size on one copper layer. The Circuit JSON writer looks at the copper that
+    /// is left, so there it is every round pad that is no wider than its hole.
     fn unplated_opening(&self, item: &CopperItem) -> Option<Contour> {
         let (at, hole) = match item {
             CopperItem::PolygonPad {
@@ -1186,9 +1193,13 @@ impl Trip {
                 hole: Some(hole @ Hole::Round { diameter }),
                 plated: false,
                 ..
-            } if size_x == diameter
-                && size_y == diameter
-                && self.source.layers[*layer].position.is_some() =>
+            } if size_x == size_y
+                && match self.target {
+                    Target::Circuit => size_x - diameter <= 1e-6,
+                    Target::Kicad => {
+                        size_x == diameter && self.source.layers[*layer].position.is_some()
+                    }
+                } =>
             {
                 (at, hole)
             }
@@ -1457,15 +1468,17 @@ impl Trip {
         let quarter = |turn: f64| turn.rem_euclid(90.0) == 0.0;
         let round = *shape == PadShape::Round && size_x == size_y;
         let oval = matches!(shape, PadShape::Round | PadShape::Oval) && !round;
+        let rectangle = matches!(
+            shape,
+            PadShape::Rectangle | PadShape::RoundedRectangle { .. }
+        );
         let in_envelope = match (self.target, all, hole) {
             _ if !uniform => false,
             (Target::Kicad, ..) => Self::kicad_drills(*hole),
             (Target::Circuit, false, None) => on.side.is_some(),
-            (Target::Circuit, true, Some(Hole::Round { .. })) => {
-                *plated && (round || *shape == PadShape::Rectangle)
-            }
+            (Target::Circuit, true, Some(Hole::Round { .. })) => *plated && (round || rectangle),
             (Target::Circuit, true, Some(Hole::Slot { rotation_deg, .. })) => {
-                *plated && (*shape == PadShape::Rectangle || oval && quarter(*rotation_deg))
+                *plated && (round || rectangle || oval && quarter(*rotation_deg))
             }
             _ => false,
         };
@@ -1602,8 +1615,9 @@ impl Trip {
         }
     }
 
-    /// Each drawing carries a note at its own path, or the KiCad file has it. Exact shapes are
-    /// compared in `neutral_kicad_annotations.rs`; here every drawing must be accounted for.
+    /// Each drawing carries a note at its own path, or the written file has it. Exact shapes are
+    /// compared in `neutral_kicad_annotations.rs` and `tscircuit_neutral_round_trip.rs`; here
+    /// every drawing must be accounted for.
     fn check_drawings(&self) {
         let graphics = self.source.graphics.iter().enumerate().map(|(i, g)| {
             let layer = match g {
@@ -1624,6 +1638,7 @@ impl Trip {
             };
             assert!(
                 self.is_lost(&path)
+                    || self.target == Target::Circuit && self.back.graphics.iter().any(back)
                     || self.drawn_in_kicad(layer)
                         && (!self.reads_back(layer) || self.back.graphics.iter().any(back)),
                 "{}: {path}",

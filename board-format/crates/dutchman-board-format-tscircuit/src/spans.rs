@@ -1,5 +1,5 @@
 //! Blind, buried, and micro vias, from the drill layer fields of the vendored `pcb_via.ts`.
-use super::{areas::Copper, extras, joined, loss, serialized};
+use super::{areas::Copper, extras, joined, layer, loss, mask, serialized};
 use dutchman_board_core::Note;
 use dutchman_board_model::*;
 use serde_json::{json, Value};
@@ -95,10 +95,29 @@ pub(super) fn via(
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
 ) -> bool {
-    let Some(element) = element(copper, via, joined, path) else {
+    let Some(mut element) = element(copper, via, joined, path) else {
         return false;
     };
+    // `element` takes only one centered circle, on layers inside the span, all of which it lists.
+    for (id, shape) in &via.padstack.layers {
+        if !copper.is_copper(id) && *shape != LayerShape::NoCopper {
+            loss(notes, &format!("{path}/padstack/layers/{id}"));
+        }
+    }
+    details(copper, (via, joined), &mut element, path, notes);
     out.push(element);
+    true
+}
+
+/// Completes the element of a via, and notes what it cannot hold.
+pub(super) fn details(
+    copper: &Copper,
+    (via, joined): (&Via, &[&str]),
+    element: &mut Value,
+    path: &str,
+    notes: &mut Vec<Note>,
+) {
+    mask::via(copper.board, &via.padstack, element, path, notes);
     joined::note(joined, path, notes);
     if matches!(via.net, NetRef::Unknown) {
         loss(notes, &format!("{path}/net"));
@@ -106,6 +125,18 @@ pub(super) fn via(
     // The element says how far the drill goes, not how it is made.
     if via.via_type == ViaType::Micro {
         loss(notes, &format!("{path}/via_type"));
+    }
+    // A through via goes from the top to the bottom, whatever a stated span says.
+    let ends = |s: &LayerSpan| [&s.start, &s.end].map(|id| layer(copper.board, id));
+    if via.via_type == ViaType::Through
+        && via.span.as_ref().is_some_and(|s| {
+            !matches!(
+                ends(s),
+                [Some("top"), Some("bottom")] | [Some("bottom"), Some("top")]
+            )
+        })
+    {
+        loss(notes, &format!("{path}/span"));
     }
     extras(
         &serialized(via),
@@ -115,7 +146,7 @@ pub(super) fn via(
     );
     extras(
         &serialized(&via.padstack),
-        &["layers"],
+        &["layers", "margins", "tenting"],
         &format!("{path}/padstack"),
         notes,
     );
@@ -127,5 +158,4 @@ pub(super) fn via(
             notes,
         );
     }
-    true
 }

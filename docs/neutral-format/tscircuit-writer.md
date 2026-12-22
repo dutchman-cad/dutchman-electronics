@@ -46,8 +46,9 @@ component fixtures. Component width and height are zero because neutral
 placements do not supply bounding boxes; we do not infer a package body.
 
 Every omitted field or object group receives `target.feature_dropped` at encode
-stage, with its path. Layer definitions, padstack process intent, drill intent,
-footprint definitions, project metadata, rules, resources,
+stage, with its path. A note always names something that was lost:
+[What a note names](#what-a-note-names) says how. Layer definitions, padstack clearances,
+thermal settings, plating thickness, footprint definitions, project metadata, rules, resources,
 appearance, and other semantics are outside this geometry projection even when
 geometry survives. Strict mode therefore commonly refuses populated designs.
 Unsupported curves remain omitted with notes; trace arc point runs are reported
@@ -84,7 +85,8 @@ with an explicit radius or a radius ratio; polygons become board-coordinate
 point arrays, including placement and pad rotation. Selectively rounded corners,
 nonzero padstack layer offsets, nonzero padstack layer rotations, other bore profiles, and custom
 pad operations remain outside this envelope and receive encode loss notes.
-Drill process intent and padstack settings still receive loss notes.
+A plating thickness, the meaning of a drill size, and padstack settings without a field here
+receive loss notes.
 
 We render circular trace arcs, including trimmed and reversed uses, as point
 runs. Pieces that meet share one point. Each chord has sagitta at most 0.0001 mm; we report
@@ -101,14 +103,14 @@ with the existing Circuit JSON reader and checks coordinates within 0.001 mm.
 | --- | --- | --- |
 | Named nets and component pad assignments | source_net, source_trace, source_port, and pcb_port; pad port links, trace source links, and via net and source links | Aliases, ties, and classes. An unknown net gets a note; copper on no net loses nothing and gets none |
 | Board text on top or bottom copper or silk | Editable copper or silkscreen text, nine anchors, position, size, rotation, mirror, and knockout | Fixed target font, pen width, bold, italic, spacing, wrapping, expressions, ownership, and visibility |
-| Silk graphics | Straight path runs, axis-aligned rectangular areas, complete circles, and circular arcs as chords | Other curves, area holes, styling, ownership, and process intent |
+| Silk graphics | Straight path runs, axis-aligned rectangular areas, complete circles, and circular arcs as chords | Other curves, area holes, the fill of other areas, stroke styles other than solid, and ownership |
 
 We preserve a single straight silk segment as a line for compatibility. Longer
 straight paths become individual path runs so disconnected segments never gain
 invented joins. Rectangles are recognized only as four axis-aligned corners;
 other areas remain outside the envelope. Footprint-local annotations remain
-outside the envelope and receive encode notes. Graphic notes conservatively
-retain the source object's loss accounting even when its geometry survives.
+outside the envelope and receive encode notes. A drawing that is written with its
+ink gets no note of its own.
 A pad with a number carries it in `port_hints`, with or without a net, as tscircuit's own
 exports do. The last section says what a pad without a number gets. The connectivity example
 records known coordinates in the examples README and exercises reader recovery.
@@ -163,8 +165,10 @@ pad lists inner layers only when mirroring makes no difference. Shapes on a plan
 polarity are gaps, not copper, and are left out. [Internal planes](planes.md)
 lists the planes of our boards with their areas. The next section covers blind and buried vias.
 
-**Holes.** A footprint pad that is only unplated holes, with every copper layer it names marked
-as having no copper, becomes holes that belong to the component. We do not write the `square`
+**Holes.** A footprint pad that is only unplated holes, with no copper left on any layer it names,
+becomes holes that belong to the component. A layer has none left when the padstack says so, or
+when it draws a circle no wider than the pad's one round hole, around the same center. A hole has no
+number, so the pad's number gets a note. We do not write the `square`
 and `oval` hole shapes: the definitions replace the first with `rect`, and they do not say how
 an oval differs from a pill.
 
@@ -192,7 +196,8 @@ The fields come from the vendored `src/pcb/pcb_via.ts`, `src/pcb/pcb_trace.ts`, 
 
 | Neutral content | Circuit JSON output | Left out with a note |
 | --- | --- | --- |
-| Blind or buried via | `pcb_via` with `topmost_drill_layer`, `bottommost_drill_layer`, and `through_hole` set to false | Fill, tenting, and other process fields |
+| Through via | `pcb_via` with `through_hole` set to true | Fill, and a stated span that does not run from the top to the bottom |
+| Blind or buried via | `pcb_via` with `topmost_drill_layer`, `bottommost_drill_layer`, and `through_hole` set to false | Fill |
 | Microvia with a partial span | The same | That it is a microvia, at `via_type` |
 | Via with an unknown span | Nothing | The whole via |
 | Net of a pad with a number | A port named by that number | |
@@ -236,7 +241,9 @@ has each of these pad shapes.
 | Oval surface pad | `rotated_pill`, with half the shorter side as its radius |
 | Surface pad of one contour with straight edges | `polygon`, in board coordinates |
 | Oval plated pad with a slot along or across it | `pill`. A slot across the pad exchanges the width and height of the hole |
+| Round plated pad with a slot at any angle | `pill`, as wide as it is high. A circle looks the same at any angle, so the pad takes the turn of its slot |
 | Rectangular plated pad with a slot at any angle | `rotated_pill_hole_with_rect_pad`, with one angle for the pad and one for the hole |
+| Plated pad with four corners rounded alike, with a round hole or a slot | `circular_hole_with_rect_pad` or `rotated_pill_hole_with_rect_pad`, with the radius in `rect_border_radius` |
 | Plated pad of one contour with straight edges and a round hole | `hole_with_polygon_pad`. The outline is given from the hole, so its offset is zero |
 | Silkscreen circle, also when it is drawn as arcs that go round once | `pcb_silkscreen_circle` |
 | Other silkscreen arcs | `pcb_silkscreen_path` with chords, sagitta at most 0.0001 mm, and a `geometry.approximated` note |
@@ -262,8 +269,57 @@ compiled board `feature-sweep`. The paste margin is added to each side of the pa
 A margin that leaves nothing of the pad gives no paste and no note. When the document does not say
 whether a pad gets paste, we write no paste element, and there is no note, because nothing is lost.
 
+When only some of the copper layers of such a pad can be written, each of the others has a note at
+`padstack/layers` and its own name.
+
 An oval pad with a slot at another angle, a contour with arcs, and a pad of several contours stay
-outside the envelope, each with a note at the pad.
+outside the envelope, each with a note at the pad. So does a plated pad whose copper differs
+between layers: each element has one shape for all of them.
 
 Our reader finds the part of a pad through the `pcb_component_id` of the pad itself. A polygon surface
 pad has no position to look it up by, and two pads may share one.
+
+## Solder mask of pads and vias
+
+The fields come from the vendored `src/pcb/pcb_via.ts`, `src/pcb/pcb_smtpad.ts`, and
+`src/pcb/pcb_plated_hole.ts`. How tscircuit's own view draws them is measured in the "Look" section
+of [the reader notes](../tscircuit.md).
+
+| Neutral content | Circuit JSON output | Left out with a note |
+|---|---|---|
+| Tenting of a via, for each side | `tented_on_top` and `tented_on_bottom`. A side that is unknown gets no field | |
+| Margin of a via | Nothing: the mask opens at the edge of its copper | A margin that is not zero |
+| Tented surface pad | `is_covered_with_solder_mask` set to true | A margin that is kept under the mask |
+| Surface pad with a margin | The same field set to true, and `soldermask_margin` | |
+| Surface pad that opens at its own edge | The same field set to false | |
+| Surface pad, the face without its copper | Nothing | A setting of the pad's own that differs from the face with its copper |
+| Plated pad, both faces open by one margin | As for a surface pad | |
+| Plated pad that is tented, or whose faces differ | Nothing | The tenting, and each margin that is not zero. tscircuit's view always opens the mask over a plated pad |
+| Pad that is written as a hole | Nothing | Tenting, and a margin that is not zero |
+| Margin that is a share of the pad's size | Nothing | The margin |
+| Solder paste of a surface pad, on a face with copper | See [solder paste](#more-pad-shapes-and-curved-silkscreen) | |
+| Other solder paste settings | Nothing | The setting, except the board's own rule on a face where a surface pad has no copper |
+
+A margin that comes from a rule of the board is written like one of the pad's own. Where it came from
+gets no note, because the opening is the same.
+
+## What a note names
+
+A loss note stands at the smallest thing that was lost. When an object is written whole, it has none.
+
+| Object | It has a note when |
+|---|---|
+| Via or pad | It is not written at all: at its own path |
+| Its padstack | A layer is drawn that the element does not list or that is not copper, at `padstack/layers` and that layer. A clearance or thermal setting, at its field. A mask setting, as the last section says |
+| Its drill | The source gives a plating thickness, a backdrill, or what the size means. A surface pad has no drill, so it has no such note |
+| Drawing | It is not on a silkscreen layer, a piece of it is not written, or its ink is not kept: an area that is both filled and stroked, or that does not say whether it is filled. A dashed or dotted stroke has its note at `stroke/style` |
+| Component | Always for its package size and kind. For its height above the board only when that is not zero, and for its body only when the source says whether one is shown |
+
+An outer layer that the padstack of a through via or pad does not mention is still listed, because the
+barrel ends there. That is our assumption, so a `source.recovery_applied` note at `padstack/layers`
+says so.
+
+`board-format/crates/dutchman-board-format-tscircuit/tests/true_notes.rs` checks objects that
+are written whole and have no note, and objects with one real loss that keep theirs. `crates/dutchman-electronics/tests/neutral_tscircuit_notes.rs` writes our own Altium
+boards and reads tenting, margins, rounded corners, turned slots, and a bare hole back within
+0.001 mm.

@@ -1,13 +1,14 @@
 //! Pads without a hole and their solder paste. A `pcb_smtpad` lies on one layer, so a pad with
 //! copper on several layers is several of them. The paste is a `pcb_solder_paste` with the fields
 //! that tscircuit gives it in our board `feature-sweep`.
-use super::{corners, loss};
+use super::{areas::Copper, corners, loss};
 use dutchman_board_core::{Note, Stage};
 use dutchman_board_model::*;
 use serde_json::{json, Value};
 
 /// The copper of one pad on one layer, and where it lies on the board.
 pub(super) struct Face<'a> {
+    pub(super) id: &'a str,
     pub(super) shape: &'a Shape,
     /// The layer's name for the part on its own side of the board.
     pub(super) layer: &'static str,
@@ -158,6 +159,35 @@ pub(super) fn paste(
         }
     }
     Some(paste)
+}
+
+/// Notes what a padstack draws that is neither the copper of its elements nor their paste: a mask
+/// opening of its own shape, and paste that is stated for a face without copper. Copper on a layer
+/// without an element has its note already.
+pub(super) fn unheld(
+    copper: &Copper,
+    stack: &Padstack,
+    faces: &[Face],
+    path: &str,
+    notes: &mut Vec<Note>,
+) {
+    let pasted = |id: &str| {
+        copper.board.layers.get(id).is_some_and(|l| {
+            l.kind == LayerKind::Paste && faces.iter().any(|face| face.local == Some(l.side))
+        })
+    };
+    for (id, drawn) in &stack.layers {
+        if matches!(drawn, LayerShape::Shape { .. }) && !copper.is_copper(id) && !pasted(id) {
+            loss(notes, &format!("{path}/padstack/layers/{id}"));
+        }
+    }
+    for (id, margin) in &stack.margins {
+        let paste = copper.board.layers.get(id).map(|l| l.kind) == Some(LayerKind::Paste);
+        // The rule of the board says nothing about a face without copper.
+        if paste && !pasted(id) && margin.inherited_from != Some(Inheritance::BoardRule) {
+            loss(notes, &format!("{path}/padstack/margins/{id}"));
+        }
+    }
 }
 
 /// Says that one pad became several elements.

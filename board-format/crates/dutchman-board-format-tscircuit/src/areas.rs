@@ -2,9 +2,9 @@
 //! `brep.ts`, `pcb_copper_pour.ts`, and `pcb_hole.ts`.
 use super::growth::Growth;
 use super::{
-    extras, full_circle, loss, one_turn, polygon, serialized, side, transform, SAME_POINT,
+    extras, full_circle, loss, mask, one_turn, polygon, serialized, side, transform, SAME_POINT,
 };
-use dutchman_board_core::{Note, Refusal, Stage, WorkMeter};
+use dutchman_board_core::{Disposition, Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::*;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -109,6 +109,84 @@ impl<'a> Copper<'a> {
             .is_some_and(|l| l.kind == LayerKind::Copper)
     }
 
+    /// Whether a layer stands for all copper: a copper layer without a side.
+    fn is_all_copper(&self, id: &str) -> bool {
+        self.is_copper(id)
+            && self
+                .board
+                .layers
+                .get(id)
+                .is_some_and(|l| l.side == Side::None)
+    }
+
+    /// Notes each layer a padstack draws that its element does not hold: a layer that is not
+    /// copper, one the element does not list, and one whose shape is not `ring`. `layers` are the
+    /// element's layers, and `bottom` is for a bottom-side part.
+    pub(super) fn unheld(
+        &self,
+        padstack: &Padstack,
+        ring: &Shape,
+        layers: &[&str],
+        bottom: bool,
+        path: &str,
+        notes: &mut Vec<Note>,
+    ) {
+        let unnamed = || {
+            let mut copper = self.board.layers.iter().filter(|(id, _)| {
+                self.is_copper(id) && !self.is_all_copper(id) && !padstack.layers.contains_key(*id)
+            });
+            copper.any(|(id, _)| !self.by_id.contains_key(id.as_str()))
+        };
+        for (id, drawn) in &padstack.layers {
+            let LayerShape::Shape {
+                shape,
+                offset,
+                rotation,
+            } = drawn
+            else {
+                continue;
+            };
+            let listed = if self.is_all_copper(id) {
+                !unnamed()
+            } else {
+                self.is_copper(id)
+                    && self.name(id).is_some_and(|name| {
+                        let name = match name {
+                            "top" if bottom => "bottom",
+                            "bottom" if bottom => "top",
+                            name => name,
+                        };
+                        layers.contains(&name)
+                    })
+            };
+            let turned = *rotation != 0.0 && !matches!(shape, Shape::Circle { .. });
+            if !listed || shape != ring || *offset != Point::default() || turned {
+                loss(notes, &format!("{path}/padstack/layers/{id}"));
+            }
+        }
+    }
+
+    /// Notes that a through pad or via lists an outer layer its padstack does not mention.
+    pub(super) fn assumed(&self, padstack: &Padstack, path: &str, notes: &mut Vec<Note>) {
+        let stated = |id: &str| padstack.layers.contains_key(id);
+        if padstack.layers.keys().any(|id| self.is_all_copper(id)) {
+            return;
+        }
+        let mut outer = self
+            .names
+            .iter()
+            .filter(|(_, name)| matches!(*name, "top" | "bottom"));
+        if outer.any(|(id, _)| !stated(id)) {
+            let message = "An outer layer the padstack does not mention is listed with the same \
+                           copper as the others";
+            notes.push(
+                Note::new("source.recovery_applied", Stage::Encode, message)
+                    .with_disposition(Disposition::Substituted)
+                    .with_path(format!("{path}/padstack/layers")),
+            );
+        }
+    }
+
     /// The name of a layer whose drawn shapes are copper. On a negative plane they are gaps.
     pub(super) fn name(&self, id: &str) -> Option<&'static str> {
         if self.board.layers.get(id)?.polarity == Some(Polarity::Negative) {
@@ -133,15 +211,10 @@ impl<'a> Copper<'a> {
         joined: &[&str],
     ) -> Vec<&'static str> {
         let has = |shape: Option<&LayerShape>| matches!(shape, Some(LayerShape::Shape { .. }));
-        // A copper layer without a side stands for all copper.
-        let all = padstack.layers.iter().any(|(id, shape)| {
-            has(Some(shape))
-                && self
-                    .board
-                    .layers
-                    .get(id)
-                    .is_some_and(|l| l.kind == LayerKind::Copper && l.side == Side::None)
-        });
+        let all = padstack
+            .layers
+            .iter()
+            .any(|(id, shape)| has(Some(shape)) && self.is_all_copper(id));
         let mut outer = Vec::new();
         let mut inner = Vec::new();
         for (id, name) in &self.names {
@@ -493,7 +566,7 @@ fn hole(drill: &Drill, turn: f64, flip: bool) -> Option<(Point, Value)> {
 }
 
 /// Sets one field of an element. Every element is a JSON object.
-fn set(element: &mut Value, field: &str, value: Value) {
+pub(super) fn set(element: &mut Value, field: &str, value: Value) {
     if let Some(fields) = element.as_object_mut() {
         fields.insert(field.into(), value);
     }
@@ -542,7 +615,25 @@ pub(super) fn holes(
     Ok(())
 }
 
-/// Writes a pad that is only unplated through holes, with no copper on any layer it names.
+/// Whether a pad has no copper left on this layer: it says so, or its one unplated round hole
+/// takes away the whole of a round shape.
+fn no_copper_left(shape: &LayerShape, drills: &[Drill]) -> bool {
+    let LayerShape::Shape {
+        shape: Shape::Circle { diameter },
+        offset,
+        ..
+    } = shape
+    else {
+        return *shape == LayerShape::NoCopper;
+    };
+    matches!(drills, [Drill {
+        profile: DrillProfile::Round { diameter: hole },
+        offset: at,
+        ..
+    }] if at == offset && *diameter - *hole <= SAME_POINT)
+}
+
+/// Writes a pad that is only unplated through holes, with no copper left on any layer it names.
 /// Returns false, and writes nothing, for any other pad.
 pub(super) fn copperless_pad(
     copper: &Copper,
@@ -559,7 +650,7 @@ pub(super) fn copperless_pad(
         .filter(|(id, _)| copper.is_copper(id))
         .map(|(_, shape)| shape)
         .peekable();
-    if stated.peek().is_none() || !stated.all(|s| *s == LayerShape::NoCopper) {
+    if stated.peek().is_none() || !stated.all(|s| no_copper_left(s, &pad.drills)) {
         return false;
     }
     let flip = place.side == Side::Bottom;
@@ -589,7 +680,19 @@ pub(super) fn copperless_pad(
             notes,
         );
     }
-    loss(notes, &format!("{path}/padstack"));
+    // The copper is gone, but a shape on a mask or paste layer is not.
+    for (id, shape) in &pad.padstack.layers {
+        if !copper.is_copper(id) && *shape != LayerShape::NoCopper {
+            loss(notes, &format!("{path}/padstack/layers/{id}"));
+        }
+    }
+    mask::bare_hole(copper.board, &pad.padstack, path, notes);
+    extras(
+        &serialized(&pad.padstack),
+        &["layers", "margins", "tenting"],
+        &format!("{path}/padstack"),
+        notes,
+    );
     extras(
         &serialized(pad),
         &["position", "rotation", "padstack", "drills"],
