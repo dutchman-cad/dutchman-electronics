@@ -1,0 +1,63 @@
+name: KiCad reads our boards
+on:
+  pull_request:
+    paths:
+      - 'board-format/**'
+      - 'crates/board-neutral/**'
+      - 'scripts/kicad_acceptance.py'
+      - 'scripts/tests/test_kicad_acceptance.py'
+      - '.github/workflows/kicad-neutral.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # KiCad 10.0.9, docker.io/kicad/kicad:10.0.
+      KICAD_IMAGE: docker.io/kicad/kicad@sha256:95b9db852c7025111dcbe2cd774e2a102522fad71d74c0257807368513180793
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s scripts/tests -p test_kicad_acceptance.py -v
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p board-neutral --example altium_to_targets
+      - name: Convert every Altium test board
+        run: |
+          set -euo pipefail
+          mkdir -p results/converted
+          find crates/altium-pcbdoc/tests/boards -name '*.PcbDoc' -print0 | sort -z |
+            while IFS= read -r -d '' board; do
+              target/debug/examples/altium_to_targets "$board" results/converted
+            done
+          # Two boards with one name would overwrite each other.
+          boards=$(find crates/altium-pcbdoc/tests/boards -name '*.PcbDoc' | wc -l)
+          converted=$(find results/converted -name '*.kicad_pcb' | wc -l)
+          echo "$converted of $boards boards converted"
+          test "$converted" -eq "$boards"
+      - name: Check them with KiCad
+        run: |
+          docker run --rm --network none --user 0 \
+            -v "$PWD/scripts:/scripts:ro" -v "$PWD/results:/results" "$KICAD_IMAGE" \
+            python3 /scripts/kicad_acceptance.py /results/converted /results
+      - name: Show the table
+        if: always()
+        run: |
+          if [ -f results/kicad-acceptance.md ]; then
+            cat results/kicad-acceptance.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kicad-acceptance
+          path: results
+          if-no-files-found: ignore

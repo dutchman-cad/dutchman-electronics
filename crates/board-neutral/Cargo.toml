@@ -16,7 +16,9 @@ serde_json = "1"
 [dev-dependencies]
 eagle-brd = { path = "../eagle-brd" }
 altium-pcbdoc = { path = "../altium-pcbdoc" }
+dutchman-board-format-kicad = { path = "../../board-format/crates/dutchman-board-format-kicad" }
 dutchman-board-format-neutral = { path = "../../board-format/crates/dutchman-board-format-neutral" }
+dutchman-board-format-tscircuit = { path = "../../board-format/crates/dutchman-board-format-tscircuit" }
 
 [lints]
 workspace = true

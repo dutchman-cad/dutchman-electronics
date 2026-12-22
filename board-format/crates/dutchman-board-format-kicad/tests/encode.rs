@@ -59,6 +59,18 @@ fn unknown_stratum_thickness_does_not_invent_a_stack() {
 }
 
 #[test]
+fn net_names_stand_only_on_the_objects_that_carry_them() {
+    // KiCad 10.0.9 refuses a file with a `net` line of its own.
+    let doc: Document =
+        serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();
+    assert!(doc.boards.values().any(|b| !b.nets.is_empty()));
+    let output = encode(&doc, &Budget::default(), false).unwrap();
+    let text = std::str::from_utf8(&output.bytes).unwrap();
+    assert!(text.contains(" (net \""));
+    assert!(!text.lines().any(|l| l.trim_start().starts_with("(net ")));
+}
+
+#[test]
 fn route_envelope_and_exact_major_arcs() {
     let mut value: serde_json::Value =
         serde_json::from_str(include_str!("../../../examples/valid/two-layer-board.json")).unwrap();

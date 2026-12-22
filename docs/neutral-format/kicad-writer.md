@@ -16,8 +16,9 @@ purposes remain reported as losses. We leave dielectric type absent because the
 neutral model does not distinguish core from prepreg. Independent application
 acceptance of this incomplete fabrication description remains to verify.
 
-We write named nets and fixed-width copper routes made of lines, arcs, and
-circles. We split full circles and sweeps above 180 degrees into two exact arcs.
+We write fixed-width copper routes made of lines, arcs, and circles, with their
+nets. A net is named only on the objects that carry it: KiCad 10.0.9 refuses a file
+with a list of nets. We split full circles and sweeps above 180 degrees into two exact arcs.
 Route layers follow the order of the copper strata, with or without their
 thicknesses; outer copper layers also work without a stack. Unknown or deliberately unconnected net states, variable widths,
 and unsupported curves omit the entire route with an encode note. Route metadata,
