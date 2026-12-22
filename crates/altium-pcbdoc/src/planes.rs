@@ -509,7 +509,7 @@ fn cut_inner(
         work.test(outer.edge.len())?;
         if contains(&outer.edge, middle) {
             work.hold(STROKE_SEGMENTS)?;
-            let air = stroke(line.segment, line.width)?;
+            let air = stroke(&line.segment, line.width)?;
             drawn.extend(air.iter().map(|piece| bounds(&flatten(piece))));
             holes.extend(air);
             counts.lines += 1;
@@ -530,7 +530,7 @@ fn cut_inner(
         let edges = &inner.contour.segments;
         work.hold(edges.len().saturating_mul(STROKE_SEGMENTS + 1))?;
         holes.push(inner.contour.clone());
-        for &edge in edges {
+        for edge in edges {
             holes.extend(stroke(edge, 2.0 * by)?);
         }
         counts.regions += 1;
@@ -957,9 +957,9 @@ fn middle(segment: &Segment) -> Option<Point> {
 }
 
 /// What a round pen `width` wide covers along `segment`, as contours whose union it is.
-fn stroke(segment: Segment, width: f64) -> Result<Vec<Contour>, String> {
+fn stroke(segment: &Segment, width: f64) -> Result<Vec<Contour>, String> {
     // A whole circle goes in two halves, because a ring has a hole and a contour has none.
-    let halves = match segment {
+    let halves = match *segment {
         Segment::Arc {
             center,
             radius,
@@ -976,9 +976,9 @@ fn stroke(segment: Segment, width: f64) -> Result<Vec<Contour>, String> {
             };
             vec![half(start_deg), half(start_deg + 180.0)]
         }
-        _ => vec![segment],
+        _ => vec![segment.clone()],
     };
-    if let Segment::Line { from, to } = segment {
+    if let Segment::Line { from, to } = *segment {
         if (to.x - from.x).hypot(to.y - from.y) < 1e-9 {
             return Ok(vec![circle(from, width / 2.0)]);
         }
@@ -1443,7 +1443,7 @@ mod tests {
             },
             width: 0.5,
         };
-        let pieces = stroke(ring.segment, ring.width).unwrap();
+        let pieces = stroke(&ring.segment, ring.width).unwrap();
         let covered = |q: Point| pieces.iter().any(|c| contains(&flatten(c), q));
         for (inside, x) in [(false, 4.74), (true, 4.76), (true, 5.24), (false, 5.26)] {
             for deg in [0.0, 90.0, 180.0, 270.0] {
@@ -1456,7 +1456,7 @@ mod tests {
         }
         assert_eq!(
             stroke(
-                Segment::Line {
+                &Segment::Line {
                     from: p(1.0, 1.0),
                     to: p(1.0, 1.0)
                 },
