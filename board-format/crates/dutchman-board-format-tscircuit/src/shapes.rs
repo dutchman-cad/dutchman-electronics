@@ -3,6 +3,47 @@ use super::SAME_POINT;
 use dutchman_board_model::*;
 use std::collections::BTreeSet;
 
+/// The pad's one plated through hole, when it lies off the pad's middle.
+fn hole_off_middle(pad: &Pad) -> Option<Point> {
+    let [drill] = pad.drills.as_slice() else {
+        return None;
+    };
+    let plated = drill.plating == Plating::Plated
+        && drill.span == DrillSpan::Through
+        && drill.backdrill.is_none();
+    (plated && drill.offset != Point::default()).then_some(drill.offset)
+}
+
+/// Where the element of a pad goes, in the footprint: the pad's position, or its plated through
+/// hole when that lies off it.
+pub(super) fn middle(pad: &Pad) -> Point {
+    let Some(by) = hole_off_middle(pad) else {
+        return pad.position;
+    };
+    let (sn, cs) = (pad.rotation % 360.0).to_radians().sin_cos();
+    Point::new(
+        pad.position.x + by.x * cs - by.y * sn,
+        pad.position.y + by.x * sn + by.y * cs,
+    )
+}
+
+/// `pad` with its position on its one plated through hole, when that lies off it: every shape
+/// moves back by as much, so the board is the same. `None` for any other pad.
+pub(super) fn on_hole(pad: &Pad) -> Option<Pad> {
+    let by = hole_off_middle(pad)?;
+    let mut moved = pad.clone();
+    moved.position = middle(pad);
+    for drill in &mut moved.drills {
+        drill.offset = Point::default();
+    }
+    for drawn in moved.padstack.layers.values_mut() {
+        if let LayerShape::Shape { offset, .. } = drawn {
+            *offset = Point::new(offset.x - by.x, offset.y - by.y);
+        }
+    }
+    Some(moved)
+}
+
 /// `pad` with the copper that is offset or turned drawn about its own middle, as custom shapes
 /// of the same copper. `None` when no copper needs it, so the writers that place a shape at the
 /// middle of the pad can take `pad` as it is. A curve we cannot move leaves its layer unchanged.

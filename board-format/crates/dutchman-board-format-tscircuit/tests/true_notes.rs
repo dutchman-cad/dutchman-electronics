@@ -211,7 +211,8 @@ fn each_real_loss_of_a_pad_keeps_its_note() {
         plated["drills"][0]["plating_thickness"] = json!(0.02);
         plated["padstack"]["clearance"] = json!(0.3);
         let surface = pad(board, "p");
-        surface["padstack"]["layers"]["mask_top"] = surface["padstack"]["layers"]["top"].clone();
+        surface["padstack"]["layers"]["mask_top"] =
+            json!({"state":"shape","shape":{"type":"circle","diameter":2}});
     });
     assert_eq!(
         noted(&notes, PLATED),
