@@ -29,15 +29,30 @@ A caller sets a `Budget`. These rules hold for validation, both writers, and the
 - Work is counted in units of about one comparison or one curve sample. Each stage counts from
   zero and refuses past `max_work_units` with the code `budget.max_work_units`.
 - Output is checked while it grows, because a shared footprint repeats for every part that uses
-  it. Past `max_output_bytes` we refuse with `budget.max_output_bytes`.
+  it, and a short arc may become tens of thousands of chords. We check after each object, each
+  pad, and each arc. Past `max_output_bytes` we refuse with `budget.max_output_bytes`.
 - A loss report is output too. The notes of one operation have the same limit, counted on their
-  own, so a small file with an endless report also refuses.
+  own, so a small file with an endless report also refuses. A path repeats the ID of its board,
+  so objects that are left out are counted as they come too.
+- What many parts share is found once, or paid for each time: a pad of a shared footprint costs
+  work for its size and for the layers it looks at, for every part that uses it.
 - A refusal is the whole result: there are no partial bytes and no partial document.
 
 Contours and holes are compared through an index of their bounds (`BoxIndex` in the model
 crate). Only those near each other are compared, and every box we look at costs a unit. A limit
 never changes what is written; the same document gives the same bytes under any budget that is
 large enough.
+
+### Angles
+
+Any finite angle is valid in the document, so the sum of two may be too large for a number. Where
+a writer adds the turns of a part, a pad, a slot, or a text, it brings each angle into one turn
+first and then the sum. The remainder by 360 is exact, so this keeps the direction, and there is
+always a result; we do not refuse such a board. The sum keeps its sign: -90 stays -90, and 450
+becomes 90. KiCad footprint text is the exception: its angle is from 0 up to 360, as before.
+
+No writer prints a number that is not finite. A size that would pass the largest number is left
+out with a note, such as the gap of a KiCad hatch or the diameter of an unplated round hole.
 
 ## Proposed crate layout and migration
 

@@ -27,7 +27,7 @@ millimeters without scaling. `ccw_rotation` fields in the pad and hole
 definitions establish counterclockwise rotation; neutral degrees need no
 conversion. Component-local pads are transformed into board coordinates,
 including the bottom-side flip, which negates local Y before the turn as
-[the model](model.md) describes.
+[the model](model.md) describes. [Sums of angles](interfaces.md#angles) stay within one turn.
 
 ## Envelope and losses
 

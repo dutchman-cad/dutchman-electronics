@@ -1,6 +1,6 @@
 //! Fitted state, properties, and assembly variants, in the forms of our CC0 KiCad 10 boards. The
 //! evidence for each form is in `docs/neutral-format/kicad-writer.md`.
-use super::{dropped as outside, quoted};
+use super::{dropped as outside, quoted, Growth};
 use dutchman_board_core::{Budget, Note, Refusal, Stage};
 use dutchman_board_model::{Board, Component, Footprint, Id, Side, VariantOverride};
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,14 +33,16 @@ impl<'a> Variants<'a> {
     /// Writes the board's list of variants and notes what no form of KiCad's holds.
     pub(super) fn write(
         board: &'a Board,
+        growth: &mut Growth,
         output: &mut String,
         notes: &mut Vec<Note>,
         path: &str,
-    ) -> Variants<'a> {
+    ) -> Result<Variants<'a>, Refusal> {
         let mut names = BTreeSet::from([BASE]);
         let mut changes: BTreeMap<_, Vec<_>> = BTreeMap::new();
         let mut list = String::new();
         for (id, variant) in &board.variants {
+            growth.report(notes)?;
             let field = format!("{path}/variants/{id}");
             let given = variant.name.as_deref().filter(|n| !n.is_empty());
             let name = given.unwrap_or(id);
@@ -63,6 +65,7 @@ impl<'a> Variants<'a> {
                 }
             }
             for (component, change) in &variant.overrides {
+                growth.report(notes)?;
                 let field = format!("{field}/overrides/{component}");
                 let placed = board.components.get(component);
                 if !placed.is_some_and(|c| matches!(c.placement.side, Side::Top | Side::Bottom)) {
@@ -83,7 +86,7 @@ impl<'a> Variants<'a> {
         if !list.is_empty() {
             output.push_str(&format!("(variants {list})\n"));
         }
-        Variants { changes }
+        Ok(Variants { changes })
     }
 
     /// Writes one footprint's entry for each variant that changes its component. An entry holds
@@ -123,7 +126,7 @@ impl<'a> Variants<'a> {
 pub(super) fn part(
     component: &Component,
     footprint: &Footprint,
-    budget: &Budget,
+    growth: &mut Growth,
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
@@ -135,6 +138,7 @@ pub(super) fn part(
         ("F.Fab", "")
     };
     for (name, text) in &component.properties {
+        growth.check(output, notes)?;
         // A JSON pointer escapes these two characters, which an ID rarely has and a name may.
         let key = name.replace('~', "~0").replace('/', "~1");
         let field = format!("{path}/properties/{key}");
@@ -160,7 +164,6 @@ pub(super) fn part(
             quoted(text),
             component.placement.rotation
         ));
-        check(budget, output)?;
     }
     if component.fitted == Some(false) {
         // The words KiCad 10.0.9 itself saves for a part of each kind.

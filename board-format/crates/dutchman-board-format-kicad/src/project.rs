@@ -3,8 +3,8 @@
 //! We write only the keys our own test files show: `meta`, `text_variables`, the net classes and
 //! exact class assignments in `net_settings`, and the board minimums in
 //! `board.design_settings.rules`. Everything else gets an encode note.
-use crate::{meaningful, refuse, Encoded};
-use dutchman_board_core::{Budget, Note, Refusal, RefusalKind, Severity, Stage};
+use crate::{meaningful, refuse, Encoded, Growth};
+use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, RefusalKind, Severity, Stage};
 use dutchman_board_model::{check, Board, Constraint, Document, NetClass, Selector};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,7 +46,11 @@ fn is_variable_name(name: &str) -> bool {
 }
 
 /// Project attributes become text variables; the rest of the project is noted.
-fn text_variables(document: &Document, notes: &mut Vec<Note>) -> Map<String, Value> {
+fn text_variables(
+    document: &Document,
+    growth: &mut Growth,
+    notes: &mut Vec<Note>,
+) -> Result<Map<String, Value>, Refusal> {
     let project = &document.project;
     dropped(
         notes,
@@ -62,6 +66,7 @@ fn text_variables(document: &Document, notes: &mut Vec<Note>) -> Map<String, Val
     }
     let mut variables = Map::new();
     for (name, value) in &project.attributes {
+        growth.report(notes)?;
         if is_variable_name(name) {
             variables.insert(name.clone(), Value::String(value.clone()));
         } else {
@@ -72,7 +77,7 @@ fn text_variables(document: &Document, notes: &mut Vec<Note>) -> Map<String, Val
             );
         }
     }
-    variables
+    Ok(variables)
 }
 
 /// Notes every field of a written object that has a value and is not in `written`.
@@ -136,12 +141,14 @@ fn class_entry(
 fn classes<'a>(
     board: &'a Board,
     base: &str,
+    growth: &mut Growth,
     notes: &mut Vec<Note>,
 ) -> Result<(Vec<Value>, BTreeMap<&'a str, &'a str>), Refusal> {
     let mut entries = Vec::new();
     let mut names = BTreeMap::new();
     let mut taken = BTreeSet::new();
     for (id, class) in &board.netclasses {
+        growth.report(notes)?;
         let path = format!("{base}/netclasses/{}", escaped(id));
         let name = class.name.as_deref().unwrap_or(id);
         if name.is_empty() {
@@ -174,17 +181,19 @@ fn assignments(
     board: &Board,
     names: &BTreeMap<&str, &str>,
     base: &str,
+    growth: &mut Growth,
     notes: &mut Vec<Note>,
-) -> Map<String, Value> {
+) -> Result<Map<String, Value>, Refusal> {
+    let path = |id: &str| format!("{base}/nets/{}/classes", escaped(id));
     let mut joined: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut members = Vec::new();
     for (id, net) in &board.nets {
-        let path = format!("{base}/nets/{}/classes", escaped(id));
+        growth.report(notes)?;
         if net.net_name.is_empty() {
             if !net.classes.is_empty() {
                 dropped(
                     notes,
-                    path,
+                    path(id),
                     "KiCad cannot give a net without a name a class",
                 );
             }
@@ -198,7 +207,7 @@ fn assignments(
         if own.len() < net.classes.len() {
             dropped(
                 notes,
-                path.clone(),
+                path(id),
                 "This net is in a net class the project file does not get",
             );
         }
@@ -206,26 +215,27 @@ fn assignments(
             .entry(&net.net_name)
             .or_default()
             .extend(own.iter().copied());
-        members.push((path, net.net_name.as_str(), own));
+        members.push((id, net.net_name.as_str(), own));
     }
-    for (path, name, own) in members {
+    for (id, name, own) in members {
+        growth.report(notes)?;
         let all = joined.get(name);
         if all.is_some_and(|all| *all != own) {
             dropped(
                 notes,
-                path,
+                path(id),
                 "Another net has the same name, so KiCad gives both nets the classes of either",
             );
         } else if own.len() > 1 {
             dropped(
                 notes,
-                path,
+                path(id),
                 "The board gives this net's classes no order, and KiCad chooses which one's values \
                  apply. We leave out Default, which KiCad gives every net",
             );
         }
     }
-    joined
+    let assigned = joined
         .into_iter()
         .filter(|(_, classes)| !classes.is_empty())
         .map(|(name, mut classes)| {
@@ -234,13 +244,14 @@ fn assignments(
                 classes.remove(DEFAULT_CLASS);
             }
             (name.to_string(), json!(classes))
-        })
-        .collect()
+        });
+    Ok(assigned.collect())
 }
 
 /// A value of a board-wide rule, on its way to one of KiCad's board minimums.
-struct Minimum {
-    path: String,
+struct Minimum<'a> {
+    rule: &'a str,
+    field: &'static str,
     value: f64,
 }
 
@@ -248,16 +259,19 @@ struct Minimum {
 fn minimums(
     board: &Board,
     base: &str,
+    growth: &mut Growth,
     notes: &mut Vec<Note>,
 ) -> Result<Map<String, Value>, Refusal> {
     let mut stated: BTreeMap<&str, Vec<Minimum>> = BTreeMap::new();
     for (id, rule) in &board.rules {
+        growth.report(notes)?;
         let path = format!("{base}/rules/{}", escaped(id));
         let whole_board = rule.scope.iter().all(|s| matches!(s, Selector::All));
-        let mut state = |key, field: &str, value: Option<f64>| {
+        let mut state = |key, field: &'static str, value: Option<f64>| {
             if let Some(value) = value {
                 stated.entry(key).or_default().push(Minimum {
-                    path: format!("{path}/constraint/{field}"),
+                    rule: id,
+                    field,
                     value,
                 });
             }
@@ -335,7 +349,10 @@ fn minimums(
         };
         if let Some(message) = refused {
             for minimum in minimums {
-                dropped(notes, minimum.path, message);
+                let rule = escaped(minimum.rule);
+                let path = format!("{base}/rules/{rule}/constraint/{}", minimum.field);
+                dropped(notes, path, message);
+                growth.report(notes)?;
             }
         }
     }
@@ -347,18 +364,20 @@ fn electrical(
     id: &str,
     board: &Board,
     root: &mut Map<String, Value>,
+    growth: &mut Growth,
     notes: &mut Vec<Note>,
 ) -> Result<(), Refusal> {
     let base = format!("/boards/{}", escaped(id));
-    let (entries, names) = classes(board, &base, notes)?;
-    let assignments = assignments(board, &names, &base, notes);
-    let rules = minimums(board, &base, notes)?;
+    let (entries, names) = classes(board, &base, growth, notes)?;
+    let assignments = assignments(board, &names, &base, growth, notes)?;
+    let rules = minimums(board, &base, growth, notes)?;
     for pair in board.differential_pairs.keys() {
         dropped(
             notes,
             format!("{base}/differential_pairs/{}", escaped(pair)),
             "A KiCad project file has no place for a differential pair; KiCad pairs nets by name",
         );
+        growth.report(notes)?;
     }
     if !entries.is_empty() {
         let mut settings = Map::new();
@@ -406,11 +425,16 @@ pub fn encode_project(
         return Err(refuse("Select exactly one board"));
     }
     let mut notes = Vec::new();
-    let variables = text_variables(document, &mut notes);
+    let mut growth = Growth {
+        budget,
+        notes: NoteMeter::default(),
+    };
+    let variables = text_variables(document, &mut growth, &mut notes)?;
     let mut root = Map::new();
     for (id, board) in &document.boards {
-        electrical(id, board, &mut root, &mut notes)?;
+        electrical(id, board, &mut root, &mut growth, &mut notes)?;
     }
+    growth.report(&notes)?;
     if strict
         && notes
             .iter()

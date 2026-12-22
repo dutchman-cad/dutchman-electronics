@@ -4,7 +4,7 @@
 //! boundary and known settings; its saved fill is written only when it is current. A keepout
 //! becomes a rule area. The evidence for each form is in `docs/neutral-format/kicad-writer.md`.
 use super::{point, quoted};
-use dutchman_board_core::{Budget, Note, Refusal, Stage, WorkMeter};
+use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     contours_meet as edges_meet, Board, Bounds, CopperRegion, Curve, CurveUse, FillStyle,
     FillValidity, Id, Keepout, LayerKind, NetRef, ObjectClass, Point, Region, Restriction, Side,
@@ -38,17 +38,21 @@ pub(super) fn write(
         board,
         layers: layer_names(board, copper),
         meter: WorkMeter::new(budget),
+        report: NoteMeter::default(),
         budget,
         output,
         notes,
     };
     for (id, region) in &board.copper_regions {
+        writer.check()?;
         writer.copper_region(&format!("{path}/copper_regions/{id}"), region)?;
     }
     for (id, zone) in &board.zones {
+        writer.check()?;
         writer.zone(&format!("{path}/zones/{id}"), zone)?;
     }
     for (id, keepout) in &board.keepouts {
+        writer.check()?;
         writer.keepout(&format!("{path}/keepouts/{id}"), keepout)?;
     }
     Ok(())
@@ -76,20 +80,22 @@ struct Writer<'a> {
     board: &'a Board,
     layers: BTreeMap<&'a Id, String>,
     meter: WorkMeter,
+    report: NoteMeter,
     budget: &'a Budget,
     output: &'a mut String,
     notes: &'a mut Vec<Note>,
 }
 
 impl Writer<'_> {
-    /// Checks the output so far. Every written shape repeats a net name and a layer name, so
-    /// one object with many shapes is checked after each of them.
-    fn check(&self) -> Result<(), Refusal> {
+    /// Checks the output and the loss report so far. Every written shape repeats a net name and a
+    /// layer name, so one object with many shapes is checked after each of them.
+    fn check(&mut self) -> Result<(), Refusal> {
         self.budget.check(
             "max_output_bytes",
             self.budget.max_output_bytes,
             self.output.len() as u64,
         )?;
+        self.report.check(self.budget, self.notes)?;
         Ok(())
     }
 
@@ -156,6 +162,7 @@ impl Writer<'_> {
             .unwrap_or_default();
         let mut written = false;
         for (i, region) in copper.regions.iter().enumerate() {
+            self.check()?;
             let shape = if region.holes.is_empty() {
                 filled_graphic(region)
             } else {
@@ -213,6 +220,7 @@ impl Writer<'_> {
         };
         let mut layers = Vec::new();
         for (i, id) in zone.layers.iter().enumerate() {
+            self.check()?;
             match self.layers.get(id) {
                 Some(name) => layers.push((id, name.clone())),
                 None => self.dropped(
@@ -330,7 +338,7 @@ impl Writer<'_> {
             // The grid looks the same after a quarter turn. At 0 and 45 degrees it also looks
             // the same from below, so no assumption about the direction of the angle is made.
             let angle = hatch.angle.rem_euclid(90.0);
-            (gap > 0.0 && (angle == 0.0 || angle == 45.0)).then(|| {
+            (gap > 0.0 && gap.is_finite() && (angle == 0.0 || angle == 45.0)).then(|| {
                 format!(
                     " (hatch_thickness {}) (hatch_gap {gap}) (hatch_orientation {angle})",
                     hatch.width
@@ -398,6 +406,7 @@ impl Writer<'_> {
             return Ok(out);
         }
         for (id, regions) in &fill.regions {
+            self.check()?;
             // The layer itself already has a note.
             if !self.layers.contains_key(id) {
                 continue;
@@ -449,6 +458,7 @@ impl Writer<'_> {
             );
         }
         for (i, id) in keepout.layers.iter().enumerate() {
+            self.check()?;
             match self.layers.get(id) {
                 Some(name) => {
                     layers.insert(name.clone());
@@ -479,6 +489,7 @@ impl Writer<'_> {
         }
         let mut written = false;
         for (i, region) in keepout.regions.iter().enumerate() {
+            self.check()?;
             let region_path = format!("{path}/regions/{i}");
             let Some(boundary) = ring(region, Arcs::Chords, &mut self.meter)? else {
                 self.dropped(

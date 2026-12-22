@@ -251,6 +251,8 @@ fn a_hatch_keeps_its_pitch_and_width() {
     for hatch in [
         json!({"pitch":1.5,"angle":30,"width":0.5}),
         json!({"pitch":0.5,"angle":45,"width":0.5}),
+        // The gap in KiCad's grid would be past the largest number.
+        json!({"pitch":1e300,"angle":45,"width":0.5}),
     ] {
         value["boards"]["b1"]["zones"]["plain"]["hatch"] = hatch;
         let (text, encoded) = write(&value);

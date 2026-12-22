@@ -4,8 +4,8 @@
 //! A KiCad pad has one frame: its hole sits at the pad position, the copper is moved off it by the
 //! drill offset, and every layer turns with the pad. We pick that frame for each pad, so a hole
 //! off the pad center, an offset shape, and a turned slot all keep their exact place.
-use super::{dropped, point, quoted};
-use dutchman_board_core::{Budget, Note, Refusal, Stage, WorkMeter};
+use super::{dropped, point, quoted, Growth};
+use dutchman_board_core::{Note, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     point_in_polygon, sample_path, Board, Component, Corner, Curve, CurveUse, Drill, DrillProfile,
     DrillSpan, LayerKind, LayerShape, NetRef, Pad, Path, Plating, Point, Shape, ShapeOp, Side,
@@ -70,7 +70,7 @@ pub(super) fn write_pads(
     layers: &Layers,
     component: &Component,
     pads: &BTreeMap<String, Pad>,
-    (budget, meter): (&Budget, &mut WorkMeter),
+    (growth, meter): (&mut Growth, &mut WorkMeter),
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
@@ -86,11 +86,12 @@ pub(super) fn write_pads(
         let path = format!("{path}/pads/{id}");
         // One footprint may be placed many times, so its shapes are paid for each time.
         meter.spend(work(pad).saturating_add(layers.looked_at))?;
-        budget.check(
+        growth.budget.check(
             "max_output_bytes",
-            budget.max_output_bytes,
+            growth.budget.max_output_bytes,
             output.len().saturating_add(drawn.len()) as u64,
         )?;
+        growth.report(notes)?;
         let built = match build(layers, pad, flip) {
             Ok(built) => built,
             Err(reason) => {
@@ -113,7 +114,10 @@ pub(super) fn write_pads(
             built.drill,
             built.copper.extra,
             place(at),
-            num(placement.rotation + flip.sign() * (pad.rotation + built.turn)),
+            num(one_turn(
+                placement.rotation,
+                flip.sign() * one_turn(pad.rotation, built.turn)
+            )),
         ));
         output.push_str(&opening.margins);
         match component.pad_nets.get(id) {
@@ -156,25 +160,34 @@ fn work(pad: &Pad) -> u64 {
     let shape = |s: &LayerShape| match parts(s) {
         Some((Shape::Polygon { points }, ..)) => points.len(),
         Some((Shape::Custom { operations }, ..)) => {
-            let pieces: usize = operations.iter().map(|o| o.region.outer.len()).sum();
+            // Shapes of two layers are compared whole, with holes that are never written.
+            let contours = operations
+                .iter()
+                .flat_map(|o| std::iter::once(&o.region.outer).chain(&o.region.holes));
+            let pieces: usize = contours.map(Vec::len).sum();
             pieces.saturating_mul(operations.len().clamp(1, SEARCHED))
         }
         _ => 1,
     };
     let total = pad.padstack.layers.values().map(shape);
-    total.fold(1, |sum: u64, n| sum.saturating_add(n as u64))
+    let settings = pad.padstack.tenting.len() + pad.padstack.margins.len();
+    total.fold(1 + settings as u64, |sum: u64, n| {
+        sum.saturating_add(n as u64)
+    })
 }
 
 /// Writes the holes that belong to no footprint, each as an unplated pad KiCad drills. A KiCad
 /// hole needs a footprint around it; its name is ours and its reference stays empty.
 pub(super) fn write_board_drills(
     layers: &Layers,
+    growth: &mut Growth,
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
-) {
+) -> Result<(), Refusal> {
     let board = layers.board;
     for (i, drill) in board.drills.iter().enumerate() {
+        growth.check(output, notes)?;
         let path = format!("{path}/drills/{i}");
         let bore = match bore(board, drill) {
             Ok(bore) if drill.plating == Plating::Unplated => bore,
@@ -213,6 +226,7 @@ pub(super) fn write_board_drills(
             dropped(notes, &format!("{path}/size_meaning"));
         }
     }
+    Ok(())
 }
 
 /// The layer table entries of the mask and paste layers the board has.
@@ -251,6 +265,12 @@ fn note(notes: &mut Vec<Note>, code: &str, path: &str, message: &str) {
 }
 
 // ----- numbers and frames -----
+
+/// The sum of two angles within one turn. It keeps its sign, so -90 stays -90, and 450 becomes 90.
+/// We bring each angle into one turn first, which is exact, so finite angles have a finite sum.
+pub(super) fn one_turn(a: f64, b: f64) -> f64 {
+    (a % 360.0 + b % 360.0) % 360.0
+}
 
 /// A computed number without rounding noise: a millionth of a micrometer, and no negative zero.
 fn num(value: f64) -> f64 {
@@ -302,7 +322,7 @@ fn turned(p: Point, degrees: f64) -> Point {
     if let Some(n) = quarters(degrees) {
         return quarter_turned(p, n);
     }
-    let (s, c) = degrees.to_radians().sin_cos();
+    let (s, c) = (degrees % 360.0).to_radians().sin_cos();
     Point::new(p.x * c - p.y * s, p.x * s + p.y * c)
 }
 
@@ -350,7 +370,7 @@ impl Bore {
     /// The `drill` token in a pad turned by `turn`, with the copper `offset` off the hole. The
     /// caller keeps a slot on an axis of the pad.
     fn token(&self, turn: f64, offset: Point) -> String {
-        let upright = quarters(self.rotation - turn).is_some_and(|n| n % 2 == 1);
+        let upright = quarters(one_turn(self.rotation, -turn)).is_some_and(|n| n % 2 == 1);
         let size = match (self.slot, upright) {
             (false, _) => format!("{}", num(self.long)),
             (true, false) => format!("oval {} {}", num(self.long), num(self.wide)),
@@ -546,7 +566,7 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Built<'a>, &'s
         return Err("The pad has no copper");
     };
     // A slot lies on an axis of its KiCad pad, so a turned slot gives the pad its angle.
-    let turn = if bore.slot && quarters(bore.rotation - rotation).is_none() {
+    let turn = if bore.slot && quarters(one_turn(bore.rotation, -rotation)).is_none() {
         bore.rotation
     } else {
         rotation
@@ -554,7 +574,7 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Built<'a>, &'s
     let origin = drill.offset;
     let mut center = offset;
     let mut stack = String::new();
-    let copper = match plain(shape, rotation - turn, flip) {
+    let copper = match plain(shape, one_turn(rotation, -turn), flip) {
         Some(copper) => {
             let mut entries = Vec::new();
             for layer in [middle, back] {
@@ -566,7 +586,7 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Built<'a>, &'s
                     return Err("Copper that is offset differently on each layer is not written");
                 }
                 entries.push(
-                    plain(shape, rotation - turn, flip)
+                    plain(shape, one_turn(rotation, -turn), flip)
                         .ok_or("A custom shape is written only when every layer has it")?,
                 );
             }
@@ -595,7 +615,7 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Built<'a>, &'s
                 return Err("A custom shape is written only when every layer has it");
             }
             let hole = turned(sub(origin, offset), -rotation);
-            let (copper, anchor) = custom(shape, rotation - turn, flip, hole)?;
+            let (copper, anchor) = custom(shape, one_turn(rotation, -turn), flip, hole)?;
             center = add(offset, turned(anchor, rotation));
             copper
         }
@@ -745,7 +765,8 @@ fn plain(shape: &Shape, turn: f64, flip: Flip) -> Option<Copper> {
                 num(if flip.mirror { -x } else { x }),
                 num(if flip.bottom { -y } else { y })
             );
-            ("trapezoid", (width + top_width) / 2.0, *height, extra)
+            // Each half is exact, and the sum of two halves never overflows.
+            ("trapezoid", width / 2.0 + top_width / 2.0, *height, extra)
         }
         _ => return None,
     };
@@ -1033,7 +1054,7 @@ fn inside(paths: &[Path], wanted: Point) -> Option<(Point, f64)> {
                     .iter()
                     .map(|used| distance(p, used))
                     .try_fold(f64::INFINITY, |least, d| d.map(|d| least.min(d)))?;
-                (edge > ANCHOR_ROOM.max(*sag)).then_some(edge)
+                (edge.is_finite() && edge > ANCHOR_ROOM.max(*sag)).then_some(edge)
             })
             .fold(None, |best: Option<f64>, d| {
                 Some(best.map_or(d, |b| b.max(d)))
