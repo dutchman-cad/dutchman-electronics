@@ -264,7 +264,9 @@ mod tests {
 
     fn drawn(steps: &[Step]) -> Vec<f64> {
         let mut work = WorkMeter::new(&Budget::default());
-        let found = loops(steps, &mut work).unwrap().unwrap();
+        let found = loops(steps, &mut work);
+        assert!(matches!(found, Ok(Some(_))), "no loops");
+        let found = found.ok().flatten().unwrap_or_default();
         let mut areas: Vec<f64> = found.iter().map(|l| signed_area(l)).collect();
         areas.sort_by(f64::total_cmp);
         areas
