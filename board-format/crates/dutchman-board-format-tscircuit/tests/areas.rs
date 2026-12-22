@@ -1,0 +1,317 @@
+//! Pours, layers, and holes as written: the element fields the vendored definitions ask for,
+//! and a note for everything left out. The document's numbers are in `support/areas_board.rs`.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable
+)]
+use dutchman_board_core::{Budget, Note};
+use dutchman_board_format_tscircuit::encode;
+use serde_json::{json, Value};
+
+#[path = "support/areas_board.rs"]
+mod areas_board;
+use areas_board::{document, line, rectangle, value};
+
+fn written(change: impl Fn(&mut Value)) -> (Vec<Value>, Vec<Note>) {
+    let mut v = value();
+    change(&mut v["boards"]["b"]);
+    let encoded = encode(&document(v), &Budget::default(), false).unwrap();
+    (
+        serde_json::from_slice(&encoded.bytes).unwrap(),
+        encoded.notes,
+    )
+}
+
+/// The one element with this ID, if it was written.
+fn element<'a>(elements: &'a [Value], key: &str, id: &str) -> Option<&'a Value> {
+    let mut found = elements.iter().filter(|e| e[key] == id);
+    let first = found.next();
+    assert!(found.next().is_none(), "{id} is written twice");
+    first
+}
+
+fn pour<'a>(elements: &'a [Value], id: &str) -> Option<&'a Value> {
+    element(elements, "pcb_copper_pour_id", &format!("/boards/b/{id}"))
+}
+
+fn noted(notes: &[Note], code: &str, path: &str) -> bool {
+    notes
+        .iter()
+        .any(|n| n.code == code && n.field_paths.iter().any(|p| p == path))
+}
+
+fn lost(notes: &[Note], path: &str) -> bool {
+    noted(
+        notes,
+        "target.feature_dropped",
+        &format!("/boards/b/{path}"),
+    )
+}
+
+fn near(value: &Value, expected: f64) {
+    let value = value.as_f64().unwrap();
+    assert!((value - expected).abs() < 0.001, "{value} != {expected}");
+}
+
+/// The area inside a ring's vertices, without its arcs; positive when counterclockwise.
+fn turn(ring: &Value) -> f64 {
+    let v: Vec<(f64, f64)> = ring["vertices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p["x"].as_f64().unwrap(), p["y"].as_f64().unwrap()))
+        .collect();
+    let next = v.iter().cycle().skip(1);
+    v.iter()
+        .zip(next)
+        .map(|(a, b)| a.0 * b.1 - b.0 * a.1)
+        .sum::<f64>()
+        / 2.0
+}
+
+#[test]
+fn rings_follow_the_order_the_definitions_ask_for() {
+    let (elements, notes) = written(|_| {});
+    for (id, holes, edges) in [
+        ("copper_regions/rounded/0", 1, 8),
+        ("copper_regions/disk/0", 0, 4),
+        ("copper_regions/half/0", 0, 3),
+        ("copper_regions/pie/0", 0, 5),
+        ("zones/filled/fill/regions/x/0", 1, 4),
+    ] {
+        let pour = pour(&elements, id).unwrap();
+        assert_eq!(pour["shape"], "brep", "{id}");
+        let shape = &pour["brep_shape"];
+        // Outer rings run clockwise, inner rings counterclockwise.
+        assert!(turn(&shape["outer_ring"]) < 0.0, "{id}");
+        let vertices = shape["outer_ring"]["vertices"].as_array().unwrap();
+        assert_eq!(vertices.len(), edges, "{id}");
+        // An arc turns at most 90 degrees, clockwise: its bulge is at least -tan(22.5).
+        for bulge in vertices.iter().filter_map(|v| v["bulge"].as_f64()) {
+            assert!((-0.414_214..0.0).contains(&bulge), "{id}: {bulge}");
+        }
+        let inner = shape["inner_rings"].as_array().unwrap();
+        assert_eq!(inner.len(), holes, "{id}");
+        assert!(inner.iter().all(|r| turn(r) > 0.0), "{id}");
+    }
+    // Exact arcs are no approximation.
+    assert!(!notes.iter().any(|n| n.code == "geometry.approximated"));
+    // Straight edges without holes stay a polygon.
+    let plain = pour(&elements, "zones/filled/fill/regions/bottom/0").unwrap();
+    assert_eq!(plain["shape"], "polygon");
+    assert_eq!(plain["points"].as_array().unwrap().len(), 4);
+}
+
+#[test]
+fn a_region_no_pour_can_hold_is_left_out_with_a_note() {
+    let (elements, notes) = written(|board| {
+        // The definitions name no fill rule.
+        board["copper_regions"]["half"]["regions"][0]["fill_rule"] = "even_odd".into();
+    });
+    for id in ["copper_regions/curved", "copper_regions/half"] {
+        assert!(pour(&elements, &format!("{id}/0")).is_none(), "{id}");
+        assert!(lost(&notes, id), "{id}");
+    }
+}
+
+#[test]
+fn pours_name_their_net_and_a_missing_net_is_noted() {
+    let (elements, notes) = written(|_| {});
+    for (id, net) in [
+        ("copper_regions/rounded/0", "b/nets/g"),
+        ("copper_regions/disk/0", "b/nets/s"),
+        ("zones/filled/fill/regions/x/0", "b/nets/g"),
+    ] {
+        assert_eq!(pour(&elements, id).unwrap()["source_net_id"], net);
+        assert!(elements
+            .iter()
+            .any(|e| e["type"] == "source_net" && e["source_net_id"] == net));
+    }
+    let pie = pour(&elements, "copper_regions/pie/0").unwrap();
+    assert!(pie.get("source_net_id").is_none());
+    assert!(lost(&notes, "copper_regions/pie/net"));
+    assert!(!lost(&notes, "copper_regions/rounded/net"));
+}
+
+#[test]
+fn only_a_current_fill_is_written_and_its_rules_are_noted() {
+    let (elements, notes) = written(|_| {});
+    assert!(noted(
+        &notes,
+        "target.intent_flattened",
+        "/boards/b/zones/filled"
+    ));
+    for field in ["clearance", "priority", "fill/engine"] {
+        assert!(lost(&notes, &format!("zones/filled/{field}")), "{field}");
+    }
+    for id in ["stale", "unfilled"] {
+        assert!(lost(&notes, &format!("zones/{id}")), "{id}");
+        let prefix = format!("/boards/b/zones/{id}/");
+        assert!(!elements.iter().any(|e| e["pcb_copper_pour_id"]
+            .as_str()
+            .is_some_and(|p| p.starts_with(&prefix))));
+    }
+    // A zone on a layer that its current fill does not mention.
+    let (elements, notes) = written(|board| {
+        board["zones"]["filled"]["layers"] = json!(["x", "bottom", "top"]);
+    });
+    assert!(pour(&elements, "zones/filled/fill/regions/x/0").is_some());
+    assert!(lost(&notes, "zones/filled/fill/regions/top"));
+}
+
+#[test]
+fn inner_layers_are_named_by_the_stack() {
+    let (elements, _) = written(|_| {});
+    for (id, layer) in [
+        ("copper_regions/disk/0", "inner1"),
+        ("zones/filled/fill/regions/x/0", "inner3"),
+        ("copper_regions/half/0", "inner4"),
+        ("copper_regions/pie/0", "bottom"),
+    ] {
+        assert_eq!(pour(&elements, id).unwrap()["layer"], layer, "{id}");
+    }
+    let trace = element(&elements, "pcb_trace_id", "/boards/b/routes/r").unwrap();
+    assert_eq!(trace["route"][0]["layer"], "inner2");
+    let via = element(&elements, "pcb_via_id", "/boards/b/vias/v").unwrap();
+    assert_eq!(
+        via["layers"],
+        json!(["top", "bottom", "inner1", "inner2", "inner4"])
+    );
+    let pad = element(&elements, "pcb_plated_hole_id", "b/c/pads/all").unwrap();
+    assert_eq!(
+        pad["layers"],
+        json!(["top", "bottom", "inner1", "inner2", "inner3", "inner4"])
+    );
+    let pad = element(&elements, "pcb_smtpad_id", "b/c/pads/embedded").unwrap();
+    assert_eq!(pad["layer"], "inner1");
+}
+
+#[test]
+fn inner_layers_without_a_known_order_are_left_out() {
+    let (elements, notes) = written(|board| {
+        board["stackup"]["strata"] = json!([]);
+    });
+    assert!(element(&elements, "pcb_trace_id", "/boards/b/routes/r").is_none());
+    assert!(element(&elements, "pcb_smtpad_id", "b/c/pads/embedded").is_none());
+    assert!(pour(&elements, "copper_regions/disk/0").is_none());
+    for path in [
+        "routes/r",
+        "copper_regions/disk",
+        "components/c/pads/embedded",
+        "zones/filled/fill/regions/x/0",
+    ] {
+        assert!(lost(&notes, path), "{path}");
+    }
+    // Outer copper needs no stack.
+    assert!(pour(&elements, "copper_regions/rounded/0").is_some());
+    assert!(pour(&elements, "zones/filled/fill/regions/bottom/0").is_some());
+}
+
+#[test]
+fn shapes_on_a_negative_plane_are_not_copper() {
+    let (elements, notes) = written(|board| {
+        board["layers"]["z"]["polarity"] = "negative".into();
+    });
+    assert!(pour(&elements, "copper_regions/disk/0").is_none());
+    assert!(lost(&notes, "copper_regions/disk"));
+    // The layers below keep their places.
+    let half = pour(&elements, "copper_regions/half/0").unwrap();
+    assert_eq!(half["layer"], "inner4");
+}
+
+#[test]
+fn a_bottom_side_part_keeps_only_layers_that_are_certain() {
+    let (elements, notes) = written(|board| {
+        board["components"]["c"]["placement"]["side"] = "bottom".into();
+        board["footprints"]["fp"]["pads"]["all"]["padstack"]["layers"]["z"] =
+            json!({"state":"no_copper"});
+    });
+    let pad = element(&elements, "pcb_plated_hole_id", "b/c/pads/all").unwrap();
+    assert_eq!(pad["layers"], json!(["top", "bottom"]));
+    assert!(element(&elements, "pcb_smtpad_id", "b/c/pads/embedded").is_none());
+    assert!(lost(&notes, "components/c/pads/embedded"));
+    // The bare slot's turn flips with the part.
+    let slot = element(
+        &elements,
+        "pcb_hole_id",
+        "/boards/b/components/c/pads/slot/drills/0",
+    )
+    .unwrap();
+    near(&slot["ccw_rotation"], -30.0);
+}
+
+#[test]
+fn unplated_holes_use_the_shapes_the_definitions_list() {
+    let (elements, notes) = written(|_| {});
+    let hole = |i: usize| element(&elements, "pcb_hole_id", &format!("/boards/b/drills/{i}"));
+    for (i, shape, width, height) in [
+        (1, "pill", 3.0, 1.0),
+        (2, "rotated_pill", 3.0, 1.0),
+        (3, "rect", 1.5, 1.5),
+        (4, "rect", 2.0, 1.0),
+    ] {
+        let hole = hole(i).unwrap();
+        assert_eq!(hole["hole_shape"], shape, "{i}");
+        near(&hole["hole_width"], width);
+        near(&hole["hole_height"], height);
+        assert!(!lost(&notes, &format!("drills/{i}")), "{i}");
+    }
+    near(&hole(2).unwrap()["ccw_rotation"], 30.0);
+    for (i, diameter) in [(0, 2.0), (5, 1.5)] {
+        let hole = hole(i).unwrap();
+        assert_eq!(hole["hole_shape"], "circle", "{i}");
+        near(&hole["hole_diameter"], diameter);
+    }
+    // A turned square has no field for its turn, and a plated hole is no `pcb_hole`.
+    for i in [6, 7] {
+        assert!(hole(i).is_none(), "{i}");
+        assert!(lost(&notes, &format!("drills/{i}")), "{i}");
+    }
+    let bare = element(
+        &elements,
+        "pcb_hole_id",
+        "/boards/b/components/c/pads/slot/drills/0",
+    )
+    .unwrap();
+    assert_eq!(bare["pcb_component_id"], "b/c");
+}
+
+#[test]
+fn drill_details_a_hole_cannot_hold_are_noted() {
+    let (_, notes) = written(|board| {
+        board["drills"][0]["size_meaning"] = "tool".into();
+    });
+    assert!(lost(&notes, "drills/0/size_meaning"));
+}
+
+#[test]
+fn contours_that_only_nearly_meet_keep_every_point() {
+    let mut v = value();
+    v["tolerances"] = json!({"linear": 0.01, "angular": 0.000000001});
+    let mut outer = rectangle(-10.0, 0.0, -4.0, 6.0, false);
+    // The last side stops 0.005 mm short of the first corner.
+    outer[3] = line((-10.0, 6.0), (-10.0, 0.005));
+    v["boards"]["b"]["copper_regions"]["disk"]["regions"] = json!([{
+        "outer": outer,
+        "holes": [rectangle(-8.0, 2.0, -6.0, 4.0, true)],
+    }]);
+    let encoded = encode(&document(v), &Budget::default(), false).unwrap();
+    let elements: Vec<Value> = serde_json::from_slice(&encoded.bytes).unwrap();
+    let pour = pour(&elements, "copper_regions/disk/0").unwrap();
+    let outer = &pour["brep_shape"]["outer_ring"]["vertices"];
+    assert_eq!(outer.as_array().unwrap().len(), 5);
+}
+
+#[test]
+fn strict_mode_and_a_small_work_budget_refuse() {
+    let doc = document(value());
+    assert!(encode(&doc, &Budget::default(), true).is_err());
+    let tiny = Budget {
+        max_work_units: 1,
+        ..Budget::default()
+    };
+    assert!(encode(&doc, &tiny, false).is_err());
+}

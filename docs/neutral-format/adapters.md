@@ -86,19 +86,21 @@ the boards' README.txt are also checked directly on the final read.
 |---|---|---|
 | Outline and cutouts | Lines and arcs | Lines; arcs become chords within 0.0001 mm, with a `geometry.approximated` note. Round cutouts stay exact |
 | Thickness | Kept | Kept |
-| Tracks and track arcs | Kept on outer copper, and on inner copper of a four-layer stack, when they have a net | Kept on outer copper, with or without a net; arcs become chords |
+| Tracks and track arcs | Kept on outer copper, and on inner copper of a four-layer stack, when they have a net | Kept on outer copper, and on up to eight inner layers, with or without a net; arcs become chords |
 | Vias | Through, blind, and buried vias with a net, on a two- or four-layer stack | Through vias, with or without a net |
 | Surface pads | Round, oval, rectangular, and rounded rectangular pads on the part's own face | Round, rectangular, and rounded rectangular pads |
 | Through-hole pads | One shape on all copper, with a round hole or a slot along either pad axis, plated or not | Plated only: round or rectangular with a round hole, and oval with a slot along the pad |
 | Pad numbers | Kept | Kept as the pad's port hint, and as the name of its port when it has a net |
-| Net names | Kept, including the nets of pads | Kept for tracks, vias, and pads with a number |
+| Net names | Kept, including the nets of pads | Kept for tracks, vias, filled copper regions, and pads with a number |
 | Components | Designator, place, turn, side, value, and footprint name | Designator, place, turn, and side |
-| Filled copper regions | Filled shapes with their net, on outer copper and on inner copper of a two- or four-layer stack. Straight holes join the edge through zero-width bridges, with a `target.intent_flattened` note. A region with holes and an arc in any contour is not written | Straight-sided regions without holes, on outer copper, without their net |
+| Filled copper regions | Filled shapes with their net, on outer copper and on inner copper of a two- or four-layer stack. Straight holes join the edge through zero-width bridges, with a `target.intent_flattened` note. A region with holes and an arc in any contour is not written | Kept with their net, exact holes, and exact arcs, on outer copper and on up to eight inner layers |
 
 Everything else in these rows is left out with a `target.feature_dropped` note at the
-object's path, such as `/boards/board/routes/copper-3`. That covers inner copper in Circuit
-JSON, tracks and vias without a net in KiCad, square holes, polygon pads, and pads whose
-shape differs between layers. Graphics, mask openings, and texts also carry a note each.
+object's path, such as `/boards/board/routes/copper-3`. That covers blind and buried vias in
+Circuit JSON, tracks and vias without a net in KiCad, square holes, polygon pads, and pads whose
+shape differs between layers. In KiCad, graphics, mask openings, and texts are written on the
+layer of the same kind and side; one without such a layer gets a note. In Circuit JSON each
+carries a note.
 
 We do not make up a pad number that a source does not give. Such a KiCad pad gets an empty
 name and keeps its net. Such a Circuit JSON pad gets no port, so its net is lost. The

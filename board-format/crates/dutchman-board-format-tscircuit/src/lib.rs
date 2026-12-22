@@ -4,6 +4,8 @@ use dutchman_board_format_neutral::{canonical_bytes, sha256_hex};
 use dutchman_board_model::*;
 use serde_json::{json, Value};
 
+mod areas;
+
 /// Completed artifact and inherited and additional loss accounting.
 #[derive(Debug)]
 pub struct Encoded {
@@ -183,7 +185,7 @@ fn transform(p: Point, place: &Placement) -> Point {
     )
 }
 fn pads(
-    board: &Board,
+    copper: &areas::Copper,
     fp: &Footprint,
     component: &Component,
     owner: &str,
@@ -195,11 +197,15 @@ fn pads(
     for (id, p) in &fp.pads {
         let element = format!("{owner}/pads/{id}");
         let path = format!("{source}/pads/{id}");
+        if areas::copperless_pad(copper, p, place, (owner, path.as_str()), out, notes) {
+            continue;
+        }
         if p.padstack.layers.values().any(|l| matches!(l, LayerShape::Shape {offset,rotation,..} if *offset != Point::default() || *rotation != 0.0)) {loss(notes,&path);continue;}
         let ls: Vec<_> = p
             .padstack
             .layers
             .iter()
+            .filter(|(id, _)| copper.is_copper(id))
             .filter_map(|(id, l)| match l {
                 LayerShape::Shape {
                     shape,
@@ -213,17 +219,19 @@ fn pads(
             loss(notes, &path);
             continue;
         };
-        let Some(mut l) = layer(board, lid) else {
+        let bottom = place.side == Side::Bottom;
+        let sign = if bottom { -1.0 } else { 1.0 };
+        let l = match copper.name(lid) {
+            Some("top") if bottom => Some("bottom"),
+            Some("bottom") if bottom => Some("top"),
+            // The model does not say which inner layer a bottom-side part's pad ends up on.
+            Some(_) if bottom => None,
+            name => name,
+        };
+        // A through pad lists its layers below.
+        if l.is_none() && p.drills.is_empty() {
             loss(notes, &path);
             continue;
-        };
-        let sign = if place.side == Side::Bottom {
-            -1.0
-        } else {
-            1.0
-        };
-        if sign < 0.0 {
-            l = if l == "top" { "bottom" } else { "top" };
         }
         let angle = place.rotation + sign * p.rotation;
         let pos = transform(p.position, place);
@@ -311,7 +319,8 @@ fn pads(
                 m.insert("layer".into(), json!(l));
             } else {
                 m.insert("pcb_plated_hole_id".into(), json!(element));
-                m.insert("layers".into(), json!(["top", "bottom"]));
+                let layers = copper.through(&p.padstack, bottom);
+                m.insert("layers".into(), json!(layers));
             }
             m.insert("pcb_component_id".into(), json!(owner));
             if let Some(number) = &p.number {
@@ -484,6 +493,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
     }
     for (bid, b) in &doc.boards {
         let bp = format!("/boards/{bid}");
+        let copper = areas::Copper::new(b);
         extras(
             &serialized(b),
             &[
@@ -496,6 +506,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 "vias",
                 "drills",
                 "copper_regions",
+                "zones",
                 "graphics",
                 "texts",
                 "nets",
@@ -525,12 +536,12 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                         )
                     })?;
                 // A layer without a side stands for all copper; it is not in the stack.
-                let copper = b
+                let copper_layers = b
                     .layers
                     .values()
                     .filter(|l| l.kind == LayerKind::Copper && l.side != Side::None)
                     .count();
-                out.push(json!({"type":"pcb_board","pcb_board_id":bid,"shape":"polygon","outline":points,"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"thickness":thickness,"num_layers":copper}));
+                out.push(json!({"type":"pcb_board","pcb_board_id":bid,"shape":"polygon","outline":points,"center":{"x":(minx+maxx)/2.0,"y":(miny+maxy)/2.0},"width":maxx-minx,"height":maxy-miny,"thickness":thickness,"num_layers":copper_layers}));
                 for (i, h) in region.holes.iter().enumerate() {
                     let cutout = format!("{bid}/cutout/{i}");
                     let path = format!("{bp}/boundary/holes/{i}");
@@ -574,7 +585,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             out.push(json!({"type":"source_component","source_component_id":owner,"name":c.designator,"ftype":"simple_chip"}));
             out.push(json!({"type":"pcb_component","pcb_component_id":owner,"source_component_id":owner,"center":p.position,"rotation":p.rotation,"layer":l,"width":0,"height":0}));
             if let Some(fp) = b.footprints.get(&c.footprint) {
-                pads(b, fp, c, &owner, &source, &mut out, &mut notes);
+                pads(&copper, fp, c, &owner, &source, &mut out, &mut notes);
                 extras(
                     &serialized(fp),
                     &["pads"],
@@ -605,8 +616,9 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             let shapes: Vec<_> = v
                 .padstack
                 .layers
-                .values()
-                .filter_map(|l| match l {
+                .iter()
+                .filter(|(id, _)| copper.is_copper(id))
+                .filter_map(|(_, l)| match l {
                     LayerShape::Shape {
                         shape,
                         offset,
@@ -621,14 +633,14 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 if v.via_type == ViaType::Through
                     && shapes.iter().all(|s| Some(*s) == shapes.first().copied())
                 {
-                    out.push(json!({"type":"pcb_via","pcb_via_id":path,"x":v.position.x,"y":v.position.y,"outer_diameter":diameter,"hole_diameter":hole,"layers":["top","bottom"],"through_hole":true}));
+                    out.push(json!({"type":"pcb_via","pcb_via_id":path,"x":v.position.x,"y":v.position.y,"outer_diameter":diameter,"hole_diameter":hole,"layers":copper.through(&v.padstack, false),"through_hole":true}));
                 }
             }
             loss(&mut notes, &path);
         }
         for (id, r) in &b.routes {
             let path = format!("{bp}/routes/{id}");
-            let (Some(l), Width::Fixed { width }) = (layer(b, &r.layer), &r.width) else {
+            let (Some(l), Width::Fixed { width }) = (copper.name(&r.layer), &r.width) else {
                 loss(&mut notes, &path);
                 continue;
             };
@@ -669,33 +681,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 &mut notes,
             );
         }
-        for (i, d) in b.drills.iter().enumerate() {
-            let path = format!("{bp}/drills/{i}");
-            if let DrillProfile::Round { diameter } = d.profile {
-                if d.plating == Plating::Unplated
-                    && d.span == DrillSpan::Through
-                    && d.backdrill.is_none()
-                {
-                    out.push(json!({"type":"pcb_hole","pcb_hole_id":path,"hole_shape":"circle","hole_diameter":diameter,"x":d.offset.x,"y":d.offset.y}));
-                }
-            }
-            loss(&mut notes, &path);
-        }
-        for (id, c) in &b.copper_regions {
-            let path = format!("{bp}/copper_regions/{id}");
-            for (i, r) in c.regions.iter().enumerate() {
-                if let (Some(points), Some(l)) = (polygon(&r.outer), layer(b, &c.layer)) {
-                    if r.holes.is_empty() {
-                        out.push(json!({"type":"pcb_copper_pour","pcb_copper_pour_id":format!("{path}/{i}"),"shape":"polygon","points":points,"layer":l}));
-                    } else {
-                        loss(&mut notes, &path);
-                    }
-                } else {
-                    loss(&mut notes, &path);
-                }
-            }
-            extras(&serialized(c), &["layer", "regions"], &path, &mut notes);
-        }
+        areas::holes(b, &bp, &mut out, &mut notes);
+        areas::pours(&copper, bid, &mut out, &mut notes, &mut work)?;
         for (id, g) in &b.graphics {
             let path = format!("{bp}/graphics/{id}");
             if b.layers
