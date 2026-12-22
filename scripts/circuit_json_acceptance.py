@@ -497,6 +497,7 @@ def source_parts(board):
     return [{'key': f'/boards/board/components/component-{i}', 'ref': c.get('designator', ''),
              'at': xy(c['at']) if c.get('at') else None, 'side': c.get('side', '').lower(),
              'value': c.get('comment') or None, 'footprint': c.get('footprint') or None,
+             'part number': None,
              'kind': c.get('source_kind') or None}
             for i, c in enumerate(board['components'])]
 
@@ -736,7 +737,8 @@ def neutral_source(document):
     [outline] = board['boundary']
     parts = [{'key': f'{root}/components/{i}', 'ref': c['designator'],
               'at': xy(c['placement']['position']), 'side': c['placement']['side'],
-              'value': c.get('value') or None,
+              'value': c.get('value'),
+              'part number': c.get('properties', {}).get('manufacturer_part_number'),
               'footprint': board['footprints'].get(c['footprint'], {}).get('name') or None,
               'kind': c.get('properties', {}).get('source_kind')}
              for i, c in board.get('components', {}).items()]
@@ -986,7 +988,9 @@ def written_parts(elements):
                       'at': xy(e['center']) if e.get('center') else None, 'side': e.get('layer'),
                       'kind': None if ftype == 'simple_chip' else ftype,
                       'number': source.get(field) if field else None,
-                      'value': source.get(f'display_{field}') if field else None,
+                      'typed': source.get(f'display_{field}') if field else None,
+                      'value': source.get('display_value'),
+                      'part number': source.get('manufacturer_part_number'),
                       'footprint': footprints.get(e.get('pcb_component_id'))})
     return parts
 
@@ -1662,17 +1666,21 @@ def compare_parts(source, written, notes):
         read = next((p for p in near_it if p['ref'] == part['ref']), near_it[0])
         left.remove(read)
         for name, field, path in (('value', 'value', '/value'),
-                                  ('footprint', 'footprint name', '/footprint/name')):
+                                  ('footprint', 'footprint name', '/footprint/name'),
+                                  ('part number', 'manufacturer part number',
+                                   '/properties/manufacturer_part_number')):
             if read[name] != part[name]:
                 cell.differ(read[name] is None and notes.left_out(key, path, ''),
                             f'{label}: {field} {read[name]!r}, expected {part[name]!r}')
         if read['kind'] is not None:
-            number = stated(read['kind'], read['value'])
+            number = stated(read['kind'], read['typed'])
             if read['kind'] != part['kind']:
                 cell.differ(False, f'{label}: {read["kind"]}, expected {part["kind"]}')
             elif number is None or read['number'] is None or not math.isclose(
                     read['number'], number, rel_tol=1e-12):
-                cell.differ(False, f'{label}: {read["number"]!r} for the value {read["value"]!r}')
+                cell.differ(False, f'{label}: {read["number"]!r} for the value {read["typed"]!r}')
+            if read['typed'] != read['value']:
+                cell.differ(False, f'{label}: displays {read["typed"]!r} and {read["value"]!r}')
     for read in left:
         # The adapter gives a pad that belongs to no part a part of its own.
         if not re.fullmatch(r'loose-pad-[0-9]+', read['ref']):

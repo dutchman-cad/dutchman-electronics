@@ -889,7 +889,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             };
             loss(&mut notes, &format!("{source}/package_bounds_and_kind"));
             let mut part = json!({"type":"source_component","source_component_id":owner,"name":c.designator,"ftype":"simple_chip"});
-            let typed = parts::typed(c, &mut part);
+            let written = parts::describe(c, &mut part);
             out.push(part);
             let mut element = json!({"type":"pcb_component","pcb_component_id":owner,"source_component_id":owner,"center":p.position,"rotation":p.rotation,"layer":l,"width":0,"height":0});
             fit::mark(c, &mut element);
@@ -944,6 +944,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             let mut kept = vec![
                 "placement",
                 "designator",
+                "value",
                 "footprint",
                 "pad_nets",
                 "fitted",
@@ -953,12 +954,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             if c.body_mode == BodyMode::Unknown {
                 kept.push("body_mode");
             }
-            if typed {
-                kept.push("value");
-            }
             extras(&serialized(c), &kept, &source, &mut notes);
-            let written = typed.then_some(parts::KIND);
-            fit::properties(c, written, &source, &mut notes, &mut growth)?;
+            fit::properties(c, &written, &source, &mut notes, &mut growth)?;
             growth.check(&out, &notes)?;
         }
         for (id, v) in &b.vias {

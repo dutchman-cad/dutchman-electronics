@@ -191,7 +191,7 @@ The only field for any of these in the vendored definitions is `do_not_place` of
 fitted, and `false` for one that is. An unknown state writes no field.
 
 The definitions we hold have no field for a free property of a part or for an assembly
-variant. Each variant, and each property that [no typed part](#values-and-footprint-names) states, gets a `target.feature_dropped` note at its own path, such as
+variant. Each variant, and each property that [no field holds](#values-and-footprint-names), gets a `target.feature_dropped` note at its own path, such as
 `/boards/b/variants/v`.
 
 Our reader takes `do_not_place` of a `pcb_component` as the fitted state; a part without the
@@ -199,32 +199,40 @@ field is fitted. The tests write `k10-dnp`, where only R2 is not fitted, and rea
 
 ## Values and footprint names
 
-The definitions we hold do not include `source_component` or `cad_component`. The fields below come
-from our CC0 board
-[components.circuit.json](../../crates/tscircuit-json/tests/boards/components.circuit.json), which
-tscircuit compiled from `components.tsx`.
+The fields come from the vendored `src/source/base/source_component_base.ts`,
+`src/source/source_simple_resistor.ts`, `src/source/source_simple_capacitor.ts`, and
+`src/cad/cad_component.ts`.
 
-| Neutral content | Circuit JSON output | Measured |
+| Neutral content | Circuit JSON output | Definition |
 | --- | --- | --- |
-| Property `source_kind` of `simple_resistor`, and a value that is a resistance | That `ftype`, with `resistance` in ohms and the value in `display_resistance` | R1: `10000` and `10kΩ` |
-| Property `source_kind` of `simple_capacitor`, and a value that is a capacitance | That `ftype`, with `capacitance` in farads and the value in `display_capacitance` | C1: `1e-07` and `100nF` |
-| Footprint name of a part that has a `source_kind` | A `cad_component` with the name in `footprinter_string`, at the part's place, half the board's thickness from its middle | R1: `res0603` at z 0.8 on a 1.6 mm board; C1 turned 90 degrees; R2 on the bottom at z -0.8, turned 180 degrees about Y |
+| Value of any part | `display_value`, the text unchanged | Base line 32, `display_value: z.string().optional(),` |
+| Property `manufacturer_part_number` | `manufacturer_part_number` | Base line 28, `manufacturer_part_number: z.string().optional(),` |
+| Property `source_kind` of `simple_resistor`, and a value that is a resistance | That `ftype`, with `resistance` in ohms and the value also in `display_resistance` | Resistor lines 11 and 12, `resistance,` and `display_resistance: z.string().optional(),` |
+| Property `source_kind` of `simple_capacitor`, and a value that is a capacitance | That `ftype`, with `capacitance` in farads and the value also in `display_capacitance` | Capacitor lines 11 and 13, `capacitance,` and `display_capacitance: z.string().optional(),` |
+| Footprint name of a part that has a `source_kind` | A `cad_component` with the name in `footprinter_string` | CAD component line 35, `footprinter_string: z.string().optional(),` |
 
-We never guess a kind from a designator. A value must be a quantity from end to end: digits with at
-most one decimal point, then an SI prefix. A resistance may end in `Ω` or `ohm`, and a capacitance
-must end in `F`. A value over 32 bytes is not read. Everything else stays a `simple_chip`, with a
-note at `value` and at `properties/source_kind`: the elements we have seen have no field for the
-value of a plain chip.
+The `cad_component` stands at the part's place, half the board's thickness from its middle, as
+those of our CC0 board
+[components.circuit.json](../../crates/tscircuit-json/tests/boards/components.circuit.json) do:
+R1 at z 0.8 on a 1.6 mm board, C1 turned 90 degrees, and R2 on the bottom at z -0.8, turned 180
+degrees about Y.
 
-`footprinter_string` holds a name of tscircuit's own footprint language, so a library name from
-another program does not go there. A note at `footprint/name` also covers a name over 256 bytes, a
-board without an outline, and a turned part on the bottom: our board shows only an unturned one.
+We never guess a kind from a designator, and we write a part number only where the document
+states one under that name. A typed value must be a quantity from end to end: digits with at most
+one decimal point, then an SI prefix. A resistance may end in `\u03a9` or `ohm`, and a capacitance
+must end in `F`. A value over 32 bytes is not read as a quantity. Every other part stays a
+`simple_chip` with its value text, and with a note at `properties/source_kind` when it has a kind.
 
-A part's height has no place either. `width` and `height` of `pcb_component.ts` (lines 56 and 57)
-are lengths in the plane of the board, and the neutral component states no height. A manufacturer
-part number stays a property with its own note.
+The definition lists `footprinter_string` under the ways to generate a 3D model (line 34), so a
+library name from another program does not go there. A note at `footprint/name` also covers a name
+over 256 bytes, a board without an outline, and a turned part on the bottom: our board shows only
+an unturned one.
 
-Our reader takes `display_resistance` or `display_capacitance` as the part's value.
+A part's height has no place: `width` and `height` of `pcb_component.ts` (lines 56 and 57) are
+lengths in the plane of the board, and the neutral component states no height.
+
+Our reader takes `display_value` as the part's value, or else `display_resistance` or
+`display_capacitance`.
 
 ## Via spans and pad nets
 

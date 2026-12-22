@@ -1,4 +1,4 @@
-//! A part keeps its value and its footprint name where Circuit JSON has a field for them. The
+//! A part keeps its value, part number, and footprint name where Circuit JSON has a field. The
 //! board is the CC0 envelope example: 1.6 mm thick, with R1 on top at (-12, 0).
 #![allow(
     clippy::unwrap_used,
@@ -69,6 +69,7 @@ fn a_resistor_keeps_its_value_and_footprint_name() {
     assert_eq!(out.part()["ftype"], "simple_resistor");
     near(&out.part()["resistance"], 10000.0);
     assert_eq!(out.part()["display_resistance"], "10k\u{3a9}");
+    assert_eq!(out.part()["display_value"], "10k\u{3a9}");
     let [body] = out.all("cad_component")[..] else {
         panic!("one body");
     };
@@ -112,7 +113,9 @@ fn an_incomplete_value_leaves_a_plain_chip_with_a_note() {
         let out = written(Some(kind), value, "res0603", |_| {});
         let label: String = value.chars().take(20).collect();
         assert_eq!(out.part()["ftype"], "simple_chip", "{kind} {label:?}");
-        assert!(out.lost(VALUE) && out.lost(KIND), "{kind} {label:?}");
+        // The text is kept whatever it says; only the kind is lost.
+        assert_eq!(out.part()["display_value"], value, "{kind} {label:?}");
+        assert!(!out.lost(VALUE) && out.lost(KIND), "{kind} {label:?}");
     }
 }
 
@@ -121,8 +124,21 @@ fn a_designator_or_a_value_alone_states_no_kind_and_no_tscircuit_name() {
     let out = written(None, "10k", "R_0603_1608Metric", |_| {});
     assert_eq!(out.part()["name"], "R1");
     assert_eq!(out.part()["ftype"], "simple_chip");
+    assert_eq!(out.part()["display_value"], "10k");
+    assert!(out.part().get("manufacturer_part_number").is_none());
     assert!(out.all("cad_component").is_empty());
-    assert!(out.lost(VALUE) && out.lost(NAME));
+    assert!(!out.lost(VALUE) && out.lost(NAME));
+}
+
+#[test]
+fn only_a_stated_manufacturer_part_number_is_written_as_one() {
+    let stated = written(None, "TL072", "SOIC8", |part| {
+        part["properties"] = json!({ "manufacturer_part_number": "TL072CDR", "MPN": "x" });
+    });
+    assert_eq!(stated.part()["manufacturer_part_number"], "TL072CDR");
+    let path = "/boards/b/components/c/properties";
+    assert!(!stated.lost(&format!("{path}/manufacturer_part_number")));
+    assert!(stated.lost(&format!("{path}/MPN")));
 }
 
 #[test]

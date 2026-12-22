@@ -907,7 +907,7 @@ class PartTests(unittest.TestCase):
                                  'comment': '10k\u03a9', 'footprint': 'res0603',
                                  'source_kind': 'simple_resistor'}]}
         read = {'source': {'ftype': 'simple_resistor', 'resistance': 10000,
-                           'display_resistance': '10k\u03a9'},
+                           'display_resistance': '10k\u03a9', 'display_value': '10k\u03a9'},
                 'cad': {'footprinter_string': 'res0603'}}
         for element, fields in changes.items():
             read[element] = None if fields is None else {**read[element], **fields}
@@ -926,7 +926,8 @@ class PartTests(unittest.TestCase):
         self.assertEqual((cell.wrong, cell.noted, cell.compared), ([], [], 1))
 
     def test_wrong_values(self):
-        for changes, words in (({'source': {'display_resistance': '1k'}}, "value '1k'"),
+        for changes, words in (({'source': {'display_value': '1k'}}, "value '1k'"),
+                               ({'source': {'display_resistance': '1k'}}, "displays '1k'"),
                                ({'source': {'resistance': 1000}}, '1000 for the value'),
                                ({'cad': {'footprinter_string': 'res0805'}}, "name 'res0805'")):
             # A note explains what is missing, never what is different.
@@ -939,9 +940,34 @@ class PartTests(unittest.TestCase):
         cell = self.compare('/value', '/footprint/name', source=None, cad=None)
         self.assertEqual((cell.wrong, len(cell.noted)), ([], 2))
 
+    def chip(self, written, *notes):
+        source = [{'key': self.KEY, 'ref': 'U1', 'at': (0, 5), 'side': 'top', 'value': 'TL072',
+                   'footprint': None, 'kind': None, 'part number': None}]
+        element = {'type': 'source_component', 'source_component_id': 's', 'name': 'U1',
+                   'ftype': 'simple_chip'}
+        if written is not None:
+            element['display_value'] = written
+        elements = [element, {'type': 'pcb_component', 'pcb_component_id': 'p',
+                              'source_component_id': 's', 'center': {'x': 0, 'y': 5},
+                              'layer': 'top'}]
+        said = check.Notes([('target.feature_dropped', self.KEY + path) for path in notes], False)
+        return check.compare_parts(source, check.written_parts(elements), said)
+
+    def test_a_chip_with_its_value(self):
+        cell = self.chip('TL072')
+        self.assertEqual((cell.wrong, cell.noted), ([], []))
+
+    def test_a_chip_without_its_value(self):
+        self.assertEqual(self.chip(None).wrong, ["part U1: value None, expected 'TL072'"])
+        self.assertEqual(self.chip(None, '/value').wrong, [])
+
+    def test_a_chip_with_a_wrong_value(self):
+        cell = self.chip('TL074', '/value')
+        self.assertEqual(cell.wrong, ["part U1: value 'TL074', expected 'TL072'"])
+
     def test_a_missing_part_is_wrong(self):
         source = [{'key': self.KEY, 'ref': 'R1', 'at': (0, 0), 'side': 'top', 'value': None,
-                   'footprint': None, 'kind': None}]
+                   'footprint': None, 'kind': None, 'part number': None}]
         cell = check.compare_parts(source, [], check.Notes([], False))
         self.assertEqual(cell.wrong, ['part R1: missing'])
 

@@ -306,12 +306,12 @@ fn joined_route_pieces_share_one_wire_point() {
 #[test]
 fn component_and_pad_notes_name_the_object() {
     let (_, notes) = changed(|board| {
-        board["components"]["c"]["value"] = "10k".into();
+        board["components"]["c"]["properties"] = serde_json::json!({ "bin": "A" });
         // A hole that may or may not have a wall is outside the envelope.
         board["footprints"]["fp"]["pads"]["plated"]["drills"][0]["plating"] = "unknown".into();
     });
     for path in [
-        "/boards/b/components/c/value",
+        "/boards/b/components/c/properties/bin",
         "/boards/b/components/c/pads/plated",
     ] {
         assert!(

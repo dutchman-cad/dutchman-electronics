@@ -1,10 +1,13 @@
-//! What a part is: its kind, its value, and its footprint name, where an element has a field that
-//! means the same. Our CC0 board `components.circuit.json` shows each field we write here.
+//! What a part is: its kind, its value, its manufacturer part number, and its footprint name,
+//! where a field of the vendored `source_component` or `cad_component` definitions means the
+//! same.
 use dutchman_board_model::{Component, Footprint};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 /// The component property that names the kind of part, such as `simple_resistor`.
-pub(super) const KIND: &str = "source_kind";
+const KIND: &str = "source_kind";
+/// The component property that states a manufacturer part number as such.
+const PART_NUMBER: &str = "manufacturer_part_number";
 /// A longer text is not a quantity we read.
 const QUANTITY_BYTES: usize = 32;
 /// A longer footprint name is not written.
@@ -74,10 +77,31 @@ fn number(text: &str, quantity: &Quantity) -> Option<f64> {
         .filter(|n| n.is_finite())
 }
 
+/// Writes what the part states into its `source_component`: the value text of every part in
+/// `display_value`, a stated manufacturer part number, and the typed part its kind and value
+/// make. Returns the properties it wrote.
+pub(super) fn describe(component: &Component, element: &mut Value) -> Vec<&'static str> {
+    let mut written = Vec::new();
+    let Some(fields) = element.as_object_mut() else {
+        return written;
+    };
+    if let Some(text) = component.value.as_deref() {
+        fields.insert("display_value".into(), json!(text));
+    }
+    if let Some(number) = component.properties.get(PART_NUMBER) {
+        fields.insert(PART_NUMBER.into(), json!(number));
+        written.push(PART_NUMBER);
+    }
+    if typed(component, fields) {
+        written.push(KIND);
+    }
+    written
+}
+
 /// Makes a `source_component` a resistor or a capacitor when the part states that kind and its
 /// value is a complete quantity of it. We never guess the kind from the designator. Returns
-/// whether it did, so the kind and the value are written.
-pub(super) fn typed(component: &Component, element: &mut Value) -> bool {
+/// whether it did.
+fn typed(component: &Component, fields: &mut Map<String, Value>) -> bool {
     let Some(kind) = component.properties.get(KIND) else {
         return false;
     };
@@ -97,19 +121,16 @@ pub(super) fn typed(component: &Component, element: &mut Value) -> bool {
     if n == 0.0 && quantity.needs_unit {
         return false;
     }
-    let Some(fields) = element.as_object_mut() else {
-        return false;
-    };
     fields.insert("ftype".into(), json!(quantity.ftype));
     fields.insert(quantity.field.into(), json!(n));
     fields.insert(quantity.display.into(), json!(text));
     true
 }
 
-/// The `cad_component` that names the part's footprint in `footprinter_string`. That field holds a
-/// name of tscircuit's own footprint language, so we write it only for a part that names its
-/// tscircuit kind. `surface` is the board's thickness. Our test board shows how a part on the
-/// bottom is turned only at a rotation of 0.
+/// The `cad_component` that names the part's footprint in `footprinter_string`. tscircuit
+/// generates the body from that name, so a library name of another program does not go there: we
+/// write it only for a part that names its tscircuit kind. `surface` is the board's thickness.
+/// Our test board shows how a part on the bottom is turned only at a rotation of 0.
 pub(super) fn body(
     component: &Component,
     footprint: Option<&Footprint>,
@@ -137,5 +158,7 @@ pub(super) fn body(
         "position": {"x": place.position.x, "y": place.position.y, "z": z},
         "rotation": {"x": 0.0, "y": flip, "z": place.rotation},
         "footprinter_string": name,
+        "anchor_alignment": "center_of_component_on_board_surface",
+        "model_origin_alignment": "center_of_component_on_board_surface",
     }))
 }

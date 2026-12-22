@@ -155,8 +155,10 @@ fn altium_variants_reach_kicad() {
 fn altium_variants_get_a_note_each_in_circuit_json() {
     let doc = neutral(&altium_project());
     let (back, notes) = to_circuit(&doc);
-    // Circuit JSON keeps no value, which the writer notes.
-    let want = [("R1", 20.0, 15.0, true, ""), ("R2", 30.0, 15.0, true, "")];
+    let want = [
+        ("R1", 20.0, 15.0, true, "10k"),
+        ("R2", 30.0, 15.0, true, "4k7"),
+    ];
     same_parts(&back, &want, "Circuit JSON");
     assert!(back.variants.is_empty());
     for path in [
@@ -205,7 +207,7 @@ fn do_not_populate_survives_both_targets() {
     let (back, notes) = to_circuit(&doc);
     same_parts(
         &back,
-        &places.map(|(name, x, y, fitted)| (name, x, y, fitted, "")),
+        &places.map(|(name, x, y, fitted)| (name, x, y, fitted, "10k")),
         "Circuit JSON",
     );
     assert!(lost(&notes, "/boards/board/variants/variant-0"));

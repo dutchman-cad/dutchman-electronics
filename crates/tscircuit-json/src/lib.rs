@@ -676,16 +676,18 @@ impl Reader {
             .iter()
             .filter_map(|e| Some((text(e, "source_component_id")?, text(e, "ftype")?)))
             .collect();
-        // The value of a resistor or capacitor, as the file displays it.
+        // The value of each part, as the file displays it: `display_value`, or else what a
+        // resistor or capacitor displays.
         let values: BTreeMap<&str, &str> = of("source_component")
             .iter()
             .filter_map(|e| {
-                let key = match text(e, "ftype")? {
-                    "simple_resistor" => "display_resistance",
-                    "simple_capacitor" => "display_capacitance",
-                    _ => return None,
+                let typed = match text(e, "ftype") {
+                    Some("simple_resistor") => text(e, "display_resistance"),
+                    Some("simple_capacitor") => text(e, "display_capacitance"),
+                    _ => None,
                 };
-                Some((text(e, "source_component_id")?, text(e, key)?))
+                let value = text(e, "display_value").or(typed)?;
+                Some((text(e, "source_component_id")?, value))
             })
             .collect();
         let footprints: BTreeMap<&str, &str> = of("cad_component")

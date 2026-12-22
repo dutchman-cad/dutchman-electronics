@@ -1422,3 +1422,19 @@ fn a_hostile_value_text_is_kept_whole_or_left_out_with_a_note() {
         long.notes
     );
 }
+
+#[test]
+fn a_display_value_is_the_value_before_a_typed_display_field() {
+    let read = |ftype: &str, fields: &str| {
+        let o = read_json(&format!(
+            r#"[{{"type":"pcb_board","width":10,"height":10,"center":{{"x":0,"y":0}}}},
+            {{"type":"source_component","source_component_id":"s","name":"X1","ftype":"{ftype}"{fields}}},
+            {{"type":"pcb_component","pcb_component_id":"p","source_component_id":"s","center":{{"x":0,"y":0}},"rotation":0,"layer":"top"}}]"#
+        ));
+        o.board.components[0].comment.clone()
+    };
+    assert_eq!(read("simple_chip", r#","display_value":"TL072""#), "TL072");
+    let both = r#","display_value":"10k 1%","display_resistance":"10k""#;
+    assert_eq!(read("simple_resistor", both), "10k 1%");
+    assert_eq!(read("simple_chip", r#","display_resistance":"10k""#), "");
+}

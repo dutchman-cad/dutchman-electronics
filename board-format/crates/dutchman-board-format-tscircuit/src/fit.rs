@@ -29,13 +29,13 @@ pub(super) fn variants(
 /// Notes each property but `written`: no element has a field for a free name and text.
 pub(super) fn properties(
     component: &Component,
-    written: Option<&str>,
+    written: &[&str],
     path: &str,
     notes: &mut Vec<Note>,
     growth: &mut Growth,
 ) -> Result<(), Refusal> {
     let names = component.properties.keys();
-    for name in names.filter(|name| written != Some(name.as_str())) {
+    for name in names.filter(|name| !written.contains(&name.as_str())) {
         // A JSON pointer escapes these two characters.
         let key = name.replace('~', "~0").replace('/', "~1");
         loss(notes, &format!("{path}/properties/{key}"));
