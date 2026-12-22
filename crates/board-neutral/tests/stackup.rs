@@ -34,20 +34,27 @@ fn noted<'a>(notes: &'a [Note], path: &str) -> Vec<&'a Note> {
         .collect()
 }
 
-/// The sheets of the written KiCad board, as name and thickness.
+/// The sheets of the written KiCad board that have a thickness, as name and thickness. The stack
+/// must list each layer of the layer table that lies in it, or KiCad ignores the whole stack.
 fn kicad(doc: &Document) -> Vec<(String, f64)> {
     let written = dutchman_board_format_kicad::encode(doc, &Budget::default(), false).unwrap();
     let text = String::from_utf8(written.bytes).unwrap();
-    let Some((_, stack)) = text.split_once("(setup (stackup\n") else {
+    let Some((head, stack)) = text.split_once("(setup (stackup\n") else {
         return Vec::new();
     };
+    let sheets = stack.split_once("\n))\n").unwrap().0;
+    for name in ["SilkS", "Paste", "Mask"] {
+        for name in [format!("\"F.{name}\""), format!("\"B.{name}\"")] {
+            assert_eq!(head.contains(&name), sheets.contains(&name), "{name}");
+        }
+    }
     stack
         .lines()
         .take_while(|line| line.starts_with("(layer "))
-        .map(|line| {
+        .filter_map(|line| {
             let name = line.split('"').nth(1).unwrap().to_string();
-            let (_, thickness) = line.split_once("(thickness ").unwrap();
-            (name, thickness.trim_end_matches(')').parse().unwrap())
+            let (_, thickness) = line.split_once("(thickness ")?;
+            Some((name, thickness.trim_end_matches(')').parse().unwrap()))
         })
         .collect()
 }

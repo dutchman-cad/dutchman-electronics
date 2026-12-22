@@ -141,10 +141,16 @@ We write the stack in one order only. It starts with `F.Mask` and `F.Cu`, ends w
   The layer table and the nominal thickness stay.
 - The dielectrics are named `dielectric 1`, `dielectric 2`, and so on from the top. Their own
   names, materials, and dielectric constants are not written; the note on the stackup covers them.
+- Each mask, paste, and silkscreen layer of the layer table has a line in the stack: silkscreen,
+  paste, and mask above `F.Cu`, and the same in reverse below `B.Cu`. Paste and silkscreen have no
+  thickness. A mask layer without a sheet in the document has a line without a thickness, and a
+  note; KiCad then fills in 0.01 mm. We measured why with KiCad 10.0.9: when the stack does not
+  list exactly these layers of the table, the job file it exports has no thickness for any sheet.
 
 | Written form | Measured |
 |---|---|
 | Mask, copper, and dielectric in this order, each with `thickness` | `k10-four-layer-stackup.kicad_pcb` |
+| Silkscreen and paste, each with its `type` and no `thickness` | `k10-four-layer-stackup.kicad_pcb` |
 
 ## Layer numbers
 

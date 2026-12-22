@@ -280,7 +280,6 @@ fn sheets(
             None => {
                 dropped(notes, &format!("{path}/strata/{i}"));
                 growth.report(notes)?;
-                growth.report(notes)?;
                 continue;
             }
         };
@@ -764,6 +763,7 @@ fn write_board(
     )?;
     annotations.board(&mut output, &mut notes, &format!("/boards/{id}"))?;
     annotations::list_layers(&mut output);
+    annotations::complete_stack(&mut output, &mut notes, &format!("/boards/{id}"));
     for (i, region) in board.boundary.iter().enumerate() {
         let contours = std::iter::once(&region.outer).chain(region.holes.iter());
         let mut geometry = Vec::new();

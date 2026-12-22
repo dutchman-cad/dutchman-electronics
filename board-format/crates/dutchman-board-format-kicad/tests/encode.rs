@@ -445,10 +445,11 @@ const BOTTOM: (Option<&str>, f64) = (Some("bot_cu"), 0.035);
 fn dielectrics_that_touch_become_one() {
     let (text, notes) = stacked(&[MASK, TOP, (None, 0.25), (None, 0.5), (None, 0.75), BOTTOM]);
     assert!(text.contains(
-        "(setup (stackup\n(layer \"F.Mask\" (thickness 0.01))\n\
+        "(setup (stackup\n(layer \"F.SilkS\" (type \"Top Silk Screen\"))\n\
+         (layer \"F.Paste\" (type \"Top Solder Paste\"))\n(layer \"F.Mask\" (thickness 0.01))\n\
          (layer \"F.Cu\" (type \"copper\") (thickness 0.035))\n\
          (layer \"dielectric 1\" (thickness 1.5))\n\
-         (layer \"B.Cu\" (type \"copper\") (thickness 0.035))\n))\n"
+         (layer \"B.Cu\" (type \"copper\") (thickness 0.035))\n"
     ));
     let flattened: std::collections::BTreeSet<_> = notes
         .iter()
@@ -460,6 +461,36 @@ fn dielectrics_that_touch_become_one() {
         flattened.into_iter().collect::<Vec<_>>(),
         ["2/thickness", "3", "4"]
     );
+}
+
+#[test]
+fn the_stack_lists_the_layers_of_the_table() {
+    // KiCad 10.0.9 ignores a stack that does not. The example has a mask on top only.
+    for (strata, mask) in [
+        (
+            vec![MASK, TOP, (None, 1.5), BOTTOM],
+            "(layer \"F.Mask\" (thickness 0.01))",
+        ),
+        // A mask without a sheet has a line without a thickness, and a note.
+        (
+            vec![TOP, (None, 1.5), BOTTOM],
+            "(layer \"F.Mask\" (type \"Top Solder Mask\"))",
+        ),
+    ] {
+        let (text, notes) = stacked(&strata);
+        let (table, rest) = text.split_once("(setup (stackup\n").unwrap();
+        let (stack, _) = rest.split_once("\n))\n").unwrap();
+        for name in [
+            "F.SilkS", "F.Paste", "F.Mask", "B.Mask", "B.Paste", "B.SilkS",
+        ] {
+            let name = format!("\"{name}\"");
+            let listed = usize::from(table.contains(&name));
+            assert_eq!(stack.matches(&name).count(), listed, "{name}: {stack}");
+        }
+        assert!(stack.contains(mask), "{stack}");
+        let path = "/boards/b1/stackup/strata";
+        assert_eq!(has_note(&notes, path), !mask.contains("thickness"));
+    }
 }
 
 #[test]

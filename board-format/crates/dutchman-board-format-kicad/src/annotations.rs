@@ -60,6 +60,58 @@ pub(super) fn list_layers(output: &mut String) {
     output.insert_str(at, &missing);
 }
 
+/// The first line of the physical stack, and what follows its last sheet.
+const STACK_START: &str = "(setup (stackup\n";
+const STACK_END: &str = "\n))\n";
+
+/// Gives each mask, paste, and silkscreen layer of the layer table a line in the physical stack.
+/// KiCad 10.0.9 ignores every thickness of a stack that does not list exactly the layers of the
+/// table. The words are those of `k10-four-layer-stackup`, where paste and silkscreen have no
+/// thickness either. A mask that the document gives no sheet has none here, with a note.
+pub(super) fn complete_stack(output: &mut String, notes: &mut Vec<Note>, path: &str) {
+    let Some(start) = output.find(STACK_START) else {
+        return;
+    };
+    let (before, stack) = output.split_at(start);
+    let Some(end) = stack.find(STACK_END) else {
+        return;
+    };
+    let sheets = stack.get(..end).unwrap_or_default();
+    let missing = |name: &str| {
+        let quoted = format!("\"{name}\"");
+        before.contains(&quoted) && !sheets.contains(&quoted)
+    };
+    let mut lines = |names: [(&str, &str); 3]| {
+        let mut added = String::new();
+        for (name, kind) in names {
+            if !missing(name) {
+                continue;
+            }
+            added.push_str(&format!("(layer \"{name}\" (type \"{kind}\"))\n"));
+            if name.ends_with(".Mask") {
+                let path = format!("{path}/stackup/strata");
+                notes.push(
+                    Note::new("target.feature_dropped", Stage::Encode, UNKNOWN).with_path(path),
+                );
+            }
+        }
+        added
+    };
+    let top = lines([
+        ("F.SilkS", "Top Silk Screen"),
+        ("F.Paste", "Top Solder Paste"),
+        ("F.Mask", "Top Solder Mask"),
+    ]);
+    let bottom = lines([
+        ("B.Mask", "Bottom Solder Mask"),
+        ("B.Paste", "Bottom Solder Paste"),
+        ("B.SilkS", "Bottom Silk Screen"),
+    ]);
+    // The later place first, so that the earlier one stays where it is.
+    output.insert_str(start.saturating_add(end).saturating_add(1), &bottom);
+    output.insert_str(start.saturating_add(STACK_START.len()), &top);
+}
+
 /// How a footprint-local object reaches the board.
 #[derive(Clone, Copy)]
 struct Local {
