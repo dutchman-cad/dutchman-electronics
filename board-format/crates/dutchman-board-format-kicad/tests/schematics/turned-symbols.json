@@ -1,0 +1,428 @@
+{
+  "format": "name.pcb",
+  "format_version": "1.0",
+  "project": {
+    "id": "turned-symbols"
+  },
+  "schematics": {
+    "s1": {
+      "symbols": {
+        "corner": {
+          "pins": {
+            "a": {
+              "name": "A",
+              "number": "1",
+              "position": {
+                "x": 2,
+                "y": 1
+              }
+            },
+            "b": {
+              "name": "B",
+              "number": "2",
+              "position": {
+                "x": 5,
+                "y": 3
+              }
+            }
+          }
+        }
+      },
+      "sheets": [
+        {
+          "id": "sheet1",
+          "occurrences": {
+            "u1": {
+              "symbol": "corner",
+              "reference": "U1",
+              "placement": {
+                "position": {
+                  "x": 30,
+                  "y": 150
+                },
+                "rotation": 0,
+                "mirror": false
+              }
+            },
+            "u2": {
+              "symbol": "corner",
+              "reference": "U2",
+              "placement": {
+                "position": {
+                  "x": 50,
+                  "y": 150
+                },
+                "rotation": 90,
+                "mirror": false
+              }
+            },
+            "u3": {
+              "symbol": "corner",
+              "reference": "U3",
+              "placement": {
+                "position": {
+                  "x": 70,
+                  "y": 150
+                },
+                "rotation": 180,
+                "mirror": false
+              }
+            },
+            "u4": {
+              "symbol": "corner",
+              "reference": "U4",
+              "placement": {
+                "position": {
+                  "x": 90,
+                  "y": 150
+                },
+                "rotation": 270,
+                "mirror": false
+              }
+            },
+            "u5": {
+              "symbol": "corner",
+              "reference": "U5",
+              "placement": {
+                "position": {
+                  "x": 30,
+                  "y": 120
+                },
+                "rotation": 0,
+                "mirror": true
+              }
+            },
+            "u6": {
+              "symbol": "corner",
+              "reference": "U6",
+              "placement": {
+                "position": {
+                  "x": 50,
+                  "y": 120
+                },
+                "rotation": 90,
+                "mirror": true
+              }
+            },
+            "u7": {
+              "symbol": "corner",
+              "reference": "U7",
+              "placement": {
+                "position": {
+                  "x": 70,
+                  "y": 120
+                },
+                "rotation": 180,
+                "mirror": true
+              }
+            },
+            "u8": {
+              "symbol": "corner",
+              "reference": "U8",
+              "placement": {
+                "position": {
+                  "x": 90,
+                  "y": 120
+                },
+                "rotation": 270,
+                "mirror": true
+              }
+            }
+          },
+          "labels": {
+            "l1a": {
+              "text": "P0A",
+              "position": {
+                "x": 32,
+                "y": 151
+              },
+              "rotation": 0,
+              "net": "P0A"
+            },
+            "l1b": {
+              "text": "P0B",
+              "position": {
+                "x": 35,
+                "y": 153
+              },
+              "rotation": 0,
+              "net": "P0B"
+            },
+            "l2a": {
+              "text": "P90A",
+              "position": {
+                "x": 49,
+                "y": 152
+              },
+              "rotation": 90,
+              "net": "P90A"
+            },
+            "l2b": {
+              "text": "P90B",
+              "position": {
+                "x": 47,
+                "y": 155
+              },
+              "rotation": 90,
+              "net": "P90B"
+            },
+            "l3a": {
+              "text": "P180A",
+              "position": {
+                "x": 68,
+                "y": 149
+              },
+              "rotation": 180,
+              "net": "P180A"
+            },
+            "l3b": {
+              "text": "P180B",
+              "position": {
+                "x": 65,
+                "y": 147
+              },
+              "rotation": 180,
+              "net": "P180B"
+            },
+            "l4a": {
+              "text": "P270A",
+              "position": {
+                "x": 91,
+                "y": 148
+              },
+              "rotation": 270,
+              "net": "P270A"
+            },
+            "l4b": {
+              "text": "P270B",
+              "position": {
+                "x": 93,
+                "y": 145
+              },
+              "rotation": 270,
+              "net": "P270B"
+            },
+            "l5a": {
+              "text": "M0A",
+              "position": {
+                "x": 28,
+                "y": 121
+              },
+              "rotation": 0,
+              "net": "M0A"
+            },
+            "l5b": {
+              "text": "M0B",
+              "position": {
+                "x": 25,
+                "y": 123
+              },
+              "rotation": 0,
+              "net": "M0B"
+            },
+            "l6a": {
+              "text": "M90A",
+              "position": {
+                "x": 49,
+                "y": 118
+              },
+              "rotation": 90,
+              "net": "M90A"
+            },
+            "l6b": {
+              "text": "M90B",
+              "position": {
+                "x": 47,
+                "y": 115
+              },
+              "rotation": 90,
+              "net": "M90B"
+            },
+            "l7a": {
+              "text": "M180A",
+              "position": {
+                "x": 72,
+                "y": 119
+              },
+              "rotation": 180,
+              "net": "M180A"
+            },
+            "l7b": {
+              "text": "M180B",
+              "position": {
+                "x": 75,
+                "y": 117
+              },
+              "rotation": 180,
+              "net": "M180B"
+            },
+            "l8a": {
+              "text": "M270A",
+              "position": {
+                "x": 91,
+                "y": 122
+              },
+              "rotation": 270,
+              "net": "M270A"
+            },
+            "l8b": {
+              "text": "M270B",
+              "position": {
+                "x": 93,
+                "y": 125
+              },
+              "rotation": 270,
+              "net": "M270B"
+            }
+          }
+        }
+      ],
+      "nets": {
+        "P0A": {
+          "net_name": "P0A",
+          "pins": [
+            {
+              "occurrence": "u1",
+              "pin": "a"
+            }
+          ]
+        },
+        "P0B": {
+          "net_name": "P0B",
+          "pins": [
+            {
+              "occurrence": "u1",
+              "pin": "b"
+            }
+          ]
+        },
+        "P90A": {
+          "net_name": "P90A",
+          "pins": [
+            {
+              "occurrence": "u2",
+              "pin": "a"
+            }
+          ]
+        },
+        "P90B": {
+          "net_name": "P90B",
+          "pins": [
+            {
+              "occurrence": "u2",
+              "pin": "b"
+            }
+          ]
+        },
+        "P180A": {
+          "net_name": "P180A",
+          "pins": [
+            {
+              "occurrence": "u3",
+              "pin": "a"
+            }
+          ]
+        },
+        "P180B": {
+          "net_name": "P180B",
+          "pins": [
+            {
+              "occurrence": "u3",
+              "pin": "b"
+            }
+          ]
+        },
+        "P270A": {
+          "net_name": "P270A",
+          "pins": [
+            {
+              "occurrence": "u4",
+              "pin": "a"
+            }
+          ]
+        },
+        "P270B": {
+          "net_name": "P270B",
+          "pins": [
+            {
+              "occurrence": "u4",
+              "pin": "b"
+            }
+          ]
+        },
+        "M0A": {
+          "net_name": "M0A",
+          "pins": [
+            {
+              "occurrence": "u5",
+              "pin": "a"
+            }
+          ]
+        },
+        "M0B": {
+          "net_name": "M0B",
+          "pins": [
+            {
+              "occurrence": "u5",
+              "pin": "b"
+            }
+          ]
+        },
+        "M90A": {
+          "net_name": "M90A",
+          "pins": [
+            {
+              "occurrence": "u6",
+              "pin": "a"
+            }
+          ]
+        },
+        "M90B": {
+          "net_name": "M90B",
+          "pins": [
+            {
+              "occurrence": "u6",
+              "pin": "b"
+            }
+          ]
+        },
+        "M180A": {
+          "net_name": "M180A",
+          "pins": [
+            {
+              "occurrence": "u7",
+              "pin": "a"
+            }
+          ]
+        },
+        "M180B": {
+          "net_name": "M180B",
+          "pins": [
+            {
+              "occurrence": "u7",
+              "pin": "b"
+            }
+          ]
+        },
+        "M270A": {
+          "net_name": "M270A",
+          "pins": [
+            {
+              "occurrence": "u8",
+              "pin": "a"
+            }
+          ]
+        },
+        "M270B": {
+          "net_name": "M270B",
+          "pins": [
+            {
+              "occurrence": "u8",
+              "pin": "b"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

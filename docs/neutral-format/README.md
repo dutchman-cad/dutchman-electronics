@@ -23,6 +23,7 @@ We document the initial reader conversion envelope in [Adapters](adapters.md).
 | [Document and fidelity](document.md) | Serialization, schema, versions, migrations, validation, and loss notes |
 | [Formats and sources](formats.md) | Current readers, candidate sources to check, writers, and clean-room limits |
 | [Library and CLI](interfaces.md) | Public boundaries, repository packaging, commands, reports, license, and 3D output |
+| [KiCad schematic writer](kicad-schematic-writer.md) | One sheet as a `.kicad_sch` file: envelope, connection check, loss notes, and evidence |
 | [Delivery and acceptance](plan.md) | Build order, round-trip equality, and independent export comparisons |
 
 ## Design principles

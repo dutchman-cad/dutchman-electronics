@@ -1,5 +1,7 @@
 # KiCad board writer
 
+The [KiCad schematic writer](kicad-schematic-writer.md) has its own page.
+
 We target KiCad 10, file version `20260206`. This first, deliberately small
 editable envelope contains board boundaries and cutouts made of lines, circular
 arcs, and circles. Trimmed circular carriers remain circular; sweeps above 180

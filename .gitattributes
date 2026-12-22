@@ -2,6 +2,7 @@
 # them on every platform (no CRLF conversion on Windows checkouts).
 *.kicad_pcb  -text
 *.kicad_pro  -text
+*.kicad_sch  -text
 *.PcbDoc     binary
 *.PrjPcb     -text
 *.step       -text

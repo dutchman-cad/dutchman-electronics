@@ -1,7 +1,11 @@
-//! Deterministic KiCad 10 board output. Unsupported fields receive encode notes.
+//! Deterministic KiCad 10 board and schematic output. Unsupported fields receive encode notes.
 use dutchman_board_core::{Budget, Note, Refusal, RefusalKind, Stage};
 use dutchman_board_model::{check, Curve, CurveUse, Document, Point};
 use serde_json::Value;
+
+mod schematic;
+
+pub use schematic::encode_schematic;
 
 /// A staged artifact and the additional encode losses.
 pub struct Encoded {

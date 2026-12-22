@@ -4,8 +4,9 @@ This page describes the smallest useful schematic in the [neutral format](README
 symbols with pins, wires, junctions, labels, and electrical nets, with links to the board. It is
 the first step of milestone 7 in [the plan](plan.md). The types and the validator exist in
 [`schematic.rs`](../../board-format/crates/dutchman-board-model/src/schematic.rs). No reader
-fills them yet and no writer writes them. The KiCad and Circuit JSON writers report a schematic
-as `target.feature_dropped` at `/schematics`, and strict mode refuses it.
+fills them yet. The [KiCad schematic writer](kicad-schematic-writer.md) writes one sheet. The
+KiCad board writer and the Circuit JSON writer report a schematic as `target.feature_dropped` at
+`/schematics`, and strict mode refuses it.
 
 ## Where it lives
 
@@ -149,4 +150,5 @@ connections out from the wires.
 
 A Fusion schematic with wired pins, a junction, and a label; an Altium schematic with a junction
 and a second sheet; and, for both, a rotated and a mirrored symbol. Each needs a written table of
-its nets and positions. We have no KiCad schematic among our test files.
+its nets and positions. The KiCad schematics among our test files were written by our own
+script for the [KiCad schematic writer](kicad-schematic-writer.md), not saved by KiCad.

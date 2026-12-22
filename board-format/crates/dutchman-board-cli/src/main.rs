@@ -24,6 +24,7 @@ commands:
   dump INPUT [--out FILE]   print the canonical form (standard output by default)
   check INPUT               validate a neutral document and list findings and notes
   write-kicad INPUT --out FILE  write the supported KiCad 10 board envelope
+  write-kicad-schematic INPUT --out FILE  write one sheet as a KiCad 10 schematic
   schema [--out FILE]       print the generated JSON Schema (standard output by default)
 
 INPUT is a file, or - for standard input.
@@ -76,7 +77,13 @@ fn parse(args: &[String]) -> Result<Options, Refusal> {
         .clone();
     if !matches!(
         command.as_str(),
-        "decode" | "dump" | "check" | "schema" | "write-tscircuit" | "write-kicad"
+        "decode"
+            | "dump"
+            | "check"
+            | "schema"
+            | "write-tscircuit"
+            | "write-kicad"
+            | "write-kicad-schematic"
     ) {
         return Err(usage(format!(
             "unknown command {command:?}; use decode, dump, check, or schema"
@@ -129,7 +136,7 @@ fn parse(args: &[String]) -> Result<Options, Refusal> {
         }
     }
     match o.command.as_str() {
-        "decode" | "write-tscircuit" | "write-kicad"
+        "decode" | "write-tscircuit" | "write-kicad" | "write-kicad-schematic"
             if o.out.is_none() || o.out.as_deref() == Some("-") =>
         {
             return Err(usage("decode needs --out FILE; use dump to print"));
@@ -274,6 +281,14 @@ fn run_decode_or_dump(o: &Options, report: &mut CommandReport) -> Result<Option<
     if o.command == "write-kicad" {
         let encoded = dutchman_board_format_kicad::encode(&decoded.document, &budget, o.strict)?;
         report.target = Some("KiCad 10 (20260206)".into());
+        report.notes.extend(encoded.notes);
+        let digest = neutral::sha256_hex(&encoded.bytes);
+        return publish(o, report, encoded.bytes, digest);
+    }
+    if o.command == "write-kicad-schematic" {
+        let encoded =
+            dutchman_board_format_kicad::encode_schematic(&decoded.document, &budget, o.strict)?;
+        report.target = Some("KiCad 10 schematic (20260306)".into());
         report.notes.extend(encoded.notes);
         let digest = neutral::sha256_hex(&encoded.bytes);
         return publish(o, report, encoded.bytes, digest);

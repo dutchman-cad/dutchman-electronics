@@ -440,6 +440,38 @@ fn the_report_can_be_saved_to_a_file() {
 }
 
 #[test]
+fn write_kicad_schematic_writes_the_accepted_file() {
+    let scratch = Scratch::new("kicad-schematic");
+    let file = scratch.path("two-resistors.kicad_sch");
+    let input = example("valid/schematic-two-resistors.json");
+    let out = run_path(
+        &["write-kicad-schematic", "--json", "--out"],
+        &[&file, &input],
+    );
+    assert_eq!(code(&out), 0);
+    let r = report(&out);
+    assert_eq!(r["target"], "KiCad 10 schematic (20260306)");
+    assert_eq!(r["loss_counts"]["dropped"], 12);
+    let want = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../dutchman-board-format-kicad/tests/schematics/two-resistors.kicad_sch");
+    assert_eq!(std::fs::read(&file).unwrap(), std::fs::read(want).unwrap());
+
+    let strict = scratch.path("strict.kicad_sch");
+    let out = run_path(
+        &["write-kicad-schematic", "--strict", "--out"],
+        &[&strict, &input],
+    );
+    assert_eq!(code(&out), 3);
+    assert!(!strict.exists());
+    // A board example has no schematic to write.
+    let board = example("valid/minimal.json");
+    let out = run_path(&["write-kicad-schematic", "--out"], &[&strict, &board]);
+    assert_eq!(code(&out), 3);
+    // Without a file to write to, it is a usage error.
+    assert_eq!(code(&run_path(&["write-kicad-schematic"], &[&input])), 2);
+}
+
+#[test]
 fn the_schema_command_prints_the_generated_schema() {
     let want = pretty_bytes(&schema(), u64::MAX).unwrap();
     let out = run(&["schema"]);

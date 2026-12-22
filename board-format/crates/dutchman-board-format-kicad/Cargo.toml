@@ -1,6 +1,6 @@
 [package]
 name = "dutchman-board-format-kicad"
-description = "Bounded editable KiCad board writer"
+description = "Bounded editable KiCad board and schematic writer"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,11 @@ publish = false
 [dependencies]
 dutchman-board-core = { path = "../dutchman-board-core" }
 dutchman-board-model = { path = "../dutchman-board-model" }
+# Lists the fields of any model object for the loss notes; MIT or Apache-2.0.
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+# Derives the UUIDs KiCad needs from the neutral IDs; MIT or Apache-2.0.
+sha2 = { version = "0.10", default-features = false }
 
 [lints]
 workspace = true
