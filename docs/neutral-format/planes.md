@@ -41,6 +41,21 @@ cut off becomes a region of its own in the same object. The same holds for every
 region. If contours cannot be joined, the region stays as it was read. A contour that crosses
 itself is [taken apart first](adapters.md#contours-that-cross-themselves).
 
+## Splits inside splits
+
+Altium saves a split that lies inside another one as a region of its own, and the outer region
+keeps its full outline. The reader cuts the inner region out of the outer one, with the split
+lines around it as wide as they are drawn. If no split line lies around it, the outer region keeps
+the plane clearance from it, and a warning says so. That can leave copper out, but it cannot make a
+short.
+
+No board of ours has such a split yet. We measured it on an openly licensed board, where KiCad's
+check found the plane shorted to the nets inside it before this change, and no short after it. The
+[plane tests](../../crates/altium-pcbdoc/src/planes.rs) build one with known numbers.
+
+A small piece of plane that the clearances around it cut off stays in the board as an area of its
+own. KiCad reports it as an open connection, as it is in the source.
+
 ## Vias and plated pads on a plane
 
 A via or plated pad has no ring of its own on an internal plane. Altium's own Gerber files of
@@ -54,6 +69,12 @@ copper is missing.
 | Plated pad, not joined | `N` of `plane-polygon-connect`; `OCT`, `RND`, and `SQH` of `all-features` | One solid shape, wider than the hole | None |
 | Plated pad, thermal relief | `R` of `plane-polygon-connect`; the header of `all-features` | As for the via | None |
 | Plated pad, joined directly | `D` of `plane-polygon-connect`; `DIR` of `all-features` | Nothing: the plane runs up to the hole | None |
+
+A plane keeps its clearance from the hole, not from the pad: a round hole has a round gap, a slot a
+longer one, and `SQH`, which has a square hole, a square one.
+
+A pad may have a middle size of its own. That is its copper on the mid layers that are not planes,
+where the saved pours keep clear of it.
 
 So the neutral padstack says `no_copper` on each plane that the hole passes. Position, span,
 hole, net, and the rings on signal layers stay. A pad for which the source draws copper on the

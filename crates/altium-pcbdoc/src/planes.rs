@@ -60,14 +60,30 @@
 //! The scopes read exactly: `All`, and `IsPad And (Name = '…')` for a free pad (`Free-` and its
 //! designator). Any other scope, or a name scope on a component's pad, whose query name no test
 //! board shows yet, is not read, and a note names the rule.
+//!
+//! A connect rule may keep a setting for pads and one for vias: its keys then start with `PAD.` and
+//! `VIA.` (`PAD.PLANECONNECTSTYLE=Relief`, `VIA.PLANECONNECTSTYLE=Direct`) and the plain keys are
+//! absent. We measured this on an openly licensed board, and all our own boards have the plain keys.
+//! Each object takes its own keys, and the plain ones where those are missing.
+//!
+//! A region that lies inside another one is a record of its own, and the record of the outer one
+//! does not leave it out: on an openly licensed board the outer region has the outline of the
+//! whole plane, although regions of other nets lie in it. So we cut each inner region out of
+//! the outer one, together with the split lines drawn around it. A split line is a track or arc on
+//! the plane layer with `ff ff` in bytes 5..7 (0.5 wide at x = 25 on `four-layer-planes`); the
+//! pull-back from the board edge has `fe ff` there. A plane is negative, so a line is missing
+//! copper as wide as the line, and each region's outline lies within 0.0022 of its lines' edges
+//! (`four-layer-planes`: 24.74784 against 24.75). We cut [`SEAM`] more around an inner region, so
+//! that no strip of the outer net stays in that gap. Only the lines whose middle lies on a
+//! region's copper are cut: the outlines already leave out the others.
 
 use std::collections::BTreeMap;
 
-use board_model::{Contour, CopperItem, Hole, Note, Point, Segment, Severity};
+use board_model::{Contour, CopperItem, Hole, MaskOpening, Note, Point, Segment, Severity, Side};
 
 use crate::board::{vertex_contour, Properties};
 use crate::components::text_records;
-use crate::copper::{CopperLayers, Drill, DrillOf};
+use crate::copper::{CopperLayers, Drill, DrillOf, PlaneLine};
 use crate::layer_number;
 
 /// The most slot or square holes named one by one in the note on their round thermal reliefs.
@@ -101,6 +117,11 @@ const CAPSULE_POINTS: usize = 74;
 /// How far past a hole's reach (mm) a region's box may lie before the hole is skipped, so that
 /// rounding never decides.
 const BOX_MARGIN: f64 = 1e-6;
+/// How far past an inner region's outline (mm) the outer one is cut. It closes the gap of up to
+/// 0.0022 between an outline and the edge of its split line, and stays inside the line.
+const SEAM: f64 = 0.01;
+/// The most outline pieces of one stroke: a whole circle as two half rings, each with two discs.
+const STROKE_SEGMENTS: usize = 16;
 
 /// What reading the split-plane regions may still hold and do, shared by all regions.
 struct Work {
@@ -158,7 +179,10 @@ pub(crate) struct ObjectRule {
 pub(crate) struct Rules {
     /// How far a plane keeps from the hole of a via or pad of another net.
     pub clearance: f64,
+    /// How pads join their net's plane.
     pub connect: Connect,
+    /// How vias join it.
+    pub connect_vias: Connect,
     /// The board-wide connect rule's priority (`i64::MAX` when the file has none).
     pub connect_priority: i64,
     /// Connect rules for single pads, by priority, best first.
@@ -181,7 +205,10 @@ impl Rules {
                 return rule.connect;
             }
         }
-        self.connect
+        match of {
+            DrillOf::Via => self.connect_vias,
+            DrillOf::Pad(_) | DrillOf::ComponentPad => self.connect,
+        }
     }
 }
 
@@ -246,11 +273,19 @@ pub(crate) fn rules(data: Option<&[u8]>, notes: &mut Vec<Note>) -> Result<Rules,
         missing.push("PlaneClearance");
         DEFAULT_CLEARANCE
     });
-    let connect = match connect_rule {
-        Some(rule) => connect_of(rule, notes)?,
+    let (connect, connect_vias) = match connect_rule {
+        Some(rule) => {
+            let pads = connect_of(rule, "PAD.", notes)?;
+            let mut via_notes = Vec::new();
+            let vias = connect_of(rule, "VIA.", &mut via_notes)?;
+            // A rule with one setting for both says the same thing twice.
+            via_notes.retain(|v| notes.iter().all(|n| n.message != v.message));
+            notes.extend(via_notes);
+            (pads, vias)
+        }
         None => {
             missing.push("PlaneConnect");
-            DEFAULT_CONNECT
+            (DEFAULT_CONNECT, DEFAULT_CONNECT)
         }
     };
     if !missing.is_empty() {
@@ -279,7 +314,7 @@ pub(crate) fn rules(data: Option<&[u8]>, notes: &mut Vec<Note>) -> Result<Rules,
             name: rule.get("NAME").unwrap_or_default().trim().to_string(),
             priority,
             pad,
-            connect: connect_of(rule, notes)?,
+            connect: connect_of(rule, "PAD.", notes)?,
         });
     }
     pads.sort_by_key(|r| r.priority);
@@ -290,15 +325,19 @@ pub(crate) fn rules(data: Option<&[u8]>, notes: &mut Vec<Note>) -> Result<Rules,
     Ok(Rules {
         clearance,
         connect,
+        connect_vias,
         connect_priority,
         for_pads: pads,
         best_for_pad,
     })
 }
 
-/// The connection a `PlaneConnect` rule gives.
-fn connect_of(rule: &Properties, notes: &mut Vec<Note>) -> Result<Connect, String> {
-    let style = rule.get("PLANECONNECTSTYLE").map(str::trim).unwrap_or("");
+/// The connection a `PlaneConnect` rule gives the objects whose own keys start with `object`
+/// (`PAD.` or `VIA.`); a key the rule does not have for them alone is read without it.
+fn connect_of(rule: &Properties, object: &str, notes: &mut Vec<Note>) -> Result<Connect, String> {
+    let own = |key: &str| format!("{object}{key}");
+    let field = |key: &str| rule.get(&own(key)).or_else(|| rule.get(key)).map(str::trim);
+    let style = field("PLANECONNECTSTYLE").unwrap_or("");
     match style {
         "Direct" => return Ok(Connect::Direct),
         "NoConnect" => return Ok(Connect::Isolated),
@@ -313,7 +352,7 @@ fn connect_of(rule: &Properties, notes: &mut Vec<Note>) -> Result<Connect, Strin
             ),
         });
     }
-    let entries = rule.get("RELIEFENTRIES").map(str::trim);
+    let entries = field("RELIEFENTRIES");
     if entries.is_some_and(|e| e != "4") {
         notes.push(Note {
             severity: Severity::Warning,
@@ -324,7 +363,11 @@ fn connect_of(rule: &Properties, notes: &mut Vec<Note>) -> Result<Connect, Strin
         });
     }
     let length = |key: &str, default: f64| -> Result<f64, String> {
-        Ok(rule.length_mm(key)?.unwrap_or(default))
+        let length = match rule.length_mm(&own(key))? {
+            None => rule.length_mm(key)?,
+            own => own,
+        };
+        Ok(length.unwrap_or(default))
     };
     let (expansion, air_gap, width) = (0.508, 0.254, 0.254);
     Ok(Connect::Relief {
@@ -374,10 +417,12 @@ pub(crate) struct Planes {
 }
 
 /// Reads the split-plane regions of `/Polygons6/Data` as copper regions on their plane layers,
-/// with a clearance or a thermal relief cut around each of `drills` that reaches them.
+/// with a clearance or a thermal relief cut around each of `drills` that reaches them, and the
+/// regions and split `lines` that lie on them cut out.
 pub(crate) fn read(
     data: &[u8],
     layers: &CopperLayers,
+    lines: &[PlaneLine],
     drills: &[Drill],
     cutouts: &[Contour],
     rules: &Rules,
@@ -387,13 +432,118 @@ pub(crate) fn read(
         segments: MAX_HOLE_SEGMENTS,
         tests: MAX_EDGE_TESTS,
     };
-    read_within(data, layers, drills, cutouts, rules, work, notes)
+    read_within(data, layers, lines, drills, cutouts, rules, work, notes)
+}
+
+/// One split-plane record: its outline, and what is needed to compare it with the others.
+struct Split {
+    layer: usize,
+    contour: Contour,
+    net: Option<String>,
+    /// The corners of the outline, its arcs cut into short straight pieces.
+    edge: Vec<Point>,
+    bounds: (f64, f64, f64, f64),
+    area: f64,
+}
+
+impl Split {
+    fn new(layer: usize, contour: Contour, net: Option<String>) -> Self {
+        let edge = flatten(&contour);
+        Split {
+            layer,
+            net,
+            bounds: bounds(&edge),
+            area: area(&edge),
+            edge,
+            contour,
+        }
+    }
+
+    /// Whether `other` is a smaller region of the same plane with every corner inside this one.
+    fn holds(&self, other: &Split, work: &mut Work) -> Result<bool, String> {
+        work.test(1)?;
+        if self.layer != other.layer
+            || other.area >= self.area
+            || !overlap(self.bounds, other.bounds)
+        {
+            return Ok(false);
+        }
+        for &corner in &other.edge {
+            work.test(self.edge.len())?;
+            if !contains(&self.edge, corner) {
+                return Ok(false);
+            }
+        }
+        Ok(!other.edge.is_empty())
+    }
+}
+
+/// How often regions and lines were cut out of the regions they lie on, for the notes.
+#[derive(Default)]
+struct Inner {
+    regions: usize,
+    lines: usize,
+    /// Inner regions with no split line around them.
+    unlined: usize,
+}
+
+/// Cuts out of `outer` the split lines drawn on its copper and the regions that lie inside it.
+fn cut_inner(
+    outer: &Split,
+    splits: &[Split],
+    lines: &[PlaneLine],
+    clearance: f64,
+    work: &mut Work,
+    counts: &mut Inner,
+    holes: &mut Vec<Contour>,
+) -> Result<(), String> {
+    let mut drawn = Vec::new();
+    for line in lines {
+        work.test(1)?;
+        let Some(middle) = middle(&line.segment) else {
+            continue;
+        };
+        if line.layer != outer.layer || beyond(outer.bounds, middle, BOX_MARGIN) {
+            continue;
+        }
+        work.test(outer.edge.len())?;
+        if contains(&outer.edge, middle) {
+            work.hold(STROKE_SEGMENTS)?;
+            let air = stroke(line.segment, line.width)?;
+            drawn.extend(air.iter().map(|piece| bounds(&flatten(piece))));
+            holes.extend(air);
+            counts.lines += 1;
+        }
+    }
+    for inner in splits {
+        if !outer.holds(inner, work)? {
+            continue;
+        }
+        work.test(drawn.len())?;
+        let near = widen(inner.bounds, SEAM);
+        let by = if drawn.iter().any(|&line| overlap(line, near)) {
+            SEAM
+        } else {
+            counts.unlined += 1;
+            clearance.max(SEAM)
+        };
+        let edges = &inner.contour.segments;
+        work.hold(edges.len().saturating_mul(STROKE_SEGMENTS + 1))?;
+        holes.push(inner.contour.clone());
+        for &edge in edges {
+            holes.extend(stroke(edge, 2.0 * by)?);
+        }
+        counts.regions += 1;
+    }
+    Ok(())
 }
 
 /// [`read`] with at most `work` held and done; past it the board is refused, not read in part.
+#[allow(clippy::too_many_arguments)]
 fn read_within(
     data: &[u8],
     layers: &CopperLayers,
+    lines: &[PlaneLine],
     drills: &[Drill],
     cutouts: &[Contour],
     rules: &Rules,
@@ -419,6 +569,7 @@ fn read_within(
             drill.at.x, drill.at.y
         ));
     };
+    let mut splits = Vec::new();
     for record in text_records(data, "/Polygons6/Data")? {
         if record.get("POLYGONTYPE").map(str::trim) != Some("Split Plane") {
             planes.others += 1;
@@ -450,8 +601,14 @@ fn read_within(
             });
             None
         });
-        let edge = flatten(&contour);
-        let region_box = bounds(&edge);
+        splits.push(Split::new(layer, contour, net));
+    }
+    let mut inner = Inner::default();
+    for split in &splits {
+        let Split {
+            layer, net, edge, ..
+        } = split;
+        let (layer, region_box) = (*layer, split.bounds);
         let steps = edge
             .len()
             .saturating_add(net.as_ref().map_or(0, String::len));
@@ -466,7 +623,7 @@ fn read_within(
                 continue;
             }
             work.test(steps)?;
-            let inside = contains(&edge, drill.at);
+            let inside = contains(edge, drill.at);
             let own = inside && net.is_some() && drill.net.as_deref() == net.as_deref();
             let connect = if own {
                 rules.connect_for(&drill.of)
@@ -490,7 +647,7 @@ fn read_within(
                 if !inside {
                     work.test(edge.len())?;
                 }
-                if inside || distance(&edge, drill.at) < reach {
+                if inside || distance(edge, drill.at) < reach {
                     work.hold(air.segments.len())?;
                     holes.push(air);
                 }
@@ -523,11 +680,20 @@ fn read_within(
                 }
             }
         }
+        cut_inner(
+            split,
+            &splits,
+            lines,
+            rules.clearance,
+            &mut work,
+            &mut inner,
+            &mut holes,
+        )?;
         planes.copper.push(CopperItem::Region {
             layer,
-            contour,
+            contour: split.contour.clone(),
             holes,
-            net,
+            net: net.clone(),
         });
     }
     if !rounded.is_empty() {
@@ -560,6 +726,34 @@ fn read_within(
         notes.push(Note {
             severity: Severity::Dropped,
             message: format!("{unreadable} split-plane region(s) have an outline that is not read"),
+        });
+    }
+    if inner.regions > 0 {
+        notes.push(Note {
+            severity: Severity::Info,
+            message: format!(
+                "{} split-plane region(s) that lie inside another one are cut out of it",
+                inner.regions
+            ),
+        });
+    }
+    if inner.lines > 0 {
+        notes.push(Note {
+            severity: Severity::Info,
+            message: format!(
+                "{} split line(s) that lie on the copper of a split-plane region are cut out of it",
+                inner.lines
+            ),
+        });
+    }
+    if inner.unlined > 0 {
+        notes.push(Note {
+            severity: Severity::Warning,
+            message: format!(
+                "{} split-plane region(s) that lie inside another one have no split line around \
+                 them; the outer region keeps the plane clearance from them",
+                inner.unlined
+            ),
         });
     }
     if cut > 0 {
@@ -730,6 +924,72 @@ fn flatten(contour: &Contour) -> Vec<Point> {
         }
     }
     points
+}
+
+/// The area inside the closed polygon `points`.
+fn area(points: &[Point]) -> f64 {
+    let next = points.iter().skip(1).chain(points.first());
+    let twice: f64 = points
+        .iter()
+        .zip(next)
+        .map(|(a, b)| a.x * b.y - b.x * a.y)
+        .sum();
+    twice.abs() / 2.0
+}
+
+/// The point halfway along a line or an arc.
+fn middle(segment: &Segment) -> Option<Point> {
+    match *segment {
+        Segment::Line { from, to } => Some(Point {
+            x: (from.x + to.x) / 2.0,
+            y: (from.y + to.y) / 2.0,
+        }),
+        Segment::Arc {
+            center,
+            radius,
+            start_deg,
+            ..
+        } => {
+            let half = segment.sweep_deg()? / 2.0;
+            Some(on_circle(center, radius, start_deg + half))
+        }
+    }
+}
+
+/// What a round pen `width` wide covers along `segment`, as contours whose union it is.
+fn stroke(segment: Segment, width: f64) -> Result<Vec<Contour>, String> {
+    // A whole circle goes in two halves, because a ring has a hole and a contour has none.
+    let halves = match segment {
+        Segment::Arc {
+            center,
+            radius,
+            start_deg,
+            clockwise,
+            ..
+        } if segment.sweep_deg().is_some_and(|s| s.abs() >= 360.0) => {
+            let half = |start_deg: f64| Segment::Arc {
+                center,
+                radius,
+                start_deg,
+                end_deg: start_deg + 180.0,
+                clockwise,
+            };
+            vec![half(start_deg), half(start_deg + 180.0)]
+        }
+        _ => vec![segment],
+    };
+    if let Segment::Line { from, to } = segment {
+        if (to.x - from.x).hypot(to.y - from.y) < 1e-9 {
+            return Ok(vec![circle(from, width / 2.0)]);
+        }
+    }
+    let mut pieces = Vec::new();
+    for half in halves {
+        // The side is not used: only the shape is.
+        let drawn = MaskOpening::stroke(Side::Top, half, width).map_err(|e| e.to_string())?;
+        pieces.extend(drawn.into_iter().map(|piece| piece.contour));
+    }
+    Ok(pieces)
 }
 
 /// A board cutout grown by `by` on every side, as contours whose union is the grown shape: a
@@ -906,7 +1166,7 @@ mod tests {
         data.extend_from_slice(text.as_bytes());
         let mut notes = Vec::new();
         let rules = rules(None, &mut notes).unwrap();
-        let planes = read(&data, &layers, drills, &[], &rules, &mut notes).unwrap();
+        let planes = read(&data, &layers, &[], drills, &[], &rules, &mut notes).unwrap();
         let [CopperItem::Region { holes, .. }] = planes.copper.as_slice() else {
             panic!("{:?}", planes.copper);
         };
@@ -1053,6 +1313,237 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    /// A `/Polygons6/Data` record of a rectangle on Internal Plane 1 with net `net`.
+    fn split_record((x0, y0, x1, y1): (f64, f64, f64, f64), net: usize) -> Vec<u8> {
+        let mut text = format!("|POLYGONTYPE=Split Plane|LAYER=PLANE1|NET={net}");
+        for (i, (x, y)) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+            .into_iter()
+            .enumerate()
+        {
+            let (x, y) = (x / 0.0254, y / 0.0254);
+            text.push_str(&format!("|KIND{i}=0|VX{i}={x:.6}mil|VY{i}={y:.6}mil"));
+        }
+        let mut data = u32::try_from(text.len()).unwrap().to_le_bytes().to_vec();
+        data.extend_from_slice(text.as_bytes());
+        data
+    }
+
+    /// The contour and holes of each region of `data`, on a board whose nets are GND and 3V3.
+    fn regions_of(
+        data: &[u8],
+        lines: &[PlaneLine],
+        drills: &[Drill],
+        rules: &Rules,
+    ) -> (Vec<(Contour, Vec<Contour>)>, Vec<Note>) {
+        let mut layers = CopperLayers::new(&Properties::parse(
+            b"|V9_STACK_LAYER0_NAME=Layer 1|V9_STACK_LAYER0_COPTHICK=1.4mil|LAYER39NAME=Layer 1\
+              |V9_STACK_LAYER0_LAYERID=16842753",
+        ));
+        layers.nets = vec!["GND".into(), "3V3".into()];
+        let mut notes = Vec::new();
+        let planes = read(data, &layers, lines, drills, &[], rules, &mut notes).unwrap();
+        let regions = planes
+            .copper
+            .into_iter()
+            .map(|c| match c {
+                CopperItem::Region { contour, holes, .. } => (contour, holes),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        (regions, notes)
+    }
+
+    /// Whether the region has copper at `at`.
+    fn copper_at((contour, holes): &(Contour, Vec<Contour>), at: Point) -> bool {
+        contains(&flatten(contour), at) && !holes.iter().any(|h| contains(&flatten(h), at))
+    }
+
+    fn line(from: Point, to: Point) -> PlaneLine {
+        PlaneLine {
+            layer: 0,
+            segment: Segment::Line { from, to },
+            width: 0.5,
+        }
+    }
+
+    /// GND over (0, 0) to (50, 30), and in it 3V3 inside four split lines 0.5 wide along
+    /// (20, 10) to (30, 20), its outline 0.002 inside the lines as Altium saves it. GND ends at
+    /// the outer edge of the lines, 0.25 out, and nothing of it is left inside them.
+    #[test]
+    fn a_split_inside_a_split_is_cut_out_of_the_outer_one() {
+        let mut data = split_record((0.0, 0.0, 50.0, 30.0), 0);
+        data.extend(split_record((20.252, 10.252, 29.748, 19.748), 1));
+        let c = [p(20.0, 10.0), p(30.0, 10.0), p(30.0, 20.0), p(20.0, 20.0)];
+        let mut lines: Vec<PlaneLine> = (0..4).map(|i| line(c[i], c[(i + 1) % 4])).collect();
+        // A line whose middle lies on no copper changes nothing.
+        lines.push(line(p(60.0, 0.0), p(60.0, 30.0)));
+        let rules = rules(None, &mut Vec::new()).unwrap();
+        let (regions, notes) = regions_of(&data, &lines, &[], &rules);
+        let [outer, inner] = regions.as_slice() else {
+            panic!("{regions:?}");
+        };
+        assert!(inner.1.is_empty(), "{:?}", inner.1);
+        for (gnd, supply, at) in [
+            (true, false, p(19.749, 15.0)),
+            (false, false, p(19.751, 15.0)),
+            (false, false, p(20.249, 15.0)),
+            (false, false, p(20.251, 15.0)),
+            (false, true, p(20.253, 15.0)),
+            (false, true, p(25.0, 15.0)),
+            (false, true, p(25.0, 19.747)),
+            (false, false, p(25.0, 19.749)),
+            (false, false, p(25.0, 20.249)),
+            (true, false, p(25.0, 20.251)),
+        ] {
+            assert_eq!(copper_at(outer, at), gnd, "GND at {at:?}");
+            assert_eq!(copper_at(inner, at), supply, "3V3 at {at:?}");
+        }
+        for want in [
+            "1 split-plane region(s) that lie inside another one are cut out of it",
+            "4 split line(s) that lie on the copper of a split-plane region are cut out of it",
+        ] {
+            assert!(notes.iter().any(|n| n.message == want), "{notes:?}");
+        }
+        assert!(notes.iter().all(|n| n.severity == Severity::Info));
+    }
+
+    /// With no split line around it, the inner region still cannot touch the outer one, which
+    /// keeps the plane clearance (0.508) from it, and a warning says so.
+    #[test]
+    fn an_inner_split_without_lines_keeps_the_plane_clearance() {
+        let mut data = split_record((20.0, 10.0, 30.0, 20.0), 1);
+        data.extend(split_record((0.0, 0.0, 50.0, 30.0), 0));
+        let rules = rules(None, &mut Vec::new()).unwrap();
+        let (regions, notes) = regions_of(&data, &[], &[], &rules);
+        let [inner, outer] = regions.as_slice() else {
+            panic!("{regions:?}");
+        };
+        assert!(inner.1.is_empty());
+        assert!(copper_at(outer, p(19.491, 15.0)));
+        assert!(!copper_at(outer, p(19.493, 15.0)));
+        assert!(!copper_at(outer, p(25.0, 15.0)));
+        assert!(notes
+            .iter()
+            .any(|n| n.severity == Severity::Warning && n.message.contains("no split line")));
+    }
+
+    /// A split drawn as a whole circle about (25, 15), radius 5 and 0.5 wide.
+    #[test]
+    fn a_split_line_may_be_an_arc() {
+        let ring = PlaneLine {
+            layer: 0,
+            segment: Segment::Arc {
+                center: p(25.0, 15.0),
+                radius: 5.0,
+                start_deg: 0.0,
+                end_deg: 360.0,
+                clockwise: false,
+            },
+            width: 0.5,
+        };
+        let pieces = stroke(ring.segment, ring.width).unwrap();
+        let covered = |q: Point| pieces.iter().any(|c| contains(&flatten(c), q));
+        for (inside, x) in [(false, 4.74), (true, 4.76), (true, 5.24), (false, 5.26)] {
+            for deg in [0.0, 90.0, 180.0, 270.0] {
+                assert_eq!(
+                    covered(on_circle(p(25.0, 15.0), x, deg)),
+                    inside,
+                    "{x} {deg}"
+                );
+            }
+        }
+        assert_eq!(
+            stroke(
+                Segment::Line {
+                    from: p(1.0, 1.0),
+                    to: p(1.0, 1.0)
+                },
+                0.5
+            )
+            .unwrap(),
+            [circle(p(1.0, 1.0), 0.25)]
+        );
+    }
+
+    /// A rule with a relief for pads and a direct connection for vias, and a via with a 0.300
+    /// hole 0.600 from another net's 0.300 via, whose gap (0.254 from its hole) reaches to 0.196
+    /// from the first via's center. The plane joins the via all around, so the gap beside it
+    /// cannot cut it off, as it could cut the spokes of a relief. A pad of the same net keeps
+    /// its relief: air from 0.450 + 0.125 to 0.450 + 0.250.
+    #[test]
+    fn a_via_beside_a_gap_joins_directly_by_the_rule_for_vias() {
+        let data = rule(
+            0x31,
+            "|RULEKIND=PlaneClearance|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|CLEARANCE=10mil",
+        );
+        let connect = "|RULEKIND=PlaneConnect|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All\
+                       |PAD.PLANECONNECTSTYLE=Relief|PAD.RELIEFEXPANSION=4.9213mil\
+                       |PAD.RELIEFENTRIES=4|PAD.RELIEFCONDUCTORWIDTH=4.9213mil\
+                       |PAD.RELIEFAIRGAP=4.9213mil|VIA.PLANECONNECTSTYLE=Direct\
+                       |VIA.RELIEFEXPANSION=20mil|VIA.RELIEFENTRIES=4\
+                       |VIA.RELIEFCONDUCTORWIDTH=10mil|VIA.RELIEFAIRGAP=10mil";
+        let mut notes = Vec::new();
+        let rules = rules(Some(&[data, rule(0x32, connect)].concat()), &mut notes).unwrap();
+        assert!(notes.is_empty(), "{notes:?}");
+        let via = |x: f64, net: &str| Drill {
+            at: p(x, 15.0),
+            hole: Hole::Round { diameter: 0.3 },
+            net: Some(net.into()),
+            of: DrillOf::Via,
+        };
+        let pad = Drill {
+            at: p(30.0, 15.0),
+            hole: Hole::Round { diameter: 0.9 },
+            net: Some("GND".into()),
+            of: DrillOf::ComponentPad,
+        };
+        let (regions, _) = regions_of(
+            &split_record((0.0, 0.0, 50.0, 30.0), 0),
+            &[],
+            &[via(10.0, "GND"), via(10.6, "3V3"), pad],
+            &rules,
+        );
+        let plane = &regions[0];
+        for deg in [0.0, 45.0, 90.0, 180.0, 270.0] {
+            assert!(copper_at(plane, on_circle(p(10.0, 15.0), 0.151, deg)));
+        }
+        assert!(copper_at(plane, p(10.195, 15.0)));
+        assert!(!copper_at(plane, p(10.197, 15.0)));
+        for (copper, r) in [(true, 0.574), (false, 0.576), (false, 0.699), (true, 0.701)] {
+            assert_eq!(copper_at(plane, p(30.0 + r, 15.0)), copper, "{r}");
+        }
+        // Four pieces of air at the pad and the one gap round the other net's via.
+        assert_eq!(plane.1.len(), 5);
+    }
+
+    /// A pad with a 1.000 hole, whatever its shape on the outer layers, on a plane of another
+    /// net: the plane keeps 0.200 from the hole. The pad has no copper on the plane (see
+    /// `copper.rs`), so its corner, 1.061 from the center of a 1.500 square, is nothing the plane
+    /// has to keep away from.
+    #[test]
+    fn a_pad_of_another_net_is_cleared_from_its_hole() {
+        let data = rule(
+            0x31,
+            "|RULEKIND=PlaneClearance|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All\
+             |CLEARANCE=7.874016mil",
+        );
+        let rules = rules(Some(&data), &mut Vec::new()).unwrap();
+        let drill = Drill {
+            at: p(20.0, 15.0),
+            hole: Hole::Round { diameter: 1.0 },
+            net: Some("3V3".into()),
+            of: DrillOf::ComponentPad,
+        };
+        let data = split_record((0.0, 0.0, 50.0, 30.0), 0);
+        let (regions, _) = regions_of(&data, &[], &[drill], &rules);
+        let [hole] = regions[0].1.as_slice() else {
+            panic!("{regions:?}");
+        };
+        let (center, radius) = round(hole).unwrap();
+        assert!(close(center, p(20.0, 15.0)));
+        assert!((radius - 0.7).abs() < 0.001, "{radius}");
     }
 
     #[test]
@@ -1314,6 +1805,7 @@ mod tests {
         read_within(
             &data.repeat(count),
             &layers,
+            &[],
             drills,
             cutouts,
             &rules,
@@ -1338,18 +1830,19 @@ mod tests {
     /// A drill far outside a region costs one step, whatever the number of the region's edges.
     #[test]
     fn a_drill_outside_a_region_s_box_costs_one_step() {
+        // Six steps for two drills and three regions, nine to compare the regions.
         let drill = |x: f64| pad_drill(p(x, 15.0), Hole::Round { diameter: 0.9 }, None);
         let far = [drill(1_000.0), drill(-1_000.0)];
-        let planes = squares_within(3, &far, &[], (0, 6)).unwrap();
+        let planes = squares_within(3, &far, &[], (0, 15)).unwrap();
         assert_eq!(planes.copper.len(), 3);
-        assert!(squares_within(3, &far, &[], (0, 5)).is_err());
+        assert!(squares_within(3, &far, &[], (0, 14)).is_err());
         assert!(squares_within(1, &[drill(20.0)], &[], (100, 2)).is_err());
     }
 
     #[test]
     fn only_a_cutout_near_a_region_is_grown() {
         let far = [circle(p(1_000.0, 15.0), 1.0)];
-        let planes = squares_within(2, &[], &far, (0, 2)).unwrap();
+        let planes = squares_within(2, &[], &far, (0, 6)).unwrap();
         assert!(planes
             .copper
             .iter()

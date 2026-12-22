@@ -842,6 +842,39 @@ mod tests {
         assert_eq!((found[0].1.len(), found[1].1.len()), (1, 1));
     }
 
+    /// An inner split of a plane as the Altium reader cuts it out: four lines 0.5 wide along
+    /// (20, 10) to (30, 20), the inner outline 0.002 inside them, and a stroke 0.02 wide along
+    /// that outline. Together they are one hole, 10.5 square with its corners rounded by 0.25.
+    #[test]
+    fn a_split_with_the_lines_around_it_becomes_one_hole() {
+        let slot = |a: Point, b: Point, width: f64| {
+            board_model::Hole::Slot {
+                width,
+                length: gap(a, b) + width,
+                rotation_deg: (b.y - a.y).atan2(b.x - a.x).to_degrees(),
+            }
+            .outline(p((a.x + b.x) / 2.0, (a.y + b.y) / 2.0), 0.0)
+        };
+        let around = |c: &Contour, width: f64| -> Vec<Contour> {
+            c.segments
+                .iter()
+                .map(|s| match *s {
+                    Segment::Line { from, to } => slot(from, to, width),
+                    Segment::Arc { .. } => panic!("{s:?}"),
+                })
+                .collect()
+        };
+        let inner = square(20.252, 10.252, 29.748, 19.748);
+        let mut holes = around(&square(20.0, 10.0, 30.0, 20.0), 0.5);
+        holes.extend(around(&inner, 0.02));
+        holes.push(inner);
+        let found = separate(&square(0.0, 0.0, 50.0, 30.0), &holes).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].1.len(), 1);
+        let hole = 10.5 * 10.5 - (4.0 - PI) * 0.25 * 0.25;
+        assert!((area(&found[0]) - (1500.0 - hole)).abs() < 1e-6);
+    }
+
     #[test]
     fn contours_without_an_area_are_left_as_read() {
         let flat = square(2.0, 2.0, 2.0, 4.0);

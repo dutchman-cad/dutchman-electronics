@@ -410,9 +410,12 @@ impl InputFormat for Altium {
             let mut rule_notes = Vec::new();
             let rules =
                 planes::rules(rules6.as_deref(), &mut rule_notes).map_err(ReadError::Invalid)?;
+            let lines = copper::plane_lines(tracks6.as_deref(), arcs6.as_deref(), &layers)
+                .map_err(ReadError::Invalid)?;
             let planes = planes::read(
                 data,
                 &layers,
+                &lines,
                 &drills,
                 &shape.outline.cutouts,
                 &rules,
