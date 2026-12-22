@@ -623,8 +623,8 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
         [drill] => Some((drill, bore(layers.board, drill)?)),
         _ => return Err("A KiCad pad has one hole"),
     };
-    // Copper by footprint-local side. A layer without a side stands for all copper; it is not in
-    // the stack.
+    // Copper by footprint-local side. A copper layer without a side is on a side that is not
+    // known, so its copper is never written on the others.
     let on = |side: Side| {
         layers
             .copper(side)
@@ -639,7 +639,7 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Vec<Built<'a>>
         .filter(|s| parts(s).is_some())
         .collect();
     if on(Side::None).iter().flatten().any(|s| parts(s).is_some()) {
-        return Err("Copper on a layer that stands for all layers is not written");
+        return Err("A pad with copper on a layer whose side is not known is left out");
     }
     let Some((drill, bore)) = bore else {
         if copper.is_empty() {

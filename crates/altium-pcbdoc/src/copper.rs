@@ -374,6 +374,8 @@ pub(crate) struct CopperLayers {
     mechanical: bool,
     /// The keepout areas met so far, when the read keeps a design (see `mechanical`).
     pub(crate) keepouts: Vec<Keepout>,
+    /// The indexes in `layers` of the stack's copper that has no side and no position.
+    pub(crate) unplaced: Vec<usize>,
     pub(crate) original_layers: Vec<Layer>,
     /// Each plane layer's pull-back from the board edge (`PULLBACKDISTANCE` in the V9 stack), by
     /// layer byte, in mm.
@@ -527,6 +529,7 @@ impl CopperLayers {
             }
         }
         let mut layers = Vec::new();
+        let mut unplaced = Vec::new();
         let mut by_number = vec![None; usize::from(MAX_LAYER_NUMBER) + 1];
         for n in 0..=MAX_LAYER_NUMBER {
             let Some(name) = names.get(usize::from(n)).cloned().flatten() else {
@@ -539,7 +542,8 @@ impl CopperLayers {
             if let Some(slot) = by_number.get_mut(usize::from(n)) {
                 *slot = Some(layers.len());
             }
-            layers.push(Layer {
+            let index = layers.len();
+            let layer = Layer {
                 name: shown_name(n, &name),
                 kind: if INTERNAL_PLANES.contains(&n) {
                     LayerKind::Plane
@@ -557,7 +561,11 @@ impl CopperLayers {
                 purpose: None,
                 pair: None,
                 counts: None,
-            });
+            };
+            if n != MULTI_LAYER && layer.side.is_none() && layer.position.is_none() {
+                unplaced.push(index);
+            }
+            layers.push(layer);
         }
         let mut mech: Vec<Option<MechLayer>> = (0..=MAX_LAYER_NUMBER)
             .map(|n| {
@@ -601,6 +609,7 @@ impl CopperLayers {
             mapped: Default::default(),
             mechanical: false,
             keepouts: Vec::new(),
+            unplaced,
             original_layers: Vec::new(),
             pull_backs,
             mech,
@@ -2483,6 +2492,26 @@ mod tests {
         assert_eq!(l.copper_index(33), None);
         assert_eq!(l.name(33), "Top Overlay");
         assert_eq!(l.name(99), "layer 99");
+    }
+
+    /// The middle layer has no thickness we can read, so its place in the stack is not known. The
+    /// layer that stands for all copper is known by its number, whatever its name is.
+    #[test]
+    fn copper_without_a_place_is_not_all_copper() {
+        let l = CopperLayers::new(&board(
+            "|V9_STACK_LAYER0_NAME=Top Layer|V9_STACK_LAYER0_COPTHICK=1.4mil\
+             |V9_STACK_LAYER0_LAYERID=16777217\
+             |V9_STACK_LAYER1_NAME=Signal|V9_STACK_LAYER1_COPTHICK=unknown\
+             |V9_STACK_LAYER1_LAYERID=16777218\
+             |V9_STACK_LAYER2_NAME=Bottom Layer|V9_STACK_LAYER2_COPTHICK=1.4mil\
+             |V9_STACK_LAYER2_LAYERID=16842751|LAYER74NAME=Every Layer",
+        ));
+        assert_eq!(l.unplaced, [l.copper_index(2).unwrap()]);
+        assert_eq!(
+            l.layers[l.copper_index(MULTI_LAYER).unwrap()].position,
+            None
+        );
+        assert!(top_only().unplaced.is_empty());
     }
 
     /// The number decides, whatever the names say: here they cross, repeat, or are empty.

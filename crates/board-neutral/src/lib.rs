@@ -217,6 +217,17 @@ fn copper_stack(board: &b::Board) -> Vec<usize> {
     stack.into_iter().map(|(_, _, i)| i).collect()
 }
 
+/// Whether the board has a via, or a pad on all copper at once.
+fn goes_through(board: &b::Board) -> bool {
+    board.copper.iter().any(|item| match item {
+        b::CopperItem::Via { .. } => true,
+        b::CopperItem::Pad { layer, .. } | b::CopperItem::PolygonPad { layer, .. } => {
+            board.is_all_copper(*layer)
+        }
+        _ => false,
+    })
+}
+
 /// A drill through the pad's center. Its profile keeps the hole's own turn, in the pad's frame.
 fn drill(hole: b::Hole, id: String, plated: bool) -> n::Drill {
     let profile = match hole {
@@ -418,7 +429,7 @@ fn pad(
     for (j, contours) in inner {
         own_shapes.entry(*j).or_insert(contours);
     }
-    let all = source.side.is_none() && source.position.is_none();
+    let all = board.is_all_copper(layer);
     let mut ps = n::Padstack::default();
     let drawings = lookup.drawings.first.get(&i);
     let only_a_hole = lookup.drawings.only_a_hole(i);
@@ -793,6 +804,17 @@ fn build(
         out.layers.insert(format!("layer-{i}"), serde_json::from_value(json!({"name":l.name,"kind":kind,"side":side,"roles":drawings::roles(l),"paired_layer":drawings::partner(board, i).map(|p| format!("layer-{p}")),"mapping_origin":{"origin":"source"},"attributes":{}})).map_err(invalid)?);
         if let Some(message) = drawings::layer_losses(board, i, l) {
             dropped(&mut doc, &format!("/layers/{i}"), message);
+        }
+        if !stack.is_empty() && board.unplaced_copper.contains(&i) && goes_through(board) {
+            dropped(
+                &mut doc,
+                &format!("/layers/{i}"),
+                format!(
+                    "Where the copper layer {:?} lies in the stack is not known, so no pad or via \
+                     that goes through the board has copper on it.",
+                    l.name
+                ),
+            );
         }
     }
     let mut named = BTreeSet::new();

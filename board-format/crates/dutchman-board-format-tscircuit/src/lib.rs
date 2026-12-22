@@ -392,8 +392,16 @@ fn pads(
                 // The hole is there, but a hole has no number.
                 if !bare {
                     loss(notes, &path);
-                } else if p.number.is_some() {
+                    continue;
+                }
+                if p.number.is_some() {
                     loss(notes, &format!("{path}/number"));
+                }
+                // No face was written, so no note says yet that this copper is gone.
+                for (lid, drawn) in &p.padstack.layers {
+                    if copper.is_unsided(lid) && !areas::no_copper_left(drawn, &p.drills) {
+                        loss(notes, &format!("{path}/padstack/layers/{lid}"));
+                    }
                 }
                 continue;
             }

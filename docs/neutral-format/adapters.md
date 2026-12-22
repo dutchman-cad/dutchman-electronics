@@ -19,7 +19,7 @@ not see them. This is a limited milestone 2 envelope.
 | Name | Board name |
 | Outline and cutouts | Boundary region with normalized winding and exact lines and circular arcs |
 | Thickness | Nominal stackup thickness |
-| Layers | Stable index IDs, names, kinds, and sides; planes become copper. Inner copper of the stack has the side `internal`; the layer that stands for all copper has the side `none` |
+| Layers | Stable index IDs, names, kinds, and sides; planes become copper. Inner copper of the stack has the side `internal`; the layer that stands for all copper, and copper whose place in the stack is not known, have the side `none`. Pads on the first are written on each layer of the stack; copper on the second stays on its layer, with a note on the layer when pads or vias go through the board |
 | Layer position | The depth and thickness of its sheet in the stack |
 | Layer purpose | On a layer that is not part of the finished board: `courtyard` or `fabrication` as the kind of a courtyard or assembly layer with a side, and the role `assembly`, `dimensions`, or `adhesive`. Another purpose gets `target.feature_dropped` at the layer path |
 | Layer pair | `paired_layer`, when each of the two layers names the other; else `target.feature_dropped` at the layer path |

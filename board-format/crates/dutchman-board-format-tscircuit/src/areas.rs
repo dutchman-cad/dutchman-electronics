@@ -92,7 +92,7 @@ impl<'a> Copper<'a> {
         if !self.order.is_empty() {
             return self.order.len();
         }
-        // A layer without a side stands for all copper; it is not in the stack.
+        // A layer without a side is not known to be a layer of the stack.
         let layers = self.board.layers.values();
         layers
             .filter(|l| l.kind == LayerKind::Copper && l.side != Side::None)
@@ -149,13 +149,13 @@ impl<'a> Copper<'a> {
             .is_some_and(|l| l.kind == LayerKind::Copper)
     }
 
-    /// Whether a layer is copper, and not one that the stack does not have.
+    /// Whether a layer is copper with a known side, and not one that the stack does not have.
     pub(super) fn in_stack(&self, id: &str) -> bool {
-        self.is_copper(id) && !self.outside.contains_key(id)
+        self.is_copper(id) && !self.outside.contains_key(id) && !self.is_unsided(id)
     }
 
-    /// Whether a layer stands for all copper: a copper layer without a side.
-    fn is_all_copper(&self, id: &str) -> bool {
+    /// Whether a layer is copper whose side is not known. Its copper is written nowhere else.
+    pub(super) fn is_unsided(&self, id: &str) -> bool {
         self.is_copper(id)
             && self
                 .board
@@ -176,12 +176,6 @@ impl<'a> Copper<'a> {
         path: &str,
         notes: &mut Vec<Note>,
     ) {
-        let unnamed = || {
-            let mut copper = self.board.layers.iter().filter(|(id, _)| {
-                self.in_stack(id) && !self.is_all_copper(id) && !padstack.layers.contains_key(*id)
-            });
-            copper.any(|(id, _)| !self.by_id.contains_key(id.as_str()))
-        };
         for (id, drawn) in &padstack.layers {
             let LayerShape::Shape {
                 shape,
@@ -191,19 +185,15 @@ impl<'a> Copper<'a> {
             else {
                 continue;
             };
-            let listed = if self.is_all_copper(id) {
-                !unnamed()
-            } else {
-                self.is_copper(id)
-                    && self.name(id).is_some_and(|name| {
-                        let name = match name {
-                            "top" if bottom => "bottom",
-                            "bottom" if bottom => "top",
-                            name => name,
-                        };
-                        layers.contains(&name)
-                    })
-            };
+            let listed = self.is_copper(id)
+                && self.name(id).is_some_and(|name| {
+                    let name = match name {
+                        "top" if bottom => "bottom",
+                        "bottom" if bottom => "top",
+                        name => name,
+                    };
+                    layers.contains(&name)
+                });
             let turned = *rotation != 0.0 && !matches!(shape, Shape::Circle { .. });
             if !listed || shape != ring || *offset != Point::default() || turned {
                 loss(notes, &format!("{path}/padstack/layers/{id}"));
@@ -214,9 +204,6 @@ impl<'a> Copper<'a> {
     /// Notes that a through pad or via lists an outer layer its padstack does not mention.
     pub(super) fn assumed(&self, padstack: &Padstack, path: &str, notes: &mut Vec<Note>) {
         let stated = |id: &str| padstack.layers.contains_key(id);
-        if padstack.layers.keys().any(|id| self.is_all_copper(id)) {
-            return;
-        }
         let mut outer = self
             .names
             .iter()
@@ -256,10 +243,6 @@ impl<'a> Copper<'a> {
         joined: &[&str],
     ) -> Vec<&'static str> {
         let has = |shape: Option<&LayerShape>| matches!(shape, Some(LayerShape::Shape { .. }));
-        let all = padstack
-            .layers
-            .iter()
-            .any(|(id, shape)| has(Some(shape)) && self.is_all_copper(id));
         let mut outer = Vec::new();
         let mut inner = Vec::new();
         for (id, name) in &self.names {
@@ -271,7 +254,7 @@ impl<'a> Copper<'a> {
                     name => name,
                 }),
                 "top" | "bottom" => {}
-                name => inner.push((name, has(shape) || (all && shape.is_none()))),
+                name => inner.push((name, has(shape))),
             }
         }
         outer.sort_by_key(|name| *name == "bottom");

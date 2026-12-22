@@ -684,11 +684,10 @@ fn geometry(board: &Board, item: &CopperItem, layers: &[usize]) -> Result<Geomet
             return Err("a pad has invalid bottom dimensions");
         }
     }
-    let source = board
-        .layers
-        .get(layer)
-        .ok_or("a pad refers to a missing layer")?;
-    let all = source.side.is_none() && source.position.is_none();
+    if layer >= board.layers.len() {
+        return Err("a pad refers to a missing layer");
+    }
+    let all = board.is_all_copper(layer);
     let targets = if all { layers.to_vec() } else { vec![layer] };
     let mut result = Vec::new();
     for target in targets {

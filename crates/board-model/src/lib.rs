@@ -1169,6 +1169,18 @@ pub struct Keepout {
     pub parts: Option<bool>,
 }
 
+impl Board {
+    /// Whether the layer at this index stands for all copper at once (Altium's Multi-Layer,
+    /// KiCad's `*.Cu`): it has no side and no position, and the reader does not name it as a
+    /// layer it could not place.
+    pub fn is_all_copper(&self, layer: usize) -> bool {
+        self.layers
+            .get(layer)
+            .is_some_and(|l| l.side.is_none() && l.position.is_none())
+            && !self.unplaced_copper.contains(&layer)
+    }
+}
+
 /// A whole board, read from a file.
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1192,6 +1204,11 @@ pub struct Board {
     /// them. It is not written to JSON.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub keepouts: Vec<Keepout>,
+    /// The copper layers whose place in the stack the reader could not tell, as indexes into
+    /// `layers`. Such a layer has no side and no position, like the layer that stands for all
+    /// copper, but its copper is on that layer only. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub unplaced_copper: Vec<usize>,
     /// The assembly variants of the board's project, in the project's order; empty when the
     /// board was read without its project or the project has none.
     pub variants: Vec<Variant>,

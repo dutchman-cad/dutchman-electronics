@@ -282,9 +282,9 @@ fn rounded_outlines_and_split_circles_are_written() {
 }
 
 #[test]
-fn a_layer_that_stands_for_all_copper_is_not_counted() {
+fn a_copper_layer_without_a_side_is_not_counted() {
     let (elements, _) = changed(|board| {
-        board["layers"]["all"] = serde_json::json!({"kind":"copper","side":"none"});
+        board["layers"]["unsided"] = serde_json::json!({"kind":"copper","side":"none"});
     });
     assert_eq!(only(&elements, "pcb_board")["num_layers"], 2);
 }
