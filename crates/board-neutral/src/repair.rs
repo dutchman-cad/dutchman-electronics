@@ -31,6 +31,7 @@ enum Object {
     Graphic(String),
     Text(String),
     Rule(String),
+    Keepout(String),
     Variant(String),
     /// A pad of a footprint. Each component has a footprint of its own.
     Pad(String, String),
@@ -51,6 +52,7 @@ impl Object {
             "graphics" => Object::Graphic(id),
             "texts" => Object::Text(id),
             "rules" => Object::Rule(id),
+            "keepouts" => Object::Keepout(id),
             "variants" => Object::Variant(id),
             "components" => Object::Part(id),
             "footprints" => match (steps.next(), steps.next()) {
@@ -70,6 +72,7 @@ impl Object {
             Object::Graphic(id) => format!("{BOARD}/graphics/{id}"),
             Object::Text(id) => format!("{BOARD}/texts/{id}"),
             Object::Rule(id) => format!("{BOARD}/rules/{id}"),
+            Object::Keepout(id) => format!("{BOARD}/keepouts/{id}"),
             Object::Variant(id) => format!("{BOARD}/variants/{id}"),
             Object::Pad(footprint, id) => format!("{BOARD}/footprints/{footprint}/pads/{id}"),
             Object::Part(id) => format!("{BOARD}/components/{id}"),
@@ -86,6 +89,7 @@ impl Object {
             Object::Graphic(_) => ("drawing", ""),
             Object::Text(_) => ("text", ""),
             Object::Rule(_) => ("design rule", " Its source record stays in the document."),
+            Object::Keepout(_) => ("keepout", ""),
             Object::Variant(_) => ("assembly variant", ""),
             Object::Pad(..) => ("pad", ""),
             Object::Part(_) => ("part", " Its pads are left out with it."),
@@ -736,6 +740,7 @@ fn remove(board: &mut n::Board, object: &Object) {
         Object::Graphic(id) => drop(board.graphics.remove(id)),
         Object::Text(id) => drop(board.texts.remove(id)),
         Object::Rule(id) => drop(board.rules.remove(id)),
+        Object::Keepout(id) => drop(board.keepouts.remove(id)),
         Object::Variant(id) => drop(board.variants.remove(id)),
         Object::Pad(footprint, id) => {
             let component = component_of(footprint);

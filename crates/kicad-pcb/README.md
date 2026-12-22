@@ -44,7 +44,7 @@ were accepted without a limit.
 | copper | `segment`, `arc`, `via`, `pad` (circle, rect, oval, roundrect as a rounded rectangle; trapezoid, chamfered, and custom pads as polygon pads; drills, plating, copper layers), `filled_polygon` of zones, split into an outer contour and its holes |
 | silkscreen | `gr_*` and `fp_*` lines, arcs, circles, rectangles, polygons; `gr_text`, `fp_text`, and the reference and value `property` texts |
 
-Everything else is a note: keep-out zones, zones without a saved fill, unsupported dimension styles, text boxes,
+Rule areas are read as keepouts, except in a package read, which notes them. Everything else is a note: zones without a saved fill, unsupported dimension styles, text boxes,
 drawings on layers other than silkscreen, copper and `Edge.Cuts`, extra model references, model
 scales other than 1, and so on. Filled silkscreen shapes retain their fill. External 3D model
 files are named in an `Info` note, like Altium's external models.

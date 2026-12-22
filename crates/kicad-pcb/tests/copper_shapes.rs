@@ -246,14 +246,15 @@ fn a_footprints_zones_are_copper_in_board_coordinates() {
             );
         }
     }
-    // U2's keep-out rule area holds no copper and is named in a note; nothing else is lost.
+    // U2's keep-out rule area holds no copper and is read as a keepout; nothing is lost.
+    assert_eq!(o.board.keepouts.len(), 1);
     let other: Vec<&str> = o
         .notes
         .iter()
         .filter(|n| n.severity != Severity::Info)
         .map(|n| n.message.as_str())
         .collect();
-    assert_eq!(other, ["1 keep-out zone(s) (they hold no copper)"]);
+    assert!(other.is_empty(), "{other:?}");
 }
 
 #[test]

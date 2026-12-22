@@ -10,7 +10,7 @@
 //! the pad's x axis and its WIDTH along its y axis; a drill offset leaves the hole at the pad's
 //! position and moves the copper. Both are checked against KiCad on `k10-oval-drills`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use board_model::{
     Board, Contour, CopperItem, EmbeddedFont, EmbeddedModel, Graphic, Hole, HorizontalAnchor,
@@ -293,6 +293,7 @@ struct Reader {
     nets: HashMap<i64, String>,
     tally: Tally,
     copper: Vec<CopperItem>,
+    keepouts: Vec<board_model::Keepout>,
     graphics: Vec<Graphic>,
     texts: Vec<Text>,
     components: Vec<Placement>,
@@ -1753,10 +1754,119 @@ impl Reader {
         });
     }
 
+    /// A rule area: its outline, its layers, and its five settings, as the file says.
+    fn keepout(&mut self, zone: &Node, rules: &Node) {
+        let mut outlines = zone.children("polygon");
+        let (first, more) = (outlines.next(), outlines.next());
+        let contour = first
+            .filter(|_| more.is_none())
+            .and_then(|p| p.child("pts"))
+            .and_then(|p| pts_contour(&Frame::IDENTITY, p));
+        let Some(contour) = contour else {
+            self.tally.add(
+                Severity::Dropped,
+                "keep-out zone(s) without one readable outline left out",
+            );
+            return;
+        };
+        let names: Vec<&str> = ["layer", "layers"]
+            .iter()
+            .filter_map(|key| zone.child(key))
+            .flat_map(|l| l.args().iter().filter_map(Node::text))
+            .collect();
+        let mut layers = BTreeSet::new();
+        let mut other_layer = false;
+        for name in &names {
+            let copper = self
+                .layer_index(name)
+                .filter(|&i| self.layers.get(i).map(|l| l.kind) == Some(LayerKind::Copper));
+            other_layer |= copper.is_none();
+            layers.extend(copper);
+        }
+        if other_layer {
+            self.tally.add(
+                Severity::Dropped,
+                "keep-out zone layer(s) that are not copper layers of the board left out",
+            );
+        }
+        if layers.is_empty() && !names.is_empty() {
+            return;
+        }
+        let mut setting = |key: &str| {
+            let value = rules.child(key)?;
+            match value.str_at(0) {
+                Some("not_allowed") => Some(true),
+                Some("allowed") => Some(false),
+                _ => {
+                    self.tally.add(
+                        Severity::Warning,
+                        "keep-out zone setting(s) that are neither allowed nor not_allowed; read \
+                         as not stated",
+                    );
+                    None
+                }
+            }
+        };
+        let keepout = board_model::Keepout {
+            tracks: setting("tracks"),
+            vias: setting("vias"),
+            pads: setting("pads"),
+            pours: setting("copperpour"),
+            parts: setting("footprints"),
+            contour,
+            holes: Vec::new(),
+            layers: layers.into_iter().collect(),
+        };
+        let unread = zone.args().iter().filter_map(Node::head).any(|head| {
+            !matches!(
+                head,
+                "layer"
+                    | "layers"
+                    | "uuid"
+                    | "tstamp"
+                    | "hatch"
+                    | "connect_pads"
+                    | "min_thickness"
+                    | "filled_areas_thickness"
+                    | "keepout"
+                    | "placement"
+                    | "fill"
+                    | "polygon"
+                    | "priority"
+                    | "locked"
+                    | "net"
+                    | "net_name"
+            )
+        });
+        if unread {
+            self.tally.add(
+                Severity::Info,
+                "keep-out zone(s) with a name or another setting that is not kept",
+            );
+        }
+        // Our boards store `(enabled no)`; anything else may place parts, which we do not read.
+        let places = zone
+            .child("placement")
+            .and_then(|p| p.child("enabled"))
+            .is_some_and(|e| e.str_at(0) != Some("no"));
+        if places {
+            self.tally.add(
+                Severity::Dropped,
+                "keep-out zone placement setting(s) (only what is kept out is read)",
+            );
+        }
+        self.keepouts.push(keepout);
+    }
+
     fn zone(&mut self, n: &Node) {
-        if n.child("keepout").is_some() {
-            self.tally
-                .add(Severity::Dropped, "keep-out zone(s) (they hold no copper)");
+        if let Some(rules) = n.child("keepout") {
+            // A package shows a finished board, which has no rule areas.
+            if self.step {
+                self.tally
+                    .add(Severity::Dropped, "keep-out zone(s) (they hold no copper)");
+            } else {
+                self.keepout(n, rules);
+            }
             return;
         }
         let net = self.stated_net(n, true);
@@ -3172,6 +3282,7 @@ pub fn read(
         nets,
         tally,
         copper: Vec::new(),
+        keepouts: Vec::new(),
         graphics: Vec::new(),
         texts: Vec::new(),
         components: Vec::new(),
@@ -3403,6 +3514,7 @@ pub fn read(
             layers: r.layers,
             outline: joined.outline,
             copper: r.copper,
+            keepouts: r.keepouts,
             mask_openings: r.mask_openings,
             graphics: r.graphics,
             texts: r.texts,

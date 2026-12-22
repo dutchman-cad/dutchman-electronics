@@ -20,6 +20,7 @@ mod container;
 mod copper;
 mod flex;
 mod fonts;
+mod keepouts;
 mod layer_number;
 mod mask;
 mod models;
@@ -554,6 +555,7 @@ impl Altium {
                 graphics,
                 mask_openings,
                 texts,
+                keepouts: layers.keepouts,
                 components: components.placements,
                 free_models: components.free_models,
                 appearance,

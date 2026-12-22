@@ -1147,6 +1147,28 @@ pub enum PadPaste {
     Off,
 }
 
+/// An area where the designer keeps things out. It holds no copper, and nothing is made there.
+///
+/// Each of the five settings says whether that kind of thing is kept out: `Some(true)` kept out,
+/// `Some(false)` allowed, and `None` when the file does not say or the reader does not know.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Keepout {
+    /// The closed outline of the area.
+    pub contour: Contour,
+    /// Closed contours inside `contour` that are not part of the area.
+    pub holes: Vec<Contour>,
+    /// The layers the area is on, as indexes into [`Board::layers`]. Empty when the file does not
+    /// say which; it does not mean every layer.
+    pub layers: Vec<usize>,
+    pub tracks: Option<bool>,
+    pub vias: Option<bool>,
+    pub pads: Option<bool>,
+    /// Copper poured by a zone or a polygon pour.
+    pub pours: Option<bool>,
+    /// Components.
+    pub parts: Option<bool>,
+}
+
 /// A whole board, read from a file.
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1166,6 +1188,10 @@ pub struct Board {
     pub graphics: Vec<Graphic>,
     pub texts: Vec<Text>,
     pub components: Vec<Placement>,
+    /// The keepout areas. Only a read that keeps a design (not a package or a picture) gives
+    /// them. It is not written to JSON.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub keepouts: Vec<Keepout>,
     /// The assembly variants of the board's project, in the project's order; empty when the
     /// board was read without its project or the project has none.
     pub variants: Vec<Variant>,
