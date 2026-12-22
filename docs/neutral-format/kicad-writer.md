@@ -187,3 +187,60 @@ area of each fill and copper region within 0.001 mm (0.001 mm2 for areas). Tests
 round holes and rounded edges change that example and compare areas worked out by hand. The reader
 only counts keepouts, so we check the corners and layer of the rule area in the parsed
 file. Opening the output in KiCad remains to verify.
+
+## Text and graphics
+
+We write the board's own text and graphics, and those of each footprint occurrence.
+They go on the KiCad layer of the same kind and side: copper, silkscreen, fabrication,
+courtyard, solder mask, or paste. The layer table lists each layer that a written
+object names, with the number and user name that all our KiCad 10 boards give it.
+
+A mechanical layer becomes `User.1` to `User.4`, in the order of the layer IDs that hold
+a drawing. Our reader brings a user layer back as the same kind. An unclassified layer
+would come back as mechanical, so its drawings are omitted with a note, as are drawings on
+outline layers, on layers without a side, and on a fifth mechanical layer.
+
+| Neutral object | Written form | Board that shows it |
+|---|---|---|
+| Line, arc, and circle | `gr_line`, `gr_arc`, and `gr_circle` with `stroke` and `fill no` on a circle | `k10-silkscreen` and `k10-mask-shapes` |
+| Filled area | `gr_poly` or `gr_circle` with `fill yes`; stroke width 0 without a stroke | `k10-silk-filled` and `k10-mask-shapes` |
+| Footprint graphics | `fp_line`, `fp_arc`, `fp_circle`, and `fp_poly` | `k10-silk-filled` and `k10-mask-shapes` for the circle, the polygon, and the bottom side; the common syntax page for the line and the arc |
+| Text | `gr_text` with `at`, `layer`, `size`, and `thickness` | `k10-silkscreen` and `k10-text-upright` |
+| Footprint text | `fp_text user` | `k10-text-upright` and `k10-text-vars` |
+| Alignment and mirror | `justify` with `left`, `right`, `top`, `bottom`, and `mirror` | `k10-text-vars` and `text-justify` |
+| Bold, italic, and a locked board text | `bold yes`, `italic yes`, and `locked yes` | `k10-feature-sweep` |
+| Knockout | `knockout` after the layer name | `text-knockout`, whose form we measured in [text metrics](../kicad-text-metrics.md) |
+| Named font | `face` in `font` | `k10-all-features` |
+
+A path becomes one KiCad object for each curve, and an arc of more than 180 degrees
+becomes two exact arcs. An area that is not filled is its stroke alone. A filled area with holes is
+written as one ring with zero-width bridges, as for copper regions, and its stroke follows
+as separate lines, so that no ink lies along a bridge.
+
+Footprint drawings take the reflection that pads take, and a drawing on the top layer
+of a bottom footprint goes to the bottom layer. The stored angle of a footprint text
+includes the footprint's own angle. KiCad draws footprint text upright: it turns an angle above 90
+and up to 270 degrees by a half turn. We write such a text already turned, with the
+opposite alignment, so it covers the same place. It then reads the other way up,
+which a `target.intent_flattened` note at its `rotation` reports. Board text keeps its angle.
+
+A text that holds a KiCad variable, such as `${REVISION}`, is written as authored and stays
+a variable. Another expression is written as its known value, with a
+`target.intent_flattened` note.
+
+These stay outside the envelope, each with a note:
+
+- Ellipses, Béziers, and splines, fill rules, and drawings with an unknown stroke width.
+  An area that may or may not be filled is written as its stroke.
+- A filled area with holes and a curved contour, or with holes that touch or cross.
+- Dashed and dotted strokes, which are written solid.
+- Hidden text. `k10-feature-sweep` shows that KiCad saves no hidden flag for board text, and
+  our boards show one only on footprint fields.
+- Wrap width, line spacing other than KiCad's own 1.61 text heights, the name of a stroke font,
+  and the data of an embedded font. An unknown pen width is left out.
+- Names, attributes, owners, source references, and locks other than on board text.
+
+The tests read strings, positions, sizes, and stroke widths back within 0.001 mm, on both
+sides and at 0, 90, and 30 degrees. Our reader draws no fabrication, courtyard, paste, or user
+layer by itself, so that test maps those layers to silkscreen while reading. Whether KiCad
+draws every form as we do remains to verify; CI checks that it opens the converted boards.

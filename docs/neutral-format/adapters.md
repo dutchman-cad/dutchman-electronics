@@ -78,9 +78,11 @@ the boards' README.txt are also checked directly on the final read.
 | Filled copper regions | Filled shapes with their net, on outer copper and on inner copper of a two- or four-layer stack. Straight holes join the edge through zero-width bridges, with a `target.intent_flattened` note. A region with holes and an arc in any contour is not written | Kept with their net, exact holes, and exact arcs, on outer copper and on up to eight inner layers |
 
 Everything else in these rows is left out with a `target.feature_dropped` note at the
-object's path, such as `/boards/board/routes/copper-3`. That covers blind and
-buried vias in Circuit JSON, tracks and vias without a net in KiCad, square holes, polygon pads, and pads whose
-shape differs between layers. Graphics, mask openings, and texts also carry a note each.
+object's path, such as `/boards/board/routes/copper-3`. That covers blind and buried vias in
+Circuit JSON, tracks and vias without a net in KiCad, square holes, polygon pads, and pads whose
+shape differs between layers. In KiCad, graphics, mask openings, and texts are written on the
+layer of the same kind and side; one without such a layer gets a note. In Circuit JSON each
+carries a note.
 
 The Altium reader model has no pad numbers, and we do not make them up. A KiCad pad gets an
 empty name and keeps its net. A Circuit JSON pad gets no port, so its net is lost. Both

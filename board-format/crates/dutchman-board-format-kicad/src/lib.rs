@@ -3,6 +3,7 @@ use dutchman_board_core::{Budget, Note, Refusal, RefusalKind, Stage};
 use dutchman_board_model::{check, Curve, CurveUse, Document, Point};
 use serde_json::Value;
 
+mod annotations;
 mod copper_areas;
 
 /// A staged artifact and the additional encode losses.
@@ -18,9 +19,7 @@ const NOT_WRITTEN: &[&str] = &[
     "dimensions",
     "drills",
     "frames",
-    "graphics",
     "tables",
-    "texts",
 ];
 
 fn refuse(message: &str) -> Refusal {
@@ -407,10 +406,11 @@ fn vias(
 // Footprint definitions are instantiated once for each component occurrence.
 fn footprints(
     board: &dutchman_board_model::Board,
+    annotations: &mut annotations::Writer,
     output: &mut String,
     notes: &mut Vec<Note>,
     path: &str,
-) {
+) -> Result<(), Refusal> {
     use dutchman_board_model::{NetRef, Side};
     for (id, component) in &board.components {
         let field = format!("{path}/components/{id}");
@@ -491,8 +491,10 @@ fn footprints(
             }
             output.push_str(")\n");
         }
+        annotations.footprint(footprint, placement, output, notes, &field)?;
         output.push_str(")\n");
     }
+    Ok(())
 }
 
 fn pad_tokens(
@@ -650,7 +652,14 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         for (key, v) in fields {
             if !matches!(
                 key.as_str(),
-                "boundary" | "routes" | "vias" | "zones" | "copper_regions" | "keepouts"
+                "boundary"
+                    | "routes"
+                    | "vias"
+                    | "zones"
+                    | "copper_regions"
+                    | "keepouts"
+                    | "graphics"
+                    | "texts"
             ) && meaningful(v)
             {
                 let path = format!("/boards/{id}/{key}");
@@ -687,7 +696,14 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         &mut notes,
         &format!("/boards/{id}"),
     )?;
-    footprints(board, &mut output, &mut notes, &format!("/boards/{id}"));
+    let mut annotations = annotations::Writer::new(board, &copper, budget);
+    footprints(
+        board,
+        &mut annotations,
+        &mut output,
+        &mut notes,
+        &format!("/boards/{id}"),
+    )?;
     vias(
         board,
         &copper,
@@ -703,6 +719,8 @@ pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Enco
         &mut notes,
         &format!("/boards/{id}"),
     )?;
+    annotations.board(&mut output, &mut notes, &format!("/boards/{id}"))?;
+    annotations::list_layers(&mut output);
     for (i, region) in board.boundary.iter().enumerate() {
         let contours = std::iter::once(&region.outer).chain(region.holes.iter());
         let mut geometry = Vec::new();

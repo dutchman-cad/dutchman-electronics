@@ -522,7 +522,7 @@ const BRIDGED: &str =
 
 /// The point list of a ring. A line that follows an arc starts at the arc's end, so its own start
 /// is not written again.
-fn points(ring: &[Corner]) -> String {
+pub(super) fn points(ring: &[Corner]) -> String {
     let mut out = String::from("(pts");
     let mut after_arc = false;
     let ends = ring.iter().cycle().skip(1);
@@ -550,7 +550,7 @@ fn near(a: Point, b: Point, tolerance: f64) -> bool {
 // ----- plain copper -----
 
 /// A region without holes as an unfinished `gr_circle` or `gr_poly`: exact, or nothing.
-fn filled_graphic(region: &Region) -> Option<String> {
+pub(super) fn filled_graphic(region: &Region) -> Option<String> {
     if !region.holes.is_empty() || region.fill_rule.is_some() {
         return None;
     }
@@ -611,7 +611,7 @@ fn filled_graphic(region: &Region) -> Option<String> {
 
 /// How the arcs of a ring are written.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Arcs {
+pub(super) enum Arcs {
     /// As arcs, where our boards show an `arc` in the point list.
     Exact,
     /// As chords, where they show only corners.
@@ -619,14 +619,14 @@ enum Arcs {
 }
 
 /// A closed ring, and the largest distance of its chords from the arcs they replace.
-struct Ring {
-    corners: Vec<Corner>,
+pub(super) struct Ring {
+    pub(super) corners: Vec<Corner>,
     deviation: Option<f64>,
 }
 
 /// A corner of a ring and the edge that leaves it for the next corner: a line, or an arc.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Corner {
+pub(super) struct Corner {
     at: Point,
     bend: Option<Bend>,
 }
@@ -901,7 +901,11 @@ fn flatten(contour: &mut Vec<Corner>, meter: &mut WorkMeter) -> Result<Option<f6
 /// point to the nearest contour on its left, the form KiCad saves its own fills in. `None` when
 /// a contour has a curve other than a line or a circular arc, has a fill rule, or touches or
 /// crosses another contour.
-fn ring(region: &Region, arcs: Arcs, meter: &mut WorkMeter) -> Result<Option<Ring>, Refusal> {
+pub(super) fn ring(
+    region: &Region,
+    arcs: Arcs,
+    meter: &mut WorkMeter,
+) -> Result<Option<Ring>, Refusal> {
     if region.fill_rule.is_some() {
         return Ok(None);
     }

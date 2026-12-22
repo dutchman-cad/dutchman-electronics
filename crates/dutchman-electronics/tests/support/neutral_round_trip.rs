@@ -9,8 +9,8 @@
     clippy::unreachable
 )]
 use board_model::{
-    Board, Contour, CopperItem, Hole, InputFormat, Layer, LayerKind, PadShape, Placement, Point,
-    Segment, Side,
+    Board, Contour, CopperItem, Graphic, Hole, InputFormat, Layer, LayerKind, PadShape, Placement,
+    Point, Segment, Side,
 };
 use dutchman_board_core::Budget;
 use std::collections::BTreeSet;
@@ -866,20 +866,73 @@ impl Trip {
         assert!(self.is_lost(path), "{}: {path}", self.label);
     }
 
-    /// Graphics, mask openings, and texts are outside the compared geometry. Each must still
-    /// carry a note of its own.
+    /// Each drawing carries a note at its own path, or the KiCad file has it. Exact shapes are
+    /// compared in `neutral_kicad_annotations.rs`; here every drawing must be accounted for.
     fn check_drawings(&self) {
-        let graphics = (0..self.source.graphics.len()).map(|i| format!("graphic-{i}"));
-        let masks = (0..self.source.mask_openings.len()).map(|i| format!("mask-opening-{i}"));
-        for id in graphics.chain(masks) {
+        let graphics = self.source.graphics.iter().enumerate().map(|(i, g)| {
+            let layer = match g {
+                Graphic::Path { layer, .. }
+                | Graphic::Area { layer, .. }
+                | Graphic::Line { layer, .. }
+                | Graphic::Arc { layer, .. } => *layer,
+            };
+            (format!("graphic-{i}"), layer)
+        });
+        for (id, layer) in graphics {
             let path = format!("/boards/board/graphics/{id}");
-            assert!(self.is_lost(&path), "{}: {path}", self.label);
+            let back = |b: &Graphic| match b {
+                Graphic::Path { layer: l, .. }
+                | Graphic::Area { layer: l, .. }
+                | Graphic::Line { layer: l, .. }
+                | Graphic::Arc { layer: l, .. } => self.same_drawing_layer(layer, *l),
+            };
+            assert!(
+                self.is_lost(&path)
+                    || self.drawn_in_kicad(layer)
+                        && (!self.reads_back(layer) || self.back.graphics.iter().any(back)),
+                "{}: {path}",
+                self.label
+            );
         }
-        for i in 0..self.source.texts.len() {
+        for i in 0..self.source.mask_openings.len() {
+            let path = format!("/boards/board/graphics/mask-opening-{i}");
+            assert!(
+                self.is_lost(&path)
+                    || self.target == Target::Kicad && !self.back.mask_openings.is_empty(),
+                "{}: {path}",
+                self.label
+            );
+        }
+        for (i, text) in self.source.texts.iter().enumerate() {
             let path = format!("/boards/board/texts/text-{i}");
-            // A text that is written still loses its font.
-            let font = self.target == Target::Circuit && self.is_lost(&format!("{path}/font"));
-            assert!(font || self.is_lost(&path), "{}: {path}", self.label);
+            let written = match self.target {
+                // A text that is written still loses its font.
+                Target::Circuit => self.is_lost(&format!("{path}/font")),
+                Target::Kicad => {
+                    self.drawn_in_kicad(text.layer)
+                        && (!self.reads_back(text.layer)
+                            || self.back.texts.iter().any(|b| {
+                                self.same_drawing_layer(text.layer, b.layer)
+                                    && close(b.at, text.at)
+                                    && b.content == text.content
+                            }))
+                }
+            };
+            assert!(written || self.is_lost(&path), "{}: {path}", self.label);
         }
+    }
+
+    fn drawn_in_kicad(&self, layer: usize) -> bool {
+        self.target == Target::Kicad && self.source.layers.get(layer).is_some()
+    }
+
+    /// Our KiCad reader keeps silkscreen drawings; it only counts those on other layers.
+    fn reads_back(&self, layer: usize) -> bool {
+        self.source.layers[layer].kind == LayerKind::Silkscreen
+    }
+
+    fn same_drawing_layer(&self, source: usize, back: usize) -> bool {
+        let (a, b) = (&self.source.layers[source], &self.back.layers[back]);
+        a.kind == b.kind && a.side == b.side
     }
 }
