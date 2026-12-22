@@ -9,17 +9,44 @@
     clippy::panic,
     clippy::unreachable
 )]
-#![cfg(all(feature = "altium", feature = "kicad", feature = "tscircuit"))]
-use board_model::{Board, Contour, CopperItem, Graphic, Hole, PadShape, Point, Segment, Side};
+#![cfg(all(feature = "kicad", feature = "tscircuit"))]
+use board_model::{
+    Board, Contour, CopperItem, Graphic, Hole, InputFormat, PadShape, Point, Segment, Side,
+};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
 
 #[path = "support/neutral_round_trip.rs"]
 mod neutral_round_trip;
-use neutral_round_trip::{
-    area_and_edge, close, kicad_boards, kicad_named, near, same_angle, trip, Target, Trip,
-};
+use neutral_round_trip::{area_and_edge, close, files, near, same_angle, Target, Trip};
 
 const BOTH: [Target; 2] = [Target::Kicad, Target::Circuit];
+
+fn crates() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+/// Every committed KiCad 10 test board of our own, by path.
+fn kicad_boards() -> Vec<PathBuf> {
+    let mut boards = files(&crates(), ".kicad_pcb");
+    boards.retain(|p| p.file_name().unwrap().to_string_lossy().starts_with("k10-"));
+    assert!(!boards.is_empty());
+    boards
+}
+
+/// One of our KiCad boards, by its name without the extension.
+fn kicad_named(name: &str, target: Target) -> Trip {
+    let path = format!("kicad-pcb/tests/boards/{name}.kicad_pcb");
+    trip(&crates().join(path), target)
+}
+
+fn trip(path: &Path, target: Target) -> Trip {
+    let label = path.display().to_string();
+    let read = kicad_pcb::KiCad
+        .read(&std::fs::read(path).unwrap())
+        .unwrap_or_else(|e| panic!("{label}: read: {e}"));
+    neutral_round_trip::trip(&label, read, target)
+}
 
 /// A point of a README.txt, which counts from the board's top left corner with Y down.
 fn at(x: f64, y: f64) -> Point {

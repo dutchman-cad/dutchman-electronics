@@ -12,7 +12,7 @@ mod report;
 
 pub use budget::{Budget, BudgetExceeded, WorkMeter};
 pub use finding::{finding_info, Finding, FindingInfo, FINDING_CODES};
-pub use note::{Disposition, Note, NoteAggregator, Severity, Stage};
+pub use note::{Disposition, Note, NoteAggregator, NoteMeter, Severity, Stage};
 pub use refusal::{ExitCode, Refusal, RefusalKind};
 pub use registry::{CodeInfo, Registry, RegistryError, NOTE_CODES};
 pub use report::{Artifact, CommandReport, LossCounts, Status};

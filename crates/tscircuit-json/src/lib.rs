@@ -688,6 +688,26 @@ impl Reader {
         let copper_nets = nets::CopperNets::new(elements);
         let mut reused_vias = 0usize;
         let pin_names = nets::PinNames::new(elements);
+        // A pad's part, by the pad's own element: two pads may share a place, and a polygon pad
+        // gives none.
+        let owners: BTreeMap<_, _> = of("pcb_component")
+            .into_iter()
+            .filter_map(|e| {
+                Some((
+                    text(e, "pcb_component_id")?,
+                    text(e, "source_component_id").and_then(|id| names.get(id).copied())?,
+                ))
+            })
+            .collect();
+        let ports: BTreeMap<_, _> = of("pcb_port")
+            .into_iter()
+            .filter_map(|e| Some((text(e, "pcb_port_id")?, text(e, "pcb_component_id")?)))
+            .collect();
+        let owner_of = |e: &Value| {
+            text(e, "pcb_component_id")
+                .or_else(|| text(e, "pcb_port_id").and_then(|id| ports.get(id).copied()))
+                .and_then(|id| owners.get(id).copied())
+        };
         for e in elements {
             let Some(kind) = text(e, "type") else {
                 self.bad("element without a type");
@@ -924,11 +944,13 @@ impl Reader {
             if copper.len() > copper_start {
                 let name = copper_nets.resolve(e, &mut self.notes);
                 let pin = pin_names.of(e);
+                let part = owner_of(e);
                 for item in copper.iter_mut().skip(copper_start) {
-                    if let CopperItem::Pad { number, .. } | CopperItem::PolygonPad { number, .. } =
-                        item
+                    if let CopperItem::Pad { number, owner, .. }
+                    | CopperItem::PolygonPad { number, owner, .. } = item
                     {
                         number.clone_from(&pin);
+                        *owner = part.map(str::to_owned);
                     }
                     match item {
                         CopperItem::Track { net, .. }
@@ -942,41 +964,6 @@ impl Reader {
             }
         }
 
-        // Resolve ownership by the pad's source element, in logarithmic lookup time.
-        let owners: BTreeMap<_, _> = of("pcb_component")
-            .into_iter()
-            .filter_map(|e| {
-                Some((
-                    text(e, "pcb_component_id")?,
-                    text(e, "source_component_id").and_then(|id| names.get(id).copied())?,
-                ))
-            })
-            .collect();
-        let ports: BTreeMap<_, _> = of("pcb_port")
-            .into_iter()
-            .filter_map(|e| Some((text(e, "pcb_port_id")?, text(e, "pcb_component_id")?)))
-            .collect();
-        let pad_owners: BTreeMap<_, _> = elements
-            .iter()
-            .filter(|e| matches!(text(e, "type"), Some("pcb_smtpad" | "pcb_plated_hole")))
-            .filter_map(|e| {
-                let at = xy(e)?;
-                let owner = text(e, "pcb_component_id")
-                    .or_else(|| text(e, "pcb_port_id").and_then(|id| ports.get(id).copied()))
-                    .and_then(|id| owners.get(id))?;
-                Some(((at.x.to_bits(), at.y.to_bits()), *owner))
-            })
-            .collect();
-        for item in &mut copper {
-            match item {
-                CopperItem::Pad { at, owner, .. } | CopperItem::PolygonPad { at, owner, .. } => {
-                    *owner = pad_owners
-                        .get(&(at.x.to_bits(), at.y.to_bits()))
-                        .map(|s| s.to_string())
-                }
-                _ => {}
-            }
-        }
         let cad_by_name: BTreeMap<_, _> = of("cad_component")
             .into_iter()
             .filter_map(|e| {

@@ -9,15 +9,35 @@
     clippy::unreachable
 )]
 #![cfg(all(feature = "altium", feature = "kicad", feature = "tscircuit"))]
-use board_model::{Board, CopperItem, Hole, PadShape, Point, Segment, Side};
+use board_model::{Board, CopperItem, Hole, InputFormat, PadShape, Point, Segment, Side};
+use std::path::{Path, PathBuf};
 
 #[path = "support/neutral_round_trip.rs"]
 mod neutral_round_trip;
-use neutral_round_trip::{
-    area_and_edge, boards, close, named, near, same_angle, trip, Target, Trip,
-};
+use neutral_round_trip::{area_and_edge, close, files, near, same_angle, Target, Trip};
 
 const BOTH: [Target; 2] = [Target::Kicad, Target::Circuit];
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../altium-pcbdoc/tests/boards")
+}
+
+/// Every committed Altium test board, by path.
+fn boards() -> Vec<PathBuf> {
+    files(&root(), ".PcbDoc")
+}
+
+fn named(name: &str, target: Target) -> Trip {
+    trip(&root().join(name), target)
+}
+
+fn trip(path: &Path, target: Target) -> Trip {
+    let label = path.display().to_string();
+    let read = altium_pcbdoc::Altium
+        .read(&std::fs::read(path).unwrap())
+        .unwrap_or_else(|e| panic!("{label}: read: {e}"));
+    neutral_round_trip::trip(&label, read, target)
+}
 
 fn at(x: f64, y: f64) -> Point {
     Point { x, y }
@@ -618,5 +638,347 @@ fn free_pads_keep_names_that_are_not_numbers() {
             assert_eq!(pads[0].pad_number(), Some(name), "{target:?}");
             assert_eq!(pads[0].net(), Some("GND"), "{target:?}: {name}");
         }
+    }
+}
+
+/// The one pad of a board that was read back with this number, at this place.
+fn numbered_pad<'a>(trip: &'a Trip, name: &str, place: Point) -> &'a CopperItem {
+    let pads: Vec<_> = trip
+        .back
+        .copper
+        .iter()
+        .filter(|c| match c {
+            CopperItem::Pad { at, .. } | CopperItem::PolygonPad { at, .. } => {
+                close(*at, place) && c.pad_number() == Some(name)
+            }
+            _ => false,
+        })
+        .collect();
+    assert_eq!(pads.len(), 1, "{name} at {place:?}");
+    pads[0]
+}
+
+/// Whether two holes are the same, with the turn of the hole that was read on the board.
+fn same_bore(want: Option<Hole>, got: Option<Hole>, turn: f64) -> bool {
+    match (want, got) {
+        (None, None) => true,
+        (Some(Hole::Round { diameter: a }), Some(Hole::Round { diameter: b })) => near(a, b),
+        (
+            Some(Hole::Slot {
+                width,
+                length,
+                rotation_deg,
+            }),
+            Some(Hole::Slot {
+                width: w,
+                length: l,
+                rotation_deg: own,
+            }),
+        ) => near(width, w) && near(length, l) && same_angle(rotation_deg, own + turn, 180.0),
+        _ => false,
+    }
+}
+
+/// Every pad of every board comes back from KiCad, with its shape on each layer, except the two
+/// with a square hole. `Trip::check` compares each one that does.
+#[test]
+fn only_square_holes_keep_a_pad_from_kicad() {
+    let (mut left_out, mut drawn, mut layered) = (Vec::new(), 0, 0);
+    for path in boards() {
+        let trip = trip(&path, Target::Kicad);
+        for (i, item) in trip.source.copper.iter().enumerate() {
+            let place = match item {
+                CopperItem::Pad { at, bottom, .. } => {
+                    layered += usize::from(bottom.is_some());
+                    at
+                }
+                CopperItem::PolygonPad { at, .. } => {
+                    drawn += 1;
+                    at
+                }
+                _ => continue,
+            };
+            let reasons = trip.reasons(&trip.pad_path(i, item));
+            if reasons.is_empty() {
+                continue;
+            }
+            assert!(
+                reasons.len() == 1
+                    && reasons[0].contains("square")
+                    && reasons[0].contains("KiCad has only round holes and slots"),
+                "{}: {item:?}: {reasons:?}",
+                path.display()
+            );
+            let board = path.file_name().unwrap().to_str().unwrap().to_string();
+            left_out.push((board, *place));
+        }
+    }
+    // README.txt: SQH of all-features and pad 4 of pad-hole-shapes.
+    assert_eq!(left_out.len(), 2, "{left_out:?}");
+    for (board, place) in [
+        ("all-features.PcbDoc", at(39.6, 4.9)),
+        ("pad-hole-shapes.PcbDoc", at(34.0, 15.0)),
+    ] {
+        assert!(
+            left_out.iter().any(|(b, p)| b == board && close(*p, place)),
+            "{board}: {left_out:?}"
+        );
+    }
+    // The boards do have such pads: ten octagons, chamfered, and custom pads, and two whose back
+    // differs.
+    assert_eq!((drawn, layered), (10, 2));
+}
+
+/// A pad KiCad draws as a custom shape, with its numbers from README.txt.
+struct Drawn {
+    board: &'static str,
+    name: &'static str,
+    at: (f64, f64),
+    /// Smallest x and y, and largest x and y, of its corners.
+    corners: [f64; 4],
+    /// The rectangle less its cut corners, or the two rectangles of an L.
+    area: f64,
+    hole: Option<Hole>,
+}
+
+#[test]
+fn drawn_pads_keep_their_recorded_numbers_in_kicad() {
+    let pad = |board, name, at, corners, area| Drawn {
+        board,
+        name,
+        at,
+        corners,
+        area,
+        hole: None,
+    };
+    // An octagon cuts a quarter of the shorter side off each corner.
+    let header = |name, y: f64| Drawn {
+        hole: Some(Hole::Round { diameter: 1.0 }),
+        ..pad(
+            "all-features.PcbDoc",
+            name,
+            (3.5, y),
+            [2.65, y - 0.85, 4.35, y + 0.85],
+            1.7 * 1.7 - 2.0 * 0.425 * 0.425,
+        )
+    };
+    // Turned 30 degrees, the octagon of 1.8 reaches 0.9 cos 30 + 0.45 sin 30 from its center.
+    let reach = 0.9 * 0.75f64.sqrt() + 0.225;
+    for want in [
+        pad(
+            "pad-shapes.PcbDoc",
+            "4",
+            (40.0, 15.0),
+            [39.0, 14.5, 41.0, 15.5],
+            2.0 - 2.0 * 0.25 * 0.25,
+        ),
+        pad(
+            "pad-shapes.PcbDoc",
+            "5",
+            (40.0, 24.0),
+            [39.25, 23.25, 40.75, 24.75],
+            1.5 * 1.5 - 2.0 * 0.375 * 0.375,
+        ),
+        pad(
+            "pad-shapes-custom.PcbDoc",
+            "2",
+            (20.0, 15.0),
+            [19.0, 14.5, 21.0, 15.5],
+            2.0 - 0.25 * 0.25,
+        ),
+        pad(
+            "pad-shapes-custom.PcbDoc",
+            "3",
+            (30.5, 14.5),
+            [30.0, 14.0, 33.0, 17.0],
+            3.0 + 2.0,
+        ),
+        header("2", 16.27),
+        header("3", 13.73),
+        header("4", 11.19),
+        Drawn {
+            hole: Some(Hole::Slot {
+                width: 0.6,
+                length: 1.4,
+                rotation_deg: 45.0,
+            }),
+            ..pad(
+                "all-features.PcbDoc",
+                "OCT",
+                (28.3, 8.7),
+                [28.3 - reach, 8.7 - reach, 28.3 + reach, 8.7 + reach],
+                1.8 * 1.8 - 2.0 * 0.45 * 0.45,
+            )
+        },
+        pad(
+            "all-features.PcbDoc",
+            "CHF",
+            (28.1, 5.2),
+            [27.3, 4.7, 28.9, 5.7],
+            1.6 - 0.25 * 0.25,
+        ),
+        pad(
+            "all-features.PcbDoc",
+            "CUS",
+            (35.4, 4.4),
+            [35.0, 4.0, 36.6, 5.6],
+            1.6 * 0.8 + 0.8 * 0.8,
+        ),
+    ] {
+        let label = format!("{} {}", want.board, want.name);
+        let trip = named(want.board, Target::Kicad);
+        let CopperItem::PolygonPad {
+            layer,
+            inner,
+            shapes,
+            bottom,
+            hole,
+            plated,
+            ..
+        } = numbered_pad(&trip, want.name, at(want.at.0, want.at.1))
+        else {
+            panic!("{label}")
+        };
+        // The same copper on every layer of a pad with a hole, and on the top of any other.
+        let layer = &trip.back.layers[*layer];
+        assert!(inner.is_empty() && bottom.is_none(), "{label}");
+        let face = want.hole.is_none().then_some(Side::Top);
+        assert_eq!(layer.side, face, "{label}");
+        assert!(want.hole.is_none() || layer.position.is_none(), "{label}");
+        assert!(same_bore(want.hole, *hole, 0.0), "{label}: {hole:?}");
+        assert_eq!(*plated, want.hole.is_some(), "{label}");
+        // The round anchor lies inside the drawn copper; `Trip::check` tests that.
+        let outlines: Vec<_> = shapes
+            .iter()
+            .filter(|c| !matches!(c.segments.as_slice(), [Segment::Arc { .. }]))
+            .collect();
+        let [outline] = outlines.as_slice() else {
+            panic!("{label}: {shapes:?}")
+        };
+        let area = area_and_edge(outline).0;
+        assert!(near(area, want.area), "{label}: {area} not {}", want.area);
+        let mut box_of = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for s in &outline.segments {
+            let Segment::Line { from, to } = s else {
+                panic!("{label}: {s:?}")
+            };
+            for p in [from, to] {
+                box_of = [
+                    box_of[0].min(p.x),
+                    box_of[1].min(p.y),
+                    box_of[2].max(p.x),
+                    box_of[3].max(p.y),
+                ];
+            }
+        }
+        for (got, want) in box_of.into_iter().zip(want.corners) {
+            assert!(near(got, want), "{label}: {box_of:?}");
+        }
+    }
+}
+
+#[test]
+fn pads_with_a_back_of_their_own_keep_both_shapes_in_kicad() {
+    // Top diameter, bottom rectangle, and hole. The first board has no inner copper.
+    for (board, name, place, front, back, bore, inner_layers) in [
+        (
+            "pad-stack-tmb.PcbDoc",
+            "1",
+            at(25.0, 15.0),
+            2.0,
+            (2.4, 1.6),
+            0.8,
+            0,
+        ),
+        (
+            "all-features.PcbDoc",
+            "TMB",
+            at(12.0, 21.0),
+            1.4,
+            (2.0, 1.2),
+            0.6,
+            2,
+        ),
+    ] {
+        let trip = named(board, Target::Kicad);
+        let CopperItem::Pad {
+            layer,
+            inner,
+            shape: PadShape::Round,
+            size_x,
+            size_y,
+            bottom: Some((PadShape::Rectangle, x, y)),
+            rotation_deg,
+            hole,
+            plated: true,
+            ..
+        } = numbered_pad(&trip, name, place)
+        else {
+            panic!("{board}")
+        };
+        let layer = &trip.back.layers[*layer];
+        assert!(layer.side.is_none() && layer.position.is_none(), "{board}");
+        assert!(near(*size_x, front) && near(*size_y, front), "{board}");
+        assert!(near(*x, back.0) && near(*y, back.1), "{board}");
+        assert!(same_angle(*rotation_deg, 0.0, 180.0), "{board}");
+        assert!(
+            same_bore(Some(Hole::Round { diameter: bore }), *hole, 0.0),
+            "{board}: {hole:?}"
+        );
+        // Our Altium reader gives the inner layers the top shape, and its note says so.
+        assert_eq!(inner.len(), inner_layers, "{board}");
+        for (_, contours) in inner {
+            let [contour] = contours.as_slice() else {
+                panic!("{board}: {contours:?}")
+            };
+            let area = std::f64::consts::PI * front * front / 4.0;
+            assert!(near(area_and_edge(contour).0, area), "{board}");
+        }
+        assert!(
+            trip.notes.iter().any(|n| n
+                .message
+                .contains("have a middle size or shape of their own")),
+            "{board}"
+        );
+    }
+}
+
+#[test]
+fn turned_slots_keep_their_recorded_numbers_in_kicad() {
+    // Pad 3 of pad-hole-shapes has its slot turned 45 degrees. RND of all-features is turned 30
+    // degrees, and its slot 15 more.
+    for (board, name, place, size, width, length) in [
+        ("pad-hole-shapes.PcbDoc", "3", at(25.0, 15.0), 3.0, 0.8, 2.2),
+        ("all-features.PcbDoc", "RND", at(34.1, 6.7), 1.8, 0.6, 1.4),
+    ] {
+        let trip = named(board, Target::Kicad);
+        let CopperItem::Pad {
+            shape: PadShape::Round,
+            size_x,
+            size_y,
+            bottom: None,
+            rotation_deg,
+            hole,
+            plated: true,
+            ..
+        } = numbered_pad(&trip, name, place)
+        else {
+            panic!("{board}")
+        };
+        assert!(near(*size_x, size) && near(*size_y, size), "{board}");
+        let slot = Hole::Slot {
+            width,
+            length,
+            rotation_deg: 45.0,
+        };
+        assert!(
+            same_bore(Some(slot), *hole, *rotation_deg),
+            "{board}: {hole:?}"
+        );
     }
 }

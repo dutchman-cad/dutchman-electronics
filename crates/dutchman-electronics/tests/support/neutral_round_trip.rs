@@ -1,6 +1,6 @@
-//! Compares an Altium or KiCad board with the same board after the neutral document, a writer,
-//! and that writer's reader. Every source object must come back within 0.001 mm, or a loss note
-//! must name it; an object inside the writer's documented envelope must come back.
+//! Compares a board as its reader gives it with the same board after the neutral document, a
+//! writer, and that writer's reader. Every source object must come back within 0.001 mm, or a loss
+//! note must name it; an object inside the writer's documented envelope must come back.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -10,9 +10,9 @@
 )]
 use board_model::{
     Board, Contour, CopperItem, Graphic, Hole, InputFormat, Layer, LayerKind, PadShape, Placement,
-    Point, ReadError, ReadOutcome, Segment, Side,
+    Point, ReadOutcome, Segment, Side,
 };
-use dutchman_board_core::Budget;
+use dutchman_board_core::{Budget, Note};
 use dutchman_board_model as n;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -28,7 +28,7 @@ pub enum Target {
 
 /// One board before and after its trip through one target format.
 pub struct Trip {
-    label: String,
+    pub label: String,
     target: Target,
     pub source: Board,
     pub back: Board,
@@ -39,70 +39,30 @@ pub struct Trip {
     approximated: BTreeSet<String>,
     /// Paths of values the writer had to generate.
     generated: BTreeSet<String>,
+    /// Every note of the reader, the adapter, and the writer.
+    pub notes: Vec<Note>,
     /// The copper regions of the neutral document, by object ID.
     regions: BTreeMap<String, Vec<(Contour, Vec<Contour>)>>,
 }
 
-/// Every committed Altium test board, by path.
-#[allow(dead_code)]
-pub fn boards() -> Vec<PathBuf> {
-    find(&altium_root(), &|name| {
-        name.to_ascii_lowercase().ends_with(".pcbdoc")
-    })
-}
-
-/// Every committed KiCad 10 test board of our own, by path.
-#[allow(dead_code)]
-pub fn kicad_boards() -> Vec<PathBuf> {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    find(&crates, &|name| {
-        name.starts_with("k10-") && name.ends_with(".kicad_pcb")
-    })
-}
-
-/// The files below a folder whose name fits, sorted. At least one must.
-fn find(dir: &Path, fits: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
-    fn visit(dir: &Path, fits: &dyn Fn(&str) -> bool, found: &mut Vec<PathBuf>) {
-        for entry in std::fs::read_dir(dir).unwrap() {
+/// Every file under a folder whose name ends in `ending`, in any case, by path.
+pub fn files(root: &Path, ending: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
             let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_lowercase();
             if path.is_dir() {
-                visit(&path, fits, found);
-            } else if path.file_name().and_then(|n| n.to_str()).is_some_and(fits) {
+                folders.push(path);
+            } else if name.ends_with(&ending.to_lowercase()) {
                 found.push(path);
             }
         }
     }
-    let mut found = Vec::new();
-    visit(dir, fits, &mut found);
     found.sort();
-    assert!(!found.is_empty());
+    assert!(!found.is_empty(), "{}: no {ending}", root.display());
     found
-}
-
-fn altium_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../altium-pcbdoc/tests/boards")
-}
-
-#[allow(dead_code)]
-pub fn named(name: &str, target: Target) -> Trip {
-    trip(&altium_root().join(name), target)
-}
-
-/// One of our KiCad boards, by its name without the extension.
-#[allow(dead_code)]
-pub fn kicad_named(name: &str, target: Target) -> Trip {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../kicad-pcb/tests/boards");
-    trip(&root.join(format!("{name}.kicad_pcb")), target)
-}
-
-/// Reads a board with the reader of its format.
-fn read(path: &Path) -> Result<ReadOutcome, ReadError> {
-    let bytes = std::fs::read(path).unwrap();
-    if path.extension().is_some_and(|e| e == "kicad_pcb") {
-        kicad_pcb::KiCad.read(&bytes)
-    } else {
-        altium_pcbdoc::Altium.read(&bytes)
-    }
 }
 
 /// A neutral contour of lines and circular arcs as the reader model has it.
@@ -146,10 +106,9 @@ fn drawn(path: &n::Path) -> Contour {
     }
 }
 
-/// Reads, converts, writes, and reads back one board. No step may fail.
-pub fn trip(path: &Path, target: Target) -> Trip {
-    let label = format!("{} to {target:?}", path.display());
-    let read = read(path).unwrap_or_else(|e| panic!("{label}: read: {e}"));
+/// Converts, writes, and reads back one board that was read. No step may fail.
+pub fn trip(name: &str, read: ReadOutcome, target: Target) -> Trip {
+    let label = format!("{name} to {target:?}");
     let doc = board_neutral::convert(&read.board, &read.notes)
         .unwrap_or_else(|e| panic!("{label}: convert: {e}"));
     let budget = Budget::default();
@@ -197,6 +156,7 @@ pub fn trip(path: &Path, target: Target) -> Trip {
         lost: paths("target.feature_dropped"),
         approximated: paths("geometry.approximated"),
         generated: paths("source.recovery_applied"),
+        notes,
         regions: doc.boards["board"]
             .copper_regions
             .iter()
@@ -325,7 +285,7 @@ fn within(p: Point, c: &Contour) -> bool {
     crossings % 2 == 1 || c.segments.iter().any(|s| to_segment(p, s) <= 0.02)
 }
 
-fn to_segment(p: Point, s: &Segment) -> f64 {
+pub fn to_segment(p: Point, s: &Segment) -> f64 {
     match s {
         Segment::Line { from, to } => {
             let (dx, dy) = (to.x - from.x, to.y - from.y);
@@ -589,6 +549,18 @@ fn drawn_as(wanted: &[Contour], drawn: &[Contour]) -> bool {
 impl Trip {
     pub fn is_lost(&self, path: &str) -> bool {
         self.lost.contains(path)
+    }
+
+    /// The messages of the loss notes at exactly this path.
+    // Only the Altium test asks for them.
+    #[allow(dead_code)]
+    pub fn reasons(&self, path: &str) -> Vec<&str> {
+        self.notes
+            .iter()
+            .filter(|n| n.code == "target.feature_dropped")
+            .filter(|n| n.field_paths.iter().any(|p| p == path))
+            .map(|n| n.message.as_str())
+            .collect()
     }
 
     /// Fails unless the object came back, or its own path carries a loss note and the writer's
@@ -1000,7 +972,49 @@ impl Trip {
         self.settle(found, in_envelope, &path, item);
     }
 
-    fn pad_path(&self, i: usize, item: &CopperItem) -> String {
+    /// Whether KiCad has a hole of this shape. KiCad 10.0.9, run as a program, knows only round
+    /// and oblong drills, so a square hole is the one pad of our boards that it cannot hold.
+    fn kicad_drills(hole: Option<Hole>) -> bool {
+        !matches!(hole, Some(Hole::Square { .. }))
+    }
+
+    /// A pad on all copper comes back on the layer that stands for all copper, and any other pad
+    /// on its own layer.
+    fn on_pad_layer(&self, layer: usize, back: usize) -> bool {
+        let on: &Layer = &self.source.layers[layer];
+        if on.side.is_none() && on.position.is_none() {
+            let back = &self.back.layers[back];
+            back.side.is_none() && back.position.is_none()
+        } else {
+            self.on_layer(layer, back)
+        }
+    }
+
+    /// Only a pad without a number carries a note for it. KiCad gets an empty one. Circuit JSON
+    /// needs a named port to hold a net, so a pad on a net gets a generated name.
+    fn check_number(&self, i: usize, item: &CopperItem) {
+        let own = format!("{}/number", self.pad_path(i, item));
+        let number = item.pad_number();
+        assert_eq!(
+            self.is_lost(&format!("/copper/{i}/number")),
+            number.is_none(),
+            "{}: {own}",
+            self.label
+        );
+        assert!(
+            number.is_none() || !self.is_lost(&own),
+            "{}: {own}",
+            self.label
+        );
+        assert_eq!(
+            self.generated.contains(&own),
+            self.target == Target::Circuit && number.is_none() && item.net().is_some(),
+            "{}: {own}",
+            self.label
+        );
+    }
+
+    pub fn pad_path(&self, i: usize, item: &CopperItem) -> String {
         let owner = match self.owner(item) {
             Some(j) => format!("component-{j}"),
             None => format!("loose-component-{i}"),
@@ -1016,15 +1030,9 @@ impl Trip {
         }
     }
 
-    /// Whether a surface pad lies on the side its component is on.
-    fn on_own_side(&self, item: &CopperItem, side: Option<Side>) -> bool {
-        match self.owner(item) {
-            Some(j) => side == Some(self.source.components[j].side),
-            None => side.is_some(),
-        }
-    }
-
-    /// A drawn pad: KiCad holds it as a custom pad when each layer has the same contours.
+    /// A drawn pad: KiCad holds it as a custom pad with the same contours on each layer, and
+    /// Circuit JSON as a polygon when it is one contour of straight edges. No test board draws
+    /// the back or an inner layer differently.
     fn polygon_pad(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
         let CopperItem::PolygonPad {
             number,
@@ -1041,19 +1049,19 @@ impl Trip {
         else {
             return;
         };
-        let on: &Layer = &self.source.layers[*layer];
-        let all = on.side.is_none() && on.position.is_none();
         let owner = self.owner_name(i, item);
-        let found = self.target == Target::Kicad
+        let circuit = self.target == Target::Circuit;
+        let found = inner.is_empty()
+            && bottom.is_none()
             && take(left, |b| {
                 matches!(b, CopperItem::PolygonPad {
-                    number: name, net: n, inner: more, layer: l, at: p, shapes: s, bottom: other, hole: h,
-                    plated: metal, owner: o, ..
-                } if n == net
-                    && name == number
+                    number: name, net: n, inner: more, layer: l, at: p, shapes: s, bottom: other,
+                    hole: h, plated: metal, owner: o, ..
+                } if (name == number || (circuit && number.is_none() && net.is_some()))
+                    && n == net
                     && more.is_empty()
                     && other.is_none()
-                    && self.back.layers[*l].side == on.side
+                    && self.on_pad_layer(*layer, *l)
                     // Without a hole, the pad position is only where the anchor fits.
                     && (hole.is_none() || close(*p, *at))
                     && same_hole(*hole, 0.0, *h, 0.0)
@@ -1061,15 +1069,21 @@ impl Trip {
                     && o.as_deref() == Some(owner.as_str())
                     && drawn_as(shapes, s))
             });
-        let in_envelope = self.target == Target::Kicad
-            && inner.is_empty()
-            && bottom.is_none()
-            && match hole {
-                None => !all && self.on_own_side(item, on.side),
-                Some(Hole::Square { .. }) => false,
-                Some(_) => all,
-            };
+        let on: &Layer = &self.source.layers[*layer];
+        let all = on.side.is_none() && on.position.is_none();
+        let straight = matches!(shapes.as_slice(), [only]
+            if only.segments.iter().all(|s| matches!(s, Segment::Line { .. })));
+        let in_envelope = match (self.target, hole) {
+            _ if !inner.is_empty() || bottom.is_some() => false,
+            (Target::Kicad, _) => Self::kicad_drills(*hole),
+            (Target::Circuit, None) => straight && on.side.is_some(),
+            (Target::Circuit, Some(Hole::Round { .. })) => straight && all && *plated,
+            (Target::Circuit, Some(_)) => false,
+        };
         self.settle(found, in_envelope, &self.pad_path(i, item), item);
+        if found {
+            self.check_number(i, item);
+        }
     }
 
     fn pad(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) {
@@ -1128,27 +1142,6 @@ impl Trip {
                 })
         };
         let owner = self.owner_name(i, item);
-        // The Circuit JSON reader looks an owner up by position, so pads that share one are
-        // compared without it.
-        let shares_place = self
-            .source
-            .copper
-            .iter()
-            .filter(|c| match c {
-                CopperItem::Pad { at: p, .. } | CopperItem::PolygonPad { at: p, .. } => {
-                    close(*p, *at)
-                }
-                _ => false,
-            })
-            .count()
-            > 1;
-        let same_layer = |back: usize| {
-            if all {
-                self.back.layers[back].side.is_none()
-            } else {
-                self.on_layer(*layer, back)
-            }
-        };
         let expected = outline_of(*shape, *size_x, *size_y);
         let found = uniform
             && take(left, |b| {
@@ -1173,7 +1166,7 @@ impl Trip {
                         && name == number
                         && n == net
                         && more.is_empty()
-                        && same_layer(*l)
+                        && self.on_pad_layer(*layer, *l)
                         && close(*p, *at)
                         && drawn_as(std::slice::from_ref(&front), shapes)
                         && same_hole(*hole, *rotation_deg, *h, 0.0)
@@ -1211,7 +1204,7 @@ impl Trip {
                         }
                         _ => false,
                     }
-                    && same_layer(*l)
+                    && self.on_pad_layer(*layer, *l)
                     && close(*p, *at)
                     && got.0 == expected.0
                     && near(got.1, expected.1)
@@ -1220,51 +1213,28 @@ impl Trip {
                     && (got.0 == "round" || same_angle(*r, *rotation_deg, 180.0))
                     && same_hole(*hole, *rotation_deg, *h, *r)
                     && metal == plated
-                    && ((circuit && shares_place) || o.as_deref() == Some(owner.as_str()))
+                    && o.as_deref() == Some(owner.as_str())
                     && inside(more)
             });
         let path = self.pad_path(i, item);
         let quarter = |turn: f64| turn.rem_euclid(90.0) == 0.0;
         let round = *shape == PadShape::Round && size_x == size_y;
         let oval = matches!(shape, PadShape::Round | PadShape::Oval) && !round;
-        let in_envelope = uniform
-            && match (self.target, all, hole) {
-                (Target::Kicad, false, None) => self.on_own_side(item, on.side),
-                (Target::Kicad, true, Some(Hole::Round { .. })) => true,
-                (Target::Kicad, true, Some(Hole::Slot { rotation_deg, .. })) => {
-                    behind.is_none() || quarter(*rotation_deg)
-                }
-                (Target::Circuit, false, None) => on.side.is_some() && !oval,
-                (Target::Circuit, true, Some(Hole::Round { .. })) => {
-                    *plated && (round || *shape == PadShape::Rectangle)
-                }
-                (Target::Circuit, true, Some(Hole::Slot { rotation_deg, .. })) => {
-                    *plated && oval && *rotation_deg == 0.0
-                }
-                _ => false,
-            };
+        let in_envelope = match (self.target, all, hole) {
+            _ if !uniform => false,
+            (Target::Kicad, ..) => Self::kicad_drills(*hole),
+            (Target::Circuit, false, None) => on.side.is_some(),
+            (Target::Circuit, true, Some(Hole::Round { .. })) => {
+                *plated && (round || *shape == PadShape::Rectangle)
+            }
+            (Target::Circuit, true, Some(Hole::Slot { rotation_deg, .. })) => {
+                *plated && (*shape == PadShape::Rectangle || oval && quarter(*rotation_deg))
+            }
+            _ => false,
+        };
         self.settle(found, in_envelope, &path, item);
         if found {
-            // Only a pad without a number carries a note for it. KiCad gets an empty one. Circuit
-            // JSON needs a named port to hold a net, so a pad on a net gets a generated name.
-            assert_eq!(
-                self.is_lost(&format!("/copper/{i}/number")),
-                number.is_none(),
-                "{}: {path}/number",
-                self.label
-            );
-            let own = format!("{path}/number");
-            assert!(
-                number.is_none() || !self.is_lost(&own),
-                "{}: {own}",
-                self.label
-            );
-            assert_eq!(
-                self.generated.contains(&own),
-                self.target == Target::Circuit && number.is_none() && net.is_some(),
-                "{}: {own}",
-                self.label
-            );
+            self.check_number(i, item);
         }
     }
 

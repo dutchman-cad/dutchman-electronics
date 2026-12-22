@@ -1,0 +1,21 @@
+Original test board made for Dutchman Electronics. Released under CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+k10-buried-via: one via of each kind on six copper layers: through, blind, buried, and micro
+
+KiCad version: 10.0.9 (file version 20260206), made with KiCad's own Python scripting by
+fixtures/kicad/build_k10_buried_via.py, which holds the same numbers.
+All coordinates are page coordinates in millimeters, Y down. The model has Y up, so model y = -Y.
+
+Board: 40 x 30 mm, outline from (100, 100) to (140, 130), line width 0.1 mm. Thickness 1.6 mm.
+Copper layers, top to bottom: F.Cu, In1.Cu, In2.Cu, In3.Cu, In4.Cu, and B.Cu.
+No stackup section, tracks, zones, pads, footprints, or texts.
+
+Vias:
+  Kind     Word in the file  Position    Diameter  Drill  Layers            Net
+  through  none              (108, 106)  1.0       0.5    F.Cu to B.Cu      THROUGH
+  blind    blind             (116, 111)  0.8       0.4    F.Cu to In2.Cu    BLIND
+  buried   buried            (124, 117)  0.7       0.35   In1.Cu to In4.Cu  BURIED
+  micro    micro             (132, 123)  0.45      0.15   In4.Cu to B.Cu    MICRO
+
+No via has a tenting, filling, capping, plugging, or covering setting of its own. The board's
+default covers (tents) both sides.

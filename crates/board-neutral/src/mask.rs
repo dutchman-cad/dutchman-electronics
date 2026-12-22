@@ -4,9 +4,9 @@
 //! The neutral padstack keeps them by mask layer, so a side with a setting and without such a
 //! layer gets one. A value of the pad or via itself wins over the board's expansion, whose copy
 //! says that it comes from a board rule.
-use crate::dropped;
+use crate::{dropped, invalid};
 use board_model as b;
-use dutchman_board_core::{Note, Stage};
+use dutchman_board_core::{Note, Refusal, Stage};
 use dutchman_board_model as n;
 use serde_json::json;
 
@@ -47,7 +47,7 @@ pub(crate) struct Masks {
 
 impl Masks {
     /// Finds the mask layer of each side, and adds the missing ones that a setting needs.
-    pub(crate) fn new(board: &b::Board, out: &mut n::Board) -> Result<Masks, b::ReadError> {
+    pub(crate) fn new(board: &b::Board, out: &mut n::Board) -> Result<Masks, Refusal> {
         let mut masks = Masks {
             layers: [None, None],
             expansion: board.solder_mask_expansion,
@@ -76,8 +76,7 @@ impl Masks {
                     "kind": "solder_mask",
                     "side": if side == b::Side::Top { "top" } else { "bottom" },
                 });
-                let layer = serde_json::from_value(layer)
-                    .map_err(|e| b::ReadError::Invalid(e.to_string()))?;
+                let layer = serde_json::from_value(layer).map_err(invalid)?;
                 out.layers.insert(name.clone(), layer);
                 *id = Some(name);
             }

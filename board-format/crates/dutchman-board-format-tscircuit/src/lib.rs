@@ -3,11 +3,14 @@ use dutchman_board_core::{Budget, Note, Refusal, RefusalKind, Stage};
 use dutchman_board_format_neutral::{canonical_bytes, sha256_hex};
 use dutchman_board_model::*;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 mod areas;
 mod fit;
+mod growth;
 mod ports;
 mod spans;
+use growth::{Growth, POINT_BYTES, WIRE_BYTES};
 
 /// Completed artifact and inherited and additional loss accounting.
 #[derive(Debug)]
@@ -71,7 +74,10 @@ fn full_circle(path: &[CurveUse]) -> Option<(Point, f64)> {
     let Curve::Arc { center, radius, .. } = first.curve else {
         return None;
     };
+    // Arcs of a drawing may lie apart, so together they are a circle only when each goes on where
+    // the one before it ends.
     let mut turn = 0.0;
+    let mut last: Option<Point> = None;
     for s in path {
         let Curve::Arc {
             center: c,
@@ -86,6 +92,11 @@ fn full_circle(path: &[CurveUse]) -> Option<(Point, f64)> {
             return None;
         }
         let (a, b) = s.effective_interval()?;
+        let (from, to) = s.endpoints()?;
+        if last.is_some_and(|p| p.distance(from) > SAME_POINT) {
+            return None;
+        }
+        last = Some(to);
         turn += sweep * (b - a) * if s.reversed { -1.0 } else { 1.0 };
     }
     ((turn.abs() - 360.0).abs() <= SAME_POINT).then_some((center, radius))
@@ -121,8 +132,7 @@ fn arc_points(
     note.method = Some("Uniform angular chords".into());
     note.error_bound = Some(0.0001);
     notes.push(note);
-    work.spend(count as u64 + 1)
-        .map_err(|e| Refusal::new(RefusalKind::Budget, "encode.arc_budget", e.to_string()))?;
+    work.spend(count as u64 + 1)?;
     Ok(s.sample(count as usize))
 }
 /// The corners of a closed contour of lines and arcs; `None` for any other curve.
@@ -154,6 +164,23 @@ fn contour_points(
         points.extend(part);
     }
     Ok((points.len() >= 3).then_some(points))
+}
+/// The corners of a polygon pad: a polygon, or one custom contour of straight edges.
+fn corners(shape: &Shape) -> Option<Vec<Point>> {
+    match shape {
+        Shape::Polygon { points } => Some(points.clone()),
+        Shape::Custom { operations } => match operations.as_slice() {
+            [only]
+                if only.op == ShapeOp::Union
+                    && only.region.holes.is_empty()
+                    && only.region.fill_rule.is_none() =>
+            {
+                polygon(&only.region.outer)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
 }
 fn drill(ds: &[Drill]) -> Option<&Drill> {
     let d = ds.first()?;
@@ -238,6 +265,16 @@ fn pads(
         }
         let angle = place.rotation + sign * p.rotation;
         let pos = transform(p.position, place);
+        let on_board = |pt: &Point| {
+            let (sn, cs) = p.rotation.to_radians().sin_cos();
+            transform(
+                Point::new(
+                    p.position.x + pt.x * cs - pt.y * sn,
+                    p.position.y + pt.x * sn + pt.y * cs,
+                ),
+                place,
+            )
+        };
         let mut e = if !p.drills.is_empty() {
             if ls.iter().any(|(_, other)| other != s) {
                 loss(notes, &path);
@@ -261,8 +298,37 @@ fn pads(
                         length,
                         rotation,
                     },
-                ) if *rotation == 0.0 => {
-                    json!({"type":"pcb_plated_hole","shape":"pill","outer_width":width,"outer_height":height,"hole_width":length,"hole_height":hw,"ccw_rotation":angle})
+                ) if areas::odd_quarter(*rotation).is_some() => {
+                    // The slot has no turn of its own here, only a width and a height.
+                    let (w, h) = if areas::odd_quarter(*rotation) == Some(true) {
+                        (hw, length)
+                    } else {
+                        (length, hw)
+                    };
+                    json!({"type":"pcb_plated_hole","shape":"pill","outer_width":width,"outer_height":height,"hole_width":w,"hole_height":h,"ccw_rotation":angle})
+                }
+                (
+                    Shape::Rectangle { width, height },
+                    DrillProfile::Slot {
+                        width: hw,
+                        length,
+                        rotation,
+                    },
+                ) => {
+                    json!({"type":"pcb_plated_hole","shape":"rotated_pill_hole_with_rect_pad","hole_shape":"rotated_pill","pad_shape":"rect","rect_pad_width":width,"rect_pad_height":height,"rect_ccw_rotation":angle,"hole_width":length,"hole_height":hw,"hole_ccw_rotation":angle + sign * rotation,"hole_offset_x":0,"hole_offset_y":0})
+                }
+                (shape, DrillProfile::Round { diameter }) => {
+                    let Some(points) = corners(shape) else {
+                        loss(notes, &path);
+                        continue;
+                    };
+                    // The outline is given from the pad's own position, along the board's axes.
+                    let outline: Vec<_> = points
+                        .iter()
+                        .map(on_board)
+                        .map(|c| Point::new(c.x - pos.x, c.y - pos.y))
+                        .collect();
+                    json!({"type":"pcb_plated_hole","shape":"hole_with_polygon_pad","hole_shape":"circle","hole_diameter":diameter,"pad_outline":outline,"hole_offset_x":0,"hole_offset_y":0,"ccw_rotation":0})
                 }
                 _ => {
                     loss(notes, &path);
@@ -294,25 +360,16 @@ fn pads(
                         .or_else(|| corner_radius_ratio.map(|r| r * width.min(*height)));
                     json!({"type":"pcb_smtpad","shape":"rotated_rect","width":width,"height":height,"ccw_rotation":angle,"corner_radius":radius})
                 }
-                Shape::Polygon { points } => {
-                    let (sn, cs) = p.rotation.to_radians().sin_cos();
-                    let points: Vec<_> = points
-                        .iter()
-                        .map(|pt| {
-                            transform(
-                                Point::new(
-                                    p.position.x + pt.x * cs - pt.y * sn,
-                                    p.position.y + pt.x * sn + pt.y * cs,
-                                ),
-                                place,
-                            )
-                        })
-                        .collect();
-                    json!({"type":"pcb_smtpad","shape":"polygon","points":points})
+                Shape::Oval { width, height } => {
+                    json!({"type":"pcb_smtpad","shape":"rotated_pill","width":width,"height":height,"radius":width.min(*height)/2.0,"ccw_rotation":angle})
                 }
-                _ => {
-                    loss(notes, &path);
-                    continue;
+                other => {
+                    let Some(points) = corners(other) else {
+                        loss(notes, &path);
+                        continue;
+                    };
+                    let points: Vec<_> = points.iter().map(on_board).collect();
+                    json!({"type":"pcb_smtpad","shape":"polygon","points":points})
                 }
             }
         };
@@ -329,8 +386,8 @@ fn pads(
             if let Some(number) = &p.number {
                 m.insert("port_hints".into(), json!([number]));
             }
-            // Polygon coordinates are absolute; the schema has no center fields.
-            if !matches!(s, Shape::Polygon { .. }) {
+            // A polygon surface pad has absolute coordinates; the schema has no center fields.
+            if !p.drills.is_empty() || corners(s).is_none() {
                 m.insert("x".into(), json!(pos.x));
                 m.insert("y".into(), json!(pos.y));
             }
@@ -344,45 +401,91 @@ fn pads(
         loss(notes, &format!("{path}/drills"));
     }
 }
-fn connectivity(b: &Board, bid: &str, out: &mut Vec<Value>, notes: &mut Vec<Note>) {
+/// What belongs to one net, each list in ID order.
+#[derive(Default)]
+struct Members<'a> {
+    /// The component's ID, the component, and the pad's ID.
+    pads: Vec<(&'a str, &'a Component, &'a str)>,
+    routes: Vec<&'a str>,
+    vias: Vec<&'a str>,
+}
+/// The members of every net, collected in one pass over the board.
+fn members(b: &Board) -> BTreeMap<&str, Members<'_>> {
+    let mut nets: BTreeMap<&str, Members> = BTreeMap::new();
+    for (cid, c) in &b.components {
+        for (pid, reference) in &c.pad_nets {
+            if let NetRef::Net { id } = reference {
+                nets.entry(id).or_default().pads.push((cid, c, pid));
+            }
+        }
+    }
+    for (id, route) in &b.routes {
+        if let NetRef::Net { id: net } = &route.net {
+            nets.entry(net).or_default().routes.push(id);
+        }
+    }
+    for (id, via) in &b.vias {
+        if let NetRef::Net { id: net } = &via.net {
+            nets.entry(net).or_default().vias.push(id);
+        }
+    }
+    nets
+}
+/// Where the first element with each value of an ID field is.
+fn places(out: &[Value], id: impl Fn(&Value) -> Option<&Value>) -> BTreeMap<String, usize> {
+    let mut places = BTreeMap::new();
+    for (i, e) in out.iter().enumerate() {
+        if let Some(id) = id(e).and_then(Value::as_str) {
+            places.entry(id.to_string()).or_insert(i);
+        }
+    }
+    places
+}
+fn connectivity(
+    b: &Board,
+    bid: &str,
+    out: &mut Vec<Value>,
+    notes: &mut Vec<Note>,
+    growth: &mut Growth,
+) -> Result<(), Refusal> {
+    let members = members(b);
+    let none = Members::default();
+    let pads = places(out, |e| {
+        e.get("pcb_smtpad_id")
+            .or_else(|| e.get("pcb_plated_hole_id"))
+    });
+    let traces = places(out, |e| e.get("pcb_trace_id"));
+    let vias = places(out, |e| e.get("pcb_via_id"));
     for (nid, net) in &b.nets {
+        let members = members.get(nid.as_str()).unwrap_or(&none);
         let net_id = format!("{bid}/nets/{nid}");
         let trace_id = format!("{net_id}/trace");
         let mut ports = Vec::new();
-        for (cid, c) in &b.components {
-            for (pid, reference) in &c.pad_nets {
-                if !matches!(reference, NetRef::Net { id } if id == nid) {
-                    continue;
-                }
-                let pad_id = format!("{bid}/{cid}/pads/{pid}");
-                let source = format!("/boards/{bid}/components/{cid}/pads/{pid}");
-                let Some(footprint) = b.footprints.get(&c.footprint) else {
-                    continue;
-                };
-                let Some(pad) = footprint.pads.get(pid) else {
-                    continue;
-                };
-                let Some(element) = out.iter_mut().find(|e| {
-                    e.get("pcb_smtpad_id")
-                        .or_else(|| e.get("pcb_plated_hole_id"))
-                        .and_then(Value::as_str)
-                        == Some(pad_id.as_str())
-                }) else {
-                    loss(notes, &source);
-                    continue;
-                };
-                let name = ports::name(footprint, pid, pad, &source, notes);
-                let port_id = format!("{pad_id}/port");
-                element["pcb_port_id"] = json!(port_id);
-                let layers = element
-                    .get("layers")
-                    .cloned()
-                    .unwrap_or_else(|| json!([element.get("layer")]));
-                let pos = transform(pad.position, &c.placement);
-                out.push(json!({"type":"source_port","source_port_id":port_id,"source_component_id":format!("{bid}/{cid}"),"name":name}));
-                out.push(json!({"type":"pcb_port","pcb_port_id":port_id,"source_port_id":port_id,"pcb_component_id":format!("{bid}/{cid}"),"x":pos.x,"y":pos.y,"layers":layers}));
-                ports.push(port_id);
-            }
+        for (cid, c, pid) in &members.pads {
+            let pad_id = format!("{bid}/{cid}/pads/{pid}");
+            let source = format!("/boards/{bid}/components/{cid}/pads/{pid}");
+            let Some(footprint) = b.footprints.get(&c.footprint) else {
+                continue;
+            };
+            let Some(pad) = footprint.pads.get(*pid) else {
+                continue;
+            };
+            let Some(element) = pads.get(&pad_id).and_then(|i| out.get_mut(*i)) else {
+                loss(notes, &source);
+                continue;
+            };
+            let name = ports::name(footprint, pid, pad, &source, notes);
+            let port_id = format!("{pad_id}/port");
+            element["pcb_port_id"] = json!(port_id);
+            let layers = element
+                .get("layers")
+                .cloned()
+                .unwrap_or_else(|| json!([element.get("layer")]));
+            let pos = transform(pad.position, &c.placement);
+            out.push(json!({"type":"source_port","source_port_id":port_id,"source_component_id":format!("{bid}/{cid}"),"name":name}));
+            out.push(json!({"type":"pcb_port","pcb_port_id":port_id,"source_port_id":port_id,"pcb_component_id":format!("{bid}/{cid}"),"x":pos.x,"y":pos.y,"layers":layers}));
+            ports.push(port_id);
+            growth.check(out, notes)?;
         }
         out.push(json!({"type":"source_net","source_net_id":net_id,"name":net.net_name,"member_source_group_ids":[]}));
         out.push(json!({"type":"source_trace","source_trace_id":trace_id,"connected_source_net_ids":[net_id],"connected_source_port_ids":ports}));
@@ -392,30 +495,25 @@ fn connectivity(b: &Board, bid: &str, out: &mut Vec<Value>, notes: &mut Vec<Note
             &format!("/boards/{net_id}"),
             notes,
         );
-        for (id, route) in &b.routes {
-            if matches!(&route.net, NetRef::Net { id } if id == nid) {
-                let path = format!("/boards/{bid}/routes/{id}");
-                if let Some(e) = out
-                    .iter_mut()
-                    .find(|e| e.get("pcb_trace_id").and_then(Value::as_str) == Some(path.as_str()))
-                {
-                    e["source_trace_id"] = json!(trace_id);
-                }
+        growth.check(out, notes)?;
+        for id in &members.routes {
+            let path = format!("/boards/{bid}/routes/{id}");
+            if let Some(e) = traces.get(&path).and_then(|i| out.get_mut(*i)) {
+                e["source_trace_id"] = json!(trace_id);
+                growth.add(&trace_id)?;
             }
         }
-        for (id, via) in &b.vias {
-            if matches!(&via.net, NetRef::Net { id } if id == nid) {
-                let path = format!("/boards/{bid}/vias/{id}");
-                if let Some(e) = out
-                    .iter_mut()
-                    .find(|e| e.get("pcb_via_id").and_then(Value::as_str) == Some(path.as_str()))
-                {
-                    e["source_net_id"] = json!(net_id);
-                    e["source_trace_id"] = json!(trace_id);
-                }
+        for id in &members.vias {
+            let path = format!("/boards/{bid}/vias/{id}");
+            if let Some(e) = vias.get(&path).and_then(|i| out.get_mut(*i)) {
+                e["source_net_id"] = json!(net_id);
+                e["source_trace_id"] = json!(trace_id);
+                growth.add(&net_id)?;
+                growth.add(&trace_id)?;
             }
         }
     }
+    Ok(())
 }
 fn text_elements(b: &Board, bp: &str, out: &mut Vec<Value>, notes: &mut Vec<Note>) {
     for (id, t) in &b.texts {
@@ -474,6 +572,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
     notes.extend(checked.notes);
     let mut out = Vec::new();
     let mut work = dutchman_board_core::WorkMeter::new(budget);
+    let mut growth = Growth::new(budget);
     extras(
         &serialized(doc),
         &[
@@ -525,6 +624,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             }
             let outer = format!("{bp}/boundary");
             if let Some(points) = contour_points(&region.outer, &outer, &mut notes, &mut work)? {
+                growth.room((points.len() as u64).saturating_mul(POINT_BYTES))?;
                 let minx = points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
                 let maxx = points.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
                 let miny = points.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
@@ -553,10 +653,12 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                     if let Some((center, radius)) = full_circle(h) {
                         out.push(json!({"type":"pcb_cutout","pcb_cutout_id":cutout,"shape":"circle","center":center,"radius":radius}));
                     } else if let Some(points) = contour_points(h, &path, &mut notes, &mut work)? {
+                        growth.room((points.len() as u64).saturating_mul(POINT_BYTES))?;
                         out.push(json!({"type":"pcb_cutout","pcb_cutout_id":cutout,"shape":"polygon","points":points}));
                     } else {
                         loss(&mut notes, &path);
                     }
+                    growth.check(&out, &notes)?;
                 }
             } else {
                 loss(&mut notes, &format!("{bp}/boundary"));
@@ -592,6 +694,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             fit::mark(c, &mut element);
             out.push(element);
             if let Some(fp) = b.footprints.get(&c.footprint) {
+                // Each pad looks at the named copper layers.
+                work.spend((fp.pads.len() as u64).saturating_mul(copper.named()))?;
                 pads(&copper, fp, c, &owner, &source, &mut out, &mut notes);
                 extras(
                     &serialized(fp),
@@ -625,10 +729,13 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 &mut notes,
             );
             fit::properties(c, &source, &mut notes);
+            growth.check(&out, &notes)?;
         }
         for (id, v) in &b.vias {
             let path = format!("{bp}/vias/{id}");
+            work.spend(copper.named())?;
             if spans::via(&copper, v, &path, &mut out, &mut notes) {
+                growth.check(&out, &notes)?;
                 continue;
             }
             let shapes: Vec<_> = v
@@ -655,6 +762,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 }
             }
             loss(&mut notes, &path);
+            growth.check(&out, &notes)?;
         }
         for (id, r) in &b.routes {
             let path = format!("{bp}/routes/{id}");
@@ -687,6 +795,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                     route
                         .push(json!({"route_type":"wire","x":p.x,"y":p.y,"width":width,"layer":l}));
                 }
+                growth.room((route.len() as u64).saturating_mul(WIRE_BYTES))?;
             }
             out.push(json!({"type":"pcb_trace","pcb_trace_id":path,"route":route}));
             if !matches!(r.net, NetRef::Net { .. }) {
@@ -698,9 +807,10 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 &path,
                 &mut notes,
             );
+            growth.check(&out, &notes)?;
         }
         areas::holes(b, &bp, &mut out, &mut notes);
-        areas::pours(&copper, bid, &mut out, &mut notes, &mut work)?;
+        areas::pours(&copper, bid, &mut out, &mut notes, &mut work, &mut growth)?;
         for (id, g) in &b.graphics {
             let path = format!("{bp}/graphics/{id}");
             if b.layers
@@ -719,13 +829,10 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                         }
                     };
                     let width = g.stroke.as_ref().map_or(0.0, |s| s.width);
-                    if let Some(CurveUse {
-                        curve: Curve::Circle { center, radius },
-                        interval: None,
-                        ..
-                    }) = segments.first().filter(|_| segments.len() == 1)
-                    {
+                    if let Some((center, radius)) = full_circle(segments) {
                         out.push(json!({"type":"pcb_silkscreen_circle","pcb_silkscreen_circle_id":path,"pcb_component_id":"","layer":l,"center":center,"radius":radius,"stroke_width":width,"is_filled":g.filled.unwrap_or(false)}));
+                        loss(&mut notes, &path);
+                        continue;
                     } else if let Some(points) = polygon(segments).filter(|p| {
                         p.len() == 4 && matches!(g.geometry, GraphicGeometry::Area { .. })
                     }) {
@@ -762,14 +869,23 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                             if let Some((a, b)) = s.endpoints() {
                                 out.push(json!({"type":"pcb_silkscreen_line","pcb_silkscreen_line_id":format!("{path}/{i}"),"pcb_component_id":"","layer":l,"stroke_width":stroke.width,"x1":a.x,"y1":a.y,"x2":b.x,"y2":b.y}));
                             }
+                        } else if let Curve::Arc { radius, sweep, .. } = s.curve {
+                            match arc_points(s, radius, sweep, &path, &mut notes, &mut work) {
+                                Ok(route) => out.push(json!({"type":"pcb_silkscreen_path","pcb_silkscreen_path_id":format!("{path}/{i}"),"pcb_component_id":"","layer":l,"route":route,"stroke_width":stroke.width})),
+                                // Too many chords for one drawing: only this arc is left out.
+                                Err(e) if e.kind == RefusalKind::Unsupported => {}
+                                Err(e) => return Err(e),
+                            }
                         }
                     }
                 }
             }
             loss(&mut notes, &path);
         }
-        connectivity(b, bid, &mut out, &mut notes);
+        growth.check(&out, &notes)?;
+        connectivity(b, bid, &mut out, &mut notes, &mut growth)?;
         text_elements(b, &bp, &mut out, &mut notes);
+        growth.check(&out, &notes)?;
     }
     if strict
         && notes
@@ -782,7 +898,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             "strict mode refuses encode or inherited loss",
         ));
     }
-    let bytes = canonical_bytes(&json!(out), budget.max_output_bytes)?;
+    let bytes = canonical_bytes(&Value::Array(out), budget.max_output_bytes)?;
     Ok(Encoded {
         sha256: sha256_hex(&bytes),
         bytes,

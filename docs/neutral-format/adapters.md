@@ -3,6 +3,8 @@
 We convert reader output with `board_neutral::convert(&board, &notes)`. This repository
 crate depends on both models; the standalone format crates remain independent.
 We return a validated document or an error, never a partial invalid document.
+`board_neutral::convert_within(&board, &notes, &budget)` does the same under the caller's
+limits; see [Large boards](#large-boards).
 The [`convert` command](../../README.md#convert-a-board-to-another-programs-file) runs this
 adapter and a writer. It also puts the parameters of the board's Altium project, or the text
 variables of its KiCad project, into the document as project attributes; the adapter itself does
@@ -62,6 +64,20 @@ with an encode note; these generated designators do not claim source identities.
 Paste artwork already represented as graphics stays on its original layer; the reader
 model has no separate pad paste-margin field. Custom contours remain exact curves;
 we do not tessellate their arcs. Mask margins remain settings rather than invented openings.
+
+## Large boards
+
+The conversion looks up owners, layers, and nearby holes in indexes, so its work grows with the
+number of objects and of contours that lie close together, not with the square of all of them.
+It spends work units and counts notes under a budget, as [the library](interfaces.md#work-and-size-limits)
+describes. `convert_within` refuses with `budget.max_work_units` or `budget.max_output_bytes`
+when a limit is passed, and with `convert.invalid` when the board has no valid neutral document;
+that message gives the number of findings and names the first eight. `convert` uses the default
+budget, and its error text starts with the same `budget.` code. A plane whose contours have more
+than 20,000,000 pairs of edges near each other keeps its holes as they were read, as before.
+
+`crates/board-neutral/tests/large_boards.rs` builds boards of thousands of objects in code and
+takes them through both writers. It checks counts, work, and refusals, never time.
 
 ## Solder mask settings
 
@@ -169,8 +185,8 @@ the boards' README.txt are also checked directly on the final read.
 | Thickness | Kept | Kept |
 | Tracks and track arcs | Kept on outer copper, and on inner copper of a stack with an even number of copper layers up to 32, with or without a net | Kept on outer copper, and on up to eight inner layers, with or without a net; arcs become chords |
 | Vias | Through, blind, and buried vias, with or without a net, on a stack with an even number of copper layers up to 32 | Through, blind, and buried vias, with or without a net |
-| Surface pads | Round, oval, rectangular, and rounded rectangular pads on the part's own face | Round, rectangular, and rounded rectangular pads |
-| Through-hole pads | One shape on all copper, with a round hole or a slot along either pad axis, plated or not | Plated only: round or rectangular with a round hole, and oval with a slot along the pad |
+| Surface pads | Every shape on our boards: round, oval, rectangular, and rounded rectangular; octagonal, chamfered, and custom ones as custom pads with the same outline | Round, oval, rectangular, and rounded rectangular pads, and polygon pads of one contour with straight edges |
+| Through-hole pads | The same shapes, with a round hole or a slot at any turn, plated or not. A plain pad may have a back shape of its own. A pad with a square hole is left out | Plated only: round, rectangular, or one polygon with straight edges around a round hole; rectangular with a slot at any angle; and oval with a slot along either pad axis |
 | Pad numbers | Kept | Kept as the pad's port hint, and as the name of its port when it has a net |
 | Solder mask settings | Pads: the tented side, and one margin for both sides. Vias: tenting on both sides, without a margin | Left out |
 | Net names | Kept, including the nets of pads | Kept, including the nets of pads |
@@ -179,9 +195,20 @@ the boards' README.txt are also checked directly on the final read.
 | Filled copper regions | Filled shapes with their net, on outer copper and on inner copper of a stack with an even number of copper layers up to 32. Holes join the edge through zero-width bridges, with a `target.intent_flattened` note | Kept with their net, exact holes, and exact arcs, on outer copper and on up to eight inner layers |
 
 Everything else in these rows is left out with a `target.feature_dropped` note at the
-object's path, such as `/boards/board/routes/copper-3`. That covers square holes, polygon
-pads, and pads whose shape differs between layers. In KiCad, graphics, mask openings, and
+object's path, such as `/boards/board/routes/copper-3`. In Circuit JSON, that covers square
+holes, polygon pads outside the rows above, and pads whose shape differs between layers. In KiCad, graphics, mask openings, and
 texts are written on the layer of the same kind and side; one without such a layer gets a note. In Circuit JSON each carries a note.
+
+In KiCad, a square hole is the only thing that keeps a pad of our Altium boards out. KiCad 10.0.9,
+run as a program, has only round and oblong drills, and it refused files with other drill shapes.
+The note at the pad's path says so. Two pads have such a hole: pad 4 of `pad-hole-shapes` and
+`SQH` of `all-features`. Every other pad must come back with its number, net, outline, place,
+hole, plating, and layers. For the octagonal, chamfered, and custom pads, the pads with a back
+shape, and the slots turned 45 degrees, the tests also compare the numbers in README.txt.
+
+A middle shape of a pad's own is lost before that: our Altium reader draws the inner layers with
+the top shape, and its note counts such pads. `pad-stack-tmb` and `all-features` have one each.
+No test board has an octagonal or custom pad with a different back.
 
 We do not make up a pad number that a source does not give. Such a KiCad pad gets an empty
 name and keeps its net. Such a Circuit JSON pad on a net gets a port with a generated name, such
@@ -201,8 +228,8 @@ For KiCad we also compare each silkscreen drawing, mask opening, and text one by
 | Thickness | Kept | Kept |
 | Tracks and track arcs | Kept with their net, on outer and inner copper | Kept with their net, on outer copper and on up to eight inner layers; arcs become chords |
 | Vias | Through, blind, and buried vias with their net. A microvia comes back as the blind via of the same layers | The same |
-| Surface pads | Every shape of our boards. A trapezoid, a chamfered rectangle, and a custom shape come back as the same outline | Round, rectangular, and rounded rectangular pads. The others get a note |
-| Pads with a hole | Round holes and slots, with or without plating. The copper may be set off from the hole | Plated only: round or rectangular with a round hole, and oval with a slot along the pad. The others get a note |
+| Surface pads | Every shape of our boards. A trapezoid, a chamfered rectangle, and a custom shape come back as the same outline | Round, oval, rectangular, and rounded rectangular pads, and pads of one contour with straight edges, such as a trapezoid. The others get a note |
+| Pads with a hole | Round holes and slots, with or without plating. The copper may be set off from the hole | Plated only: round, rectangular, or one contour with straight edges around a round hole; rectangular with a slot at any angle; and oval with a slot along either pad axis. The others get a note |
 | Pads whose shape differs between layers | Kept when the front, the inner layers, and the back each have a named shape. A pad with a trapezoid on one layer only gets a note | A note |
 | Pad numbers | Kept; a pad without one stays without | Kept; a pad without one on a net gets a generated port name |
 | Net names | Kept on tracks, vias, pads, and filled copper. Our KiCad reader does not read the net of a filled shape back | Kept |
@@ -210,7 +237,7 @@ For KiCad we also compare each silkscreen drawing, mask opening, and text one by
 | Assembly variants | Name, fitted parts, and values | A note for each variant |
 | Zones | The saved fill, as filled shapes with the zone's net. Holes join the edge through zero-width bridges. The zone's outline and settings are not kept | The saved fill, with its net and exact holes |
 | Shapes drawn on copper | Kept, without a net. A curve is kept as its short lines | Kept, without a net. A curve gets a note |
-| Silkscreen drawings | Kept. A whole circle that is only stroked comes back as two half circles | A note for each |
+| Silkscreen drawings | Kept. A whole circle that is only stroked comes back as two half circles | Lines, whole circles, and upright filled rectangles are kept, and arcs as chords. Each drawing gets a note, because its owner and style are lost. Other filled shapes are left out |
 | Solder mask openings | Kept as filled shapes | A note for each |
 | Texts | Text, place, height, turn, side, anchor, and knockout, on silkscreen, copper, and solder mask. The font, its pen width, and the width of a text box get notes | On silkscreen and copper, in the target's own font, with a note. A text on the solder mask gets a note |
 | QR barcodes | Each dark square is kept as a filled shape, and a shown caption as a text. The symbol of a knockout barcode is left out, with a note at its text | The squares on copper. The others get notes |
@@ -218,3 +245,37 @@ For KiCad we also compare each silkscreen drawing, mask opening, and text one by
 
 Drawings on fabrication, courtyard, and user layers do not reach the neutral document: our
 KiCad reader leaves them out with a note of its own.
+
+## Circuit JSON end to end
+
+We do the same with every Circuit JSON test board of ours, and with both boards of the panel
+(`crates/dutchman-electronics/tests/tscircuit_neutral_round_trip.rs`). The checks are those of the
+Altium boards, with one more: every silkscreen stroke and filled area must come back within
+0.001 mm, whatever the notes say, and no other ink may appear.
+
+| Circuit JSON content | In KiCad | In Circuit JSON |
+|---|---|---|
+| Outline and thickness | Kept | Kept |
+| Cutouts | Kept, as lines and arcs | Kept. Round ones stay exact; other arcs become chords within 0.0001 mm, with a `geometry.approximated` note |
+| Unplated holes | The opening is kept, as a cutout in the board edge. That it was drilled is not | The same: a cutout, no longer a `pcb_hole` |
+| Traces | Kept, with layer, width, and net | Kept, with layer, width, and net. A trace that changes sides becomes one trace for each straight piece |
+| Vias | Kept | Kept |
+| Surface pads | Rectangles, turned rectangles, pills, turned pills, and polygons | The same |
+| Plated holes | Round, pill, and rectangular pads at any angle, with round holes or slots. Also a polygon pad with a hole off its middle. An `oval` is read as a pill | The same. An `oval` is written as a pill |
+| Pad numbers | Kept. A pad without one gets an empty name, with a note | Kept. A pad without one stays without one, with a note |
+| Net names | Kept. A connection without a named net uses the name the file shows for it, such as `.R1 > .pin2 to .R2 > .pin1` | The same |
+| Components | Designator, place, turn, side, footprint name, and fitted state. The kind of part, such as `simple_resistor`, becomes a hidden field | Designator, place, turn, side, and fitted state. Every part is written as `simple_chip`, with a note for its own kind |
+| Pads without a component | Each is carried by a generated component named `loose-pad-` and its index, with a note | The same |
+| Copper pours | Filled shapes with their net, inner layers included. Our KiCad reader does not read that net back | Kept with their net |
+| Silkscreen lines, rectangles, and circles | Kept | Kept. Rounded corners become chords within 0.0001 mm, with a note |
+| Silkscreen text | Kept as the pen strokes we draw for it, no longer editable | The same |
+| 3D models | Left out, with a note | Left out, with a note |
+
+Our reader leaves out solder paste, fabrication notes, and courtyards, and counts them in its own
+notes, which stay on the converted document. The board that holds the panel is left out as well: each
+board of a panel is converted on its own and keeps its place.
+
+A stroke or a trace that ends where it starts has no length, so it is left out with a note.
+tscircuit's glyphs for `<` and `>` hold such strokes.
+
+A trace, a pad, or a filled area that the source ties to no net gets a note at its `net`.
