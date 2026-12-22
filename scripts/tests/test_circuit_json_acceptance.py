@@ -869,10 +869,6 @@ class ReportTests(unittest.TestCase):
             self.assertTrue(entry['reason'])
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class SilkPartTests(unittest.TestCase):
     def compare(self, part):
         source = [{'key': '/graphics/0', 'side': 'top', 'width': 0.15,
@@ -894,3 +890,20 @@ class SilkPartTests(unittest.TestCase):
 
     def test_no_part(self):
         self.assertTrue(any('in no part, expected R1' in s for s in self.compare('').wrong))
+
+    def test_the_part_of_a_text_and_of_an_object_in_the_document(self):
+        board = source()
+        board['board']['components'] = [{'designator': 'R1', 'side': 'Top'}]
+        board['board']['layers'].append({'kind': 'Silkscreen', 'side': 'Top', 'position': None})
+        silk = len(board['board']['layers']) - 1
+        board['board']['texts'] = [{'layer': silk, 'content': 'A', 'height': 1.0, 'component': part,
+                                    'at': {'x': 1.0, 'y': 2.0}} for part in (0, None)]
+        self.assertEqual([t['part'] for t in check.source_board(board)['silk_texts']], ['R1', ''])
+        document = {'components': {'c': {'designator': 'R2'}}}
+        for owner, expected in ((None, ''), ({'kind': 'component', 'id': 'c'}, 'R2'),
+                                ({'kind': 'graphic', 'id': 'c'}, '')):
+            self.assertEqual(check.part_of(document, {'owner': owner}), expected)
+
+
+if __name__ == '__main__':
+    unittest.main()

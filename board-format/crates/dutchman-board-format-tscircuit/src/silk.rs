@@ -9,7 +9,7 @@ use serde_json::json;
 /// Writes the drawings of the silkscreen layers. A drawing on another layer gets a note.
 pub(super) fn graphics(
     b: &Board,
-    bp: &str,
+    (bp, parts): (&str, &super::Parts),
     out: &mut Vec<serde_json::Value>,
     notes: &mut Vec<Note>,
     work: &mut WorkMeter,
@@ -23,7 +23,7 @@ pub(super) fn graphics(
             .get(&g.layer)
             .is_some_and(|l| l.kind == LayerKind::Silkscreen);
         let side = layer(b, &g.layer).filter(|_| silk);
-        let owner = super::silk_owner(g.owner.as_ref(), bp, out);
+        let owner = parts.of(g.owner.as_ref());
         let start = out.len();
         let lost = match side {
             Some(side) => graphic(g, side, &path, out, notes, work, growth)?,
@@ -35,10 +35,7 @@ pub(super) fn graphics(
         };
         for element in out.iter_mut().skip(start) {
             if let Some(fields) = element.as_object_mut() {
-                fields.insert(
-                    "pcb_component_id".into(),
-                    json!(owner.as_deref().unwrap_or("")),
-                );
+                fields.insert("pcb_component_id".into(), json!(owner.unwrap_or("")));
             }
         }
         for field in lost {

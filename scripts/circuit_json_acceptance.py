@@ -352,7 +352,8 @@ def source_silk(graphics, layers):
         if layer['kind'] != 'Silkscreen':
             continue
         item = {'key': f'/graphics/{i}', 'side': (layer['side'] or 'no side').lower(),
-                'lines': [], 'circle': None, 'area': None, 'width': g.get('width'), 'part': g.get('owner') or ''}
+                'lines': [], 'circle': None, 'area': None, 'width': g.get('width'),
+                'part': g.get('owner') or ''}
         drawings.append(item)
         if kind == 'Area':
             item['area'] = [contour_of(g['contour']), *map(contour_of, g['holes'])]
@@ -473,7 +474,9 @@ def source_board(source):
     return {'silk': source_silk(board.get('graphics', []), layers),
             # A text without letters draws nothing.
             'silk_texts': [{'key': f'/boards/board/texts/text-{i}', 'text': t['content'],
-                            'at': xy(t['at']), 'height': t['height'], 'part': t.get('owner') or '',
+                            'at': xy(t['at']), 'height': t['height'],
+                            'part': '' if t.get('component') is None else
+                            board['components'][t['component']]['designator'],
                             'side': (layers[t['layer']]['side'] or 'no side').lower()}
                            for i, t in enumerate(board['texts'])
                            if layers[t['layer']]['kind'] == 'Silkscreen' and t['content'].strip()],
@@ -554,6 +557,14 @@ def curve_points(uses):
     return [point for use in uses for point in use_points(use)[:-1]]
 
 
+def part_of(board, item):
+    """The designator of the part that a drawing or text of the document belongs to."""
+    owner = item.get('owner') or {}
+    if owner.get('kind') != 'component':
+        return ''
+    return board['components'][owner['id']]['designator']
+
+
 def neutral_silk(board, root, silk):
     """The silkscreen drawings of a document, as `source_silk` gives them. `silk` has the side of
     each silkscreen layer."""
@@ -569,7 +580,7 @@ def neutral_silk(board, root, silk):
             raise ParseError('a silkscreen drawing that is neither only lines nor only an area')
         item = {'key': f'{root}/graphics/{graphic_id}', 'side': silk[g['layer']], 'lines': [],
                 'circle': None, 'area': None, 'width': None,
-                'part': board.get('components', {}).get(g.get('owner', {}).get('id'), {}).get('designator', '')}
+                'part': part_of(board, g)}
         drawings.append(item)
         if filled:
             item['area'] = [curve_points(uses), *map(curve_points, holes)]
@@ -703,11 +714,10 @@ def neutral_source(document):
            for layer in (*pad['padstack']['layers'], *pad['padstack'].get('margins', {}))):
         raise ParseError('solder paste in a document written by hand')
     silk_texts = [{'key': f'{root}/texts/{i}', 'text': text['text'], 'at': xy(text['position']),
-                  'part': board.get('components', {}).get(text.get('owner', {}).get('id'), {}).get('designator', ''),
-                   'side': silk[text['layer']], 'height': text['size']}
+                   'part': part_of(board, text), 'side': silk[text['layer']],
+                   'height': text['size']}
                   for i, text in board.get('texts', {}).items() if text['layer'] in silk]
     texts = [{'key': f'{root}/texts/{i}', 'text': text['text'], 'at': xy(text['position']),
-                  'part': board.get('components', {}).get(text.get('owner', {}).get('id'), {}).get('designator', ''),
               'layer': names[text['layer']], 'height': text['size']}
              for i, text in board.get('texts', {}).items() if text['layer'] in names]
     [outline] = board['boundary']
@@ -837,8 +847,8 @@ def written_silk(elements):
             if e.get('is_filled'):
                 areas.append({'part': part, 'side': side, 'shape': ring})
             else:
-                circles.append({'part': part, 'side': side, 'circle': (*xy(e['center']), e['radius']),
-                                'width': e['stroke_width']})
+                circles.append({'part': part, 'side': side, 'width': e['stroke_width'],
+                                'circle': (*xy(e['center']), e['radius'])})
         elif kind == 'rect':
             shape = box(*xy(e['center']), e['width'], e['height'], e.get('corner_radius') or 0.0,
                         e.get('ccw_rotation') or 0.0)
@@ -851,8 +861,8 @@ def written_silk(elements):
                 edges += [(a, b, side, e['stroke_width'], part)
                           for a, b in zip(ring, ring[1:] + ring[:1])]
         elif kind == 'text':
-            texts.append({'part': part, 'side': side, 'text': e['text'], 'at': xy(e['anchor_position']),
-                          'height': e['font_size']})
+            texts.append({'part': part, 'side': side, 'text': e['text'],
+                          'at': xy(e['anchor_position']), 'height': e['font_size']})
         else:
             raise ParseError(f'unknown element pcb_silkscreen_{kind}')
     return edges, circles, areas, texts
@@ -1228,7 +1238,8 @@ def compare_areas(source, written, texts, written_texts, notes):
 def match_edges(lines, edges, same, matched=None):
     """Finds the edges that draw each line, and uses every edge once. A line has its corners in
     `points` and its layer in `layer`; an edge is (start, end, layer, width, names), and `same` says
-    whether its width and names are those of a line. Returns pairs of (line, state), where the state
+    whether its width and names are those of a line. `matched` is called with each line that is
+    whole and each of its edges. Returns pairs of (line, state), where the state
     is 'whole', 'part', or 'missing', and the indexes of the edges that are left.
 
     We compare open paths: closing them would conceal a missing end segment. Both
@@ -1363,14 +1374,14 @@ def lies_in(shape, area):
 
 def same_part(item, read):
     """Whether both belong to the same part. A drawing of a board belongs to none."""
-    return item.get('part', '') == read.get('part', '')
+    return item['part'] == read['part']
 
 
 def compare_part(cell, item, read, label, notes):
     if not same_part(item, read):
         cell.differ(notes.on(item['key'], '/owner'),
-                    f'{label}: in {read.get("part") or "no part"}, '
-                    f'expected {item.get("part") or "no part"}')
+                    f'{label}: in {read["part"] or "no part"}, '
+                    f'expected {item["part"] or "no part"}')
 
 
 def compare_silk(source, texts, elements, notes):
