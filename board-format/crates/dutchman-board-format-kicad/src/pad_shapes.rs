@@ -34,6 +34,8 @@ pub(super) struct Layers<'a> {
     mask: BTreeMap<Side, Vec<&'a String>>,
     /// The paste layers of both faces.
     paste: Vec<(&'a String, Side)>,
+    /// The mask margin of the board: see `mask_settings::board_margin`.
+    mask_margin: f64,
     /// How many layers one pad may look at.
     looked_at: u64,
 }
@@ -47,6 +49,7 @@ impl<'a> Layers<'a> {
             copper: BTreeMap::new(),
             mask: BTreeMap::new(),
             paste: Vec::new(),
+            mask_margin: super::mask_settings::board_margin(board, stack),
             looked_at: 0,
         };
         for (id, layer) in &board.layers {
@@ -69,6 +72,10 @@ impl<'a> Layers<'a> {
             layers.looked_at += 1;
         }
         layers
+    }
+
+    pub(super) fn mask_margin(&self) -> f64 {
+        self.mask_margin
     }
 
     pub(super) fn joins(&self) -> &Joins<'a> {
@@ -313,13 +320,19 @@ pub(super) fn write_board_drills(
         growth.sizes.bored(drill.offset, &bore.bored(None));
         let (copper, turn) = bare_hole(&bore);
         output.push_str(&format!(
-            "(footprint \"neutral:board_drill\" (layer \"F.Cu\") (at {})\n(property \"Reference\" \"\")\n(pad \"\" np_thru_hole {} (size {} {}) (layers \"*.Cu\"{}){} (at 0 0 {}))\n)\n",
+            "(footprint \"neutral:board_drill\" (layer \"F.Cu\") (at {})\n(property \"Reference\" \"\")\n(pad \"\" np_thru_hole {} (size {} {}) (layers \"*.Cu\"{}){}{} (at 0 0 {}))\n)\n",
             place(drill.offset),
             copper.name,
             num(copper.width),
             num(copper.height),
             all_masks(layers),
             bore.token(turn, Point::default()),
+            // The margin of the board must not reach a pad that states none.
+            if layers.mask_margin != 0.0 && !all_masks(layers).is_empty() {
+                " (solder_mask_margin 0)"
+            } else {
+                ""
+            },
             num(turn),
         ));
         note(
@@ -1529,6 +1542,7 @@ fn openings(
     };
     let mut open = Vec::new();
     let mut margins: Vec<(String, Option<f64>)> = Vec::new();
+    let mut from_elsewhere = Vec::new();
     for side in sides {
         match mask_side(
             layers,
@@ -1542,9 +1556,12 @@ fn openings(
         ) {
             Mask::Closed => {}
             Mask::Open => open.push(flip.front(side)),
-            Mask::Margin(field, value) => {
+            Mask::Margin(field, value, inherited) => {
                 open.push(flip.front(side));
                 margins.push((field, value));
+                if let Some(path) = inherited {
+                    from_elsewhere.push((flip.front(side), path, value));
+                }
             }
         }
     }
@@ -1564,6 +1581,14 @@ fn openings(
     if let Some(margin) = common {
         out.margins
             .push_str(&format!(" (solder_mask_margin {})", num(margin)));
+        for (front, path, value) in from_elsewhere {
+            if value == common {
+                inherited(notes, &path, INHERITED_MASK, front);
+            }
+        }
+    } else if layers.mask_margin != 0.0 && !open.is_empty() {
+        // The margin of the board is for vias: this pad keeps what KiCad gave it without one.
+        out.margins.push_str(" (solder_mask_margin 0)");
     }
     for (field, margin) in &margins {
         if margin.is_none() || common.is_none() {
@@ -1571,7 +1596,7 @@ fn openings(
                 notes,
                 "target.feature_dropped",
                 field,
-                "A KiCad pad has one known mask margin for both sides; KiCad applies its own value here",
+                "A KiCad pad has one known mask margin for both sides, so the margin of this side is not kept",
             );
         }
     }
@@ -1615,8 +1640,9 @@ fn openings(
 enum Mask {
     Closed,
     Open,
-    /// Open, with the field path of the margin and its value when it is known.
-    Margin(String, Option<f64>),
+    /// Open, with the field path of the margin, its value when it is known, and the path that says
+    /// where a written value is inherited from.
+    Margin(String, Option<f64>, Option<String>),
 }
 
 /// What the mask does over the pad on one footprint-local side. A drawn opening wins over a
@@ -1665,12 +1691,13 @@ fn mask_side(
     let margin_path = format!("{path}/padstack/margins/{id}");
     let tented = stack.tenting.get(id).copied();
     if tented == Some(true) || shape.is_some() {
-        if margin.is_some() {
+        // A covered pad opens nothing with or without its margin.
+        if margin.is_some() && tented != Some(true) {
             note(
                 notes,
                 "target.feature_dropped",
                 &margin_path,
-                "The mask is tented or its opening is drawn, so its margin is not written",
+                "The mask opening is drawn, so its margin is not written",
             );
         }
         let Some((shape, offset, rotation)) = shape.and_then(parts) else {
@@ -1710,24 +1737,56 @@ fn mask_side(
         return Mask::Closed;
     }
     let Some(margin) = margin else {
-        return Mask::Margin(margin_path, None);
+        return Mask::Margin(margin_path, None, None);
     };
     if margin.ratio.is_some() {
         dropped(notes, &format!("{margin_path}/ratio"));
     }
-    if margin.inherited_from.is_some() {
-        inherited(notes, &margin_path);
-    }
-    Mask::Margin(format!("{margin_path}/absolute"), margin.absolute)
+    let inherited = margin
+        .inherited_from
+        .is_some()
+        .then(|| format!("{margin_path}/inherited_from"));
+    Mask::Margin(
+        format!("{margin_path}/absolute"),
+        margin.absolute,
+        inherited,
+    )
 }
 
-fn inherited(notes: &mut Vec<Note>, margin_path: &str) {
-    note(
-        notes,
-        "target.intent_flattened",
-        &format!("{margin_path}/inherited_from"),
-        "An inherited margin becomes the pad's own value",
-    );
+/// The notes of margins that a pad inherits and states itself in KiCad: on the mask of the front
+/// and the back, then on the paste.
+const INHERITED_MASK: [&str; 2] = [
+    "Inherited mask margins on the front are written as the pads' own values; each opening is the same",
+    "Inherited mask margins on the back are written as the pads' own values; each opening is the same",
+];
+const INHERITED_PASTE: [&str; 2] = [
+    "Inherited paste margins on the front are written as the pads' own values; each opening is the same",
+    "Inherited paste margins on the back are written as the pads' own values; each opening is the same",
+];
+
+fn inherited(notes: &mut Vec<Note>, path: &str, messages: [&str; 2], front: bool) {
+    let [on_front, on_back] = messages;
+    let message = if front { on_front } else { on_back };
+    note(notes, "target.intent_flattened", path, message);
+}
+
+/// Makes one counted note of each kind of inherited margin, out of the note of each pad.
+pub(super) fn count_inherited(notes: &mut Vec<Note>) {
+    for message in INHERITED_MASK.into_iter().chain(INHERITED_PASTE) {
+        let paths: Vec<String> = notes
+            .iter()
+            .filter(|n| n.message == message)
+            .flat_map(|n| n.field_paths.iter().cloned())
+            .collect();
+        if paths.len() < 2 {
+            continue;
+        }
+        notes.retain(|n| n.message != message);
+        let mut counted = Note::new("target.intent_flattened", Stage::Encode, message);
+        counted.count = paths.len() as u64;
+        counted.field_paths = paths;
+        notes.push(counted);
+    }
 }
 
 /// A shape as filled footprint drawings without a stroke.
@@ -1808,16 +1867,18 @@ fn paste(
         return;
     };
     match margin.absolute {
-        Some(value) => out
-            .margins
-            .push_str(&format!(" (solder_paste_margin {})", num(value))),
+        Some(value) => {
+            out.margins
+                .push_str(&format!(" (solder_paste_margin {})", num(value)));
+            if margin.inherited_from.is_some() {
+                let path = format!("{margin_path}/inherited_from");
+                inherited(notes, &path, INHERITED_PASTE, flip.front(built.face));
+            }
+        }
         None => dropped(notes, &format!("{margin_path}/absolute")),
     }
     // Whether KiCad's ratio is a fraction or a percentage is not in our evidence.
     if margin.ratio.is_some() {
         dropped(notes, &format!("{margin_path}/ratio"));
-    }
-    if margin.inherited_from.is_some() {
-        inherited(notes, &margin_path);
     }
 }

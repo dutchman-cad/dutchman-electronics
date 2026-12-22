@@ -24,8 +24,8 @@ import sys
 import tempfile
 import threading
 
-COLUMNS = ('loads', 'nets', 'stackup', 'drills', 'tracks', 'vias', 'pads', 'zones', 'texts',
-           'drawings', 'notes')
+COLUMNS = ('loads', 'nets', 'stackup', 'drills', 'tracks', 'vias', 'pads', 'mask', 'paste',
+           'zones', 'texts', 'drawings', 'notes')
 # Drill files and the job file, millimeters.
 TOLERANCE = 0.001
 # Filled copper, square millimeters, and how far KiCad moves an edge when it saves a board:
@@ -40,6 +40,12 @@ COMMAND_TIMEOUT = 300
 ROUNDING = 1e-9
 # A length this close to the edge of a hole or ring counts as on it, as KiCad 10.0.9 has it.
 HOLE_TOUCH = 0.0005
+# The mask and paste layers we have KiCad plot, by its names.
+OPENING_LAYERS = ('F.Mask', 'B.Mask', 'F.Paste', 'B.Paste')
+# KiCad plots some openings as polygons whose corners follow an arc; an edge is this far off at most.
+CHORD = 0.005
+# A flash or region this small opens nothing: one step of KiCad's grid is 0.000001 mm.
+NOTHING = 0.00001
 
 
 class ParseError(ValueError):
@@ -572,7 +578,7 @@ def file_texts(board, own=False):
     return found
 
 
-def file_drawings(board, own=False):
+def file_drawings(board, own=False, suffixes=('.SilkS', '.Mask')):
     """The strokes and the filled shapes that the board and its parts have on a silkscreen or
     solder mask layer. A circle that is not filled is two half circles, as in `neutral_drawings`.
     `own` says that footprints have drawings of their own, which we do not compare."""
@@ -586,12 +592,12 @@ def file_drawings(board, own=False):
     strokes, fills = [], []
     for shape, part, place in shapes:
         layer = value(shape, 'layer', '')
-        if not layer.endswith(('.SilkS', '.Mask')):
+        if not layer.endswith(suffixes):
             continue
         width = float(value(children(shape, 'stroke')[0], 'width'))
         # A shape of a part on the solder mask can be the opening of a pad: see `file_pads`.
         item = {'layer': layer, 'width': width, 'part': part,
-                'uncompared': bool(part and (own or layer.endswith('.Mask')))}
+                'uncompared': bool(part and (own or layer.endswith(('.Mask', '.Paste'))))}
         if shape[0] in ('gr_poly', 'gr_circle') and value(shape, 'fill') in ('yes', 'solid'):
             fills.append({**item, 'outline': file_outline(shape, place)})
             continue
@@ -949,13 +955,13 @@ def own_items(board, kind):
     return any(footprint.get(kind) for footprint in board.get('footprints', {}).values())
 
 
-def neutral_drawings(board_id, board):
+def neutral_drawings(board_id, board, suffixes=('.SilkS', '.Mask')):
     """What a board file should hold for the board's drawings on silkscreen and solder mask, with
     or without a part: the curves of each stroke, and each filled area."""
     strokes, fills = [], []
     for graphic_id, graphic in board.get('graphics', {}).items():
         layer = drawing_layer(board, graphic['layer'])
-        if not layer or not layer.endswith(('.SilkS', '.Mask')):
+        if not layer or not layer.endswith(suffixes):
             continue
         geometry, width = graphic['geometry'], (graphic.get('stroke') or {}).get('width')
         item = {'path': f'/boards/{board_id}/graphics/{graphic_id}', 'layer': layer, 'net': '',
@@ -1134,6 +1140,19 @@ def opening(board, padstack, kind, side, place):
     return None
 
 
+def bore_shape(drill):
+    """A round hole or slot as a layer shape, or None for another profile."""
+    profile, offset = drill.get('profile') or {}, drill.get('offset') or {}
+    if profile.get('type') == 'round':
+        shape, turn = {'type': 'circle', 'diameter': profile['diameter']}, 0.0
+    elif profile.get('type') == 'slot':
+        shape = {'type': 'oval', 'width': profile['length'], 'height': profile['width']}
+        turn = profile.get('rotation', 0.0)
+    else:
+        return None
+    return {'state': 'shape', 'shape': shape, 'offset': offset, 'rotation': turn}
+
+
 def neutral_pads(board_id, board):
     """What a board file should say about each pad, and about each hole of the board itself. A pad
     without a hole and with copper on both faces is two pads there (`split`)."""
@@ -1148,6 +1167,10 @@ def neutral_pads(board_id, board):
 
         at = place(0.0, 0.0)
         copper = stack_copper(board, pad['padstack'], place, bottom)
+        shapes = {board_layer(board, layer_id, bottom): (layer_id, layer_shape)
+                  for layer_id, layer_shape in pad['padstack'].get('layers', {}).items()
+                  if board['layers'][layer_id]['kind'] == 'copper'
+                  and layer_shape['state'] == 'shape'}
         faces = [name for name in ('F.Cu', 'B.Cu')
                  if copper.get(name, {}).get('state') in ('shape', 'unknown')]
         drills = pad.get('drills', [])
@@ -1169,12 +1192,14 @@ def neutral_pads(board_id, board):
                           'ref': component['designator'], 'number': pad.get('number'), 'at': at,
                           'hole': place(offset.get('x', 0.0), offset.get('y', 0.0)),
                           'copper': own, 'openings': openings, 'drilled': bool(drills),
-                          'split': split and face == faces[0]})
+                          'split': split and face == faces[0], 'shapes': shapes, 'place': place,
+                          'bare': bool(drills) and drills[0].get('plating') == 'unplated',
+                          'bore': bore_shape(drills[0]) if drills else None})
     for i, drill in enumerate(board.get('drills', [])):
         at = drill['offset']['x'], drill['offset']['y']
         found.append({'path': f'/boards/{board_id}/drills/{i}', 'label': f'hole {i}', 'ref': '',
                       'number': '', 'at': at, 'hole': at, 'copper': {}, 'openings': {},
-                      'drilled': True, 'split': False})
+                      'drilled': True, 'split': False, 'shapes': {}, 'bare': True, 'bore': None})
     return found
 
 
@@ -1640,6 +1665,387 @@ def compare_pads(expected, actual, losses):
     return cell
 
 
+# --- Mask and paste openings ----------------------------------------------------------------
+
+GERBER_WORD = re.compile(r'(?:G0?([0-9]+))?(?:X([+-]?[0-9]+))?(?:Y([+-]?[0-9]+))?'
+                         r'(?:I([+-]?[0-9]+))?(?:J([+-]?[0-9]+))?(?:D0?([0-9]+))?\*')
+APERTURE = re.compile(r'%ADD([0-9]+)([CRO]),([0-9.]+)(?:X([0-9.]+))?\*%')
+
+
+def opening_of(outline, chordal=False, flash=False):
+    """One opening KiCad plots: its bounds, area, and length of edge."""
+    return {'bounds': outline.bounds(), 'area': abs(outline.area), 'chordal': chordal,
+            'flash': flash}
+
+
+def parse_gerber(text):
+    """The openings of a Gerber file that KiCad writes without aperture macros: each flash, each
+    region contour, and each filled circle, which it draws as a ring as wide as its radius. Other
+    strokes are drawings and texts; the saved board holds those."""
+    if '%FSLAX46Y46*%' not in text or '%MOMM*%' not in text:
+        raise ParseError('a Gerber file that is not in millimeters with six decimals')
+    apertures, found, contour, ring = {}, [], [], []
+    at, mode, aperture, region, arcs = (0.0, 0.0), 1, None, False, False
+
+    def finish():
+        nonlocal contour, arcs
+        if contour:
+            outline = Outline()
+            for step in contour:
+                if len(step) == 2:
+                    outline.line(*step)
+                else:
+                    outline.arc(*step)
+            left, low, right, high = outline.bounds()
+            if min(right - left, high - low) > NOTHING:
+                found.append(opening_of(outline, chordal=not arcs and len(contour) > 8))
+        contour, arcs = [], False
+
+    for number, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith(('G04', '%TF', '%TA', '%TO', '%TD')) or line in (
+                '%FSLAX46Y46*%', '%MOMM*%', '%LPD*%', 'M02*', 'G75*'):
+            continue
+        defined = APERTURE.fullmatch(line)
+        if defined:
+            code, kind, first, second = defined.groups()
+            apertures[int(code)] = kind, float(first), float(second or first)
+            continue
+        if line in ('G36*', 'G37*'):
+            finish()
+            region = line == 'G36*'
+            continue
+        word = GERBER_WORD.fullmatch(line)
+        if not word or not any(word.groups()):
+            raise ParseError(f'Gerber line {number}: unknown: {line}')
+        g, x, y, i, j, d = (None if v is None else int(v) for v in word.groups())
+        if g in (1, 2, 3):
+            mode = g
+        elif g is not None:
+            raise ParseError(f'Gerber line {number}: unknown code: {line}')
+        if d is None:
+            if x is not None or y is not None:
+                raise ParseError(f'Gerber line {number}: a place without an operation: {line}')
+            continue
+        if d >= 10:
+            aperture = apertures.get(d)
+            if aperture is None:
+                raise ParseError(f'Gerber line {number}: no aperture {d}')
+            continue
+        end = (at[0] if x is None else x / 1e6, at[1] if y is None else y / 1e6)
+        if d == 1:
+            if mode == 1:
+                step = (at, end)
+            else:
+                center = at[0] + (i or 0) / 1e6, at[1] + (j or 0) / 1e6
+                start = math.atan2(at[1] - center[1], at[0] - center[0])
+                stop = math.atan2(end[1] - center[1], end[0] - center[0])
+                turn = (stop - start) % (2 * math.pi) if mode == 3 else -(
+                    (start - stop) % (2 * math.pi))
+                if at == end:
+                    turn = 2 * math.pi if mode == 3 else -2 * math.pi
+                step = (center, math.dist(at, center), start, turn)
+            if region:
+                contour.append(step)
+                arcs = arcs or len(step) == 4
+            elif len(step) == 4:
+                if ring and not near(math.dist(ring[0], step[0]), 0):
+                    ring = []
+                ring = [step[0], (ring[1] if ring else 0.0) + abs(step[3])]
+                width = aperture[1] if aperture else 0.0
+                if ring[1] >= 2 * math.pi - 1e-3 and step[1] <= width / 2 + TOLERANCE:
+                    disc = Outline()
+                    disc.disc(step[0], step[1] + width / 2)
+                    found.append(opening_of(disc))
+                    ring = []
+        elif d == 2:
+            if region:
+                finish()
+        elif d == 3:
+            if aperture is None or region:
+                raise ParseError(f'Gerber line {number}: a flash without an aperture')
+            kind, width, height = aperture
+            if kind == 'C':
+                outline = Outline()
+                outline.disc(end, width / 2)
+            else:
+                radius = dict.fromkeys(CORNERS, min(width, height) / 2) if kind == 'O' else None
+                outline = closed(rectangle(width, height, radius),
+                                 lambda u, v, end=end: (u + end[0], v + end[1]))
+            # KiCad plots an opening that a negative margin leaves nothing of a nanometer wide.
+            if min(width, height) > NOTHING:
+                found.append(opening_of(outline, flash=True))
+        else:
+            raise ParseError(f'Gerber line {number}: unknown operation: {line}')
+        at = end
+    return found
+
+
+def convex(outline):
+    """Whether an outline turns one way only."""
+    edges = [(bx - ax, by - ay) for (ax, ay), (bx, by) in outline.chords
+             if math.dist((ax, ay), (bx, by)) > TOLERANCE / 100]
+    turns = [a * d - b * c for (a, b), (c, d) in zip(edges, edges[1:] + edges[:1])]
+    return all(t >= -ROUNDING for t in turns) or all(t <= ROUNDING for t in turns)
+
+
+ROUND_FAMILY = ('circle', 'oval', 'rectangle', 'rounded_rectangle')
+
+
+def wanted_opening(layer_shape, place, margin):
+    """The opening a margin around one copper shape makes: every point within the margin of the
+    copper, or, for a negative one, every point that far inside it. None when we cannot say, and
+    an empty dictionary when nothing is left."""
+    outlines = shape_outlines(layer_shape, place)
+    if not outlines:
+        return None
+    shape = layer_shape['shape']
+    kind = shape['type']
+    if kind in ROUND_FAMILY:
+        if kind == 'circle':
+            size = {'diameter': shape['diameter'] + 2 * margin}
+            if size['diameter'] <= NOTHING:
+                return {}
+            grown = shape_outlines({**layer_shape, 'shape': {**shape, **size}}, place)[0]
+        else:
+            width, height = shape['width'], shape['height']
+            short = min(width, height)
+            radius = 0.0
+            if kind == 'oval':
+                radius = short / 2
+            elif kind == 'rounded_rectangle':
+                ratio = shape.get('corner_radius_ratio')
+                radius = shape.get('corner_radius') if ratio is None else ratio * short
+                if radius is None:
+                    return None
+            round_by = {}
+            for name in CORNERS:
+                own = radius if shape.get('corners') is None or name in shape['corners'] else 0.0
+                round_by[name] = max(own + margin, 0.0) if own > 0 or margin > 0 else 0.0
+            width, height = width + 2 * margin, height + 2 * margin
+            if min(width, height) <= NOTHING:
+                return {}
+            offset, turn = layer_shape.get('offset') or {}, layer_shape.get('rotation', 0.0)
+
+            def on_board(x, y):
+                x, y = turned(x, y, turn)
+                return place(x + offset.get('x', 0.0), y + offset.get('y', 0.0))
+
+            grown = closed(rectangle(width, height, round_by), on_board)
+        area = abs(grown.area)
+        return {'bounds': grown.bounds(), 'area': (area, area), 'length': grown.length,
+                'inside': False}
+    return around(outlines, margin)
+
+
+def around(outlines, margin):
+    """`wanted_opening` for outlines we cannot offset exactly: the bounds and the range of area."""
+    boxes = [outline.bounds() for outline in outlines]
+    bounds = [min(b[0] for b in boxes), min(b[1] for b in boxes),
+              max(b[2] for b in boxes), max(b[3] for b in boxes)]
+    areas = [abs(outline.area) for outline in outlines]
+    area, length = sum(areas), sum(outline.length for outline in outlines)
+    grown = area + length * margin + math.pi * margin * margin
+    if margin > 0:
+        exact = len(outlines) == 1 and convex(outlines[0])
+        ranges = (grown, grown) if exact else (max(areas), grown)
+    elif margin < 0:
+        ranges = (area + length * margin, area + length * margin + 8 * margin * margin)
+    else:
+        ranges = (area if len(areas) == 1 else max(areas), area)
+    if margin > 0:
+        bounds = [bounds[0] - margin, bounds[1] - margin, bounds[2] + margin, bounds[3] + margin]
+    return {'bounds': tuple(bounds), 'area': ranges, 'length': length, 'inside': margin < 0}
+
+
+def mid_of(bounds):
+    return (bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2
+
+
+def size_text(bounds):
+    return f'{bounds[2] - bounds[0]:.3f} by {bounds[3] - bounds[1]:.3f} mm'
+
+
+def same_opening(want, got):
+    """Whether KiCad's opening has the place, size, and area that we want."""
+    loose = got['chordal']
+    tolerance = CHORD if loose else TOLERANCE
+    if want['inside']:
+        fits = (all(got['bounds'][i] >= want['bounds'][i] - tolerance for i in (0, 1))
+                and all(got['bounds'][i] <= want['bounds'][i] + tolerance for i in (2, 3))
+                and all(near(a, b, tolerance)
+                        for a, b in zip(mid_of(got['bounds']), mid_of(want['bounds']))))
+    else:
+        fits = all(near(a, b, tolerance) for a, b in zip(got['bounds'], want['bounds']))
+    slack = AREA_TOLERANCE + want['length'] * (CHORD if loose else GRID)
+    return fits and want['area'][0] - slack <= got['area'] <= want['area'][1] + slack
+
+
+def opening_item(layer, said, path, label, at, extra=()):
+    """One face of one pad or via: what is wanted there, and the fields a note may name."""
+    field = f'{path}/padstack/{said["field"]}/{said["id"]}'
+    return {'layer': layer, 'label': f'{label} on {layer}', 'at': at, 'field': field,
+            'paths': [field, *extra], 'want': None, 'closed': not said['open'], 'problem': None}
+
+
+def margin_item(item, said, layer_shape, place):
+    """Fills in what a margin around the copper asks for."""
+    if said['margin'] is None:
+        item.update(field=f'{item["field"]}/absolute', problem='the margin is unknown')
+    elif said['ratio']:
+        item.update(field=f'{item["field"]}/ratio', problem='no margin by ratio')
+    else:
+        item.update(field=f'{item["field"]}/absolute')
+    item['paths'] = [item['field'], *item['paths'][1:]]
+    want = wanted_opening(layer_shape, place, said['margin'] or 0.0)
+    if want == {}:
+        item['closed'] = True
+    else:
+        item['want'] = want
+
+
+def neutral_openings(board_id, board):
+    """What KiCad should open on the mask and paste layers over each pad and via, and the holes
+    over which it may open the hole alone."""
+    items, holes = [], []
+    for pad in with_spot(neutral_pads(board_id, board)):
+        for layer in OPENING_LAYERS:
+            said = pad['openings'].get(layer)
+            if said is None:
+                if pad['bare'] and layer.endswith('.Mask'):
+                    holes.append((layer, pad['hole']))
+                continue
+            face = f'{layer[0]}.Cu'
+            used = pad['shapes'].get(face) or next(iter(pad['shapes'].values()), None)
+            # Without copper, the margin is around the hole.
+            around_hole = used[1] if used else pad['bore']
+            extra = [f'{pad["path"]}/padstack/layers/{used[0]}'] if used else []
+            extra.append(f'{pad["path"]}/padstack/layers/{said["id"]}')
+            item = opening_item(layer, said, pad['path'], pad['label'], pad['spot'], extra)
+            if said['open'] and said['outlines'] is not None:
+                for outline in said['outlines']:
+                    want = around([outline], 0.0)
+                    items.append({**item, 'at': mid_of(want['bounds']), 'want': want})
+                if said['outlines']:
+                    continue
+                item['problem'] = 'a shape we cannot compare'
+            elif said['open'] and around_hole:
+                margin_item(item, said, around_hole, pad['place'])
+                if item['want']:
+                    item['at'] = mid_of(item['want']['bounds'])
+            elif said['open']:
+                item['problem'] = 'no copper to put the margin around'
+            items.append(item)
+    for via_id, via in board.get('vias', {}).items():
+        x, y = via['position']['x'], via['position']['y']
+        span = via.get('span')
+        ends = [copper_name(board, span[end]) for end in ('start', 'end')] if span else None
+        shapes = {copper_name(board, layer_id): layer_shape
+                  for layer_id, layer_shape in via['padstack'].get('layers', {}).items()
+                  if board['layers'][layer_id]['kind'] == 'copper'
+                  and layer_shape['state'] == 'shape'}
+        path = f'/boards/{board_id}/vias/{via_id}'
+        for side, face, end in (('top', 'F', 0), ('bottom', 'B', 1)):
+            # A via opens no mask on a face it does not reach.
+            if ends and ends[end] != f'{face}.Cu':
+                continue
+
+            def place(dx, dy, x=x, y=y):
+                return x + dx, y + dy
+
+            said = opening(board, via['padstack'], 'solder_mask', side, place)
+            if said is None:
+                continue
+            item = opening_item(f'{face}.Mask', said, path, f'via {via_id}', (x, y))
+            used = shapes.get(f'{face}.Cu') or next(iter(shapes.values()), None)
+            if said['open'] and used and said['outlines'] is None:
+                margin_item(item, said, used, place)
+            elif said['open']:
+                item['problem'] = 'an opening we cannot compare'
+            items.append(item)
+    return items, holes
+
+
+def with_spot(expected):
+    """`neutral_pads` with the middle of each pad's top copper, or its hole without copper."""
+    for pad in expected:
+        outlines = next((said['outlines'] for name, said in
+                         sorted(pad['copper'].items(), key=lambda item: item[0] != 'F.Cu')
+                         if said['outlines']), None)
+        pad['spot'] = pad['hole']
+        if outlines:
+            pad['spot'] = mid_of(around(outlines, 0.0)['bounds'])
+    return expected
+
+
+def compare_openings(items, holes, plotted, drawings, excused, texts, losses):
+    """The openings of one kind. `plotted` holds what KiCad plots on each layer, `drawings` the
+    comparison of the drawings on these layers in the saved board, `excused` the outlines of
+    filled drawings there, and `texts` the layers that have texts or drawings of footprints."""
+    cell = Cell(len(items) + drawings.compared)
+    cell.wrong += drawings.wrong
+    cell.noted += drawings.noted
+    grids = {}
+    for layer, openings in plotted.items():
+        for got in openings:
+            x, y = mid_of(got['bounds'])
+            grids.setdefault((layer, math.floor(x), math.floor(y)), []).append(got)
+
+    def close(layer, at, reach):
+        """The unclaimed openings within `reach` of a point, the nearest first."""
+        x, y = math.floor(at[0]), math.floor(at[1])
+        found = [got for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                 for got in grids.get((layer, x + dx, y + dy), [])
+                 if not got.get('claimed') and math.dist(mid_of(got['bounds']), at) <= reach]
+        return sorted(found, key=lambda got: math.dist(mid_of(got['bounds']), at))
+
+    def differ(item, text):
+        explained = next((p for p in item['paths'] if losses.cover(p)), item['field'])
+        cell.differ(losses, explained, f'{item["label"]} at {where(*item["at"])}: {text}')
+
+    left = []
+    for item in items:
+        if item['closed']:
+            continue
+        got = item['want'] and next((got for got in close(item['layer'], item['at'], 0.5)
+                                     if same_opening(item['want'], got)), None)
+        if got:
+            got['claimed'] = True
+            if item['problem']:
+                differ(item, item['problem'])
+        else:
+            left.append(item)
+    for item in left:
+        near_by = close(item['layer'], item['at'], 0.5)
+        if not near_by:
+            differ(item, item['problem'] or 'no opening')
+            continue
+        near_by[0]['claimed'] = True
+        wanted = size_text(item['want']['bounds']) if item['want'] else 'another'
+        differ(item, item['problem']
+               or f'an opening of {size_text(near_by[0]["bounds"])}, expected {wanted}')
+    for outline_layer, outline in excused:
+        for got in close(outline_layer, mid_of(outline.bounds()), TOLERANCE):
+            if all(near(a, b) for a, b in zip(got['bounds'], outline.bounds())):
+                got['claimed'] = True
+                break
+    for item in items:
+        near_by = item['closed'] and close(item['layer'], item['at'], TOLERANCE)
+        if near_by:
+            near_by[0]['claimed'] = True
+            differ(item, 'open, expected covered')
+    for layer, at in holes:
+        near_by = close(layer, at, TOLERANCE)
+        if near_by:
+            near_by[0]['claimed'] = True
+    for layer, openings in plotted.items():
+        for got in openings:
+            if not got.get('claimed') and (got['flash'] or layer not in texts):
+                cell.wrong.append(f'opening of {size_text(got["bounds"])} on {layer} at '
+                                  f'{where(*mid_of(got["bounds"]))} is extra')
+    return cell
+
+
 def saved_dielectrics(board):
     """The dielectric sheets of a board file, top first. A layer of the stack holds one, and one
     more after each `addsublayer`."""
@@ -1952,6 +2358,38 @@ def check_board(kicad, name, source, work):
     def pads_of_parts():
         return compare_pads(neutral_pads(board_id, board), file_pads(kept), losses)
 
+    plots = {}
+
+    def openings(suffix):
+        if not plots:
+            folder = work / 'openings'
+            done = kicad.run('pcb', 'export', 'gerbers', '--layers', ','.join(OPENING_LAYERS),
+                             '--disable-aperture-macros', '--no-protel-ext', '-o', f'{folder}/',
+                             str(pcb))
+            if done.returncode != 0:
+                raise KiCadError(f'no mask and paste plots (exit code {done.returncode})')
+            for layer in OPENING_LAYERS:
+                path = folder / f'{name}-{layer.replace(".", "_")}.gbr'
+                plots[layer] = (parse_gerber(path.read_text(encoding='utf-8'))
+                                if path.exists() else [])
+        items, holes = neutral_openings(board_id, board)
+        layers = [layer for layer in OPENING_LAYERS if layer.endswith(suffix)]
+        items = [item for item in items if item['layer'] in layers]
+        filed = file_drawings(kept, own_items(board, 'graphics'), (suffix,))
+        drawings = compare_drawings(neutral_drawings(board_id, board, (suffix,)), filed, losses)
+        excused = [(fill['layer'], fill['outline']) for fill in filed[1] if not fill['part']]
+        texts = {text['layer'] for text in neutral_texts(board_id, board)}
+        if own_items(board, 'texts') or own_items(board, 'graphics'):
+            texts.update(layers)
+        return compare_openings(items, holes, {layer: plots[layer] for layer in layers},
+                                drawings, excused, texts, losses)
+
+    def mask():
+        return openings('.Mask')
+
+    def paste():
+        return openings('.Paste')
+
     def zones():
         # KiCad filled the zones again in its copy, so the saved fills are those we wrote.
         shapes = filled_copper(kept) + zone_fills(written)
@@ -1967,7 +2405,7 @@ def check_board(kicad, name, source, work):
 
     for column, compare in (('nets', nets), ('stackup', stackup), ('drills', drills),
                             ('tracks', tracks), ('vias', vias), ('pads', pads_of_parts),
-                            ('zones', zones), ('texts', texts), ('drawings', drawings)):
+                            ('mask', mask), ('paste', paste), ('zones', zones), ('texts', texts), ('drawings', drawings)):
         try:
             cell = compare()
         except KiCadError as error:

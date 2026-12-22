@@ -113,6 +113,10 @@ def board():
     }
 
 
+def gerber(*lines):
+    return '\n'.join(['%FSLAX46Y46*%', '%MOMM*%', '%LPD*%', 'G01*', *lines, 'M02*', ''])
+
+
 def losses(*paths):
     return check.Losses([{'paths': [path]} for path in paths])
 
@@ -959,6 +963,10 @@ if args[1] == 'drc':
                                 'unconnected_items': []}}))
 elif args[2] == 'ipcd356':
     out.write_text({netlist!r})
+elif args[2] == 'gerbers' and 'F.Mask' in args[args.index('--layers') + 1]:
+    out.mkdir()
+    for layer in ('F_Mask', 'B_Mask'):
+        (out / (name + '-' + layer + '.gbr')).write_text({mask!r})
 elif args[2] == 'gerbers':
     out.mkdir()
     (out / (name + '-job.gbrjob')).write_text({job!r})
@@ -966,6 +974,112 @@ else:
     out.mkdir()
     (out / 'a.drl').write_text({drills!r})
 '''
+
+
+def step(x, y, operation=1, center=None):
+    place = f'X{round(x * 1e6)}Y{round(y * 1e6)}'
+    if center:
+        place += f'I{round(center[0] * 1e6)}J{round(center[1] * 1e6)}'
+    return f'{place}D0{operation}*'
+
+
+def rounded(x, y, width, height, radius):
+    """A region as KiCad 10.0.9 plots a rectangle with round corners without aperture macros."""
+    w, h = width / 2, height / 2
+    lines = ['G36*', 'G01*', step(x - w, y - h + radius, 2)]
+    for corner, along, center in [
+            ((x - w, y + h - radius), (x - w + radius, y + h), (radius, 0)),
+            ((x + w - radius, y + h), (x + w, y + h - radius), (0, -radius)),
+            ((x + w, y - h + radius), (x + w - radius, y - h), (-radius, 0)),
+            ((x - w + radius, y - h), (x - w, y - h + radius), (0, radius))]:
+        lines += ['G01*', step(*corner), 'G75*', 'G02*', step(*along, center=center)]
+    return [*lines, 'G37*']
+
+
+class OpeningTests(unittest.TestCase):
+    """The openings of KiCad's plots against what the document says. The forms of the Gerber
+    lines are those KiCad 10.0.9 plotted of boards written by hand."""
+    VIA_PATH = '/boards/b/vias/v'
+    PAD = '/boards/b/components/c/pads/p'
+
+    def data(self, margin=0.1, tenting=None):
+        data = board()
+        stack = data['vias']['v']['padstack']
+        if tenting is not None:
+            stack['tenting'] = {'mask': tenting, 'low_mask': True}
+        if margin is not None:
+            stack['margins'] = {'mask': {'absolute': margin}}
+        return data
+
+    def cells(self, data, front, back, *paths):
+        items, holes = check.neutral_openings('b', data)
+        plotted = {'F.Mask': check.parse_gerber(gerber(*front)),
+                   'B.Mask': check.parse_gerber(gerber(*back))}
+        items = [item for item in items if item['layer'] in plotted]
+        return check.compare_openings(items, holes, plotted, check.Cell(), [], set(),
+                                      losses(*paths)).result()
+
+    PAD_FLASH = ['%ADD10O,2.200000X4.200000*%', 'D10*', step(30, 21, 3)]
+
+    def via(self, diameter):
+        return [f'%ADD11C,{diameter:.6f}*%', 'D11*', step(10, 20, 3)]
+
+    def test_a_via_and_a_pad_with_their_margins(self):
+        data = self.data()
+        cell = self.cells(data, self.PAD_FLASH + self.via(1.0), self.PAD_FLASH)
+        self.assertEqual((cell['text'], cell['compared']), ('right', 3))
+        cell = self.cells(data, self.PAD_FLASH + self.via(0.8), self.PAD_FLASH)
+        self.assertEqual(cell['text'], 'wrong: via v on F.Mask at (10, 20): an opening of '
+                                       '0.800 by 0.800 mm, expected 1.000 by 1.000 mm')
+        path = f'{self.VIA_PATH}/padstack/margins/mask/absolute'
+        cell = self.cells(data, self.PAD_FLASH + self.via(0.8), self.PAD_FLASH, path)
+        self.assertEqual(cell['result'], 'noted')
+        # A note on another field explains nothing.
+        cell = self.cells(data, self.PAD_FLASH + self.via(0.8), self.PAD_FLASH,
+                          f'{self.VIA_PATH}/padstack/margins/low_mask')
+        self.assertEqual(cell['result'], 'wrong')
+
+    def test_covered_open_and_extra(self):
+        covered = self.data(tenting=True)
+        self.assertEqual(self.cells(covered, self.PAD_FLASH, self.PAD_FLASH)['text'], 'right')
+        cell = self.cells(covered, self.PAD_FLASH + self.via(0.8), self.PAD_FLASH)
+        self.assertEqual(cell['text'],
+                         'wrong: via v on F.Mask at (10, 20): open, expected covered')
+        cell = self.cells(self.data(), self.PAD_FLASH, self.PAD_FLASH)
+        self.assertEqual(cell['text'], 'wrong: via v on F.Mask at (10, 20): no opening')
+        cell = self.cells(covered, self.PAD_FLASH + ['X5000000Y5000000D03*'], self.PAD_FLASH)
+        self.assertEqual(cell['text'],
+                         'wrong: opening of 2.200 by 4.200 mm on F.Mask at (5, 5) is extra')
+        unknown = self.data(margin=None, tenting=False)
+        cell = self.cells(unknown, self.PAD_FLASH + self.via(0.8), self.PAD_FLASH)
+        self.assertEqual(cell['text'],
+                         'wrong: via v on F.Mask at (10, 20): the margin is unknown')
+
+    def test_a_margin_rounds_the_corners_of_a_rectangle(self):
+        data = self.data(margin=None)
+        pad = data['footprints']['f']['pads']['p']
+        pad['drills'] = []
+        pad['padstack']['layers'] = {'top': shape('rectangle', width=4.0, height=2.0)}
+        pad['padstack']['margins'] = {'mask': {'absolute': 0.2}}
+        # The part is turned by 90 degrees.
+        region = rounded(30, 21, 2.4, 4.4, 0.2)
+        self.assertEqual(self.cells(data, region, [])['text'], 'right')
+        sharp = ['%ADD10R,2.400000X4.400000*%', 'D10*', step(30, 21, 3)]
+        self.assertEqual(self.cells(data, sharp, [])['result'], 'wrong')
+
+    def test_a_filled_circle_is_a_ring_as_wide_as_its_radius(self):
+        ring = gerber('%ADD10C,1.000000*%', 'D10*', step(66.5, -10, 2), 'G75*', 'G02*',
+                      step(65.5, -10, center=(-0.5, 0)), step(66.5, -10, center=(0.5, 0)))
+        found = check.parse_gerber(ring)
+        self.assertEqual([[round(v, 3) for v in got['bounds']] for got in found],
+                         [[65, -11, 67, -9]])
+        # A negative margin that leaves nothing gets a flash of one step of KiCad's grid.
+        nothing = gerber('%ADD10R,0.000001X0.000001*%', 'D10*', step(1, 2, 3))
+        self.assertEqual(check.parse_gerber(nothing), [])
+        with self.assertRaises(check.ParseError):
+            check.parse_gerber(gerber('%LPC*%'))
+        with self.assertRaises(check.ParseError):
+            check.parse_gerber('M02*')
 
 
 @unittest.skipIf(sys.platform == 'win32', 'the stand-in program needs a #! line')
@@ -993,7 +1107,9 @@ M30
             folder = Path(folder)
             program = folder / 'kicad-cli'
             program.write_text(FAKE.format(python=sys.executable, netlist=netlist,
-                                           job=json.dumps(JOB), drills=self.DRILLS))
+                                           job=json.dumps(JOB), drills=self.DRILLS,
+                                           mask=gerber('%ADD10O,2.200000X4.200000*%',
+                                                       'D10*', 'X30000000Y21000000D03*')))
             program.chmod(program.stat().st_mode | stat.S_IXUSR)
             boards = folder / 'boards'
             boards.mkdir()
@@ -1020,7 +1136,7 @@ M30
         self.assertEqual(code, 0)
         self.assertEqual(report['kicad'], '10.0.9')
         self.assertEqual(report['boards'][0]['violations'], {'via_dangling': 1})
-        self.assertIn('| good |' + ' right |' * 10 + ' 0 reading, 0 writing |',
+        self.assertIn('| good |' + ' right |' * 12 + ' 0 reading, 0 writing |',
                       table)
 
     def test_a_board_kicad_refuses_fails_and_does_not_hide_the_others(self):

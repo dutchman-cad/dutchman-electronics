@@ -506,14 +506,14 @@ tokens with the saved file.
 | Neutral value | Written form |
 |---|---|
 | Tented side, or no opening | The pad does not name that mask layer |
-| Not tented, or a margin | The pad names `F.Mask`, `B.Mask`, or `*.Mask`, with `solder_mask_margin` when the margin is known |
+| Not tented, or a margin | The pad names `F.Mask`, `B.Mask`, or `*.Mask`, with `solder_mask_margin` when the margin is known. A margin that the pad inherits is written as its own, with one counted note for each face |
 | Drawn mask opening | A filled `fp_poly` or `fp_circle` on the mask layer in the footprint, with a `target.intent_flattened` note |
 | Paste equal to the copper, or a paste margin | The pad names `F.Paste` or `B.Paste`, with `solder_paste_margin` when the margin is known |
 | Unknown | No layer is named, and a note at `mask/top`, `mask/bottom`, or `paste` says so. KiCad then shows the pad covered, or without paste |
 
 `k10-mask-shapes` shows the filled polygon in a flipped footprint, and every pad of our boards
-shows the layer names. No KiCad 10 board of ours sets a margin: the two margin tokens and
-`fp_circle` come from the documented page
+shows the layer names, and `k10-via-mask` sets a mask margin on a pad. The paste margin token
+and `fp_circle` come from the documented page
 https://dev-docs.kicad.org/en/file-formats/sexpr-intro/, as our reader uses them. The mask layers
 and paste layers of the board stand in the layer table with the numbers our boards have.
 
@@ -546,7 +546,8 @@ These stay outside the envelope, each with a note:
   copper is written.
 - Copper of a pad without a hole on an inner layer. The copper on its outer layers is written.
 - Mask and paste of a pad without a hole on a face where it has no copper.
-- Different mask margins on the two sides of one pad: KiCad has one value, so we write none.
+- Different mask margins on the two sides of one pad: KiCad has one value, so we write none, and
+  the pad gets 0 mm.
 - Margin ratios, paste shapes other than the copper, and paste on pads with a hole.
 
 The tests read each shape back on the top and the bottom, turned by 0, 90, and 30 degrees, and
@@ -559,15 +560,36 @@ board itself are written with the [text and graphics](#text-and-graphics).
 
 | Neutral value | Written form | Board that shows it |
 |---|---|---|
-| Tenting known on both sides of a through via | `tenting` with `front` and `back`, each `yes` or `no`, after `layers` | `k10-via-tenting-spans` |
-| The same on a blind via | The same token | `k10-via-fill` |
+| Tented or open on both sides | `tenting` with `front` and `back`, each `yes` or `no`, after `layers`, on every kind of via | `k10-via-tenting-spans`, `k10-via-fill`, and `k10-via-mask` |
+| Known on one side only | The other side is `none`, which is KiCad's board default: covered in the files we write | `k10-via-mask` |
+| A margin without a word on tenting | The side is `no`, as for a pad | |
+| A mask margin | `pad_to_mask_clearance` in `setup`: one value for the board | `k10-via-mask` |
 
-Everything else gets a note at its own path in the padstack: a mask margin, since none of our boards
-shows one on a via; tenting known on one side only; and tenting of buried vias and microvias.
-Without the token KiCad applies the board's own default.
+KiCad 10.0.9 has no mask margin of its own for a via in a board file. It refused a hand-made file
+with `solder_mask_margin` on a via. Its Python scripting can set such a margin, but the board it
+then saved did not have it. An open via gets the board's margin, `pad_to_mask_clearance`, around
+its size on each side.
 
-The round-trip test compares position, size, and tenting of the vias on the Altium boards
-`vias-tenting` and `vias-tented-rule`.
+We choose the margin that is right for the most open via faces. When two are right for as many
+faces, we take the smaller one. One counted `target.feature_dropped` note names every via face
+with another margin, and says the largest difference.
+
+The margin of the board would reach a pad that states none, so such a pad gets
+`solder_mask_margin 0` and opens as before. A pad with a margin of its own keeps it, also when
+that margin is 0. A margin under a covered side opens nothing, so it needs no note.
+
+### What KiCad 10.0.9 opens
+
+We plotted the mask and paste layers of boards written by hand with `kicad-cli pcb export gerbers`.
+
+| Object | Opening |
+|---|---|
+| A via or pad with a margin | Every point within the margin of its copper, so the corners of a rectangle get round |
+| A pad with a negative margin | The copper less the margin on each side. A margin that leaves nothing opens nothing |
+| A via without `tenting` | Nothing, unless the board's `setup` says that vias are not tented |
+| A via with `front no` or `back no` | Only on a face of the board that its span reaches. A buried via opens nothing |
+| A via with no ring on any layer | Its size |
+| An unplated pad as large as its hole | The hole, without the margin of the board, and with the margin of the pad |
 
 ### Mask on the side without copper
 

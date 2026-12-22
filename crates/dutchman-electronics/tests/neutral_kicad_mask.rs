@@ -185,11 +185,11 @@ fn pad_overrides_come_back_or_are_named() {
         assert_eq!(masks, wanted, "{number}");
         assert!(same(margin, expansion), "{number}: {margin:?}");
     }
-    // P5 loses both values, and tented P4 and P6 each lose the value under the mask.
+    // P5 loses both values. P4 and P6 are tented, so the value under their mask opens nothing.
     assert_eq!(written.lost("/padstack/margins/mask-Top/absolute"), 1);
     assert_eq!(written.lost("/padstack/margins/mask-Bottom/absolute"), 1);
-    assert_eq!(written.lost("/padstack/margins/mask-Top"), 1);
-    assert_eq!(written.lost("/padstack/margins/mask-Bottom"), 1);
+    assert_eq!(written.lost("/padstack/margins/mask-Top"), 0);
+    assert_eq!(written.lost("/padstack/margins/mask-Bottom"), 0);
 }
 
 /// A via as it came back: x, diameter, drill, and tenting.
@@ -247,9 +247,23 @@ fn via_tenting_comes_back_on_each_side() {
             (40.0, 0.6, 0.3, [false, false]),
         ],
     );
-    // The expansions stay behind: one note for each side of the five vias.
-    assert_eq!(written.lost("/padstack/margins/mask-Top"), 5);
-    assert_eq!(written.lost("/padstack/margins/mask-Bottom"), 5);
+    // Open faces: four with the board's 0.1 mm and two with the 0.2 mm of the last via. The
+    // board takes 0.1, and one counted note names the two that differ.
+    let margin = written
+        .tree
+        .child("setup")
+        .and_then(|s| s.child("pad_to_mask_clearance"))
+        .and_then(|m| m.num(0))
+        .unwrap();
+    assert!(near(margin, 0.1), "{margin}");
+    assert_eq!(written.lost("/padstack/margins/mask-Top/absolute"), 1);
+    assert_eq!(written.lost("/padstack/margins/mask-Bottom/absolute"), 1);
+    let counted = written
+        .notes
+        .iter()
+        .find(|n| n.message.contains("saves no mask margin on a via"))
+        .unwrap();
+    assert_eq!(counted.count, 2);
 
     let (written, found) = vias("vias-tented-rule.PcbDoc");
     let both = [true, true];

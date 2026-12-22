@@ -1,7 +1,12 @@
-//! Solder mask settings that a KiCad object has no place for, and the tenting of vias, in the
-//! form of our CC0 KiCad 10 boards. The evidence is in `docs/neutral-format/kicad-writer.md`.
+//! The mask settings of vias, the one mask margin of a board, and the mask settings that a KiCad
+//! object has no place for. The evidence is in `docs/neutral-format/kicad-writer.md`.
+use super::pad_shapes::num;
 use dutchman_board_core::{Note, Stage};
-use dutchman_board_model::{Board, LayerKind, Pad, Padstack, Side, Via, ViaType};
+use dutchman_board_model::{Board, LayerKind, Margin, Pad, Padstack, Side, Via, ViaType};
+use std::collections::BTreeMap;
+
+/// How far a via's margin may be from the board's and still give the same opening, millimeters.
+const SAME_MARGIN: f64 = 1e-6;
 
 fn lost(notes: &mut Vec<Note>, path: String, message: String) {
     notes.push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(path));
@@ -25,38 +30,187 @@ fn tented(board: &Board, stack: &Padstack, side: Side) -> Option<bool> {
     stated.all(|t| t == first).then_some(first)
 }
 
-/// The `tenting` token of a via, with a space before it, or nothing. Each setting that is not
-/// written gets a note at its own path.
-pub(super) fn via_tenting(board: &Board, via: &Via, notes: &mut Vec<Note>, path: &str) -> String {
+/// The mask margin that one side of a padstack states, with the ID of its layer.
+fn side_margin<'a>(board: &Board, stack: &'a Padstack, side: Side) -> Option<&'a Margin> {
+    stack
+        .margins
+        .iter()
+        .find(|(id, _)| on_side(board, id, side))
+        .map(|(_, margin)| margin)
+}
+
+/// Whether the source opens the mask over one side of a via: it says the side is open, or it
+/// gives a margin and does not say the side is covered.
+fn opens(board: &Board, stack: &Padstack, side: Side) -> Option<bool> {
+    tented(board, stack, side)
+        .map(|covered| !covered)
+        .or_else(|| side_margin(board, stack, side).map(|_| true))
+}
+
+/// Whether a via reaches the top and the bottom face of the board.
+fn reaches(via: &Via, copper: &[(String, String)]) -> (bool, bool) {
+    let through = via.via_type == ViaType::Through;
+    match &via.span {
+        Some(span) => (
+            copper.first().is_some_and(|(id, _)| *id == span.start),
+            copper.last().is_some_and(|(id, _)| *id == span.end),
+        ),
+        None => (through, through),
+    }
+}
+
+/// The mask margin of the board, KiCad's `pad_to_mask_clearance`. KiCad 10.0.9 saves no margin
+/// on a via, so every open via gets this one. We take the margin that is right for the most open
+/// via faces; of two that are right for as many, the smaller one. Zero when no via states one.
+pub(super) fn board_margin(board: &Board, copper: &[(String, String)]) -> f64 {
+    let mut found: BTreeMap<u64, (f64, usize)> = BTreeMap::new();
+    for via in board.vias.values() {
+        let (top, bottom) = reaches(via, copper);
+        for (side, reached) in [(Side::Top, top), (Side::Bottom, bottom)] {
+            let stack = &via.padstack;
+            if !reached || opens(board, stack, side) != Some(true) {
+                continue;
+            }
+            let Some(margin) = side_margin(board, stack, side).and_then(|m| m.absolute) else {
+                continue;
+            };
+            let margin = num(margin);
+            let entry = found.entry(margin.to_bits()).or_insert((margin, 0));
+            entry.1 = entry.1.saturating_add(1);
+        }
+    }
+    found
+        .into_values()
+        .max_by(|a, b| {
+            a.1.cmp(&b.1)
+                .then_with(|| b.0.abs().total_cmp(&a.0.abs()))
+                .then_with(|| a.0.total_cmp(&b.0))
+        })
+        .map_or(0.0, |(margin, _)| margin)
+}
+
+/// Puts the board's mask margin in the `setup` of a written board: after the stack, where KiCad
+/// saves it, or in a `setup` of its own after the layer table. A margin of zero is KiCad's own.
+pub(super) fn write_board_margin(output: &mut String, margin: f64) {
+    if margin == 0.0 {
+        return;
+    }
+    let token = format!("(pad_to_mask_clearance {margin})");
+    const STACK_END: &str = "\n))\n";
+    const TABLE_END: &str = "(25 \"Edge.Cuts\" user))\n";
+    if let Some(start) = output.find("(setup (stackup\n") {
+        if let Some(end) = output.get(start..).and_then(|stack| stack.find(STACK_END)) {
+            // Between the parenthesis that closes the stack and the one that closes `setup`.
+            let at = start.saturating_add(end).saturating_add(2);
+            output.insert_str(at, &format!("\n{token}"));
+        }
+    } else if let Some(start) = output.find(TABLE_END) {
+        let at = start.saturating_add(TABLE_END.len());
+        output.insert_str(at, &format!("(setup {token})\n"));
+    }
+}
+
+/// The `tenting` token of a via, with a space before it, or nothing. `faces` says whether the via
+/// reaches the top and the bottom, and `board_margin` is the margin that KiCad gives each of its
+/// openings. A side whose margin differs from that one goes to `unlike`, with the difference; each
+/// other setting that is not written gets a note at its own path.
+pub(super) fn via_tenting(
+    board: &Board,
+    via: &Via,
+    faces: (bool, bool),
+    board_margin: f64,
+    unlike: &mut Vec<(String, f64)>,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> String {
     let stack = &via.padstack;
-    for (id, margin) in &stack.margins {
-        let size = margin
-            .absolute
-            .map_or_else(String::new, |m| format!(" of {m:.4} mm"));
-        lost(
-            notes,
-            format!("{path}/padstack/margins/{id}"),
-            format!("Our boards show no mask margin on a via, so its margin{size} is not written; KiCad applies its own"),
-        );
+    for (side, reached) in [(Side::Top, faces.0), (Side::Bottom, faces.1)] {
+        if !reached || opens(board, stack, side) != Some(true) {
+            continue;
+        }
+        let unknown = format!("The margin of this open side is unknown; KiCad applies the board's mask margin of {board_margin} mm");
+        let Some((id, margin)) = stack
+            .margins
+            .iter()
+            .find(|(id, _)| on_side(board, id, side))
+        else {
+            for id in stack.tenting.keys().filter(|id| on_side(board, id, side)) {
+                lost(
+                    notes,
+                    format!("{path}/padstack/margins/{id}"),
+                    unknown.clone(),
+                );
+            }
+            continue;
+        };
+        let field = format!("{path}/padstack/margins/{id}");
+        if margin.ratio.is_some() {
+            lost(
+                notes,
+                format!("{field}/ratio"),
+                "KiCad has no mask margin by ratio on a via".into(),
+            );
+        }
+        match margin.absolute {
+            None => lost(notes, format!("{field}/absolute"), unknown),
+            Some(own) if (own - board_margin).abs() > SAME_MARGIN => {
+                unlike.push((format!("{field}/absolute"), (own - board_margin).abs()));
+            }
+            Some(_) => {}
+        }
     }
-    let shown = matches!(via.via_type, ViaType::Through | ViaType::Blind);
-    let sides = (
-        tented(board, stack, Side::Top),
-        tented(board, stack, Side::Bottom),
+    for id in stack.margins.keys() {
+        if board
+            .layers
+            .get(id)
+            .is_some_and(|l| l.kind == LayerKind::Paste)
+        {
+            lost(
+                notes,
+                format!("{path}/padstack/margins/{id}"),
+                "KiCad has no solder paste on a via, so this margin is not written".into(),
+            );
+        }
+    }
+    let word = |side| match opens(board, stack, side) {
+        Some(true) => "no",
+        Some(false) => "yes",
+        None => "none",
+    };
+    for (id, tented_side) in &stack.tenting {
+        let written = [Side::Top, Side::Bottom].into_iter().any(|side| {
+            on_side(board, id, side) && tented(board, stack, side) == Some(*tented_side)
+        });
+        if !written {
+            let state = if *tented_side { "tented" } else { "open" };
+            lost(
+                notes,
+                format!("{path}/padstack/tenting/{id}"),
+                format!("The via is {state} on this layer, which is not written: a KiCad via states the mask once for each face"),
+            );
+        }
+    }
+    match (word(Side::Top), word(Side::Bottom)) {
+        ("none", "none") => String::new(),
+        (front, back) => format!(" (tenting (front {front}) (back {back}))"),
+    }
+}
+
+/// One counted note for all the via openings that take the board's margin instead of their own.
+pub(super) fn unlike_margins(unlike: Vec<(String, f64)>, board_margin: f64, notes: &mut Vec<Note>) {
+    if unlike.is_empty() {
+        return;
+    }
+    let most = unlike.iter().fold(0.0_f64, |most, (_, d)| most.max(*d));
+    let count = unlike.len();
+    let mut note = Note::new(
+        "target.feature_dropped",
+        Stage::Encode,
+        format!("KiCad 10.0.9 saves no mask margin on a via, so {count} via opening(s) take the board's {board_margin} mm, up to {most:.4} mm from their own"),
     );
-    if let (true, (Some(front), Some(back))) = (shown, sides) {
-        let word = |tented: bool| if tented { "yes" } else { "no" };
-        return format!(" (tenting (front {}) (back {}))", word(front), word(back));
-    }
-    for (id, tented) in &stack.tenting {
-        let state = if *tented { "tented" } else { "open" };
-        lost(
-            notes,
-            format!("{path}/padstack/tenting/{id}"),
-            format!("The via is {state} on this side, which is not written: our boards show tenting only on through and blind vias, with both sides known"),
-        );
-    }
-    String::new()
+    note.count = count as u64;
+    note.field_paths = unlike.into_iter().map(|(path, _)| path).collect();
+    notes.push(note);
 }
 
 /// Notes what a surface pad with copper on `near` alone says about the mask on the other side,
