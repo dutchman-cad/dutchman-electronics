@@ -111,6 +111,53 @@ fn a_via_reaching_the_bottom_is_blind_and_skips_layers_without_copper() {
     }
 }
 
+/// The via of `tscircuit-connectivity.json` is at (0, 8), 0.6 mm wide with a 0.3 mm hole.
+#[test]
+fn a_through_via_notes_its_net_only_when_it_is_unknown() {
+    for (state, noted) in [("unconnected", false), ("unknown", true)] {
+        let (elements, notes) = written(PADS, |board| {
+            for via in board["vias"].as_object_mut().unwrap().values_mut() {
+                via["net"] = json!({"state": state});
+            }
+        });
+        let vias = of(&elements, "pcb_via");
+        assert_eq!(vias.len(), 1);
+        near(&vias[0]["x"], 0.0);
+        near(&vias[0]["y"], 8.0);
+        near(&vias[0]["outer_diameter"], 0.6);
+        near(&vias[0]["hole_diameter"], 0.3);
+        assert!(vias[0].get("source_net_id").is_none());
+        let id = vias[0]["pcb_via_id"].as_str().unwrap();
+        assert_eq!(lost(&notes, &format!("{id}/net")), noted, "{state}");
+    }
+}
+
+/// R1 of `tscircuit-connectivity.json` has its surface pad at (-11, 0) and its plated pad at (-9, 0).
+#[test]
+fn a_pad_notes_its_net_only_when_it_is_unknown_or_left_out() {
+    let pads = |net: Option<&str>| {
+        let (elements, notes) = written(PADS, |board| {
+            let part = &mut board["components"]["c"];
+            part["pad_nets"] = json!({});
+            if let Some(state) = net {
+                part["pad_nets"] = json!({"p": {"state": state}, "plated": {"state": state}});
+            }
+            board["nets"]["signal"]["pins"] = json!([]);
+        });
+        for (kind, x) in [("pcb_smtpad", -11.0), ("pcb_plated_hole", -9.0)] {
+            let pads = of(&elements, kind);
+            assert_eq!(pads.len(), 1);
+            near(&pads[0]["x"], x);
+            near(&pads[0]["y"], 0.0);
+            assert!(pads[0].get("pcb_port_id").is_none());
+        }
+        ["p", "plated"].map(|pad| lost(&notes, &format!("/components/c/pad_nets/{pad}")))
+    };
+    assert_eq!(pads(Some("unconnected")), [false; 2]);
+    assert_eq!(pads(Some("unknown")), [true; 2]);
+    assert_eq!(pads(None), [true; 2]);
+}
+
 /// A via that only joins planes has no ring at all: its copper ends at its 0.4 mm hole.
 #[test]
 fn a_via_without_a_ring_is_as_wide_as_its_hole() {

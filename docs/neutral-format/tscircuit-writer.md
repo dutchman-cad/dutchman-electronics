@@ -65,7 +65,8 @@ the copper areas section covers current fills.
 
 Canonical JSON serialization and ordered neutral maps provide identical bytes
 on repeated encoding. The format crate depends only on other format crates.
-The cross-boundary reader comparison lives under the repository command tests.
+The cross-boundary reader comparison lives under the repository command tests. CI also
+[compares every written file with its source](circuit-json-acceptance.md).
 The CC0 neutral fixture's known numbers are in
 [examples/README.md](../../board-format/examples/README.md). Tests check JSON
 shape, numeric geometry within 0.001 mm, deterministic bytes, strict refusal,
@@ -201,6 +202,7 @@ The fields come from the vendored `src/pcb/pcb_via.ts`, `src/pcb/pcb_trace.ts`, 
 | Microvia with a partial span | The same | That it is a microvia, at `via_type` |
 | Via with an unknown span | Nothing | The whole via |
 | Net of a pad with a number | A port named by that number | |
+| Unknown net of a via or pad, also when `pad_nets` leaves the pad out | No net | A note at the `net` of the via, or at the pad in `pad_nets` |
 | Net of a pad without a number | A port with a generated name | A `source.recovery_applied` note at the pad's `number` |
 
 **Vias.** We write a partial span only when the source states it and nothing contradicts it: the

@@ -884,11 +884,21 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 &format!("{source}/placement"),
                 &mut notes,
             );
-            for (pad, reference) in &c.pad_nets {
-                if matches!(reference, NetRef::Unknown) {
-                    loss(&mut notes, &format!("{source}/pad_nets/{pad}"));
-                    growth.report(&notes)?;
-                }
+            let unknown = c
+                .pad_nets
+                .iter()
+                .filter(|(_, net)| matches!(net, NetRef::Unknown))
+                .map(|(pad, _)| pad);
+            // The net of a pad that `pad_nets` leaves out is unknown too.
+            let left_out = b
+                .footprints
+                .get(&c.footprint)
+                .into_iter()
+                .flat_map(|fp| fp.pads.keys())
+                .filter(|pad| !c.pad_nets.contains_key(*pad));
+            for pad in unknown.chain(left_out) {
+                loss(&mut notes, &format!("{source}/pad_nets/{pad}"));
+                growth.report(&notes)?;
             }
             let mut kept = vec![
                 "placement",

@@ -4,7 +4,7 @@
   kicad_acceptance.py CONVERTED_DIR OUT_DIR [--kicad-cli kicad-cli] [--jobs N]
 
 CONVERTED_DIR holds NAME.kicad_pcb, NAME.neutral.json, and NAME.notes.json for each board, as
-the example `altium_to_targets` of crates/board-neutral writes them. We run kicad-cli on every
+the example `board_to_targets` of crates/board-neutral writes them. We run kicad-cli on every
 board and compare what it says with the neutral document. OUT_DIR gets kicad-acceptance.json
 and kicad-acceptance.md. docs/neutral-format/kicad-acceptance.md explains each cell.
 
