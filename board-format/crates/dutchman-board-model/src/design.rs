@@ -57,6 +57,16 @@ object! {
     }
 }
 
+object! {
+    /// Two nets that form a differential pair. Pairs are stated, never inferred from net names.
+    pub struct DifferentialPair {
+        /// Net ID of the positive side.
+        pub positive: Id,
+        /// Net ID of the negative side.
+        pub negative: Id,
+    }
+}
+
 /// What a rule applies to. An empty selector list is invalid.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]

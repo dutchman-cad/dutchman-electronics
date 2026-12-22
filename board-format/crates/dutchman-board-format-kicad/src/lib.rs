@@ -6,6 +6,8 @@ use serde_json::Value;
 mod annotations;
 mod copper_areas;
 mod pad_shapes;
+mod project;
+pub use project::{combine_notes, encode_project};
 
 /// A staged artifact and the additional encode losses.
 pub struct Encoded {
@@ -452,7 +454,7 @@ fn footprints(
 }
 
 /// Validates and stages one board. Strict mode refuses any inherited or additional loss.
-/// No project file, resource loading, or destination I/O is performed.
+/// No project file ([`encode_project`] returns it), resource loading, or destination I/O is performed.
 pub fn encode(document: &Document, budget: &Budget, strict: bool) -> Result<Encoded, Refusal> {
     let checked = check(document, budget)?;
     if !checked.findings.is_empty() {
