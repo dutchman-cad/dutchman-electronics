@@ -179,8 +179,8 @@ dutchman-electronics convert board.PcbDoc --to kicad --out board.kicad_pcb --not
 `--to` takes `kicad`, `tscircuit`, or `neutral`. The board you convert is never changed. For
 KiCad we write the board file only, with no project file or schematic.
 
-**This is an early version, and part of a board can stay behind.** For example, the KiCad board
-has no silkscreen texts or drawings yet. After each conversion we print how many things did not
+**This is an early version, and part of a board can stay behind.** For example, pads have
+no pin numbers yet. After each conversion we print how many things did not
 carry over, by kind and with the first few names. Read that list before you use the new file.
 
 | Option | What it does |
