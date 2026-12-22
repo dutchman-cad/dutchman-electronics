@@ -93,6 +93,13 @@ pub enum Constraint {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max: Option<f64>,
     },
+    /// The size a hole may have: the diameter of a round one, or the width of a slot.
+    HoleSize {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<f64>,
+    },
     Via {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         diameter: Option<f64>,

@@ -1474,7 +1474,9 @@ impl V<'_> {
                     self.opt_nonneg(&j(&cp, "max_length"), *max_length);
                     self.opt_nonneg(&j(&cp, "max_skew"), *max_skew);
                 }
-                Constraint::Length { min, max } => range(self, "min", *min, *max),
+                Constraint::Length { min, max } | Constraint::HoleSize { min, max } => {
+                    range(self, "min", *min, *max);
+                }
                 Constraint::Opaque { .. } => self.notes.push(
                     Note::new(
                         "rule.opaque_retained",

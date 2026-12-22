@@ -179,7 +179,7 @@ dutchman-electronics convert board.PcbDoc --to kicad --out board.kicad_pcb --not
 
 `--to` takes `kicad`, `tscircuit`, or `neutral`. The board you convert is never changed.
 
-A KiCad board keeps its net classes, its smallest allowed track width and clearance, and its
+A KiCad board keeps its net classes, its smallest allowed track width, hole, and clearance, and its
 text variables in a second file, the project file. When your board has any of these, we write
 that file too, beside the board and with the same name. The command above then prints:
 
@@ -188,6 +188,10 @@ wrote board.kicad_pcb
 wrote board.kicad_pro
 wrote board.kicad_pcb.notes.json
 ```
+
+KiCad checks a board without such a file against limits of its own, and would report every smaller
+track, via, and hole. If your board has some, the project file holds the smallest size we found, and
+a note says so.
 
 Keep the first two files together: when you open the board, KiCad finds its project by the name.
 The parameters of an Altium project become KiCad text variables. A board with nothing for the

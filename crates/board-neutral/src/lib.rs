@@ -572,6 +572,8 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
     let mut records = Vec::new();
     let (mut off, mut beside, mut narrower, mut unread) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    // Rules whose neutral rule has only the values that hold on every layer.
+    let mut by_layer = Vec::new();
     // The kinds with a neutral rule: another rule of such a kind may be an exception to it.
     let typed: BTreeSet<&str> = board
         .design_rules
@@ -596,6 +598,16 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
                 if let Some(fields) = record.as_object_mut() {
                     fields.insert("rule".into(), json!(id));
                 }
+                if let b::RuleConstraint::TrackWidth {
+                    min,
+                    preferred,
+                    max,
+                } = constraint
+                {
+                    if min.is_none() || preferred.is_none() || max.is_none() {
+                        by_layer.push(label);
+                    }
+                }
                 let constraint = match constraint {
                     b::RuleConstraint::Clearance { min } => n::Constraint::Clearance { min },
                     b::RuleConstraint::TrackWidth {
@@ -603,8 +615,12 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
                         preferred,
                         max,
                     } => n::Constraint::TrackWidth {
+                        min,
+                        preferred,
+                        max,
+                    },
+                    b::RuleConstraint::HoleSize { min, max } => n::Constraint::HoleSize {
                         min: Some(min),
-                        preferred: Some(preferred),
                         max: Some(max),
                     },
                 };
@@ -643,6 +659,11 @@ fn design_rules(board: &b::Board, out: &mut n::Board, doc: &mut n::Document) {
     doc.notes.extend(retained(
         "Design rules of a kind, or with values, that we do not read are kept as source records.",
         unread,
+    ));
+    doc.notes.extend(retained(
+        "Design rules with values that differ by layer become neutral rules without those values; \
+         the source records keep them.",
+        by_layer,
     ));
     doc.notes.extend(retained(
         "Design rules for some objects only are kept as source records with their scope as written.",

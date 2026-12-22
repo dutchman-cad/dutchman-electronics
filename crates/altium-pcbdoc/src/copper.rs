@@ -709,6 +709,13 @@ impl CopperLayers {
         }
     }
 
+    /// The numbers of the mid layers the board has: Mid Layer n is layer byte n + 1.
+    pub(crate) fn mid_layers(&self) -> std::collections::BTreeSet<u8> {
+        (1..=30)
+            .filter(|n| self.copper_index(n + 1).is_some())
+            .collect()
+    }
+
     /// The index in `layers` of a copper layer that is not a plane.
     fn copper_index(&self, number: u8) -> Option<usize> {
         if self.mapped.contains_key(&number) || INTERNAL_PLANES.contains(&number) {

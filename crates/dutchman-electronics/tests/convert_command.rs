@@ -350,7 +350,9 @@ fn the_board_inside_a_project_is_never_replaced() {
     assert_eq!(scratch.files(), names);
 }
 
-/// dense-board's README.txt: track width 0.150 to 0.500 (0.200 preferred), clearance 0.254.
+/// dense-board's README.txt: track width 0.150 to 0.500 (0.200 preferred), clearance 0.254, and
+/// no track, via, hole, or ring smaller than those or KiCad's own minimums. Its hole size rule is at
+/// Altium's 1 mil.
 #[test]
 fn board_rules_become_the_minimums_of_a_kicad_project() {
     let scratch = Scratch::new("rules");
@@ -367,8 +369,12 @@ fn board_rules_become_the_minimums_of_a_kicad_project() {
     let rules = written["board"]["design_settings"]["rules"]
         .as_object()
         .unwrap();
-    assert_eq!(rules.len(), 2);
+    assert_eq!(rules.len(), 3);
     assert!(near(rules["min_clearance"].as_f64().unwrap(), 0.254));
+    assert!(near(
+        rules["min_through_hole_diameter"].as_f64().unwrap(),
+        0.0254
+    ));
     assert!(near(rules["min_track_width"].as_f64().unwrap(), 0.150));
 
     let report: CommandReport = serde_json::from_slice(&std::fs::read(&notes).unwrap()).unwrap();

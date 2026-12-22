@@ -4,6 +4,7 @@
 //! A KiCad pad has one frame: its hole sits at the pad position, the copper is moved off it by the
 //! drill offset, and every layer turns with the pad. We pick that frame for each pad, so a hole
 //! off the pad center, an offset shape, and a turned slot all keep their exact place.
+use super::sizes::{ring, Bored};
 use super::unused_layers::{self, Joins, Place};
 use super::{dropped, point, quoted, Growth};
 use dutchman_board_core::{Note, Refusal, Stage, WorkMeter};
@@ -140,6 +141,10 @@ pub(super) fn write_pads(
         };
         drawn.push_str(&opening.drawn);
         let at = flip.apply(add(pad.position, turned(built.origin, pad.rotation)));
+        if let Some(bored) = &built.bored {
+            let on_board = add(placement.position, turned(at, placement.rotation));
+            growth.sizes.bored(on_board, bored);
+        }
         output.push_str(&format!(
             "(pad {} {} {} (size {} {}) (layers {}{}){unused}{}{} (at {} {})",
             quoted(pad.number.as_deref().unwrap_or_default()),
@@ -243,6 +248,7 @@ pub(super) fn write_board_drills(
                 continue;
             }
         };
+        growth.sizes.bored(drill.offset, &bore.bored(None));
         let (copper, turn) = bare_hole(&bore);
         output.push_str(&format!(
             "(footprint \"neutral:board_drill\" (layer \"F.Cu\") (at {})\n(property \"Reference\" \"\")\n(pad \"\" np_thru_hole {} (size {} {}) (layers \"*.Cu\"{}){} (at 0 0 {}))\n)\n",
@@ -405,14 +411,47 @@ struct Bore {
 }
 
 impl Bore {
+    /// The size of the hole along the x and y axes of a pad turned by `turn`.
+    fn sides(&self, turn: f64) -> (f64, f64) {
+        let upright = quarters(one_turn(self.rotation, -turn)).is_some_and(|n| n % 2 == 1);
+        if self.slot && upright {
+            (self.wide, self.long)
+        } else {
+            (self.long, self.wide)
+        }
+    }
+
+    /// The hole as KiCad's board minimums see it, with the narrowest copper around it.
+    fn bored(&self, ring: Option<f64>) -> Bored {
+        Bored {
+            size: self.long.min(self.wide),
+            round: !self.slot,
+            ring,
+        }
+    }
+
+    /// The narrowest copper around the hole in a pad of these shapes turned by `turn`. Only when
+    /// all have straight or round sides around their middle, and the hole is in that middle.
+    fn ring<'c>(&self, copper: impl Iterator<Item = &'c Copper>, turn: f64) -> Option<f64> {
+        let (x, y) = self.sides(turn);
+        copper
+            .map(|c| {
+                let simple =
+                    !c.chamfered && matches!(c.name, "circle" | "oval" | "rect" | "roundrect");
+                simple.then(|| ring(c.width, x).min(ring(c.height, y)))
+            })
+            .reduce(|a, b| Some(a?.min(b?)))
+            .flatten()
+    }
+
     /// The `drill` token in a pad turned by `turn`, with the copper `offset` off the hole. The
     /// caller keeps a slot on an axis of the pad.
     fn token(&self, turn: f64, offset: Point) -> String {
-        let upright = quarters(one_turn(self.rotation, -turn)).is_some_and(|n| n % 2 == 1);
-        let size = match (self.slot, upright) {
-            (false, _) => format!("{}", num(self.long)),
-            (true, false) => format!("oval {} {}", num(self.long), num(self.wide)),
-            (true, true) => format!("oval {} {}", num(self.wide), num(self.long)),
+        let (x, y) = self.sides(turn);
+        let size = if self.slot {
+            format!("oval {} {}", num(x), num(y))
+        } else {
+            format!("{}", num(x))
         };
         if length(offset) <= SAME {
             format!(" (drill {size})")
@@ -502,6 +541,7 @@ struct Built<'a> {
     /// Quoted copper layer names.
     layers: &'static str,
     drill: String,
+    bored: Option<Bored>,
     /// The `padstack` token when layers differ.
     stack: String,
     /// The KiCad pad position and turn in the neutral pad's own frame.
@@ -574,6 +614,7 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Built<'a>, &'s
             copper,
             layers: "\"*.Cu\"",
             drill: bore.token(turn, Point::default()),
+            bored: Some(bore.bored(None)),
             stack: String::new(),
             origin: drill.offset,
             turn,
@@ -624,6 +665,8 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Built<'a>, &'s
     let origin = drill.offset;
     let mut center = offset;
     let mut stack = String::new();
+    // The copper of the other layers, when it differs.
+    let mut others = Vec::new();
     let copper = match plain(shape, one_turn(rotation, -turn), flip) {
         Some(copper) => {
             let mut entries = Vec::new();
@@ -657,6 +700,7 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Built<'a>, &'s
                     ));
                 }
                 stack.push(')');
+                others = entries;
             }
             copper
         }
@@ -671,11 +715,16 @@ fn build<'a>(layers: &Layers, pad: &'a Pad, flip: Flip) -> Result<Built<'a>, &'s
         }
     };
     let moved = flip.apply(turned(sub(center, origin), -turn));
+    let measured = drill.plating == Plating::Plated && length(moved) <= SAME;
+    let ring = measured
+        .then(|| bore.ring(std::iter::once(&copper).chain(&others), turn))
+        .flatten();
     Ok(Built {
         kind,
         copper,
         layers: "\"*.Cu\"",
         drill: bore.token(turn, moved),
+        bored: Some(bore.bored(ring)),
         stack,
         origin,
         turn,
@@ -710,6 +759,7 @@ fn surface_pad(only: &LayerShape, flip: Flip) -> Result<Built<'_>, &'static str>
         copper,
         layers: if flip.bottom { "\"B.Cu\"" } else { "\"F.Cu\"" },
         drill: String::new(),
+        bored: None,
         stack: String::new(),
         origin,
         turn,

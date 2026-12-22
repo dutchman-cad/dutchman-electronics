@@ -16,7 +16,7 @@ use dutchman_board_core::{
 };
 
 /// The initial stable codes the specification reserves, in its table order.
-const SPEC_CODES: [&str; 16] = [
+const SPEC_CODES: [&str; 17] = [
     "source.opaque_retained",
     "source.unsupported_dropped",
     "source.recovery_applied",
@@ -31,6 +31,7 @@ const SPEC_CODES: [&str; 16] = [
     "rule.opaque_retained",
     "target.feature_dropped",
     "target.intent_flattened",
+    "target.setting_derived",
     "fidelity.invalidated",
     "legacy.unclassified",
 ];
@@ -79,6 +80,11 @@ fn a_note_starts_from_its_registered_default() {
     assert_eq!(
         (info.severity, info.disposition),
         (Severity::Info, Disposition::RetainedOpaque)
+    );
+    let derived = Note::new("target.setting_derived", Stage::Encode, "x");
+    assert_eq!(
+        (derived.severity, derived.disposition),
+        (Severity::Info, Disposition::Substituted)
     );
 }
 

@@ -8,8 +8,10 @@
     clippy::panic,
     clippy::unreachable
 )]
-use dutchman_board_core::{Budget, Note, Refusal, RefusalKind, Registry};
-use dutchman_board_format_kicad::{combine_notes, encode, encode_project, Encoded};
+use dutchman_board_core::{Budget, Note, Refusal, RefusalKind, Registry, Severity};
+use dutchman_board_format_kicad::{
+    combine_notes, encode, encode_project, encode_with_project, Encoded,
+};
 use dutchman_board_model::Document;
 use serde_json::{json, Value};
 
@@ -183,6 +185,7 @@ fn a_missing_default_class_is_noted_and_not_invented() {
     let board = &mut value["boards"]["b1"];
     board["nets"]["n1"]["classes"] = json!([]);
     board["netclasses"] = json!({ "usb": { "name": "USB", "clearance": 0.15 } });
+    board["rules"] = json!({});
     let doc = document(value);
     assert_eq!(
         written(&doc)["net_settings"]["classes"],
@@ -418,4 +421,409 @@ fn a_board_with_its_project_replaces_the_general_notes() {
     // The board still loses what else its nets hold, and the project's own losses stay.
     assert!(paths(&all).contains(&"/boards/b1/nets"));
     assert!(paths(&all).contains(&"/boards/b1/differential_pairs/usb_data"));
+}
+
+// ---- the smallest objects of the board ----------------------------------------------------
+
+/// A bare board with four copper layers, and no rule and no net class.
+fn plain_board() -> Value {
+    json!({
+        "format": "name.pcb", "format_version": "1.0", "project": { "id": "p" },
+        "boards": { "b": {
+            "layers": {
+                "top": { "kind": "copper", "side": "top" },
+                "in1": { "kind": "copper", "side": "internal" },
+                "in2": { "kind": "copper", "side": "internal" },
+                "bot": { "kind": "copper", "side": "bottom" }
+            },
+            "stackup": { "strata": [
+                { "id": "s1", "layer": "top" }, { "id": "s2", "layer": "in1" },
+                { "id": "s3", "layer": "in2" }, { "id": "s4", "layer": "bot" }
+            ] }
+        } }
+    })
+}
+
+const COPPER: [&str; 4] = ["top", "in1", "in2", "bot"];
+
+fn round(diameter: f64) -> Value {
+    json!({ "state": "shape", "shape": { "type": "circle", "diameter": diameter } })
+}
+
+fn track(width: f64) -> Value {
+    json!({
+        "net": { "state": "unconnected" }, "layer": "top",
+        "width": { "type": "fixed", "width": width },
+        "path": [{ "curve": {
+            "type": "line", "start": { "x": 0, "y": -20 }, "end": { "x": 5, "y": -20 }
+        } }]
+    })
+}
+
+/// A via at `x` that joins the copper layers `from` to `to`, by their place in the stack.
+fn via(kind: &str, x: f64, (diameter, drill): (f64, f64), (from, to): (usize, usize)) -> Value {
+    let layers: serde_json::Map<_, _> = COPPER[from..=to]
+        .iter()
+        .map(|layer| (layer.to_string(), round(diameter)))
+        .collect();
+    let (start, end) = (COPPER[from], COPPER[to]);
+    let span = if (from, to) == (0, 3) {
+        json!({ "type": "through" })
+    } else {
+        json!({ "type": "layers", "start": start, "end": end })
+    };
+    json!({
+        "position": { "x": x, "y": 0 }, "via_type": kind, "net": { "state": "unconnected" },
+        "span": { "start": start, "end": end }, "padstack": { "layers": layers },
+        "drills": [{
+            "id": format!("bore-{x}"), "plating": "plated", "span": span,
+            "profile": { "type": "round", "diameter": drill }
+        }]
+    })
+}
+
+fn through(x: f64, diameter: f64, drill: f64) -> Value {
+    via("through", x, (diameter, drill), (0, 3))
+}
+
+/// A plated pad at (0, 10) with this copper on every layer.
+fn with_pad(copper: &Value, profile: Value, offset: f64) -> Value {
+    let layers: serde_json::Map<_, _> = COPPER
+        .iter()
+        .map(|layer| (layer.to_string(), copper.clone()))
+        .collect();
+    let mut value = plain_board();
+    let board = &mut value["boards"]["b"];
+    board["footprints"] = json!({ "f": { "pads": { "p": {
+        "number": "1", "position": { "x": 0, "y": 0 }, "padstack": { "layers": layers },
+        "drills": [{
+            "id": "bore", "plating": "plated", "span": { "type": "through" },
+            "offset": { "x": offset, "y": 0 }, "profile": profile
+        }]
+    } } } });
+    board["components"] = json!({ "c": {
+        "footprint": "f", "designator": "J1", "body_mode": "unknown",
+        "placement": { "position": { "x": 0, "y": 10 }, "rotation": 0, "side": "top" }
+    } });
+    value
+}
+
+fn with_vias(vias: &[Value]) -> Value {
+    let mut value = plain_board();
+    for (i, via) in vias.iter().enumerate() {
+        value["boards"]["b"]["vias"][format!("v{i}")] = via.clone();
+    }
+    value
+}
+
+/// The board minimums in the project file, after a check that the board has every object.
+fn minimums(value: &Value) -> Value {
+    let doc = document(value.clone());
+    let board = String::from_utf8(encode(&doc, &Budget::default(), false).unwrap().bytes).unwrap();
+    let parts = &value["boards"]["b"];
+    let count = |key: &str| {
+        let objects = parts.get(key);
+        objects.map_or(0, |o| match o {
+            Value::Object(objects) => objects.len(),
+            _ => o.as_array().unwrap().len(),
+        })
+    };
+    for (token, expected) in [
+        ("(segment ", count("routes")),
+        ("(via ", count("vias")),
+        ("(pad ", count("components") + count("drills")),
+    ] {
+        assert_eq!(board.matches(token).count(), expected, "{token}\n{board}");
+    }
+    let rules = &written(&doc)["board"]["design_settings"]["rules"];
+    if rules.is_null() {
+        json!({})
+    } else {
+        rules.clone()
+    }
+}
+
+/// Our note codes with their severities at one path.
+fn codes(notes: &[Note], path: &str) -> Vec<(String, Severity)> {
+    notes
+        .iter()
+        .filter(|n| n.field_paths == [path])
+        .map(|n| (n.code.clone(), n.severity))
+        .collect()
+}
+
+#[test]
+fn small_objects_without_a_rule_give_measured_minimums() {
+    let mut value = with_vias(&[through(0.0, 0.4, 0.2), through(5.0, 0.8, 0.4)]);
+    value["boards"]["b"]["routes"] = json!({ "a": track(0.1), "b": track(0.5) });
+    assert_eq!(
+        minimums(&value),
+        json!({
+            "min_through_hole_diameter": 0.2,
+            "min_track_width": 0.1,
+            "min_via_diameter": 0.4
+        })
+    );
+    let notes = project(&document(value)).notes;
+    let derived = ("target.setting_derived".to_string(), Severity::Info);
+    assert_eq!(codes(&notes, "/boards/b/rules"), vec![derived; 3]);
+    for (message, size) in messages(&notes, "/boards/b/rules")
+        .iter()
+        .zip(["0.1 mm", "0.4 mm", "0.2 mm"])
+    {
+        assert!(message.contains(&format!("has {size}")), "{message}");
+        assert!(message.contains("measured on the board"), "{message}");
+        assert!(message.contains("not a rule"), "{message}");
+    }
+    for note in &notes {
+        Registry::core().check_note(note).unwrap();
+    }
+}
+
+#[test]
+fn objects_as_large_as_kicads_minimums_add_nothing() {
+    // The vias are 0.25 mm apart from hole to hole, and leave a ring of 0.1 mm.
+    let mut value = with_vias(&[through(0.0, 0.5, 0.3), through(0.55, 0.5, 0.3)]);
+    value["boards"]["b"]["routes"] = json!({ "a": track(0.2) });
+    let doc = document(value);
+    assert_eq!(
+        String::from_utf8(project(&doc).bytes).unwrap(),
+        "{\n  \"meta\": {\n    \"filename\": \"rules.kicad_pro\",\n    \"version\": 3\n  }\n}\n"
+    );
+    assert!(codes(&project(&doc).notes, "/boards/b/rules").is_empty());
+}
+
+#[test]
+fn a_rule_the_board_keeps_is_the_minimum_as_stated() {
+    let all = json!([{ "type": "all" }]);
+    let mut value = with_vias(&[through(0.0, 0.6, 0.2)]);
+    value["boards"]["b"]["routes"] = json!({ "a": track(0.15) });
+    value["boards"]["b"]["rules"] = json!({
+        "hole": { "scope": all, "constraint": { "type": "hole_size", "min": 0.1, "max": 3.5 } },
+        "track": { "scope": all, "constraint": { "type": "track_width", "min": 0.15 } }
+    });
+    // Neither is moved up to what the board has.
+    assert_eq!(
+        minimums(&value),
+        json!({ "min_through_hole_diameter": 0.1, "min_track_width": 0.15 })
+    );
+    let notes = project(&document(value)).notes;
+    assert!(codes(&notes, "/boards/b/rules").is_empty());
+    assert!(codes(&notes, "/boards/b/rules/track/constraint/min").is_empty());
+    assert_eq!(
+        messages(&notes, "/boards/b/rules/hole/constraint/max"),
+        ["KiCad's board settings hold only the smallest hole"]
+    );
+}
+
+#[test]
+fn a_rule_larger_than_the_smallest_object_is_lowered_to_it() {
+    // Such an object may be an exception the source allows, and KiCad has no exceptions here.
+    let all = json!([{ "type": "all" }]);
+    let mut value = plain_board();
+    value["boards"]["b"]["routes"] = json!({ "a": track(0.25), "b": track(0.5) });
+    value["boards"]["b"]["rules"] = json!({
+        "r": { "scope": all, "constraint": { "type": "track_width", "min": 0.3 } }
+    });
+    assert_eq!(minimums(&value), json!({ "min_track_width": 0.25 }));
+    let notes = project(&document(value)).notes;
+    let path = "/boards/b/rules/r/constraint/min";
+    assert_eq!(
+        codes(&notes, path),
+        [("target.intent_flattened".to_string(), Severity::Degraded)]
+    );
+    let message = &messages(&notes, path)[0];
+    assert!(message.contains("0.3 mm"), "{message}");
+    assert!(message.contains("0.25 mm"), "{message}");
+}
+
+#[test]
+fn rules_that_disagree_leave_the_minimum_to_the_board() {
+    let all = json!([{ "type": "all" }]);
+    let mut value = plain_board();
+    value["boards"]["b"]["routes"] = json!({ "a": track(0.12) });
+    value["boards"]["b"]["rules"] = json!({
+        "a": { "scope": all, "constraint": { "type": "track_width", "min": 0.1 } },
+        "b": { "scope": all, "constraint": { "type": "track_width", "min": 0.11 } }
+    });
+    assert_eq!(minimums(&value), json!({ "min_track_width": 0.12 }));
+    let notes = project(&document(value)).notes;
+    for rule in ["a", "b"] {
+        let path = format!("/boards/b/rules/{rule}/constraint/min");
+        assert_eq!(messages(&notes, &path).len(), 1, "{rule}");
+    }
+    assert_eq!(codes(&notes, "/boards/b/rules").len(), 1);
+}
+
+#[test]
+fn a_clearance_rule_below_kicads_default_class_states_that_class() {
+    let all = json!([{ "type": "all" }]);
+    for (min, stated) in [(0.1, true), (0.2, false), (0.254, false)] {
+        let mut value = plain_board();
+        value["boards"]["b"]["rules"] = json!({
+            "r": { "scope": all, "constraint": { "type": "clearance", "min": min } }
+        });
+        let doc = document(value);
+        let file = written(&doc);
+        assert_eq!(
+            file["board"]["design_settings"]["rules"],
+            json!({ "min_clearance": min })
+        );
+        let settings = file.get("net_settings");
+        let found = codes(&project(&doc).notes, "/boards/b/netclasses");
+        if stated {
+            assert_eq!(
+                settings,
+                Some(&json!({ "classes": [{ "name": "Default", "clearance": min }] }))
+            );
+            assert_eq!(
+                found,
+                [("target.setting_derived".to_string(), Severity::Info)]
+            );
+        } else {
+            assert!(settings.is_none(), "{min}");
+            assert_eq!(
+                found,
+                [("target.feature_dropped".to_string(), Severity::Dropped)]
+            );
+        }
+    }
+    // A Default class of the document stays as it is.
+    let file = written(&document(example()));
+    assert_eq!(file["net_settings"]["classes"][0]["clearance"], json!(0.2));
+}
+
+#[test]
+fn the_distance_of_two_holes_follows_what_kicad_compares() {
+    // Holes of 0.4 mm whose edges are 0.1 mm apart.
+    let size = (0.8, 0.4);
+    let near = |first: Value, second: Value| minimums(&with_vias(&[first, second]));
+    let closest = json!({ "min_hole_to_hole": 0.1 });
+    assert_eq!(
+        near(through(0.0, 0.8, 0.4), through(0.5, 0.8, 0.4)),
+        closest
+    );
+    // Blind and through, and two spans that share an inner layer.
+    let blind = via("blind", 0.0, size, (0, 1));
+    assert_eq!(near(blind.clone(), through(0.5, 0.8, 0.4)), closest);
+    assert_eq!(
+        near(blind.clone(), via("buried", 0.5, size, (1, 2))),
+        closest
+    );
+    // Two spans with no layer in common, two microvias, and holes that touch or share a place.
+    let micro = |x| via("micro", x, size, (0, 1));
+    assert_eq!(near(blind, via("blind", 0.5, size, (2, 3))), json!({}));
+    assert_eq!(near(micro(0.0), micro(0.5)), json!({}));
+    assert_eq!(near(micro(0.0), through(0.5, 0.8, 0.4)), closest);
+    for x in [0.0, 0.3, 0.4] {
+        let other = through(x, 0.8, 0.4);
+        // Two drills cannot share an ID.
+        let mut first = through(0.0, 0.8, 0.4);
+        first["drills"][0]["id"] = json!("first");
+        assert_eq!(near(first, other), json!({}), "{x}");
+    }
+}
+
+#[test]
+fn microvias_count_for_the_ring_alone() {
+    // KiCad has minimums of its own for their diameter and drill.
+    let micro = via("micro", 0.0, (0.25, 0.15), (0, 1));
+    assert_eq!(
+        minimums(&with_vias(&[micro])),
+        json!({ "min_via_annular_width": 0.05 })
+    );
+}
+
+#[test]
+fn pads_and_board_holes_count_like_vias() {
+    let hole = json!({ "type": "round", "diameter": 0.25 });
+    let ring =
+        |size: f64| json!({ "min_through_hole_diameter": 0.25, "min_via_annular_width": size });
+    assert_eq!(
+        minimums(&with_pad(&round(0.35), hole.clone(), 0.0)),
+        ring(0.05)
+    );
+    // The narrow side of a rectangle.
+    let rectangle = json!({
+        "state": "shape", "shape": { "type": "rectangle", "width": 0.4, "height": 1.0 }
+    });
+    assert_eq!(
+        minimums(&with_pad(&rectangle, hole.clone(), 0.0)),
+        ring(0.075)
+    );
+    // We do not measure the ring of a hole that is off the middle of its copper.
+    assert_eq!(
+        minimums(&with_pad(&round(0.35), hole, 0.02)),
+        json!({ "min_through_hole_diameter": 0.25 })
+    );
+    // A slot counts by its width, and each side of the pad by the side of the slot along it.
+    let slot = json!({ "type": "slot", "width": 0.25, "length": 0.8, "rotation": 90 });
+    let oval = json!({
+        "state": "shape", "shape": { "type": "oval", "width": 0.45, "height": 0.9 }
+    });
+    assert_eq!(minimums(&with_pad(&oval, slot, 0.0)), ring(0.05));
+
+    // A hole of the board has no copper, and its distance to a pad's hole counts.
+    let mut value = with_pad(
+        &round(1.0),
+        json!({ "type": "round", "diameter": 0.4 }),
+        0.0,
+    );
+    value["boards"]["b"]["drills"] = json!([{
+        "id": "bare", "plating": "unplated", "span": { "type": "through" },
+        "offset": { "x": 0.5, "y": 10 }, "profile": { "type": "round", "diameter": 0.28 }
+    }]);
+    assert_eq!(
+        minimums(&value),
+        json!({ "min_hole_to_hole": 0.16, "min_through_hole_diameter": 0.28 })
+    );
+}
+
+#[test]
+fn a_size_is_rounded_the_way_kicad_rounds_it() {
+    for (width, expected) in [
+        (0.1999996, json!({})),
+        (0.1999994, json!({ "min_track_width": 0.199999 })),
+        (0.10000004, json!({ "min_track_width": 0.1 })),
+    ] {
+        let mut value = plain_board();
+        value["boards"]["b"]["routes"] = json!({ "a": track(width) });
+        assert_eq!(minimums(&value), expected, "{width}");
+    }
+}
+
+/// Track width 0.12 and hole 0.24 are numbers of `k10-net-rules`; for the rest we compare the keys.
+#[test]
+fn every_measured_key_is_one_kicad_saved() {
+    let saved: Value = serde_json::from_str(include_str!("data/k10-net-rules.kicad_pro")).unwrap();
+    let saved = &saved["board"]["design_settings"]["rules"];
+    let mut value = with_vias(&[through(0.0, 0.3, 0.24), through(0.4, 0.3, 0.24)]);
+    value["boards"]["b"]["routes"] = json!({ "a": track(0.12) });
+    let ours = minimums(&value);
+    assert_eq!(
+        ours,
+        json!({
+            "min_hole_to_hole": 0.16, "min_through_hole_diameter": 0.24, "min_track_width": 0.12,
+            "min_via_annular_width": 0.03, "min_via_diameter": 0.3
+        })
+    );
+    for key in ours.as_object().unwrap().keys() {
+        assert!(saved[key].is_f64(), "{key}");
+    }
+}
+
+#[test]
+fn a_board_and_its_project_written_together_are_the_same_as_apart() {
+    let mut value = with_vias(&[through(0.0, 0.4, 0.2)]);
+    value["boards"]["b"]["routes"] = json!({ "a": track(0.1) });
+    for doc in [document(value), document(example())] {
+        let budget = Budget::default();
+        let (board, beside) = encode_with_project(&doc, NAME, &budget, false).unwrap();
+        let alone = encode(&doc, &budget, false).unwrap();
+        assert_eq!(board.bytes, alone.bytes);
+        assert_eq!(board.notes, alone.notes);
+        let alone = project(&doc);
+        assert_eq!(beside.bytes, alone.bytes);
+        assert_eq!(beside.notes, alone.notes);
+    }
 }

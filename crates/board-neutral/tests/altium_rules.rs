@@ -6,7 +6,7 @@
     clippy::panic,
     clippy::unreachable
 )]
-use board_model::{InputFormat, ReadOutcome};
+use board_model::{InputFormat, ReadOutcome, RuleConstraint};
 use dutchman_board_core::{Budget, Note, Severity};
 use dutchman_board_model::{Constraint, Document, Rule, Selector};
 use std::path::Path;
@@ -52,9 +52,10 @@ fn note<'a>(doc: &'a Document, name: &str) -> &'a Note {
 
 #[test]
 fn board_wide_rules_keep_their_recorded_numbers() {
-    // README.txt, dense-board: width 0.150 to 0.500 (0.200 preferred), clearance 0.254.
+    // README.txt, dense-board: width 0.150 to 0.500 (0.200 preferred), clearance 0.254,
+    // hole size up to 3.500.
     let doc = convert(&read("dense-board.PcbDoc"));
-    assert_eq!(doc.boards["board"].rules.len(), 2);
+    assert_eq!(doc.boards["board"].rules.len(), 3);
     let width = rule(&doc, "Width").unwrap();
     assert_eq!(width.scope, [Selector::All]);
     assert_eq!(width.priority, Some(-1));
@@ -77,6 +78,43 @@ fn board_wide_rules_keep_their_recorded_numbers() {
         panic!("{:?}", clearance.constraint)
     };
     near(min, 0.254);
+    let hole = rule(&doc, "HoleSize").unwrap();
+    assert_eq!(hole.scope, [Selector::All]);
+    let Constraint::HoleSize {
+        min: Some(min),
+        max: Some(max),
+    } = hole.constraint
+    else {
+        panic!("{:?}", hole.constraint)
+    };
+    near(min, 0.0254);
+    near(max, 3.5);
+}
+
+#[test]
+fn a_width_that_differs_by_layer_leaves_only_the_shared_values() {
+    let mut source = read("dense-board.PcbDoc");
+    for rule in &mut source.board.design_rules {
+        if let Some(RuleConstraint::TrackWidth { max, .. }) = &mut rule.constraint {
+            *max = None;
+        }
+    }
+    let doc = convert(&source);
+    let Constraint::TrackWidth {
+        min: Some(min),
+        preferred: Some(_),
+        max: None,
+    } = rule(&doc, "Width").unwrap().constraint
+    else {
+        panic!("{:?}", rule(&doc, "Width"))
+    };
+    near(min, 0.150);
+    let note = note(&doc, "Width");
+    assert_eq!(note.severity, Severity::Info);
+    assert!(note.message.contains("differ by layer"), "{}", note.message);
+    // The source record keeps what the neutral rule leaves out.
+    let record = records(&doc).iter().find(|r| r["name"] == "Width").unwrap();
+    assert!(record["fields"]["MAXLIMIT"].is_string());
 }
 
 #[test]
@@ -85,7 +123,7 @@ fn unread_rules_keep_their_record_and_get_a_note() {
     let doc = convert(&source);
     let records = records(&doc);
     assert_eq!(records.len(), source.board.design_rules.len());
-    for name in ["RoutingVias", "DiffPairsRouting", "HoleSize"] {
+    for name in ["RoutingVias", "DiffPairsRouting", "HoleToHoleClearance"] {
         assert!(rule(&doc, name).is_none(), "{name}");
         assert_eq!(note(&doc, name).severity, Severity::Info);
         let record = records.iter().find(|r| r["name"] == name).unwrap();
@@ -100,7 +138,7 @@ fn unread_rules_keep_their_record_and_get_a_note() {
         .map(|n| n.count)
         .sum();
     let typed = records.iter().filter(|r| r.get("rule").is_some()).count();
-    assert_eq!(typed, 2);
+    assert_eq!(typed, 3);
     assert_eq!(usize::try_from(retained).unwrap() + typed, records.len());
 }
 
@@ -126,7 +164,7 @@ fn a_narrower_scope_never_becomes_a_board_wide_rule() {
     off.enabled = false;
     rules.extend([narrow, off]);
     let doc = convert(&source);
-    assert_eq!(doc.boards["board"].rules.len(), 2);
+    assert_eq!(doc.boards["board"].rules.len(), 3);
     assert_eq!(note(&doc, "Width_GND").severity, Severity::Degraded);
     assert_eq!(note(&doc, "Width_off").severity, Severity::Info);
 }

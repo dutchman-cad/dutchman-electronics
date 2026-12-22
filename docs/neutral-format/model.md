@@ -193,10 +193,12 @@ Nets are ID-bearing records with names, aliases, optional pin membership, net ti
 and class memberships. Unconnected and unknown are distinct. Pad and via nets are
 first-class, not inferred from touching copper. A differential pair has its own record that
 names its positive and negative net by ID; we never infer a pair from net names. Netclasses carry defaults; rules
-carry selectors, scope, priority, and typed constraints for clearance, track width,
+carry selectors, scope, priority, and typed constraints for clearance, track width, hole size,
 via size/drill/span, differential pair membership/gap/width/length/skew, and length
 constraints. Preserve unsupported rule expressions as named source data with a note.
 Storing rules does not claim to run a design-rule checker or autorouter.
+A rule holds only what the source states. A size that a writer measures on the board belongs in the
+file it writes and in its notes, never here.
 
 ## Resources, bodies, and later schematics
 

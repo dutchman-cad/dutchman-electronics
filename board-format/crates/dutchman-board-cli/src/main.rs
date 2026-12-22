@@ -328,19 +328,22 @@ fn run_decode_or_dump(o: &Options, report: &mut CommandReport) -> Result<Option<
         return publish(o, report, encoded.bytes, encoded.sha256);
     }
     if o.command == "write-kicad" {
-        let encoded = dutchman_board_format_kicad::encode(&decoded.document, &budget, o.strict)?;
-        report.target = Some("KiCad 10 (20260206)".into());
-        let digest = neutral::sha256_hex(&encoded.bytes);
+        let target = Some("KiCad 10 (20260206)".into());
         let (Some(project_path), Some(out)) = (o.project.as_deref(), o.out.as_deref()) else {
+            let encoded =
+                dutchman_board_format_kicad::encode(&decoded.document, &budget, o.strict)?;
+            report.target = target;
+            let digest = neutral::sha256_hex(&encoded.bytes);
             report.notes.extend(encoded.notes);
             return publish(o, report, encoded.bytes, digest);
         };
-        let project = dutchman_board_format_kicad::encode_project(
+        let (encoded, project) = dutchman_board_format_kicad::encode_with_project(
             &decoded.document,
             file_name(project_path),
             &budget,
             o.strict,
         )?;
+        report.target = target;
         report
             .notes
             .extend(dutchman_board_format_kicad::combine_notes(

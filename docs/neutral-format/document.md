@@ -112,6 +112,7 @@ We reserve these initial stable codes (meanings never change or get reused):
 | `rule.opaque_retained` | Rule expression retained without executable neutral semantics |
 | `target.feature_dropped` | Target cannot carry a named design feature |
 | `target.intent_flattened` | Editable feature becomes final geometry or text |
+| `target.setting_derived` | Target setting the source does not state, taken from the design itself |
 | `fidelity.invalidated` | Retained native data no longer safe after editing |
 | `legacy.unclassified` | Original diagnostic retained pending code audit |
 

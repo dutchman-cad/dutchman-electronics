@@ -32,22 +32,12 @@ fn near(a: f64, b: f64) {
     assert!((a - b).abs() <= 0.001, "{a} != {b}");
 }
 
-/// A length field of the source record, in mm.
-fn field(rule: &DesignRule, key: &str) -> f64 {
-    let mil: f64 = rule.fields[key]
-        .strip_suffix("mil")
-        .unwrap()
-        .parse()
-        .unwrap();
-    mil * 0.0254
-}
-
 #[track_caller]
 fn width(rule: &DesignRule, numbers: [f64; 3]) {
     let Some(RuleConstraint::TrackWidth {
-        min,
-        preferred,
-        max,
+        min: Some(min),
+        preferred: Some(preferred),
+        max: Some(max),
     }) = rule.constraint
     else {
         panic!("{:?}", rule.constraint)
@@ -74,10 +64,14 @@ fn track_width_and_clearance_keep_their_recorded_numbers() {
         };
         near(min, 0.254);
         assert!(rule.board_wide && rule.enabled);
-        // The board model has no constraint for a hole's size, so only the record has it.
         let rule = named(&rules, "HoleSize");
-        assert_eq!(rule.constraint, None);
-        near(field(rule, "MAXLIMIT"), 3.5);
+        let Some(RuleConstraint::HoleSize { min, max }) = rule.constraint else {
+            panic!("{:?}", rule.constraint)
+        };
+        near(max, 3.5);
+        // No README states the smallest hole; the file has 1 mil.
+        near(min, 0.0254);
+        assert!(rule.board_wide && rule.enabled);
     }
     // README.txt, one-track: Altium's default rule allows at most 0.254.
     let rules = read("one-track.PcbDoc").board.design_rules;
@@ -126,14 +120,24 @@ fn scopes_and_priorities_stay_as_written() {
 }
 
 #[test]
-fn via_and_pair_rules_are_kept_but_not_read() {
-    // No README states a value for either kind (docs/altium-design-rules.md).
+fn other_kinds_are_kept_but_not_read() {
+    // docs/altium-design-rules.md has the reason for each kind.
     let rules = read("dense-board.PcbDoc").board.design_rules;
-    for name in ["RoutingVias", "DiffPairsRouting"] {
+    for name in ["RoutingVias", "DiffPairsRouting", "HoleToHoleClearance"] {
         let rule = named(&rules, name);
         assert_eq!(rule.constraint, None, "{name}");
         assert_eq!(rule.fields["RULEKIND"], name);
     }
+}
+
+#[test]
+fn the_via_rule_does_not_bound_the_vias_of_our_boards() {
+    // README.txt, vias-sizes: vias from 0.400/0.200 to 1.500/0.800. The board's rule names one
+    // size, so reading it as the smallest or the largest via would be wrong.
+    let board = read("vias-sizes.PcbDoc").board;
+    let rule = named(&board.design_rules, "RoutingVias");
+    assert!(rule.board_wide && rule.enabled);
+    assert_eq!(rule.constraint, None);
 }
 
 /// The board with these two streams of its (empty) differential pairs.

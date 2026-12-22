@@ -1092,8 +1092,15 @@ pub struct Stratum {
 pub enum RuleConstraint {
     /// The least distance between copper of different nets on one layer.
     Clearance { min: f64 },
-    /// The widths a track may have, on every copper layer the board has.
-    TrackWidth { min: f64, preferred: f64, max: f64 },
+    /// The widths a track may have, on every copper layer the board has. `None` for a value the
+    /// file does not state for all of them.
+    TrackWidth {
+        min: Option<f64>,
+        preferred: Option<f64>,
+        max: Option<f64>,
+    },
+    /// The size a hole may have: the diameter of a round one, or the width of a slot.
+    HoleSize { min: f64, max: f64 },
 }
 
 /// A design rule as the file states it. Storing a rule does not check the board against it.
