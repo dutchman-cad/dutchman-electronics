@@ -402,10 +402,19 @@ fn a_board_with_its_project_replaces_the_general_notes() {
     let doc = document(example());
     let board = encode(&doc, &Budget::default(), false).unwrap().notes;
     let general = [
-        "/project",
+        "/project/name",
+        "/project/attributes/BOARD_ID",
+        "/project/attributes/PCB_NUMBER",
         "/boards/b1/netclasses",
-        "/boards/b1/rules",
+        "/boards/b1/rules/clearance",
+        "/boards/b1/rules/expression",
+        "/boards/b1/rules/pair",
+        "/boards/b1/rules/track",
+        "/boards/b1/rules/via",
         "/boards/b1/differential_pairs",
+        "/boards/b1/nets/n1/classes",
+        "/boards/b1/nets/n2/classes",
+        "/boards/b1/nets/n3/classes",
     ];
     for path in general {
         assert!(paths(&board).contains(&path), "{path}");
@@ -413,13 +422,15 @@ fn a_board_with_its_project_replaces_the_general_notes() {
     let count = board.len();
     let extra = project(&doc).notes;
     let expected = count - general.len() + extra.len();
-    let all = combine_notes(&doc, board, extra);
+    let all = combine_notes(&doc, board, extra.clone());
     assert_eq!(all.len(), expected);
+    let (kept, added) = all.split_at(count - general.len());
+    assert_eq!(added, extra);
     for path in general {
-        assert!(!paths(&all).contains(&path), "{path}");
+        assert!(!paths(kept).contains(&path), "{path}");
     }
-    // The board still loses what else its nets hold, and the project's own losses stay.
-    assert!(paths(&all).contains(&"/boards/b1/nets"));
+    // The board still loses the nets that nothing is on, and the project's own losses stay.
+    assert!(paths(kept).contains(&"/boards/b1/nets/n4/net_name"));
     assert!(paths(&all).contains(&"/boards/b1/differential_pairs/usb_data"));
 }
 

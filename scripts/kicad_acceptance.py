@@ -1072,9 +1072,8 @@ def neutral_pads(board_id, board):
 class Losses:
     """The writer's loss notes, by path.
 
-    The writer also puts one note on every nonempty collection of a board (`/boards/ID/vias`),
-    whatever happened to its members, and one on the whole `padstack` and `drills` of every via
-    it writes. Such a note explains no single difference.
+    A note on a whole collection of a board (`/boards/ID/netclasses`) explains no single
+    difference, and neither does one on the whole `padstack` or `drills` of a via.
     """
     EVERY_VIA = re.compile(r'/boards/[^/]+/vias/[^/]+/(padstack|drills)')
 

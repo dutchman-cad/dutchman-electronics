@@ -238,12 +238,12 @@ fn losses_are_summed_up_and_listed_in_full_on_request() {
     assert_eq!(report.loss_counts.dropped, of(Severity::Dropped));
     assert_eq!(report.loss_counts.degraded, of(Severity::Degraded));
     // The adapter's notes and the writer's are both there.
-    for path in ["/components/0", "/boards/board/components"] {
+    for path in ["/components/0", "/boards/board/layers/"] {
         assert!(
             report
                 .notes
                 .iter()
-                .any(|n| n.field_paths.iter().any(|p| p == path)),
+                .any(|n| n.field_paths.iter().any(|p| p.starts_with(path))),
             "{path}"
         );
     }
@@ -397,6 +397,10 @@ fn board_rules_become_the_minimums_of_a_kicad_project() {
         .collect();
     assert!(!paths.contains(&"/project"));
     assert!(!paths.contains(&"/boards/board/rules"));
+    // The board's own notes on the rules give way to the project's.
+    assert!(!report.notes.iter().any(|n| n
+        .message
+        .starts_with("A KiCad board file has no design rules")));
     assert!(!paths.iter().any(|p| p.ends_with("/constraint/min")));
     for field in ["preferred", "max"] {
         assert!(

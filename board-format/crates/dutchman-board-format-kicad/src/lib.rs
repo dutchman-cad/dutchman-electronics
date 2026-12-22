@@ -7,6 +7,7 @@ mod annotations;
 mod copper_areas;
 mod distances;
 mod fit;
+mod losses;
 mod mask_settings;
 mod pad_shapes;
 mod project;
@@ -64,6 +65,10 @@ fn dropped(notes: &mut Vec<Note>, path: &str) {
         )
         .with_path(path),
     );
+}
+/// An ID or a name as one part of a JSON pointer.
+fn escaped(id: &str) -> String {
+    id.replace('~', "~0").replace('/', "~1")
 }
 fn meaningful(v: &Value) -> bool {
     match v {
@@ -173,25 +178,6 @@ fn layer_label(board: &dutchman_board_model::Board, id: &str) -> String {
     format!("{:?}", own.unwrap_or(id))
 }
 
-/// The message for the layer names that KiCad replaces with its own. Two layers may have one name
-/// here, and each has a KiCad name of its own. `None` when no copper layer has another name.
-fn shown_names(board: &dutchman_board_model::Board, copper: &[(String, String)]) -> Option<String> {
-    let renamed: Vec<String> = copper
-        .iter()
-        .filter(|(id, name)| {
-            let own = board.layers.get(id).and_then(|l| l.name.as_ref());
-            own.is_some_and(|own| own != name)
-        })
-        .map(|(id, name)| format!("{name} is {}", layer_label(board, id)))
-        .collect();
-    (!renamed.is_empty()).then(|| {
-        format!(
-            "KiCad's own names stand for the copper layers, and other layer data is not written: {}",
-            renamed.join("; ")
-        )
-    })
-}
-
 /// Notes each inner copper layer that has copper and is not in the stack, with the number of
 /// objects on it. Without a stack KiCad can have, every inner object has its own note.
 fn outside_stack(
@@ -272,32 +258,46 @@ fn stack(
     }
     if let Some(sheets) = sheets(board, stack, &names, growth, notes, path)? {
         out.push_str("(setup (stackup\n");
-        for (name, thickness) in sheets {
+        for Sheet {
+            name,
+            thickness,
+            strata,
+        } in sheets
+        {
             out.push_str(&format!("(layer \"{name}\""));
             // The neutral model does not distinguish core from prepreg. Leave type absent.
             if name.ends_with(".Cu") {
                 out.push_str(" (type \"copper\")");
             }
-            out.push_str(&format!(" (thickness {thickness}))\n"));
+            let values = losses::sheet(&name, &strata, path, notes)?;
+            out.push_str(&format!(" (thickness {thickness}){values})\n"));
+            growth.report(notes)?;
         }
         out.push_str("))\n");
     }
     Ok(out)
 }
 
-/// The sheets of the physical stack, as KiCad name and thickness. `None`, with a note, when their
+/// One sheet of the written stack, and the strata it stands for with their places.
+struct Sheet<'a> {
+    name: String,
+    thickness: f64,
+    strata: Vec<(usize, &'a dutchman_board_model::Stratum)>,
+}
+
+/// The sheets of the physical stack. `None`, with a note, when their
 /// order is not one our boards show: at most one mask outside each outer copper layer, and one
 /// dielectric between two copper layers. Dielectrics that touch become one of the same height.
-fn sheets(
+fn sheets<'a>(
     board: &dutchman_board_model::Board,
-    stack: &dutchman_board_model::Stackup,
+    stack: &'a dutchman_board_model::Stackup,
     names: &std::collections::BTreeMap<String, String>,
     growth: &mut Growth,
     notes: &mut Vec<Note>,
     path: &str,
-) -> Result<Option<Vec<(String, f64)>>, Refusal> {
+) -> Result<Option<Vec<Sheet<'a>>>, Refusal> {
     use dutchman_board_model::LayerKind;
-    let mut sheets: Vec<(String, f64)> = Vec::new();
+    let mut sheets: Vec<Sheet> = Vec::new();
     // The stratum that a run of touching dielectrics began with.
     let mut run: Option<usize> = None;
     let mut dielectrics = 0;
@@ -308,7 +308,7 @@ fn sheets(
         };
         let layer = stratum.layer.as_ref();
         let kind = layer.and_then(|id| board.layers.get(id)).map(|l| l.kind);
-        let above = sheets.last().map(|(name, _)| name.as_str());
+        let above = sheets.last().map(|sheet| sheet.name.as_str());
         let fits = match layer.and_then(|id| names.get(id)) {
             Some(name) => {
                 let fits = match name.as_str() {
@@ -318,19 +318,28 @@ fn sheets(
                     _ => run.is_some(),
                 };
                 run = None;
-                sheets.push((name.clone(), thickness));
+                sheets.push(Sheet {
+                    name: name.clone(),
+                    thickness,
+                    strata: vec![(i, stratum)],
+                });
                 fits
             }
             None if layer.is_none() || kind == Some(LayerKind::Dielectric) => {
                 let fits = above.is_some_and(|name| name.ends_with(".Cu") && name != "B.Cu");
-                if let (Some(first), Some((_, height))) = (run, sheets.last_mut()) {
-                    *height += thickness;
+                if let (Some(first), Some(sheet)) = (run, sheets.last_mut()) {
+                    sheet.thickness += thickness;
+                    sheet.strata.push((i, stratum));
                     merged.push((first, i));
                     continue;
                 }
                 run = Some(i);
                 dielectrics += 1;
-                sheets.push((format!("dielectric {dielectrics}"), thickness));
+                sheets.push(Sheet {
+                    name: format!("dielectric {dielectrics}"),
+                    thickness,
+                    strata: vec![(i, stratum)],
+                });
                 fits
             }
             None => {
@@ -600,18 +609,8 @@ fn vias(
             point(via.position)
         ));
         growth.check(output, notes)?;
-        // Preserve geometry while explicitly accounting for all remaining semantics.
-        let mut value = serde_json::to_value(via).map_err(|_| refuse("Cannot inspect via"))?;
-        if let Some(fields) = value.as_object_mut() {
-            for key in ["net", "position", "via_type", "span"] {
-                fields.remove(key);
-            }
-            for (key, value) in fields {
-                if meaningful(value) {
-                    dropped(notes, &format!("{field}/{key}"));
-                }
-            }
-        }
+        // What else the via says, field by field.
+        losses::via(via, &field, notes)?;
     }
     Ok(())
 }
@@ -710,13 +709,21 @@ fn write_board(
         for (key, v) in fields {
             if !matches!(
                 key.as_str(),
-                "format" | "format_version" | "units" | "tolerances" | "boards" | "notes"
+                "format"
+                    | "format_version"
+                    | "units"
+                    | "tolerances"
+                    | "boards"
+                    | "notes"
+                    | "project"
+                    | "extensions"
             ) && meaningful(v)
             {
                 dropped(&mut notes, &format!("/{key}"));
             }
         }
     }
+    losses::document(document, &mut growth, &mut notes)?;
     let copper = copper_names(board);
     let value = serde_json::to_value(board).map_err(|_| refuse("Cannot inspect board"))?;
     if let Some(fields) = value.as_object() {
@@ -733,17 +740,19 @@ fn write_board(
                     | "graphics"
                     | "texts"
                     | "variants"
+                    // Noted field by field.
+                    | "name"
+                    | "frame"
+                    | "layers"
+                    | "stackup"
+                    | "nets"
+                    | "rules"
+                    | "footprints"
+                    | "components"
             ) && meaningful(v)
             {
                 let path = format!("/boards/{id}/{key}");
                 dropped(&mut notes, &path);
-                if key == "layers" {
-                    if let (Some(note), Some(names)) =
-                        (notes.last_mut(), shown_names(board, &copper))
-                    {
-                        note.message = names;
-                    }
-                }
                 // Whole objects left out are named one by one.
                 match v {
                     Value::Object(objects) if NOT_WRITTEN.contains(&key.as_str()) => {
@@ -772,6 +781,15 @@ fn write_board(
         &mut notes,
         &format!("/boards/{id}/stackup"),
     )?;
+    let stack_written = stack_output.contains("(setup (stackup\n");
+    let mut finish = None;
+    if stack_written {
+        let path = format!("/boards/{id}/stackup");
+        finish = losses::finish_and_heights(board, &copper, &path, &mut notes);
+    } else {
+        losses::no_stack(board, &copper, &format!("/boards/{id}"), &mut notes);
+    }
+    growth.report(&notes)?;
     let mut output = String::from("(kicad_pcb (version 20260206) (generator \"neutral\")\n");
     if !stack_output.contains("(layers") {
         output.push_str(&format!(
@@ -832,6 +850,25 @@ fn write_board(
     annotations.board(&mut output, &mut notes)?;
     annotations.list_layers(&mut output);
     annotations::complete_stack(&mut output, &mut notes, &format!("/boards/{id}"));
+    if let Some(finish) = finish {
+        losses::write_finish(&mut output, &finish);
+    }
+    if let Some(title) = losses::title_block(board) {
+        // Where our boards have it: before the layer table.
+        if let Some(at) = output.find("(layers ") {
+            output.insert_str(at, &title);
+        }
+    }
+    losses::board(
+        board,
+        &copper,
+        &annotations,
+        stack_written,
+        &output,
+        &mut growth,
+        &mut notes,
+        &format!("/boards/{id}"),
+    )?;
     for (i, region) in board.boundary.iter().enumerate() {
         let contours = std::iter::once(&region.outer).chain(region.holes.iter());
         let mut geometry = Vec::new();

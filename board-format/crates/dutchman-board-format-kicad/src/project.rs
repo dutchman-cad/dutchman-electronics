@@ -9,7 +9,7 @@
 //! that says that it was measured. No minimum is ever larger than what is on the board.
 use crate::distances;
 use crate::sizes::{self, millimeters, steps, Sizes};
-use crate::{meaningful, refuse, write_board, Encoded, Growth};
+use crate::{escaped, meaningful, refuse, write_board, Encoded, Growth};
 use dutchman_board_core::{
     Budget, Note, NoteMeter, Refusal, RefusalKind, Severity, Stage, WorkMeter,
 };
@@ -34,10 +34,6 @@ const MAX_BOARD_MINIMUM: f64 = 25.0;
 
 /// Board collections the project notes name object by object.
 const COLLECTIONS: [&str; 3] = ["netclasses", "rules", "differential_pairs"];
-
-fn escaped(id: &str) -> String {
-    id.replace('~', "~0").replace('/', "~1")
-}
 
 fn dropped(notes: &mut Vec<Note>, path: String, message: &str) {
     notes.push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(path));
@@ -674,19 +670,33 @@ fn project(
 }
 
 /// The notes of a board written together with its project file. The board's own notes on the
-/// project, net classes, rules, and differential pairs give way to the project's notes, which
-/// name what is still lost object by object.
+/// project, net classes, rules, differential pairs, and the classes of a net give way to the
+/// project's notes, which name what is still lost object by object.
 pub fn combine_notes(document: &Document, board: Vec<Note>, project: Vec<Note>) -> Vec<Note> {
     let mut covered = vec!["/project".to_string()];
+    let mut nets = Vec::new();
     for id in document.boards.keys() {
         covered.extend(COLLECTIONS.iter().map(|c| format!("/boards/{id}/{c}")));
+        nets.push(format!("/boards/{id}/nets/"));
     }
+    let within = |path: &String| {
+        let below = |prefix: &String| {
+            path.strip_prefix(prefix.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        let classes = |prefix: &String| {
+            path.strip_prefix(prefix.as_str())
+                .and_then(|rest| rest.strip_suffix("/classes"))
+                .is_some_and(|net| !net.contains('/'))
+        };
+        covered.iter().any(below) || nets.iter().any(classes)
+    };
     let mut notes: Vec<Note> = board
         .into_iter()
         .filter(|n| {
             n.code != "target.feature_dropped"
                 || n.field_paths.is_empty()
-                || n.field_paths.iter().any(|p| !covered.contains(p))
+                || !n.field_paths.iter().all(within)
         })
         .collect();
     notes.extend(project);

@@ -547,7 +547,19 @@ fn an_inner_layer_outside_the_stack_takes_no_copper_with_it() {
     let path = format!("/boards/{id}/layers/a-unused");
     let (text, notes) = encoded(value.clone());
     assert_eq!(text, before);
-    assert!(!has_note(&notes, &path));
+    // No copper is lost with the layer; the layer itself is not in KiCad's table.
+    let about: Vec<_> = notes
+        .iter()
+        .filter(|n| n.field_paths.contains(&path))
+        .collect();
+    assert_eq!(about.len(), 1);
+    assert!(
+        about[0]
+            .message
+            .starts_with("KiCad's layer table does not get"),
+        "{}",
+        about[0].message
+    );
 
     let board = &mut value["boards"][&id];
     board["vias"]["through"]["padstack"]["layers"]["a-unused"] =

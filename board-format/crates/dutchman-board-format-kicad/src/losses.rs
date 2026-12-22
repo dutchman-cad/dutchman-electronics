@@ -1,0 +1,767 @@
+//! What the document says and the board file does not, each noted at its own field. A part of a
+//! board that says nothing, or whose value is written, gets no note.
+//!
+//! The forms written here (the title block, the material values of a sheet, and the copper finish)
+//! are those of our CC0 KiCad 10 boards. See `docs/neutral-format/kicad-writer.md`.
+use super::{annotations, escaped, layer_label, meaningful, quoted, refuse, Growth};
+use dutchman_board_core::{Note, Refusal, Stage};
+use dutchman_board_model::{
+    copper_outside_stack, Board, Document, Id, Layer, LayerKind, Side, Stratum, Transform3,
+};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// How far a stated height may be from the sum of the thicknesses, millimeters.
+const SAME_HEIGHT: f64 = 1e-6;
+
+/// The user names that our layer table gives KiCad's own layers.
+const SHOWN_NAMES: [(&str, &str); 4] = [
+    ("F.SilkS", "F.Silkscreen"),
+    ("B.SilkS", "B.Silkscreen"),
+    ("F.CrtYd", "F.Courtyard"),
+    ("B.CrtYd", "B.Courtyard"),
+];
+
+fn lost(notes: &mut Vec<Note>, path: String, message: impl Into<String>) {
+    notes.push(Note::new("target.feature_dropped", Stage::Encode, message).with_path(path));
+}
+
+/// One note for one loss of several objects.
+fn lost_together(notes: &mut Vec<Note>, paths: Vec<String>, message: String) {
+    if paths.is_empty() {
+        return;
+    }
+    let mut note = Note::new("target.feature_dropped", Stage::Encode, message);
+    note.count = paths.len() as u64;
+    note.field_paths = paths;
+    notes.push(note);
+}
+
+/// Notes each field of an object that says something and is not among `written`.
+fn rest(
+    object: serde_json::Result<Value>,
+    written: &[&str],
+    path: &str,
+    what: &str,
+    notes: &mut Vec<Note>,
+) -> Result<(), Refusal> {
+    let value = object.map_err(|_| refuse("Cannot inspect board"))?;
+    for (key, value) in value.as_object().into_iter().flatten() {
+        let says = match value {
+            // An object that is not locked is what KiCad makes without a word.
+            Value::Bool(locked) if key == "locked" => *locked,
+            Value::String(text) => !text.is_empty(),
+            other => meaningful(other),
+        };
+        if says && !written.contains(&key.as_str()) {
+            lost(
+                notes,
+                format!("{path}/{key}"),
+                format!("The KiCad board file has no place for the {key} of a {what}"),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The title block that holds the name of the board, or nothing.
+pub(super) fn title_block(board: &Board) -> Option<String> {
+    let name = board.name.as_deref().filter(|n| !n.is_empty())?;
+    Some(format!("(title_block (title {}))\n", quoted(name)))
+}
+
+/// What the project and the extensions of the document say. The project's ID is an identity, as
+/// the ID of every other object is.
+pub(super) fn document(
+    document: &Document,
+    growth: &mut Growth,
+    notes: &mut Vec<Note>,
+) -> Result<(), Refusal> {
+    let project = &document.project;
+    if project.name.as_ref().is_some_and(|n| !n.is_empty()) {
+        lost(
+            notes,
+            "/project/name".into(),
+            "A KiCad board file has no place for the project's name",
+        );
+    }
+    for name in project.attributes.keys() {
+        lost(
+            notes,
+            format!("/project/attributes/{}", escaped(name)),
+            "A KiCad board file has no place for a project attribute; a project file holds it \
+             as a text variable",
+        );
+        growth.report(notes)?;
+    }
+    for key in document.extensions.keys() {
+        lost(
+            notes,
+            format!("/extensions/{}", escaped(key)),
+            format!("KiCad has no place for the extension {key:?}"),
+        );
+        growth.report(notes)?;
+    }
+    Ok(())
+}
+
+/// What the board says and no writer of one kind of object notes.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn board(
+    board: &Board,
+    copper: &[(String, String)],
+    annotations: &annotations::Writer,
+    stack_written: bool,
+    output: &str,
+    growth: &mut Growth,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Result<(), Refusal> {
+    frame(board, path, notes);
+    for id in board.rules.keys() {
+        lost(
+            notes,
+            format!("{path}/rules/{}", escaped(id)),
+            "A KiCad board file has no design rules; a project file holds only some of them",
+        );
+        growth.report(notes)?;
+    }
+    layers(
+        board,
+        copper,
+        annotations,
+        stack_written,
+        output,
+        growth,
+        notes,
+        path,
+    )?;
+    nets(board, output, growth, notes, path)?;
+    footprints(board, growth, notes, path)?;
+    components(board, growth, notes, path)?;
+    Ok(())
+}
+
+fn frame(board: &Board, path: &str, notes: &mut Vec<Note>) {
+    let origin = board.frame.origin;
+    if origin.x != 0.0 || origin.y != 0.0 {
+        lost(
+            notes,
+            format!("{path}/frame/origin"),
+            "The place of the board's origin in its source is not written",
+        );
+    }
+    if board
+        .frame
+        .source_transform
+        .is_some_and(|t| t != Transform3::IDENTITY)
+    {
+        lost(
+            notes,
+            format!("{path}/frame/source_transform"),
+            "The transform from the source's frame to the board's is not written",
+        );
+    }
+}
+
+/// The KiCad layer that stands for a layer of the document.
+fn kicad_layer(
+    id: &str,
+    layer: &Layer,
+    copper: &[(String, String)],
+    user: Option<&str>,
+    output: &str,
+) -> Option<String> {
+    let sided = |kind: &str| match layer.side {
+        Side::Top => Some(format!("F.{kind}")),
+        Side::Bottom => Some(format!("B.{kind}")),
+        _ => None,
+    };
+    match layer.kind {
+        LayerKind::Copper => copper
+            .iter()
+            .find(|(listed, _)| listed == id)
+            .map(|(_, name)| name.clone())
+            .or_else(|| sided("Cu")),
+        LayerKind::SolderMask => sided("Mask"),
+        LayerKind::Paste => sided("Paste"),
+        LayerKind::Silkscreen => sided("SilkS"),
+        LayerKind::Fabrication => sided("Fab"),
+        LayerKind::Courtyard => sided("CrtYd"),
+        // A user layer is in the table only when something is written on it.
+        LayerKind::Mechanical => user
+            .filter(|name| output.contains(&format!("\"{name}\" user")))
+            .map(str::to_string),
+        LayerKind::Dielectric | LayerKind::Outline | LayerKind::Unclassified => None,
+    }
+}
+
+/// Whether two KiCad layers are the two sides of one kind, which KiCad pairs by itself.
+fn opposite(one: &str, other: &str) -> bool {
+    matches!(
+        (one.split_once('.'), other.split_once('.')),
+        (Some(("F", a)), Some(("B", b))) | (Some(("B", a)), Some(("F", b))) if a == b
+    )
+}
+
+/// Layer names that KiCad replaces with its own, layers that are not in its table, and what else
+/// a layer says.
+#[allow(clippy::too_many_arguments)]
+fn layers(
+    board: &Board,
+    copper: &[(String, String)],
+    annotations: &annotations::Writer,
+    stack_written: bool,
+    output: &str,
+    growth: &mut Growth,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Result<(), Refusal> {
+    let outside: BTreeSet<&str> = copper_outside_stack(board)
+        .into_iter()
+        .filter(|(_, count)| *count > 0 && !copper.is_empty())
+        .map(|(id, _)| id)
+        .collect();
+    let sheets: BTreeSet<&Id> = board
+        .stackup
+        .iter()
+        .filter(|_| stack_written)
+        .flat_map(|s| &s.strata)
+        .filter_map(|s| s.layer.as_ref())
+        .collect();
+    let mut names: BTreeMap<&str, String> = BTreeMap::new();
+    for (id, layer) in &board.layers {
+        let user = annotations.user_layer(id);
+        if let Some(name) = kicad_layer(id, layer, copper, user, output) {
+            names.insert(id.as_str(), name);
+        }
+    }
+    // The copper of the stack takes its names first.
+    let listed = copper
+        .iter()
+        .filter_map(|(id, _)| board.layers.get_key_value(id));
+    let others = board
+        .layers
+        .iter()
+        .filter(|(id, _)| !copper.iter().any(|(listed, _)| listed == *id));
+    let mut taken = BTreeSet::new();
+    let (mut renamed_copper, mut copper_paths) = (Vec::new(), Vec::new());
+    let (mut renamed, mut renamed_paths) = (Vec::new(), Vec::new());
+    let (mut absent, mut absent_paths) = (Vec::new(), Vec::new());
+    for (id, layer) in listed.chain(others) {
+        let field = format!("{path}/layers/{id}");
+        let name = names.get(id.as_str());
+        let sheet = layer.kind == LayerKind::Dielectric && sheets.contains(id);
+        if name.is_none() && !sheet {
+            // Copper that is left out of the stack has a note of its own.
+            if !outside.contains(id.as_str()) {
+                absent.push(layer_label(board, id));
+                absent_paths.push(field);
+            }
+            continue;
+        }
+        if name.is_some_and(|name| !taken.insert(name.as_str())) {
+            lost(
+                notes,
+                field,
+                "KiCad has one layer of this kind on this side, so this layer and another become \
+                 one",
+            );
+            growth.report(notes)?;
+            continue;
+        }
+        let kicad = name.map_or("a dielectric sheet", String::as_str);
+        let shown = |own: &str| {
+            own.is_empty()
+                || own == kicad
+                || SHOWN_NAMES.iter().any(|(k, n)| *k == kicad && *n == own)
+                || output.contains(&format!("\"{kicad}\" user {}", quoted(own.trim())))
+        };
+        if let Some(own) = layer.name.as_deref().filter(|own| !shown(own)) {
+            if layer.kind == LayerKind::Copper {
+                renamed_copper.push(format!("{kicad} is {own:?}"));
+                copper_paths.push(format!("{field}/name"));
+            } else {
+                renamed.push(format!("{kicad} is {own:?}"));
+                renamed_paths.push(format!("{field}/name"));
+            }
+        }
+        let source = layer.source_id.as_deref();
+        if source.is_some_and(|own| !shown(own) && Some(own) != layer.name.as_deref()) {
+            lost(
+                notes,
+                format!("{field}/source_id"),
+                "The identity of a layer in its source is not written",
+            );
+        }
+        // Every copper layer of our table is a signal layer, drawn as it is.
+        let value = serde_json::to_value(layer).map_err(|_| refuse("Cannot inspect board"))?;
+        for (key, usual) in [("copper_type", "signal"), ("polarity", "positive")] {
+            let stated = value.get(key).and_then(Value::as_str);
+            if stated.is_some_and(|stated| stated != usual) {
+                lost(
+                    notes,
+                    format!("{field}/{key}"),
+                    format!("Every layer is written with the {key} {usual}"),
+                );
+            }
+        }
+        if let Some(other) = &layer.paired_layer {
+            let pair = names.get(other.as_str());
+            if !name.zip(pair).is_some_and(|(a, b)| opposite(a, b)) {
+                lost(
+                    notes,
+                    format!("{field}/paired_layer"),
+                    "KiCad pairs only the two sides of one kind of layer, so this pair is not \
+                     written",
+                );
+            }
+        }
+        rest(
+            Ok(value),
+            &[
+                "name",
+                "source_id",
+                "kind",
+                "side",
+                "copper_type",
+                "polarity",
+                "paired_layer",
+                // How the reader learned the kind says nothing of the board.
+                "mapping_origin",
+            ],
+            &field,
+            "layer",
+            notes,
+        )?;
+        growth.report(notes)?;
+    }
+    lost_together(
+        notes,
+        copper_paths,
+        format!(
+            "KiCad's own names stand for these copper layers, so their names are not written: {}",
+            renamed_copper.join("; ")
+        ),
+    );
+    lost_together(
+        notes,
+        renamed_paths,
+        format!(
+            "KiCad's own names stand for these layers, so their names are not written: {}",
+            renamed.join("; ")
+        ),
+    );
+    lost_together(
+        notes,
+        absent_paths,
+        format!(
+            "KiCad's layer table does not get these layers: {}",
+            absent.join("; ")
+        ),
+    );
+    growth.report(notes)
+}
+
+/// The escaped names of the nets that written objects carry. A quotation mark inside a written
+/// string is escaped, so the pattern matches tokens only.
+fn written_nets(output: &str) -> BTreeSet<&str> {
+    output
+        .split("(net \"")
+        .skip(1)
+        .filter_map(|after| {
+            let mut escape = false;
+            let end = after.bytes().position(|byte| {
+                let ends = byte == b'"' && !escape;
+                escape = byte == b'\\' && !escape;
+                ends
+            })?;
+            after.get(..end)
+        })
+        .collect()
+}
+
+/// KiCad 10 has no list of nets: it takes each name from the objects that carry it.
+fn nets(
+    board: &Board,
+    output: &str,
+    growth: &mut Growth,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Result<(), Refusal> {
+    let written = written_nets(output);
+    let mut names = BTreeSet::new();
+    for (id, net) in &board.nets {
+        let field = format!("{path}/nets/{}", escaped(id));
+        let token = quoted(&net.net_name);
+        let token = token.strip_prefix('"').and_then(|t| t.strip_suffix('"'));
+        let message = if net.net_name.is_empty() {
+            Some("KiCad takes a net without a name as no net")
+        } else if !names.insert(net.net_name.as_str()) {
+            Some("Another net has this name, so KiCad joins the two")
+        } else if !token.is_some_and(|token| written.contains(token)) {
+            Some(
+                "No written object is on this net, and KiCad 10 keeps a net's name only on its \
+                 objects",
+            )
+        } else {
+            None
+        };
+        if let Some(message) = message {
+            lost(notes, format!("{field}/net_name"), message);
+        }
+        rest(
+            serde_json::to_value(net),
+            // The pads of the parts say which pins are on the net.
+            &["net_name", "pins"],
+            &field,
+            "net",
+            notes,
+        )?;
+        growth.report(notes)?;
+    }
+    Ok(())
+}
+
+/// Whether a part is written at all. One that is not has a note of its own.
+fn placed(side: Side) -> bool {
+    matches!(side, Side::Top | Side::Bottom)
+}
+
+/// What a footprint and its pads say. Each definition is noted once, however often it is placed.
+fn footprints(
+    board: &Board,
+    growth: &mut Growth,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Result<(), Refusal> {
+    let used: BTreeSet<&Id> = board
+        .components
+        .values()
+        .filter(|c| placed(c.placement.side))
+        .map(|c| &c.footprint)
+        .collect();
+    for (id, footprint) in &board.footprints {
+        let field = format!("{path}/footprints/{id}");
+        if !used.contains(id) {
+            lost(
+                notes,
+                field,
+                "No written part places this footprint, so it is not written",
+            );
+            growth.report(notes)?;
+            continue;
+        }
+        rest(
+            serde_json::to_value(footprint),
+            &["name", "pads", "graphics", "texts"],
+            &field,
+            "footprint",
+            notes,
+        )?;
+        for (pad_id, pad) in &footprint.pads {
+            let field = format!("{field}/pads/{pad_id}");
+            rest(
+                serde_json::to_value(pad),
+                &["number", "position", "rotation", "padstack", "drills"],
+                &field,
+                "pad",
+                notes,
+            )?;
+            rest(
+                serde_json::to_value(&pad.padstack),
+                &["layers", "margins", "tenting"],
+                &format!("{field}/padstack"),
+                "pad",
+                notes,
+            )?;
+            for (i, drill) in pad.drills.iter().enumerate() {
+                rest(
+                    serde_json::to_value(drill),
+                    &["id", "profile", "offset", "plating", "span", "backdrill"],
+                    &format!("{field}/drills/{i}"),
+                    "hole",
+                    notes,
+                )?;
+            }
+            growth.report(notes)?;
+        }
+        growth.report(notes)?;
+    }
+    Ok(())
+}
+
+fn components(
+    board: &Board,
+    growth: &mut Growth,
+    notes: &mut Vec<Note>,
+    path: &str,
+) -> Result<(), Refusal> {
+    for (id, component) in &board.components {
+        if !placed(component.placement.side) {
+            continue;
+        }
+        let field = format!("{path}/components/{id}");
+        rest(
+            serde_json::to_value(component),
+            &[
+                "footprint",
+                "designator",
+                "value",
+                "properties",
+                "placement",
+                "fitted",
+                "pad_nets",
+                // A part without a model shows none, and a model has its own note.
+                "body_mode",
+            ],
+            &field,
+            "part",
+            notes,
+        )?;
+        if component.placement.z != 0.0 {
+            lost(
+                notes,
+                format!("{field}/placement/z"),
+                "The height of the part's seat is not written",
+            );
+        }
+        if component.placement.mirror == Some(true) {
+            lost(
+                notes,
+                format!("{field}/placement/mirror"),
+                "The part's geometry is written mirrored; KiCad has no mark that says so",
+            );
+        }
+        growth.report(notes)?;
+    }
+    Ok(())
+}
+
+/// What a written via says beyond its place, rings, hole, mask, and net.
+pub(super) fn via(
+    via: &dutchman_board_model::Via,
+    field: &str,
+    notes: &mut Vec<Note>,
+) -> Result<(), Refusal> {
+    rest(
+        serde_json::to_value(via),
+        &["net", "position", "via_type", "span", "padstack", "drills"],
+        field,
+        "via",
+        notes,
+    )?;
+    rest(
+        serde_json::to_value(&via.padstack),
+        &["layers", "margins", "tenting"],
+        &format!("{field}/padstack"),
+        "via",
+        notes,
+    )?;
+    for (i, drill) in via.drills.iter().enumerate() {
+        rest(
+            serde_json::to_value(drill),
+            &["id", "profile", "offset", "plating", "span"],
+            &format!("{field}/drills/{i}"),
+            "hole",
+            notes,
+        )?;
+    }
+    Ok(())
+}
+
+/// The value that every one of these strata states, if they all state the same one.
+fn common<'a, T: PartialEq>(
+    strata: &[(usize, &'a Stratum)],
+    value: impl Fn(&'a Stratum) -> Option<T>,
+) -> Option<T> {
+    let mut stated = strata.iter().map(|(_, s)| value(s));
+    let first = stated.next()??;
+    stated.all(|v| v.as_ref() == Some(&first)).then_some(first)
+}
+
+/// The material values of one sheet of the stack, as the tokens that follow its thickness. Each
+/// value of its strata that is not written gets a note.
+pub(super) fn sheet(
+    name: &str,
+    strata: &[(usize, &Stratum)],
+    path: &str,
+    notes: &mut Vec<Note>,
+) -> Result<String, Refusal> {
+    let dielectric = name.starts_with("dielectric ");
+    let masked = name.ends_with(".Mask");
+    // Dielectrics and masks hold a material and its two constants; copper sheets hold none.
+    let holds = dielectric || masked;
+    let material =
+        common(strata, |s| s.material.as_deref().filter(|m| !m.is_empty())).filter(|_| holds);
+    let constant = common(strata, |s| s.dielectric_constant).filter(|_| holds);
+    let tangent = common(strata, |s| s.loss_tangent).filter(|_| holds);
+    let mut tokens = String::new();
+    if let Some(material) = material {
+        tokens.push_str(&format!(" (material {})", quoted(material)));
+    }
+    if let Some(constant) = constant {
+        tokens.push_str(&format!(" (epsilon_r {constant})"));
+    }
+    if let Some(tangent) = tangent {
+        tokens.push_str(&format!(" (loss_tangent {tangent})"));
+    }
+    for (i, stratum) in strata {
+        let field = format!("{path}/strata/{i}");
+        let own = stratum.material.as_deref().filter(|m| !m.is_empty());
+        // Copper as the material of a copper sheet says no more than the sheet does.
+        let copper = name.ends_with(".Cu") && own.is_some_and(|m| m.eq_ignore_ascii_case("copper"));
+        for (key, left) in [
+            ("material", own.is_some() && material.is_none() && !copper),
+            (
+                "dielectric_constant",
+                stratum.dielectric_constant.is_some() && constant.is_none(),
+            ),
+            (
+                "loss_tangent",
+                stratum.loss_tangent.is_some() && tangent.is_none(),
+            ),
+        ] {
+            if left {
+                lost(
+                    notes,
+                    format!("{field}/{key}"),
+                    format!("The {key} of this sheet of the stack is not written"),
+                );
+            }
+        }
+        if stratum
+            .name
+            .as_deref()
+            .is_some_and(|n| !n.is_empty() && n != name)
+        {
+            lost(
+                notes,
+                format!("{field}/name"),
+                "KiCad names the sheets of the stack itself, so this sheet's name is not written",
+            );
+        }
+        rest(
+            serde_json::to_value(stratum),
+            &[
+                "id",
+                "name",
+                "layer",
+                "z_top",
+                "z_bottom",
+                "thickness",
+                "material",
+                "dielectric_constant",
+                "loss_tangent",
+                "finish",
+            ],
+            &field,
+            "sheet of the stack",
+            notes,
+        )?;
+    }
+    Ok(tokens)
+}
+
+/// The copper finish of the board, when both outer copper layers state the same one. Every other
+/// stated finish gets a note, and so does a height that the thicknesses do not give.
+pub(super) fn finish_and_heights(
+    board: &Board,
+    copper: &[(String, String)],
+    path: &str,
+    notes: &mut Vec<Note>,
+) -> Option<String> {
+    let strata = &board.stackup.as_ref()?.strata;
+    let of = |end: Option<&(String, String)>| {
+        let id = &end?.0;
+        let stratum = strata.iter().find(|s| s.layer.as_ref() == Some(id))?;
+        stratum.finish.as_deref().filter(|f| !f.is_empty())
+    };
+    let finish = of(copper.first()).filter(|f| of(copper.last()) == Some(*f));
+    let outer = |s: &Stratum| {
+        let ends = [copper.first(), copper.last()];
+        ends.iter()
+            .flatten()
+            .any(|(id, _)| s.layer.as_ref() == Some(id))
+    };
+    // The datum is the top of the stack, or the top of what lies under its mask.
+    let mask: f64 = strata
+        .iter()
+        .take_while(|s| {
+            let layer = s.layer.as_ref().and_then(|id| board.layers.get(id));
+            layer.is_some_and(|l| l.kind == LayerKind::SolderMask)
+        })
+        .filter_map(|s| s.thickness)
+        .sum();
+    let first = strata.first().and_then(|s| s.z_top);
+    let mut height = match first {
+        Some(z) if (z - mask).abs() <= SAME_HEIGHT => mask,
+        _ => 0.0,
+    };
+    for (i, stratum) in strata.iter().enumerate() {
+        let field = format!("{path}/strata/{i}");
+        if stratum.finish.as_ref().is_some_and(|f| !f.is_empty())
+            && !(finish.is_some() && outer(stratum) && stratum.finish.as_deref() == finish)
+        {
+            lost(
+                notes,
+                format!("{field}/finish"),
+                "KiCad has one copper finish for both outer layers, so this one is not written",
+            );
+        }
+        let below = height - stratum.thickness.unwrap_or(0.0);
+        for (key, stated, derived) in [
+            ("z_top", stratum.z_top, height),
+            ("z_bottom", stratum.z_bottom, below),
+        ] {
+            if stated.is_some_and(|z| (z - derived).abs() > SAME_HEIGHT) {
+                lost(
+                    notes,
+                    format!("{field}/{key}"),
+                    "KiCad stacks the sheets by their thickness, so this height is not kept",
+                );
+            }
+        }
+        height = below;
+    }
+    finish.map(quoted)
+}
+
+/// Adds the copper finish after the last sheet of the written stack.
+pub(super) fn write_finish(output: &mut String, finish: &str) {
+    let Some(start) = output.find("(setup (stackup\n") else {
+        return;
+    };
+    let end = output.get(start..).and_then(|stack| stack.find("\n))\n"));
+    if let Some(end) = end {
+        let at = start.saturating_add(end);
+        output.insert_str(at, &format!("\n(copper_finish {finish})"));
+    }
+}
+
+/// Notes that the sheets of the stack, with all they say, are not written.
+pub(super) fn no_stack(
+    board: &Board,
+    copper: &[(String, String)],
+    path: &str,
+    notes: &mut Vec<Note>,
+) {
+    let Some(stack) = &board.stackup else {
+        return;
+    };
+    if stack.strata.is_empty() {
+        return;
+    }
+    let why = if copper.is_empty() {
+        "our boards show no layer table for this number or order of copper layers"
+    } else if stack.strata.iter().any(|s| s.thickness.is_none()) {
+        "a sheet has no known thickness"
+    } else {
+        "a sheet stands where our boards show none"
+    };
+    lost(
+        notes,
+        format!("{path}/stackup"),
+        format!("The sheets of the stack are not written: {why}"),
+    );
+}

@@ -347,6 +347,11 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// The KiCad user layer that stands for a mechanical layer with drawings or texts.
+    pub(super) fn user_layer(&self, id: &Id) -> Option<&str> {
+        self.users.get(id).map(|u| u.name.as_str())
+    }
+
     /// Adds each layer that a written object names to the layer table, once.
     pub(super) fn list_layers(&self, output: &mut String) {
         let Some(at) = output.find(LAST_LAYER) else {

@@ -62,10 +62,10 @@ must agree within one step, 0.00254 mm.
 - `not written`: the document has a stackup, and the file has none; or it has zones or copper
   regions, and the file has neither a zone nor a filled shape on copper.
 
-The writer also puts one note on every nonempty collection of a board, such as
-`/boards/board/vias`, whatever happened to its members. That note names no object, so it explains
-no single difference. The notes that every written via has on its whole `padstack` and `drills` are
-of the same kind. A pad on no net is written without a net, and the cell is `right` when
+A note on a whole collection of a board, such as `/boards/board/netclasses`, names no object, so
+it explains no single difference. The same holds for a note on the whole `padstack` or `drills` of
+a via.
+A pad on no net is written without a net, and the cell is `right` when
 KiCad agrees. A pad whose net is unknown in the source is written the same way. That is not the
 same statement, so the cell is `noted`, not `right`.
 

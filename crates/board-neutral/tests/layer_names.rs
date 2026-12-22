@@ -293,7 +293,7 @@ fn a_note_gives_the_names_that_kicad_does_not_show() {
     let mut about = written
         .notes
         .iter()
-        .filter(|n| n.field_paths == ["/boards/board/layers"]);
+        .filter(|n| n.message.contains("copper layers"));
     let note = about.next().unwrap();
     assert!(about.next().is_none());
     assert_eq!(note.code, "target.feature_dropped");
