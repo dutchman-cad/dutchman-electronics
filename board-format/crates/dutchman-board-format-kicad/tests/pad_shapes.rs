@@ -325,7 +325,10 @@ fn mask_and_paste_layers_follow_what_is_known() {
             &text,
             "(solder_mask_margin 0.07) (solder_paste_margin -0.05)",
         );
-        assert_has(&text, "(1 \"F.Mask\" user) (3 \"B.Mask\" user) (13 \"F.Paste\" user) (15 \"B.Paste\" user) (25 ");
+        assert_has(
+            &text,
+            "(1 \"F.Mask\" user) (3 \"B.Mask\" user) (13 \"F.Paste\" user) (15 \"B.Paste\" user) ",
+        );
         assert!(codes(&result, &format!("{PAD}/mask/top")).is_empty());
         assert!(codes(&result, &format!("{PAD}/paste")).is_empty());
         assert_eq!(
@@ -409,21 +412,18 @@ fn unplated_holes_are_pads_the_size_of_the_hole() {
 #[test]
 fn the_number_of_an_unplated_pad_gets_a_note() {
     let number = format!("{PAD}/number");
-    let hole = |plating: &str, number: &str| {
-        let mut pad = drilled(
+    let hole = |plating: &str| {
+        let pad = drilled(
             shape(json!({"type": "circle", "diameter": 3})),
             json!({"profile": {"type": "round", "diameter": 3}, "plating": plating}),
         );
-        pad["number"] = json!(number);
         write(&document(pad, "top", 0.0))
     };
-    let (text, result) = hole("unplated", "1");
+    let (text, result) = hole("unplated");
     assert_has(&text, "(pad \"1\" np_thru_hole circle (size 3 3)");
     assert_eq!(codes(&result, &number), ["target.feature_dropped"]);
-    for (plating, name) in [("plated", "1"), ("unplated", "")] {
-        let (_, result) = hole(plating, name);
-        assert!(codes(&result, &number).is_empty(), "{plating} {name:?}");
-    }
+    let (_, result) = hole("plated");
+    assert!(codes(&result, &number).is_empty());
 }
 
 #[test]

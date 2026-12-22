@@ -1123,10 +1123,17 @@ impl Trip {
 
     /// Only a pad without a number carries a note for it. KiCad gets an empty one. Circuit JSON
     /// needs a named port to hold a net, so a pad on a net gets a generated name. A hole has no
-    /// port there, so its number is lost.
+    /// port there, so its number is lost. KiCad saves an unplated pad without its number.
     fn check_number(&self, i: usize, item: &CopperItem) {
         let circuit = self.target == Target::Circuit;
         let hole = circuit && self.unplated_opening(item).is_some();
+        let unnumbered = match item {
+            CopperItem::Pad { hole, plated, .. } | CopperItem::PolygonPad { hole, plated, .. } => {
+                hole.is_some() && !plated
+            }
+            _ => false,
+        };
+        let loses = if circuit { hole } else { unnumbered };
         let own = format!("{}/number", self.pad_path(i, item));
         let number = item.pad_number();
         assert_eq!(
@@ -1136,7 +1143,7 @@ impl Trip {
             self.label
         );
         assert!(
-            number.is_none() || self.is_lost(&own) == hole,
+            number.is_none() || self.is_lost(&own) == loses,
             "{}: {own}",
             self.label
         );

@@ -1136,6 +1136,7 @@ pub struct NetClass {
 
 /// The solder paste on a pad, by how far its opening extends beyond the pad's edge, in mm.
 /// Negative shrinks the opening; one that shrinks to nothing is no paste.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PadPaste {
     /// The pad follows the board's rule, which gives this expansion.

@@ -320,10 +320,11 @@ fn a_board_without_copper_text_has_the_same_bytes_as_before() {
     let written = encoded(&converted(&read));
     // Recorded before text on copper had a rule of its own, and again when the stack of an Altium
     // board got its masks and materials: only the stack, the two mask layers, and the hole-size
-    // rule differ.
+    // rule differ. And again when the notes became exact: the ten notes about layers whose every
+    // fact is in the document are gone, and the one about the text names what is lost.
     assert_eq!(
         dutchman_board_format_neutral::sha256_hex(&written),
-        "c23a9d915eabf67b74a6ace3e33f8d4992c99e6aa774fed00c1262e65c8e8b05"
+        "7296c6253f60a63cebf1f1a14f75cdb233c21c7c78e12816455fbe09de5437fd"
     );
     assert_eq!(
         encoded(&convert(&read.board, &read.notes).unwrap()),
@@ -424,12 +425,18 @@ fn kicads_own_stroke_font_stays_text_with_its_pen() {
     assert!(doc.boards["board"].copper_regions.is_empty());
     let written = dutchman_board_format_kicad::encode(&doc, &Budget::default(), false).unwrap();
     let written = String::from_utf8(written.bytes).unwrap();
-    assert_eq!(written.matches("(size 1.5 1.5) (thickness 0.2)").count(), 1);
-    // On the silkscreen the pen is still a loss, as before.
-    let others = doc.boards["board"].texts.iter();
-    assert!(others
-        .filter(|(id, _)| **id != format!("text-{i}"))
-        .all(|(_, t)| t.pen_width.is_none()));
+    // The 31 texts of 1.5 mm on the silkscreen have the same pen. A pen of zero is unknown.
+    assert_eq!(
+        written.matches("(size 1.5 1.5) (thickness 0.2)").count(),
+        32
+    );
+    for (i, source) in read.board.texts.iter().enumerate() {
+        let TextFont::Stroke { width, .. } = source.font else {
+            panic!("{:?}", source.font)
+        };
+        let pen = doc.boards["board"].texts[&format!("text-{i}")].pen_width;
+        assert_eq!(pen, (width > 0.0).then_some(width), "text-{i}");
+    }
 
     // A bold and slanted text keeps both.
     let mut slanted = read.clone();

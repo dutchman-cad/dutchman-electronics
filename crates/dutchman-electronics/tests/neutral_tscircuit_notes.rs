@@ -9,7 +9,7 @@
     clippy::unreachable
 )]
 #![cfg(all(feature = "altium", feature = "tscircuit"))]
-use board_model::{Board, CopperItem, Hole, InputFormat, PadShape, Point, Segment};
+use board_model::{Board, Contour, CopperItem, Hole, InputFormat, PadShape, Point, Segment};
 use dutchman_board_core::Budget;
 use std::path::Path;
 
@@ -242,9 +242,13 @@ fn a_hole_as_wide_as_its_pad_comes_back_as_a_hole() {
     // The one pad of outline-with-hole is unplated: 3.000 across with a hole of 3.000, at (10, 15).
     let trip = trip("outline-with-hole.PcbDoc");
     assert!(trip.back.copper.is_empty(), "{:?}", trip.back.copper);
-    let [cutout] = trip.back.outline.cutouts.as_slice() else {
-        panic!("{:?}", trip.back.outline.cutouts)
+    // The board has a rectangular cut-out too.
+    let cutouts = &trip.back.outline.cutouts;
+    let round = |c: &&Contour| matches!(c.segments.first(), Some(Segment::Arc { .. }));
+    let [cutout] = cutouts.iter().filter(round).collect::<Vec<_>>()[..] else {
+        panic!("{cutouts:?}")
     };
+    assert_eq!(cutouts.len(), 2);
     for segment in &cutout.segments {
         assert!(
             matches!(segment, Segment::Arc { center, radius, .. }

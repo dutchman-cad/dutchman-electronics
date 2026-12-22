@@ -483,7 +483,7 @@ fn a_plated_hole_without_copper_is_written_with_its_wall() {
 
     // No element has a square hole. And a pad that says nothing about its copper may have some.
     let square = json!({"type":"square","size":0.5,"rotation":0});
-    for (profile, layers) in [(&square, &both), (&round, &json!({}))] {
+    for (profile, layers) in [(&square, &both), (&round, &json!({"silk":none}))] {
         let (elements, notes) = without(profile, layers);
         assert!(hole(&elements).is_none());
         assert!(count(&notes, DROPPED, PLATED) > 0);

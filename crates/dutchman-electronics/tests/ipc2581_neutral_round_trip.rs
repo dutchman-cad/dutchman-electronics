@@ -648,12 +648,25 @@ fn solder_paste_leaves_as_filled_shapes() {
         let written =
             dutchman_board_format_kicad::encode(&document, &Default::default(), false).unwrap();
         let tree = kicad_pcb::sexpr::parse(std::str::from_utf8(&written.bytes).unwrap()).unwrap();
-        let mut shapes: Vec<(String, Vec<Point>)> = tree
-            .children("gr_poly")
-            .filter_map(|s| {
+        let on_board = tree.children("gr_poly").map(|s| (s, (0.0, 0.0, 0.0)));
+        // The paste of a part is in its footprint, in the footprint's frame.
+        let in_parts = tree.children("footprint").flat_map(|part| {
+            let at = part.child("at").unwrap();
+            let turn = at.num(2).unwrap_or(0.0).to_radians();
+            let place = (at.num(0).unwrap(), -at.num(1).unwrap(), turn);
+            part.children("fp_poly").map(move |s| (s, place))
+        });
+        let mut shapes: Vec<(String, Vec<Point>)> = on_board
+            .chain(in_parts)
+            .filter_map(|(s, (left, up, turn))| {
                 let layer = s.child("layer")?.str_at(0)?.to_string();
                 let corners = s.child("pts")?.children("xy").filter_map(|p| p.pair());
-                let corners = corners.map(|(x, y)| Point { x, y: -y }).collect();
+                let corners = corners
+                    .map(|(x, y)| Point {
+                        x: left + x * turn.cos() + y * turn.sin(),
+                        y: up + x * turn.sin() - y * turn.cos(),
+                    })
+                    .collect();
                 layer.ends_with(".Paste").then_some((layer, corners))
             })
             .collect();

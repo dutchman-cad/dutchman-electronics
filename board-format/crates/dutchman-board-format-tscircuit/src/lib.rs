@@ -538,6 +538,12 @@ fn connectivity(
     });
     let traces = places(out, |e| e.get("pcb_trace_id"));
     let vias = places(out, |e| e.get("pcb_via_id"));
+    // The pads that are left out have their note already.
+    let omitted: std::collections::BTreeSet<String> = notes
+        .iter()
+        .filter(|n| n.code == "target.feature_dropped")
+        .flat_map(|n| n.field_paths.iter().cloned())
+        .collect();
     for (nid, net) in &b.nets {
         let members = members.get(nid.as_str()).unwrap_or(&none);
         let net_id = format!("{bid}/nets/{nid}");
@@ -553,8 +559,11 @@ fn connectivity(
                 continue;
             };
             let Some(element) = pads.get(&pad_id).and_then(|i| out.get_mut(*i)) else {
-                loss(notes, &source);
-                growth.report(notes)?;
+                // What is there without a port, such as a hole without copper, loses its net.
+                if !omitted.contains(&source) {
+                    loss(notes, &format!("{source}/net"));
+                    growth.report(notes)?;
+                }
                 continue;
             };
             let generated = match names.entry(c.footprint.as_str()) {

@@ -194,6 +194,13 @@ fn turned(p: Point, degrees: f64) -> Point {
     Point::new(p.x * c + p.y * s, p.y * c - p.x * s)
 }
 
+/// The point as KiCad stores it, in whole nanometers. Pieces that meet in the file by all but
+/// rounding noise, such as the two halves of a circle, then share their end, so the outline closes.
+fn stored(p: Point) -> Point {
+    const STEPS: f64 = 1e6;
+    Point::new((p.x * STEPS).round() / STEPS, (p.y * STEPS).round() / STEPS)
+}
+
 /// A piece of an outline. A line may be a single point. Angles are in radians.
 #[derive(Clone, Copy)]
 struct Edge {
@@ -610,7 +617,7 @@ impl<'t> Parts<'t> {
         if !outline && layers(layer) == 0 {
             return None;
         }
-        let point = |name| place(form, name).map(at);
+        let point = |name| place(form, name).map(|p| stored(at(p)));
         let half = find(form, "stroke")
             .and_then(|s| value(s, "width"))
             .unwrap_or(0.0)

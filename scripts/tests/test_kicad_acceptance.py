@@ -736,6 +736,10 @@ class ObjectTests(unittest.TestCase):
             return check.compare_texts(check.neutral_texts('b', data), check.file_texts(
                 parsed(written)), losses(*paths)).result()['text']
         self.assertEqual(texts(text), 'right')
+        # A text without words draws nothing. KiCad adds such fields to a part.
+        empty = text.replace(r'A \"1\"\r\nB', '')
+        self.assertIn('(gr_text ""', empty)
+        self.assertEqual(texts(text + empty), 'right')
         for old, new, expected in [
                 ('nB', 'nC', "'A \"1\"\\r\\nC', expected 'A \"1\"\\r\\nB'"),
                 ('270', '271', 'turned 271, expected -90 degrees'),

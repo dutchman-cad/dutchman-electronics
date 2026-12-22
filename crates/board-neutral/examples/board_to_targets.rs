@@ -120,8 +120,12 @@ fn main() -> Result<(), String> {
         "circuit_json": listed(circuit_notes),
     });
     let notes = serde_json::to_vec_pretty(&notes).map_err(|e| format!("{name}: notes: {e}"))?;
-    // The JSON of a board does not say whether a missing net name means no net.
-    let read = json!({"board": source.board, "nets_stated": source.board.nets_stated});
+    // The JSON of a board does not say whether a missing net name means no net, and it leaves out
+    // the solder paste of the pads.
+    let mut read = json!({"board": source.board, "nets_stated": source.board.nets_stated});
+    if let Some(board) = read.get_mut("board").and_then(Value::as_object_mut) {
+        board.insert("pad_paste".into(), json!(source.board.pad_paste));
+    }
     let read = serde_json::to_vec(&read).map_err(|e| format!("{name}: source board: {e}"))?;
 
     std::fs::create_dir_all(out).map_err(|e| format!("cannot make {}: {e}", out.display()))?;

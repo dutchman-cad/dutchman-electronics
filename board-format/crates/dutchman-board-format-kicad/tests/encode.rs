@@ -494,7 +494,9 @@ fn the_stack_lists_the_layers_of_the_table() {
                     .iter()
                     .any(|p| p == "/boards/b1/stackup/strata")
         });
-        assert_eq!(unknown, !mask.contains("thickness"));
+        // The bottom part's pad has a mask opening, so B.Mask is in the table, without a sheet.
+        let bare = |line: &str| line.contains(".Mask\"") && !line.contains("thickness");
+        assert_eq!(unknown, stack.lines().any(bare), "{stack}");
     }
 }
 

@@ -174,12 +174,13 @@ fn the_courtyard_and_the_assembly_drawing_of_a_part_are_in_its_footprint() {
     // The track on Bottom Courtyard belongs to no part.
     let free = w.tree.children("gr_line").find(|l| {
         l.child("layer").and_then(|l| l.str_at(0)) == Some("B.CrtYd")
-            && l.child("start").and_then(Node::pair) == Some((20.0, -10.0))
+            && close(
+                l.child("start").and_then(Node::pair).unwrap(),
+                (20.0, -10.0),
+            )
+            && close(l.child("end").and_then(Node::pair).unwrap(), (30.0, -10.0))
     });
-    assert_eq!(
-        free.unwrap().child("end").unwrap().pair(),
-        Some((30.0, -10.0))
-    );
+    assert!(free.is_some());
 }
 
 #[test]

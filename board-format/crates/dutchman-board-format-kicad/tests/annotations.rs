@@ -426,7 +426,7 @@ fn an_owner_that_is_not_written_keeps_its_note() {
     mark["owner"] = json!({"kind": "component", "id": "r"});
     b["graphics"] = json!({"mark": mark});
     let mut label = text("silk");
-    label["owner"] = json!({"kind": "layer", "id": "silk"});
+    label["owner"] = json!({"kind": "graphic", "id": "mark"});
     b["texts"] = json!({"label": label});
     let (text, encoded) = write(&value);
     assert!(text.contains("(gr_line (start 20 -12) (end 19 -10)"));

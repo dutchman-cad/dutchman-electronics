@@ -354,6 +354,18 @@ class ComparisonTests(unittest.TestCase):
         larger = corners(6.5, 9, 8.51, 11)
         self.assertEqual(self.results(board, pieces(shapes[0], larger), layers)['pads'], 'wrong')
 
+    def test_the_pieces_of_a_pad_of_no_part(self):
+        # The file gives such a pad a part of its own, so its two pieces are still one pad.
+        shapes = [corners(0, 0, 1, 1), corners(2, 0, 3, 1)]
+        land = {'copper': {'top': shapes}, 'drilled': False, 'via': False, 'ref': None,
+                'pin': '1', 'net': 'GND'}
+        pieces = [{'drilled': False, 'layers': ['top'], 'shape': [shape], 'ref': 'loose-pad-0',
+                   'pin': '1', 'names': ['GND'], 'port': 'p'} for shape in shapes]
+        [joined] = check.join_pieces([land], pieces)
+        self.assertEqual((joined['pieces'], joined['shape']), (2, shapes))
+        for change in ({'ref': 'R1'}, {'pin': '2'}, {'net': 'VCC'}):
+            self.assertEqual(len(check.join_pieces([{**land, **change}], pieces)), 2, change)
+
     def test_a_gap_in_a_pad(self):
         # Two U shapes around a gap of 1 x 2 mm, 3 x 4 mm outside.
         left = [(4, 8), (5.5, 8), (5.5, 9), (5, 9), (5, 11), (5.5, 11), (5.5, 12), (4, 12)]
@@ -438,6 +450,21 @@ class TrackTests(unittest.TestCase):
         self.assertEqual(cells(board, elements)['tracks']['result'], 'right')
         elements[-1]['route'] = elements[-1]['route'][::10]
         self.assertEqual(cells(board, elements)['tracks']['result'], 'wrong')
+
+    def test_two_equal_lines_each_have_their_own_edges(self):
+        # At every corner, the edges of the other line lead back too.
+        points = [(0, 0), (3, 0), (3, 1), (5, 1), (5, 4)]
+        edges = [(a, b, 'top', 0.2, None) for a, b in zip(points, points[1:])] * 2
+        lines = [{'points': points, 'layer': 'top'}] * 2
+        found, left = check.match_edges(lines, edges, lambda edge, line: True)
+        self.assertEqual(([state for _, state in found], left), (['whole'] * 2, []))
+        found, left = check.match_edges(lines, edges[1:], lambda edge, line: True)
+        self.assertEqual(sorted(state for _, state in found), ['missing', 'whole'])
+        # A line that turns around goes back over its own edges.
+        there = {'points': [(0, 0), (3, 0), (0, 0)], 'layer': 'top'}
+        found, left = check.match_edges([there], [((0, 0), (3, 0), 'top', 0.2, None)] * 2,
+                                        lambda edge, line: True)
+        self.assertEqual(left, [])
 
     def test_tracks_shorter_than_the_tolerance_keep_their_own_edges(self):
         # At (4, 2), where two tracks meet: one of 0.0008 mm, and one without a length.

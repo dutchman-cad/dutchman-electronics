@@ -1025,7 +1025,8 @@ def join_pieces(source, written):
         pieces = []
         for e in written:
             if (not e['drilled'] and e['layers'] == [layer] and isinstance(e['shape'], list)
-                    and (e['ref'], e['pin']) == (land['ref'], land['pin'])
+                    # A pad of no part gets a name of its own, which `compare_nets` judges.
+                    and land['ref'] in (None, e['ref']) and e['pin'] == land['pin']
                     and [land['net']] == (e['names'] or [None])):
                 a0, b0, a1, b1 = bounds(e['shape'])
                 if (min(a0 - x0, b0 - y0, x1 - a1, y1 - b1) >= -TOLERANCE - CHORDS
@@ -1271,9 +1272,11 @@ def match_edges(lines, edges, same):
     for short, line in sorted(((length(line['points']) <= TOLERANCE, line) for line in lines),
                               key=lambda pair: not pair[0]):
         points = line['points']
-        current, used = points[0], set()
+        current, used, previous = points[0], set(), None
         while True:
-            steps, best = [], None
+            # Another line with the same corners has the edge we came on too, and it leads back. We
+            # take such an edge only when nothing leads on.
+            steps, best, back = [], None, None
             for rank, i in sorted((order(i, points, short), i)
                                   for i in candidates(current, line['layer']) - used):
                 if steps and rank != best:
@@ -1284,10 +1287,16 @@ def match_edges(lines, edges, same):
                 middle = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
                 if (math.dist(a, current) <= TOLERANCE and same(edges[i], line)
                         and follows(b, points) and follows(middle, points)):
+                    if previous and math.dist(b, previous) <= TOLERANCE:
+                        back = back or (i, a, b)
+                        continue
                     steps.append((i, a, b))
                     best = rank
+            if not steps and back:
+                steps = [back]
             if not steps:
                 break
+            previous = current
             i, _, current = steps[0] if len(steps) == 1 else min(
                 steps, key=lambda step: math.dist(step[1], current)
                 + min(distances(step[2], points)))

@@ -110,14 +110,16 @@ fn a_footprint_text_turned_very_far_has_an_angle() {
         json!({"pads":{},"texts":{"t":{"text":"A","size":1,"pen_width":0.1,"layer":"silk",
             "anchor":"center","position":{"x":0,"y":0},"rotation":rotation}}})
     };
-    // KiCad keeps a footprint text upright, so an angle between 90 and 270 gets a half turn.
-    let mut huge = 2.0 * (1e308 % 360.0) % 360.0;
-    if huge > 90.0 && huge <= 270.0 {
-        huge = (huge + 180.0) % 360.0;
-    }
-    for (part_turn, own, expected) in [(30.0, 40.0, 70.0), (1e308, 1e308, huge)] {
+    // KiCad keeps a footprint text upright unless it is unlocked, so an angle between 90 and 270
+    // comes with that word.
+    let huge = 2.0 * (1e308 % 360.0) % 360.0;
+    assert!(huge > 90.0 && huge <= 270.0);
+    for (part_turn, own, expected) in [
+        (30.0, 40.0, "70)".to_string()),
+        (1e308, 1e308, format!("{huge}) (unlocked yes)")),
+    ] {
         let written = write(&part(text(own), part_turn));
-        let wanted = format!("(fp_text user \"A\" (at 0 0 {expected})");
+        let wanted = format!("(fp_text user \"A\" (at 0 0 {expected} (layer");
         assert!(written.contains(&wanted), "{wanted} is not in\n{written}");
     }
 }

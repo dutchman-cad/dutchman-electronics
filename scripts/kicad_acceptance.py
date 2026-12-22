@@ -459,6 +459,9 @@ def file_texts(board, own=False):
                   if children(text, 'at') and not is_yes(text, 'hide')]
     found = []
     for text, content, part, place in texts:
+        if not content:
+            # KiCad gives a part each field that the file leaves out, without words.
+            continue
         spot, effects = children(text, 'at')[0], children(text, 'effects')[0]
         # The angle in the file already holds that of the part.
         turn = float(spot[3]) if len(spot) > 3 else 0.0
