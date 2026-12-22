@@ -958,11 +958,11 @@ pub(super) fn copperless_pad(
         &format!("{path}/padstack"),
         notes,
     );
-    extras(
-        &serialized(pad),
-        &["position", "rotation", "padstack", "drills"],
-        path,
-        notes,
-    );
+    // A hole has no number, so one that is stated to have none loses nothing.
+    let mut held = vec!["position", "rotation", "padstack", "drills"];
+    if pad.number.as_deref() == Some("") {
+        held.push("number");
+    }
+    extras(&serialized(pad), &held, path, notes);
     true
 }
