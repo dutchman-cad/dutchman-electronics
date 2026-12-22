@@ -270,6 +270,19 @@ with a `target.intent_flattened` note. A keepout is divided in the same way. The
 gap is the neutral pitch less the line width: our hatched board has 0.5 mm lines and
 1 mm gaps, and its saved fill repeats every 1.5 mm.
 
+A zone whose boundary has several regions becomes one KiCad zone for each separate piece of
+them, on each of its layers, with the net, the clearance, the minimum width, and the pad
+connections of the zone of the document. Regions that overlap or share an edge are joined first,
+as contours are, so that no two of these zones cover the same area. Regions that are apart, that
+lie in a hole of one another, or that touch in a point stay apart. A `target.intent_flattened`
+note at `boundary` gives the number of regions and of zones. A saved fill goes into the zone that
+holds most of its corners, inside it or within 0.001 mm of its outline; a fill with no corner
+there is left out with a note. Fills of regions that were joined are written as they were saved,
+also where they overlap. No reader of ours makes zones yet, so our tests write documents made by
+hand. We gave KiCad 10.0.9, run as a program, a hand-made board with three such zones of one net,
+one of them in the hole of another: it filled each within its outline, and its design check found
+no zones that intersect.
+
 These stay outside the envelope, each with a note:
 
 - Zone priority, tie behavior, and island removal. Our boards show no priority and
@@ -277,7 +290,7 @@ These stay outside the envelope, each with a note:
 - Pad connections other than thermal relief, the spoke count, and the spoke angle.
   KiCad may then apply relief to the zone.
 - Zones and keepouts with ellipses, Béziers, or splines, or with too much to join.
-  A zone with several boundary regions is also omitted.
+  A zone with such a region, or with a region that has no copper left, is left out whole.
 - Outline fills, and hatches at angles other than 0 or 45 degrees. A square grid looks
   the same from both sides only at those angles, and our board shows only 45.
 - Saved fills that are stale or of unknown validity. The zone is written unfilled.

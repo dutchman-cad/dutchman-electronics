@@ -349,6 +349,12 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(compare(['sig']), 'right')
         self.assertEqual(compare(['GND']),
                          'wrong: zone z on sig is missing; a zone on GND is extra')
+        # A zone of several boundary regions may be several zones, on its own net only.
+        noted = losses('/boards/b/zones/z/boundary')
+        split = lambda nets: check.compare_zones('b', data, nets, [], noted).result()['text']
+        self.assertEqual(split(['sig', 'sig']), 'noted: a zone on sig is extra')
+        self.assertEqual(split(['sig', 'GND']), 'wrong: a zone on GND is extra')
+        self.assertEqual(compare(['sig', 'sig']), 'wrong: a zone on sig is extra')
 
     # A 10 by 8 plate at (30, 20) with a round hole of radius 1 at (35, 24), and a half disc of
     # radius 2 on net GND: 80 - pi and 2 pi mm2. KiCad's file has Y down.

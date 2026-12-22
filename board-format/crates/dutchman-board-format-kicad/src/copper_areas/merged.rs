@@ -5,7 +5,7 @@ use super::{
     Arcs, Corner, Ring, MAX_SAGITTA, SAME_POINT,
 };
 use dutchman_board_core::{Budget, Refusal, WorkMeter};
-use dutchman_board_model::{merge_contours, MergedPiece, MergedRing, Point, Region};
+use dutchman_board_model::{merge_contours, FillRule, MergedPiece, MergedRing, Point, Region};
 
 /// The most work to join the contours of one region. More ends in a note.
 const MOST_WORK: u64 = 40_000_000;
@@ -64,8 +64,112 @@ pub(crate) fn rings(
     }))
 }
 
-/// The area of a ring of straight edges, from its first corner so that no digits are lost.
+/// The pieces of several regions taken together.
+pub(crate) struct Union {
+    /// One ring for each piece.
+    pub(crate) rings: Rings,
+    /// Whether contours of one region, or regions, were joined.
+    pub(crate) joined: bool,
+    /// Whether joining regions made a piece with a hole that had to be bridged.
+    pub(crate) holed: bool,
+}
+
+/// The copper of several regions: each region as [`rings`] writes it, and those that overlap or
+/// share an edge joined, so that no two rings cover the same area. Regions that are apart, lie in
+/// a hole of one another, or touch in a point keep their own rings. `None` when there is no
+/// region, when one of them cannot be written, or when there is too much to join.
+pub(crate) fn union(
+    regions: &[Region],
+    arcs: Arcs,
+    meter: &mut WorkMeter,
+) -> Result<Option<Union>, Refusal> {
+    let mut own = Vec::new();
+    let mut joined = false;
+    for region in regions {
+        let Some(found) = rings(region, arcs, meter)? else {
+            return Ok(None);
+        };
+        joined |= found.joined;
+        own.extend(found.rings);
+    }
+    if own.is_empty() {
+        return Ok(None);
+    }
+    let separate = |own: Vec<Ring>, joined| {
+        Some(Union {
+            rings: Rings { rings: own, joined },
+            joined,
+            holed: false,
+        })
+    };
+    if regions.len() < 2 {
+        return Ok(separate(own, joined));
+    }
+    let mut local = WorkMeter::new(&Budget {
+        max_work_units: MOST_WORK,
+        ..Budget::default()
+    });
+    let found = join_rings(&own, &mut local);
+    meter.spend(local.used().min(MOST_WORK))?;
+    let Some((merged, holed)) = found else {
+        return Ok(None);
+    };
+    let total = |rings: &[Ring]| rings.iter().map(|r| area(&r.corners)).sum::<f64>();
+    if merged.len() == own.len() && (total(&merged) - total(&own)).abs() <= SAME_AREA {
+        return Ok(separate(own, joined));
+    }
+    Ok(Some(Union {
+        rings: Rings {
+            rings: merged,
+            joined: true,
+        },
+        joined: true,
+        holed,
+    }))
+}
+
+/// The union of rings of straight edges, and whether one of its pieces has a hole. A bridged ring
+/// winds once around its copper and not around its holes, so with all rings counterclockwise the
+/// copper of any of them is where the winding number is not zero.
+fn join_rings(own: &[Ring], meter: &mut WorkMeter) -> Option<(Vec<Ring>, bool)> {
+    let mut corners = Vec::with_capacity(own.len());
+    for ring in own {
+        // Rings with arcs would need their chords first.
+        if ring.corners.iter().any(|c| c.bend.is_some()) {
+            return None;
+        }
+        let mut one = ring.corners.clone();
+        if signed_area(&one) < 0.0 {
+            one.reverse();
+        }
+        corners.push(one);
+    }
+    let points: Vec<Vec<Point>> = corners
+        .iter()
+        .map(|c| c.iter().map(|corner| corner.at).collect())
+        .collect();
+    let pieces = merge_contours(&points, Some(FillRule::NonZero), meter).ok()??;
+    if pieces.is_empty() {
+        return None;
+    }
+    let holed = pieces.iter().any(|p| !p.holes.is_empty());
+    let deviation = own.iter().fold(None, |a, r| larger(a, r.deviation));
+    let contours = Contours {
+        exact: corners.clone(),
+        deviations: vec![deviation; corners.len()],
+        chords: corners,
+    };
+    Some((bridge(&pieces, &contours, false, meter)?, holed))
+}
+
+/// The area of a ring of straight edges.
 fn area(ring: &[Corner]) -> f64 {
+    signed_area(ring).abs()
+}
+
+/// The area of a ring of straight edges, positive when counterclockwise, from its first corner so
+/// that no digits are lost.
+fn signed_area(ring: &[Corner]) -> f64 {
     let origin = ring.first().map_or(Point::default(), |c| c.at);
     let ends = ring.iter().cycle().skip(1);
     let twice: f64 = ring
@@ -75,7 +179,7 @@ fn area(ring: &[Corner]) -> f64 {
             (a.at.x - origin.x) * (b.at.y - origin.y) - (b.at.x - origin.x) * (a.at.y - origin.y)
         })
         .sum();
-    twice.abs() / 2.0
+    twice / 2.0
 }
 
 /// How far the chords of one contour may lie from its arcs, and how many chords that takes.
