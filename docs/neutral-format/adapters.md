@@ -34,7 +34,7 @@ not see them. This is a limited milestone 2 envelope.
 | Physical stack | The sheets of the board, when the reader lists them; else the copper positions and one unresolved interior stratum. See [The sheets of the stack](#the-sheets-of-the-stack). Body planes and mask coat thickness remain encode losses |
 | Graphics | Exact paths and filled regions on their original layers; the part that owns one becomes its `owner`. An owner that no part or more than one part is named after gets `target.feature_dropped` at `/graphics/<index>/owner` |
 | Mask openings | Explicit filled regions on mask layers |
-| Editable text | Literal string, layer, position, rotation, height, mirror, line spacing, wrap width, knockout flag, pen width, bold mark, italic mark, the name of its font (see [Fonts](#fonts)), and the part it belongs to as its `owner`. A note at `/texts/<index>` names what this text loses, and there is none when it loses nothing: a baseline anchor (the document has only the bottom edge), the file of a TrueType font, and the box of a knockout text. On copper other rules hold: see [Text on copper](#text-on-copper) |
+| Editable text | Literal string, layer, position, rotation, height, mirror, line spacing, wrap width, knockout flag, pen width, bold mark, italic mark, the name of its font (see [Fonts](#fonts)), and the part it belongs to as its `owner`. A note at `/texts/<index>` names what this text loses, and there is none when it loses nothing: a baseline anchor (the document has only the bottom edge; see [Fonts](#fonts) for TrueType), the file of a TrueType font, and the box of a knockout text. On copper other rules hold: see [Text on copper](#text-on-copper) |
 | Components | Designator, nonempty value, footprint name, position, rotation, side, fitted state, and properties; see [Fitted state, properties, and variants](#fitted-state-properties-and-variants). Bodies and height get encode-loss notes when present |
 | Variants | Overrides of the fitted state and value by component ID; what names no part gets a note at its own path |
 | Board mask expansion | Copied to the pads and vias without a value of their own, with `target.intent_flattened`; `target.feature_dropped` when none takes it |
@@ -113,11 +113,30 @@ A stroke font is named. A TrueType font is named too, with no resource: the adap
 font files in the document. Validation says so with `resource.unresolved` at the font, and the
 note of the text names the font. A TrueType font whose name is empty is not stated at all.
 
-The height is the source's own. Altium and KiCad do not mean the same by it. In our boards in
-DejaVu Sans Mono, an Altium height is the font's ascender less its descender, 2384 of its 2048
-units per em, and a KiCad size is 1.4 times smaller than its em. Both hold for that one family on
-our boards, so we do not know the ratio for another font, and we scale nothing. A note on every
-TrueType text of a source other than KiCad says that its letters can differ in size and place.
+The document's size of a TrueType text is the font's em (see [the model](model.md)):
+
+| Source | Size in the document |
+|---|---|
+| KiCad | The KiCad size times 1.4 x 358 / 358.25, so a KiCad board gets its own size back |
+| Another source, with the font's file | The height times units per em, divided by the Windows cell (`usWinAscent` plus `usWinDescent`) |
+| Another source, without a usable file | The height times 0.819, with `geometry.approximated` at `/texts/<index>/size`: the letters can be up to 9 percent larger or smaller |
+
+The KiCad factor holds for every family we tried in KiCad 10.0.9: DejaVu Sans Mono, DejaVu Sans,
+DejaVu Serif, Adwaita Mono, Noto Sans, Open Sans, Nimbus Sans, and Nimbus Roman, with 1000 and 2048
+units per em. An Altium height is the Windows cell: the box that Altium stores with a text agrees
+with the ink so computed, within 0.2 percent, for DejaVu Sans Mono on our boards, and for Calibri
+and MS Reference Sans Serif on openly licensed boards. One text each in Consolas and Gadugi agrees
+within 0.2 percent too, once we take off the 0.102 mm by which both sides of its box are larger;
+we do not know where that margin comes from. Calibri and Consolas have a Windows cell that differs
+from their `hhea` ascender and descender, and only the cell fits. Across those families the em is
+0.752 to 0.859 of the height; for Arial, taken from the box of `one-ttf-text` and the outlines of
+Nimbus Sans, which has its advance widths, 0.886. The fixed
+factor lies in the middle. A symbol font can be far outside this range.
+
+A one-line text placed by its baseline keeps it: its place moves down by 0.17 KiCad sizes, to the
+bottom anchor. KiCad 10.0.9 puts the baseline there in every family above, and our DejaVu boards
+show that an Altium text's place is its baseline. Along the line, KiCad starts the first letter at
+its side bearing and Altium starts the ink at the anchor, which the note of the text says.
 
 ## Text on copper
 

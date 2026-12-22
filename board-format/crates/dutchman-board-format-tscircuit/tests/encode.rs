@@ -157,6 +157,16 @@ fn a_font_loss_note_names_the_font() {
         .any(|n| n.code == "target.feature_dropped"
             && n.field_paths.iter().any(|p| p.ends_with("/texts/t2/font"))
             && n.message.contains("\"Example Sans\"")));
+    // The document's size is the em, 1 mm; the text is written at KiCad's measure of it.
+    let elements: serde_json::Value = serde_json::from_slice(&encoded.bytes).unwrap();
+    let size = elements
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["text"] == "Sample")
+        .and_then(|e| e["font_size"].as_f64())
+        .unwrap();
+    assert!((size - 0.715).abs() <= 0.001, "{size}");
 }
 
 #[test]

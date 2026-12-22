@@ -1,6 +1,11 @@
 //! A text in a TrueType font keeps the font's name, bold, and italic from an Altium or a KiCad board
 //! to the KiCad file. The boards are our own CC0 boards, and the numbers are those of their
 //! README.txt: each Altium text is 2.000 mm high at (10, 10), and the KiCad texts are 2 x 2 mm.
+//!
+//! DejaVu Sans Mono has 2048 units per em and a Windows cell of 2384, so an Altium height of 2 is an
+//! em of 1.7181 and a KiCad size of 1.228. A font whose file the board does not give is taken at
+//! 0.819 em per height: a KiCad size of 1.171. KiCad's bottom anchor is 0.17 sizes under the
+//! baseline.
 #![cfg(all(feature = "altium", feature = "kicad"))]
 #![allow(
     clippy::unwrap_used,
@@ -65,7 +70,7 @@ const FONT: &str = "/boards/board/texts/text-0/font";
 const PEN: &str = "/boards/board/texts/text-0/pen_width";
 
 #[test]
-fn an_altium_truetype_text_keeps_its_font_style_and_height() {
+fn an_altium_truetype_text_keeps_its_font_style_and_ink() {
     for (board, content, family, bold, italic) in [
         (
             "one-dejavu-text",
@@ -106,20 +111,47 @@ fn an_altium_truetype_text_keeps_its_font_style_and_height() {
             w.text.contains(&format!("(face \"{family}\") (size ")),
             "{board}"
         );
-        // The height is the source's own: nothing is scaled.
-        assert!((text.height - 2.0).abs() <= TOL, "{board}: {}", text.height);
-        assert!((text.at.x - 10.0).abs() <= TOL && (text.at.y - 10.0).abs() <= TOL);
+        let known = family == "DejaVu Sans Mono";
+        let size = if known { 1.228 } else { 1.171 };
+        assert!(
+            (text.height - size).abs() <= TOL,
+            "{board}: {}",
+            text.height
+        );
+        // The baseline stays at y = 10.
+        let y = 10.0 - 0.17 * size;
+        assert!((text.at.x - 10.0).abs() <= TOL, "{board}: {}", text.at.x);
+        assert!((text.at.y - y).abs() <= TOL, "{board}: {}", text.at.y);
         assert!(
             lost(&w, FONT).contains("only where it is installed"),
             "{board}"
         );
-        assert!(
-            lost(&w, "/texts/0").contains("differ in size and place"),
-            "{board}"
-        );
+        let note = lost(&w, "/texts/0");
+        assert!(note.contains("side bearing"), "{board}: {note}");
+        assert!(!note.contains("baseline"), "{board}: {note}");
+        let estimated = w.notes.iter().find(|n| n.code == "geometry.approximated");
+        assert_eq!(estimated.is_none(), known, "{board}");
+        if let Some(note) = estimated {
+            assert!(note.message.contains("up to 9 percent"), "{}", note.message);
+        }
         // Outline letters have no pen to lose.
         assert_eq!(lost(&w, PEN), "", "{board}");
     }
+}
+
+#[test]
+fn a_turned_text_moves_down_in_its_own_frame() {
+    let mut read = altium("one-dejavu-text");
+    read.board.texts[0].rotation_deg = 90.0;
+    let w = written(&read);
+    let text = only(&w);
+    // Turned a quarter, "down" is toward +x.
+    assert!(
+        (text.at.x - (10.0 + 0.17 * 1.228)).abs() <= TOL,
+        "{}",
+        text.at.x
+    );
+    assert!((text.at.y - 10.0).abs() <= TOL, "{}", text.at.y);
 }
 
 #[test]

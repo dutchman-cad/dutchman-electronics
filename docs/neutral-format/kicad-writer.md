@@ -535,6 +535,8 @@ These stay outside the envelope, each with a note:
 - Wrap width, line spacing other than KiCad's own 1.61 text heights, the name of a stroke font
   other than `KiCad Font`, and the data of an embedded font. An unknown pen width is left out, with
   no note for a TrueType font, whose letters have no pen.
+- The document's size of a TrueType text is its em. We write it divided by 1.4 x 358 / 358.25,
+  rounded to the nanometer, which is the size KiCad states.
 - A TrueType font is named, not embedded, so its letters look right only where it is installed.
   Its note says so. An empty name is not written.
 - Names, attributes, source references, locks other than on board text, and owners other than a

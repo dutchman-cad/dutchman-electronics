@@ -1,6 +1,7 @@
 //! What a drawing, a text, and the layer it lies on keep: the part they belong to, the pen and the
 //! font, and the purpose of the layer. A note names only what the document does not hold.
 use board_model as b;
+use dutchman_board_core::{Disposition, Note, Stage};
 use dutchman_board_model as n;
 
 /// The font name the document has for KiCad's own stroke font.
@@ -102,10 +103,74 @@ pub(crate) fn set_font(font: &b::TextFont, text: &mut n::Text) {
     text.italic = italic.then_some(true);
 }
 
+/// The em per Altium height of a font whose file the board does not give: the middle of the
+/// families we measured, 0.752 to 0.886.
+const EM_PER_HEIGHT: f64 = 0.819;
+/// How far a letter size can be off with [`EM_PER_HEIGHT`], in percent, across those families.
+const EM_ERROR_PERCENT: u32 = 9;
+
+/// The document's size of a TrueType text is the font's em. A KiCad text, which alone has a line
+/// pitch, states its size in KiCad's measure. Another source states the height of the font's cell,
+/// whose ratio to the em is in the font's file; without that file the ratio is estimated, and the
+/// note says so.
+pub(crate) fn set_size(
+    index: usize,
+    source: &b::Text,
+    fonts: &[b::EmbeddedFont],
+    text: &mut n::Text,
+) -> Option<Note> {
+    if !matches!(text.font, Some(n::FontRef::TrueType { .. })) {
+        return None;
+    }
+    if source.line_pitch.is_some() {
+        text.size = source.height * n::KICAD_EM_PER_SIZE;
+        text.line_spacing = text.line_spacing.map(|s| s / n::KICAD_EM_PER_SIZE);
+        return None;
+    }
+    let known = board_text::embedded_face(fonts, source)
+        .and_then(|font| board_text::altium_em_per_height(&font.data));
+    text.size = source.height * known.unwrap_or(EM_PER_HEIGHT);
+    if keeps_baseline(source) {
+        // The document's anchor is at the bottom, which lies under the baseline: move it down, in
+        // the text's own frame.
+        let down = text.size / n::KICAD_EM_PER_SIZE * n::KICAD_BASELINE_ABOVE_BOTTOM;
+        let (sin, cos) = text.rotation.to_radians().sin_cos();
+        text.position.x += down * sin;
+        text.position.y -= down * cos;
+    }
+    if known.is_some() {
+        return None;
+    }
+    let mut note = Note::new(
+        "geometry.approximated",
+        Stage::Encode,
+        format!(
+            "The board does not give the file of the font of this text, so its size is estimated; \
+             its letters can be up to {EM_ERROR_PERCENT} percent larger or smaller than in the \
+             source."
+        ),
+    )
+    .with_path(format!("/texts/{index}/size"))
+    .with_disposition(Disposition::Approximated);
+    note.method = Some("font ratio".into());
+    note.error_bound = Some(text.size * f64::from(EM_ERROR_PERCENT) / 100.0);
+    Some(note)
+}
+
+/// Whether the document can put this text's baseline where the source has it: a one-line text of
+/// a TrueType font that is placed by its baseline, from a source other than KiCad. The baseline of
+/// KiCad's own stroke font is not moved.
+fn keeps_baseline(text: &b::Text) -> bool {
+    matches!(&text.font, b::TextFont::TrueType { name, .. } if !name.trim().is_empty())
+        && text.anchor.vertical == b::VerticalAnchor::Baseline
+        && text.line_pitch.is_none()
+        && !text.content.contains('\n')
+}
+
 /// What the document does not hold of a text; `None` when nothing is lost.
 pub(crate) fn text_losses(text: &b::Text, copper: bool) -> Option<String> {
     let mut lost: Vec<String> = Vec::new();
-    if text.anchor.vertical == b::VerticalAnchor::Baseline {
+    if text.anchor.vertical == b::VerticalAnchor::Baseline && !keeps_baseline(text) {
         lost.push(
             "It is placed by its baseline, which the document does not have, so its place is that \
              of its bottom edge."
@@ -124,12 +189,12 @@ pub(crate) fn text_losses(text: &b::Text, copper: bool) -> Option<String> {
                 "The document names its font {name:?} but does not hold the font's file."
             ));
         }
-        // Only a KiCad text has a line pitch. No other source measures a TrueType text as KiCad
-        // does, and our boards prove the ratio for one font family only, so nothing is scaled.
-        if text.line_pitch.is_none() {
+        // KiCad puts the first letter's side bearing after the anchor; other programs start the
+        // ink at it.
+        if text.line_pitch.is_none() && text.anchor.horizontal == b::HorizontalAnchor::Left {
             lost.push(
-                "Its height and place are those of the source, which measures TrueType text \
-                 differently from KiCad, so its letters can differ in size and place there."
+                "Along the line, it can start farther from its anchor than in the source, by the \
+                 first letter's side bearing."
                     .into(),
             );
         }

@@ -29,6 +29,26 @@ pub enum FontRef {
     },
 }
 
+/// The em of the font in multiples of the size KiCad gives a TrueType text. The document keeps the
+/// em, so a writer for KiCad divides by this.
+pub const KICAD_EM_PER_SIZE: f64 = 1.4 * 358.0 / 358.25;
+
+/// How far above the bottom anchor of a TrueType text its baseline lies, in the sizes KiCad gives
+/// it: the baseline of a one-line text is this much above [`Text::position`] when the anchor is at
+/// the bottom.
+pub const KICAD_BASELINE_ABOVE_BOTTOM: f64 = 0.17;
+
+impl Text {
+    /// The size KiCad gives this text: the size itself, but for a TrueType font, whose size in the
+    /// document is its em. It is rounded to the nanometer, so a KiCad board gets its own numbers.
+    pub fn kicad_size(&self) -> f64 {
+        match self.font {
+            Some(FontRef::TrueType { .. }) => (self.size / KICAD_EM_PER_SIZE * 1e6).round() / 1e6,
+            _ => self.size,
+        }
+    }
+}
+
 /// A variable expression in text, with its scope and an optional resolved snapshot.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -73,7 +93,8 @@ object! {
         pub mirror: Option<bool>,
         pub anchor: Anchor,
         pub position: Point,
-        /// Character height, millimeters; positive.
+        /// Millimeters; positive. The character height, but for a TrueType font the em size of
+        /// the font, which does not depend on how a program measures a text's height.
         pub size: f64,
         /// Pen width, millimeters.
         #[serde(default, skip_serializing_if = "Option::is_none")]

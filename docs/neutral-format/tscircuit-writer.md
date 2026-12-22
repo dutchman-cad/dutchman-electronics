@@ -103,7 +103,7 @@ with the existing Circuit JSON reader and checks coordinates within 0.001 mm.
 | Neutral content | Circuit JSON output | Remaining loss |
 | --- | --- | --- |
 | Named nets and component pad assignments | source_net, source_trace, source_port, and pcb_port; pad port links, trace source links, and via net and source links | Aliases, ties, and classes. An unknown net gets a note; copper on no net loses nothing and gets none |
-| Board text on top or bottom copper or silk | Editable copper or silkscreen text, nine anchors, position, size, rotation, mirror, and knockout | Fixed target font (the note names the font that is lost), pen width, bold, italic, spacing, wrapping, expressions, and visibility |
+| Board text on top or bottom copper or silk | Editable copper or silkscreen text, nine anchors, position, size, rotation, mirror, and knockout | Fixed target font (the note names the font that is lost; a TrueType text is written at the size KiCad would state, not its em), pen width, bold, italic, spacing, wrapping, expressions, and visibility |
 | Silk graphics | Straight path runs, rectangular areas at any turn, complete circles, and circular arcs as chords | Other curves, areas with holes, the fill of other areas, and stroke styles other than solid |
 
 We preserve a single straight silk segment as a line for compatibility. Longer

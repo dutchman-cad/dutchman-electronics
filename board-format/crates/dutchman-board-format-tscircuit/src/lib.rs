@@ -712,7 +712,7 @@ fn text_elements(
             Anchor::BottomRight => "bottom_right",
         };
         let owner = parts.of(t.owner.as_ref());
-        let mut e = json!({"type":kind,"pcb_component_id":owner.unwrap_or(""),"font":"tscircuit2024","text":t.text,"font_size":t.size,"layer":l,"anchor_position":t.position,"anchor_alignment":anchor,"ccw_rotation":t.rotation,"is_mirrored":t.mirror.unwrap_or(false),"is_knockout":t.knockout.unwrap_or(false)});
+        let mut e = json!({"type":kind,"pcb_component_id":owner.unwrap_or(""),"font":"tscircuit2024","text":t.text,"font_size":t.kicad_size(),"layer":l,"anchor_position":t.position,"anchor_alignment":anchor,"ccw_rotation":t.rotation,"is_mirrored":t.mirror.unwrap_or(false),"is_knockout":t.knockout.unwrap_or(false)});
         if let Some(fields) = e.as_object_mut() {
             fields.insert(format!("{kind}_id"), json!(path));
         }

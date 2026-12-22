@@ -4623,7 +4623,7 @@
           "type": "number"
         },
         "size": {
-          "description": "Character height, millimeters; positive.",
+          "description": "Millimeters; positive. The character height, but for a TrueType font the em size of\nthe font, which does not depend on how a program measures a text's height.",
           "format": "double",
           "type": "number"
         },

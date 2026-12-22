@@ -7,6 +7,7 @@ use dutchman_board_core::{Budget, Note, NoteMeter, Refusal, Stage, WorkMeter};
 use dutchman_board_model::{
     Anchor, Board, Component, Curve, CurveUse, FontRef, Footprint, Graphic, GraphicGeometry, Id,
     LayerKind, ObjectKind, ObjectRef, Placement, Point, Region, Side, StrokeStyle, Text,
+    KICAD_EM_PER_SIZE,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -723,7 +724,7 @@ impl<'a> Writer<'a> {
         if let Some(name) = face {
             output.push_str(&format!(" (face {})", quoted(name)));
         }
-        output.push_str(&format!(" (size {0} {0})", text.size));
+        output.push_str(&format!(" (size {0} {0})", text.kicad_size()));
         match text.pen_width {
             Some(pen) => output.push_str(&format!(" (thickness {pen})")),
             // The letters of a TrueType font are outlines, which have no pen.
@@ -761,9 +762,14 @@ impl<'a> Writer<'a> {
             ),
             _ => {}
         }
+        // A line spacing is a multiple of the size, and KiCad's size is not the em.
+        let per_size = match &text.font {
+            Some(FontRef::TrueType { .. }) => KICAD_EM_PER_SIZE,
+            _ => 1.0,
+        };
         if text
             .line_spacing
-            .is_some_and(|s| (s - LINE_PITCH).abs() > 1e-9)
+            .is_some_and(|s| (s * per_size - LINE_PITCH).abs() > 1e-9)
         {
             dropped(notes, &format!("{path}/line_spacing"), OUTSIDE);
         }

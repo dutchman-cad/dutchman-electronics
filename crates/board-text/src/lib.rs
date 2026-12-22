@@ -507,7 +507,8 @@ fn refused_composites(face: &Face, needed: &[GlyphId]) -> Result<HashSet<u16>, F
 /// flattened points. `Err` when the file cannot be used (the text is then drawn as strokes),
 /// `Ok(None)` when the text's size, position or rotation is not usable.
 ///
-/// The layout: the font's `hhea` ascender less its descender is the text's height; glyphs sit
+/// The layout: the font's Windows cell (`usWinAscent` plus `usWinDescent`; without an `OS/2`
+/// table, the `hhea` ascender less the descender) is the text's height; glyphs sit
 /// side by side on their `hmtx` advances (no kerning: the monospaced fonts boards embed have
 /// none); the left edge of the ink, the union of the placed glyphs' bounding boxes, is at the
 /// text's x and the baseline at its y. A new line starts one `hhea` line (height plus line gap)
@@ -545,13 +546,15 @@ pub fn outline_within(
     if !usable(text) {
         return Ok(None);
     }
+    // Altium's height is the font's Windows cell; a file without one has only the `hhea` span.
+    let cell = windows_cell(&face).unwrap_or(span);
     // KiCad scales a fixed hinted outline to the requested text height.
     // Keep the font's bearing: its left anchor is the pen origin, not the ink edge.
     let kicad = text.line_pitch.is_some();
     let scale = if kicad {
         KICAD_FONT_PIXEL * KICAD_FONT_PPEM * text.height / f64::from(face.units_per_em())
     } else {
-        text.height / span
+        text.height / cell
     };
     // Our text-frames export puts consecutive lines' ink bottoms 1.2 cap heights apart.
     let frame = text.wrap_width.is_some() && !kicad;
@@ -819,6 +822,24 @@ pub fn outline_within(
     Ok(Some(out))
 }
 
+/// The font's Windows cell, `usWinAscent` plus `usWinDescent` in its `OS/2` table, in font units.
+/// `None` when the file states no usable cell.
+fn windows_cell(face: &Face) -> Option<f64> {
+    let os2 = face.tables().os2?;
+    // The descender comes negated.
+    let cell = f64::from(os2.windows_ascender()) - f64::from(os2.windows_descender());
+    positive(cell).then_some(cell)
+}
+
+/// The em of the font in multiples of the height Altium gives a text in it. Altium's height is the
+/// font's Windows cell, `usWinAscent` plus `usWinDescent` in its `OS/2` table. `None` when the file
+/// cannot be read or states no usable cell.
+pub fn altium_em_per_height(font: &[u8]) -> Option<f64> {
+    let face = Face::parse(font, 0).ok()?;
+    let ratio = f64::from(face.units_per_em()) / windows_cell(&face)?;
+    (0.25..=4.0).contains(&ratio).then_some(ratio)
+}
+
 /// Exact embedded style, or KiCad's synthetic oblique of the matching upright face.
 pub fn embedded_face<'a>(fonts: &'a [EmbeddedFont], text: &Text) -> Option<&'a EmbeddedFont> {
     fonts.iter().find(|f| f.serves(&text.font)).or_else(|| {
@@ -871,6 +892,36 @@ mod tests {
 
     fn near(a: f64, b: f64, by: f64) -> bool {
         (a - b).abs() < by
+    }
+
+    #[test]
+    fn the_height_of_an_altium_text_is_the_fonts_windows_cell() {
+        // 1000 units per em, `hhea` 800 and -200, and a cell of 900 and 350: a square of 100
+        // units in a text 2.1 mm high is 100 x 2.1 / 1250 = 0.168 mm wide, and 0.21 mm without
+        // an `OS/2` table.
+        let width = |font: &[u8]| {
+            let drawn = outline(&text_in_font(), font, 10_000)
+                .ok()
+                .unwrap()
+                .unwrap();
+            let xs = drawn
+                .areas
+                .iter()
+                .flat_map(|a| a.exterior().coords().map(|c| c.x));
+            let (low, high) = xs.fold((f64::MAX, f64::MIN), |(l, h), x| (l.min(x), h.max(x)));
+            high - low
+        };
+        let with = font_tables(&[square_glyph()], false, Some((900, 350)));
+        assert!(near(width(&with), 0.168, 1e-9));
+        assert!(near(width(&font_of(&[square_glyph()])), 0.21, 1e-9));
+        assert_eq!(altium_em_per_height(&with), Some(0.8));
+        assert_eq!(altium_em_per_height(&font_of(&[square_glyph()])), None);
+    }
+
+    #[test]
+    fn a_file_without_a_windows_cell_gives_no_ratio() {
+        assert_eq!(altium_em_per_height(&[]), None);
+        assert_eq!(altium_em_per_height(b"not a font"), None);
     }
 
     #[test]
@@ -1016,6 +1067,11 @@ mod tests {
 
     /// [`font_of`] with a short `loca` (offsets halved, 16 bits) when `short`.
     fn font_with(glyphs: &[Vec<u8>], short: bool) -> Vec<u8> {
+        font_tables(glyphs, short, None)
+    }
+
+    /// [`font_with`] with an `OS/2` table that states this Windows ascent and descent.
+    fn font_tables(glyphs: &[Vec<u8>], short: bool, cell: Option<(u16, u16)>) -> Vec<u8> {
         let n = glyphs.len() as u32;
         let (mut glyf, mut loca) = (Vec::new(), Vec::new());
         let offset = |loca: &mut Vec<u8>, at: usize| {
@@ -1055,7 +1111,7 @@ mod tests {
             be(&mut hmtx, 500, 2);
             be(&mut hmtx, 0, 2);
         }
-        let tables = [
+        let mut tables = vec![
             (b"glyf", glyf),
             (b"head", head),
             (b"hhea", hhea),
@@ -1063,6 +1119,13 @@ mod tests {
             (b"loca", loca),
             (b"maxp", maxp),
         ];
+        if let Some((ascent, descent)) = cell {
+            // Version 0, 78 bytes; the two numbers are its last four.
+            let mut os2 = vec![0; 74];
+            be(&mut os2, u32::from(ascent), 2);
+            be(&mut os2, u32::from(descent), 2);
+            tables.insert(0, (b"OS/2", os2));
+        }
         let mut file = vec![0, 1, 0, 0];
         be(&mut file, tables.len() as u32, 2);
         file.extend_from_slice(&[0; 6]);
