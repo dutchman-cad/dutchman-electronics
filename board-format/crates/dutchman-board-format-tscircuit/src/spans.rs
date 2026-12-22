@@ -39,7 +39,8 @@ fn element(copper: &Copper, via: &Via, joined: &[&str], path: &str) -> Option<Va
     // One round shape on every layer that has copper, and no copper outside the span.
     let mut size: Option<f64> = None;
     for (id, shape) in &via.padstack.layers {
-        if !copper.in_stack(id) || *shape == LayerShape::NoCopper {
+        // Copper on a layer that the target cannot name is left out, so it decides nothing.
+        if !copper.in_stack(id) || copper.is_beyond(id) || *shape == LayerShape::NoCopper {
             continue;
         }
         let LayerShape::Shape {

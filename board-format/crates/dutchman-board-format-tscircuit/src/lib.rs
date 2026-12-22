@@ -3,9 +3,10 @@ use dutchman_board_core::{Budget, Disposition, Note, Refusal, RefusalKind, Stage
 use dutchman_board_format_neutral::sha256_hex;
 use dutchman_board_model::*;
 use serde_json::{json, Value};
-use std::collections::{btree_map::Entry, BTreeMap};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 
 mod areas;
+mod beyond;
 mod envelope;
 mod fit;
 mod growth;
@@ -262,10 +263,15 @@ fn shared(fp: &Footprint) -> (Vec<String>, u64) {
         value.get("pads").map_or(0, least_bytes) / COPIED_BYTES,
     )
 }
-fn pads(
-    (copper, planes, others): (&areas::Copper, &joined::Joined, &mut reach::Others),
+fn pads<'a>(
+    (copper, planes, others, tally): (
+        &areas::Copper,
+        &joined::Joined,
+        &mut reach::Others,
+        &mut beyond::Tally<'a>,
+    ),
     fp: &Footprint,
-    component: &Component,
+    component: &'a Component,
     (owner, source): (&str, &str),
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
@@ -283,7 +289,12 @@ fn pads(
         let stated = p;
         let centered = shapes::centered(p, |id| copper.is_copper(id));
         let p = centered.as_ref().unwrap_or(stated);
-        if p.padstack.layers.values().any(|l| matches!(l, LayerShape::Shape {offset,rotation,..} if *offset != Point::default() || *rotation != 0.0)) {loss(notes,&path);continue;}
+        let mut kept_layers = p
+            .padstack
+            .layers
+            .iter()
+            .filter(|(id, _)| !copper.is_beyond(id));
+        if kept_layers.any(|(_, l)| matches!(l, LayerShape::Shape {offset,rotation,..} if *offset != Point::default() || *rotation != 0.0)) {loss(notes,&path);continue;}
         let ls: Vec<_> = p
             .padstack
             .layers
@@ -323,10 +334,21 @@ fn pads(
         // A hole without a wall is a hole of its own, and the copper around it is surface pads.
         let bare = areas::drill_holes(p, place, (owner, path.as_str()), out, notes);
         if p.drills.is_empty() || bare {
+            let net = component.pad_nets.get(id);
+            let gone = !bare && ls.iter().all(|(lid, _)| copper.is_beyond(lid));
+            if gone {
+                tally.pad(path, net);
+                continue;
+            }
             let mut faces = Vec::new();
             for (lid, shape) in &ls {
                 let drawn = p.padstack.layers.get(*lid);
                 if bare && drawn.is_some_and(|l| areas::no_copper_left(l, &p.drills)) {
+                    continue;
+                }
+                if copper.is_beyond(lid) {
+                    let at = format!("{path}/padstack/layers/{lid}");
+                    tally.add(beyond::Lost::Face, at, net);
                     continue;
                 }
                 let (layer, local) = match copper.name(lid) {
@@ -427,6 +449,13 @@ fn pads(
             continue;
         };
         let net = component.pad_nets.get(id);
+        // A shape of a layer that the file lacks must not choose the pad's one shape.
+        let held: Vec<_> = ls
+            .iter()
+            .filter(|(lid, _)| !copper.is_beyond(lid))
+            .copied()
+            .collect();
+        let ls = if held.is_empty() { ls } else { held };
         let spot = plated::Spot {
             at: pos,
             angle,
@@ -476,6 +505,7 @@ fn pads(
             m.insert("y".into(), json!(pos.y));
         }
         out.push(e);
+        tally.ring(copper, &p.padstack, &path);
         extras(&serialized(p), &kept, &path, notes);
         extras(
             &serialized(&p.padstack),
@@ -538,10 +568,11 @@ fn places(out: &[Value], id: impl Fn(&Value) -> Option<&Value>) -> BTreeMap<Stri
 fn connectivity(
     b: &Board,
     bid: &str,
+    // The paths of pads that are left out and counted, without a note of their own.
+    gone: BTreeSet<String>,
     out: &mut Vec<Value>,
     notes: &mut Vec<Note>,
-    work: &mut dutchman_board_core::WorkMeter,
-    growth: &mut Growth,
+    (work, growth): (&mut dutchman_board_core::WorkMeter, &mut Growth),
 ) -> Result<(), Refusal> {
     let members = members(b);
     let mut names: BTreeMap<&str, BTreeMap<&str, String>> = BTreeMap::new();
@@ -553,10 +584,11 @@ fn connectivity(
     let traces = places(out, |e| e.get("pcb_trace_id"));
     let vias = places(out, |e| e.get("pcb_via_id"));
     // The pads that are left out have their note already.
-    let omitted: std::collections::BTreeSet<String> = notes
+    let omitted: BTreeSet<String> = notes
         .iter()
         .filter(|n| n.code == "target.feature_dropped")
         .flat_map(|n| n.field_paths.iter().cloned())
+        .chain(gone)
         .collect();
     for (nid, net) in &b.nets {
         let members = members.get(nid.as_str()).unwrap_or(&none);
@@ -773,6 +805,14 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
     let mut out = Vec::new();
     let mut work = dutchman_board_core::WorkMeter::new(budget);
     let mut growth = Growth::new(budget);
+    // Whole layers that are left out come before the notes about single objects.
+    for (bid, b) in &doc.boards {
+        beyond::layers(
+            &areas::Copper::new(b),
+            &format!("/boards/{bid}"),
+            &mut notes,
+        );
+    }
     extras(
         &serialized(doc),
         &[
@@ -801,6 +841,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         let copper = areas::Copper::new(b);
         let planes = joined::Joined::new(b, &mut work)?;
         let mut others = reach::Others::new(b);
+        let mut tally = beyond::Tally::default();
         extras(
             &serialized(b),
             &[
@@ -909,7 +950,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                 let looked_at = (fp.pads.len() as u64).saturating_mul(copper.named());
                 work.spend(looked_at.saturating_add(*copied))?;
                 let paths = (owner.as_str(), source.as_str());
-                let stack = (&copper, &planes, &mut others);
+                let stack = (&copper, &planes, &mut others, &mut tally);
                 let limits = (&mut growth, &mut work);
                 pads(stack, fp, c, paths, &mut out, &mut notes, limits)?;
                 for field in lost.iter().filter(|f| !named || *f != "/footprint/name") {
@@ -964,25 +1005,40 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         for (id, v) in &b.vias {
             let path = format!("{bp}/vias/{id}");
             work.spend(copper.named())?;
+            // The file cannot name the end of this span, so it cannot show the via.
+            let ends_beyond =
+                |s: &LayerSpan| copper.is_beyond(&s.start) || copper.is_beyond(&s.end);
+            if v.via_type != ViaType::Through && v.span.as_ref().is_some_and(ends_beyond) {
+                tally.add(beyond::Lost::Via, path, Some(&v.net));
+                continue;
+            }
             let stack = (&v.padstack, Some(&v.net));
             let joined = planes.layers(&copper, stack, (v.position, false), &mut work)?;
             if spans::via(&copper, (v, joined.as_slice()), &path, &mut out, &mut notes) {
+                tally.ring(&copper, &v.padstack, &path);
                 growth.check(&out, &notes)?;
                 continue;
             }
-            let shapes: Vec<_> = v
+            let drawn: Vec<_> = v
                 .padstack
                 .layers
                 .iter()
                 .filter(|(id, _)| copper.in_stack(id))
-                .filter_map(|(_, l)| match l {
+                .filter_map(|(id, l)| match l {
                     LayerShape::Shape {
                         shape,
                         offset,
                         rotation,
-                    } if *offset == Point::default() && *rotation == 0.0 => Some(shape),
+                    } if *offset == Point::default() && *rotation == 0.0 => Some((id, shape)),
                     _ => None,
                 })
+                .collect();
+            // A ring of a layer that the file lacks must not decide the via's one ring.
+            let lacks = drawn.iter().all(|(id, _)| copper.is_beyond(id));
+            let shapes: Vec<_> = drawn
+                .into_iter()
+                .filter(|(id, _)| lacks || !copper.is_beyond(id))
+                .map(|(_, shape)| shape)
                 .collect();
             if let (Some(hole), Some(Shape::Circle { diameter })) =
                 (round_drill(&v.drills), shapes.first().copied())
@@ -999,6 +1055,7 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
                     copper.assumed(&v.padstack, &path, &mut notes);
                     spans::details(&copper, (v, joined.as_slice()), &mut e, &path, &mut notes);
                     out.push(e);
+                    tally.ring(&copper, &v.padstack, &path);
                     growth.check(&out, &notes)?;
                     continue;
                 }
@@ -1009,6 +1066,10 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
         for (id, r) in &b.routes {
             growth.report(&notes)?;
             let path = format!("{bp}/routes/{id}");
+            if copper.is_beyond(&r.layer) {
+                tally.add(beyond::Lost::Track, path, Some(&r.net));
+                continue;
+            }
             let (Some(l), Width::Fixed { width }) = (copper.name(&r.layer), &r.width) else {
                 loss(&mut notes, &path);
                 continue;
@@ -1054,7 +1115,10 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             growth.check(&out, &notes)?;
         }
         areas::holes(b, &bp, &mut out, &mut notes, &mut growth)?;
-        areas::pours(&copper, bid, &mut out, &mut notes, &mut work, &mut growth)?;
+        let limits = (&mut work, &mut growth);
+        areas::pours(&copper, bid, &mut tally, &mut out, &mut notes, limits)?;
+        tally.notes(b, bid, &mut notes);
+        growth.report(&notes)?;
         let parts = Parts::written(b, bid, &out);
         silk::graphics(
             b,
@@ -1065,7 +1129,8 @@ pub fn encode(doc: &Document, budget: &Budget, strict: bool) -> Result<Encoded, 
             &mut growth,
         )?;
         growth.check(&out, &notes)?;
-        connectivity(b, bid, &mut out, &mut notes, &mut work, &mut growth)?;
+        let limits = (&mut work, &mut growth);
+        connectivity(b, bid, tally.gone, &mut out, &mut notes, limits)?;
         text_elements(b, (&bp, &parts), &mut out, &mut notes, &mut growth)?;
         growth.check(&out, &notes)?;
     }
