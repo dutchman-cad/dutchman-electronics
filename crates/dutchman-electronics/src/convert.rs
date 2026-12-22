@@ -769,6 +769,14 @@ impl<'a> Finder<'a> {
             }
             return self.thing("vias", &format!("copper-{index}"), or_details(field));
         }
+        if let (Some(b), Some(sheet)) = (self.board, sheet_of(family, tail)) {
+            // Several fields of one sheet are one thing.
+            return Found {
+                kind: "sheets of the layer stack (details)".into(),
+                whole: false,
+                things: vec![(sheet.to_string(), sheet_name(b, sheet))],
+            };
+        }
         if !FAMILIES.iter().any(|(name, _, _)| *name == family) {
             return Found {
                 kind: spelled(family, tail),
@@ -818,6 +826,24 @@ impl<'a> Finder<'a> {
             things: vec![(id.to_string(), self.name(family, id).unwrap_or_default())],
         }
     }
+}
+
+/// The number of the sheet in `strata/N` or `strata/N/field` of a layer stack.
+fn sheet_of(family: &str, tail: &str) -> Option<usize> {
+    let sheet = tail
+        .strip_prefix("strata/")
+        .filter(|_| family == "stackup")?;
+    sheet.split('/').next()?.parse().ok()
+}
+
+/// What a sheet of the layer stack is called: its own name, or that of its layer.
+fn sheet_name(board: &Board, sheet: usize) -> String {
+    let stated = board.stackup.as_ref().and_then(|s| s.strata.get(sheet));
+    let own = stated.and_then(|s| s.name.clone());
+    let layer = stated
+        .and_then(|s| s.layer.as_ref())
+        .and_then(|id| board.layers.get(id)?.name.clone());
+    shortened(&own.or(layer).unwrap_or_default(), MOST_NAME)
 }
 
 /// The adapter notes a thing as a whole when only some of its details are lost.
@@ -1038,6 +1064,39 @@ mod tests {
             assert!(HELP.contains(&format!("\n  {name} ")), "{name}");
             assert!(USAGE.contains(name), "{name}");
         }
+    }
+
+    #[test]
+    fn the_fields_of_one_sheet_of_the_stack_are_one_thing() {
+        use dutchman_board_model::{Stackup, Stratum};
+        let board = board_model::Board {
+            thickness: Some(1.6),
+            ..Default::default()
+        };
+        let mut document = board_neutral::convert(&board, &[]).unwrap();
+        let sheet = |name: &str| -> Stratum {
+            serde_json::from_value(serde_json::json!({ "name": name })).unwrap()
+        };
+        let board = document.boards.get_mut("board").unwrap();
+        board.stackup = Some(Stackup {
+            strata: vec![sheet("Core"), sheet("Prepreg")],
+            ..Default::default()
+        });
+        let mut note = Note::new("target.feature_dropped", Stage::Encode, "x");
+        for (sheet, field) in [(0, "name"), (0, "thickness"), (1, "name")] {
+            note.field_paths
+                .push(format!("/boards/board/stackup/strata/{sheet}/{field}"));
+        }
+        assert_eq!(
+            summary(
+                &document,
+                &[note],
+                &request(&["a", "--to", "kicad", "--out", "b"])
+            ),
+            "2 things did not carry over to KiCad, or only in part:\n     \
+             2  sheets of the layer stack (details): Core and Prepreg\n\
+             Add --notes to write every note to a file."
+        );
     }
 
     #[test]
