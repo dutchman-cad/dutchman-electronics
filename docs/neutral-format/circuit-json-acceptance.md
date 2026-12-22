@@ -58,12 +58,15 @@ read a note narrowly:
 |---|---|
 | An object is missing | One at the path of the object |
 | One copper layer of a pad is missing | The same, or one at that layer of its padstack |
+| One layer of a plated pad has another shape or size: such a pad has one for all layers | One at that same layer of its padstack. It explains no other layer |
 | A net is unknown in the source and absent in the file | One at the net of that pad, via, or area |
 | A pad or via lists a layer where it has no ring | One at its `padstack/layers`. It never explains a layer that is left out |
 | The part or the number of a pad | One at its `owner` or `number` |
 | Text on copper became plain areas | One at the text |
 | The thickness | One at `stackup/nominal_thickness` |
-| A wrong net, size, place, or turn | None. It is always wrong |
+| Any other wrong net, size, place, or turn, and any wrong hole | None. It is always wrong |
+
+An unplated hole with copper around it is compared as a hole and one surface pad for each layer.
 
 ## Known differences
 

@@ -307,8 +307,8 @@ fn joined_route_pieces_share_one_wire_point() {
 fn component_and_pad_notes_name_the_object() {
     let (_, notes) = changed(|board| {
         board["components"]["c"]["value"] = "10k".into();
-        // An unplated pad is outside the envelope.
-        board["footprints"]["fp"]["pads"]["plated"]["drills"][0]["plating"] = "unplated".into();
+        // A hole that may or may not have a wall is outside the envelope.
+        board["footprints"]["fp"]["pads"]["plated"]["drills"][0]["plating"] = "unknown".into();
     });
     for path in [
         "/boards/b/components/c/value",

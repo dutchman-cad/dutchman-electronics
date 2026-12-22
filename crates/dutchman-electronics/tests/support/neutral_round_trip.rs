@@ -378,12 +378,16 @@ fn take<T>(left: &mut Vec<T>, matches: impl Fn(&T) -> bool) -> bool {
 }
 
 /// A pad's shape without the names that mean the same copper: an oval as wide as it is high is
-/// round, and a rounded rectangle without a radius is a rectangle.
+/// round, a rounded rectangle without a radius is a rectangle, and one with a radius of half its
+/// shorter side is an oval.
 fn outline_of(shape: PadShape, x: f64, y: f64) -> (&'static str, f64, f64, f64) {
     match shape {
         PadShape::Round | PadShape::Oval if near(x, y) => ("round", x, y, 0.0),
         PadShape::Round | PadShape::Oval => ("oval", x, y, 0.0),
         PadShape::Rectangle => ("rectangle", x, y, 0.0),
+        PadShape::RoundedRectangle { radius_ratio } if near(radius_ratio, 0.5) => {
+            outline_of(PadShape::Oval, x, y)
+        }
         PadShape::RoundedRectangle { radius_ratio } => ("rectangle", x, y, radius_ratio),
     }
 }
@@ -736,7 +740,8 @@ impl Trip {
                 if self.joined.contains(&i) {
                     continue;
                 }
-                if let Some(opening) = self.unplated_opening(item) {
+                let opening = self.unplated_opening(item);
+                if let Some(opening) = opening.or_else(|| self.hole_in_copper(i, item)) {
                     assert!(
                         take(&mut left, |c| same_contour(&opening, c)),
                         "{label}: hole {i}"
@@ -1172,10 +1177,176 @@ impl Trip {
         }
     }
 
+    /// Whether a round or an oval pad of this size lies inside its hole.
+    fn inside_hole(x: f64, y: f64, hole: Hole) -> bool {
+        let fits = |copper: f64, hole: f64| copper - hole <= 1e-6;
+        match hole {
+            Hole::Round { diameter } => fits(x.max(y), diameter),
+            Hole::Slot { width, .. } if x == y => fits(x, width),
+            Hole::Slot {
+                width,
+                length,
+                rotation_deg,
+            } => {
+                let along = same_angle(rotation_deg, 0.0, 180.0) && fits(x, length);
+                let across = same_angle(rotation_deg, 90.0, 180.0) && fits(y, length);
+                along && fits(y, width) || across && fits(x, width)
+            }
+            Hole::Square { .. } => false,
+        }
+    }
+
+    /// The edge of an unplated hole that leaves copper of its pad. Our Circuit JSON writer makes a
+    /// hole of its own out of it, and surface pads of the copper.
+    fn hole_in_copper(&self, i: usize, item: &CopperItem) -> Option<Contour> {
+        let CopperItem::Pad {
+            at,
+            rotation_deg,
+            hole: Some(hole),
+            plated: false,
+            ..
+        } = item
+        else {
+            return None;
+        };
+        let later = self.drawings(item).first().is_some_and(|first| *first != i);
+        if self.target == Target::Kicad || self.unplated_opening(item).is_some() || later {
+            return None;
+        }
+        let (length, width, turn) = Self::hole_size(*hole)?;
+        let turn = rotation_deg + turn;
+        Some(plain_contour(PadShape::Round, length, width, *at, turn))
+    }
+
+    /// The copper around an unplated hole: one surface pad on each layer. `check_board` compares
+    /// the hole.
+    fn copper_around_hole(
+        &self,
+        (i, item): (usize, &CopperItem),
+        layers: &[usize],
+        left: &mut Vec<CopperItem>,
+    ) {
+        let CopperItem::Pad {
+            number,
+            net,
+            inner,
+            at,
+            shape,
+            size_x,
+            size_y,
+            bottom,
+            rotation_deg,
+            ..
+        } = item
+        else {
+            return;
+        };
+        assert!(inner.is_empty(), "{}: inner shapes of {item:?}", self.label);
+        let owner = self.owner_name(i, item);
+        for on in layers {
+            let below = self.source.layers[*on].side == Some(Side::Bottom);
+            let own = bottom.filter(|_| below && layers.len() > 1);
+            let (s, x, y) = own.unwrap_or((*shape, *size_x, *size_y));
+            let wanted = outline_of(s, x, y);
+            let found = take(left, |b| {
+                matches!(b, CopperItem::Pad {
+                    number: name, net: n, layer: l, at: p, shape: s, size_x: x, size_y: y,
+                    rotation_deg: r, hole: None, owner: o, ..
+                } if (name == number || (number.is_none() && net.is_some()))
+                    && n == net
+                    && self.on_layer(*on, *l)
+                    && close(*p, *at)
+                    && outline_of(*s, *x, *y).0 == wanted.0
+                    && near(*x, wanted.1)
+                    && near(*y, wanted.2)
+                    && near(outline_of(*s, *x, *y).3, wanted.3)
+                    && (wanted.0 == "round" || same_angle(*r, *rotation_deg, 180.0))
+                    && o.as_deref() == Some(owner.as_str()))
+            });
+            assert!(found, "{}: layer {on} of {item:?}: {left:?}", self.label);
+        }
+        self.check_number(i, item);
+    }
+
+    /// Whether a plated pad kept its hole where Circuit JSON cannot hold its copper on every layer.
+    /// Then a note names the layers that differ, or says that arcs became chords.
+    fn kept_hole(&self, i: usize, item: &CopperItem, left: &mut Vec<CopperItem>) -> bool {
+        /// The place, the hole with its turn on the board, the layer, and the owner.
+        fn drill(c: &CopperItem) -> Option<(Point, Hole, f64, usize, Option<&str>)> {
+            match c {
+                CopperItem::Pad {
+                    at,
+                    hole: Some(hole),
+                    rotation_deg,
+                    plated: true,
+                    layer,
+                    owner,
+                    ..
+                } => Some((*at, *hole, *rotation_deg, *layer, owner.as_deref())),
+                CopperItem::PolygonPad {
+                    at,
+                    hole: Some(hole),
+                    plated: true,
+                    layer,
+                    owner,
+                    ..
+                } => Some((*at, *hole, 0.0, *layer, owner.as_deref())),
+                _ => None,
+            }
+        }
+        let Some((at, hole, turn, ..)) = drill(item).filter(|_| self.target == Target::Circuit)
+        else {
+            return false;
+        };
+        let owner = self.owner_name(i, item);
+        let place = left.iter().position(|b| {
+            drill(b).is_some_and(|(p, h, r, layer, o)| {
+                close(p, at)
+                    && same_hole(Some(hole), turn, Some(h), r)
+                    && self.on_all_copper(layer)
+                    && o == Some(owner.as_str())
+            }) && b.net() == item.net()
+                && (b.pad_number() == item.pad_number()
+                    || (item.pad_number().is_none() && item.net().is_some()))
+        });
+        let Some(kept) = place.map(|k| left.remove(k)) else {
+            return false;
+        };
+        // A drawn circle comes back as a round pad, with nothing to say about it.
+        let circle = match (item, &kept) {
+            (
+                CopperItem::PolygonPad { shapes, .. },
+                CopperItem::Pad {
+                    at,
+                    shape,
+                    size_x,
+                    size_y,
+                    rotation_deg,
+                    ..
+                },
+            ) => {
+                let came = plain_contour(*shape, *size_x, *size_y, *at, *rotation_deg);
+                matches!(shapes.as_slice(), [only] if same_contour(only, &came))
+            }
+            _ => false,
+        };
+        let path = self.pad_path(i, item);
+        let layers = format!("{path}/padstack/layers/");
+        let said = self.lost.iter().any(|p| p.starts_with(&layers));
+        assert!(
+            circle || said || self.approximated.contains(&path),
+            "{}: {path} came back as {kept:?} without a note",
+            self.label
+        );
+        assert!(!self.is_lost(&path), "{}: {path} is there", self.label);
+        true
+    }
+
     /// The opening of an unplated hole without copper. IPC-2581 files give one as a round pad of
     /// the hole's own size on one copper layer. The Circuit JSON writer looks at the copper that
-    /// is left, so there it is every round pad that is no wider than its hole.
+    /// is left, so there it is every round or oval pad that lies inside its hole.
     fn unplated_opening(&self, item: &CopperItem) -> Option<Contour> {
+        let mut pad_turn = 0.0;
         let (at, hole) = match item {
             CopperItem::PolygonPad {
                 at,
@@ -1187,25 +1358,30 @@ impl Trip {
             CopperItem::Pad {
                 at,
                 layer,
-                shape: PadShape::Round,
+                shape: shape @ (PadShape::Round | PadShape::Oval),
                 size_x,
                 size_y,
-                hole: Some(hole @ Hole::Round { diameter }),
+                rotation_deg,
+                hole: Some(hole),
                 plated: false,
                 ..
-            } if size_x == size_y
-                && match self.target {
-                    Target::Circuit => size_x - diameter <= 1e-6,
-                    Target::Kicad => {
-                        size_x == diameter && self.source.layers[*layer].position.is_some()
-                    }
-                } =>
+            } if match self.target {
+                Target::Circuit => Self::inside_hole(*size_x, *size_y, *hole),
+                Target::Kicad => {
+                    *shape == PadShape::Round
+                        && matches!(hole, Hole::Round { diameter } if size_x == diameter)
+                        && size_x == size_y
+                        && self.source.layers[*layer].position.is_some()
+                }
+            } =>
             {
+                pad_turn = *rotation_deg;
                 (at, hole)
             }
             _ => return None,
         };
         let (length, width, turn) = Self::hole_size(*hole)?;
+        let turn = pad_turn + turn;
         Some(plain_contour(PadShape::Round, length, width, *at, turn))
     }
 
@@ -1304,9 +1480,11 @@ impl Trip {
             _ if !inner.is_empty() || bottom.is_some() => false,
             (Target::Kicad, _) => Self::kicad_drills(*hole),
             (Target::Circuit, None) => straight && on.side.is_some(),
-            (Target::Circuit, Some(Hole::Round { .. })) => straight && all && *plated,
-            (Target::Circuit, Some(_)) => false,
+            (Target::Circuit, Some(Hole::Square { .. })) => false,
+            (Target::Circuit, Some(_)) => straight && all && *plated,
         };
+        // Arcs of a drawn pad become chords, and gaps inside it are filled.
+        let found = found || (!in_envelope && self.kept_hole(i, item, left));
         self.settle(found, in_envelope, &self.pad_path(i, item), item);
         if found {
             self.check_number(i, item);
@@ -1355,6 +1533,14 @@ impl Trip {
                 self.on_layer(*layer, back)
             }
         };
+        if self.hole_in_copper(i, item).is_some() {
+            let stack = if all {
+                self.faced_stack()
+            } else {
+                vec![*layer]
+            };
+            return self.copper_around_hole((i, item), &stack, left);
+        }
         let circuit = self.target == Target::Circuit;
         // A back shape of its own. KiCad holds it in a padstack; Circuit JSON has one shape.
         let behind = bottom.filter(|b| all && *b != (*shape, *size_x, *size_y));
@@ -1465,23 +1651,14 @@ impl Trip {
                     && inside(more)
             });
         let path = self.pad_path(i, item);
-        let quarter = |turn: f64| turn.rem_euclid(90.0) == 0.0;
-        let round = *shape == PadShape::Round && size_x == size_y;
-        let oval = matches!(shape, PadShape::Round | PadShape::Oval) && !round;
-        let rectangle = matches!(
-            shape,
-            PadShape::Rectangle | PadShape::RoundedRectangle { .. }
-        );
         let in_envelope = match (self.target, all, hole) {
             _ if !uniform => false,
             (Target::Kicad, ..) => Self::kicad_drills(*hole),
             (Target::Circuit, false, None) => on.side.is_some(),
-            (Target::Circuit, true, Some(Hole::Round { .. })) => *plated && (round || rectangle),
-            (Target::Circuit, true, Some(Hole::Slot { rotation_deg, .. })) => {
-                *plated && (round || rectangle || oval && quarter(*rotation_deg))
-            }
+            (Target::Circuit, true, Some(Hole::Round { .. } | Hole::Slot { .. })) => *plated,
             _ => false,
         };
+        let found = found || (!in_envelope && self.kept_hole(i, item, left));
         self.settle(found, in_envelope, &path, item);
         if found {
             self.check_number(i, item);

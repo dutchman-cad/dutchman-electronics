@@ -1,0 +1,155 @@
+//! The edge of every pad shape, as closed contours around the pad's own middle.
+use super::SAME_POINT;
+use dutchman_board_model::*;
+use std::collections::BTreeSet;
+
+/// How far the chords of [`sampled`] may lie from a circular arc, millimeters. We use them to find
+/// out what lies near a pad, never as output.
+pub(super) const ROUGH: f64 = 0.005;
+
+fn line(start: Point, end: Point) -> CurveUse {
+    CurveUse::new(Curve::Line { start, end })
+}
+
+/// A rectangle with these corners rounded, or cut straight, `size` from where the sides meet.
+fn rectangle(
+    (width, height): (f64, f64),
+    size: f64,
+    round: bool,
+    corners: Option<&BTreeSet<Corner>>,
+) -> Path {
+    let (x, y) = (width / 2.0, height / 2.0);
+    // Counterclockwise: each corner, the way of the side that ends there, and the angle where its
+    // arc starts.
+    let turns = [
+        (Corner::BottomRight, Point::new(x, -y), (1.0, 0.0), 270.0),
+        (Corner::TopRight, Point::new(x, y), (0.0, 1.0), 0.0),
+        (Corner::TopLeft, Point::new(-x, y), (-1.0, 0.0), 90.0),
+        (Corner::BottomLeft, Point::new(-x, -y), (0.0, -1.0), 180.0),
+    ];
+    let pieces = turns.map(|(corner, at, (dx, dy), start_angle)| {
+        let cut = corners.is_none_or(|c| c.contains(&corner));
+        let size = if cut { size } else { 0.0 };
+        // The next side goes a quarter turn to the left.
+        let entry = Point::new(at.x - dx * size, at.y - dy * size);
+        let exit = Point::new(at.x - dy * size, at.y + dx * size);
+        let center = Point::new(entry.x - dy * size, entry.y + dx * size);
+        (entry, exit, center, size, start_angle)
+    });
+    let mut path = Path::new();
+    let mut from = pieces.last().map(|piece| piece.1);
+    for (entry, exit, center, size, start_angle) in pieces {
+        if let Some(from) = from.filter(|p| p.distance(entry) > SAME_POINT) {
+            path.push(line(from, entry));
+        }
+        if size > SAME_POINT {
+            path.push(if round {
+                CurveUse::new(Curve::Arc {
+                    center,
+                    radius: size,
+                    start_angle,
+                    sweep: 90.0,
+                })
+            } else {
+                line(entry, exit)
+            });
+        }
+        from = Some(exit);
+    }
+    path
+}
+
+fn joined(points: &[Point]) -> Path {
+    let ends = points.iter().cycle().skip(1);
+    points.iter().zip(ends).map(|(a, b)| line(*a, *b)).collect()
+}
+
+/// The contours whose areas together are the shape. For a custom shape these are the outer
+/// contours of what it adds, so they may cover more than the shape does.
+pub(super) fn paths(shape: &Shape) -> Vec<Path> {
+    match shape {
+        Shape::Circle { diameter } => vec![vec![CurveUse::new(Curve::Circle {
+            center: Point::default(),
+            radius: diameter / 2.0,
+        })]],
+        Shape::Oval { width, height } => {
+            let radius = width.min(*height) / 2.0;
+            vec![rectangle((*width, *height), radius, true, None)]
+        }
+        Shape::Rectangle { width, height } => {
+            vec![rectangle((*width, *height), 0.0, false, None)]
+        }
+        Shape::RoundedRectangle {
+            width,
+            height,
+            corner_radius,
+            corner_radius_ratio,
+            corners,
+        } => {
+            let shorter = width.min(*height);
+            let radius = corner_radius
+                .or_else(|| corner_radius_ratio.map(|r| r * shorter))
+                .unwrap_or(0.0);
+            let radius = radius.min(shorter / 2.0);
+            let size = (*width, *height);
+            vec![rectangle(size, radius, true, corners.as_ref())]
+        }
+        Shape::ChamferedRectangle {
+            width,
+            height,
+            chamfer,
+            corners,
+        } => vec![rectangle(
+            (*width, *height),
+            *chamfer,
+            false,
+            corners.as_ref(),
+        )],
+        Shape::Trapezoid {
+            width,
+            top_width,
+            height,
+        } => {
+            let (low, high, y) = (width / 2.0, top_width / 2.0, height / 2.0);
+            vec![joined(&[
+                Point::new(-low, -y),
+                Point::new(low, -y),
+                Point::new(high, y),
+                Point::new(-high, y),
+            ])]
+        }
+        Shape::Polygon { points } => vec![joined(points)],
+        Shape::Custom { operations } => operations
+            .iter()
+            .filter(|o| o.op == ShapeOp::Union)
+            .map(|o| o.region.outer.clone())
+            .collect(),
+    }
+}
+
+/// Into how many pieces we cut a curve to find out what lies near it.
+pub(super) fn chords(curve: &Curve) -> usize {
+    let (radius, turn) = match curve {
+        Curve::Line { .. } => return 1,
+        Curve::Circle { radius, .. } => (*radius, 360.0),
+        Curve::Arc { radius, sweep, .. } => (*radius, sweep.abs()),
+        _ => return 32,
+    };
+    let step = 2.0 * (1.0 - ROUGH / radius).clamp(-1.0, 1.0).acos();
+    (turn.to_radians() / step).ceil().clamp(4.0, 256.0) as usize
+}
+
+/// The contours of a shape as corners, close enough to find out what lies near them.
+pub(super) fn sampled(shape: &Shape) -> Vec<Vec<Point>> {
+    let corners = |path: Path| {
+        let mut points = Vec::new();
+        for piece in &path {
+            let mut part = piece.sample(chords(&piece.curve));
+            // The next piece starts where this one ends.
+            part.pop();
+            points.extend(part);
+        }
+        points
+    };
+    paths(shape).into_iter().map(corners).collect()
+}

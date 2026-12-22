@@ -1,0 +1,443 @@
+//! Plated pads, from the vendored `pcb_plated_hole.ts`. An element has one shape for all layers. A
+//! pad that no element holds still keeps its hole: we write the copper that is right on the most
+//! layers, or only the wall of the hole, and a note at each layer that differs.
+use super::areas::odd_quarter;
+use super::growth::Growth;
+use super::reach::from_line;
+use super::shapes::{paths, sampled, ROUGH};
+use super::{contour_points, corners, full_circle, one_turn, rounded, union, SAME_POINT};
+use dutchman_board_core::{BudgetExceeded, Note, Refusal, RefusalKind, WorkMeter};
+use dutchman_board_model::*;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+/// Square millimeters: a contour around less than this holds no copper.
+const NO_AREA: f64 = 1e-9;
+
+/// How a pad lies on the board.
+pub(super) struct Spot<'f> {
+    pub(super) at: Point,
+    pub(super) angle: f64,
+    /// Which way angles of the pad run on the board: -1 for a part on the bottom side.
+    pub(super) sign: f64,
+    pub(super) on_board: &'f dyn Fn(&Point) -> Point,
+}
+
+impl Spot<'_> {
+    /// The board angle of something that is turned in the pad.
+    fn turned(&self, own: f64) -> f64 {
+        one_turn(self.angle, self.sign * own)
+    }
+}
+
+/// One element for a pad.
+pub(super) struct Written {
+    pub(super) element: Value,
+    /// The copper the element draws. It is the pad's own shape where that is written as it is.
+    pub(super) shape: Shape,
+    /// What to say at each layer whose copper differs.
+    pub(super) why: BTreeMap<String, &'static str>,
+}
+
+/// An element for the shape of some of the layers.
+struct Held<'s> {
+    element: Value,
+    /// The shape on those layers, and how many they are.
+    source: &'s Shape,
+    count: usize,
+    shape: Shape,
+    /// The edge of the written copper in the pad's own frame.
+    edge: Vec<Point>,
+    /// Whether the element draws all of `source` and nothing else.
+    exact: bool,
+    notes: Vec<Note>,
+}
+
+/// A rectangular pad, whose corners may be rounded, around a round hole or a slot.
+fn rectangle(
+    (width, height): (f64, f64),
+    radius: Option<f64>,
+    profile: &DrillProfile,
+    spot: &Spot,
+) -> Option<Value> {
+    let angle = spot.angle;
+    let mut element = match profile {
+        DrillProfile::Round { diameter } => {
+            json!({"type":"pcb_plated_hole","shape":"circular_hole_with_rect_pad","hole_shape":"circle","pad_shape":"rect","rect_pad_width":width,"rect_pad_height":height,"hole_diameter":diameter,"hole_offset_x":0,"hole_offset_y":0,"rect_ccw_rotation":angle})
+        }
+        DrillProfile::Slot {
+            width: across,
+            length,
+            rotation,
+        } => {
+            json!({"type":"pcb_plated_hole","shape":"rotated_pill_hole_with_rect_pad","hole_shape":"rotated_pill","pad_shape":"rect","rect_pad_width":width,"rect_pad_height":height,"rect_ccw_rotation":angle,"hole_width":length,"hole_height":across,"hole_ccw_rotation":spot.turned(*rotation),"hole_offset_x":0,"hole_offset_y":0})
+        }
+        _ => return None,
+    };
+    if let (Some(radius), Some(fields)) = (radius, element.as_object_mut()) {
+        fields.insert("rect_border_radius".into(), json!(radius));
+    }
+    Some(element)
+}
+
+/// The width and height of a slot whose axis goes along the X axis, or across it when `odd`.
+fn sides(width: f64, length: f64, odd: bool) -> (f64, f64) {
+    if odd {
+        (width, length)
+    } else {
+        (length, width)
+    }
+}
+
+/// The element for a shape that has fields of its own.
+fn plain(shape: &Shape, profile: &DrillProfile, spot: &Spot) -> Option<Value> {
+    match (shape, profile) {
+        (Shape::Circle { diameter }, DrillProfile::Round { diameter: hole }) => Some(
+            json!({"type":"pcb_plated_hole","shape":"circle","outer_diameter":diameter,"hole_diameter":hole}),
+        ),
+        (
+            Shape::Circle { diameter },
+            DrillProfile::Slot {
+                width,
+                length,
+                rotation,
+            },
+        ) => {
+            // A circle looks the same at any angle, so the pad takes the turn of its slot.
+            Some(
+                json!({"type":"pcb_plated_hole","shape":"pill","outer_width":diameter,"outer_height":diameter,"hole_width":length,"hole_height":width,"ccw_rotation":spot.turned(*rotation)}),
+            )
+        }
+        (Shape::Oval { width, height }, _) => {
+            if let DrillProfile::Slot {
+                width: across,
+                length,
+                rotation,
+            } = profile
+            {
+                if let Some(odd) = odd_quarter(*rotation) {
+                    // The slot has no turn of its own here, only a width and a height.
+                    let (w, h) = sides(*across, *length, odd);
+                    return Some(
+                        json!({"type":"pcb_plated_hole","shape":"pill","outer_width":width,"outer_height":height,"hole_width":w,"hole_height":h,"ccw_rotation":spot.angle}),
+                    );
+                }
+            }
+            // An oval is a rectangle with corners of half its shorter side. This keeps a round
+            // hole round, and a slot at its own angle.
+            let radius = width.min(*height) / 2.0;
+            rectangle((*width, *height), Some(radius), profile, spot)
+        }
+        (Shape::Rectangle { width, height }, _) => {
+            rectangle((*width, *height), None, profile, spot)
+        }
+        (Shape::RoundedRectangle { .. }, _) => {
+            let (width, height, radius) = rounded(shape)?;
+            rectangle((width, height), Some(radius), profile, spot)
+        }
+        (Shape::Custom { operations }, _) => {
+            let [only] = operations.as_slice() else {
+                return None;
+            };
+            let region = &only.region;
+            if only.op != ShapeOp::Union || !region.holes.is_empty() || region.fill_rule.is_some() {
+                return None;
+            }
+            let (center, radius) = full_circle(&region.outer)?;
+            let diameter = 2.0 * radius;
+            if center.distance(Point::default()) > SAME_POINT || !diameter.is_finite() {
+                return None;
+            }
+            plain(&Shape::Circle { diameter }, profile, spot)
+        }
+        _ => None,
+    }
+}
+
+/// The element with an outline of its own. The outline is given from the middle of the hole.
+fn polygon(points: &[Point], profile: &DrillProfile, spot: &Spot) -> Option<Value> {
+    let from_hole = |p: &Point| {
+        let p = (spot.on_board)(p);
+        Point::new(p.x - spot.at.x, p.y - spot.at.y)
+    };
+    let mut outline: Vec<Point> = points.iter().map(from_hole).collect();
+    let (hole, turn) = match profile {
+        DrillProfile::Round { diameter } => {
+            (json!({"hole_shape":"circle","hole_diameter":diameter}), 0.0)
+        }
+        DrillProfile::Slot {
+            width,
+            length,
+            rotation,
+        } => {
+            let turn = spot.turned(*rotation);
+            if let Some(odd) = odd_quarter(turn) {
+                let (w, h) = sides(*width, *length, odd);
+                let hole = json!({"hole_shape":"pill","hole_width":w,"hole_height":h});
+                (hole, 0.0)
+            } else {
+                let hole =
+                    json!({"hole_shape":"rotated_pill","hole_width":length,"hole_height":width});
+                (hole, turn)
+            }
+        }
+        _ => return None,
+    };
+    if turn != 0.0 {
+        // The element has one turn, for its hole and its outline, so we turn the outline back.
+        let (sn, cs) = turn.to_radians().sin_cos();
+        for p in &mut outline {
+            *p = Point::new(p.x * cs + p.y * sn, p.y * cs - p.x * sn);
+        }
+    }
+    let mut element = hole;
+    let fields = element.as_object_mut()?;
+    fields.insert("type".into(), json!("pcb_plated_hole"));
+    fields.insert("shape".into(), json!("hole_with_polygon_pad"));
+    fields.insert("pad_outline".into(), json!(outline));
+    fields.insert("hole_offset_x".into(), json!(0));
+    fields.insert("hole_offset_y".into(), json!(0));
+    // Without a turn this is a whole number, as in the exports we have.
+    let turn = if turn == 0.0 { json!(0) } else { json!(turn) };
+    fields.insert("ccw_rotation".into(), turn);
+    Some(element)
+}
+
+/// The corners of the copper around the hole, and whether they are all there is of the shape.
+fn outline(
+    shape: &Shape,
+    path: &str,
+    notes: &mut Vec<Note>,
+    (growth, work): (&mut Growth, &mut WorkMeter),
+) -> Result<Option<(Vec<Point>, bool)>, Refusal> {
+    if let Some(points) = corners(shape) {
+        return Ok(Some((points, true)));
+    }
+    let mut whole = true;
+    if let Shape::Custom { operations } = shape {
+        let plain = |o: &CustomOperation| o.op == ShapeOp::Union && o.region.fill_rule.is_none();
+        if !operations.iter().all(plain) {
+            return Ok(None);
+        }
+        whole = operations.iter().all(|o| o.region.holes.is_empty());
+    }
+    let mut contours = Vec::new();
+    for mut contour in paths(shape) {
+        if let Some((center, radius)) = full_circle(&contour) {
+            contour = vec![CurveUse::new(Curve::Arc {
+                center,
+                radius,
+                start_angle: 0.0,
+                sweep: 360.0,
+            })];
+        }
+        match contour_points(&contour, path, notes, work, growth) {
+            Ok(Some(points)) => contours.push(points),
+            Ok(None) => return Ok(None),
+            // Too many chords for one pad: the hole is written without this copper.
+            Err(e) if e.kind == RefusalKind::Unsupported => return Ok(None),
+            Err(e) => return Err(e),
+        }
+    }
+    if contours.len() < 2 {
+        return Ok(contours.pop().map(|points| (points, whole)));
+    }
+    let Some(loops) = union::loops(&contours, work)? else {
+        return Ok(None);
+    };
+    let real: Vec<Vec<Point>> = loops
+        .into_iter()
+        .filter(|points| signed_area(points).abs() > NO_AREA)
+        .collect();
+    let whole = whole && real.len() == 1;
+    let around = |points: &Vec<Point>| {
+        signed_area(points) > 0.0 && point_in_polygon(Point::default(), points)
+    };
+    // A ring around the pad holds the hole too, so the smallest contour is the one it goes through.
+    let nearest = real
+        .into_iter()
+        .filter(around)
+        .min_by(|a, b| signed_area(a).total_cmp(&signed_area(b)));
+    Ok(nearest.map(|points| (points, whole)))
+}
+
+/// The element for one shape of the pad; `None` when there is none.
+fn hold<'s>(
+    (source, count): (&'s Shape, usize),
+    profile: &DrillProfile,
+    spot: &Spot,
+    path: &str,
+    (growth, work): (&mut Growth, &mut WorkMeter),
+) -> Result<Option<Held<'s>>, Refusal> {
+    if let Some(element) = plain(source, profile, spot) {
+        return Ok(Some(Held {
+            element,
+            source,
+            count,
+            shape: source.clone(),
+            edge: sampled(source).into_iter().next().unwrap_or_default(),
+            exact: true,
+            notes: Vec::new(),
+        }));
+    }
+    let mut notes = Vec::new();
+    let Some((points, exact)) = outline(source, path, &mut notes, (growth, work))? else {
+        return Ok(None);
+    };
+    // One note says that the pad has chords, however many arcs it has.
+    notes.truncate(1);
+    Ok(polygon(&points, profile, spot).map(|element| Held {
+        element,
+        source,
+        count,
+        shape: if exact {
+            source.clone()
+        } else {
+            Shape::Polygon {
+                points: points.clone(),
+            }
+        },
+        edge: points,
+        exact,
+        notes,
+    }))
+}
+
+/// Only the wall of the hole: copper no wider than the hole itself.
+fn wall(profile: &DrillProfile, spot: &Spot) -> Option<(Value, Shape)> {
+    let shape = match profile {
+        DrillProfile::Round { diameter } => Shape::Circle {
+            diameter: *diameter,
+        },
+        DrillProfile::Slot { width, length, .. } => Shape::Oval {
+            width: *length,
+            height: *width,
+        },
+        _ => return None,
+    };
+    let element = match profile {
+        DrillProfile::Slot {
+            width,
+            length,
+            rotation,
+        } => {
+            json!({"type":"pcb_plated_hole","shape":"pill","outer_width":length,"outer_height":width,"hole_width":length,"hole_height":width,"ccw_rotation":spot.turned(*rotation)})
+        }
+        _ => plain(&shape, profile, spot)?,
+    };
+    Some((element, shape))
+}
+
+/// Whether a contour lies inside a shape, as far as our chords tell. It only chooses the words of a
+/// note.
+fn within(edge: &[Point], shape: &Shape, work: &mut WorkMeter) -> Result<bool, BudgetExceeded> {
+    let contours = sampled(shape);
+    let size: usize = contours.iter().map(Vec::len).sum();
+    work.spend((edge.len() as u64).saturating_mul(size as u64))?;
+    let inside = |p: Point| {
+        contours.iter().any(|c| {
+            let mut sides = c.iter().zip(c.iter().cycle().skip(1));
+            point_in_polygon(p, c) || sides.any(|(a, b)| from_line(p, *a, *b) <= 2.0 * ROUGH)
+        })
+    };
+    let mut ends = edge.iter().zip(edge.iter().cycle().skip(1));
+    Ok(ends.all(|(a, b)| inside(*a) && inside(Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0))))
+}
+
+const SMALLER: &str = "Circuit JSON gives a plated pad one shape on all layers, so this layer has \
+                       the copper of another one, which reaches no farther than its own";
+const LARGER: &str = "Circuit JSON gives a plated pad one shape on all layers, so this layer has \
+                      the copper of another one; it reaches farther than its own, but not to \
+                      copper of another net";
+const PART: &str =
+    "Circuit JSON gives a plated pad one outline without gaps, so only the piece of \
+                    copper around the hole is written, with its gaps filled; it reaches no copper \
+                    of another net";
+const WALL: &str = "No plated pad of Circuit JSON holds this copper, so the hole is written with \
+                    its wall only";
+
+/// Chooses the element of a plated pad from its copper on each layer. `clear` says whether an edge
+/// in board coordinates stays clear of other nets where the pad has this layer. `None` when no
+/// element has such a hole.
+pub(super) fn pad(
+    stack: &[(&String, &Shape)],
+    profile: &DrillProfile,
+    spot: &Spot,
+    mut clear: impl FnMut(&str, &[Point], &mut WorkMeter) -> Result<bool, BudgetExceeded>,
+    (path, notes): (&str, &mut Vec<Note>),
+    (growth, work): (&mut Growth, &mut WorkMeter),
+) -> Result<Option<Written>, Refusal> {
+    let mut groups: Vec<(&Shape, Vec<&str>)> = Vec::new();
+    for (id, shape) in stack {
+        if let Some((_, ids)) = groups.iter_mut().find(|(known, _)| *known == *shape) {
+            ids.push(id.as_str());
+        } else {
+            groups.push((*shape, vec![id.as_str()]));
+        }
+    }
+    let mut held = Vec::new();
+    for (shape, ids) in &groups {
+        let limits = (&mut *growth, &mut *work);
+        held.extend(hold((*shape, ids.len()), profile, spot, path, limits)?);
+    }
+    // Copper that is right somewhere comes first, then what is right on more layers, then the
+    // smaller one.
+    let area = |h: &Held| signed_area(&h.edge).abs();
+    held.sort_by(|a, b| {
+        let right = b.exact.cmp(&a.exact).then(b.count.cmp(&a.count));
+        right.then(area(a).total_cmp(&area(b)))
+    });
+    for h in held {
+        let edge: Vec<Point> = h.edge.iter().map(|p| (spot.on_board)(p)).collect();
+        let mut why = BTreeMap::new();
+        let mut safe = true;
+        for (shape, ids) in &groups {
+            if h.exact && *shape == h.source {
+                continue;
+            }
+            let message = if !h.exact {
+                PART
+            } else if within(&h.edge, shape, work)? {
+                SMALLER
+            } else {
+                LARGER
+            };
+            for id in ids {
+                safe = safe && clear(id, &edge, work)?;
+                why.insert(id.to_string(), message);
+            }
+        }
+        if safe {
+            notes.extend(h.notes);
+            return Ok(Some(Written {
+                element: h.element,
+                shape: h.shape,
+                why,
+            }));
+        }
+    }
+    let ids = stack.iter().map(|(id, _)| (id.to_string(), WALL));
+    Ok(wall(profile, spot).map(|(element, shape)| Written {
+        element,
+        shape,
+        why: ids.collect(),
+    }))
+}
+
+/// Gives the notes about single layers, from `before` on, their own words.
+pub(super) fn explain(
+    why: &BTreeMap<String, &'static str>,
+    path: &str,
+    notes: &mut [Note],
+    before: usize,
+) {
+    for note in notes.iter_mut().skip(before) {
+        let layers = note.field_paths.iter().filter_map(|field| {
+            let rest = field.strip_prefix(path)?;
+            rest.strip_prefix("/padstack/layers/")
+        });
+        if let Some(message) = layers.filter_map(|id| why.get(id)).next() {
+            note.message = (*message).into();
+        }
+    }
+}

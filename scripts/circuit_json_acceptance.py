@@ -322,6 +322,9 @@ def source_board(source):
     # A board with one outer copper layer has only the layer of that side.
     names.update({i: layers[i]['side'].lower() for i in order if layers[i]['side']})
     planes = {i for i in order if layers[i]['kind'] == 'Plane'}
+    sides = {}
+    for part in board.get('components', []):
+        sides.setdefault(part['designator'], part['side'])
     lands, holes, areas, texts = [], [], [], []
     for i, item in enumerate(board['copper']):
         kind, c = variant(item)
@@ -343,17 +346,23 @@ def source_board(source):
                       for layer in span if layer not in planes}
             label = f'via at {where(x, y)}'
             lands.append({'key': key, 'label': label, 'via': True, 'ref': None, 'pin': None,
-                          'copper': copper, 'hole': circle(x, y, c['drill']), 'at': (x, y), **net})
+                          'copper': copper, 'hole': circle(x, y, c['drill']), 'at': (x, y),
+                          'drilled': True, 'ids': {}, **net})
             holes.append({'key': key, 'shape': circle(x, y, c['drill']), 'plated': True,
                           'span': (names[span[0]], names[span[-1]]) if span else None})
         elif kind in ('Pad', 'PolygonPad'):
             land = source_pad(c, kind == 'Pad', layers, order, names, planes)
             label = f'pad {c["owner"] or "of no part"} {c.get("number") or "without a number"}'
             hole = land['hole']
+            # The document turns the layers of a part on the bottom side over.
+            below = sides.get(c['owner']) == 'Bottom'
+            ids = {names[i]: f'layer-{own}'
+                   for i, own in zip(order, order[::-1] if below else order)}
             if land['copper'] or c['plated']:
                 lands.append({'key': key, 'label': f'{label} at {where(*xy(c["at"]))}',
                               'via': False, 'ref': c['owner'] or None,
-                              'pin': c.get('number') or None, **land, **net})
+                              'pin': c.get('number') or None, 'ids': ids,
+                              'drilled': bool(hole and c['plated']), **land, **net})
             if hole:
                 holes.append({'key': key, 'shape': hole, 'plated': c['plated'],
                               'span': (names[order[0]], names[order[-1]]) if order else None})
@@ -367,6 +376,21 @@ def source_board(source):
             'cutouts': [{'key': f'/boards/board/boundary/holes/{i}', 'contour': contour_of(c)}
                         for i, c in enumerate(outline['cutouts'])],
             'thickness': board['thickness'], 'layers': len(order), 'board': '/boards/board'}
+
+
+def fits(shape, hole):
+    """Whether a circle or an oval lies inside a round hole or a slot with the same center."""
+    def is_round(b):
+        return b['r'] and abs(2 * b['r'] - min(b['w'], b['h'])) <= NOTHING
+    if not (is_round(shape) and is_round(hole)):
+        return False
+    if shape['w'] == shape['h']:
+        return shape['w'] <= min(hole['w'], hole['h']) + NOTHING
+    # We compare an oval only when it lies along or across the slot.
+    turn = (shape['turn'] - hole['turn']) % 180
+    width, height = (hole['h'], hole['w']) if near(turn, 90) else (hole['w'], hole['h'])
+    return (any(near(turn, straight) for straight in (0, 90, 180))
+            and shape['w'] <= width + NOTHING and shape['h'] <= height + NOTHING)
 
 
 def source_pad(c, plain, layers, order, names, planes):
@@ -394,9 +418,7 @@ def source_pad(c, plain, layers, order, names, planes):
             below = everywhere and layers[layer]['side'] == 'Bottom' and c['bottom'] is not None
             shape = drawn(c['bottom'] if below else c['shapes'])
         # A hole without a wall takes all copper that lies inside it.
-        gone = (hole and not c['plated'] and isinstance(shape, dict)
-                and same_box(shape, circle(x, y, shape['w'])) and hole['w'] == hole['h']
-                and hole['r'] and shape['w'] <= hole['w'] + NOTHING)
+        gone = hole and not c['plated'] and isinstance(shape, dict) and fits(shape, hole)
         if shape and not gone and layer in names:
             copper[names[layer]] = shape
     return {'copper': copper, 'hole': hole, 'at': (x, y)}
@@ -453,6 +475,7 @@ def neutral_source(document):
         # Without sheets, the sides order two layers.
         order = sorted(copper, key=lambda i: copper[i] == 'bottom')
     names = layer_names(order)
+    ids = {name: layer for layer, name in names.items()}
 
     def net(reference):
         state = (reference or {}).get('state', 'unknown')
@@ -476,9 +499,10 @@ def neutral_source(document):
         at = to_board(0.0, 0.0)
         turn = place.get('rotation', 0.0) + pad.get('rotation', 0.0)
         shapes = stack(pad['padstack'], (*at, turn), to_board)
+        plated = any(d['plating'] == 'plated' for d in pad.get('drills', []))
         lands.append({'key': key, 'label': f'pad {component["designator"]} {pad_id}', 'via': False,
                       'ref': component['designator'], 'pin': pad.get('number'), 'copper': shapes,
-                      'hole': bool(pad.get('drills')), 'at': at,
+                      'hole': bool(pad.get('drills')), 'drilled': plated, 'at': at, 'ids': ids,
                       **net(component.get('pad_nets', {}).get(pad_id))})
     ends = {}
     for via_id, via in board.get('vias', {}).items():
@@ -487,7 +511,7 @@ def neutral_source(document):
         ends[key] = (names[span['start']], names[span['end']]) if span else None
         lands.append({'key': key, 'label': f'via at {where(*at)}', 'via': True, 'ref': None,
                       'pin': None, 'copper': stack(via['padstack'], (*at, 0.0), None),
-                      'hole': True, 'at': at, **net(via.get('net'))})
+                      'hole': True, 'drilled': True, 'at': at, 'ids': ids, **net(via.get('net'))})
     holes = []
     for hole in neutral_holes(board_id, board):
         if hole['type'] not in ('round', 'slot'):
@@ -563,11 +587,14 @@ def written_hole(e):
     if kind == 'circle':
         return circle(x, y, e['hole_diameter'])
     if kind == 'pill':
-        return pill(x, y, e['hole_width'], e['hole_height'])
+        turn = e['ccw_rotation'] if e.get('shape') == 'hole_with_polygon_pad' else 0.0
+        return pill(x, y, e['hole_width'], e['hole_height'], turn)
     if kind == 'pill_with_pad':
         return pill(x, y, e['hole_width'], e['hole_height'], e['ccw_rotation'])
     if kind == 'rotated_pill':
-        turn = e['hole_ccw_rotation'] if e['type'] == 'pcb_plated_hole' else e['ccw_rotation']
+        # The hole of a polygon pad has no turn of its own. It turns with the whole pad.
+        own = e['type'] == 'pcb_plated_hole' and e['shape'] != 'hole_with_polygon_pad'
+        turn = e['hole_ccw_rotation'] if own else e['ccw_rotation']
         return pill(x, y, e['hole_width'], e['hole_height'], turn)
     if kind == 'rect':
         return box(x, y, e['hole_width'], e['hole_height'])
@@ -596,9 +623,8 @@ def written_copper(e):
             return box(x, y, e['rect_pad_width'], e['rect_pad_height'],
                        e.get('rect_border_radius') or 0.0, e.get('rect_ccw_rotation') or 0.0)
         if shape == 'hole_with_polygon_pad':
-            if e.get('ccw_rotation'):
-                raise ParseError('a turned polygon pad')
-            return [[(x + p['x'], y + p['y']) for p in e['pad_outline']]]
+            at = [turned(p['x'], p['y'], e['ccw_rotation']) for p in e['pad_outline']]
+            return [[(x + a, y + b) for a, b in at]]
     raise ParseError(f'unknown shape {shape} of {e["type"]}')
 
 
@@ -746,8 +772,9 @@ class Cell:
 
 
 def faces(land):
-    """A pad without a hole is one element for each layer; every other land is one element."""
-    if land['hole'] or land['via']:
+    """A pad without a plated hole is one element for each layer; every other land is one element.
+    An unplated hole is an element of its own."""
+    if land['drilled'] or land['via']:
         return [(land, None)]
     return [(land, layer) for layer in land['copper']]
 
@@ -814,12 +841,19 @@ def compare_pads(pairs, missing, extra, notes):
             cell.differ(more and notes.on(land['key'], '/padstack/layers'),
                         f'{land["label"]}: on {listed(e["layers"])}, expected {listed(copper)}')
         # Without a ring on any layer, the copper of a via ends at its hole.
-        shapes = list(copper.values()) or ([land['hole']] if isinstance(land['hole'], dict) else [])
-        for shape in shapes:
+        shapes = copper or ({'': land['hole']} if isinstance(land['hole'], dict) else {})
+        noted, wrong = [], []
+        for name, shape in shapes.items():
             if not same_shape(shape, e['shape']):
-                cell.wrong.append(f'{land["label"]}: {describe(e["shape"])}, '
-                                  f'expected {describe(shape)}')
-                break
+                # A plated pad has one shape on all layers, so another one needs a note at each
+                # layer that has it. A note at one layer explains no other layer.
+                own = land['ids'].get(name)
+                said = (land['drilled'] and not land['via'] and own is not None
+                        and notes.on(land['key'], f'/padstack/layers/{own}'))
+                text = f'{describe(e["shape"])}, expected {describe(shape)}'
+                (noted if said else wrong).append(f'{text} on {name}' if said else text)
+        if wrong or noted:
+            cell.differ(not wrong, f'{land["label"]}: {(wrong or noted)[0]}')
     for land, layer in missing:
         on = '' if layer is None else f' on {layer}'
         cell.differ(gone(land, layer, notes), f'{land["label"]} is missing{on}')

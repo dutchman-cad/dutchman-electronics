@@ -80,10 +80,10 @@ used only to account for omitted fields and to construct output elements. We
 freeze the initial example's canonical bytes in a regression fixture.
 
 We additionally write rectangular plated pads with centered round holes and
-oval plated pads with centered slots along either axis of the pad. Plated shapes must agree
-across represented layers. The [last section](#more-pad-shapes-and-curved-silkscreen) adds more. Rounded rectangular SMT pads support all four corners,
+oval plated pads with centered slots along either axis of the pad. A pad whose
+layers differ [keeps its hole](#plated-pads-that-no-element-holds). The [last section](#more-pad-shapes-and-curved-silkscreen) adds more. Rounded rectangular SMT pads support all four corners,
 with an explicit radius or a radius ratio; polygons become board-coordinate
-point arrays, including placement and pad rotation. Selectively rounded corners,
+point arrays, including placement and pad rotation. Selectively rounded corners of SMT pads,
 nonzero padstack layer offsets, nonzero padstack layer rotations, other bore profiles, and custom
 pad operations remain outside this envelope and receive encode loss notes.
 A plating thickness, the meaning of a drill size, and padstack settings without a field here
@@ -168,8 +168,9 @@ lists the planes of our boards with their areas. The next section covers blind a
 
 **Holes.** A footprint pad that is only unplated holes, with no copper left on any layer it names,
 becomes holes that belong to the component. A layer has none left when the padstack says so, or
-when it draws a circle no wider than the pad's one round hole, around the same center. A hole has no
-number, so the pad's number gets a note. We do not write the `square`
+when the pad's one hole takes away all it draws there: a circle in a round hole, or a circle or an
+oval in a slot. A hole has no number, so the pad's number gets a note. When copper is left around
+the unplated holes, we write them too, and a surface pad for the copper of each layer. We do not write the `square`
 and `oval` hole shapes: the definitions replace the first with `rect`, and they do not say how
 an oval differs from a pill.
 
@@ -244,9 +245,10 @@ has each of these pad shapes.
 | Surface pad of one contour with straight edges | `polygon`, in board coordinates |
 | Oval plated pad with a slot along or across it | `pill`. A slot across the pad exchanges the width and height of the hole |
 | Round plated pad with a slot at any angle | `pill`, as wide as it is high. A circle looks the same at any angle, so the pad takes the turn of its slot |
+| Oval plated pad with a round hole, or with a slot at another angle | As a rectangular one, with half its shorter side in `rect_border_radius`. That is the same shape |
 | Rectangular plated pad with a slot at any angle | `rotated_pill_hole_with_rect_pad`, with one angle for the pad and one for the hole |
 | Plated pad with four corners rounded alike, with a round hole or a slot | `circular_hole_with_rect_pad` or `rotated_pill_hole_with_rect_pad`, with the radius in `rect_border_radius` |
-| Plated pad of one contour with straight edges and a round hole | `hole_with_polygon_pad`. The outline is given from the hole, so its offset is zero |
+| Plated pad of any other shape, with a round hole or a slot | `hole_with_polygon_pad`. The outline is given from the hole, so its offset is zero. Arcs become chords, sagitta at most 0.0001 mm, with a `geometry.approximated` note. Contours that overlap become one outline |
 | Silkscreen circle, also when it is drawn as arcs that go round once | `pcb_silkscreen_circle` |
 | Other silkscreen arcs | `pcb_silkscreen_path` with chords, sagitta at most 0.0001 mm, and a `geometry.approximated` note |
 
@@ -274,12 +276,45 @@ whether a pad gets paste, we write no paste element, and there is no note, becau
 When only some of the copper layers of such a pad can be written, each of the others has a note at
 `padstack/layers` and its own name.
 
-An oval pad with a slot at another angle, a contour with arcs, and a pad of several contours stay
-outside the envelope, each with a note at the pad. So does a plated pad whose copper differs
-between layers: each element has one shape for all of them.
+A surface pad whose contour has arcs, and one of several contours, stay outside the envelope, each
+with a note at the pad.
 
 Our reader finds the part of a pad through the `pcb_component_id` of the pad itself. A polygon surface
 pad has no position to look it up by, and two pads may share one.
+
+## Plated pads that no element holds
+
+A missing hole is worse than a wrong ring of copper, so we always write a plated pad that has
+copper and a round hole or a slot at its own position. The fields come from the vendored
+`src/pcb/pcb_plated_hole.ts`. Each element there has one shape for all layers.
+
+| Pad | What we write | The note |
+|---|---|---|
+| Its copper differs between layers | The shape that is right on the most layers. When two are right on equally many, the smaller one | At `padstack/layers` and each layer that differs |
+| Its copper has a gap or lies in pieces | The outline of the piece around the hole, with its gaps filled | At each layer |
+| None of these stays clear of other nets, or an element holds none of them | The wall of the hole: a pad exactly as wide as the hole | At each layer |
+| The hole is square or has a contour of its own | Nothing. No element has such a hole, and a round one would be wrong | At the pad |
+
+**Copper that reaches too far.** On a layer that differs, the written copper may be larger than its
+own. So we look at everything of another net on that layer: pads, vias, tracks, copper regions,
+filled zones, and text. If any of it is closer than 0.02 mm, we do not use this shape and try
+the next one. Copper whose net is unknown counts as another net, and so does copper on no net. The
+message of the note says whether the written copper reaches farther than the layer's own.
+The mask of the pad opens around the written copper.
+
+**One turn for two things.** `hole_with_polygon_pad` has one turn (`pcb_plated_hole.ts` line 271,
+`ccw_rotation: rotation.optional(),`), and a `rotated_pill` hole (line 246,
+`hole_shape: z.enum(["circle", "oval", "pill", "rotated_pill"]),`) has none of its own in it. We take it as the turn of the hole and the outline together, as our
+reader does: we turn the element with its slot and give the outline turned back. A slot along or
+across the board needs no turn: it is a `pill`. The one polygon pad among our exports has a round hole
+and a turn of zero, so this meaning is checked only against our own reader.
+
+A plated pad that states no copper on any layer is still left out with a note, and its hole with it.
+[The Gerber notes](gerber-end-to-end.md) list those of our boards.
+
+Tests in `board-format/crates/dutchman-board-format-tscircuit/tests/lost_holes.rs` place copper of
+another net near a pad. `crates/dutchman-electronics/tests/neutral_tscircuit_holes.rs` writes our own
+Altium and KiCad boards, and reads each kind of pad back within 0.001 mm.
 
 ## Solder mask of pads and vias
 
@@ -312,7 +347,7 @@ A loss note stands at the smallest thing that was lost. When an object is writte
 | Object | It has a note when |
 |---|---|
 | Via or pad | It is not written at all: at its own path |
-| Its padstack | A layer is drawn that the element does not list or that is not copper, at `padstack/layers` and that layer. A clearance or thermal setting, at its field. A mask setting, as the last section says |
+| Its padstack | A layer is drawn that the element does not list, whose copper differs from what is written, or that is not copper, at `padstack/layers` and that layer. A clearance or thermal setting, at its field. A mask setting, as the last section says |
 | Its drill | The source gives a plating thickness, a backdrill, or what the size means. A surface pad has no drill, so it has no such note |
 | Drawing | It is not on a silkscreen layer, a piece of it is not written, or its ink is not kept: an area that is both filled and stroked, or that does not say whether it is filled. A dashed or dotted stroke has its note at `stroke/style` |
 | Component | Always for its package size and kind. For its height above the board only when that is not zero, and for its body only when the source says whether one is shown |

@@ -255,6 +255,66 @@ class ComparisonTests(unittest.TestCase):
                 'anchor_position': {'x': 25, 'y': 10}}
         self.assertEqual(self.results(board, elements + [text])['areas'], 'right')
 
+    def test_a_plated_pad_may_differ_only_on_a_layer_with_its_own_note(self):
+        # 2 mm round on top and 2.4 x 1.6 mm below, with a hole of 0.8 mm. Layer 1 is the top.
+        board, elements = source(), written()
+        board['board']['copper'][2] = pad(
+            '2', 8.0, 10.0, 'Round', 2.0, 2.0, 3, plated=True, hole={'Round': {'diameter': 0.8}},
+            bottom=['Rectangle', 2.4, 1.6])
+        by_type(elements, 'pcb_plated_hole').update(
+            shape='circle', outer_diameter=2, hole_diameter=0.8)
+        path = '/boards/board/components/component-0/pads/pad-2'
+        layers = f'{path}/padstack/layers'
+        for paths, expected in (([], 'wrong'), ([path], 'wrong'), ([layers], 'wrong'),
+                                ([f'{layers}/layer-1'], 'wrong'),
+                                ([f'{layers}/layer-2'], 'noted')):
+            with self.subTest(paths):
+                found = self.results(board, elements, *paths)
+                self.assertEqual(found['pads'], expected)
+                self.assertEqual(found['drills'], 'right')
+        # The document turns the layers of a part on the bottom side over.
+        board['board']['components'] = [{'designator': 'R1', 'side': 'Bottom'}]
+        self.assertEqual(self.results(board, elements, f'{layers}/layer-1')['pads'], 'noted')
+        self.assertEqual(self.results(board, elements, f'{layers}/layer-2')['pads'], 'wrong')
+
+    def test_copper_around_an_unplated_slot(self):
+        board, elements = source(), written()
+        slot = {'Slot': {'width': 0.8, 'length': 2.2, 'rotation_deg': 0.0}}
+        hole = {'type': 'pcb_hole', 'pcb_hole_id': 'slot', 'hole_shape': 'rotated_pill',
+                'x': 8, 'y': 10, 'hole_width': 2.2, 'hole_height': 0.8, 'ccw_rotation': 0}
+        faces = [{'type': 'pcb_smtpad', 'pcb_smtpad_id': side, 'shape': 'rotated_pill', 'x': 8,
+                  'y': 10, 'width': 3, 'height': 1.6, 'radius': 0.8, 'ccw_rotation': 0,
+                  'layer': side, 'pcb_component_id': 'p', 'pcb_port_id': 'p2',
+                  'port_hints': ['2']} for side in ('top', 'inner1', 'bottom')]
+        elements = [e for e in elements if e['type'] != 'pcb_plated_hole'] + [hole]
+        ring = pad('2', 8.0, 10.0, 'Oval', 3.0, 1.6, 3, hole=slot)
+        board['board']['copper'][2] = ring
+        found = self.results(board, elements + faces)
+        self.assertEqual((found['drills'], found['pads'], found['nets']), ('right',) * 3)
+        self.assertEqual(self.results(board, elements + faces[:2])['pads'], 'wrong')
+        # A slot of the size of its pad leaves no copper.
+        ring['Pad'].update(size_x=2.2, size_y=0.8)
+        found = self.results(board, elements)
+        self.assertEqual((found['drills'], found['pads']), ('right', 'right'))
+
+    def test_a_polygon_pad_turns_with_its_hole(self):
+        # A slot at 30 degrees in a square of 3 mm. The outline is turned back by 30 degrees.
+        board, elements = source(), written()
+        contour = lines(corners(6.5, 8.5, 9.5, 11.5))
+        board['board']['copper'][2] = {'PolygonPad': {
+            'number': '2', 'net': 'GND', 'inner': [], 'layer': 3, 'at': {'x': 8.0, 'y': 10.0},
+            'shapes': [contour], 'bottom': None, 'plated': True, 'owner': 'R1',
+            'hole': {'Slot': {'width': 0.5, 'length': 2.0, 'rotation_deg': 30.0}}}}
+        element = by_type(elements, 'pcb_plated_hole')
+        element.update(shape='hole_with_polygon_pad', hole_shape='rotated_pill', ccw_rotation=30,
+                       pad_outline=points(check.turned(x, y, -30)
+                                          for x, y in corners(-1.5, -1.5, 1.5, 1.5)))
+        found = self.results(board, elements)
+        self.assertEqual((found['drills'], found['pads']), ('right', 'right'))
+        element['ccw_rotation'] = 0
+        found = self.results(board, elements)
+        self.assertEqual((found['drills'], found['pads']), ('wrong', 'wrong'))
+
     def test_what_we_do_not_know_breaks_the_check(self):
         for kind, fields in [('pcb_smtpad', {'shape': 'star'}),
                              ('pcb_hole', {'hole_shape': 'oval'}),
